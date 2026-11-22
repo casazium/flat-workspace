@@ -26,6 +26,10 @@ CLAUDE.md requires that the stored document format be ours, not an editor's, so 
 
 ProseMirror does not enforce required attributes when a stored node omits its `attrs` object entirely; it fills them with `null`. `parseDoc` therefore checks every required attribute itself, and tests cover the omitted-attrs case. Never load stored documents with `schema.nodeFromJSON` alone.
 
+## Yjs storage
+
+A page body is a Y.Doc whose XmlFragment `body` holds this schema, written and read through `y-prosemirror` 1.3 (MIT) and `yjs` 13.6 (MIT). `yDocToDoc` validates everything it reads with `parseDoc`, because Yjs updates can come from any client.
+
 ## Consequences
 
 - Spike A's Lexical binding must map to and from this schema; how much work that takes is part of the comparison.

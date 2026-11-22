@@ -10,7 +10,8 @@
     "typecheck": "turbo run typecheck",
     "license-audit": "node tools/license-audit/src/bin.ts",
     "clean-room": "node tools/clean-room/src/bin.ts",
-    "test-policy": "node tools/test-policy/src/bin.ts"
+    "test-policy": "node tools/test-policy/src/bin.ts",
+    "bench:yjs": "node packages/editor/src/bench/bin.ts"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",

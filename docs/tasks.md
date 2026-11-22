@@ -20,7 +20,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - **Build**
     - [x] Define our own ProseMirror schema for every MVP block type in `packages/editor` (paragraph, headings, lists, to-dos, toggles, quotes, code, callouts, dividers, images and files, tables, page links, mentions, link cards). The schema is the stored format; neither editor's JSON is stored (see CLAUDE.md). Validation in `parseDoc`; decision record 0003.
     - [x] Generate a synthetic 5,000-block document that mixes all block types, written in-house (`generateDocument` in `packages/editor/src/fixtures.ts`, deterministic by seed)
-    - [ ] Load the generated document into a Yjs document through `y-prosemirror`
+    - [x] Load the generated document into a Yjs document through `y-prosemirror`, with validation on the way out (`packages/editor/src/yjs.ts`); Node timings in [spikes/spike-a-editor.md](spikes/spike-a-editor.md)
     - [ ] Wire the document into TipTap 3 through its collaboration extension and `y-prosemirror`
     - [ ] Wire the same document into Lexical through its Yjs binding; note any schema mapping Lexical needs
     - [ ] Sync both through a local Hocuspocus server
