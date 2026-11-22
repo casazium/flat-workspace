@@ -527,6 +527,7 @@ Start Claude Code in an empty repository, give it this document, and have it fin
 - Add a dependency only after checking its license against the allowlist and writing a decision record. Never install from paid registries such as @tiptap-pro.
 - Never add GPL, AGPL, SSPL, BUSL, FSL or source-available code, including transitive dependencies.
 - Rich text goes in Yjs; anything with rows goes in Postgres and the relational sync engine. Never put database rows in Yjs documents.
+- **The document format is ours, not the editor's.** Page bodies are stored as Yjs documents holding a ProseMirror schema we define in packages/editor. Only packages/editor and apps/web may import @tiptap/\*; storage, sync, import, export and every other package use our schema, prosemirror-\* and y-prosemirror. Never store TipTap's JSON output or TipTap-only attributes. Replacing TipTap must mean rewriting the editor wrapper, not migrating data.
 - Permission checks happen on the server only. Every sync scope and document connection checks access, and revocation sends purge events.
 - Every feature ships with tests. Import changes must not lower any construct's fidelity score.
 - Keep the importer, formula engine, exporter and notifier in their own packages, with no UI imports.
