@@ -484,7 +484,7 @@ The top three risks are now whether teams will move without a direct importer, r
 - Review manually: MPL-2.0 and LGPL.
 - Deny: GPL, AGPL, SSPL, BUSL, FSL, Elastic License, and any source-available or "commercial or GPL" dual license unless a commercial license is bought.
 - Check transitive dependencies on every lockfile change. pnpm lists licenses but needs a wrapper script to enforce the allowlist.
-- Never install from paid registries such as `@tiptap-pro` without a decision record.
+- Never install from paid registries. The license audit blocks `@tiptap-pro/*` by name, and a decision record can't unblock it.
 - Don't use another product's name, logo or branding. Counsel reviews the final license inventory before launch. This document is not legal advice.
 
 **Open questions**
@@ -524,7 +524,7 @@ Start Claude Code in an empty repository, give it this document, and have it fin
 **Standing rules for CLAUDE.md**
 
 - **Never use Notion technology.** No Notion API, SDK or packages; no code that handles Notion's file formats; no Notion workspaces, templates, assets, docs or UI copy; don't consult Notion's product when designing a feature. Importers handle open formats generically. The clean-room check must pass.
-- Add a dependency only after checking its license against the allowlist and writing a decision record. Never install from paid registries such as @tiptap-pro.
+- Add a dependency only after checking its license against the allowlist and writing a decision record. Never install from paid registries: the license audit blocks @tiptap-pro/\* by name, and no exception can unblock it. Don't copy code from TipTap Pro docs or examples either; comments, history and DOCX export are ours to build.
 - Never add GPL, AGPL, SSPL, BUSL, FSL or source-available code, including transitive dependencies.
 - Rich text goes in Yjs; anything with rows goes in Postgres and the relational sync engine. Never put database rows in Yjs documents.
 - **The document format is ours, not the editor's.** Page bodies are stored as Yjs documents holding a ProseMirror schema we define in packages/editor. Only packages/editor and apps/web may import @tiptap/\*; storage, sync, import, export and every other package use our schema, prosemirror-\* and y-prosemirror. Never store TipTap's JSON output or TipTap-only attributes. Replacing TipTap must mean rewriting the editor wrapper, not migrating data.
