@@ -19,6 +19,7 @@ jobs:
       - run: pnpm clean-room
       - run: pnpm license-audit
       - run: pnpm test-policy
+      - run: pnpm boundaries
       - run: pnpm typecheck
       - run: pnpm test
 

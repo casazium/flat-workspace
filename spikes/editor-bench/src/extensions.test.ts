@@ -94,4 +94,38 @@ describe("schemaExtensions", () => {
       expect(tiptap.nodes["paragraph"]?.spec.toDOM?.(p)).toEqual(["p", { "data-id": "b1" }, 0]);
     });
   });
+
+  describe("edge cases", () => {
+    it("returns fresh, equivalent extension objects on every call", () => {
+      const a = schemaExtensions();
+      const b = schemaExtensions();
+      expect(a.map((e) => e.name)).toEqual(b.map((e) => e.name));
+      expect(a[0]).not.toBe(b[0]);
+    });
+
+    it("keeps our schema's order: doc first, nodes before marks", () => {
+      const names = schemaExtensions().map((e) => e.name);
+      expect(names[0]).toBe("doc");
+      expect(names.indexOf("hardBreak")).toBeLessThan(names.indexOf("bold"));
+    });
+
+    it("accepts deep nesting (50 quotes) and the smallest valid page", () => {
+      let node: Record<string, unknown> = { type: "paragraph", content: [{ type: "text", text: "deep" }] };
+      for (let i = 0; i < 50; i++) node = { type: "quote", content: [node] };
+      expect(() => tiptap.nodeFromJSON({ type: "doc", content: [node] }).check()).not.toThrow();
+      expect(() => tiptap.nodeFromJSON({ type: "doc", content: [{ type: "paragraph" }] }).check()).not.toThrow();
+    });
+
+    it("keeps attribute values it has no default for when they are given", () => {
+      const img = tiptap.nodeFromJSON({ type: "image", attrs: { attachmentId: "a1", width: 0 } });
+      expect(img.attrs).toMatchObject({ attachmentId: "a1", width: 0, alt: "" });
+    });
+
+    it("parses pasted links the same way as our schema, including unsafe ones being dropped", () => {
+      const rule = (tiptap.marks.link?.spec.parseDOM ?? [])[0] as { getAttrs?: (d: unknown) => unknown };
+      const el = (href: string) => ({ getAttribute: () => href });
+      expect(rule.getAttrs?.(el("https://e.com"))).toEqual({ href: "https://e.com" });
+      expect(rule.getAttrs?.(el("javascript:alert(1)"))).toBe(false);
+    });
+  });
 });

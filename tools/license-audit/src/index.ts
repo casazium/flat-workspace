@@ -38,10 +38,16 @@ export const isBlocked = (name: string): boolean => BLOCKED_PACKAGES.some((re) =
 
 export type Verdict = "allow" | "review" | "deny";
 
+// SPDX license ids are case-insensitive, so all lookups use lowercase.
+const ALLOW_LOWER = new Set([...ALLOW].map((id) => id.toLowerCase()));
+const ALIASES_LOWER = new Map(Object.entries(ALIASES).map(([k, v]) => [k.toLowerCase(), v.toLowerCase()]));
+const REVIEW_LOWER = REVIEW.map((re) => new RegExp(re.source, "i"));
+
 function classifyId(raw: string): Verdict {
-  const id = ALIASES[raw.trim()] ?? raw.trim();
-  if (ALLOW.has(id)) return "allow";
-  if (REVIEW.some((re) => re.test(id))) return "review";
+  const lower = raw.toLowerCase();
+  const id = ALIASES_LOWER.get(lower) ?? lower;
+  if (ALLOW_LOWER.has(id)) return "allow";
+  if (REVIEW_LOWER.some((re) => re.test(id))) return "review";
   return "deny";
 }
 
@@ -49,17 +55,97 @@ const rank: Record<Verdict, number> = { allow: 0, review: 1, deny: 2 };
 const best = (vs: Verdict[]): Verdict => vs.reduce((a, b) => (rank[a] <= rank[b] ? a : b));
 const worst = (vs: Verdict[]): Verdict => vs.reduce((a, b) => (rank[a] >= rank[b] ? a : b));
 
+class SyntaxErrorInExpression extends Error {}
+
+/** Deeper nesting than this is denied rather than recursed into, so a hostile expression can't overflow the stack. */
+export const MAX_DEPTH = 500;
+
+/** Aliases containing spaces, rewritten to their SPDX id before tokenizing so they also work inside expressions. */
+const SPACED_ALIASES = Object.entries(ALIASES)
+  .filter(([alias]) => /\s/.test(alias))
+  .map(([alias, id]) => {
+    const pattern = alias.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
+    return [new RegExp(`(?<=^|[\\s()])${pattern}(?=$|[\\s()])`, "gi"), id] as const;
+  });
+
 /**
- * Classify an SPDX expression. "A OR B" passes if either side passes; "A AND B" only if both do.
- * Exceptions ("WITH ...") and anything unparseable go to review or deny, never allow.
+ * Recursive-descent parser for SPDX license expressions, with SPDX precedence: WITH binds tightest,
+ * then AND, then OR; parentheses group. Operators are case-insensitive.
+ *   or   := and ("OR" and)*
+ *   and  := with ("AND" with)*
+ *   with := atom ("WITH" exception-id)?
+ *   atom := license-id | "(" or ")"
+ */
+function evaluate(tokens: string[]): Verdict {
+  let i = 0;
+  let depth = 0;
+  const peek = () => tokens[i];
+  const isOp = (t: string | undefined, op: string) => t !== undefined && t.toUpperCase() === op;
+  const isId = (t: string | undefined): t is string =>
+    t !== undefined && t !== "(" && t !== ")" && !["AND", "OR", "WITH"].includes(t.toUpperCase());
+
+  const parseOr = (): Verdict => {
+    const parts = [parseAnd()];
+    while (isOp(peek(), "OR")) {
+      i++;
+      parts.push(parseAnd());
+    }
+    return best(parts);
+  };
+  const parseAnd = (): Verdict => {
+    const parts = [parseWith()];
+    while (isOp(peek(), "AND")) {
+      i++;
+      parts.push(parseWith());
+    }
+    return worst(parts);
+  };
+  const parseWith = (): Verdict => {
+    const base = parseAtom();
+    if (!isOp(peek(), "WITH")) return base;
+    i++;
+    if (!isId(peek())) throw new SyntaxErrorInExpression("WITH needs an exception id");
+    i++;
+    // A license exception may add permissions we haven't reviewed: never better than review.
+    return worst(["review", base]);
+  };
+  const parseAtom = (): Verdict => {
+    const t = peek();
+    if (t === "(") {
+      if (++depth > MAX_DEPTH) throw new SyntaxErrorInExpression("parentheses nested too deeply");
+      i++;
+      const inner = parseOr();
+      depth--;
+      if (peek() !== ")") throw new SyntaxErrorInExpression("unbalanced parentheses");
+      i++;
+      return inner;
+    }
+    if (!isId(t)) throw new SyntaxErrorInExpression("expected a license id");
+    i++;
+    return classifyId(t);
+  };
+
+  const verdict = parseOr();
+  if (i !== tokens.length) throw new SyntaxErrorInExpression("unexpected trailing tokens");
+  return verdict;
+}
+
+/**
+ * Classify an SPDX expression. "A OR B" passes if either side passes; "A AND B" only if both do;
+ * "A WITH exception" is at best review. Anything that doesn't parse is denied.
  */
 export function classify(expression: string): Verdict {
-  const expr = expression.trim().replace(/^\((.*)\)$/, "$1").trim();
+  const expr = expression.trim();
   if (expr === "") return "deny";
-  if (/ WITH /i.test(expr)) return worst(["review", classify(expr.split(/ WITH /i)[0] ?? "")]);
-  if (/ OR /i.test(expr)) return best(expr.split(/ OR /i).map(classify));
-  if (/ AND /i.test(expr)) return worst(expr.split(/ AND /i).map(classify));
-  return classifyId(expr);
+  // Non-SPDX spellings like "Apache License 2.0" contain spaces: rewrite them to one token first.
+  const spdx = SPACED_ALIASES.reduce((text, [re, id]) => text.replace(re, id), expr);
+  const tokens = spdx.replace(/[()]/g, " $& ").split(/\s+/).filter(Boolean);
+  try {
+    return evaluate(tokens);
+  } catch (error) {
+    if (error instanceof SyntaxErrorInExpression) return "deny";
+    throw error;
+  }
 }
 
 /** Shape of `pnpm licenses list --json`: license name → packages under it. */

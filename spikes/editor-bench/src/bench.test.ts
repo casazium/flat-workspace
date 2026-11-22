@@ -51,6 +51,30 @@ describe("parseParams", () => {
     it.each([["?cv=yes"], ["?cv=true"], ["?cv=2"], ["?cv="]])("rejects %s", (search) => {
       expect(() => parseParams(search)).toThrow(/cv must be 0 or 1/);
     });
+  });
+
+  describe("edge cases", () => {
+    it("accepts the smallest page and the largest", () => {
+      expect(parseParams("?blocks=1").blocks).toBe(1);
+      expect(parseParams(`?blocks=${MAX_BLOCKS}`).blocks).toBe(MAX_BLOCKS);
+    });
+
+    it("reads leading zeros as a decimal number", () => {
+      expect(parseParams("?blocks=0005000").blocks).toBe(5000);
+    });
+
+    it("rejects a value padded with spaces, and huge numbers that overflow to Infinity", () => {
+      expect(() => parseParams("?blocks=%2010")).toThrow(/blocks must be/);
+      expect(() => parseParams(`?blocks=${"9".repeat(400)}`)).toThrow(/blocks must be/);
+    });
+
+    it("uses the first value of a repeated parameter and ignores unknown ones", () => {
+      expect(parseParams("?mode=cached&mode=tiptap&blocks=10&extra=1")).toEqual({ mode: "cached", blocks: 10, cv: false });
+    });
+
+    it("works with or without the leading ?", () => {
+      expect(parseParams("mode=cached")).toEqual(parseParams("?mode=cached"));
+    });
 
     it.each([["?blocks=0"], ["?blocks=-5"], ["?blocks=1.5"], ["?blocks=abc"], ["?blocks="], [`?blocks=${MAX_BLOCKS + 1}`], ["?blocks=1e3"]])(
       "rejects %s",
@@ -86,6 +110,31 @@ describe("prepareFixture", () => {
 
     it("never puts script-capable URLs in the cached HTML", () => {
       expect(prepareFixture(500).cachedHtml).not.toMatch(/javascript:|data:text/i);
+    });
+  });
+
+  describe("edge cases", () => {
+    const blocksIn = (html: string) => {
+      const el = document.createElement("div");
+      el.innerHTML = html;
+      return el.children.length;
+    };
+
+    it("caches exactly VISIBLE_BLOCKS at the boundary, and one fewer just below it", () => {
+      expect(blocksIn(prepareFixture(VISIBLE_BLOCKS).cachedHtml)).toBe(VISIBLE_BLOCKS);
+      expect(blocksIn(prepareFixture(VISIBLE_BLOCKS + 1).cachedHtml)).toBe(VISIBLE_BLOCKS);
+      expect(blocksIn(prepareFixture(VISIBLE_BLOCKS - 1).cachedHtml)).toBe(VISIBLE_BLOCKS - 1);
+    });
+
+    it("handles a one-block page", () => {
+      const f = prepareFixture(1);
+      expect(blocksIn(f.cachedHtml)).toBe(1);
+      expect(yDocToDoc(decodeDoc(f.bytes)).childCount).toBe(1);
+    });
+
+    it("is deterministic for a seed, and differs across seeds", () => {
+      expect(prepareFixture(80, 3).cachedHtml).toBe(prepareFixture(80, 3).cachedHtml);
+      expect(prepareFixture(80, 3).cachedHtml).not.toBe(prepareFixture(80, 4).cachedHtml);
     });
   });
 });
@@ -164,6 +213,36 @@ describe("run", () => {
       ).rejects.toThrow(/invalid Yjs update/);
     });
   });
+
+  describe("edge cases", () => {
+    it("cached mode with empty cached HTML still paints and hands over", async () => {
+      const f = fixture100();
+      const r = track(await run(root(), { mode: "cached", blocks: 100, cv: false }, { ...f, cachedHtml: "" }, fakeClock(), instant));
+      expect(r.firstPaintMs).toBeLessThan(r.interactiveMs);
+      expect(r.editor.state.doc.childCount).toBe(100);
+    });
+
+    it("leaves the cached HTML on screen when mounting fails, so the user isn't left with a blank page", async () => {
+      const el = root();
+      await expect(
+        run(el, { mode: "cached", blocks: 1, cv: false }, { bytes: new Uint8Array([9]), cachedHtml: "<p>still here</p>" }, fakeClock(), instant),
+      ).rejects.toThrow();
+      expect(el.querySelector(".cached")?.textContent).toBe("still here");
+    });
+
+    it("measures zero for every phase with a clock that never advances", async () => {
+      const r = track(await run(root(), { mode: "tiptap", blocks: 100, cv: false }, fixture100(), () => 42, instant));
+      expect(r.interactiveMs).toBe(0);
+      expect(r.phases).toEqual({ decodeMs: 0, validateMs: 0, buildMs: 0, paintMs: 0 });
+    });
+
+    it("runs twice into the same root, leaving two editors (callers must clear the root)", async () => {
+      const el = root();
+      track(await run(el, { mode: "tiptap", blocks: 100, cv: false }, fixture100(), fakeClock(), instant));
+      track(await run(el, { mode: "tiptap", blocks: 100, cv: false }, fixture100(), fakeClock(), instant));
+      expect(el.querySelectorAll(".ProseMirror")).toHaveLength(2);
+    });
+  });
 });
 
 describe("focusAt", () => {
@@ -201,6 +280,32 @@ describe("focusAt", () => {
     it("fails when there is no paragraph to type into", () => {
       const e = editorWith([{ type: "divider" }]);
       expect(() => focusAt(e, "top")).toThrow(/no paragraph/);
+    });
+  });
+
+  describe("edge cases", () => {
+    it("puts top, middle and end at the same place on a one-paragraph page", () => {
+      const e = editorWith([p("only")]);
+      const positions = (["top", "middle", "end"] as const).map((w) => focusAt(e, w));
+      expect(new Set(positions).size).toBe(1);
+    });
+
+    it("focuses inside an empty paragraph", () => {
+      const e = editorWith([{ type: "paragraph" }]);
+      const pos = focusAt(e, "top");
+      expect(e.state.doc.resolve(pos).parent.type.name).toBe("paragraph");
+      expect(e.state.doc.resolve(pos).parentOffset).toBe(0);
+    });
+
+    it("lands after emoji and RTL text, not inside a surrogate pair", () => {
+      const e = editorWith([p("שלום 👋🏽")]);
+      const pos = focusAt(e, "end");
+      expect(e.state.doc.resolve(pos).parentOffset).toBe("שלום 👋🏽".length);
+    });
+
+    it("ignores paragraphs nested inside other blocks (only top-level ones count)", () => {
+      const e = editorWith([{ type: "quote", content: [p("inner")] }, p("outer")]);
+      expect(e.state.doc.resolve(focusAt(e, "top")).parent.textContent).toBe("outer");
     });
   });
 });
@@ -249,6 +354,50 @@ describe("probeLatency", () => {
       typeChar(e);
       await Promise.resolve();
       expect(probe.samples).toEqual([]);
+    });
+  });
+
+  describe("edge cases", () => {
+    const fresh = () => {
+      const e = mountEditor({ element: root(), ydoc: jsonToYDoc({ type: "doc", content: [{ type: "paragraph" }] }) });
+      editors.push(e);
+      return e;
+    };
+
+    it("times from the latest beforeinput when two arrive before one change", async () => {
+      const e = fresh();
+      const probe = probeLatency(e, fakeClock(), instant);
+      e.view.dom.dispatchEvent(new Event("beforeinput", { bubbles: true })); // clock 5
+      e.view.dom.dispatchEvent(new Event("beforeinput", { bubbles: true })); // clock 10
+      e.commands.insertContent("x"); // end read: 15
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(probe.samples).toEqual([5]);
+    });
+
+    it("records one sample per input, even when one input causes two changes", async () => {
+      const e = fresh();
+      const probe = probeLatency(e, fakeClock(), instant);
+      e.view.dom.dispatchEvent(new Event("beforeinput", { bubbles: true }));
+      e.commands.insertContent("a");
+      e.commands.insertContent("b");
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(probe.samples).toHaveLength(1);
+    });
+
+    it("can be stopped twice, and two probes on one editor are independent", async () => {
+      const e = fresh();
+      const one = probeLatency(e, fakeClock(), instant);
+      const two = probeLatency(e, fakeClock(), instant);
+      one.stop();
+      one.stop();
+      typeChar(e);
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(one.samples).toEqual([]);
+      expect(two.samples).toHaveLength(1);
+      two.stop();
     });
   });
 });

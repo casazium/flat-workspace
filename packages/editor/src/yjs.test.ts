@@ -132,4 +132,240 @@ describe("Yjs body", () => {
       expect(() => measureYjs({ type: "doc", content: [] })).toThrow(DocumentError);
     });
   });
+
+  describe("edge cases", () => {
+    const roundTrip = (json: unknown) => yDocToDoc(decodeDoc(encodeDoc(jsonToYDoc(json))));
+    /** A snapshot plus two deltas, where the second delta depends on the first. */
+    function snapshotAndDeltas() {
+      const ydoc = jsonToYDoc(simple);
+      const snapshot = encodeDoc(ydoc);
+      const sv0 = Y.encodeStateVector(ydoc);
+      appendParagraph(ydoc, "c1", "c");
+      const sv1 = Y.encodeStateVector(ydoc);
+      const d1 = Y.encodeStateAsUpdate(ydoc, sv0);
+      appendParagraph(ydoc, "d1", "d");
+      const d2 = Y.encodeStateAsUpdate(ydoc, sv1);
+      return { snapshot, d1, d2 };
+    }
+
+    it("is idempotent when the same update is applied twice", () => {
+      const bytes = encodeDoc(jsonToYDoc(simple));
+      const twice = yDocToDoc(decodeDoc(bytes, bytes));
+      expect(twice.eq(parseDoc(simple))).toBe(true);
+      expect(twice.childCount).toBe(2);
+    });
+
+    it("converges when incremental updates arrive out of order", () => {
+      const { snapshot, d1, d2 } = snapshotAndDeltas();
+      const inOrder = yDocToDoc(decodeDoc(snapshot, d1, d2));
+      const outOfOrder = yDocToDoc(decodeDoc(snapshot, d2, d1));
+      expect(outOfOrder.textContent).toBe("helloworldc1d1");
+      expect(outOfOrder.eq(inOrder)).toBe(true);
+    });
+
+    it("rejects a delta without its base instead of reading it as an empty page", () => {
+      const { d2 } = snapshotAndDeltas();
+      expect(() => decodeDoc(d2)).toThrow(DocumentError);
+      expect(() => decodeDoc(d2)).toThrow(/incomplete Yjs history: an update depends on earlier updates that are missing/);
+    });
+
+    it("rejects a snapshot plus a delta whose middle delta is missing", () => {
+      const { snapshot, d2 } = snapshotAndDeltas();
+      expect(() => decodeDoc(snapshot, d2)).toThrow(/incomplete Yjs history/);
+    });
+
+    it("rejects a delete-only update whose deleted content was never received", () => {
+      const ydoc = jsonToYDoc(simple);
+      const base = encodeDoc(ydoc);
+      const sv = Y.encodeStateVector(ydoc);
+      const body = ydoc.getXmlFragment(BODY);
+      body.delete(0, 1);
+      const deleteOnly = Y.encodeStateAsUpdate(ydoc, sv);
+      expect(() => decodeDoc(deleteOnly)).toThrow(/incomplete Yjs history/);
+      // With its base it applies cleanly and removes the first paragraph.
+      expect(yDocToDoc(decodeDoc(base, deleteOnly)).textContent).toBe("world");
+    });
+
+    it("round-trips an empty Y.Doc: two bytes [0, 0] that read back as a new page", () => {
+      const bytes = encodeDoc(new Y.Doc());
+      expect(Array.from(bytes)).toEqual([0, 0]);
+      expect(yDocToDoc(decodeDoc(bytes)).eq(emptyDoc())).toBe(true);
+    });
+
+    it("round-trips the new-page document exactly", () => {
+      expect(yDocToDoc(decodeDoc(encodeDoc(docToYDoc(emptyDoc())))).toJSON()).toEqual({
+        type: "doc",
+        content: [{ type: "paragraph", attrs: { id: null } }],
+      });
+    });
+
+    it("reads an empty paragraph element as the new-page document", () => {
+      const ydoc = new Y.Doc();
+      ydoc.getXmlFragment(BODY).insert(0, [new Y.XmlElement("paragraph")]);
+      expect(yDocToDoc(ydoc).eq(emptyDoc())).toBe(true);
+    });
+
+    it("returns a fresh but equal empty document each time", () => {
+      expect(emptyDoc()).not.toBe(emptyDoc());
+      expect(emptyDoc().eq(emptyDoc())).toBe(true);
+    });
+
+    it("round-trips a single 1 MB text node", () => {
+      const text = "x".repeat(1024 * 1024);
+      const json = { type: "doc", content: [para(text, "big")] };
+      const bytes = encodeDoc(jsonToYDoc(json));
+      expect(bytes.length).toBeGreaterThan(1024 * 1024);
+      const back = yDocToDoc(decodeDoc(bytes));
+      expect(back.textContent).toHaveLength(1024 * 1024);
+      expect(back.eq(parseDoc(json))).toBe(true);
+    });
+
+    it("round-trips emoji, ZWJ sequences, astral letters, RTL, combining marks and zero-width characters", () => {
+      const text = "héllo 👨‍👩‍👧‍👦 שלום 𝔘𝔫𝔦 e\u0301 \u200b مرحبا";
+      expect(roundTrip({ type: "doc", content: [para(text, "u")] }).textContent).toBe(text);
+    });
+
+    it("round-trips whitespace-only text exactly", () => {
+      expect(roundTrip({ type: "doc", content: [para("  \t ", "w")] }).textContent).toBe("  \t ");
+    });
+
+    it("refuses to store a lone surrogate (it would come back from Yjs as U+FFFD)", () => {
+      const json = { type: "doc", content: [para("a\ud83db", "s")] };
+      expect(() => jsonToYDoc(json)).toThrow(/text must be well-formed UTF-16/);
+      expect(() => measureYjs(json, () => 0)).toThrow(/text must be well-formed UTF-16/);
+    });
+
+    // y-prosemirror stores inline atoms (mention, hardBreak) as XmlElements without marks. parseDoc therefore
+    // refuses marks on them, so they can never be silently lost on save.
+    it("refuses marks on mentions and hard breaks rather than losing them in Yjs", () => {
+      const withMarked = (inline: Record<string, unknown>) => ({
+        type: "doc",
+        content: [{ type: "paragraph", content: [{ type: "text", text: "a" }, inline] }],
+      });
+      const boldMention = withMarked({ type: "mention", attrs: { kind: "user", targetId: "u" }, marks: [{ type: "bold" }] });
+      const linkedBreak = withMarked({ type: "hardBreak", marks: [{ type: "link", attrs: { href: "https://a.com" } }] });
+      expect(() => jsonToYDoc(boldMention)).toThrow(/marks aren't allowed on mention/);
+      expect(() => jsonToYDoc(linkedBreak)).toThrow(/marks aren't allowed on hardBreak/);
+      expect(() => measureYjs(boldMention, () => 0)).toThrow(/marks aren't allowed/);
+      // Unmarked atoms next to marked text round-trip exactly.
+      const ok = {
+        type: "doc",
+        content: [
+          {
+            type: "paragraph",
+            content: [
+              { type: "text", text: "a", marks: [{ type: "bold" }] },
+              { type: "mention", attrs: { kind: "user", targetId: "u" } },
+              { type: "hardBreak" },
+            ],
+          },
+        ],
+      };
+      expect(roundTrip(ok).eq(parseDoc(ok))).toBe(true);
+    });
+
+    // KNOWN LIMITATION: decodeDoc does not check for trailing bytes; a valid update followed by junk is accepted.
+    // Acceptable: this is Yjs's own decoder behavior, and the content is still validated by yDocToDoc.
+    it("accepts a valid update followed by a trailing zero byte", () => {
+      const bytes = encodeDoc(jsonToYDoc(simple));
+      expect(yDocToDoc(decodeDoc(new Uint8Array([...bytes, 0]))).eq(parseDoc(simple))).toBe(true);
+    });
+
+    it("rejects a truncated update and a single zero byte", () => {
+      const bytes = encodeDoc(jsonToYDoc(simple));
+      expect(() => decodeDoc(bytes.slice(0, bytes.length - 3))).toThrow(/invalid Yjs update: Unexpected end of array/);
+      expect(() => decodeDoc(new Uint8Array([0]))).toThrow(/invalid Yjs update/);
+    });
+
+    it("rejects the whole list when a later update is bad, even after a good one", () => {
+      const bytes = encodeDoc(jsonToYDoc(simple));
+      expect(() => decodeDoc(bytes, new Uint8Array(0))).toThrow(/update must be non-empty bytes/);
+      expect(() => decodeDoc(bytes, [1, 2] as unknown as Uint8Array)).toThrow(/update must be non-empty bytes/);
+      expect(() => decodeDoc(bytes, new Uint8Array([1, 2, 3, 4, 5]))).toThrow(/invalid Yjs update/);
+    });
+
+    it("accepts a Node Buffer (a Uint8Array subclass)", () => {
+      expect(yDocToDoc(decodeDoc(Buffer.from(encodeDoc(jsonToYDoc(simple))))).childCount).toBe(2);
+    });
+
+    it("ignores other shared types and other fragments in the Y.Doc", () => {
+      const ydoc = jsonToYDoc(simple);
+      ydoc.getMap("meta").set("k", 1);
+      ydoc.getXmlFragment("other").insert(0, [new Y.XmlElement("whiteboard")]);
+      expect(yDocToDoc(decodeDoc(encodeDoc(ydoc))).eq(parseDoc(simple))).toBe(true);
+      const onlyOther = new Y.Doc();
+      onlyOther.getXmlFragment("other").insert(0, [new Y.XmlElement("paragraph")]);
+      expect(yDocToDoc(onlyOther).eq(emptyDoc())).toBe(true);
+    });
+
+    it("rejects remote text placed directly in the body (no block around it)", () => {
+      const ydoc = new Y.Doc();
+      ydoc.getXmlFragment(BODY).insert(0, [new Y.XmlText("loose")]);
+      expect(() => yDocToDoc(ydoc)).toThrow(/invalid Yjs body: Unknown node type: undefined/);
+    });
+
+    it("type-checks remote attributes: a string heading level is rejected, a number accepted", () => {
+      const heading = (level: unknown) => {
+        const ydoc = new Y.Doc();
+        const h = new Y.XmlElement("heading");
+        h.setAttribute("level", level as string);
+        ydoc.getXmlFragment(BODY).insert(0, [h]);
+        return ydoc;
+      };
+      expect(() => yDocToDoc(heading("2"))).toThrow(/doc\/0 \(heading\): level must be one of 1, 2, 3/);
+      expect(yDocToDoc(heading(2)).firstChild?.attrs["level"]).toBe(2);
+    });
+
+    it("rejects remote text with an unsafe link mark or an unknown mark", () => {
+      const withMark = (attrs: Record<string, unknown>) => {
+        const ydoc = new Y.Doc();
+        const p = new Y.XmlElement("paragraph");
+        const text = new Y.XmlText();
+        text.insert(0, "click", attrs);
+        p.insert(0, [text]);
+        ydoc.getXmlFragment(BODY).insert(0, [p]);
+        return ydoc;
+      };
+      expect(() => yDocToDoc(withMark({ link: { href: "javascript:alert(1)" } }))).toThrow(/doc\/0\/0 \(text\): link href must be/);
+      expect(() => yDocToDoc(withMark({ highlight: {} }))).toThrow(/invalid Yjs body: There is no mark type highlight/);
+    });
+
+    it("reads the same Y.Doc repeatedly with equal, separate results", () => {
+      const ydoc = jsonToYDoc(simple);
+      const first = yDocToDoc(ydoc);
+      const second = yDocToDoc(ydoc);
+      expect(first).not.toBe(second);
+      expect(first.eq(second)).toBe(true);
+    });
+
+    it("keeps an encoded snapshot unchanged by later edits to the source Y.Doc", () => {
+      const ydoc = jsonToYDoc(simple);
+      const bytes = encodeDoc(ydoc);
+      appendParagraph(ydoc, "after", "z");
+      expect(yDocToDoc(decodeDoc(bytes)).childCount).toBe(2);
+      expect(yDocToDoc(ydoc).childCount).toBe(3);
+    });
+
+    it("leaves the Y.Doc readable after a rejected remote edit is removed", () => {
+      const ydoc = jsonToYDoc(simple);
+      appendParagraph(ydoc, "copy", "a");
+      expect(() => yDocToDoc(ydoc)).toThrow(/duplicate block id "a"/);
+      const body = ydoc.getXmlFragment(BODY);
+      body.delete(body.length - 1, 1);
+      expect(yDocToDoc(ydoc).eq(parseDoc(simple))).toBe(true);
+    });
+
+    it("measures a one-block document and reads the clock exactly 8 times", () => {
+      let calls = 0;
+      const metrics = measureYjs({ type: "doc", content: [{ type: "paragraph" }] }, () => ++calls);
+      expect(calls).toBe(8);
+      expect(metrics).toEqual({ blocks: 1, encodedBytes: 27, loadMs: 1, encodeMs: 1, decodeMs: 1, readBackMs: 1 });
+    });
+
+    it("reports negative durations as-is when the injected clock goes backwards", () => {
+      let t = 100;
+      const metrics = measureYjs(simple, () => (t -= 5));
+      expect([metrics.loadMs, metrics.encodeMs, metrics.decodeMs, metrics.readBackMs]).toEqual([-5, -5, -5, -5]);
+    });
+  });
 });

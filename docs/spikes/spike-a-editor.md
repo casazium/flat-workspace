@@ -96,8 +96,34 @@ Where the time goes (median ms): decode 18–20, validate 9–10, build the edit
 - **Pasting a `javascript:` or `data:` link created a live link.** The schema's HTML parsing accepted any `href`; stored documents were protected by `parseDoc`, but paste bypassed it. Fixed: the link mark's parse rule drops unsafe URLs and keeps the text. Unit and Playwright tests cover both browsers.
 - **TipTap's `focus()` command defers focus to the next animation frame** on desktop, so keystrokes sent right after it were lost in Chromium. The harness focuses synchronously with `view.focus()`. The product editor will need the same care for keyboard shortcuts that move focus.
 
-## 4. Still to do
+## 4. Two users through Hocuspocus (2026-11-22)
 
-- Two clients editing through a local Hocuspocus server: merges and cursor presence.
-- Comments anchored to block ids, page-history hooks, slash menu and drag handles: estimate the custom work.
-- Write the decision record. The likely outcome: TipTap, with a partial-mount design for long pages added to M1.
+A spike Hocuspocus 4.9 server (`src/server.ts`) seeds each room with the generated page and validates the whole body after every change. TipTap mounts on the shared Y.Doc with `@tiptap/extension-collaboration-caret` for other users' cursors.
+
+Covered by Node tests (`server.test.ts`, `collab.test.ts`) and by Playwright with two or three real browser sessions in Chromium and WebKit (`e2e/collab.spec.ts`):
+
+- Typing in one browser appears in the other, and each user sees the other's labelled caret.
+- Two users typing at the same spot at the same moment keep every keystroke and converge to identical pages. Their characters may interleave (for example `ABBAABAB`), which is correct behavior for a CRDT. An earlier test that expected unbroken runs was wrong.
+- A user joining late sees everything typed before; rooms stay isolated; five clients editing at once converge.
+- A user name containing markup is refused before connecting, and caret labels are inserted as text nodes, so names can't inject markup.
+- An unreachable server shows an error, not an empty editor; a body that fails validation is never mounted.
+- The server detects a client pushing an unsafe link card or a duplicate block id, but only after the change is applied. Rejecting updates before they spread belongs to Spike C.
+
+## 5. Edge-case pass (2026-11-22)
+
+Edge-case suites became mandatory (`pnpm test-policy`). Writing them found real problems, now fixed:
+
+- **URL check:** embedded credentials (`https://bank.example@evil.example`), control and invisible characters inside URLs, `https:example.com` without slashes, and `mailto:` without an address were all accepted.
+- **Document validation:** whitespace-only block ids and mention targets were accepted, as were lone UTF-16 surrogates, untyped optional attributes, ragged tables, and list start numbers up to 1e300. A document nested 20,000 levels deep overflowed the stack; there's now a depth limit of 100, checked before ProseMirror recurses.
+- **Yjs:** an update whose earlier history was missing read back as an empty new page, silently. `decodeDoc` now refuses incomplete history.
+- **License audit:** `MIT WITH exception AND GPL-3.0-only` was classed as "review", so an exception could let GPL through. The classifier is now a real SPDX expression parser, which also fixes valid expressions that were wrongly denied: nested parentheses, lowercase ids, `WITH` inside `OR`.
+- **Clean-room check:** its exemption covered its own `package.json`. Now only its source files are exempt.
+- **Database schema:** whitespace-only ids, duplicate select-option ids, and board views without a grouping property were accepted.
+
+Smaller items were kept as documented known limitations in the tests.
+
+**Benchmarks re-run after the stricter validation** (same machine and method): validation costs about 1–2 ms more on desktop and 4–5 ms more at 4× throttle, and every conclusion above holds. Desktop interactive time is 104–146 ms; throttled Chromium is 420–586 ms. Heap measured 38–40 MB this time against about 52 MB earlier. Chromium's heap figure varies between runs, so treat both as rough, not as an improvement.
+
+## Outcome
+
+Decision record [0005](../decisions/0005-editor-tiptap.md): TipTap 3 on our own schema. It includes the custom-work estimate and the conditions it comes with, chief among them partial mounting for long pages in M1.

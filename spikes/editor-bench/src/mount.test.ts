@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import type { Editor } from "@tiptap/core";
+import { Extension, Mark, Node, type Editor } from "@tiptap/core";
 import { BODY, DocumentError, encodeDoc, jsonToYDoc, decodeDoc, yDocToDoc } from "@workspace/editor";
 import { generateDocument } from "@workspace/editor/fixtures";
 import { afterEach, describe, expect, it } from "vitest";
@@ -76,6 +76,13 @@ describe("mountEditor", () => {
       expect(editor.state.doc.firstChild?.type.name).toBe("paragraph");
     });
 
+    it("accepts behavior-only extensions", () => {
+      const extra = Extension.create({ name: "probe" });
+      const editor = mountEditor({ element: host(), ydoc: jsonToYDoc(simple), extensions: [extra] });
+      editors.push(editor);
+      expect(editor.extensionManager.extensions.map((e) => e.name)).toContain("probe");
+    });
+
     it("calls onValidated once, after validation and before the editor exists", () => {
       const element = host();
       const calls: boolean[] = [];
@@ -90,6 +97,15 @@ describe("mountEditor", () => {
   });
 
   describe("negative", () => {
+    it.each([
+      ["a new node", Node.create({ name: "whiteboard", group: "block" })],
+      ["a new mark", Mark.create({ name: "highlight" })],
+      ["an extension named like one of our nodes", Extension.create({ name: "paragraph" })],
+    ])("refuses extra extensions that would change the schema: %s", (_label, extra) => {
+      expect(() => mountEditor({ element: host(), ydoc: jsonToYDoc(simple), extensions: [extra] })).toThrow(/would change the document schema/);
+      expect(document.querySelector(".ProseMirror")).toBeNull();
+    });
+
     it("never calls onValidated for an invalid body", () => {
       const ydoc = new Y.Doc();
       ydoc.getXmlFragment(BODY).insert(0, [new Y.XmlElement("image")]);
@@ -123,6 +139,43 @@ describe("mountEditor", () => {
       const before = encodeDoc(ydoc);
       mount(ydoc, false);
       expect(yDocToDoc(decodeDoc(encodeDoc(ydoc))).eq(yDocToDoc(decodeDoc(before)))).toBe(true);
+    });
+  });
+
+  describe("edge cases", () => {
+    it("keeps the Yjs body intact after the editor is destroyed, and a new editor can mount it", () => {
+      const ydoc = jsonToYDoc(simple);
+      const first = mountEditor({ element: host(), ydoc });
+      first.commands.insertContentAt(first.state.doc.content.size, para("kept", "k"));
+      first.destroy();
+      expect(yDocToDoc(ydoc).lastChild?.textContent).toBe("kept");
+      const second = mount(ydoc);
+      expect(second.getText()).toContain("kept");
+    });
+
+    it("two editors on the same Y.Doc see each other's edits immediately", () => {
+      const ydoc = jsonToYDoc(simple);
+      const a = mount(ydoc);
+      const b = mount(ydoc);
+      a.commands.insertContentAt(0, para("shared", "s"));
+      expect(b.getText()).toContain("shared");
+    });
+
+    it("mounts text with emoji, RTL and only whitespace exactly", () => {
+      const text = "   שלום 👋🏽  ";
+      const editor = mount(jsonToYDoc({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text }] }] }));
+      expect(editor.state.doc.firstChild?.textContent).toBe(text);
+    });
+
+    it("validates before every mount, so a body broken after a successful mount is refused next time", () => {
+      const ydoc = jsonToYDoc(simple);
+      mount(ydoc).destroy();
+      ydoc.getXmlFragment(BODY).insert(0, [new Y.XmlElement("pageLink")]);
+      expect(() => mount(ydoc)).toThrow(/pageId is required/);
+    });
+
+    it("accepts an empty list of extra extensions", () => {
+      expect(mountEditor({ element: host(), ydoc: jsonToYDoc(simple), extensions: [] }).isEditable).toBe(true);
     });
   });
 });

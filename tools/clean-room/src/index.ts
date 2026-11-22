@@ -12,8 +12,8 @@ const API = /api\.notion\.com|@notionhq\b/i;
 const NAME = /notion/i;
 const PRODUCT_CODE = /^(apps|packages)\//;
 const MANIFEST = /(^|\/)(package\.json|pnpm-lock\.yaml)$/;
-/** This tool must spell out what it looks for. */
-const EXEMPT = /^tools\/clean-room\//;
+/** This tool must spell out what it looks for, in its source files only; its manifest is scanned like any other. */
+const EXEMPT = /^tools\/clean-room\/src\//;
 
 export function scanFile(file: string, content: string): Finding[] {
   if (EXEMPT.test(file)) return [];

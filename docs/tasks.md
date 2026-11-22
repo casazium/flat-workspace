@@ -12,7 +12,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 
 ## To do
 
-- [ ] **Spike A: editor (due at the week-2 gate).** TipTap 3 vs Lexical, both MIT, each with Yjs. TipTap's comments, history and DOCX export are paid Pro features: we build our own, and the license audit blocks `@tiptap-pro/*`.
+- [x] **Spike A: editor (due at the week-2 gate). Decided: TipTap 3 on our own schema, decision record 0005.** TipTap 3 vs Lexical, both MIT, each with Yjs. TipTap's comments, history and DOCX export are paid Pro features: we build our own, and the license audit blocks `@tiptap-pro/*`.
   - **Pass/fail on a 5,000-block page**
     - First paint of the visible blocks from a cached render under 150 ms
     - Fully interactive under 400 ms
@@ -23,22 +23,20 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
     - [x] Load the generated document into a Yjs document through `y-prosemirror`, with validation on the way out (`packages/editor/src/yjs.ts`); Node timings in [spikes/spike-a-editor.md](spikes/spike-a-editor.md)
     - [x] Wire the document into TipTap 3 through its collaboration extension, with TipTap built from our schema (`spikes/editor-bench`)
     - [x] ~~Wire the same document into Lexical~~ Set aside: Lexical's Yjs bindings can't read our stored format (spike log, section 2)
-    - [ ] Sync through a local Hocuspocus server
+    - [x] Sync through a local Hocuspocus server (`spikes/editor-bench/src/server.ts`)
     - [x] Build the fast-open path: paint cached HTML of the visible blocks first, then mount the editor
   - **Measure**
     - [x] Playwright benchmarks in Chromium and WebKit, plus Chromium at 4× CPU throttle (results in the spike log)
     - [x] Record first paint, time to interactive, per-phase timings, keystroke latency at three positions, and memory; 10 runs, median and p95
-    - [ ] Two clients editing the same page through Hocuspocus: confirm merges and cursor presence work
+    - [x] Two and three browsers editing the same page through Hocuspocus: merges, simultaneous typing, late joiners, room isolation and carets (spike log, section 4)
   - **Assess the custom work**
-    - [ ] Comments anchored to block ids, stored outside the Yjs document
-    - [ ] Hooks for snapshot-based page history
-    - [ ] Slash menu and block drag handles
+    - [x] Comments, page history, slash menu, drag handles and block ids estimated in decision record 0005
   - **Decide**
-    - [ ] Decision record in `docs/decisions/` with the numbers, license check and choice
-    - [ ] Desktop meets the targets; phone-class CPUs don't with a full mount (about 450–580 ms to interactive at 4× throttle). Add a partial-mount design for long pages to M1 (spike log, section 3)
-    - [ ] Add a CI check that only `packages/editor`, `apps/web` and `spikes/` import the chosen editor's packages
+    - [x] Decision record 0005 with the numbers, license check and choice
+    - [x] Desktop meets the targets; phone-class CPUs don't with a full mount (about 450–580 ms to interactive at 4× throttle). Partial mounting is a condition of decision 0005 for M1
+    - [x] `pnpm boundaries` in CI: only `packages/editor`, `apps/web` and `spikes/` may import `@tiptap/*`
 - [ ] **Spike B: row sync.** Zero vs PowerSync on a 10,000-row database with permission-scoped sync and offline edits. Filter and sort under 200 ms. Re-check PowerSync's license for the exact version. Decision record.
-- [ ] **Spike C: page bodies.** Hocuspocus with our own update log and snapshot compaction in Postgres (the stock database extension writes full state with no log); multiplex 50 documents over one socket.
+- [ ] **Spike C: page bodies.** Hocuspocus with our own update log and snapshot compaction in Postgres (the stock database extension writes full state with no log); multiplex 50 documents over one socket. Also: reject invalid client updates before they are applied and broadcast (Spike A's server only detects them afterwards).
 - [ ] **Open-format readers.** Markdown folders with YAML front matter (unified/remark), CSV with type inference (papaparse), HTML (cheerio). Print a first fidelity report on in-house golden files in `/fixtures/open-formats`.
 - [ ] **Formula grammar.** From the OASIS OpenFormula spec (ODF 1.3 Part 4), with 60 test formulas covering math, text, dates, logic and property references.
 - [ ] **iOS install test.** Home Screen install, `persist()` granted, IndexedDB survives 8 days without use.

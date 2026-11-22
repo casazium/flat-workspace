@@ -157,4 +157,135 @@ describe("schema", () => {
       ).toThrow();
     });
   });
+
+  describe("edge cases", () => {
+    it("allows an empty heading (inline*) at levels 1 and 3", () => {
+      for (const level of [1, 3]) {
+        const h = node({ type: "heading", attrs: { level } });
+        expect(() => h.check()).not.toThrow();
+        expect(h.content.size).toBe(0);
+        expect(toDOM({ type: "heading", attrs: { level } })).toEqual([`h${level}`, {}, 0]);
+      }
+    });
+
+    it("only parses h1 to h3 from HTML", () => {
+      expect(rules("heading").map((r) => r.tag)).toEqual(["h1", "h2", "h3"]);
+    });
+
+    // KNOWN LIMITATION: the schema itself does not limit heading levels; a level-4 heading built directly
+    // (not through parseDoc) renders as <h4>. Acceptable: parseDoc is the gate for every stored or remote document.
+    it("renders an out-of-range heading level verbatim when built without parseDoc", () => {
+      expect(toDOM({ type: "heading", attrs: { level: 4 } })).toEqual(["h4", {}, 0]);
+    });
+
+    it("keeps a code block of only whitespace and newlines exactly, and preserves whitespace when parsing", () => {
+      const code = node({ type: "code", content: [{ type: "text", text: "\n\n  \t\n" }] });
+      expect(() => code.check()).not.toThrow();
+      expect(code.textContent).toBe("\n\n  \t\n");
+      expect(rules("code")[0]?.preserveWhitespace).toBe("full");
+    });
+
+    it("allows an empty code block but rejects a hard break inside one (text* only)", () => {
+      expect(node({ type: "code" }).childCount).toBe(0);
+      expect(() => node({ type: "code", content: [{ type: "hardBreak" }] }).check()).toThrow(/Invalid content for node code/);
+    });
+
+    it("omits an empty-string language and icon when rendering", () => {
+      expect(toDOM({ type: "code", attrs: { language: "" } })).toEqual(["pre", {}, ["code", 0]]);
+      expect(toDOM({ type: "callout", attrs: { icon: "" }, content: [p()] })).toEqual(["aside", {}, 0]);
+    });
+
+    it("accepts a table with exactly one cell, and rejects an empty row or cell", () => {
+      const one = { type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", content: [p()] }] }] };
+      expect(() => node(one).check()).not.toThrow();
+      expect(node(one).firstChild?.firstChild?.attrs["header"]).toBe(false);
+      expect(() => node({ type: "tableRow", content: [] }).check()).toThrow(/tableRow/);
+      expect(() => node({ type: "tableCell", content: [] }).check()).toThrow(/tableCell/);
+    });
+
+    it("parses <td> with no attrs (header falls back to the default)", () => {
+      const td = rules("tableCell").find((r) => r.tag === "td");
+      expect(td?.attrs).toBeUndefined();
+      expect(td?.getAttrs).toBeUndefined();
+    });
+
+    it("renders an ordered list starting at 1 the same as one with start omitted", () => {
+      const li = [{ type: "listItem", content: [p()] }];
+      expect(toDOM({ type: "orderedList", attrs: { start: 1 }, content: li })).toEqual(["ol", {}, 0]);
+      expect(toDOM({ type: "orderedList", content: li })).toEqual(toDOM({ type: "orderedList", attrs: { start: 1 }, content: li }));
+      expect(toDOM({ type: "orderedList", attrs: { start: 2 }, content: li })).toEqual(["ol", { start: "2" }, 0]);
+    });
+
+    it("renders start 0 or the string \"1\" as an explicit start attribute (strict === 1 check)", () => {
+      const li = [{ type: "listItem", content: [p()] }];
+      expect(toDOM({ type: "orderedList", attrs: { start: 0 }, content: li })).toEqual(["ol", { start: "0" }, 0]);
+      expect(toDOM({ type: "orderedList", attrs: { start: "1" }, content: li })).toEqual(["ol", { start: "1" }, 0]);
+    });
+
+    it.each([
+      ["1", 1],
+      ["007", 7],
+      ["999999", 999_999],
+      ["1000000", 1_000_000],
+    ])("parses the plain decimal ol start %j as %s", (start, expected) => {
+      expect(getAttrs("orderedList", "ol", { start })).toEqual({ id: null, start: expected });
+    });
+
+    it.each([[" 3 "], [""], ["+2"], ["2.0"], ["Infinity"], ["0x10"], ["1e3"], ["-0"], ["٣"]])(
+      "falls back to 1 for the non-decimal ol start %j",
+      (start) => {
+        expect(getAttrs("orderedList", "ol", { start })).toEqual({ id: null, start: 1 });
+      },
+    );
+
+    it.each([
+      ["1000001", 1_000_000],
+      ["99999999999999999999", 1_000_000],
+      ["0", 1],
+      ["000", 1],
+    ])("clamps the ol start %j to %s", (start, expected) => {
+      expect(getAttrs("orderedList", "ol", { start })).toEqual({ id: null, start: expected });
+    });
+
+    it("treats data-checked case-sensitively: only exactly \"true\" checks a todo", () => {
+      expect(getAttrs("todo", "div[data-type=todo]", { "data-checked": "TRUE" })).toEqual({ id: null, checked: false });
+    });
+
+    it("omits falsy ids (empty string, 0) but keeps a whitespace-only id when rendering", () => {
+      expect(toDOM({ type: "paragraph", attrs: { id: "" } })).toEqual(["p", {}, 0]);
+      expect(toDOM({ type: "paragraph", attrs: { id: 0 } })).toEqual(["p", {}, 0]);
+      expect(toDOM({ type: "paragraph", attrs: { id: " " } })).toEqual(["p", { "data-id": " " }, 0]);
+    });
+
+    it("renders Unicode and emoji file names and mention targets verbatim", () => {
+      expect(toDOM({ type: "file", attrs: { attachmentId: "a", name: "📄 résumé.pdf" } })).toEqual([
+        "div",
+        { "data-type": "file", "data-attachment": "a" },
+        "📄 résumé.pdf",
+      ]);
+      expect(toDOM({ type: "mention", attrs: { kind: "page", targetId: "שלום" } })).toEqual([
+        "span",
+        { "data-type": "mention", "data-kind": "page", "data-target": "שלום" },
+      ]);
+    });
+
+    it("drops a link whose <a> has no href value, and keeps an uppercase-scheme href unchanged", () => {
+      const link = (schema.marks.link?.spec.parseDOM ?? [])[0] as TagParseRule;
+      expect(link.getAttrs?.(el({}) as never)).toBe(false);
+      expect(link.getAttrs?.(el({ href: "HTTPS://E.COM" }) as never)).toEqual({ href: "HTTPS://E.COM" });
+    });
+
+    it("makes links non-inclusive so typing at the end of a link does not extend it", () => {
+      expect(schema.marks.link?.spec.inclusive).toBe(false);
+    });
+
+    it("merges adjacent text nodes with the same marks into one", () => {
+      expect(node({ type: "code", content: [{ type: "text", text: "a" }, { type: "text", text: "b" }] }).childCount).toBe(1);
+    });
+
+    it("lets a list item hold a divider after its first paragraph, but rejects an empty quote", () => {
+      expect(() => node({ type: "listItem", content: [p(), { type: "divider" }] }).check()).not.toThrow();
+      expect(() => node({ type: "quote", content: [] }).check()).toThrow(/quote/);
+    });
+  });
 });

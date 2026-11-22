@@ -20,6 +20,18 @@ const idFrom = (dom: unknown) => ({ id: attr(dom, "data-id") });
 /** Heading levels the MVP supports. */
 export const HEADING_LEVELS = [1, 2, 3] as const;
 
+/** Largest ordered-list start we store; parseDoc enforces the same bound. */
+export const MAX_LIST_START = 1_000_000;
+
+/**
+ * Plain decimal digits only: "0x10", "1e3", "+2", " 3 " and "2.0" (all of which Number() accepts) fall back to 1.
+ * Digit strings are clamped to [1, MAX_LIST_START], so "0" becomes 1 and a 20-digit start becomes the cap.
+ */
+const parseListStart = (raw: string | null): number => {
+  if (raw === null || !/^\d+$/.test(raw)) return 1;
+  return Math.min(Math.max(Number(raw), 1), MAX_LIST_START);
+};
+
 const nodes: Record<string, NodeSpec> = {
   doc: { content: "block+" },
 
@@ -57,10 +69,7 @@ const nodes: Record<string, NodeSpec> = {
     parseDOM: [
       {
         tag: "ol",
-        getAttrs: (dom) => {
-          const start = Number(attr(dom, "start") ?? "1");
-          return { ...idFrom(dom), start: Number.isInteger(start) && start > 0 ? start : 1 };
-        },
+        getAttrs: (dom) => ({ ...idFrom(dom), start: parseListStart(attr(dom, "start")) }),
       },
     ],
     toDOM: (node): DOMOutputSpec => {

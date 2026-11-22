@@ -8,11 +8,16 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 - **Never use Notion technology.** No Notion API, SDK or packages; no code that handles Notion's file formats; no Notion workspaces, templates, assets, docs or UI copy; don't consult Notion's product when designing a feature. Importers handle open formats (Markdown, CSV, HTML) generically. `pnpm clean-room` must pass.
 - Notion's name may appear in marketing and in `docs/research`, never in product code (`apps/`, `packages/`).
 - Add a dependency only after checking its license against the allowlist and writing a decision record in `docs/decisions`. Never install from paid registries: `pnpm license-audit` blocks `@tiptap-pro/*` by name, and no exception can unblock it. Don't copy code from TipTap Pro docs or examples either; comments, history and DOCX export are ours to build.
-- **The document format is ours, not the editor's.** Page bodies are stored as Yjs documents holding a ProseMirror schema we define in `packages/editor`. Only `packages/editor` and `apps/web` may import `@tiptap/*`; storage, sync, import, export and every other package work with our schema, `prosemirror-*` and `y-prosemirror`. Never store TipTap's JSON output or TipTap-only attributes. Replacing TipTap must mean rewriting the editor wrapper, not migrating data.
+- **The document format is ours, not the editor's.** Page bodies are stored as Yjs documents holding a ProseMirror schema we define in `packages/editor`. Only `packages/editor`, `apps/web` and `spikes/` may import `@tiptap/*` (`pnpm boundaries` enforces it); storage, sync, import, export and every other package work with our schema, `prosemirror-*` and `y-prosemirror`. Never store TipTap's JSON output or TipTap-only attributes. Replacing TipTap must mean rewriting the editor wrapper, not migrating data.
 - Never add GPL, AGPL, SSPL, BUSL, FSL or source-available code, including transitive dependencies. `pnpm license-audit` must pass.
 - Rich text goes in Yjs; anything with rows goes in Postgres and the relational sync engine. Never put database rows in Yjs documents.
 - Permission checks happen on the server only. Every sync scope and document connection checks access, and revocation sends purge events.
-- **Testing is not optional.** Every test file has a `describe("positive", …)` suite (valid inputs, expected behavior) and a `describe("negative", …)` suite (invalid input, errors, edge cases, rejected paths); `pnpm test-policy` fails CI otherwise. Coverage is enforced per package in CI: 90% of lines, statements and functions, and 85% of branches. Never lower a threshold or exclude code to make a build pass; write the missing tests. Import changes must also not lower any construct's fidelity score.
+- **Testing is not optional.** Every test file has three suites, and `pnpm test-policy` fails CI otherwise:
+  - `describe("positive", …)`: valid inputs and expected behavior;
+  - `describe("negative", …)`: invalid input, errors and rejected paths;
+  - `describe("edge cases", …)`: boundaries (empty, one, maximum, just over), unusual but valid input (whitespace, Unicode, very long values), repeated or out-of-order calls, timing, and state left behind after a failure.
+
+  Make sure a test can actually fail: a test that passes by accident (asserting on a property that doesn't exist, polling for a condition that is already true) is worse than none. Coverage is enforced per package in CI: 90% of lines, statements and functions, and 85% of branches. Never lower a threshold or exclude code to make a build pass; write the missing tests. Import changes must also not lower any construct's fidelity score.
 - Keep the importer, formula engine, exporter and notifier in their own packages, with no UI imports.
 - Fixtures are written in-house. Never commit files a partner uploaded.
 - Prefer small pull requests that each leave the repo buildable and tested.
@@ -49,7 +54,8 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 ```bash
 pnpm install
 pnpm test            # vitest with coverage thresholds in every package
-pnpm test-policy     # every test file has positive and negative suites
+pnpm test-policy     # every test file has positive, negative and edge-case suites
+pnpm boundaries      # only packages/editor, apps/web and spikes/ import the editor library
 pnpm typecheck       # tsc --noEmit in every package
 pnpm license-audit   # fails on licenses outside the allowlist and on @tiptap-pro packages
 pnpm clean-room      # fails on Notion technology

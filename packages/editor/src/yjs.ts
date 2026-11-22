@@ -44,7 +44,7 @@ export function yDocToDoc(ydoc: Y.Doc): PMNode {
 /** Encode the whole document as one Yjs update (what the server stores as a snapshot). */
 export const encodeDoc = (ydoc: Y.Doc): Uint8Array => Y.encodeStateAsUpdate(ydoc);
 
-/** Rebuild a Y.Doc from one or more stored updates. Throws DocumentError on bytes that aren't a Yjs update. */
+/** Rebuild a Y.Doc from one or more stored updates. Throws DocumentError on bytes that aren't a Yjs update, or on updates whose earlier history is missing. */
 export function decodeDoc(...updates: Uint8Array[]): Y.Doc {
   if (updates.length === 0) throw new DocumentError("at least one update is required");
   const ydoc = new Y.Doc();
@@ -55,6 +55,11 @@ export function decodeDoc(...updates: Uint8Array[]): Y.Doc {
     } catch (error) {
       throw new DocumentError(`invalid Yjs update: ${(error as Error).message}`);
     }
+  }
+  // Yjs parks structs and deletes whose dependencies haven't arrived. If any remain, an earlier update is
+  // missing and the body would read as incomplete (often as an empty new page), so refuse it.
+  if (ydoc.store.pendingStructs !== null || ydoc.store.pendingDs !== null) {
+    throw new DocumentError("incomplete Yjs history: an update depends on earlier updates that are missing");
   }
   return ydoc;
 }

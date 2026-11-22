@@ -3,19 +3,19 @@ import { readFileSync } from "node:fs";
 
 /**
  * Testing policy (CLAUDE.md):
- * - every test file has a `describe("positive", …)` and a `describe("negative", …)` suite;
+ * - every test file has `describe("positive", …)`, `describe("negative", …)` and `describe("edge cases", …)` suites;
  * - every workspace package with source has tests, runs them with coverage, and uses the shared config;
  * - the shared coverage thresholds never drop below the floor.
  */
 export const FLOOR = { lines: 90, statements: 90, functions: 90, branches: 85 } as const;
 
+/** Suites every test file must contain (CLAUDE.md). */
+export const REQUIRED_SUITES = ["positive", "negative", "edge cases"] as const;
+
 const suite = (name: string) => new RegExp(`\\bdescribe\\(\\s*(["'\`])${name}\\1`);
 
 export function checkTestFile(file: string, content: string): string[] {
-  const problems: string[] = [];
-  if (!suite("positive").test(content)) problems.push(`${file}: missing describe("positive", …)`);
-  if (!suite("negative").test(content)) problems.push(`${file}: missing describe("negative", …)`);
-  return problems;
+  return REQUIRED_SUITES.filter((name) => !suite(name).test(content)).map((name) => `${file}: missing describe("${name}", …)`);
 }
 
 export type PackageInfo = {
@@ -125,7 +125,7 @@ export type RunResult = { code: 0 | 1; out: string[]; err: string[] };
 
 export function report(testFiles: number, problems: string[]): RunResult {
   if (problems.length === 0) {
-    return { code: 0, out: [`test-policy: ${testFiles} test files, all with positive and negative suites.`], err: [] };
+    return { code: 0, out: [`test-policy: ${testFiles} test files, all with positive, negative and edge-case suites.`], err: [] };
   }
   return {
     code: 1,

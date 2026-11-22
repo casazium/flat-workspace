@@ -73,3 +73,53 @@ test.describe("negative", () => {
     await expect(page.locator('.ProseMirror a[href^="javascript:"], .ProseMirror a[href^="data:"]')).toHaveCount(0);
   });
 });
+
+test.describe("edge cases", () => {
+  test("a one-block page loads and accepts typing", async ({ page }) => {
+    expect(await open(page, "mode=tiptap&blocks=1")).toBe("ready");
+    await expect(page.locator(".ProseMirror > *")).toHaveCount(1);
+    await page.evaluate(() => (window as unknown as { bench: Bench }).bench.focusAt("top"));
+    await page.keyboard.type("!");
+    await expect(page.locator(".ProseMirror")).toContainText("!");
+  });
+
+  test("typing at the very end of the 5,000-block page lands there", async ({ page }) => {
+    expect(await open(page, "mode=tiptap&blocks=5000")).toBe("ready");
+    await page.evaluate(() => (window as unknown as { bench: Bench }).bench.focusAt("end"));
+    await page.keyboard.type("THE-END");
+    const lastParagraphs = page.locator(".ProseMirror > p");
+    await expect(lastParagraphs.last()).toContainText("THE-END");
+  });
+
+  test("200 keystrokes typed with no delay all arrive, in order", async ({ page }) => {
+    expect(await open(page, "mode=tiptap&blocks=200")).toBe("ready");
+    await page.evaluate(() => (window as unknown as { bench: Bench }).bench.focusAt("top"));
+    const burst = "0123456789".repeat(20);
+    await page.keyboard.type(burst);
+    await expect(page.locator(".ProseMirror")).toContainText(burst);
+  });
+
+  test("emoji and right-to-left text type correctly", async ({ page }) => {
+    expect(await open(page, "mode=tiptap&blocks=5")).toBe("ready");
+    await page.evaluate(() => (window as unknown as { bench: Bench }).bench.focusAt("top"));
+    await page.keyboard.insertText("שלום 👋🏽");
+    await expect(page.locator(".ProseMirror")).toContainText("שלום 👋🏽");
+  });
+
+  test("pasting a link with surrounding whitespace in its href drops the link but keeps the text", async ({ page }) => {
+    expect(await open(page, "mode=tiptap&blocks=5")).toBe("ready");
+    await pasteHtml(page, '<a href=" javascript:alert(1)">spaced</a> <a href=" https://e.com ">padded</a>');
+    await expect(page.locator(".ProseMirror")).toContainText("spaced");
+    // The generated page has its own links, so check only the pasted text. A padded but otherwise safe
+    // URL is dropped too: isSafeUrl refuses surrounding whitespace rather than guessing.
+    await expect(page.locator(".ProseMirror a", { hasText: "spaced" })).toHaveCount(0);
+    await expect(page.locator(".ProseMirror a", { hasText: "padded" })).toHaveCount(0);
+    await expect(page.locator('.ProseMirror a[href*="javascript"]')).toHaveCount(0);
+  });
+
+  test("content-visibility mode renders the same page", async ({ page }) => {
+    expect(await open(page, "mode=cached&blocks=500&cv=1")).toBe("ready");
+    await expect(page.locator(".ProseMirror > *")).toHaveCount(500);
+    await expect(page.locator("#root")).toHaveClass(/cv/);
+  });
+});
