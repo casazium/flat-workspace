@@ -223,5 +223,18 @@ describe("write server", () => {
     it("refuses an empty body", async () => {
       expect((await post("alice", "")).status).toBe(400);
     });
+
+    it("closes the connection after refusing an oversized body, so the next request doesn't hang", async () => {
+      const big = await post("alice", { ops: [patch("db-a-r1", { title: "x".repeat(1_100_000) })] });
+      expect(big.status).toBe(400);
+      expect(big.headers.get("connection")).toBe("close");
+      const next = await post("alice", { ops: [patch("db-a-r1", { title: "after big" })] });
+      expect(next.status).toBe(200);
+    });
+
+    it("keeps the connection open after a fully read request", async () => {
+      const res = await post("alice", "");
+      expect(res.headers.get("connection")).not.toBe("close");
+    });
   });
 });

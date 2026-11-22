@@ -125,6 +125,9 @@ export function startWriteServer(pool: pg.Pool, port = 0): Promise<{ server: Ser
       const changed = await applyOps(pool, userId, parseOps(await readJson(req)));
       send(res, 200, { changed });
     } catch (error) {
+      // Replying before the request body was fully read leaves unread bytes on the socket; a keep-alive
+      // client reusing that connection would hang, so close it instead.
+      if (!req.complete) res.setHeader("connection", "close");
       if (error instanceof TokenError) send(res, 401, { error: error.message });
       else if (error instanceof WriteError) send(res, error.status, { error: error.message });
       else send(res, 500, { error: "internal error" });
