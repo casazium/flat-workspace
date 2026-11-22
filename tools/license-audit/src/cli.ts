@@ -26,7 +26,10 @@ if (violations.length === 0) {
 } else {
   console.error(`license-audit: ${violations.length} of ${total} packages need attention:`);
   for (const v of violations) {
-    console.error(`  ${v.verdict.toUpperCase().padEnd(6)} ${v.name}@${v.versions.join(",")}  (${v.license})`);
+    console.error(`  ${v.verdict.toUpperCase().padEnd(7)} ${v.name}@${v.versions.join(",")}  (${v.license})`);
+  }
+  if (violations.some((v) => v.verdict === "blocked")) {
+    console.error("BLOCKED packages come from paid registries and must be removed; exceptions don't apply.");
   }
   console.error("Allowed licenses and the review process are in CLAUDE.md. Record a decision before adding an exception.");
   process.exitCode = 1;

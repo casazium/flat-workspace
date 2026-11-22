@@ -7,7 +7,8 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 
 - **Never use Notion technology.** No Notion API, SDK or packages; no code that handles Notion's file formats; no Notion workspaces, templates, assets, docs or UI copy; don't consult Notion's product when designing a feature. Importers handle open formats (Markdown, CSV, HTML) generically. `pnpm clean-room` must pass.
 - Notion's name may appear in marketing and in `docs/research`, never in product code (`apps/`, `packages/`).
-- Add a dependency only after checking its license against the allowlist and writing a decision record in `docs/decisions`. Never install from paid registries such as `@tiptap-pro`.
+- Add a dependency only after checking its license against the allowlist and writing a decision record in `docs/decisions`. Never install from paid registries: `pnpm license-audit` blocks `@tiptap-pro/*` by name, and no exception can unblock it. Don't copy code from TipTap Pro docs or examples either; comments, history and DOCX export are ours to build.
+- **The document format is ours, not the editor's.** Page bodies are stored as Yjs documents holding a ProseMirror schema we define in `packages/editor`. Only `packages/editor` and `apps/web` may import `@tiptap/*`; storage, sync, import, export and every other package work with our schema, `prosemirror-*` and `y-prosemirror`. Never store TipTap's JSON output or TipTap-only attributes. Replacing TipTap must mean rewriting the editor wrapper, not migrating data.
 - Never add GPL, AGPL, SSPL, BUSL, FSL or source-available code, including transitive dependencies. `pnpm license-audit` must pass.
 - Rich text goes in Yjs; anything with rows goes in Postgres and the relational sync engine. Never put database rows in Yjs documents.
 - Permission checks happen on the server only. Every sync scope and document connection checks access, and revocation sends purge events.
@@ -49,7 +50,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 pnpm install
 pnpm test            # vitest in every package
 pnpm typecheck       # tsc --noEmit in every package
-pnpm license-audit   # fails on licenses outside the allowlist
+pnpm license-audit   # fails on licenses outside the allowlist and on @tiptap-pro packages
 pnpm clean-room      # fails on Notion technology
 ```
 

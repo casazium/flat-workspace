@@ -26,6 +26,14 @@ const ALIASES: Record<string, string> = {
   "MIT*": "MIT",
 };
 
+/**
+ * Packages from paid registries are blocked by name, whatever license they declare,
+ * and an exception can't unblock them. TipTap Pro (comments, history, DOCX, AI) is commercial.
+ */
+export const BLOCKED_PACKAGES = [/^@tiptap-pro\//];
+
+export const isBlocked = (name: string): boolean => BLOCKED_PACKAGES.some((re) => re.test(name));
+
 export type Verdict = "allow" | "review" | "deny";
 
 function classifyId(raw: string): Verdict {
@@ -55,14 +63,23 @@ export function classify(expression: string): Verdict {
 /** Shape of `pnpm licenses list --json`: license name → packages under it. */
 export type PnpmLicenses = Record<string, Array<{ name: string; versions: string[]; license?: string }>>;
 
-export type Violation = { name: string; versions: string[]; license: string; verdict: Exclude<Verdict, "allow"> };
+export type Violation = {
+  name: string;
+  versions: string[];
+  license: string;
+  verdict: Exclude<Verdict, "allow"> | "blocked";
+};
 
-/** Packages whose license is not allowed and that have no recorded exception. */
+/** Blocked packages, plus packages whose license is not allowed and that have no recorded exception. */
 export function audit(report: PnpmLicenses, exceptions: Record<string, string> = {}): Violation[] {
   const violations: Violation[] = [];
   for (const [group, pkgs] of Object.entries(report)) {
     for (const pkg of pkgs) {
       const license = pkg.license ?? group;
+      if (isBlocked(pkg.name)) {
+        violations.push({ name: pkg.name, versions: pkg.versions, license, verdict: "blocked" });
+        continue;
+      }
       const verdict = classify(license);
       if (verdict === "allow" || pkg.name in exceptions) continue;
       violations.push({ name: pkg.name, versions: pkg.versions, license, verdict });

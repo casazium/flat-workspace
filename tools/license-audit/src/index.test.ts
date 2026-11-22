@@ -39,4 +39,15 @@ describe("audit", () => {
   it("skips packages with a recorded exception", () => {
     expect(audit(report, { c: "docs/decisions/0002" }).map((v) => v.name)).toEqual(["b"]);
   });
+
+  it("blocks TipTap Pro packages even when they declare MIT or have an exception", () => {
+    const pro = {
+      MIT: [
+        { name: "@tiptap/core", versions: ["3.0.0"], license: "MIT" },
+        { name: "@tiptap-pro/extension-comments", versions: ["3.0.0"], license: "MIT" },
+      ],
+    };
+    const result = audit(pro, { "@tiptap-pro/extension-comments": "no" });
+    expect(result.map((v) => [v.name, v.verdict])).toEqual([["@tiptap-pro/extension-comments", "blocked"]]);
+  });
 });
