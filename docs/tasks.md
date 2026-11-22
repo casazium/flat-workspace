@@ -19,3 +19,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [ ] **iOS install test.** Home Screen install, `persist()` granted, IndexedDB survives 8 days without use.
 - [ ] **Staging** with seeded demo data.
 - [ ] **Non-code week-0 items:** counsel on the clean-room policy and trademark search; 10 design-partner interviews.
+
+## After the beta
+
+- [ ] **Spike D: desktop shell.** Tauri vs Electron (both MIT). Wrap the web app in each and run the offline-cache tests (cached pages and databases survive restarts; offline edits merge on reconnect) and the 5,000-block editor test on macOS, Windows and Linux. Tauri uses the system web engine (WebKit on macOS and Linux, where our storage risks are); Electron bundles Chromium and can use native SQLite through Node. Pick Tauri if WebKit storage proves reliable, Electron if not. Record installer size, memory use and auto-update support. Decision record.

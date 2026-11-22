@@ -204,7 +204,7 @@ The MVP tests one thing: will a 10-to-50-person team on a per-seat tool switch w
 | Import and export | Import from Markdown (CommonMark and GFM), CSV and HTML; Markdown plus YAML export that round-trips | DOCX and OPML import |
 | AI | Managed AI at cost; own provider key or OpenAI-compatible local endpoint; chat and inline assist; MCP server with scoped tokens on every plan | Agent builder, scheduled agents |
 | Offline | Instant open of recently used pages and databases; offline edits queue and merge | Whole-workspace "available offline" with a storage budget |
-| Platforms | Responsive web, installable PWA (Home Screen install prompt on iOS) | Native mobile, Tauri desktop |
+| Platforms | Responsive web, installable PWA (Home Screen install prompt on iOS) | Native mobile; a desktop app (Tauri or Electron, decided by a post-beta spike) |
 | Billing | Stripe subscriptions at flat workspace prices | Invoicing, enterprise contracts |
 
 Added since v1, because their absence blocks migration: the notifications inbox with email and Slack, embeds as link cards, starter templates, and a clear definition of what guests can do.
@@ -495,6 +495,7 @@ The top three risks are now whether teams will move without a direct importer, r
 - Hosting: one US region at launch, EU region when a partner requires it?
 - Brand name, domain and trademark check
 - Is 20 weeks with 4 engineers affordable, or do we cut databases to table view only?
+- Desktop app after the beta: Tauri or Electron? Tauri is far smaller and uses the system web engine, which means WebKit on macOS and Linux, where our offline-storage risks are. Electron bundles Chromium, so it behaves the same everywhere and can use native SQLite through Node. Both are MIT-licensed. A spike runs both through the offline-cache and 5,000-block editor tests: Tauri wins if WebKit storage proves reliable, Electron if not. (post-beta spike)
 
 ## Claude Code handoff
 
