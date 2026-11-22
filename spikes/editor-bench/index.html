@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Spike A editor bench</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 760px; padding: 24px; }
+      .ProseMirror { outline: none; white-space: pre-wrap; }
+      .cv .ProseMirror > * { content-visibility: auto; contain-intrinsic-size: auto 28px; }
+      #status:empty { display: none; }
+      #status { color: #b00020; font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <div id="status"></div>
+    <div id="root"></div>
+    <script type="module" src="/src/bin.ts"></script>
+  </body>
+</html>

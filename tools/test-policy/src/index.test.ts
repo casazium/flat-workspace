@@ -164,17 +164,42 @@ describe("checkRepo", () => {
     "packages/a/src/a.ts": "export const a = 1;",
     "packages/a/src/a.test.ts": both,
     "docs/notes.test.ts": "not checked",
+    "docs/notes.spec.ts": "not checked",
   };
   const read = (p: string) => repo[p];
   const files = Object.keys(repo);
+  const spike = {
+    "spikes/s/package.json": goodPkg.packageJson,
+    "spikes/s/vitest.config.ts": goodPkg.vitestConfig,
+    "spikes/s/src/s.ts": "export const s = 1;",
+    "spikes/s/src/s.test.ts": both,
+    "spikes/s/e2e/app.spec.ts": 'test.describe("positive", f); test.describe("negative", f);',
+  };
 
   describe("positive", () => {
     it("passes a compliant repository", () => {
       expect(checkRepo(files, read)).toEqual([]);
     });
+
+    it("checks spikes and Playwright spec files too, accepting test.describe suites", () => {
+      const withSpike: Record<string, string> = { ...repo, ...spike };
+      expect(checkRepo(Object.keys(withSpike), (p) => withSpike[p])).toEqual([]);
+      expect(packageDirs(Object.keys(withSpike))).toContain("spikes/s");
+    });
   });
 
   describe("negative", () => {
+    it("flags a spike spec file without a negative suite", () => {
+      const withSpike: Record<string, string> = { ...repo, ...spike, "spikes/s/e2e/app.spec.ts": 'test.describe("positive", f)' };
+      expect(checkRepo(Object.keys(withSpike), (p) => withSpike[p])).toEqual(['spikes/s/e2e/app.spec.ts: missing describe("negative", …)']);
+    });
+
+    it("flags a spike with source but no unit tests", () => {
+      const withSpike: Record<string, string> = { ...repo, ...spike };
+      delete withSpike["spikes/s/src/s.test.ts"];
+      expect(checkRepo(Object.keys(withSpike), (p) => withSpike[p])).toEqual(["spikes/s: has source files but no tests"]);
+    });
+
     it("collects problems from thresholds, test files and packages", () => {
       const broken = { ...repo, "vitest.shared.ts": "", "packages/a/src/a.test.ts": "" };
       const problems = checkRepo(Object.keys(broken), (p) => broken[p as keyof typeof broken]);
@@ -233,8 +258,8 @@ describe("readerFor", () => {
 
 describe("countTestFiles and report", () => {
   describe("positive", () => {
-    it("counts .test.ts and .test.tsx files", () => {
-      expect(countTestFiles(["a.test.ts", "b.test.tsx", "c.ts", "test.ts"])).toBe(2);
+    it("counts .test and .spec files, ts and tsx", () => {
+      expect(countTestFiles(["a.test.ts", "b.test.tsx", "e.spec.ts", "c.ts", "test.ts", "spec.ts"])).toBe(3);
     });
 
     it("passes with a summary when there are no problems", () => {

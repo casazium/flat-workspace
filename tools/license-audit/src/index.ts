@@ -72,7 +72,20 @@ export type Violation = {
   verdict: Exclude<Verdict, "allow"> | "blocked";
 };
 
-/** Blocked packages, plus packages whose license is not allowed and that have no recorded exception. */
+/**
+ * True when exceptions.json records a decision for this package. A key ending in "*" matches by prefix,
+ * for packages that ship one native binary per platform (lightningcss-darwin-arm64, lightningcss-linux-x64-gnu, …).
+ */
+export function hasException(name: string, exceptions: Record<string, string>): boolean {
+  return Object.keys(exceptions).some((key) =>
+    key.endsWith("*") ? key.length > 1 && name.startsWith(key.slice(0, -1)) : key === name,
+  );
+}
+
+/**
+ * Blocked packages, plus packages whose license is not allowed. An exception covers only licenses
+ * under review (MPL, LGPL); denied licenses and blocked packages can't be excepted (CLAUDE.md).
+ */
 export function audit(report: PnpmLicenses, exceptions: Record<string, string> = {}): Violation[] {
   const violations: Violation[] = [];
   for (const [group, pkgs] of Object.entries(report)) {
@@ -83,7 +96,7 @@ export function audit(report: PnpmLicenses, exceptions: Record<string, string> =
         continue;
       }
       const verdict = classify(license);
-      if (verdict === "allow" || pkg.name in exceptions) continue;
+      if (verdict === "allow" || (verdict === "review" && hasException(pkg.name, exceptions))) continue;
       violations.push({ name: pkg.name, versions: pkg.versions, license, verdict });
     }
   }

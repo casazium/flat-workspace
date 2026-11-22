@@ -21,22 +21,22 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
     - [x] Define our own ProseMirror schema for every MVP block type in `packages/editor` (paragraph, headings, lists, to-dos, toggles, quotes, code, callouts, dividers, images and files, tables, page links, mentions, link cards). The schema is the stored format; neither editor's JSON is stored (see CLAUDE.md). Validation in `parseDoc`; decision record 0003.
     - [x] Generate a synthetic 5,000-block document that mixes all block types, written in-house (`generateDocument` in `packages/editor/src/fixtures.ts`, deterministic by seed)
     - [x] Load the generated document into a Yjs document through `y-prosemirror`, with validation on the way out (`packages/editor/src/yjs.ts`); Node timings in [spikes/spike-a-editor.md](spikes/spike-a-editor.md)
-    - [ ] Wire the document into TipTap 3 through its collaboration extension and `y-prosemirror`
-    - [ ] Wire the same document into Lexical through its Yjs binding; note any schema mapping Lexical needs
-    - [ ] Sync both through a local Hocuspocus server
-    - [ ] Build the fast-open path: paint cached HTML of the visible blocks first, then mount the editor
+    - [x] Wire the document into TipTap 3 through its collaboration extension, with TipTap built from our schema (`spikes/editor-bench`)
+    - [x] ~~Wire the same document into Lexical~~ Set aside: Lexical's Yjs bindings can't read our stored format (spike log, section 2)
+    - [ ] Sync through a local Hocuspocus server
+    - [x] Build the fast-open path: paint cached HTML of the visible blocks first, then mount the editor
   - **Measure**
-    - [ ] Playwright benchmarks in Chromium and WebKit (WebKit matters for iOS and a possible Tauri desktop app)
-    - [ ] Record first paint, time to interactive, keystroke latency at three positions, and memory use; run each 10 times and report the median and p95
-    - [ ] Two clients editing the same page: confirm merges and cursor presence work
+    - [x] Playwright benchmarks in Chromium and WebKit, plus Chromium at 4× CPU throttle (results in the spike log)
+    - [x] Record first paint, time to interactive, per-phase timings, keystroke latency at three positions, and memory; 10 runs, median and p95
+    - [ ] Two clients editing the same page through Hocuspocus: confirm merges and cursor presence work
   - **Assess the custom work**
     - [ ] Comments anchored to block ids, stored outside the Yjs document
     - [ ] Hooks for snapshot-based page history
     - [ ] Slash menu and block drag handles
   - **Decide**
     - [ ] Decision record in `docs/decisions/` with the numbers, license check and choice
-    - [ ] If neither editor meets 150 ms, plan to render only the visible part of the page and mount the rest later, as an M1 work item
-    - [ ] Add a CI check that only `packages/editor` and `apps/web` import the chosen editor's packages
+    - [ ] Desktop meets the targets; phone-class CPUs don't with a full mount (about 450–580 ms to interactive at 4× throttle). Add a partial-mount design for long pages to M1 (spike log, section 3)
+    - [ ] Add a CI check that only `packages/editor`, `apps/web` and `spikes/` import the chosen editor's packages
 - [ ] **Spike B: row sync.** Zero vs PowerSync on a 10,000-row database with permission-scoped sync and offline edits. Filter and sort under 200 ms. Re-check PowerSync's license for the exact version. Decision record.
 - [ ] **Spike C: page bodies.** Hocuspocus with our own update log and snapshot compaction in Postgres (the stock database extension writes full state with no log); multiplex 50 documents over one socket.
 - [ ] **Open-format readers.** Markdown folders with YAML front matter (unified/remark), CSV with type inference (papaparse), HTML (cheerio). Print a first fidelity report on in-house golden files in `/fixtures/open-formats`.

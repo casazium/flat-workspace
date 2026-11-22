@@ -1,4 +1,4 @@
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -63,8 +63,12 @@ describe("loadReport", () => {
 
 describe("loadExceptions", () => {
   describe("positive", () => {
-    it("reads the committed exceptions file", () => {
-      expect(loadExceptions(new URL("../exceptions.json", import.meta.url))).toEqual({});
+    it("reads the committed exceptions file, and every entry points at a decision record that exists", () => {
+      const committed = loadExceptions(new URL("../exceptions.json", import.meta.url));
+      for (const [pkg, record] of Object.entries(committed)) {
+        expect(record, pkg).toMatch(/^docs\/decisions\/\d{4}-.+\.md$/);
+        expect(existsSync(new URL(`../../../${record}`, import.meta.url)), `${pkg} → ${record}`).toBe(true);
+      }
     });
 
     it("reads package-to-decision mappings", () => {

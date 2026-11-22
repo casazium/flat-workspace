@@ -1,20 +1,11 @@
 import type { Node as PMNode } from "prosemirror-model";
 import { HEADING_LEVELS, MENTION_KINDS, schema } from "./schema.ts";
+import { isSafeUrl } from "./url.ts";
+
+export { isSafeUrl };
 
 export class DocumentError extends Error {
   override name = "DocumentError";
-}
-
-const SAFE_PROTOCOLS = new Set(["http:", "https:", "mailto:"]);
-
-/** True for absolute http, https and mailto URLs. Rejects javascript:, data:, relative and malformed URLs. */
-export function isSafeUrl(value: unknown): value is string {
-  if (typeof value !== "string" || value.trim() !== value || value === "") return false;
-  try {
-    return SAFE_PROTOCOLS.has(new URL(value).protocol);
-  } catch {
-    return false;
-  }
 }
 
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v.length > 0;

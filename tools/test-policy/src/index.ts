@@ -69,7 +69,7 @@ export function checkThresholds(shared: string | undefined): string[] {
 /** Workspace package directories (apps/x, packages/x, tools/x) found by their package.json. */
 export function packageDirs(files: string[]): string[] {
   return files
-    .map((f) => /^((?:apps|packages|tools)\/[^/]+)\/package\.json$/.exec(f)?.[1])
+    .map((f) => /^((?:apps|packages|tools|spikes)\/[^/]+)\/package\.json$/.exec(f)?.[1])
     .filter((d): d is string => d !== undefined)
     .sort();
 }
@@ -79,7 +79,7 @@ export type Read = (repoPath: string) => string | undefined;
 export function checkRepo(files: string[], read: Read): string[] {
   const problems = checkThresholds(read("vitest.shared.ts"));
   for (const file of files) {
-    if (/^(apps|packages|tools)\/.+\.test\.tsx?$/.test(file)) problems.push(...checkTestFile(file, read(file) ?? ""));
+    if (/^(apps|packages|tools|spikes)\/.+\.(test|spec)\.tsx?$/.test(file)) problems.push(...checkTestFile(file, read(file) ?? ""));
   }
   for (const dir of packageDirs(files)) {
     problems.push(
@@ -119,7 +119,7 @@ export const readerFor =
     }
   };
 
-export const countTestFiles = (files: string[]): number => files.filter((f) => /\.test\.tsx?$/.test(f)).length;
+export const countTestFiles = (files: string[]): number => files.filter((f) => /\.(test|spec)\.tsx?$/.test(f)).length;
 
 export type RunResult = { code: 0 | 1; out: string[]; err: string[] };
 

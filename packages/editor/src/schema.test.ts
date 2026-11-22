@@ -123,6 +123,14 @@ describe("schema", () => {
       expect(() => node({ type: "whiteboard" })).toThrow(RangeError);
     });
 
+    it.each([["javascript:alert(1)"], ["JAVASCRIPT:alert(1)"], ["data:text/html,<b>x</b>"], ["vbscript:x"], ["/relative"], [" https://e.com"]])(
+      "drops the link (keeps the text) when pasted HTML has href %j",
+      (href) => {
+        const link = (schema.marks.link?.spec.parseDOM ?? [])[0] as TagParseRule;
+        expect(link.getAttrs?.(el({ href }) as never)).toBe(false);
+      },
+    );
+
     it("requires attributes that have no default when an attrs object is given", () => {
       expect(() => node({ type: "file", attrs: { attachmentId: "a" } })).toThrow(/name/);
       expect(() => node({ type: "mention", attrs: { kind: "user" } })).toThrow(/targetId/);

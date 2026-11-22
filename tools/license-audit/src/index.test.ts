@@ -1,5 +1,29 @@
 import { describe, expect, it } from "vitest";
-import { audit, classify, isBlocked } from "./index.ts";
+import { audit, classify, hasException, isBlocked } from "./index.ts";
+
+describe("hasException", () => {
+  describe("positive", () => {
+    it("matches an exact name", () => {
+      expect(hasException("lightningcss", { lightningcss: "0004" })).toBe(true);
+    });
+
+    it("matches by prefix when the key ends in *", () => {
+      const ex = { "lightningcss*": "0004" };
+      expect(hasException("lightningcss", ex)).toBe(true);
+      expect(hasException("lightningcss-darwin-arm64", ex)).toBe(true);
+      expect(hasException("lightningcss-linux-x64-gnu", ex)).toBe(true);
+    });
+  });
+
+  describe("negative", () => {
+    it("doesn't match other names, partial exact keys, or a bare *", () => {
+      expect(hasException("lightningcss-x", { lightningcss: "0004" })).toBe(false);
+      expect(hasException("css-lightning", { "lightningcss*": "0004" })).toBe(false);
+      expect(hasException("anything", { "*": "nope" })).toBe(false);
+      expect(hasException("x", {})).toBe(false);
+    });
+  });
+});
 
 describe("classify", () => {
   describe("positive", () => {
@@ -143,6 +167,10 @@ describe("audit", () => {
       };
       const result = audit(pro, { "@tiptap-pro/extension-comments": "no" });
       expect(result.map((v) => [v.name, v.verdict])).toEqual([["@tiptap-pro/extension-comments", "blocked"]]);
+    });
+
+    it("never lets an exception cover a denied license", () => {
+      expect(audit(report, { b: "docs/decisions/9999", "b*": "x" }).map((v) => v.name)).toEqual(["b", "c"]);
     });
 
     it("denies a package filed under an unknown group with no license field", () => {

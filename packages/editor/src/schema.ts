@@ -1,4 +1,5 @@
 import { Schema, type DOMOutputSpec, type Node as PMNode, type NodeSpec, type TagParseRule } from "prosemirror-model";
+import { isSafeUrl } from "./url.ts";
 
 /**
  * Our document format (CLAUDE.md: "The document format is ours, not the editor's").
@@ -241,7 +242,17 @@ export const schema = new Schema({
     link: {
       attrs: { href: {} },
       inclusive: false,
-      parseDOM: [{ tag: "a[href]", getAttrs: (dom) => ({ href: attr(dom, "href") }) }],
+      // Pasted or imported HTML: keep the text but drop the link when the URL isn't http, https or mailto,
+      // so a javascript: or data: link can never enter a document. parseDoc enforces the same for stored ones.
+      parseDOM: [
+        {
+          tag: "a[href]",
+          getAttrs: (dom) => {
+            const href = attr(dom, "href");
+            return isSafeUrl(href) ? { href } : false;
+          },
+        },
+      ],
       toDOM: (mark) => ["a", { href: String(mark.attrs["href"]), rel: "noopener noreferrer nofollow" }, 0],
     },
   },
