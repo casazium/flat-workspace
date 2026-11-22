@@ -1,0 +1,68 @@
+# CLAUDE.md
+
+A block-based team workspace with flat per-workspace pricing, open formats in and out, and AI at cost.
+The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md). Open week 0–2 work is in [docs/tasks.md](docs/tasks.md).
+
+## Standing rules
+
+- **Never use Notion technology.** No Notion API, SDK or packages; no code that handles Notion's file formats; no Notion workspaces, templates, assets, docs or UI copy; don't consult Notion's product when designing a feature. Importers handle open formats (Markdown, CSV, HTML) generically. `pnpm clean-room` must pass.
+- Notion's name may appear in marketing and in `docs/research`, never in product code (`apps/`, `packages/`).
+- Add a dependency only after checking its license against the allowlist and writing a decision record in `docs/decisions`. Never install from paid registries such as `@tiptap-pro`.
+- Never add GPL, AGPL, SSPL, BUSL, FSL or source-available code, including transitive dependencies. `pnpm license-audit` must pass.
+- Rich text goes in Yjs; anything with rows goes in Postgres and the relational sync engine. Never put database rows in Yjs documents.
+- Permission checks happen on the server only. Every sync scope and document connection checks access, and revocation sends purge events.
+- Every feature ships with tests. Import changes must not lower any construct's fidelity score.
+- Keep the importer, formula engine, exporter and notifier in their own packages, with no UI imports.
+- Fixtures are written in-house. Never commit files a partner uploaded.
+- Prefer small pull requests that each leave the repo buildable and tested.
+- Don't copy another product's name, branding or proprietary assets.
+
+## License policy
+
+- Allow: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, PostgreSQL, Unlicense, CC0-1.0.
+- Review manually: MPL-2.0, LGPL (any version). Record the decision, then add the package to `tools/license-audit/exceptions.json`.
+- Deny everything else, including GPL, AGPL, SSPL, BUSL, FSL, Elastic License and "commercial or GPL" dual licenses.
+
+## Repository layout
+
+```text
+/apps/web               React + Vite client (PWA)                       (not yet created)
+/apps/server            Fastify API, MCP endpoint, import jobs          (not yet created)
+/apps/sync              Hocuspocus service for page bodies              (not yet created)
+/apps/zero-cache        Relational sync service (Zero or PowerSync)     (not yet created)
+/packages/schema        Block, property and view types; Zod schemas
+/packages/editor        Editor wrapper and block definitions            (not yet created)
+/packages/import        Open-format readers, intermediate form, fidelity score (not yet created)
+/packages/export        Markdown + YAML exporter and re-importer        (not yet created)
+/packages/formula       OpenFormula-based parser, type checker, evaluator (not yet created)
+/packages/notify        Notification inbox, email and Slack delivery    (not yet created)
+/docs/decisions         One decision record per dependency or design choice
+/docs/research          Market research and competitor notes
+/tools/license-audit    pnpm licenses JSON + allowlist check
+/tools/clean-room       No Notion packages or API domains; no Notion names in apps or packages
+/fixtures/open-formats  Golden-file workspaces written in-house          (not yet created)
+```
+
+## Commands
+
+```bash
+pnpm install
+pnpm test            # vitest in every package
+pnpm typecheck       # tsc --noEmit in every package
+pnpm license-audit   # fails on licenses outside the allowlist
+pnpm clean-room      # fails on Notion technology
+```
+
+TypeScript runs directly on Node 24+ (type stripping), so tools have no build step. Use only erasable TypeScript syntax (no enums, namespaces or parameter properties) and `.ts` extensions in relative imports.
+
+## Definition of done for each milestone
+
+- acceptance criteria pass in CI
+- the license audit and clean-room check are clean
+- a short demo script exists
+- decision records are up to date
+- the fidelity score has not dropped
+
+## Working mode
+
+Plan each milestone first and get the plan reviewed, then build in small steps. Run the tests, the license audit and the clean-room check after every change.
