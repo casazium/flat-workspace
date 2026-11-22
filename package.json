@@ -8,11 +8,13 @@
   "scripts": {
     "test": "turbo run test",
     "typecheck": "turbo run typecheck",
-    "license-audit": "node tools/license-audit/src/cli.ts",
-    "clean-room": "node tools/clean-room/src/cli.ts"
+    "license-audit": "node tools/license-audit/src/bin.ts",
+    "clean-room": "node tools/clean-room/src/bin.ts",
+    "test-policy": "node tools/test-policy/src/bin.ts"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",
+    "@vitest/coverage-v8": "3.2.7",
     "turbo": "^2.5.6",
     "typescript": "^5.9.2",
     "vitest": "^3.2.4"

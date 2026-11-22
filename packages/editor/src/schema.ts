@@ -1,0 +1,251 @@
+import { Schema, type DOMOutputSpec, type Node as PMNode, type NodeSpec, type TagParseRule } from "prosemirror-model";
+
+/**
+ * Our document format (CLAUDE.md: "The document format is ours, not the editor's").
+ * Page bodies are stored as Yjs documents holding this ProseMirror schema. No editor's own JSON is ever stored.
+ *
+ * Every block node carries an `id` attribute so comments can anchor to blocks outside the Yjs document.
+ * The editor assigns ids; `null` means "not assigned yet".
+ */
+
+type El = { getAttribute(name: string): string | null };
+const attr = (dom: unknown, name: string): string | null => (dom as El).getAttribute(name);
+
+const blockId = { id: { default: null as string | null } };
+const withId = (node: PMNode, extra: Record<string, string> = {}): Record<string, string> =>
+  node.attrs["id"] ? { "data-id": String(node.attrs["id"]), ...extra } : extra;
+const idFrom = (dom: unknown) => ({ id: attr(dom, "data-id") });
+
+/** Heading levels the MVP supports. */
+export const HEADING_LEVELS = [1, 2, 3] as const;
+
+const nodes: Record<string, NodeSpec> = {
+  doc: { content: "block+" },
+
+  paragraph: {
+    group: "block",
+    content: "inline*",
+    attrs: blockId,
+    parseDOM: [{ tag: "p", getAttrs: idFrom }],
+    toDOM: (node): DOMOutputSpec => ["p", withId(node), 0],
+  },
+
+  heading: {
+    group: "block",
+    content: "inline*",
+    defining: true,
+    attrs: { ...blockId, level: { default: 1 } },
+    parseDOM: HEADING_LEVELS.map(
+      (level): TagParseRule => ({ tag: `h${level}`, getAttrs: (dom) => ({ ...idFrom(dom), level }) }),
+    ),
+    toDOM: (node): DOMOutputSpec => [`h${node.attrs["level"]}`, withId(node), 0],
+  },
+
+  bulletList: {
+    group: "block",
+    content: "listItem+",
+    attrs: blockId,
+    parseDOM: [{ tag: "ul", getAttrs: idFrom }],
+    toDOM: (node): DOMOutputSpec => ["ul", withId(node), 0],
+  },
+
+  orderedList: {
+    group: "block",
+    content: "listItem+",
+    attrs: { ...blockId, start: { default: 1 } },
+    parseDOM: [
+      {
+        tag: "ol",
+        getAttrs: (dom) => {
+          const start = Number(attr(dom, "start") ?? "1");
+          return { ...idFrom(dom), start: Number.isInteger(start) && start > 0 ? start : 1 };
+        },
+      },
+    ],
+    toDOM: (node): DOMOutputSpec => {
+      const start = node.attrs["start"] as number;
+      return ["ol", withId(node, start === 1 ? {} : { start: String(start) }), 0];
+    },
+  },
+
+  listItem: {
+    content: "paragraph block*",
+    defining: true,
+    attrs: blockId,
+    parseDOM: [{ tag: "li", getAttrs: idFrom }],
+    toDOM: (node): DOMOutputSpec => ["li", withId(node), 0],
+  },
+
+  todo: {
+    group: "block",
+    content: "paragraph block*",
+    defining: true,
+    attrs: { ...blockId, checked: { default: false } },
+    parseDOM: [
+      { tag: "div[data-type=todo]", getAttrs: (dom) => ({ ...idFrom(dom), checked: attr(dom, "data-checked") === "true" }) },
+    ],
+    toDOM: (node): DOMOutputSpec => [
+      "div",
+      withId(node, { "data-type": "todo", "data-checked": String(node.attrs["checked"] === true) }),
+      0,
+    ],
+  },
+
+  toggle: {
+    group: "block",
+    content: "paragraph block*",
+    defining: true,
+    attrs: blockId,
+    parseDOM: [{ tag: "details", getAttrs: idFrom }],
+    toDOM: (node): DOMOutputSpec => ["details", withId(node), 0],
+  },
+
+  quote: {
+    group: "block",
+    content: "block+",
+    defining: true,
+    attrs: blockId,
+    parseDOM: [{ tag: "blockquote", getAttrs: idFrom }],
+    toDOM: (node): DOMOutputSpec => ["blockquote", withId(node), 0],
+  },
+
+  code: {
+    group: "block",
+    content: "text*",
+    marks: "",
+    code: true,
+    defining: true,
+    attrs: { ...blockId, language: { default: null as string | null } },
+    parseDOM: [
+      { tag: "pre", preserveWhitespace: "full", getAttrs: (dom) => ({ ...idFrom(dom), language: attr(dom, "data-language") }) },
+    ],
+    toDOM: (node): DOMOutputSpec => {
+      const language = node.attrs["language"] as string | null;
+      return ["pre", withId(node, language ? { "data-language": language } : {}), ["code", 0]];
+    },
+  },
+
+  callout: {
+    group: "block",
+    content: "block+",
+    defining: true,
+    attrs: { ...blockId, icon: { default: null as string | null } },
+    parseDOM: [{ tag: "aside", getAttrs: (dom) => ({ ...idFrom(dom), icon: attr(dom, "data-icon") }) }],
+    toDOM: (node): DOMOutputSpec => {
+      const icon = node.attrs["icon"] as string | null;
+      return ["aside", withId(node, icon ? { "data-icon": icon } : {}), 0];
+    },
+  },
+
+  divider: {
+    group: "block",
+    attrs: blockId,
+    parseDOM: [{ tag: "hr", getAttrs: idFrom }],
+    toDOM: (node): DOMOutputSpec => ["hr", withId(node)],
+  },
+
+  image: {
+    group: "block",
+    atom: true,
+    attrs: { ...blockId, attachmentId: {}, alt: { default: "" }, width: { default: null as number | null } },
+    toDOM: (node): DOMOutputSpec => [
+      "figure",
+      withId(node, { "data-type": "image", "data-attachment": String(node.attrs["attachmentId"]) }),
+    ],
+  },
+
+  file: {
+    group: "block",
+    atom: true,
+    attrs: { ...blockId, attachmentId: {}, name: {}, size: { default: null as number | null } },
+    toDOM: (node): DOMOutputSpec => [
+      "div",
+      withId(node, { "data-type": "file", "data-attachment": String(node.attrs["attachmentId"]) }),
+      String(node.attrs["name"]),
+    ],
+  },
+
+  table: {
+    group: "block",
+    content: "tableRow+",
+    isolating: true,
+    attrs: blockId,
+    parseDOM: [{ tag: "table", getAttrs: idFrom }],
+    toDOM: (node): DOMOutputSpec => ["table", withId(node), ["tbody", 0]],
+  },
+
+  tableRow: {
+    content: "tableCell+",
+    parseDOM: [{ tag: "tr" }],
+    toDOM: (): DOMOutputSpec => ["tr", 0],
+  },
+
+  tableCell: {
+    content: "paragraph+",
+    isolating: true,
+    attrs: { header: { default: false } },
+    parseDOM: [{ tag: "td" }, { tag: "th", attrs: { header: true } }],
+    toDOM: (node): DOMOutputSpec => [node.attrs["header"] === true ? "th" : "td", 0],
+  },
+
+  pageLink: {
+    group: "block",
+    atom: true,
+    attrs: { ...blockId, pageId: {} },
+    toDOM: (node): DOMOutputSpec => [
+      "div",
+      withId(node, { "data-type": "page-link", "data-page": String(node.attrs["pageId"]) }),
+    ],
+  },
+
+  linkCard: {
+    group: "block",
+    atom: true,
+    attrs: { ...blockId, url: {}, title: { default: null as string | null } },
+    toDOM: (node): DOMOutputSpec => [
+      "div",
+      withId(node, { "data-type": "link-card", "data-url": String(node.attrs["url"]) }),
+    ],
+  },
+
+  text: { group: "inline" },
+
+  mention: {
+    group: "inline",
+    inline: true,
+    atom: true,
+    attrs: { kind: {}, targetId: {} },
+    toDOM: (node): DOMOutputSpec => [
+      "span",
+      { "data-type": "mention", "data-kind": String(node.attrs["kind"]), "data-target": String(node.attrs["targetId"]) },
+    ],
+  },
+
+  hardBreak: {
+    group: "inline",
+    inline: true,
+    selectable: false,
+    parseDOM: [{ tag: "br" }],
+    toDOM: (): DOMOutputSpec => ["br"],
+  },
+};
+
+export const schema = new Schema({
+  nodes,
+  marks: {
+    bold: { parseDOM: [{ tag: "strong" }, { tag: "b" }], toDOM: () => ["strong", 0] },
+    italic: { parseDOM: [{ tag: "em" }, { tag: "i" }], toDOM: () => ["em", 0] },
+    underline: { parseDOM: [{ tag: "u" }], toDOM: () => ["u", 0] },
+    strike: { parseDOM: [{ tag: "s" }, { tag: "del" }], toDOM: () => ["s", 0] },
+    inlineCode: { parseDOM: [{ tag: "code" }], toDOM: () => ["code", 0] },
+    link: {
+      attrs: { href: {} },
+      inclusive: false,
+      parseDOM: [{ tag: "a[href]", getAttrs: (dom) => ({ href: attr(dom, "href") }) }],
+      toDOM: (mark) => ["a", { href: String(mark.attrs["href"]), rel: "noopener noreferrer nofollow" }, 0],
+    },
+  },
+});
+
+/** Mention targets in the MVP. */
+export const MENTION_KINDS = ["user", "page", "date"] as const;

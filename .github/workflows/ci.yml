@@ -18,5 +18,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm clean-room
       - run: pnpm license-audit
+      - run: pnpm test-policy
       - run: pnpm typecheck
       - run: pnpm test

@@ -10,6 +10,8 @@ export const ALLOW = new Set([
   "PostgreSQL",
   "Unlicense",
   "CC0-1.0",
+  // OSI-approved permissive license; see docs/decisions/0002-test-coverage.md.
+  "BlueOak-1.0.0",
 ]);
 
 const REVIEW = [/^MPL-2\.0$/, /^LGPL-/];

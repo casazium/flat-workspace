@@ -12,7 +12,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 - Never add GPL, AGPL, SSPL, BUSL, FSL or source-available code, including transitive dependencies. `pnpm license-audit` must pass.
 - Rich text goes in Yjs; anything with rows goes in Postgres and the relational sync engine. Never put database rows in Yjs documents.
 - Permission checks happen on the server only. Every sync scope and document connection checks access, and revocation sends purge events.
-- Every feature ships with tests. Import changes must not lower any construct's fidelity score.
+- **Testing is not optional.** Every test file has a `describe("positive", …)` suite (valid inputs, expected behavior) and a `describe("negative", …)` suite (invalid input, errors, edge cases, rejected paths); `pnpm test-policy` fails CI otherwise. Coverage is enforced per package in CI: 90% of lines, statements and functions, and 85% of branches. Never lower a threshold or exclude code to make a build pass; write the missing tests. Import changes must also not lower any construct's fidelity score.
 - Keep the importer, formula engine, exporter and notifier in their own packages, with no UI imports.
 - Fixtures are written in-house. Never commit files a partner uploaded.
 - Prefer small pull requests that each leave the repo buildable and tested.
@@ -20,7 +20,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 
 ## License policy
 
-- Allow: MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, PostgreSQL, Unlicense, CC0-1.0.
+- Allow: MIT, MIT-0, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, PostgreSQL, Unlicense, CC0-1.0, BlueOak-1.0.0.
 - Review manually: MPL-2.0, LGPL (any version). Record the decision, then add the package to `tools/license-audit/exceptions.json`.
 - Deny everything else, including GPL, AGPL, SSPL, BUSL, FSL, Elastic License and "commercial or GPL" dual licenses.
 
@@ -48,7 +48,8 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 
 ```bash
 pnpm install
-pnpm test            # vitest in every package
+pnpm test            # vitest with coverage thresholds in every package
+pnpm test-policy     # every test file has positive and negative suites
 pnpm typecheck       # tsc --noEmit in every package
 pnpm license-audit   # fails on licenses outside the allowlist and on @tiptap-pro packages
 pnpm clean-room      # fails on Notion technology

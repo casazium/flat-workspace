@@ -1,0 +1,17 @@
+{
+  "name": "@workspace/editor",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./fixtures": "./src/fixtures.ts"
+  },
+  "scripts": {
+    "test": "vitest run --coverage",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@workspace/schema": "workspace:*",
+    "prosemirror-model": "^1.25.13"
+  }
+}

@@ -13,5 +13,5 @@ Requires Node 24 or later.
 ```bash
 corepack enable
 pnpm install
-pnpm clean-room && pnpm license-audit && pnpm typecheck && pnpm test
+pnpm clean-room && pnpm license-audit && pnpm test-policy && pnpm typecheck && pnpm test
 ```
