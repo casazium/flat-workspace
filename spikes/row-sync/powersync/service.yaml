@@ -1,0 +1,33 @@
+# PowerSync service for Spike B (local only). Secrets here are throwaway spike values.
+replication:
+  connections:
+    - type: postgresql
+      uri: !env PS_DATA_SOURCE_URI
+      sslmode: disable
+
+storage:
+  type: postgresql
+  uri: !env PS_STORAGE_SOURCE_URI
+  sslmode: disable
+
+port: 8080
+
+sync_config:
+  path: sync-config.yaml
+
+# Clients present an HS256 JWT signed by the spike backend (src/jwt.ts) with the same key.
+client_auth:
+  jwks:
+    keys:
+      - kty: oct
+        alg: HS256
+        kid: spike
+        # base64url of "spike-local-only-hs256-secret-do-not-reuse-0001"
+        k: c3Bpa2UtbG9jYWwtb25seS1oczI1Ni1zZWNyZXQtZG8tbm90LXJldXNlLTAwMDE
+  audience: ["powersync-spike"]
+
+api:
+  tokens: [spike-admin-local-only]
+
+telemetry:
+  disable_telemetry_sharing: true

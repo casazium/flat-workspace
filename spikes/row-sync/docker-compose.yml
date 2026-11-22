@@ -1,0 +1,28 @@
+# Spike B: one Postgres 17 with logical replication, used by both sync engines.
+# Port 54329 avoids clashing with any Postgres already on 5432.
+services:
+  postgres:
+    image: postgres:17.6
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=20", "-c", "max_wal_senders=20"]
+    environment:
+      POSTGRES_USER: spike
+      POSTGRES_PASSWORD: spike-local-only
+      POSTGRES_DB: app
+    ports: ["127.0.0.1:54329:5432"]
+    volumes: ["./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro"]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "spike", "-d", "app"]
+      interval: 1s
+      retries: 30
+
+  powersync:
+    image: journeyapps/powersync-service:1.29.1
+    command: ["start", "-r", "unified"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/service.yaml
+      PS_DATA_SOURCE_URI: postgresql://powersync_role:ps-repl-local-only@postgres:5432/app
+      PS_STORAGE_SOURCE_URI: postgresql://powersync_storage_user:ps-storage-local-only@postgres:5432/powersync_storage
+    volumes: ["./powersync:/config:ro"]
+    ports: ["127.0.0.1:8089:8080"]

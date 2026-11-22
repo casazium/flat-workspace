@@ -1,0 +1,12 @@
+# Sync Streams (edition 3): each user receives only the workspaces they are a member of.
+# auth.user_id() is the JWT "sub".
+config:
+  edition: 3
+
+streams:
+  my_workspaces:
+    auto_subscribe: true
+    queries:
+      - SELECT * FROM workspace WHERE id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id())
+      - SELECT * FROM member WHERE workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id())
+      - SELECT * FROM db_row WHERE workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id())

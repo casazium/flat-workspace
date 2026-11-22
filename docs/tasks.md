@@ -35,7 +35,9 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
     - [x] Decision record 0005 with the numbers, license check and choice
     - [x] Desktop meets the targets; phone-class CPUs don't with a full mount (about 450–580 ms to interactive at 4× throttle). Partial mounting is a condition of decision 0005 for M1
     - [x] `pnpm boundaries` in CI: only `packages/editor`, `apps/web` and `spikes/` may import `@tiptap/*`
-- [ ] **Spike B: row sync.** Zero vs PowerSync on a 10,000-row database with permission-scoped sync and offline edits. Filter and sort under 200 ms. Re-check PowerSync's license for the exact version. Decision record.
+- [x] **Spike B: row sync. Decided: PowerSync, self-hosted with Postgres storage, decision record 0006.** Zero dropped: it rejects writes after about a minute offline. PowerSync passes all seven scenarios on 10,000 rows (initial sync 145 ms, filter and sort 6 ms); results in [spikes/spike-b-row-sync.md](spikes/spike-b-row-sync.md).
+  - [ ] Follow-up (M2): measure `@powersync/web` in Chromium and WebKit, including 4× CPU throttle
+  - [ ] Follow-up (M2): scheduled compaction and monitoring of operations per live row
 - [ ] **Spike C: page bodies.** Hocuspocus with our own update log and snapshot compaction in Postgres (the stock database extension writes full state with no log); multiplex 50 documents over one socket. Also: reject invalid client updates before they are applied and broadcast (Spike A's server only detects them afterwards).
 - [ ] **Open-format readers.** Markdown folders with YAML front matter (unified/remark), CSV with type inference (papaparse), HTML (cheerio). Print a first fidelity report on in-house golden files in `/fixtures/open-formats`.
 - [ ] **Formula grammar.** From the OASIS OpenFormula spec (ODF 1.3 Part 4), with 60 test formulas covering math, text, dates, logic and property references.

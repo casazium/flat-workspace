@@ -1,0 +1,19 @@
+{
+  "name": "@spikes/row-sync",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "db:up": "docker compose up -d --wait postgres",
+    "db:down": "docker compose down -v",
+    "test": "vitest run --coverage --no-file-parallelism",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@powersync/node": "1.3.1",
+    "@workspace/editor": "workspace:*",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}

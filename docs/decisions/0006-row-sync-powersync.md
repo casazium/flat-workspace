@@ -1,0 +1,37 @@
+# 0006: Row sync: PowerSync
+
+- Status: accepted
+- Date: 2026-11-22
+- Evidence: [docs/spikes/spike-b-row-sync.md](../spikes/spike-b-row-sync.md), `spikes/row-sync`
+
+## Context
+
+Database rows, the page tree, permissions and comments sync through a relational sync engine (the proposal's architecture). The MVP needs permission-scoped sync, instant local queries over 10,000 rows (filter and sort under 200 ms), and offline edits that queue and merge.
+
+## Options
+
+| Option | License | Offline writes | Permission scoping | Result |
+| --- | --- | --- | --- | --- |
+| PowerSync 1.29 (self-hosted, Postgres storage) | Apache-2.0 since 1.28 | Yes; queued, survive restarts | Sync Streams with a membership subquery | Passes all seven scenarios |
+| Zero 1.12 | Apache-2.0 | No: writes rejected after about a minute offline | Named queries resolved through our API | Fails the offline requirement; not benchmarked |
+
+## Decision
+
+**PowerSync, self-hosted, with Postgres bucket storage** (no MongoDB). Clients authenticate with short-lived JWTs (60 minutes or less) from our backend. Writes go through our own write endpoint, which checks membership per operation and applies batches in one transaction.
+
+Measured on 10,000 rows (Node client, quiet machine): initial sync 145 ms, filter and sort 6 ms, server edits arrive in about 71 ms, revocation clears 10,000 rows in about 102 ms.
+
+## Conditions this decision comes with
+
+1. **Scheduled compaction** of bucket storage, with monitoring of operations per live row. Without it, initial sync slowed from 145 ms to 2–5 s after heavy churn.
+2. **Server-side write authorization** on every operation. Sync Streams only scope reads.
+3. **Conflict policy:** last writer wins per field, for the MVP. Revisit for fields where that loses work, such as long text.
+4. **Revocation caveat in the security docs:** removal waits for a client's pending uploads to drain, and data on a device that never reconnects can't be recalled.
+5. **Unique local database names** per account and device context.
+6. **Browser measurement in M2** with `@powersync/web`, including a throttled phone-class CPU, before relying on these Node numbers for the 200 ms target on phones.
+
+## Revisit if
+
+- PowerSync's license changes again; the license audit would catch it.
+- Browser measurements in M2 miss the 200 ms target on phone-class CPUs.
+- We drop offline row edits from the MVP, which would reopen Zero.

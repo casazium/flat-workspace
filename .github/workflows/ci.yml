@@ -21,6 +21,8 @@ jobs:
       - run: pnpm test-policy
       - run: pnpm boundaries
       - run: pnpm typecheck
+      - name: Start Spike B's Postgres (logical replication) and PowerSync service
+        run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait
       - run: pnpm test
 
   e2e:
