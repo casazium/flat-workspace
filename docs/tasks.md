@@ -11,7 +11,30 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 
 ## To do
 
-- [ ] **Spike A: editor.** TipTap 3 vs Lexical with Yjs on a 5,000-block page. Measure first paint from a cached render (target under 150 ms) and keystroke latency. Decision record. Remember TipTap's comments and history are paid Pro features; we build our own.
+- [ ] **Spike A: editor (due at the week-2 gate).** TipTap 3 vs Lexical, both MIT, each with Yjs. TipTap's comments, history and DOCX export are paid Pro features: we build our own, and the license audit blocks `@tiptap-pro/*`.
+  - **Pass/fail on a 5,000-block page**
+    - First paint of the visible blocks from a cached render under 150 ms
+    - Fully interactive under 400 ms
+    - Keystroke latency measured at the top, middle and end of the page (reference: BlockNote measured about 32–40 ms at this size)
+  - **Build**
+    - [ ] Define our own ProseMirror schema for every MVP block type in `packages/editor` (paragraph, headings, lists, to-dos, toggles, quotes, code, callouts, dividers, images and files, tables, page links, mentions, link cards). The schema is the stored format; neither editor's JSON is stored (see CLAUDE.md).
+    - [ ] Generate a synthetic 5,000-block Yjs document that mixes all block types, written in-house as a fixture
+    - [ ] Wire the document into TipTap 3 through its collaboration extension and `y-prosemirror`
+    - [ ] Wire the same document into Lexical through its Yjs binding; note any schema mapping Lexical needs
+    - [ ] Sync both through a local Hocuspocus server
+    - [ ] Build the fast-open path: paint cached HTML of the visible blocks first, then mount the editor
+  - **Measure**
+    - [ ] Playwright benchmarks in Chromium and WebKit (WebKit matters for iOS and a possible Tauri desktop app)
+    - [ ] Record first paint, time to interactive, keystroke latency at three positions, and memory use; run each 10 times and report the median and p95
+    - [ ] Two clients editing the same page: confirm merges and cursor presence work
+  - **Assess the custom work**
+    - [ ] Comments anchored to block ids, stored outside the Yjs document
+    - [ ] Hooks for snapshot-based page history
+    - [ ] Slash menu and block drag handles
+  - **Decide**
+    - [ ] Decision record in `docs/decisions/` with the numbers, license check and choice
+    - [ ] If neither editor meets 150 ms, plan to render only the visible part of the page and mount the rest later, as an M1 work item
+    - [ ] Add a CI check that only `packages/editor` and `apps/web` import the chosen editor's packages
 - [ ] **Spike B: row sync.** Zero vs PowerSync on a 10,000-row database with permission-scoped sync and offline edits. Filter and sort under 200 ms. Re-check PowerSync's license for the exact version. Decision record.
 - [ ] **Spike C: page bodies.** Hocuspocus with our own update log and snapshot compaction in Postgres (the stock database extension writes full state with no log); multiplex 50 documents over one socket.
 - [ ] **Open-format readers.** Markdown folders with YAML front matter (unified/remark), CSV with type inference (papaparse), HTML (cheerio). Print a first fidelity report on in-house golden files in `/fixtures/open-formats`.
