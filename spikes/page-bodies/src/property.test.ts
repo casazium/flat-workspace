@@ -11,7 +11,10 @@ import { oracle, page } from "./testkit.ts";
 
 type Outcome = { cases: number; accepted: number; rejected: number; byOp: Map<string, { ok: number; no: number }>; disagreements: string[] };
 
-function run(seed: number, cases: number, { staleRate = 0, holdRate = 0 } = {}): Outcome {
+/** These loops are long and synchronous; yield so Vitest's worker can answer its heartbeat on slow CI machines. */
+const breathe = (i: number) => (i % 20 === 0 ? new Promise((resolve) => setImmediate(resolve)) : undefined);
+
+async function run(seed: number, cases: number, { staleRate = 0, holdRate = 0 } = {}): Promise<Outcome> {
   const r = rand(seed);
   const live = page(40, seed);
   const gate = new UpdateGate(live);
@@ -19,6 +22,7 @@ function run(seed: number, cases: number, { staleRate = 0, holdRate = 0 } = {}):
   const held: Uint8Array[] = [];
   const out: Outcome = { cases: 0, accepted: 0, rejected: 0, byOp: new Map(), disagreements: [] };
   for (let i = 0; i < cases; i++) {
+    await breathe(i);
     // Usually edit the current page; sometimes a stale copy (a client that hasn't seen recent edits).
     const base = staleRate > 0 && r.chance(staleRate) ? r.pick(history) : live;
     const { name, update } = randomEdit(base, r, 1000 + i);
@@ -58,8 +62,8 @@ function run(seed: number, cases: number, { staleRate = 0, holdRate = 0 } = {}):
 
 describe("gate property test", () => {
   describe("positive", () => {
-    it("agrees with the whole-document check on 2,000 random edits", () => {
-      const out = run(1, 2_000);
+    it("agrees with the whole-document check on 2,000 random edits", async () => {
+      const out = await run(1, 2_000);
       expect(out.disagreements).toEqual([]);
       expect(out.cases).toBe(2_000);
       // The generator must exercise both outcomes heavily, or agreement means little.
@@ -69,8 +73,8 @@ describe("gate property test", () => {
   });
 
   describe("negative", () => {
-    it("rejects every raw Yjs attack the generator produces, and exercises each one", () => {
-      const out = run(2, 2_000);
+    it("rejects every raw Yjs attack the generator produces, and exercises each one", async () => {
+      const out = await run(2, 2_000);
       expect(out.disagreements).toEqual([]);
       const attacks = ["foreign root", "map entry on body", "format item in element", "plain value in element", "subdocument", "Y type as attribute", "object attribute", "embed in text", "attribute on text"];
       for (const name of attacks) {
@@ -83,18 +87,19 @@ describe("gate property test", () => {
   });
 
   describe("edge cases", () => {
-    it("agrees when edits come from stale clients that missed recent changes", () => {
-      const out = run(3, 1_000, { staleRate: 0.3 });
+    it("agrees when edits come from stale clients that missed recent changes", async () => {
+      const out = await run(3, 1_000, { staleRate: 0.3 });
       expect(out.disagreements).toEqual([]);
       expect(out.accepted).toBeGreaterThan(200);
     }, 120_000);
 
-    it("agrees when updates arrive out of order, parking content until its history arrives", () => {
+    it("agrees when updates arrive out of order, refusing them until their history arrives", async () => {
       const r = rand(4);
       const live = page(30, 4);
       const gate = new UpdateGate(live);
       let parked = 0;
       for (let i = 0; i < 300; i++) {
+        await breathe(i);
         // A client in sync with the server makes two consecutive updates; they're delivered second-first.
         const client = copyDoc(live);
         client.clientID = 5000 + i;
