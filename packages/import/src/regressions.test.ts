@@ -118,13 +118,14 @@ describe("code review regressions", () => {
 
     it("survives many ordinary large files, keeping earlier ones", async () => {
       const file = "word word\n\n".repeat(LIMITS.markdownBlocks);
-      const b = await importFiles(Array.from({ length: 12 }, (_, i) => f(`p${String(i).padStart(2, "0")}.md`, file)));
+      // This tests the output budget, so a slow machine must not trip the wall-clock deadline: a timed-out file holds almost no output.
+      const b = await importFiles(Array.from({ length: 12 }, (_, i) => f(`p${String(i).padStart(2, "0")}.md`, file)), { deadlineMs: 120_000 });
       expect(b.pages).toHaveLength(12);
       const skipped = b.report.items.filter((i) => i.reason?.includes("import output is too large"));
       expect(skipped.length).toBeGreaterThan(0);
       expect(pageOf(b, "p00.md").doc.content!.length).toBe(LIMITS.markdownBlocks);
       expect(b.report.items.filter((i) => i.outcome === "failed")).toEqual([]);
-    }, 120_000);
+    }, 300_000);
 
     it("falls back when one link's URL would be copied onto many text nodes", async () => {
       const source = `[${"**a** b ".repeat(1_000)}](https://e.com/${"x".repeat(200_000)})\n`;
