@@ -4,6 +4,10 @@
     "test": {
       "outputs": []
     },
+    "@spikes/page-bodies#test": {
+      "dependsOn": ["@workspace/import#test"],
+      "outputs": []
+    },
     "typecheck": {
       "outputs": []
     }
