@@ -10,14 +10,14 @@ It excludes the write contract and guest sync scopes (M2/M3b), database guests (
 
 ## The Unicode gate
 
-Decision 4 allows Unicode-3.0 data only after counsel's review and a decision record. Until then:
+The product owner approved Unicode-3.0 data on 2026-11-23 ([decision 0010](../decisions/0010-unicode-data.md)). Until PR 8 imports the pinned tables and their license notice:
 
 - **No Unicode-derived data is committed**, generated or copied. This includes CaseFolding, case mappings and NFC tables.
 - Text functions take a `TextData` interface. The only implementation in the repo is an in-house ASCII one, used by tests.
 - `evaluate` is **not exported** from the package entry point, and a test asserts this. No app can call it, so it can't ship with partial text behavior.
 - Formulas in the corpus and golden vectors that need non-ASCII folding or NFC stay on an explicit pending list.
 
-PR 8 removes the gate. It can't start until the decision record exists. PRs 1 to 7 don't depend on counsel.
+PR 8 removes the gate. PRs 1 to 7 don't depend on the data.
 
 ## Pull requests
 
@@ -32,7 +32,7 @@ Each one leaves the repo buildable, tested and above the coverage thresholds.
 | 5 | Dates and zones, logic and information functions | 6 | Transition and calendar boundaries with fixture zones |
 | 6 | Comparison, sort, group, filter, aggregates, rollups | 7, 8 | Ordering laws as property tests |
 | 7 | `evaluate`: graph, cycles, depth, fuel, state precedence, dirty closure, guest gate | 9, 9a, 10, 11, 12 | Incremental result equals a full recompute; leak-surface diff |
-| 8 | **Blocked on counsel.** Pinned Unicode tables, real `TextData`, public export | 3 | Unicode conformance vectors; pending list empty |
+| 8 | Pinned Unicode tables, real `TextData`, public export | 3 | Unicode conformance vectors; pending list empty |
 
 ## Testing
 
