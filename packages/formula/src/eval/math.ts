@@ -2,7 +2,7 @@ import { snap } from "./number.ts";
 
 /**
  * In-house exp, ln, log10 and powers (semantics design, section 2), computed in double-double arithmetic so every
- * engine gets the same bits. The arithmetic uses only + - * /, Math.sqrt, floor, abs and DataView bit access;
+ * engine gets the same mathBits. The arithmetic uses only + - * /, Math.sqrt, floor, abs and DataView bit access;
  * `snap` routes nearly whole values. Invalid input returns NaN, which the caller reports as `#NUM!`, and the
  * function layer still checks each function's domain.
  */
@@ -19,7 +19,7 @@ const LN2: DD = { h: 0.6931471805599453, l: 2.3190468138462996e-17 };
 const LN10: DD = { h: 2.302585092994046, l: -2.1707562233822494e-16 };
 const ONE: DD = { h: 1, l: 0 };
 
-const bits = new DataView(new ArrayBuffer(8));
+const mathBits = new DataView(new ArrayBuffer(8));
 
 function quickTwoSum(a: number, b: number): DD {
   const h = a + b;
@@ -76,18 +76,18 @@ function ddDiv(a: DD, b: DD): DD {
 /** Splits a positive finite double into a mantissa in [0.5, 1) and a binary exponent. */
 function decompose(x: number): { m: number; e: number } {
   const scaled = x < 2.2250738585072014e-308;
-  bits.setFloat64(0, scaled ? x * TWO_54 : x);
-  const high = bits.getUint32(0);
+  mathBits.setFloat64(0, scaled ? x * TWO_54 : x);
+  const high = mathBits.getUint32(0);
   const field = (high >>> 20) & 0x7ff;
-  bits.setUint32(0, ((high & 0x800fffff) | (1022 << 20)) >>> 0);
-  return { m: bits.getFloat64(0), e: field - 1022 - (scaled ? 54 : 0) };
+  mathBits.setUint32(0, ((high & 0x800fffff) | (1022 << 20)) >>> 0);
+  return { m: mathBits.getFloat64(0), e: field - 1022 - (scaled ? 54 : 0) };
 }
 
 /** 2^k for 0 <= k <= 52. */
 function powerOfTwo(k: number): number {
-  bits.setUint32(0, (1023 + k) << 20);
-  bits.setUint32(4, 0);
-  return bits.getFloat64(0);
+  mathBits.setUint32(0, (1023 + k) << 20);
+  mathBits.setUint32(4, 0);
+  return mathBits.getFloat64(0);
 }
 
 /** Rounds (h + l) * 2^e to one double, once, including subnormals. Expects h in [0.5, 2). */
@@ -101,9 +101,9 @@ function toDouble(value: DD, exponent: number): number {
   }
   if (e > 1024) return Infinity;
   if (e >= -1021) {
-    bits.setFloat64(0, h);
-    bits.setUint32(0, ((bits.getUint32(0) & 0x800fffff) | ((1022 + e) << 20)) >>> 0);
-    return bits.getFloat64(0);
+    mathBits.setFloat64(0, h);
+    mathBits.setUint32(0, ((mathBits.getUint32(0) & 0x800fffff) | ((1022 + e) << 20)) >>> 0);
+    return mathBits.getFloat64(0);
   }
   const shift = e + 1074;
   if (shift < 0) return 0;

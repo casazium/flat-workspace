@@ -49,6 +49,39 @@ const program = (code: string, vectorsJson: string, count: number, mathCode: str
   return { failures, hash: hash >>> 0 };
 })()`;
 
+const moduleSource = ["calendar", "number", "math", "value", "convert", "operators", "functions-math"]
+  .map((name) => strip(readFileSync(new URL(`src/eval/${name}.ts`, root), "utf8")).replace(/^import [^;]*;$/gm, ""))
+  .join("\n");
+const operatorVectors = readFileSync(new URL("fixtures/operator-vectors.json", root), "utf8");
+
+/** Runs every operator, function and conversion vector, returning failures and a hash of all outputs. */
+const operatorProgram = (code: string) => `(() => {
+  ${code}
+  const v = ${operatorVectors};
+  const context = { promote: (days) => days * 86400000 + 18000000, offsetSeconds: () => -18000 };
+  let failures = 0, hash = 2166136261;
+  const check = (got, want) => {
+    const text = JSON.stringify(got);
+    if (text !== JSON.stringify(want) || Object.is(got, -0)) failures++;
+    for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
+  };
+  for (const [op, a, b, want] of v.operators) check(arithmetic(op, a, b, context), want);
+  for (const [kind, x, want] of v.unary) check(kind === "neg" ? negate(x) : percent(x), want);
+  for (const [name, args, want] of v.functions) check(MATH_FUNCTIONS.get(name)(args), want);
+  for (const [kind, x, want] of v.conversions) check(kind === "number" ? toNumber(x) : kind === "logical" ? toLogical(x) : toText(x, context), want);
+  return { failures, hash: hash >>> 0 };
+})()`;
+
+async function runOperators(type: BrowserType, code: string = moduleSource) {
+  const browser = await type.launch();
+  try {
+    const page = await browser.newPage();
+    return (await page.evaluate(operatorProgram(code))) as { failures: number; hash: number };
+  } finally {
+    await browser.close();
+  }
+}
+
 const engines: [string, BrowserType][] = [["chromium", chromium], ["webkit", webkit], ["firefox", firefox]];
 const inCi = process.env.CI !== undefined && process.env.CI !== "" && process.env.CI !== "false";
 
@@ -77,6 +110,26 @@ test.describe("formula number engines", () => {
       if (inCi) expect(launched).toEqual(["chromium", "firefox", "webkit"]);
       else expect(launched.length).toBeGreaterThanOrEqual(1);
       for (const result of results) expect({ failures: result.failures, hash: result.hash }).toEqual({ failures: 0, hash: results[0]!.hash });
+    });
+  });
+
+  test.describe("operators and functions", () => {
+    test("every engine passes the vectors with identical output", async () => {
+      test.setTimeout(120_000);
+      const results = [];
+      for (const [, type] of available) results.push(await runOperators(type));
+      expect(results.length).toBeGreaterThanOrEqual(1);
+      for (const result of results) expect(result).toEqual({ failures: 0, hash: results[0]!.hash });
+    });
+
+    test("a wrong rule is caught in the page", async () => {
+      const [, type] = available[0]!;
+      const from = "next >= 53";
+      expect(moduleSource).toContain(from);
+      const good = await runOperators(type);
+      const bad = await runOperators(type, moduleSource.replace(from, "next >= 54"));
+      expect(bad.failures).toBeGreaterThan(0);
+      expect(bad.hash).not.toBe(good.hash);
     });
   });
 

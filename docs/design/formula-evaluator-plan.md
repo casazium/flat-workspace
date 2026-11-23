@@ -1,6 +1,6 @@
 # M3a formula evaluator: build plan
 
-Status: **approved by the product owner on 2026-11-23. PR 1 is merged and PR 2 is in progress.** The behavior is defined by the approved [evaluator semantics](formula-semantics.md). If this plan and that design disagree, the design wins.
+Status: **approved by the product owner on 2026-11-23. PRs 1 and 2 are merged and PR 3 is in progress.** The behavior is defined by the approved [evaluator semantics](formula-semantics.md). If this plan and that design disagree, the design wins.
 
 ## Scope
 
@@ -27,7 +27,7 @@ Each one leaves the repo buildable, tested and above the coverage thresholds.
 | --- | --- | --- | --- |
 | 1 | Value and cell types, `canon`, `snap`, exact add and subtract, `fuel-costs.v1.json`, corpus expected values, pending-list harness | 1, 2, 11 | Exact-rational oracle; measured add cost |
 | 2 | In-house `exp`, `ln`, `log10`, `pow`, double-double integer power | 2 | 1 ulp against a high-precision oracle; banned-API test |
-| 3 | Operators, conversions, math functions, rounding, `MOD` | 2, 4, 5 | Golden vectors for each rule |
+| 3 | Arithmetic operators, conversions, math functions, rounding, `MOD` (`&` moves to PR 4) | 2, 4, 5 | Golden vectors for each rule |
 | 4 | Text functions over `TextData`, with the output cap | 3 | Cap boundaries; size checked before allocation |
 | 5 | Dates and zones, logic and information functions | 6 | Transition and calendar boundaries with fixture zones |
 | 6 | Comparison, sort, group, filter, aggregates, rollups | 7, 8 | Ordering laws as property tests |

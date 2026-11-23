@@ -53,7 +53,7 @@ export function snap(x: number): number {
 type Decimal = { digits: string; exponent: number };
 
 /** The shortest decimal of |x| as integer digits and a power of ten, with no leading or trailing zeros. */
-function decimalOf(x: number): Decimal {
+export function decimalOf(x: number): Decimal {
   const text = String(Math.abs(x));
   const e = text.indexOf("e");
   let mantissa = e < 0 ? text : text.slice(0, e);
@@ -98,7 +98,7 @@ function exactSum(A: number, a: Decimal, B: number, b: Decimal): number | null {
 }
 
 /** A subnormal's shortest decimal isn't its value to 15 digits, and IEEE addition of subnormals is already exact. */
-const isSubnormal = (x: number) => x !== 0 && Math.abs(x) < 2.2250738585072014e-308;
+export const isSubnormal = (x: number) => x !== 0 && Math.abs(x) < 2.2250738585072014e-308;
 
 function addRule(a: number, b: number): number {
   if (Number.isSafeInteger(a) && Number.isSafeInteger(b)) {
