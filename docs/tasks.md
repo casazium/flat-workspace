@@ -49,7 +49,9 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [ ] Follow-up (M4): re-import merging with stable block ids
   - [ ] Follow-up: our own round-trip format, once the exporter exists
 - [x] **Formula grammar.** From the OASIS OpenFormula spec (ODF 1.3 Part 4), with 60 test formulas covering math, text, dates, logic and property references. Built in `packages/formula`; see [docs/design/formula-grammar.md](design/formula-grammar.md) and decision 0009.
-  - [ ] Before M3: independent review and approval of [the evaluator semantics](design/formula-semantics.md), including its four product decisions; then add expected values to the corpus
+  - [x] Before M3: independent review and approval of [the evaluator semantics](design/formula-semantics.md), including its four product decisions (approved 2026-11-23)
+  - [ ] M3a: build the evaluator from [the plan](design/formula-evaluator-plan.md), including expected values for the corpus
+  - [ ] Before M3a ships: counsel's review of Unicode-3.0 and its decision record
   - [ ] Follow-up (M2): formula write endpoint, one-definition-per-property constraints, per-operation conflict results, tombstones and id remapping
 - [ ] **iOS install test.** Home Screen install, `persist()` granted, IndexedDB survives 8 days without use.
 - [ ] **Staging** with seeded demo data.

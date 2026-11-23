@@ -38,4 +38,4 @@ Measured on 10,000 rows (Node client, quiet machine): initial sync 145 ms, filte
 
 ## Amendment (2026-11-23): formula writes
 
-Last-writer-wins per field does not apply to `FormulaDefinition`. A formula write carries a base revision and is checked per operation, as specified in section 11 of [formula-semantics.md](../design/formula-semantics.md), which is still to be approved before this is built in M2. See [0009](0009-formula-identity.md).
+Last-writer-wins per field does not apply to `FormulaDefinition`. A formula write carries a base revision and is checked per operation, as specified in [formula-write-contract.md](../design/formula-write-contract.md), which is still to be approved before this is built in M2. See [0009](0009-formula-identity.md).

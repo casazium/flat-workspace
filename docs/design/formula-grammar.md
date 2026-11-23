@@ -160,7 +160,7 @@ const FormulaDefinition = z.object({
 - `property_id` is the definition's primary key, with a composite foreign key on `(property_id, database_id, type)` and a check that `type = 'formula'`, so a definition can't carry another database's id.
 - Creating a formula property and its definition is one atomic operation.
 - Changing a property's type to formula creates source `""`, `languageVersion` 1 and `rev` 0 in the same transaction. Changing it away deletes the definition.
-- A client that has synced a formula property but not yet its definition reads it as that same placeholder. An edit from it sends `baseRev: 0`, so the server's revision check protects a real definition the client hasn't received.
+- A client that has synced a formula property but not yet its definition uses that placeholder only for the editor. An edit from it sends `baseRev: 0`, so the server's revision check protects a real definition the client hasn't received. Evaluation yields `calculating`, never Empty.
 
 **Only valid formulas are stored.** The value in `source` is `""`, or all of these hold: it parses, it contains no comma separator, every reference is by id, every function exists at its language version and passes `checkArity`, and every id satisfies the **id rule** below.
 
@@ -192,7 +192,7 @@ Rules:
 - A deleted property stays as `[#id]`. Properties are soft-deleted with a retention period so undo restores the formula. At purge the name and options go, and a **permanent tombstone** `(id, databaseId, deletedAt)` remains, so a stored reference never changes meaning and an id is never reused.
 - Other fields that point at a deleted property (backlink, rollup, filter, sort, group-by) stay in place and are ignored by the server at read time.
 
-**`rewriteRefs(source, idMap: ReadonlyMap<string, string>)`** takes valid stored source and returns `{ ok: true, source }` or `{ ok: false, errors }`. It performs simultaneous substitution, so a swap works in one pass. Every map value must be a valid `PropertyId`. Unparseable source, comma separators and name references are errors, and a failure returns no partial output. Unmapped ids are left alone. Duplicate, template and import flows use it, and the M2 remapping work covers the rest of the schema (section 11 of the semantics design).
+**`rewriteRefs(source, idMap: ReadonlyMap<string, string>)`** takes valid stored source and returns `{ ok: true, source }` or `{ ok: false, errors }`. It performs simultaneous substitution, so a swap works in one pass. Every map value must be a valid `PropertyId`. Unparseable source, comma separators and name references are errors, and a failure returns no partial output. Unmapped ids are left alone. Duplicate, template and import flows use it, and the M2 remapping work covers the rest of the schema ([write contract](formula-write-contract.md)).
 
 ## 5. Syntax tree and diagnostics
 
@@ -269,7 +269,7 @@ The standard requires a definer's prefix on non-standard names and forbids top-l
 | Arity | Functions |
 | --- | --- |
 | 0 | FALSE, NA, NOW, PI, TODAY, TRUE |
-| 1 | ABS, DATEVALUE, DAY, DB.DATEONLY, EXP, HOUR, INT, ISBLANK, ISERR, ISERROR, ISLOGICAL, ISNA, ISNONTEXT, ISNUMBER, ISOWEEKNUM, ISTEXT, LEN, LN, LOG10, LOWER, MINUTE, MONTH, NOT, PROPER, SECOND, SIGN, SQRT, T, TRIM, UPPER, VALUE, YEAR |
+| 1 | ABS, COUNTBLANK, DATEVALUE, DAY, DB.DATEONLY, EXP, HOUR, INT, ISBLANK, ISERR, ISERROR, ISLOGICAL, ISNA, ISNONTEXT, ISNUMBER, ISOWEEKNUM, ISTEXT, LEN, LN, LOG10, LOWER, MINUTE, MONTH, NOT, PROPER, SECOND, SIGN, SQRT, T, TRIM, UPPER, VALUE, YEAR |
 | 2 | DAYS, DB.HAS, EDATE, EOMONTH, EXACT, IFERROR, IFNA, MOD, POWER, REPT |
 | 3 | DATE, MID |
 | 4 | REPLACE |
@@ -279,7 +279,7 @@ The standard requires a definer's prefix on non-standard names and forbids top-l
 | 3 to 4 | SUBSTITUTE |
 | 3 to 6 | DB.DATETIME |
 | 2 to n | CHOOSE |
-| 1 to n | AND, AVERAGE, CONCATENATE, COUNT, COUNTA, COUNTBLANK, MAX, MEDIAN, MIN, OR, PRODUCT, SUM, XOR |
+| 1 to n | AND, AVERAGE, CONCATENATE, COUNT, COUNTA, MAX, MEDIAN, MIN, OR, PRODUCT, SUM, XOR |
 
 ## 8. Test plan
 

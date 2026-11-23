@@ -17,7 +17,7 @@ const TABLE: readonly [Category, string, number, number][] = [
   ["math", "POWER", 2, 2], ["math", "ROUND", 1, 2], ["math", "ROUNDDOWN", 1, 2], ["math", "ROUNDUP", 1, 2],
   ["math", "SIGN", 1, 1], ["math", "SQRT", 1, 1], ["math", "TRUNC", 1, 2],
 
-  ["aggregate", "AVERAGE", 1, n], ["aggregate", "COUNT", 1, n], ["aggregate", "COUNTA", 1, n], ["aggregate", "COUNTBLANK", 1, n],
+  ["aggregate", "AVERAGE", 1, n], ["aggregate", "COUNT", 1, n], ["aggregate", "COUNTA", 1, n], ["aggregate", "COUNTBLANK", 1, 1],
   ["aggregate", "MAX", 1, n], ["aggregate", "MEDIAN", 1, n], ["aggregate", "MIN", 1, n], ["aggregate", "PRODUCT", 1, n], ["aggregate", "SUM", 1, n],
 
   ["text", "CONCATENATE", 1, n], ["text", "EXACT", 2, 2], ["text", "FIND", 2, 3], ["text", "LEFT", 1, 2], ["text", "LEN", 1, 1],
