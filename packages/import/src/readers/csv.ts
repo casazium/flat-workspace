@@ -5,6 +5,7 @@ import { Reporter } from "../report.ts";
 import { clean, idOf } from "../text.ts";
 import { ReaderLimit, type ImportColumn, type ImportRow, type JsonValue, type ParsedDatabase } from "../types.ts";
 import { inferColumn, parseNumber } from "./infer.ts";
+import { sanitizeName, withSuffix } from "./names.ts";
 
 /** An RFC 4180 scanner (design section 9). Linear time, and every irregularity is reported, never guessed past. */
 
@@ -166,16 +167,22 @@ function columnNames(header: readonly string[], width: number, report: Reporter)
   const names: string[] = [];
   const used = new Set<string>();
   for (let i = 0; i < width; i++) {
-    let name = clean(header[i] ?? "").trim();
-    if (name === "") {
+    const original = clean(header[i] ?? "").trim();
+    let name = sanitizeName(original);
+    if (original === "") {
       name = `Column ${i + 1}`;
       report.add("header", "approximate", { reason: i < header.length ? "blank column name" : "row longer than the header" });
+    } else if (name === "") {
+      name = `Column ${i + 1}`;
+      report.add("header", "approximate", { reason: "column name has no visible characters", preserved: original });
+    } else if (name !== original) {
+      report.add("header", "approximate", { reason: "column name adjusted", preserved: original });
     }
     if (used.has(name)) {
       let k = 2;
-      while (used.has(`${name} (${k})`)) k++;
+      while (used.has(withSuffix(name, k))) k++;
       report.add("header", "approximate", { reason: "duplicate column name", preserved: name });
-      name = `${name} (${k})`;
+      name = withSuffix(name, k);
     }
     used.add(name);
     names.push(name);
@@ -184,7 +191,7 @@ function columnNames(header: readonly string[], width: number, report: Reporter)
 }
 
 function propertyFor(id: string, name: string, inferred: ReturnType<typeof inferColumn>, optionId: (v: string) => string): Property {
-  const base = { id, name, version: 0 };
+  const base = { id, name, version: 0, deletedAt: null };
   switch (inferred.type) {
     case "number":
       return { ...base, type: "number", format: inferred.format ?? "plain" };
@@ -230,7 +237,8 @@ export function readCsv(text: string, path: string): ParsedDatabase {
   const columns: ImportColumn[] = inferred.map((inf, c) => {
     report.add(`column:${inf.type}`, inf.confidence === "certain" ? "exact" : "approximate", inf.confidence === "certain" ? {} : { reason: inf.note ?? "needs confirmation" });
     return {
-      property: propertyFor(idOf("prop", path, c), names[c]!, inf, optionId(c)),
+      // Provisional: stable across previews and re-runs, and replaced with a fresh id when an import is committed.
+      property: propertyFor(idOf("p", path, c), names[c]!, inf, optionId(c)),
       confidence: inf.confidence,
       candidates: inf.candidates,
       ...(inf.note ? { note: inf.note } : {}),

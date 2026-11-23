@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { BlockType, blockTypes, Property, PropertyType, propertyTypes, View, ViewType } from "./index.ts";
 
-const base = { id: "p1", name: "Field", version: 1 };
+const pid = (c: string) => `p_${c.repeat(22)}`;
+const [P, P1, P2, P3, P4, P9] = [pid("0"), pid("1"), pid("2"), pid("3"), pid("4"), pid("9")] as [string, string, string, string, string, string];
+const base = { id: P1, name: "Field", version: 1, deletedAt: null };
 
 describe("enums", () => {
   describe("positive", () => {
@@ -90,30 +92,34 @@ describe("Property", () => {
     });
 
     it("accepts a relation with and without a backlink", () => {
-      expect(Property.parse({ ...base, type: "relation", targetDatabaseId: "db2", backlinkPropertyId: "p9" }).type).toBe(
+      expect(Property.parse({ ...base, type: "relation", targetDatabaseId: "db2", backlinkPropertyId: P9 }).type).toBe(
         "relation",
       );
       expect(Property.parse({ ...base, type: "relation", targetDatabaseId: "db2" }).type).toBe("relation");
     });
 
-    it("accepts a formula, including an empty expression being edited", () => {
-      expect(Property.parse({ ...base, type: "formula", expression: "SUM(1;2)" })).toMatchObject({ expression: "SUM(1;2)" });
-      expect(Property.parse({ ...base, type: "formula", expression: "" })).toMatchObject({ expression: "" });
+    it("accepts a formula property, whose source lives in its definition", () => {
+      expect(Property.parse({ ...base, type: "formula" })).toEqual({ ...base, type: "formula" });
     });
 
     it.each([["count"], ["sum"], ["average"], ["min"], ["max"], ["showAll"]])("accepts a rollup with %s", (aggregate) => {
       expect(
-        Property.parse({ ...base, type: "rollup", relationPropertyId: "p2", targetPropertyId: "p3", aggregate }).type,
+        Property.parse({ ...base, type: "rollup", relationPropertyId: P2, targetPropertyId: P3, aggregate }).type,
       ).toBe("rollup");
     });
 
-    it("accepts ids and names with inner or surrounding spaces as long as they have a visible character", () => {
-      expect(Property.parse({ id: " p 1 ", name: "Due date", version: 0, type: "text" })).toEqual({
-        id: " p 1 ",
+    it("accepts names with inner spaces", () => {
+      expect(Property.parse({ id: P1, name: "Due date", version: 0, type: "text" })).toEqual({
+        id: P1,
         name: "Due date",
         version: 0,
+        deletedAt: null,
         type: "text",
       });
+    });
+
+    it("keeps a soft-delete timestamp", () => {
+      expect(Property.parse({ ...base, deletedAt: "2026-11-23T10:00:00Z", type: "text" }).deletedAt).toBe("2026-11-23T10:00:00Z");
     });
 
     it("accepts options with distinct ids", () => {
@@ -133,12 +139,12 @@ describe("Property", () => {
 
     it.each([
       [{ id: "", name: "X", version: 0, type: "text" }],
-      [{ id: "p", name: "", version: 0, type: "text" }],
-      [{ id: "p", name: "X", version: -1, type: "text" }],
-      [{ id: "p", name: "X", version: 1.5, type: "text" }],
+      [{ id: P, name: "", version: 0, type: "text" }],
+      [{ id: P, name: "X", version: -1, type: "text" }],
+      [{ id: P, name: "X", version: 1.5, type: "text" }],
       [{ name: "X", version: 0, type: "text" }],
-      [{ id: "p", version: 0, type: "text" }],
-      [{ id: "p", name: "X", type: "text" }],
+      [{ id: P, version: 0, type: "text" }],
+      [{ id: P, name: "X", type: "text" }],
     ])("rejects bad common fields: %j", (input) => {
       expect(Property.safeParse(input).success).toBe(false);
     });
@@ -157,14 +163,18 @@ describe("Property", () => {
       expect(Property.safeParse({ ...base, type: "relation", targetDatabaseId: "" }).success).toBe(false);
     });
 
-    it("rejects a formula without an expression", () => {
-      expect(Property.safeParse({ ...base, type: "formula" }).success).toBe(false);
+    it("drops a legacy expression instead of keeping source on the property", () => {
+      expect(Property.parse({ ...base, type: "formula", expression: "SUM(1;2)" })).not.toHaveProperty("expression");
+    });
+
+    it.each([["yesterday"], ["2026-11-23"], ["2026-11-23T10:00:00+02:00"], [0], [false]])("rejects the deletedAt %j", (deletedAt) => {
+      expect(Property.safeParse({ ...base, deletedAt, type: "text" }).success).toBe(false);
     });
 
     it("rejects a rollup with a missing link or an unknown aggregate", () => {
-      expect(Property.safeParse({ ...base, type: "rollup", targetPropertyId: "p3", aggregate: "sum" }).success).toBe(false);
+      expect(Property.safeParse({ ...base, type: "rollup", targetPropertyId: P3, aggregate: "sum" }).success).toBe(false);
       expect(
-        Property.safeParse({ ...base, type: "rollup", relationPropertyId: "p2", targetPropertyId: "p3", aggregate: "median" })
+        Property.safeParse({ ...base, type: "rollup", relationPropertyId: P2, targetPropertyId: P3, aggregate: "median" })
           .success,
       ).toBe(false);
     });
@@ -174,7 +184,7 @@ describe("Property", () => {
     });
 
     it("rejects whitespace-only references and option fields", () => {
-      const rollup = { ...base, type: "rollup", relationPropertyId: "p2", targetPropertyId: "p3", aggregate: "sum" };
+      const rollup = { ...base, type: "rollup", relationPropertyId: P2, targetPropertyId: P3, aggregate: "sum" };
       for (const input of [
         { ...base, type: "relation", targetDatabaseId: "   " },
         { ...base, type: "relation", targetDatabaseId: "db", backlinkPropertyId: " " },
@@ -195,26 +205,27 @@ describe("Property", () => {
 
   describe("edge cases", () => {
     it.each([[" "], ["\t"], ["\n\r"], ["\u00A0"], ["\u3000"], ["\uFEFF"], ["\u2028"]])(
-      "rejects the whitespace-only id and name %j",
+      "rejects the whitespace-only id %j, and reads the same name without failing",
       (blank) => {
         expect(Property.safeParse({ ...base, id: blank, type: "text" }).success).toBe(false);
-        expect(Property.safeParse({ ...base, name: blank, type: "text" }).success).toBe(false);
+        expect(Property.parse({ ...base, name: blank, type: "text" }).name).toBe(blank);
       },
     );
 
-    it("accepts an id with one visible character among whitespace, without trimming it", () => {
-      expect(Property.parse({ ...base, id: " \tx\n", type: "text" }).id).toBe(" \tx\n");
+    it("rejects an id with surrounding or inner whitespace", () => {
+      for (const id of [` ${P1}`, `${P1} `, `p_${"a".repeat(11)} ${"a".repeat(10)}`, ` \tx\n`]) {
+        expect(Property.safeParse({ ...base, id, type: "text" }).success, id).toBe(false);
+      }
     });
 
-    it("accepts a zero-width-space id, which JavaScript does not class as whitespace", () => {
-      // KNOWN LIMITATION: U+200B is a format character, not \s; rejecting invisible ids would need a wider rule.
-      expect(Property.parse({ ...base, id: "\u200B", type: "text" }).id).toBe("\u200B");
+    it("rejects a zero-width-space id", () => {
+      expect(Property.safeParse({ ...base, id: "\u200B", type: "text" }).success).toBe(false);
+      expect(Property.safeParse({ ...base, id: `p_${"a".repeat(21)}\u200B`, type: "text" }).success).toBe(false);
     });
 
-    it("reports both the length and the non-space rule for an empty id", () => {
+    it("reports the id format for an empty id", () => {
       expect(Property.safeParse({ ...base, id: "", type: "text" }).error?.issues.map((i) => i.message)).toEqual([
-        "Too small: expected string to have >=1 characters",
-        "must contain a non-space character",
+        "must be p_ followed by 22 to 61 id characters",
       ]);
     });
 
@@ -222,10 +233,19 @@ describe("Property", () => {
       expect(Property.parse({ ...base, name: "  Status  ", type: "text" }).name).toBe("  Status  ");
     });
 
-    it("accepts one-character and very long Unicode ids and names", () => {
-      const long = "é".repeat(100_000);
-      expect(Property.parse({ id: "x", name: "🚀", version: 0, type: "text" }).name).toBe("🚀");
-      expect(Property.parse({ id: long, name: "名前 ✓", version: 0, type: "text" }).id).toHaveLength(100_000);
+    it("applies the id length limits at the boundaries", () => {
+      for (const [n, ok] of [[21, false], [22, true], [61, true], [62, false]] as const) {
+        expect(Property.safeParse({ ...base, id: `p_${"a".repeat(n)}`, type: "text" }).success, String(n)).toBe(ok);
+      }
+      expect(Property.safeParse({ ...base, id: `p_${"a".repeat(21)}-`, type: "text" }).success).toBe(true);
+      expect(Property.safeParse({ ...base, id: `P_${"a".repeat(22)}`, type: "text" }).success).toBe(false);
+    });
+
+    it("applies the name length limit and rejects a lone surrogate on read", () => {
+      expect(Property.parse({ ...base, name: "🚀", type: "text" }).name).toBe("🚀");
+      expect(Property.safeParse({ ...base, name: "a".repeat(256), type: "text" }).success).toBe(true);
+      expect(Property.safeParse({ ...base, name: "a".repeat(257), type: "text" }).success).toBe(false);
+      expect(Property.safeParse({ ...base, name: "a\uD800", type: "text" }).success).toBe(false);
     });
 
     it("accepts Number.MAX_SAFE_INTEGER as a version", () => {
@@ -314,7 +334,7 @@ describe("Property", () => {
     it("accepts self-references a server would have to catch", () => {
       expect(Property.parse({ ...base, type: "relation", targetDatabaseId: "db", backlinkPropertyId: base.id }).type).toBe("relation");
       expect(
-        Property.parse({ ...base, type: "rollup", relationPropertyId: "p1", targetPropertyId: "p1", aggregate: "sum" }).type,
+        Property.parse({ ...base, type: "rollup", relationPropertyId: P1, targetPropertyId: P1, aggregate: "sum" }).type,
       ).toBe("rollup");
     });
 
@@ -323,10 +343,8 @@ describe("Property", () => {
       expect(Property.safeParse({ ...base, type: "relation", targetDatabaseId: "db", backlinkPropertyId: undefined }).success).toBe(true);
     });
 
-    it("accepts a whitespace-only or very long formula expression verbatim", () => {
-      expect(Property.parse({ ...base, type: "formula", expression: " \n\t" })).toMatchObject({ expression: " \n\t" });
-      const long = "1+".repeat(50_000) + "1";
-      expect(Property.parse({ ...base, type: "formula", expression: long })).toMatchObject({ expression: long });
+    it("ignores an old expression of any size", () => {
+      expect(Property.parse({ ...base, type: "formula", expression: "1+".repeat(50_000) })).toEqual({ ...base, type: "formula" });
     });
   });
 });
@@ -341,16 +359,16 @@ describe("View", () => {
 
     it("allows a table with or without a grouping property", () => {
       expect(View.parse(view).groupByPropertyId).toBeUndefined();
-      expect(View.parse({ ...view, groupByPropertyId: "p4" }).groupByPropertyId).toBe("p4");
+      expect(View.parse({ ...view, groupByPropertyId: P4 }).groupByPropertyId).toBe(P4);
     });
 
     it("accepts a board that names its grouping property", () => {
-      expect(View.parse({ ...view, type: "board", groupByPropertyId: "p4" })).toEqual({
+      expect(View.parse({ ...view, type: "board", groupByPropertyId: P4 })).toEqual({
         ...view,
         type: "board",
         filters: [],
         sorts: [],
-        groupByPropertyId: "p4",
+        groupByPropertyId: P4,
       });
     });
 
@@ -358,12 +376,12 @@ describe("View", () => {
       const parsed = View.parse({
         ...view,
         type: "board",
-        filters: [{ propertyId: "p1", operator: "isEmpty" }, { propertyId: "p2", operator: "equals", value: "Done" }],
-        sorts: [{ propertyId: "p3", direction: "desc" }],
-        groupByPropertyId: "p4",
+        filters: [{ propertyId: P1, operator: "isEmpty" }, { propertyId: P2, operator: "equals", value: "Done" }],
+        sorts: [{ propertyId: P3, direction: "desc" }],
+        groupByPropertyId: P4,
       });
       expect(parsed.filters).toHaveLength(2);
-      expect(parsed.groupByPropertyId).toBe("p4");
+      expect(parsed.groupByPropertyId).toBe(P4);
     });
   });
 
@@ -373,8 +391,8 @@ describe("View", () => {
     });
 
     it("rejects an unknown filter operator or sort direction", () => {
-      expect(View.safeParse({ ...view, filters: [{ propertyId: "p1", operator: "like" }] }).success).toBe(false);
-      expect(View.safeParse({ ...view, sorts: [{ propertyId: "p1", direction: "up" }] }).success).toBe(false);
+      expect(View.safeParse({ ...view, filters: [{ propertyId: P1, operator: "like" }] }).success).toBe(false);
+      expect(View.safeParse({ ...view, sorts: [{ propertyId: P1, direction: "up" }] }).success).toBe(false);
     });
 
     it("rejects a board view without a grouping property", () => {
@@ -399,8 +417,8 @@ describe("View", () => {
   describe("edge cases", () => {
     it("gives each parse its own default arrays, so mutating one result leaves no state behind", () => {
       const first = View.parse(view);
-      first.filters.push({ propertyId: "p", operator: "isEmpty" });
-      first.sorts.push({ propertyId: "p", direction: "asc" });
+      first.filters.push({ propertyId: P, operator: "isEmpty" });
+      first.sorts.push({ propertyId: P, direction: "asc" });
       expect(View.parse(view)).toEqual({ ...view, filters: [], sorts: [] });
     });
 
@@ -435,35 +453,35 @@ describe("View", () => {
 
     it("keeps any filter value, including null, objects and a value on isEmpty", () => {
       const filters = [
-        { propertyId: "p", operator: "isEmpty", value: "ignored" },
-        { propertyId: "p", operator: "equals", value: null },
-        { propertyId: "p", operator: "greaterThan", value: { n: 1 } },
+        { propertyId: P, operator: "isEmpty", value: "ignored" },
+        { propertyId: P, operator: "equals", value: null },
+        { propertyId: P, operator: "greaterThan", value: { n: 1 } },
       ];
       expect(View.parse({ ...view, filters }).filters).toEqual(filters);
     });
 
     it("accepts a filter with an explicit undefined value", () => {
-      expect(View.parse({ ...view, filters: [{ propertyId: "p", operator: "isNotEmpty", value: undefined }] }).filters).toEqual([
-        { propertyId: "p", operator: "isNotEmpty", value: undefined },
+      expect(View.parse({ ...view, filters: [{ propertyId: P, operator: "isNotEmpty", value: undefined }] }).filters).toEqual([
+        { propertyId: P, operator: "isNotEmpty", value: undefined },
       ]);
     });
 
     it("accepts duplicate and contradictory sorts on one property", () => {
       const sorts = [
-        { propertyId: "p", direction: "asc" },
-        { propertyId: "p", direction: "desc" },
+        { propertyId: P, direction: "asc" },
+        { propertyId: P, direction: "desc" },
       ];
       expect(View.parse({ ...view, sorts }).sorts).toEqual(sorts);
     });
 
     it("rejects operator and direction with odd casing or whitespace", () => {
-      expect(View.safeParse({ ...view, filters: [{ propertyId: "p", operator: "Equals" }] }).success).toBe(false);
-      expect(View.safeParse({ ...view, filters: [{ propertyId: "p", operator: "equals " }] }).success).toBe(false);
-      expect(View.safeParse({ ...view, sorts: [{ propertyId: "p", direction: "ASC" }] }).success).toBe(false);
+      expect(View.safeParse({ ...view, filters: [{ propertyId: P, operator: "Equals" }] }).success).toBe(false);
+      expect(View.safeParse({ ...view, filters: [{ propertyId: P, operator: "equals " }] }).success).toBe(false);
+      expect(View.safeParse({ ...view, sorts: [{ propertyId: P, direction: "ASC" }] }).success).toBe(false);
     });
 
     it("rejects a view if one of 1,000 filters has an empty property id, reporting its index", () => {
-      const filters = Array.from({ length: 1000 }, (_, i) => ({ propertyId: i === 999 ? "" : `p${i}`, operator: "isEmpty" }));
+      const filters = Array.from({ length: 1000 }, (_, i) => ({ propertyId: i === 999 ? "" : `p_${String(i).padStart(22, "0")}`, operator: "isEmpty" }));
       expect(View.safeParse({ ...view, filters }).error?.issues[0]?.path).toEqual(["filters", 999, "propertyId"]);
     });
   });

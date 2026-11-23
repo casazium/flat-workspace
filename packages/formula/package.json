@@ -1,0 +1,13 @@
+{
+  "name": "@workspace/formula",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run --coverage --test-timeout=20000",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@workspace/schema": "workspace:*"
+  }
+}

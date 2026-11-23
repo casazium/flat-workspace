@@ -1,0 +1,72 @@
+{
+  "math": [
+    { "source": "1+2*3", "tree": "(+ 1 (* 2 3))" },
+    { "source": "(1+2)*3", "tree": "(* (paren (+ 1 2)) 3)" },
+    { "source": "10-4-3", "tree": "(- (- 10 4) 3)" },
+    { "source": "2^10", "tree": "(^ 2 10)" },
+    { "source": "(-2)^2", "tree": "(^ (paren (neg 2)) 2)" },
+    { "source": "-(2^2)", "tree": "(neg (paren (^ 2 2)))" },
+    { "source": "50%*200", "tree": "(* (% 50) 200)" },
+    { "source": "ROUND(3.14159;2)", "tree": "(ROUND 3.14159 2)" },
+    { "source": "MOD(17;5)+INT(2.9)", "tree": "(+ (MOD 17 5) (INT 2.9))" },
+    { "source": "SQRT(ABS(-16))", "tree": "(SQRT (ABS (neg 16)))" },
+    { "source": "SUM(1;2;3)/COUNT(1;2;3)", "tree": "(/ (SUM 1 2 3) (COUNT 1 2 3))" },
+    { "source": "POWER(2;.5)*PI()", "tree": "(* (POWER 2 .5) (PI))" }
+  ],
+  "text": [
+    { "source": "\"Hello, \"&\"world\"", "tree": "(& \"Hello, \" \"world\")" },
+    { "source": "\"She said \"\"hi\"\"\"", "tree": "\"She said \\\"hi\\\"\"" },
+    { "source": "UPPER(\"abc\")&LOWER(\"DEF\")", "tree": "(& (UPPER \"abc\") (LOWER \"DEF\"))" },
+    { "source": "LEFT(\"spreadsheet\";6)", "tree": "(LEFT \"spreadsheet\" 6)" },
+    { "source": "MID(\"formula\";2;3)", "tree": "(MID \"formula\" 2 3)" },
+    { "source": "RIGHT(\"value\")", "tree": "(RIGHT \"value\")" },
+    { "source": "LEN(\"😀a\")", "tree": "(LEN \"😀a\")" },
+    { "source": "TRIM(\"  a  b  \")", "tree": "(TRIM \"  a  b  \")" },
+    { "source": "SUBSTITUTE(\"a-b-c\";\"-\";\"+\";2)", "tree": "(SUBSTITUTE \"a-b-c\" \"-\" \"+\" 2)" },
+    { "source": "REPLACE(\"abcdef\";2;3;\"X\")", "tree": "(REPLACE \"abcdef\" 2 3 \"X\")" },
+    { "source": "FIND(\"b\";\"abcabc\";3)", "tree": "(FIND \"b\" \"abcabc\" 3)" },
+    { "source": "CONCATENATE(\"a\";1;TRUE)", "tree": "(CONCATENATE \"a\" 1 TRUE)" }
+  ],
+  "dates": [
+    { "source": "DATE(2026;11;23)", "tree": "(DATE 2026 11 23)" },
+    { "source": "DATE(2026;11;23)+7", "tree": "(+ (DATE 2026 11 23) 7)" },
+    { "source": "TODAY()-DATE(2026;1;1)", "tree": "(- (TODAY) (DATE 2026 1 1))" },
+    { "source": "YEAR(TODAY())", "tree": "(YEAR (TODAY))" },
+    { "source": "MONTH(DATE(2026;2;28))", "tree": "(MONTH (DATE 2026 2 28))" },
+    { "source": "DAY(EOMONTH(DATE(2024;2;1);0))", "tree": "(DAY (EOMONTH (DATE 2024 2 1) 0))" },
+    { "source": "EDATE(DATE(2026;1;31);1)", "tree": "(EDATE (DATE 2026 1 31) 1)" },
+    { "source": "WEEKDAY(DATE(2026;11;23);2)", "tree": "(WEEKDAY (DATE 2026 11 23) 2)" },
+    { "source": "ISOWEEKNUM(DATE(2026;1;1))", "tree": "(ISOWEEKNUM (DATE 2026 1 1))" },
+    { "source": "DAYS(DATE(2026;12;25);TODAY())", "tree": "(DAYS (DATE 2026 12 25) (TODAY))" },
+    { "source": "HOUR(NOW())+MINUTE(NOW())/60", "tree": "(+ (HOUR (NOW)) (/ (MINUTE (NOW)) 60))" },
+    { "source": "DATEVALUE(\"2026-11-23\")<DB.DATETIME(2026;11;23;9;30;0)", "tree": "(< (DATEVALUE \"2026-11-23\") (DB.DATETIME 2026 11 23 9 30 0))" }
+  ],
+  "logic": [
+    { "source": "IF(1>0;\"yes\";\"no\")", "tree": "(IF (> 1 0) \"yes\" \"no\")" },
+    { "source": "IF(TRUE;1)", "tree": "(IF TRUE 1)" },
+    { "source": "AND(TRUE;1=1;NOT(FALSE))", "tree": "(AND TRUE (= 1 1) (NOT FALSE))" },
+    { "source": "OR(FALSE;2<=1)", "tree": "(OR FALSE (<= 2 1))" },
+    { "source": "XOR(TRUE;FALSE)", "tree": "(XOR TRUE FALSE)" },
+    { "source": "IFERROR(1/0;\"n/a\")", "tree": "(IFERROR (/ 1 0) \"n/a\")" },
+    { "source": "IFNA(NA();0)", "tree": "(IFNA (NA) 0)" },
+    { "source": "CHOOSE(2;\"a\";\"b\";\"c\")", "tree": "(CHOOSE 2 \"a\" \"b\" \"c\")" },
+    { "source": "ISBLANK(\"\")", "tree": "(ISBLANK \"\")" },
+    { "source": "ISNUMBER(1)<>ISTEXT(\"a\")", "tree": "(<> (ISNUMBER 1) (ISTEXT \"a\"))" },
+    { "source": "(1=1)=TRUE", "tree": "(= (paren (= 1 1)) TRUE)" },
+    { "source": "IF(ISERROR(#DIV/0!);;2)", "tree": "(IF (ISERROR #DIV/0!) _ 2)" }
+  ],
+  "references": [
+    { "source": "[Price]*[Quantity]", "tree": "(* @\"Price\" @\"Quantity\")" },
+    { "source": "[Unit price]+1", "tree": "(+ @\"Unit price\" 1)" },
+    { "source": "SUM([Q1];[Q2];[Q3])", "tree": "(SUM @\"Q1\" @\"Q2\" @\"Q3\")" },
+    { "source": "IF([Done];\"finished\";\"open\")", "tree": "(IF @\"Done\" \"finished\" \"open\")" },
+    { "source": "[Due]-TODAY()", "tree": "(- @\"Due\" (TODAY))" },
+    { "source": "\"Total: \"&[Total]", "tree": "(& \"Total: \" @\"Total\")" },
+    { "source": "[##Ref]", "tree": "@\"#Ref\"" },
+    { "source": "[Cost]]s]", "tree": "@\"Cost]s\"" },
+    { "source": "[Größe]*2", "tree": "(* @\"Größe\" 2)" },
+    { "source": "DB.HAS([Tags];\"urgent\")", "tree": "(DB.HAS @\"Tags\" \"urgent\")" },
+    { "source": "[#p_AAAAAAAAAAAAAAAAAAAAAA]+[Price]", "tree": "(+ #\"p_AAAAAAAAAAAAAAAAAAAAAA\" @\"Price\")" },
+    { "source": "COUNTA([Tags])>0", "tree": "(> (COUNTA @\"Tags\") 0)" }
+  ]
+}

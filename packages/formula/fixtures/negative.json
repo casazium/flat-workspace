@@ -1,0 +1,22 @@
+[
+  { "source": "1.", "code": "number-trailing-dot", "start": 0, "end": 2 },
+  { "source": "1+1e", "code": "number-bad-exponent", "start": 2, "end": 4 },
+  { "source": "1+2+", "code": "unexpected-end", "start": 4, "end": 4 },
+  { "source": "==1", "code": "double-equals", "start": 0, "end": 2 },
+  { "source": "price*2", "code": "bare-identifier", "start": 0, "end": 5 },
+  { "source": "SUM (1)", "code": "space-before-paren", "start": 3, "end": 4 },
+  { "source": "-2^2", "code": "ambiguous-power", "start": 0, "end": 4 },
+  { "source": "2^3^2", "code": "chained-power", "start": 3, "end": 4 },
+  { "source": "1=2=3", "code": "chained-comparison", "start": 3, "end": 4 },
+  { "source": "SUM(1;2,3)", "code": "mixed-separators", "start": 7, "end": 8 },
+  { "source": "\"open", "code": "unterminated-string", "start": 0, "end": 5 },
+  { "source": "[Qty + [Price]", "code": "unterminated-reference", "start": 0, "end": 7 },
+  { "source": "[]", "code": "empty-reference", "start": 0, "end": 2 },
+  { "source": "[#Total]", "code": "bad-id-reference", "start": 0, "end": 8 },
+  { "source": "#n/a", "code": "error-literal-case", "start": 0, "end": 4 },
+  { "source": "#NULL!", "code": "unsupported-error-literal", "start": 0, "end": 6 },
+  { "source": "{1;2}", "code": "reserved-syntax", "start": 0, "end": 1 },
+  { "source": "A1:B2", "code": "reserved-syntax", "start": 2, "end": 3 },
+  { "source": "(1", "code": "expected-close-paren", "start": 2, "end": 2 },
+  { "source": "=", "code": "empty-expression", "start": 0, "end": 1 }
+]

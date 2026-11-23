@@ -40,7 +40,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 /packages/editor        Editor wrapper and block definitions            (not yet created)
 /packages/import        Open-format readers, intermediate form, fidelity score
 /packages/export        Markdown + YAML exporter and re-importer        (not yet created)
-/packages/formula       OpenFormula-based parser, type checker, evaluator (not yet created)
+/packages/formula       OpenFormula-based parser and stored forms; evaluator in M3
 /packages/notify        Notification inbox, email and Slack delivery    (not yet created)
 /docs/decisions         One decision record per dependency or design choice
 /docs/research          Market research and competitor notes
