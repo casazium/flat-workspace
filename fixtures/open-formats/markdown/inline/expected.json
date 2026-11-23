@@ -1,0 +1,13 @@
+{
+  "pages": {
+    "inline.md": {
+      "title": "inline",
+      "parent": null,
+      "outline": [
+        "p Plain **bold** _italic_ ~~strike~~ `code` _**both**_.\nLine one⏎Line two",
+        "p A [link](https://example.com/a) and [https://example.org](https://example.org) and mail [me@example.com](mailto:me@example.com).",
+        "p Entities & escapes * stay. Emoji 😀 and 日本語."
+      ]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "pages": {
+    "notes.md": {
+      "title": "notes",
+      "parent": null,
+      "outline": [
+        "p Text with a note[^1] and <b>inline html</b>.",
+        "p <div>block html</div>",
+        "p <script>alert(1)</script>",
+        "code[js] let a",
+        "p [^1]:",
+        "p The note."
+      ]
+    }
+  },
+  "approximate": {
+    "code": 1,
+    "footnoteDefinition": 1,
+    "footnoteReference": 1,
+    "html": 4
+  }
+}

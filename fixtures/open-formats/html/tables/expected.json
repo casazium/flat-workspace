@@ -1,0 +1,42 @@
+{
+  "pages": {
+    "tables.html": {
+      "title": "Tables",
+      "parent": null,
+      "outline": [
+        "p Cap",
+        "table",
+        "  tr",
+        "    th",
+        "      p H1",
+        "    th",
+        "      p H2",
+        "  tr",
+        "    td",
+        "      p a",
+        "    td",
+        "      p in cell",
+        "  tr",
+        "    td",
+        "      p wide",
+        "    td",
+        "      p",
+        "  tr",
+        "    td",
+        "      p tall",
+        "    td",
+        "      p x",
+        "  tr",
+        "    td",
+        "      p",
+        "    td",
+        "      p y"
+      ]
+    }
+  },
+  "approximate": {
+    "caption": 1,
+    "table": 1,
+    "table-cell-content": 1
+  }
+}

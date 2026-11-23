@@ -1,0 +1,4 @@
+---
+key: [unclosed
+---
+Still here.

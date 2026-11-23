@@ -1,0 +1,14 @@
+{
+  "databases": {
+    "data.csv": {
+      "columns": [
+        {
+          "name": "rate",
+          "type": "number",
+          "confidence": "certain",
+          "format": "percent"
+        }
+      ]
+    }
+  }
+}

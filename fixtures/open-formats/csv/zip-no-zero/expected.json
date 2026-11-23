@@ -1,0 +1,16 @@
+{
+  "databases": {
+    "data.csv": {
+      "columns": [
+        {
+          "name": "zip",
+          "type": "number",
+          "confidence": "needs-confirmation"
+        }
+      ]
+    }
+  },
+  "approximate": {
+    "column:number": 1
+  }
+}

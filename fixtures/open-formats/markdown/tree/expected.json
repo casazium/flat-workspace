@@ -1,0 +1,46 @@
+{
+  "pages": {
+    "guide/index.md": {
+      "title": "Index wins",
+      "parent": null,
+      "outline": [
+        "h1 Index wins"
+      ]
+    },
+    "root.md": {
+      "title": "root",
+      "parent": null,
+      "outline": [
+        "p Root"
+      ]
+    },
+    "guide/README.md": {
+      "title": "Guide",
+      "parent": "guide/index.md",
+      "outline": [
+        "h1 Guide"
+      ]
+    },
+    "guide/deep": {
+      "title": "deep",
+      "parent": "guide/index.md",
+      "outline": [
+        "p"
+      ]
+    },
+    "guide/deep/er": {
+      "title": "er",
+      "parent": "guide/deep",
+      "outline": [
+        "p"
+      ]
+    },
+    "guide/deep/er/page.md": {
+      "title": "page",
+      "parent": "guide/deep/er",
+      "outline": [
+        "p Leaf"
+      ]
+    }
+  }
+}

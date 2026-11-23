@@ -1,0 +1,32 @@
+{
+  "pages": {
+    "broken.md": {
+      "title": "broken",
+      "parent": null,
+      "outline": [
+        "code[yaml] key: [unclosed",
+        "p Still here."
+      ]
+    },
+    "meta.md": {
+      "title": "From Yaml",
+      "parent": null,
+      "outline": [
+        "p Body text."
+      ]
+    },
+    "prose.md": {
+      "title": "prose",
+      "parent": null,
+      "outline": [
+        "hr",
+        "h2 This is a real paragraph",
+        "p After."
+      ]
+    }
+  },
+  "approximate": {
+    "yaml": 2,
+    "yaml-comment": 1
+  }
+}

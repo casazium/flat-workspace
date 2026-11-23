@@ -1,0 +1,35 @@
+{
+  "pages": {
+    "drop.html": {
+      "title": "Safe",
+      "parent": null,
+      "outline": [
+        "p Kept",
+        "p inline",
+        "p No JS",
+        "p Hidden text",
+        "p cdata texttyped",
+        "h1 In",
+        "ul",
+        "  li",
+        "    p heading"
+      ]
+    }
+  },
+  "approximate": {
+    "cdata": 1,
+    "h1": 1,
+    "hidden": 1,
+    "noscript": 1,
+    "textarea": 1
+  },
+  "skipped": {
+    "comment": 1,
+    "iframe": 1,
+    "image": 1,
+    "script": 1,
+    "style": 1,
+    "styling": 1,
+    "svg": 1
+  }
+}

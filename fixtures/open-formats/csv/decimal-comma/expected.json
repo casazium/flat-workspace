@@ -1,0 +1,18 @@
+{
+  "databases": {
+    "data.csv": {
+      "columns": [
+        {
+          "name": "x",
+          "type": "text",
+          "confidence": "certain"
+        },
+        {
+          "name": "y",
+          "type": "text",
+          "confidence": "certain"
+        }
+      ]
+    }
+  }
+}

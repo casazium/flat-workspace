@@ -1,0 +1,13 @@
+{
+  "databases": {
+    "data.csv": {
+      "columns": [
+        {
+          "name": "when",
+          "type": "date",
+          "confidence": "certain"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "pages": {
+    "page.html": {
+      "title": "The Title",
+      "parent": null,
+      "outline": [
+        "h1 One",
+        "h2 Two",
+        "h3 Four",
+        "p A paragraph with spaces.",
+        "quote",
+        "  p Quoted",
+        "code[js] let  a\\n  = 1",
+        "hr",
+        "callout",
+        "  p Note",
+        "toggle",
+        "  p More",
+        "  p Inside"
+      ]
+    }
+  },
+  "approximate": {
+    "h4": 1
+  },
+  "skipped": {
+    "meta": 1
+  }
+}

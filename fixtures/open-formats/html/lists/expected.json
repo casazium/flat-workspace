@@ -1,0 +1,36 @@
+{
+  "pages": {
+    "lists.html": {
+      "title": "Lists",
+      "parent": null,
+      "outline": [
+        "ul",
+        "  li",
+        "    p one",
+        "    ul",
+        "      li",
+        "        p nested",
+        "  li",
+        "    p two",
+        "ol 3",
+        "  li",
+        "    p three",
+        "todo x",
+        "  p done",
+        "todo _",
+        "  p open",
+        "ul",
+        "  li",
+        "    p a",
+        "    ul",
+        "      li",
+        "        p b",
+        "  li",
+        "    p stray"
+      ]
+    }
+  },
+  "approximate": {
+    "ul": 1
+  }
+}

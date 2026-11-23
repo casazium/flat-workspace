@@ -38,7 +38,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 /apps/zero-cache        Relational sync service (Zero or PowerSync)     (not yet created)
 /packages/schema        Block, property and view types; Zod schemas
 /packages/editor        Editor wrapper and block definitions            (not yet created)
-/packages/import        Open-format readers, intermediate form, fidelity score (not yet created)
+/packages/import        Open-format readers, intermediate form, fidelity score
 /packages/export        Markdown + YAML exporter and re-importer        (not yet created)
 /packages/formula       OpenFormula-based parser, type checker, evaluator (not yet created)
 /packages/notify        Notification inbox, email and Slack delivery    (not yet created)
@@ -46,7 +46,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 /docs/research          Market research and competitor notes
 /tools/license-audit    pnpm licenses JSON + allowlist check
 /tools/clean-room       No Notion packages or API domains; no Notion names in apps or packages
-/fixtures/open-formats  Golden-file workspaces written in-house          (not yet created)
+/fixtures/open-formats  Golden-file workspaces written in-house
 ```
 
 ## Commands

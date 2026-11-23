@@ -14,6 +14,7 @@ describe("package entry point", () => {
           "DocumentError",
           "HEADING_LEVELS",
           "MAX_DEPTH",
+          "MAX_LIST_START",
           "MENTION_KINDS",
           "checkDepth",
           "checkNodeLocal",

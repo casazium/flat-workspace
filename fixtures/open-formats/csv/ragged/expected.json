@@ -1,0 +1,22 @@
+{
+  "databases": {
+    "data.csv": {
+      "columns": [
+        {
+          "name": "a",
+          "type": "number",
+          "confidence": "certain"
+        },
+        {
+          "name": "b",
+          "type": "number",
+          "confidence": "certain"
+        }
+      ]
+    }
+  },
+  "approximate": {
+    "delimiter": 1,
+    "row": 1
+  }
+}

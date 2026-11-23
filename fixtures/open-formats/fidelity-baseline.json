@@ -1,0 +1,372 @@
+{
+  "markdown/blocks": {
+    "blockquote": 1,
+    "code": 1,
+    "heading": 0.875,
+    "paragraph": 1,
+    "text": 1,
+    "thematicBreak": 1
+  },
+  "markdown/frontmatter": {
+    "heading": 1,
+    "paragraph": 1,
+    "text": 1,
+    "thematicBreak": 1,
+    "yaml": 0.6667,
+    "yaml-comment": 0.5
+  },
+  "markdown/inline": {
+    "break": 1,
+    "delete": 1,
+    "emphasis": 1,
+    "inlineCode": 1,
+    "link": 1,
+    "paragraph": 1,
+    "strong": 1,
+    "text": 1
+  },
+  "markdown/links": {
+    "attachment": 1,
+    "definition": 0.8333,
+    "folder": 1,
+    "heading": 1,
+    "image": 0.625,
+    "link": 0.5909,
+    "paragraph": 1,
+    "text": 1
+  },
+  "markdown/lists": {
+    "code": 1,
+    "list": 0.8571,
+    "listItem": 0.9583,
+    "paragraph": 1,
+    "text": 1
+  },
+  "markdown/raw-and-notes": {
+    "code": 0.5,
+    "footnoteDefinition": 0.5,
+    "footnoteReference": 0.5,
+    "html": 0.5,
+    "paragraph": 1,
+    "text": 1
+  },
+  "markdown/tables": {
+    "strong": 1,
+    "table": 0.75,
+    "tableCell": 1,
+    "tableRow": 1,
+    "text": 1
+  },
+  "markdown/tree": {
+    "folder": 1,
+    "heading": 1,
+    "paragraph": 1,
+    "text": 1
+  },
+  "html/blocks": {
+    "aside": 1,
+    "blockquote": 1,
+    "code": 1,
+    "details": 1,
+    "h1": 1,
+    "h2": 1,
+    "h4": 0.5,
+    "hr": 1,
+    "meta": 0,
+    "p": 1,
+    "pre": 1,
+    "summary": 1,
+    "title": 1
+  },
+  "html/dropped": {
+    "cdata": 0.5,
+    "comment": 0,
+    "div": 1,
+    "h1": 0.5,
+    "hidden": 0.5,
+    "iframe": 0,
+    "image": 0,
+    "li": 1,
+    "noscript": 0.5,
+    "p": 1,
+    "script": 0,
+    "style": 0,
+    "styling": 0,
+    "svg": 0,
+    "textarea": 0.5,
+    "title": 1,
+    "ul": 1
+  },
+  "html/inline": {
+    "a": 0.5,
+    "b": 1,
+    "br": 1,
+    "code": 1,
+    "del": 1,
+    "em": 1,
+    "i": 1,
+    "link": 0.75,
+    "mark": 0.5,
+    "p": 1,
+    "s": 1,
+    "span": 1,
+    "strong": 1,
+    "title": 1,
+    "u": 1
+  },
+  "html/lists": {
+    "input": 1,
+    "li": 1,
+    "ol": 1,
+    "title": 1,
+    "ul": 0.9
+  },
+  "html/tables": {
+    "caption": 0.5,
+    "li": 1,
+    "table": 0.5,
+    "table-cell-content": 0.5,
+    "tbody": 1,
+    "td": 1,
+    "th": 1,
+    "thead": 1,
+    "title": 1,
+    "tr": 1,
+    "ul": 1
+  },
+  "csv/bad-date": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/basic": {
+    "column:number": 1,
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/big-number": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/bom": {
+    "column:number": 0.5,
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/checkbox": {
+    "column:checkbox": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/crlf": {
+    "column:number": 1,
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/currency": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/decimal-comma": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/decimals": {
+    "column:number": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/duplicate-headers": {
+    "column:number": 1,
+    "delimiter": 1,
+    "header": 0.5,
+    "row": 1
+  },
+  "csv/empty-cells": {
+    "column:number": 1,
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/exponent": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/formula-text": {
+    "column:text": 1,
+    "delimiter": 1,
+    "formula-text": 0.5,
+    "row": 1
+  },
+  "csv/grouped": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/iso-date": {
+    "column:date": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/iso-datetime": {
+    "column:date": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/leap-date": {
+    "column:date": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/mixed-eol": {
+    "column:number": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/mixed-percent": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/nan": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/negative": {
+    "column:number": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/null-token": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/one-column": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/one-column-commas": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/percent": {
+    "column:number": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/phone": {
+    "column:text": 1,
+    "delimiter": 1,
+    "formula-text": 0.5,
+    "row": 1
+  },
+  "csv/phone-digits": {
+    "column:number": 0.5,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/pipe": {
+    "column:number": 1,
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/quoted": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/ragged": {
+    "column:number": 1,
+    "delimiter": 0.5,
+    "row": 0.75
+  },
+  "csv/select": {
+    "column:select": 0.5,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/semicolon": {
+    "column:number": 1,
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/semver": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/single-value": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/slash-date": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/tab": {
+    "column:number": 1,
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/thousands-dot": {
+    "column:number": 0.5,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/unsafe-url": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/url": {
+    "column:url": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/versions": {
+    "column:number": 0.5,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/yes-no": {
+    "column:checkbox": 0.5,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/zero-one-bool": {
+    "column:checkbox": 0.5,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/zero-one-plain": {
+    "column:number": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/zip-leading-zero": {
+    "column:text": 1,
+    "delimiter": 1,
+    "row": 1
+  },
+  "csv/zip-no-zero": {
+    "column:number": 0.5,
+    "delimiter": 1,
+    "row": 1
+  }
+}

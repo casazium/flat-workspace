@@ -1,0 +1,40 @@
+{
+  "pages": {
+    "tables.md": {
+      "title": "tables",
+      "parent": null,
+      "outline": [
+        "table",
+        "  tr",
+        "    th",
+        "      p Name",
+        "    th",
+        "      p Qty",
+        "  tr",
+        "    td",
+        "      p Apples",
+        "    td",
+        "      p **3**",
+        "  tr",
+        "    td",
+        "      p Pears",
+        "    td",
+        "      p",
+        "table",
+        "  tr",
+        "    th",
+        "      p L",
+        "    th",
+        "      p R",
+        "  tr",
+        "    td",
+        "      p a",
+        "    td",
+        "      p b"
+      ]
+    }
+  },
+  "approximate": {
+    "table": 1
+  }
+}

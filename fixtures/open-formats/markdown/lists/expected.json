@@ -1,0 +1,43 @@
+{
+  "pages": {
+    "lists.md": {
+      "title": "lists",
+      "parent": null,
+      "outline": [
+        "ul",
+        "  li",
+        "    p one",
+        "  li",
+        "    p two",
+        "    ul",
+        "      li",
+        "        p nested",
+        "ol 3",
+        "  li",
+        "    p three",
+        "  li",
+        "    p four",
+        "todo x",
+        "  p done",
+        "todo _",
+        "  p open",
+        "todo x",
+        "  p task",
+        "ul",
+        "  li",
+        "    p plain item",
+        "ol 1",
+        "  li",
+        "    p zero",
+        "ul",
+        "  li",
+        "    p",
+        "    code[] code first"
+      ]
+    }
+  },
+  "approximate": {
+    "list": 2,
+    "listItem": 1
+  }
+}

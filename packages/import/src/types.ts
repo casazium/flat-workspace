@@ -1,0 +1,116 @@
+import type { Property, PropertyType } from "@workspace/schema";
+
+/** The importer's intermediate form (docs/design/open-format-readers.md, section 4). */
+
+export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
+
+export type ImportInput = { path: string; bytes: Uint8Array }[];
+
+export type Outcome = "exact" | "approximate" | "skipped" | "failed";
+
+export type ReportItem = {
+  file: string;
+  construct: string;
+  outcome: Outcome;
+  count: number;
+  sampleLines: number[];
+  reason?: string;
+  preserved?: string[];
+};
+
+export type ImportReport = { items: ReportItem[] };
+
+export type FrontMatterValue = { value: JsonValue; raw: string | null };
+
+export type ProseMirrorJson = { type: string; attrs?: Record<string, unknown>; content?: ProseMirrorJson[]; marks?: { type: string; attrs?: Record<string, unknown> }[]; text?: string };
+
+export type ImportPage = {
+  id: string;
+  path: string;
+  parentId: string | null;
+  title: string;
+  properties: Record<string, FrontMatterValue>;
+  doc: ProseMirrorJson;
+  sourceHash: string | null;
+  outputHash: string;
+};
+
+export type ImportColumn = {
+  property: Property;
+  confidence: "certain" | "needs-confirmation";
+  candidates: PropertyType[];
+  note?: string;
+};
+
+export type ImportRow = { id: string; raw: string[]; values: (JsonValue | null)[] };
+
+export type ImportDatabase = {
+  id: string;
+  path: string;
+  parentId: string | null;
+  name: string;
+  sourceHash: string;
+  outputHash: string;
+  columns: ImportColumn[];
+  rows: ImportRow[];
+};
+
+export type ImportAttachment = { id: string; path: string; bytes: number; contentHash: string };
+
+export type ImportBundle = {
+  readerVersion: string;
+  pages: ImportPage[];
+  databases: ImportDatabase[];
+  attachments: ImportAttachment[];
+  report: ImportReport;
+};
+
+/** Inline content before links are resolved. A `link` object is shared by every piece of one link. */
+export type LinkRef = { href: string; title: string | null };
+export type MarkName = "bold" | "italic" | "underline" | "strike" | "inlineCode";
+export type Inline =
+  | { k: "text"; text: string; marks: MarkName[]; link?: LinkRef }
+  | { k: "break"; link?: LinkRef }
+  | { k: "image"; src: string; alt: string; title: string | null; link?: LinkRef };
+
+export type TableCell = { header: boolean; blocks: Block[] };
+
+/** Blocks before links are resolved. Readers produce these; build.ts turns them into valid documents. */
+export type Block =
+  | { k: "paragraph"; children: Inline[] }
+  | { k: "heading"; level: 1 | 2 | 3; children: Inline[] }
+  | { k: "list"; ordered: boolean; start: number; items: Block[][] }
+  | { k: "todo"; checked: boolean; children: Block[] }
+  | { k: "toggle"; children: Block[] }
+  | { k: "quote"; children: Block[] }
+  | { k: "callout"; children: Block[] }
+  | { k: "code"; language: string | null; text: string }
+  | { k: "divider" }
+  | { k: "table"; rows: TableCell[][] };
+
+export type ParsedPage = {
+  kind: "page";
+  path: string;
+  title: string;
+  properties: Record<string, FrontMatterValue>;
+  blocks: Block[];
+  report: ReportItem[];
+};
+
+export type ParsedDatabase = {
+  kind: "database";
+  path: string;
+  name: string;
+  columns: ImportColumn[];
+  rows: ImportRow[];
+  report: ReportItem[];
+};
+
+export type ParsedFile = ParsedPage | ParsedDatabase;
+export type Format = "markdown" | "html" | "csv";
+export type ParseJob = { path: string; format: Format; bytes: Uint8Array };
+
+/** A file exceeded a deterministic limit or can't be parsed: the runner keeps its source as a fallback. */
+export class ReaderLimit extends Error {
+  override name = "ReaderLimit";
+}

@@ -1,0 +1,51 @@
+{
+  "pages": {
+    "index.md": {
+      "title": "Home",
+      "parent": null,
+      "outline": [
+        "h1 Home",
+        "pagelink notes/a.md",
+        "p Inline @notes/a.md to a here.",
+        "pagelink notes/a.md",
+        "p Different label",
+        "p Missing (nope.md)",
+        "pagelink notes/a.md",
+        "p With part",
+        "file report.pdf",
+        "file report.pdf",
+        "p Q3 report",
+        "image files/logo.png alt=Logo",
+        "p Before",
+        "image files/logo.png alt=Logo",
+        "p  after",
+        "p [Remote (https://example.com/x.png)](https://example.com/x.png)",
+        "p bad (javascript:alert(1))",
+        "p [ref link](https://example.com/ref) (Ref title) and",
+        "image files/logo.png alt=ref image",
+        "p [unused]: https://example.com/unused"
+      ]
+    },
+    "notes": {
+      "title": "notes",
+      "parent": null,
+      "outline": [
+        "p"
+      ]
+    },
+    "notes/a.md": {
+      "title": "Notes",
+      "parent": "notes",
+      "outline": [
+        "h1 Notes",
+        "p Back to @index.md home.",
+        "p Escape (../../outside.md)"
+      ]
+    }
+  },
+  "approximate": {
+    "definition": 1,
+    "image": 3,
+    "link": 9
+  }
+}

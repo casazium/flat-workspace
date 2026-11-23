@@ -1,0 +1,21 @@
+{
+  "name": "@workspace/import",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run --coverage --test-timeout=20000",
+    "typecheck": "tsc --noEmit -p .",
+    "fidelity": "node src/fidelity/bin.ts"
+  },
+  "dependencies": {
+    "@workspace/editor": "workspace:*",
+    "@workspace/schema": "workspace:*",
+    "parse5": "8.1.1",
+    "remark-frontmatter": "5.0.0",
+    "remark-gfm": "4.0.1",
+    "remark-parse": "11.0.0",
+    "unified": "11.0.5",
+    "yaml": "2.9.1"
+  }
+}

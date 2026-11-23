@@ -43,7 +43,11 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [ ] Follow-up (M1): user-visible recovery for a client with unresolvable local content; split-and-retry for offline edits over 8 MB
   - [ ] Follow-up (M1): re-anchor comments after a repair renames block ids
   - [ ] Follow-up (M1): measure page load in production (at the edge of its 100 ms target) and budget the gate's memory (doubles per loaded page)
-- [ ] **Open-format readers.** Markdown folders with YAML front matter (unified/remark), CSV with type inference (papaparse), HTML (cheerio). Print a first fidelity report on in-house golden files in `/fixtures/open-formats`.
+- [x] **Open-format readers. Built in `packages/import`, decision record 0008.** Markdown folders with YAML front matter, HTML (parse5) and CSV (in-house RFC 4180 scanner) become one intermediate form, with every loss reported. First fidelity scores on in-house golden files: Markdown 0.85, HTML 0.72, CSV 0.83; CSV column types correct in 45 of 45 files. Run `pnpm --filter @workspace/import fidelity`. Design and reviews: [design/open-format-readers.md](design/open-format-readers.md).
+  - [ ] Follow-up (M4): ZIP upload, preview and column-type confirmation UI, writing through the sync path, attachment upload
+  - [ ] Follow-up (M4): grouped numbers, currency, slash dates and null tokens (kept as text with candidates until the confirmation UI exists)
+  - [ ] Follow-up (M4): re-import merging with stable block ids
+  - [ ] Follow-up: our own round-trip format, once the exporter exists
 - [ ] **Formula grammar.** From the OASIS OpenFormula spec (ODF 1.3 Part 4), with 60 test formulas covering math, text, dates, logic and property references.
 - [ ] **iOS install test.** Home Screen install, `persist()` granted, IndexedDB survives 8 days without use.
 - [ ] **Staging** with seeded demo data.

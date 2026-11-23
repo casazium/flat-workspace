@@ -1,0 +1,16 @@
+{
+  "databases": {
+    "data.csv": {
+      "columns": [
+        {
+          "name": "status",
+          "type": "select",
+          "confidence": "needs-confirmation"
+        }
+      ]
+    }
+  },
+  "approximate": {
+    "column:select": 1
+  }
+}

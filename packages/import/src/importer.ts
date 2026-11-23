@@ -1,0 +1,373 @@
+import { parseDoc } from "@workspace/editor";
+import { Property } from "@workspace/schema";
+import { DocBuilder, safeHref, type LinkTarget } from "./build.ts";
+import { LIMITS } from "./limits.ts";
+import { basename, dirname, extension, normalizeImportPath, stem } from "./paths.ts";
+import { ParsePool } from "./pool.ts";
+import { compareItems, Reporter } from "./report.ts";
+import { clean, decodeText, idOf, sha256 } from "./text.ts";
+import type { JobResult } from "./worker/handler.ts";
+import type { Block, Format, FrontMatterValue, ImportAttachment, ImportBundle, ImportDatabase, ImportInput, ImportPage, ParsedFile, ParsedPage, ReportItem } from "./types.ts";
+
+/** Bumped whenever a mapping changes, so a later re-import knows the output may differ. */
+export const READER_VERSION = "1";
+
+const INDEX_NAMES = ["index.md", "index.markdown", "index.html", "index.htm", "readme.md", "readme.markdown"];
+
+const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+const formatOf = (path: string): Format | null => {
+  const ext = extension(path);
+  if (ext === "md" || ext === "markdown") return "markdown";
+  if (ext === "html" || ext === "htm") return "html";
+  if (ext === "csv" || ext === "tsv") return "csv";
+  return null;
+};
+
+type Entry = { raw: string; path: string; idParts: string[]; bytes: Uint8Array; format: Format | null; hash: string };
+
+/** Paths are validated, and anything refused is reported. Exact duplicates are all refused, so order can't matter. */
+function admit(input: ImportInput, report: Reporter[]): Entry[] {
+  const fileReport = (file: string) => {
+    const r = new Reporter(clean(file));
+    report.push(r);
+    return r;
+  };
+  const counts = new Map<string, number>();
+  for (const f of input) counts.set(f.path, (counts.get(f.path) ?? 0) + 1);
+  const sorted = [...input].sort((a, b) => cmp(a.path, b.path) || Buffer.compare(a.bytes, b.bytes));
+  const entries: Entry[] = [];
+  let total = 0;
+  const seen = new Map<string, number>();
+  const folderNames = new Set<string>();
+  for (const file of sorted) {
+    if ((counts.get(file.path) ?? 0) > 1) {
+      fileReport(file.path).add("path", "skipped", { reason: "the same path appears more than once" });
+      continue;
+    }
+    const normal = normalizeImportPath(file.path);
+    if (!normal.ok) {
+      fileReport(file.path).add("path", "skipped", { reason: normal.reason });
+      continue;
+    }
+    const segments = normal.path.split("/");
+    if (normal.path.length > LIMITS.pathChars || segments.length > LIMITS.pathSegments) {
+      fileReport(file.path.slice(0, 200)).add("path", "skipped", { reason: "path is too long or too deep" });
+      continue;
+    }
+    const format = formatOf(normal.path);
+    const newFolders = format === null ? [] : segments.slice(0, -1).map((_, i) => segments.slice(0, i + 1).join("/")).filter((d) => !folderNames.has(d));
+    if (folderNames.size + newFolders.length > LIMITS.folders) {
+      fileReport(normal.path).add("path", "skipped", { reason: "import has too many folders" });
+      continue;
+    }
+    if (entries.length >= LIMITS.files || total + file.bytes.length > LIMITS.totalBytes) {
+      fileReport(normal.path).add("file", "skipped", { reason: "import is too large" });
+      continue;
+    }
+    for (const d of newFolders) folderNames.add(d);
+    total += file.bytes.length;
+    seen.set(normal.path, (seen.get(normal.path) ?? 0) + 1);
+    entries.push({ raw: file.path, path: normal.path, idParts: ["file", normal.path], bytes: file.bytes, format, hash: sha256(file.bytes) });
+  }
+  for (const entry of entries) {
+    if ((seen.get(entry.path) ?? 0) > 1) {
+      // A file already at its normal name keeps its id, so adding a colliding file later doesn't change it.
+      if (entry.raw !== entry.path) entry.idParts = ["raw", entry.raw];
+      fileReport(entry.path).add("path", "approximate", { reason: "different paths normalize to the same name" });
+    }
+  }
+  const lower = new Map<string, number>();
+  for (const entry of entries) lower.set(entry.path.toLowerCase(), (lower.get(entry.path.toLowerCase()) ?? 0) + 1);
+  for (const entry of entries) {
+    if ((lower.get(entry.path.toLowerCase()) ?? 0) > 1 && (seen.get(entry.path) ?? 0) === 1) {
+      fileReport(entry.path).add("path", "approximate", { reason: "paths differ only by case" });
+    }
+  }
+  return entries;
+}
+
+function fallbackPage(entry: Entry, reason: string, keepSource = true): ParsedFile | null {
+  const report = new Reporter(entry.path);
+  if (!keepSource || entry.bytes.length > LIMITS.fallbackBytes) {
+    report.add("file", "skipped", { reason: `${reason}; too large to keep as text` });
+    return { kind: "page", path: entry.path, title: clean(stem(entry.path)), properties: Object.create(null), blocks: [], report: report.toItems() };
+  }
+  report.add("file", "failed", { reason: `${reason}; source kept as text` });
+  const blocks: Block[] = [{ k: "code", language: null, text: decodeText(entry.bytes).text }];
+  return { kind: "page", path: entry.path, title: clean(stem(entry.path)), properties: Object.create(null), blocks, report: report.toItems() };
+}
+
+const overLimit = (entry: Entry): string | null => {
+  const size = entry.bytes.length;
+  if (entry.format === "markdown" && size > LIMITS.markdownBytes) return `larger than ${LIMITS.markdownBytes} bytes`;
+  if (entry.format === "html" && size > LIMITS.htmlBytes) return `larger than ${LIMITS.htmlBytes} bytes`;
+  if (entry.format === "csv" && size > LIMITS.csvBytes) return `larger than ${LIMITS.csvBytes} bytes`;
+  return null;
+};
+
+async function parseAll(entries: readonly Entry[], workers: number, poolOptions: { deadlineMs?: number; memoryMb?: number }): Promise<Map<Entry, ParsedFile>> {
+  const parsed = new Map<Entry, ParsedFile>();
+  const jobs = entries.filter((e) => e.format !== null);
+  const toRun: Entry[] = [];
+  for (const entry of jobs) {
+    const limit = overLimit(entry);
+    if (limit) parsed.set(entry, fallbackPage(entry, limit)!);
+    else toRun.push(entry);
+  }
+  if (toRun.length === 0) return parsed;
+  const pool = new ParsePool({ size: workers, ...poolOptions });
+  // Results are admitted strictly in path order, so the output budget can't depend on which worker finished first.
+  const results: (JobResult | undefined)[] = new Array(toRun.length);
+  let nextJob = 0;
+  let nextAdmit = 0;
+  let held = 0;
+  let buffered = 0;
+  let exhausted = false;
+  let wake: (() => void) | null = null;
+  const admitReady = () => {
+    while (nextAdmit < toRun.length && results[nextAdmit]) {
+      const entry = toRun[nextAdmit]!;
+      const result = results[nextAdmit]!;
+      results[nextAdmit] = undefined;
+      const cost = result.ok ? result.cost : Math.min(entry.bytes.length, LIMITS.fallbackBytes) * 2;
+      buffered -= result.ok ? result.cost : 0;
+      if (exhausted || held + cost > LIMITS.importOutputCost) {
+        exhausted = true;
+        parsed.set(entry, fallbackPage(entry, "import output is too large", false)!);
+      } else {
+        held += cost;
+        parsed.set(entry, result.ok ? result.file : fallbackPage(entry, result.reason)!);
+      }
+      nextAdmit++;
+    }
+    wake?.();
+    wake = null;
+  };
+  const runner = async () => {
+    while (nextJob < toRun.length && !exhausted) {
+      // Don't let finished work pile up behind one slow file.
+      if (buffered > LIMITS.importOutputCost && nextJob > nextAdmit) {
+        await new Promise<void>((resolve) => {
+          wake = resolve;
+        });
+        continue;
+      }
+      const index = nextJob++;
+      const entry = toRun[index]!;
+      const result = await pool.run({ path: entry.path, format: entry.format as Format, bytes: entry.bytes });
+      if (result.ok) buffered += result.cost;
+      results[index] = result;
+      admitReady();
+    }
+    wake?.();
+    wake = null;
+  };
+  try {
+    await Promise.all(Array.from({ length: workers }, runner));
+  } finally {
+    await pool.close();
+  }
+  for (const entry of toRun) if (!parsed.has(entry)) parsed.set(entry, fallbackPage(entry, "import output is too large", false)!);
+  return parsed;
+}
+
+/** Resolve a relative link against a file's folder. A target outside the import root doesn't resolve. */
+export function resolveRelative(from: string, href: string): { path: string; fragment: string | null } | null {
+  const hash = href.indexOf("#");
+  let target = hash === -1 ? href : href.slice(0, hash);
+  const query = target.indexOf("?");
+  const suffix = `${query === -1 ? "" : target.slice(query)}${hash === -1 ? "" : href.slice(hash)}`;
+  const fragment = suffix === "" ? null : suffix;
+  if (query !== -1) target = target.slice(0, query);
+  if (target === "") return null;
+  try {
+    target = decodeURIComponent(target);
+  } catch {
+    // keep the literal text: it may contain a real percent sign
+  }
+  target = target.replaceAll("\\", "/");
+  if (target.startsWith("/")) return null;
+  const parts = dirname(from) === "" ? [] : dirname(from).split("/");
+  for (const segment of target.split("/")) {
+    if (segment === "" || segment === ".") continue;
+    if (segment === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else {
+      parts.push(segment);
+    }
+  }
+  if (parts.length === 0) return null;
+  const normal = normalizeImportPath(parts.join("/"));
+  return normal.ok ? { path: normal.path, fragment } : null;
+}
+
+export type ImportOptions = { workers?: number; deadlineMs?: number; memoryMb?: number };
+
+/** Files in, intermediate form and report out (design sections 3 and 4). Never touches the network. */
+export async function importFiles(input: ImportInput, options: ImportOptions = {}): Promise<ImportBundle> {
+  const reports: Reporter[] = [];
+  const entries = admit(input, reports);
+  const parsed = await parseAll(entries, options.workers ?? 2, {
+    ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+    ...(options.memoryMb === undefined ? {} : { memoryMb: options.memoryMb }),
+  });
+
+  // Attachments
+  const attachments: ImportAttachment[] = [];
+  const attachmentByPath = new Map<string, ImportAttachment>();
+  for (const entry of entries) {
+    if (entry.format !== null) continue;
+    const a: ImportAttachment = { id: idOf("att", ...entry.idParts), path: entry.path, bytes: entry.bytes.length, contentHash: entry.hash };
+    attachments.push(a);
+    if (!attachmentByPath.has(entry.path)) attachmentByPath.set(entry.path, a);
+    const r = new Reporter(entry.path);
+    r.add("attachment", "exact");
+    reports.push(r);
+  }
+
+  // The page tree: folders that hold pages or databases, and the file (if any) that supplies each one's content.
+  const content = entries.filter((e) => e.format !== null);
+  const folders = new Set<string>();
+  for (const entry of content) {
+    for (let dir = dirname(entry.path); dir !== ""; dir = dirname(dir)) folders.add(dir);
+  }
+  const folderIndex = new Map<string, Entry>();
+  for (const dir of folders) {
+    const here = content.filter((e) => dirname(e.path) === dir && e.format !== "csv");
+    for (const name of INDEX_NAMES) {
+      const match = here.filter((e) => basename(e.path).toLowerCase() === name).sort((a, b) => cmp(a.raw, b.raw))[0];
+      if (match) {
+        folderIndex.set(dir, match);
+        break;
+      }
+    }
+  }
+  const indexEntries = new Set(folderIndex.values());
+  const folderId = (dir: string) => idOf("page", "folder", dir);
+  const parentOf = (path: string, isIndex: boolean): string | null => {
+    const own = dirname(path);
+    if (!isIndex) return own === "" ? null : folderId(own);
+    const up = dirname(own);
+    return up === "" ? null : folderId(up);
+  };
+  const pageIdOf = (entry: Entry) => (indexEntries.has(entry) ? folderId(dirname(entry.path)) : idOf("page", ...entry.idParts));
+
+  // Databases are admitted first: a link must never point at one that was then skipped.
+  const admittedDatabases = new Set<Entry>();
+  let importCells = 0;
+  for (const entry of content) {
+    const file = parsed.get(entry)!;
+    if (file.kind !== "database") continue;
+    const cells = file.rows.length * file.columns.length;
+    if (importCells + cells <= LIMITS.importCells) {
+      importCells += cells;
+      admittedDatabases.add(entry);
+    }
+  }
+
+  // Everything a link can point to, known before any document is built.
+  const linkable = new Map<string, { id: string; title: string }>();
+  for (const dir of folders) linkable.set(dir, { id: folderId(dir), title: basename(dir) });
+  for (const entry of content) {
+    const file = parsed.get(entry)!;
+    if (file.kind !== "page") continue;
+    if (indexEntries.has(entry)) linkable.set(dirname(entry.path), { id: folderId(dirname(entry.path)), title: file.title });
+    if (!linkable.has(entry.path) || indexEntries.has(entry)) linkable.set(entry.path, { id: pageIdOf(entry), title: file.title });
+  }
+  for (const entry of content) {
+    const file = parsed.get(entry)!;
+    if (file.kind === "database" && admittedDatabases.has(entry) && !linkable.has(entry.path)) linkable.set(entry.path, { id: idOf("db", ...entry.idParts), title: file.name });
+  }
+
+  const resolverFor = (from: string) => (href: string): LinkTarget => {
+    const trimmed = href.trim();
+    if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^[a-z]:[\\/]/i.test(trimmed)) {
+      const safe = safeHref(trimmed);
+      return safe ? { kind: "external", href: safe } : { kind: "unresolved", target: trimmed };
+    }
+    if (trimmed.startsWith("//") || trimmed.startsWith("#")) return { kind: "unresolved", target: trimmed };
+    const relative = resolveRelative(from, trimmed);
+    if (!relative) return { kind: "unresolved", target: trimmed };
+    const page = linkable.get(relative.path);
+    if (page) return { kind: "page", id: page.id, title: page.title, fragment: relative.fragment };
+    const attachment = attachmentByPath.get(relative.path);
+    if (attachment) return { kind: "attachment", id: attachment.id, name: basename(attachment.path), size: attachment.bytes, path: attachment.path, fragment: relative.fragment };
+    return { kind: "unresolved", target: trimmed };
+  };
+
+  // Build
+  const pages: ImportPage[] = [];
+  const databases: ImportDatabase[] = [];
+  for (const entry of content) {
+    const file = parsed.get(entry)!;
+    const report = new Reporter(entry.path);
+    report.merge(file.report);
+    reports.push(report);
+    if (file.kind === "database") {
+      if (!admittedDatabases.has(entry)) {
+        report.add("file", "skipped", { reason: "import has too many database cells" });
+        continue;
+      }
+      for (const column of file.columns) Property.parse(column.property);
+      const body = { name: file.name, columns: file.columns, rows: file.rows };
+      databases.push({ id: idOf("db", ...entry.idParts), path: entry.path, parentId: parentOf(entry.path, false), name: file.name, sourceHash: entry.hash, outputHash: sha256(JSON.stringify(body)), columns: file.columns, rows: file.rows });
+      continue;
+    }
+    pages.push(buildPage(entry, file, pageIdOf(entry), parentOf(entry.path, indexEntries.has(entry)), resolverFor(entry.path), report));
+    parsed.delete(entry); // its reader output is no longer needed
+  }
+  for (const dir of folders) {
+    if (folderIndex.has(dir)) continue;
+    const up = dirname(dir);
+    const doc = parseDoc({ type: "doc", content: [{ type: "paragraph" }] }).toJSON();
+    const body = { title: basename(dir), doc };
+    pages.push({ id: folderId(dir), path: dir, parentId: up === "" ? null : folderId(up), title: basename(dir), properties: Object.create(null), doc, sourceHash: null, outputHash: sha256(JSON.stringify(body)) });
+    const r = new Reporter(dir);
+    r.add("folder", "exact");
+    reports.push(r);
+  }
+
+  const order = (a: { path: string; id: string }, b: { path: string; id: string }) => cmp(a.path, b.path) || cmp(a.id, b.id);
+  const depthOf = new Map<string, number>();
+  const byId = new Map(pages.map((p) => [p.id, p]));
+  const depth = (page: ImportPage): number => {
+    const known = depthOf.get(page.id);
+    if (known !== undefined) return known;
+    let value = 0;
+    for (let at = page.parentId === null ? undefined : byId.get(page.parentId); at; at = at.parentId === null ? undefined : byId.get(at.parentId)) value++;
+    depthOf.set(page.id, value);
+    return value;
+  };
+  pages.sort((a, b) => depth(a) - depth(b) || order(a, b));
+  databases.sort(order);
+  attachments.sort(order);
+  const items: ReportItem[] = reports.flatMap((r) => r.toItems()).sort(compareItems);
+  return { readerVersion: READER_VERSION, pages, databases, attachments, report: { items } };
+}
+
+/** Crossing a worker boundary gives objects a normal prototype again; keys like __proto__ must stay plain data. */
+function nullPrototype(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(nullPrototype);
+  if (value === null || typeof value !== "object") return value;
+  const out = Object.create(null) as Record<string, unknown>;
+  for (const key of Object.keys(value)) out[key] = nullPrototype((value as Record<string, unknown>)[key]);
+  return out;
+}
+
+function buildPage(entry: Entry, file: ParsedPage, id: string, parentId: string | null, resolve: (href: string) => LinkTarget, report: Reporter): ImportPage {
+  let doc;
+  try {
+    const built = new DocBuilder({ pageId: id, resolve, report }).build(file.blocks);
+    doc = parseDoc(built).toJSON();
+  } catch (error) {
+    report.add("file", "failed", { reason: `couldn't build the page: ${(error as Error).message}`.slice(0, 200) });
+    const source = clean(decodeText(entry.bytes).text);
+    const fallback = { type: "doc", content: [{ type: "code", attrs: { id: idOf("b", id, "0") }, ...(source ? { content: [{ type: "text", text: source }] } : {}) }] };
+    doc = parseDoc(fallback).toJSON();
+  }
+  const properties = nullPrototype(file.properties) as Record<string, FrontMatterValue>;
+  const body = { title: file.title, parentId, properties, doc };
+  return { id, path: entry.path, parentId, title: file.title, properties, doc, sourceHash: entry.hash, outputHash: sha256(JSON.stringify(body)) };
+}

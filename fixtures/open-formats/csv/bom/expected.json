@@ -1,0 +1,21 @@
+{
+  "databases": {
+    "data.csv": {
+      "columns": [
+        {
+          "name": "id",
+          "type": "number",
+          "confidence": "needs-confirmation"
+        },
+        {
+          "name": "v",
+          "type": "text",
+          "confidence": "certain"
+        }
+      ]
+    }
+  },
+  "approximate": {
+    "column:number": 1
+  }
+}

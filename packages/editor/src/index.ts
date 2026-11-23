@@ -1,3 +1,3 @@
-export { HEADING_LEVELS, MENTION_KINDS, schema } from "./schema.ts";
+export { HEADING_LEVELS, MAX_LIST_START, MENTION_KINDS, schema } from "./schema.ts";
 export { checkDepth, checkNodeLocal, checkTableWidths, DocumentError, isSafeUrl, MAX_DEPTH, parseDoc } from "./validate.ts";
 export { BODY, decodeDoc, docToYDoc, emptyDoc, encodeDoc, jsonToYDoc, measureYjs, yDocToDoc } from "./yjs.ts";

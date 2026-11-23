@@ -1,0 +1,25 @@
+{
+  "pages": {
+    "page.md": {
+      "title": "One",
+      "parent": null,
+      "outline": [
+        "h1 One",
+        "h2 Two",
+        "h3 Three",
+        "h3 Four",
+        "p A paragraph\nwith a soft line.",
+        "quote",
+        "  p A quote",
+        "  quote",
+        "    p nested",
+        "code[python] print(1)",
+        "code[] indented code",
+        "hr"
+      ]
+    }
+  },
+  "approximate": {
+    "heading": 1
+  }
+}
