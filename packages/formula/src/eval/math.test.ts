@@ -341,7 +341,8 @@ describe("in-house math", () => {
 
     it("LOG keeps real differences from a whole number, and large results", () => {
       expect(logBase(1e15 * (1 + 1e-13), 10)).toBe(log10(1e15 * (1 + 1e-13)));
-      expect(logBase(1e300, 1 + 2 ** -52)).not.toBe(3110976410039050000);
+      expect(logBase(1e300, 1 + 2 ** -52)).toBeNaN();
+      expect(logBase(2, 1.000000000001)).toBeGreaterThan(1e11);
     });
 
     it("never returns negative zero", () => {

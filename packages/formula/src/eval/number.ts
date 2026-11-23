@@ -70,8 +70,8 @@ export function decimalOf(x: number): Decimal {
   return { digits: mantissa.slice(start, end), exponent: exponent + mantissa.length - end };
 }
 
-/** The exponent is small: `exactSum` rejects wide gaps first. */
-function powerOfTen(exponent: number): bigint {
+/** Built by repeated multiplication, because `**` is banned in the evaluator. */
+export function powerOfTen(exponent: number): bigint {
   let result = 1n;
   for (let i = 0; i < exponent; i++) result *= 10n;
   return result;

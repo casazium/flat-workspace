@@ -69,14 +69,37 @@ const operatorProgram = (code: string) => `(() => {
   for (const [kind, x, want] of v.unary) check(kind === "neg" ? negate(x) : percent(x), want);
   for (const [name, args, want] of v.functions) check(MATH_FUNCTIONS.get(name)(args), want);
   for (const [kind, x, want] of v.conversions) check(kind === "number" ? toNumber(x) : kind === "logical" ? toLogical(x) : toText(x, context), want);
-  return { failures, hash: hash >>> 0 };
+  const count = v.operators.length + v.unary.length + v.functions.length + v.conversions.length;
+  const view = new DataView(new ArrayBuffer(8));
+  let state = 20261125;
+  const next = () => { state = (state + 0x6d2b79f5) >>> 0; let t = state; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return (t ^ (t >>> 14)) >>> 0; };
+  const sample = () => {
+    const kind = next() % 4;
+    const sign = next() % 2 ? 1 : -1;
+    if (kind === 0) return sign * (next() % 100000000) / 10 ** (next() % 8);
+    if (kind === 1) return sign * (next() % 1000) / 10 * (1 + ((next() % 17) - 8) * Number.EPSILON);
+    if (kind === 2) return sign * (next() % 100000 + 1) * 10 ** -(next() % 25);
+    view.setUint32(0, ((next() & 0x800fffff) | ((next() % 2047) << 20)) >>> 0);
+    view.setUint32(4, next());
+    return view.getFloat64(0);
+  };
+  const mix = (value) => { const text = JSON.stringify(value); for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619); };
+  for (let i = 0; i < 20000; i++) {
+    const a = sample(), b = sample(), d = next() % 21 - 10;
+    mix(MATH_FUNCTIONS.get("MOD")([a, b]));
+    mix(MATH_FUNCTIONS.get("CEILING")([a, b]));
+    mix(MATH_FUNCTIONS.get("FLOOR")([a, b]));
+    for (const name of ["ROUND", "ROUNDUP", "ROUNDDOWN", "TRUNC"]) mix(MATH_FUNCTIONS.get(name)([a, d]));
+  }
+  return { failures, hash: hash >>> 0, count };
 })()`;
 
 async function runOperators(type: BrowserType, code: string = moduleSource) {
   const browser = await type.launch();
   try {
     const page = await browser.newPage();
-    return (await page.evaluate(operatorProgram(code))) as { failures: number; hash: number };
+    const result = (await page.evaluate(operatorProgram(code))) as { failures: number; hash: number; count: number };
+    return { ...result, engine: type.name() };
   } finally {
     await browser.close();
   }
@@ -118,8 +141,13 @@ test.describe("formula number engines", () => {
       test.setTimeout(120_000);
       const results = [];
       for (const [, type] of available) results.push(await runOperators(type));
-      expect(results.length).toBeGreaterThanOrEqual(1);
-      for (const result of results) expect(result).toEqual({ failures: 0, hash: results[0]!.hash });
+      const launched = results.map((r) => r.engine).sort();
+      if (inCi) expect(launched).toEqual(["chromium", "firefox", "webkit"]);
+      else expect(launched.length).toBeGreaterThanOrEqual(1);
+      for (const result of results) {
+        expect(result.count).toBeGreaterThanOrEqual(390);
+        expect({ failures: result.failures, hash: result.hash }).toEqual({ failures: 0, hash: results[0]!.hash });
+      }
     });
 
     test("a wrong rule is caught in the page", async () => {

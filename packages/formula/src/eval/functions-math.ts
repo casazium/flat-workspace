@@ -1,6 +1,6 @@
 import { toNumber } from "./convert.ts";
 import { exp, ln, log10, logBase } from "./math.ts";
-import { canon, decimalOf, isSubnormal, snap } from "./number.ts";
+import { canon, decimalOf, isSubnormal, powerOfTen, snap } from "./number.ts";
 import { powerOf } from "./operators.ts";
 import { DATE_EMPTY, errorValue, isEmpty, isError, numberResult, type Value } from "./value.ts";
 
@@ -67,8 +67,8 @@ function exactModulo(a: number, b: number): number | null {
   if (A.digits.length > 14 || B.digits.length > 14) return null;
   if (A.digits.length === 0) return 0;
   const low = Math.min(A.exponent, B.exponent);
-  const scaledA = BigInt(A.digits) * 10n ** BigInt(A.exponent - low) * (a < 0 ? -1n : 1n);
-  const scaledB = BigInt(B.digits) * 10n ** BigInt(B.exponent - low) * (b < 0 ? -1n : 1n);
+  const scaledA = BigInt(A.digits) * powerOfTen(A.exponent - low) * (a < 0 ? -1n : 1n);
+  const scaledB = BigInt(B.digits) * powerOfTen(B.exponent - low) * (b < 0 ? -1n : 1n);
   let rest = scaledA % scaledB;
   if (rest !== 0n && rest < 0n !== scaledB < 0n) rest += scaledB;
   return rest === 0n ? 0 : Number(`${rest}e${low}`);
@@ -76,8 +76,9 @@ function exactModulo(a: number, b: number): number | null {
 
 function modulo(a: number, b: number): Value {
   if (b === 0) return errorValue("#DIV/0!");
-  const exact = exactModulo(canon(a), canon(b));
-  if (exact !== null) return exact === b || exact === canon(b) ? 0 : numberResult(exact);
+  const finish = (r: number): Value => (canon(r) === canon(b) ? 0 : numberResult(r));
+  const exact = exactModulo(snap(a), snap(b));
+  if (exact !== null) return finish(exact);
   const quotient = a / b;
   if (quotient !== 0 && Math.abs(quotient) < 1e15) {
     const near = snap(quotient);
@@ -85,7 +86,16 @@ function modulo(a: number, b: number): Value {
   }
   let rest = a % b;
   if (rest !== 0 && rest < 0 !== b < 0) rest += b;
-  return rest === b ? 0 : numberResult(rest);
+  return finish(rest);
+}
+
+/** k multiples of s, moved one multiple if rounding put it on the wrong side of the limit. */
+function onCorrectSide(k: number, s: number, limit: number, away: boolean): number {
+  const wrong = (r: number) => (away ? Math.abs(r) < Math.abs(limit) : Math.abs(r) > Math.abs(limit));
+  const result = canon(k * s);
+  if (!wrong(result)) return result;
+  const stepped = canon((away ? k + 1 : k - 1) * s);
+  return wrong(stepped) ? limit : stepped;
 }
 
 /** CEILING and FLOOR. `upward` is true for CEILING. */
@@ -102,7 +112,7 @@ function multiple(upward: boolean): MathFunction {
     if (ratio === 0) return useCeil ? canon(s) : 0;
     if (!Number.isFinite(ratio)) return numberResult(canon(n));
     const q = snap(ratio);
-    return numberResult(canon((useCeil ? Math.ceil(q) : Math.floor(q)) * s));
+    return numberResult(onCorrectSide(useCeil ? Math.ceil(q) : Math.floor(q), s, canon(n), useCeil));
   });
 }
 

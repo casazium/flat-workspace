@@ -1,6 +1,6 @@
 import { formatDay, formatInstant } from "./calendar.ts";
 import { canon } from "./number.ts";
-import { errorValue, type ErrorValue, type Value } from "./value.ts";
+import { errorValue, isError, type ErrorValue, type Value } from "./value.ts";
 
 /** Conversions (design section 5). The zone arrives through this interface; the date step supplies the real one. */
 export type DateContext = {
@@ -45,6 +45,8 @@ export function toText(value: Value, context: DateContext): string | ErrorValue 
     case "datetime":
       return formatInstant(value.ms, context.offsetSeconds(value.ms)) ?? errorValue("#NUM!");
     case "list": {
+      const firstError = value.items.find(isError);
+      if (firstError !== undefined) return firstError as ErrorValue;
       const parts: string[] = [];
       for (const item of value.items) {
         const text = toText(item, context);

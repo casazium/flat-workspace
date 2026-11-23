@@ -73,12 +73,12 @@ Numeric functions in this section return a **date-tagged Empty** when a Number-t
 | `x^y`, other y | Uses n = `snap(y)` as the exponent, so binary noise in an exponent doesn't change the result. When n is 0.5, `SQRT(x)`. Otherwise in-house `pow` with an extended-precision log, accurate to 1 ulp of x^n. Negative base is `#NUM!` |
 | Zero base | `0^0` is `#NUM!`; `0^y` is 0 for y > 0 and `#DIV/0!` for y < 0, for any y |
 | `SQRT` | Negative is `#NUM!` |
-| `LN`, `LOG10`, `LOG(x;b=10)` | x ≤ 0 is `#NUM!`; b ≤ 0 or b = 1 is `#NUM!`. `LOG` is the ratio of in-house `ln`. If `snap(result)` is whole, `LOG` returns that integer. `LN` and `LOG10` are not snapped |
+| `LN`, `LOG10`, `LOG(x;b=10)` | x ≤ 0 is `#NUM!`; b ≤ 0 or `canon(b)` = 1 is `#NUM!`. `LOG` is the ratio of in-house `ln`. If `snap(result)` is whole, `LOG` returns that integer. `LN` and `LOG10` are not snapped |
 | `ROUND(x;d=0)` | On canon's decimal digits, half away from zero. `ROUND(1.005;2)` is 1.01 |
 | `ROUNDUP`, `ROUNDDOWN`, `TRUNC` (x; d=0) | Same digit method: away from zero, toward zero, toward zero. `ROUNDDOWN(1.15;2)` is 1.15, and the digits are those of `String(snap(x))`. The spec's `TRUNC` syntax requires d but its text allows omitting it; d is optional |
 | `INT(x)` | Floor of `snap(x)` |
-| `CEILING`, `FLOOR` (N; S; M) | S defaults to +1, or −1 for negative N. N = 0 or S = 0 gives 0. Opposite signs are `#NUM!`. `q = snap(N/S)`. For N ≥ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). For N < 0 with M = 0, rounding is toward ±infinity as the standard says: `CEILING` uses floor(q), `FLOOR` ceil(q). With M ≠ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). Result is `canon(q×S)`. If N/S underflows to 0, the away-from-zero case gives `canon(S)` and the toward-zero case gives 0. If q overflows, the result is `canon(N)` |
-| `MOD(a;b)` | b = 0 is `#DIV/0!`. Sign follows the divisor. If neither canonical value is subnormal and both have at most 14 significant digits, the exact decimal floored remainder. Else if a/b is non-zero, `|a/b| < 1e15` and `snap(a/b)` is an integer (no further `canon`), 0. Else JS `%` on a and b, adding b as a raw add if the signs differ. On any path, a result equal to b is 0 |
+| `CEILING`, `FLOOR` (N; S; M) | S defaults to +1, or −1 for negative N. N = 0 or S = 0 gives 0. Opposite signs are `#NUM!`. `q = snap(N/S)`. For N ≥ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). For N < 0 with M = 0, rounding is toward ±infinity as the standard says: `CEILING` uses floor(q), `FLOOR` ceil(q). With M ≠ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). Result is `canon(k×S)`, where k is the rounded q. If that lands on the wrong side of `canon(N)`, k moves one multiple the right way, and if it is still wrong the result is `canon(N)`. If N/S underflows to 0, the away-from-zero case gives `canon(S)` and the toward-zero case gives 0. If q overflows, the result is `canon(N)` |
+| `MOD(a;b)` | b = 0 is `#DIV/0!`. Sign follows the divisor. Let A = `snap(a)` and B = `snap(b)`. If neither is subnormal and both have at most 14 significant digits, the exact decimal floored remainder of A and B. Else if a/b is non-zero, `|a/b| < 1e15` and `snap(a/b)` is an integer (no further `canon`), 0. Else JS `%` on a and b, adding b as a raw add if the signs differ. On any path, a result whose `canon` equals `canon(b)` is 0 |
 | `SIGN`, `ABS`, `PI`, `EXP` | As the standard |
 
 **Number to Text.** `String(canon(x))` with `e` replaced by `E`: plain decimal for 1e-6 ≤ |canon(x)| < 1e21, otherwise an exponent such as `1E+21`.
@@ -144,7 +144,7 @@ The tag survives parentheses, unary `+`, a selected `IF`/`CHOOSE`/`IFERROR`/`IFN
 | Date | `#VALUE!` | `YYYY-MM-DD` | `#VALUE!` |
 | DateTime | `#VALUE!` | `YYYY-MM-DDTHH:mm:ss.sss` in the workspace zone, with `±HH:MM`, or `±HH:MM:SS` if the offset has seconds | `#VALUE!` |
 | Empty | 0 | `""` | FALSE |
-| List | `#VALUE!` | items joined with `, `; an Error item propagates | `#VALUE!` |
+| List | `#VALUE!` | items joined with `, `; the first Error item propagates, before any item is converted | `#VALUE!` |
 
 ## 6. Dates
 

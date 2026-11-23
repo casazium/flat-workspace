@@ -1,4 +1,4 @@
-import { snap } from "./number.ts";
+import { canon, snap } from "./number.ts";
 
 /**
  * In-house exp, ln, log10 and powers (semantics design, section 2), computed in double-double arithmetic so every
@@ -206,7 +206,7 @@ export function log10(x: number): number {
 
 /** LOG(x; b): the ratio of the two logarithms, returning the integer when only binary noise separates them. */
 export function logBase(x: number, base: number): number {
-  if (!isPositiveFinite(x) || !isPositiveFinite(base) || base === 1) return Number.NaN;
+  if (!isPositiveFinite(x) || !isPositiveFinite(base) || canon(base) === 1) return Number.NaN;
   const ratio = ddDiv(lnDD(x), lnDD(base)).h;
   const near = snap(ratio);
   return near === Math.floor(near) ? near : ratio;

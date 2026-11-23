@@ -6,6 +6,7 @@ import { rng } from "../testing.ts";
 import { civilFromDays, formatDay, formatInstant, MAX_DAY, MAX_INSTANT, MIN_DAY, MIN_INSTANT } from "./calendar.ts";
 import { numberToText, toLogical, toNumber, toText, type DateContext } from "./convert.ts";
 import { MATH_FUNCTIONS } from "./functions-math.ts";
+import { canon } from "./number.ts";
 import { arithmetic, negate, percent, type ArithmeticOp } from "./operators.ts";
 import { DATE_EMPTY, EMPTY, errorValue, type Value } from "./value.ts";
 
@@ -61,6 +62,8 @@ function failures(api: Api): number {
   for (const [name, args, want] of vectors.functions) check(() => api.functions.get(name)!(args), want);
   for (const [kind, x, want] of vectors.conversions) check(() => (kind === "number" ? api.toNumber(x) : kind === "logical" ? api.toLogical(x) : api.toText(x, context)), want);
   for (const [zone, a, b, want] of ZONE_CASES) check(() => api.arithmetic("-", a, b, zone), want);
+  for (const [n, step] of [[975773968473.4044, 0.0014989276193277724], [83596583.37993613, 0.000003874367024819915]] as const) check(() => (api.functions.get("FLOOR")!([n, step]) as number) <= canon(n), true);
+  check(() => (api.functions.get("CEILING")!([82892905520.995, 0.002704029709915775]) as number) >= canon(82892905520.995), true);
   return count;
 }
 
@@ -86,7 +89,13 @@ const MUTANTS: [string, string, string, string][] = [
   ["a tag beats an Error", "functions-math", "for (const arg of args) if (isError(arg)) return arg;", ""],
   ["a tagged digit count blanks the result", "functions-math", "kinds[i] === \"number\" && isEmpty(arg) && arg.date", "isEmpty(arg) && arg.date"],
   ["whole arguments floor", "functions-math", "Math.trunc(snap(n))", "Math.floor(snap(n))"],
-  ["MOD can return its divisor", "functions-math", "exact === b || exact === canon(b) ? 0 : numberResult(exact)", "numberResult(exact)"],
+  ["MOD can return its divisor", "functions-math", "canon(r) === canon(b) ? 0 : numberResult(r)", "numberResult(r)"],
+  ["MOD's operands skip snap", "functions-math", "exactModulo(snap(a), snap(b))", "exactModulo(a, b)"],
+  ["MOD's operands use canon", "functions-math", "exactModulo(snap(a), snap(b))", "exactModulo(canon(a), canon(b))"],
+  ["MOD's divisor accepts 15 digits", "functions-math", "B.digits.length > 14", "B.digits.length > 15"],
+  ["MOD treats a subnormal as a decimal", "functions-math", "if (isSubnormal(a) || isSubnormal(b)) return null;", ""],
+  ["a CEILING stays below N", "functions-math", "if (!wrong(result)) return result;", "return result;"],
+  ["a list's format error hides an Error item", "convert", "if (firstError !== undefined) return firstError as ErrorValue;", ""],
   ["MOD treats an underflowed quotient as whole", "functions-math", "quotient !== 0 && Math.abs(quotient) < 1e15", "Math.abs(quotient) < 1e15"],
   ["MOD drops the whole-quotient rule", "functions-math", "if (near === Math.floor(near)) return 0;", ""],
   ["MOD accepts 15 digits", "functions-math", "A.digits.length > 14", "A.digits.length > 15"],
@@ -97,7 +106,7 @@ const MUTANTS: [string, string, string, string][] = [
   ["ROUNDDOWN skips snap", "functions-math", "[\"ROUNDDOWN\", rounding(\"down\", snap)]", "[\"ROUNDDOWN\", rounding(\"down\", (x) => x)]"],
   ["ROUNDUP rounds down", "functions-math", "[\"ROUNDUP\", rounding(\"up\", snap)]", "[\"ROUNDUP\", rounding(\"down\", snap)]"],
   ["a remainder takes the dividend's sign", "functions-math", "if (rest !== 0n && rest < 0n !== scaledB < 0n) rest += scaledB;", ""],
-  ["MOD has no exact path", "functions-math", "if (exact !== null) return exact === b || exact === canon(b) ? 0 : numberResult(exact);", ""],
+  ["MOD has no exact path", "functions-math", "if (exact !== null) return finish(exact);", ""],
   ["CEILING ignores the mode", "functions-math", "n < 0 && mode === 0 ? !upward : upward", "n < 0 ? !upward : upward"],
   ["CEILING ignores a negative N", "functions-math", "n < 0 && mode === 0 ? !upward : upward", "upward"],
   ["opposite signs are allowed", "functions-math", "if (n < 0 !== s < 0) return errorValue(\"#NUM!\");", ""],
@@ -162,6 +171,32 @@ describe("operators, conversions and math functions", () => {
       }
     });
 
+    it("FLOOR and CEILING never land on the wrong side of N", () => {
+      const next = rng(33);
+      for (let i = 0; i < 40_000; i++) {
+        const n = (next(2_000_000_000) + 1) * 10 ** (next(9) - 4) + next(1000) / 997;
+        const s = (next(1_000_000) + 1) / 10 ** (next(9) + 1);
+        const floor = call("FLOOR", n, s);
+        const ceiling = call("CEILING", n, s);
+        expect(floor as number, `FLOOR(${n};${s})`).toBeLessThanOrEqual(canon(n));
+        expect(ceiling as number, `CEILING(${n};${s})`).toBeGreaterThanOrEqual(canon(n));
+      }
+      expect(call("FLOOR", 975773968473.4044, 0.0014989276193277724) as number).toBeLessThanOrEqual(canon(975773968473.4044));
+      expect(call("CEILING", 82892905520.995, 0.002704029709915775) as number).toBeGreaterThanOrEqual(canon(82892905520.995));
+      expect(call("FLOOR", 83596583.37993613, 0.000003874367024819915) as number).toBeLessThanOrEqual(canon(83596583.37993613));
+    });
+
+    it("MOD's result is always below its divisor under canon", () => {
+      const next = rng(34);
+      for (let i = 0; i < 40_000; i++) {
+        const a = (next(2_000_000) - 1_000_000) * 10 ** (next(40) - 25);
+        const b = ((next(1_000_000) + 1) / 7) * 10 ** (next(12) - 6);
+        const r = call("MOD", a, b) as number;
+        expect(canon(Math.abs(r)), `MOD(${a};${b})`).toBeLessThan(canon(b));
+        expect(r, `MOD(${a};${b})`).toBeGreaterThanOrEqual(0);
+      }
+    });
+
     it("MOD matches an exact decimal reference, with the divisor's sign", () => {
       const next = rng(32);
       for (let i = 0; i < 4000; i++) {
@@ -186,7 +221,7 @@ describe("operators, conversions and math functions", () => {
     it("never uses a platform date, locale or math shortcut", () => {
       for (const file of ["calendar", "convert", "operators", "functions-math"]) {
         const code = read(file).replace(/\/\*[\s\S]*?\*\//g, "").replace(/\/\/.*/g, "");
-        expect(code, file).not.toMatch(/\bDate\b(?!Value|Time|Context)|\bIntl\b|Temporal|localeCompare|toLocale|Math\.(pow|exp|log|expm1|cbrt|hypot)/);
+        expect(code, file).not.toMatch(/\bDate\b(?!Value|Time|Context)|\bIntl\b|Temporal|localeCompare|toLocale|Math\.(pow|exp|log|expm1|cbrt|hypot)|\*\*/);
       }
     });
 
