@@ -27,6 +27,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 
 - Allow: MIT, MIT-0, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, 0BSD, PostgreSQL, Unlicense, CC0-1.0, BlueOak-1.0.0.
 - Review manually: MPL-2.0, LGPL (any version). Record the decision, then add the package to `tools/license-audit/exceptions.json`.
+- Data exception: Unicode-3.0 is allowed only for Unicode Character Database files and tables generated from them, with the license notice kept ([decision 0010](docs/decisions/0010-unicode-data.md)). Packages and code under Unicode-3.0 stay denied unless they have their own decision record.
 - Deny everything else, including GPL, AGPL, SSPL, BUSL, FSL, Elastic License and "commercial or GPL" dual licenses.
 
 ## Repository layout
