@@ -1,7 +1,7 @@
 import { isForbiddenNameChar, PropertyNameInput } from "@workspace/schema";
 import { describe, expect, it } from "vitest";
 import { isWritableName } from "./lexer.ts";
-import { MAX_STORED_UNITS } from "./limits.ts";
+import { LIMITS, MAX_STORED_UNITS } from "./limits.ts";
 import { parseFormula } from "./parser.ts";
 
 const BRACKETS = new Set([0x5b, 0x5d]);
@@ -10,10 +10,21 @@ const isSurrogate = (codePoint: number) => codePoint >= 0xd800 && codePoint <= 0
 describe("schema and lexer parity", () => {
   describe("positive", () => {
     it("the lexer accepts every code point the schema allows inside a name", () => {
+      // Hundreds of code points per reference, so this is thousands of parses rather than a million.
+      let chunk = "";
+      let checked = 0;
+      const flush = () => {
+        if (chunk !== "" && !parseFormula(`[x${chunk}]`).ok) throw new Error(`rejected a code point in ${[...chunk].map((c) => c.codePointAt(0)!.toString(16)).join(" ")}`);
+        chunk = "";
+      };
       for (let codePoint = 0; codePoint <= 0x10ffff; codePoint += 1) {
         if (BRACKETS.has(codePoint) || isSurrogate(codePoint) || isForbiddenNameChar(codePoint)) continue;
-        if (!parseFormula(`[x${String.fromCodePoint(codePoint)}y]`).ok) throw new Error(codePoint.toString(16));
+        chunk += String.fromCodePoint(codePoint);
+        checked++;
+        if (chunk.length >= LIMITS.referenceUnits - 4) flush();
       }
+      flush();
+      expect(checked).toBeGreaterThan(1_000_000);
     }, 60_000);
 
     it("shares the stored-source limit with the schema", () => {

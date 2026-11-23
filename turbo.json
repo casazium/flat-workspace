@@ -8,6 +8,10 @@
       "dependsOn": ["@workspace/import#test"],
       "outputs": []
     },
+    "@workspace/formula#test": {
+      "dependsOn": ["@spikes/page-bodies#test"],
+      "outputs": []
+    },
     "typecheck": {
       "outputs": []
     }

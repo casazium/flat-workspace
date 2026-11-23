@@ -558,7 +558,7 @@ describe("property tests", () => {
       let checked = 0;
       for (let i = 0; i < 5_000; i++) {
         if (i % 50 === 0) await new Promise((resolve) => setImmediate(resolve)); // keep CI's test worker responsive
-        const made = comparison(2);
+        const made = comparison(i % 10 === 0 ? 2 : 1); // mostly small trees: depth 2 averages thousands of characters
         const text = print(made);
         if (text.length > 4_000) continue; // can't exceed the token limit below this
         checked++;
