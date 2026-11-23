@@ -9,19 +9,29 @@ import { chromium, expect, firefox, test, webkit, type BrowserType } from "@play
 
 const root = new URL("../../../packages/formula/", import.meta.url);
 const typed = readFileSync(new URL("src/eval/number.ts", root), "utf8");
-const strip = (text: string) => stripTypeScriptTypes(text).replace(/^export /gm, "");
+const strip = (text: string) => stripTypeScriptTypes(text).replace(/^import .*$/gm, "").replace(/^export /gm, "");
+const typedMath = readFileSync(new URL("src/eval/math.ts", root), "utf8");
+const mathSource = strip(typedMath);
 const source = strip(typed);
 const vectors = JSON.parse(readFileSync(new URL("fixtures/number-vectors.json", root), "utf8")) as unknown;
+const mathVectors = JSON.parse(readFileSync(new URL("fixtures/math-vectors.json", root), "utf8")) as unknown;
 
 /** Runs in the page. Returns vector failures and a hash of every result's bits over a seeded sweep. */
-const program = (code: string, vectorsJson: string, count: number) => `(() => {
+const program = (code: string, vectorsJson: string, count: number, mathCode: string) => `(() => {
   ${code}
+  const math = (() => { ${mathCode}; return { exp, ln, log10, powWhole, powReal }; })();
+  const m = ${JSON.stringify(mathVectors)};
   const v = ${vectorsJson};
   let failures = 0;
   for (const [x, want] of v.canon) if (canon(x) !== want) failures++;
   for (const [x, want] of v.snap) if (snap(x) !== want) failures++;
   for (const [a, b, want] of v.add) if (add(a, b) !== want) failures++;
   for (const [a, b, want] of v.subtract) if (subtract(a, b) !== want) failures++;
+  for (const [x, want] of m.exp) if (!Object.is(math.exp(x), want)) failures++;
+  for (const [x, want] of m.ln) if (!Object.is(math.ln(x), want)) failures++;
+  for (const [x, want] of m.log10) if (!Object.is(math.log10(x), want)) failures++;
+  for (const [x, n, want] of m.whole) if (!Object.is(math.powWhole(x, n), want)) failures++;
+  for (const [x, y, want] of m.real) if (!Object.is(math.powReal(x, y), want)) failures++;
   const view = new DataView(new ArrayBuffer(8));
   let state = 20261123, hash = 2166136261;
   const next = () => { state = (state + 0x6d2b79f5) >>> 0; let t = state; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return (t ^ (t >>> 14)) >>> 0; };
@@ -34,18 +44,19 @@ const program = (code: string, vectorsJson: string, count: number) => `(() => {
     return view.getFloat64(0);
   };
   const mix = (x) => { view.setFloat64(0, x); hash = Math.imul(hash ^ view.getUint32(0), 16777619); hash = Math.imul(hash ^ view.getUint32(4), 16777619); };
-  for (let i = 0; i < ${count}; i++) { const a = sample(), b = sample(); mix(canon(a)); mix(snap(a)); mix(add(a, b)); mix(subtract(a, b)); }
+  for (let i = 0; i < ${count}; i++) { const a = sample(), b = sample(); mix(canon(a)); mix(snap(a)); mix(add(a, b)); mix(subtract(a, b));
+    if (i % 8 === 0) { const p = Math.abs(a) || 1, q = (next() % 2000 - 1000) / 7; mix(math.ln(p)); mix(math.log10(p)); mix(math.exp(q)); mix(math.powReal((next() % 100000 + 1) / 100, q)); mix(math.powWhole((next() % 100000 + 1) / 100 * (next() % 2 ? 1 : -1), next() % 200 - 100)); } }
   return { failures, hash: hash >>> 0 };
 })()`;
 
 const engines: [string, BrowserType][] = [["chromium", chromium], ["webkit", webkit], ["firefox", firefox]];
 const inCi = process.env.CI !== undefined && process.env.CI !== "" && process.env.CI !== "false";
 
-async function run(type: BrowserType, count: number, code: string = source) {
+async function run(type: BrowserType, count: number, code: string = source, mathCode: string = mathSource) {
   const browser = await type.launch();
   try {
     const page = await browser.newPage();
-    const result = (await page.evaluate(program(code, JSON.stringify(vectors), count))) as { failures: number; hash: number };
+    const result = (await page.evaluate(program(code, JSON.stringify(vectors), count, mathCode))) as { failures: number; hash: number };
     return { ...result, engine: type.name() };
   } finally {
     await browser.close();
@@ -79,6 +90,22 @@ test.describe("formula number engines", () => {
       expect(bad.failures).toBeGreaterThan(0);
       expect(bad.hash).not.toBe(good.hash);
     });
+  });
+
+  test.describe("negative math", () => {
+    for (const [name, from, to] of [
+      ["a wrong constant", "l: 2.3190468138462996e-17", "l: 2.3190468138462996e-16"],
+      ["a dropped sign", "negative ? -result : result", "result"],
+    ] as const) {
+      test(`${name} is caught by the vectors and the hash`, async () => {
+        const [, type] = available[0]!;
+        expect(typedMath).toContain(from);
+        const good = await run(type, 5_000);
+        const bad = await run(type, 5_000, source, strip(typedMath.replace(from, to)));
+        expect(bad.failures).toBeGreaterThan(0);
+        expect(bad.hash).not.toBe(good.hash);
+      });
+    }
   });
 
   test.describe("edge cases", () => {

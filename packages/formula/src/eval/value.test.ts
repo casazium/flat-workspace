@@ -41,7 +41,7 @@ describe("evaluator values, fuel and corpus harness", () => {
         languageVersion: 1,
         cellFuel: 1_000_000,
         passFuel: 200_000_000,
-        costs: { node: 1, propertyRead: 2, arithmetic: 1, nonIntegerAdd: 64, comparison: 1, wholePower: 4, transcendental: 16, textPer16CodePoints: 1, listItem: 1, dateField: 2, zoneLookup: 4, relationEdge: 1, rollupRow: 2 },
+        costs: { node: 1, propertyRead: 2, arithmetic: 1, nonIntegerAdd: 64, comparison: 1, wholePowerDigit: 4, transcendental: 256, textPer16CodePoints: 1, listItem: 1, dateField: 2, zoneLookup: 4, relationEdge: 1, rollupRow: 2 },
       });
     });
 
@@ -122,6 +122,7 @@ describe("evaluator values, fuel and corpus harness", () => {
 
     it("refuses a text length that would disable the fuel limit", () => {
       for (const n of [Number.NaN, Infinity, -1, 1.5]) expect(() => textFuel(n)).toThrow(RangeError);
+      for (const cost of [Number.NaN, Infinity, -1, 0, 1.5]) expect(() => textFuel(1, cost)).toThrow(RangeError);
     });
 
     it("a wrong tag, reason, sign or NaN does not match", () => {

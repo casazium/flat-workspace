@@ -1,6 +1,6 @@
 # M3a formula evaluator: build plan
 
-Status: **approved by the product owner on 2026-11-23. PR 1 is in progress.** The behavior is defined by the approved [evaluator semantics](formula-semantics.md). If this plan and that design disagree, the design wins.
+Status: **approved by the product owner on 2026-11-23. PR 1 is merged and PR 2 is in progress.** The behavior is defined by the approved [evaluator semantics](formula-semantics.md). If this plan and that design disagree, the design wins.
 
 ## Scope
 
