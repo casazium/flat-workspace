@@ -1,0 +1,20 @@
+{
+  "languageVersion": 1,
+  "cellFuel": 1000000,
+  "passFuel": 200000000,
+  "costs": {
+    "node": 1,
+    "propertyRead": 2,
+    "arithmetic": 1,
+    "nonIntegerAdd": 64,
+    "comparison": 1,
+    "wholePower": 4,
+    "transcendental": 16,
+    "textPer16CodePoints": 1,
+    "listItem": 1,
+    "dateField": 2,
+    "zoneLookup": 4,
+    "relationEdge": 1,
+    "rollupRow": 2
+  }
+}

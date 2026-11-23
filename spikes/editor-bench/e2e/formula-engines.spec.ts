@@ -1,0 +1,90 @@
+import { existsSync, readFileSync } from "node:fs";
+import { stripTypeScriptTypes } from "node:module";
+import { chromium, expect, firefox, test, webkit, type BrowserType } from "@playwright/test";
+
+/**
+ * Formula number rules must give identical bits on V8, JavaScriptCore and SpiderMonkey (semantics design).
+ * Each engine runs the real source. Locally a browser that isn't installed is skipped; CI requires all three.
+ */
+
+const root = new URL("../../../packages/formula/", import.meta.url);
+const typed = readFileSync(new URL("src/eval/number.ts", root), "utf8");
+const strip = (text: string) => stripTypeScriptTypes(text).replace(/^export /gm, "");
+const source = strip(typed);
+const vectors = JSON.parse(readFileSync(new URL("fixtures/number-vectors.json", root), "utf8")) as unknown;
+
+/** Runs in the page. Returns vector failures and a hash of every result's bits over a seeded sweep. */
+const program = (code: string, vectorsJson: string, count: number) => `(() => {
+  ${code}
+  const v = ${vectorsJson};
+  let failures = 0;
+  for (const [x, want] of v.canon) if (canon(x) !== want) failures++;
+  for (const [x, want] of v.snap) if (snap(x) !== want) failures++;
+  for (const [a, b, want] of v.add) if (add(a, b) !== want) failures++;
+  for (const [a, b, want] of v.subtract) if (subtract(a, b) !== want) failures++;
+  const view = new DataView(new ArrayBuffer(8));
+  let state = 20261123, hash = 2166136261;
+  const next = () => { state = (state + 0x6d2b79f5) >>> 0; let t = state; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return (t ^ (t >>> 14)) >>> 0; };
+  const sample = () => {
+    const kind = next() % 4;
+    if (kind === 0) return (next() % 100000000) / 10 ** (next() % 8) * (next() % 2 ? 1 : -1);
+    if (kind === 1) return (next() % 1000) / 10 * (1 + ((next() % 17) - 8) * Number.EPSILON);
+    view.setUint32(0, ((next() & 0x800fffff) | ((kind === 2 ? 0 : (next() % 2046) + 1) << 20)) >>> 0);
+    view.setUint32(4, next());
+    return view.getFloat64(0);
+  };
+  const mix = (x) => { view.setFloat64(0, x); hash = Math.imul(hash ^ view.getUint32(0), 16777619); hash = Math.imul(hash ^ view.getUint32(4), 16777619); };
+  for (let i = 0; i < ${count}; i++) { const a = sample(), b = sample(); mix(canon(a)); mix(snap(a)); mix(add(a, b)); mix(subtract(a, b)); }
+  return { failures, hash: hash >>> 0 };
+})()`;
+
+const engines: [string, BrowserType][] = [["chromium", chromium], ["webkit", webkit], ["firefox", firefox]];
+const inCi = process.env.CI !== undefined && process.env.CI !== "" && process.env.CI !== "false";
+
+async function run(type: BrowserType, count: number, code: string = source) {
+  const browser = await type.launch();
+  try {
+    const page = await browser.newPage();
+    const result = (await page.evaluate(program(code, JSON.stringify(vectors), count))) as { failures: number; hash: number };
+    return { ...result, engine: type.name() };
+  } finally {
+    await browser.close();
+  }
+}
+
+// One browser project drives all three engines, so this file runs once.
+test.describe("formula number engines", () => {
+  test.beforeEach(({}, info) => test.skip(info.project.name !== "chromium"));
+  const available = engines.filter(([, type]) => inCi || existsSync(type.executablePath()));
+
+  test.describe("positive", () => {
+    test("every engine passes the vectors and computes the same bits", async () => {
+      test.setTimeout(120_000);
+      const results = [];
+      for (const [, type] of available) results.push(await run(type, 50_000));
+      const launched = results.map((r) => r.engine).sort();
+      if (inCi) expect(launched).toEqual(["chromium", "firefox", "webkit"]);
+      else expect(launched.length).toBeGreaterThanOrEqual(1);
+      for (const result of results) expect({ failures: result.failures, hash: result.hash }).toEqual({ failures: 0, hash: results[0]!.hash });
+    });
+  });
+
+  test.describe("negative", () => {
+    test("a wrong number rule is caught by both the vectors and the hash", async () => {
+      const [, type] = available[0]!;
+      const from = "x.toPrecision(15)";
+      expect(typed).toContain(from);
+      const good = await run(type, 5_000);
+      const bad = await run(type, 5_000, strip(typed.replace(from, "x.toPrecision(14)")));
+      expect(bad.failures).toBeGreaterThan(0);
+      expect(bad.hash).not.toBe(good.hash);
+    });
+  });
+
+  test.describe("edge cases", () => {
+    test("a sweep of zero values still checks the vectors", async () => {
+      const [, type] = available[0]!;
+      expect(await run(type, 0)).toMatchObject({ failures: 0, hash: 2166136261 });
+    });
+  });
+});
