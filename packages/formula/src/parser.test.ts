@@ -553,17 +553,19 @@ function generator(seed: number) {
 
 describe("property tests", () => {
   describe("positive", () => {
-    it("reads back 5,000 independently generated trees exactly", () => {
+    it("reads back 5,000 independently generated trees exactly", async () => {
       const { comparison, seen } = generator(7);
       let checked = 0;
       for (let i = 0; i < 5_000; i++) {
+        if (i % 50 === 0) await new Promise((resolve) => setImmediate(resolve)); // keep CI's test worker responsive
         const made = comparison(2);
         const text = print(made);
         if (text.length > 4_000) continue; // can't exceed the token limit below this
         checked++;
         const result = parseFormula(text);
         if (!result.ok) throw new Error(`${text}: ${result.errors[0]!.code}`);
-        expect(noSpans(result.tree)).toEqual(noSpans(made));
+        // Compared as text: a deep equality check on 5,000 large trees took 37 s under CI's coverage.
+        if (sexpr(result.tree) !== sexpr(made)) expect(sexpr(result.tree)).toBe(sexpr(made));
       }
       expect(checked).toBeGreaterThan(4_000);
       for (const kind of ["number", "string", "logical", "error", "ref", "call", "paren", "unary", "percent", "binary"]) expect(seen, kind).toContain(kind);
