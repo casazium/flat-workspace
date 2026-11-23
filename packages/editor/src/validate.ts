@@ -20,8 +20,8 @@ export const MAX_DEPTH = 100;
  * Reject over-deep documents iteratively. ProseMirror's nodeFromJSON and our checkNode are recursive,
  * so without this a hostile document (say 20,000 nested quotes) overflows the stack.
  */
-function checkDepth(json: object): void {
-  const stack: [unknown, number][] = [[json, 0]];
+export function checkDepth(json: object, startDepth = 0): void {
+  const stack: [unknown, number][] = [[json, startDepth]];
   while (stack.length > 0) {
     const [value, depth] = stack.pop() as [unknown, number];
     if (depth > MAX_DEPTH) throw new DocumentError(`document nesting deeper than ${MAX_DEPTH} levels`);
@@ -30,14 +30,15 @@ function checkDepth(json: object): void {
   }
 }
 
-function checkNode(node: PMNode, path: string, seenIds: Set<string>): void {
+/**
+ * The rules for one node on its own: attribute values, marks and text. Shared by parseDoc and by
+ * incremental validators that check only the nodes an edit touched. Content (children, table widths)
+ * and page-wide rules (unique ids) are checked by the caller.
+ */
+export function checkNodeLocal(node: PMNode, at = node.type.name): void {
   const { attrs } = node;
-  const at = `${path} (${node.type.name})`;
-
-  if ("id" in attrs && attrs["id"] !== null) {
-    if (!nonBlank(attrs["id"])) throw new DocumentError(`${at}: id must be a non-blank string or null`);
-    if (seenIds.has(attrs["id"])) throw new DocumentError(`${at}: duplicate block id "${attrs["id"]}"`);
-    seenIds.add(attrs["id"]);
+  if ("id" in attrs && attrs["id"] !== null && !nonBlank(attrs["id"])) {
+    throw new DocumentError(`${at}: id must be a non-blank string or null`);
   }
 
   switch (node.type.name) {
@@ -70,15 +71,6 @@ function checkNode(node: PMNode, path: string, seenIds: Set<string>): void {
     case "code":
       if (!nullOrString(attrs["language"])) throw new DocumentError(`${at}: language must be null or a string`);
       break;
-    case "table": {
-      const width = (node.firstChild as PMNode).childCount;
-      node.forEach((row, _offset, index) => {
-        if (row.childCount !== width) {
-          throw new DocumentError(`${at}: row ${index} has ${row.childCount} cells, expected ${width} (rows must be the same width)`);
-        }
-      });
-      break;
-    }
     case "tableCell":
       if (typeof attrs["header"] !== "boolean") throw new DocumentError(`${at}: header must be a boolean`);
       break;
@@ -110,7 +102,29 @@ function checkNode(node: PMNode, path: string, seenIds: Set<string>): void {
   if (node.isInline && !node.isText && node.marks.length > 0) {
     throw new DocumentError(`${at}: marks aren't allowed on ${node.type.name} (they can't be stored)`);
   }
+}
 
+/** Every row of a table must have the same number of cells. */
+export function checkTableWidths(rowCellCounts: readonly number[], at = "table"): void {
+  const width = rowCellCounts[0];
+  rowCellCounts.forEach((count, index) => {
+    if (count !== width) throw new DocumentError(`${at}: row ${index} has ${count} cells, expected ${width} (rows must be the same width)`);
+  });
+}
+
+function checkNode(node: PMNode, path: string, seenIds: Set<string>): void {
+  const at = `${path} (${node.type.name})`;
+  checkNodeLocal(node, at);
+  const id = node.attrs["id"];
+  if (typeof id === "string") {
+    if (seenIds.has(id)) throw new DocumentError(`${at}: duplicate block id "${id}"`);
+    seenIds.add(id);
+  }
+  if (node.type.name === "table") {
+    const counts: number[] = [];
+    node.forEach((row) => counts.push(row.childCount));
+    checkTableWidths(counts, at);
+  }
   node.forEach((child, _offset, index) => checkNode(child, `${path}/${index}`, seenIds));
 }
 

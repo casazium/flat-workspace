@@ -359,7 +359,10 @@ describe("Yjs body", () => {
       let calls = 0;
       const metrics = measureYjs({ type: "doc", content: [{ type: "paragraph" }] }, () => ++calls);
       expect(calls).toBe(8);
-      expect(metrics).toEqual({ blocks: 1, encodedBytes: 27, loadMs: 1, encodeMs: 1, decodeMs: 1, readBackMs: 1 });
+      // Yjs picks a random 32-bit client id and writes it as a varint of 1 to 5 bytes, so the size varies.
+      expect(metrics).toEqual({ blocks: 1, encodedBytes: expect.any(Number), loadMs: 1, encodeMs: 1, decodeMs: 1, readBackMs: 1 });
+      expect(metrics.encodedBytes).toBeGreaterThanOrEqual(23);
+      expect(metrics.encodedBytes).toBeLessThanOrEqual(27);
     });
 
     it("reports negative durations as-is when the injected clock goes backwards", () => {

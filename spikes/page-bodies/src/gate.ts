@@ -1,0 +1,388 @@
+import { BODY, checkNodeLocal, checkTableWidths, DocumentError, MAX_DEPTH, schema, yDocToDoc } from "@workspace/editor";
+import type { Node as PMNode } from "prosemirror-model";
+import * as Y from "yjs";
+import { allTypes, checkAllStructure, checkRoots, checkStructure, markName, nodeTypeOf } from "./structure.ts";
+
+/**
+ * The update gate (design 1.2): validates a client's Yjs update against a shadow copy of the page before
+ * the live document changes, then applies accepted updates to the live document itself. Validation is
+ * incremental: only the types an update touched are checked, plus a page-wide count of block ids.
+ */
+
+/** Close codes sent to the client. */
+export const REJECTED = 4422;
+export const RESYNC = 4409;
+
+export class GateRejection extends Error {
+  override name = "GateRejection";
+  readonly code: number;
+  readonly reason: string;
+  constructor(code: number, reason: string) {
+    super(reason);
+    this.code = code;
+    this.reason = reason;
+  }
+}
+
+export type GateOptions = {
+  /** Largest update accepted, in bytes. */
+  maxUpdateBytes?: number;
+};
+
+export type CheckResult = { revision: number };
+
+const DEFAULTS = { maxUpdateBytes: 8 * 1024 * 1024 };
+
+/** The whole-document reference check: structural rules on every type, then yDocToDoc (parseDoc). */
+export function fullCheck(doc: Y.Doc): PMNode {
+  checkAllStructure(doc);
+  return yDocToDoc(doc);
+}
+
+/** A copy of a document's integrated state plus its parked (pending) content. */
+export function copyDoc(doc: Y.Doc): Y.Doc {
+  const copy = new Y.Doc();
+  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+  // Yjs keeps parked content in its V2 update encoding.
+  if (doc.store.pendingStructs) Y.applyUpdateV2(copy, doc.store.pendingStructs.update);
+  if (doc.store.pendingDs) Y.applyUpdateV2(copy, doc.store.pendingDs);
+  return copy;
+}
+
+export const pendingBytes = (doc: Y.Doc): number => (doc.store.pendingStructs?.update.length ?? 0) + (doc.store.pendingDs?.length ?? 0);
+
+/** What one shadow transaction changed, captured before Yjs garbage-collects deleted content. */
+type Changes = {
+  changed: Map<Y.AbstractType<any>, Set<string | null>>;
+  created: Y.AbstractType<any>[];
+  deleted: Y.XmlElement[];
+};
+
+const GATE = Symbol("gate");
+
+/** Number of element ancestors including itself: a top-level block has depth 1, like parseDoc. */
+function depthOf(type: Y.AbstractType<any>): number {
+  let depth = 0;
+  for (let t: Y.AbstractType<any> | null = type; t !== null && t instanceof Y.XmlElement; t = t.parent as Y.AbstractType<any> | null) depth++;
+  return depth;
+}
+
+type Place = { live: boolean; depth: number };
+
+/** Whether a type is live, and its depth. Memoized, so a very deep update costs linear time rather than quadratic. */
+function placeOf(type: Y.AbstractType<any>, memo: Map<Y.AbstractType<any>, Place>): Place {
+  const chain: Y.AbstractType<any>[] = [];
+  let t: Y.AbstractType<any> | null = type;
+  let base: Place = { live: true, depth: 0 };
+  while (t !== null) {
+    const known = memo.get(t);
+    if (known) {
+      base = known;
+      break;
+    }
+    if (t._item === null) break;
+    chain.push(t);
+    t = t.parent as Y.AbstractType<any> | null;
+  }
+  for (let i = chain.length - 1; i >= 0; i--) {
+    const c = chain[i]!;
+    base = { live: base.live && !c._item!.deleted, depth: base.depth + (c instanceof Y.XmlElement ? 1 : 0) };
+    memo.set(c, base);
+  }
+  return base;
+}
+
+const isLive = (type: Y.AbstractType<any>): boolean => placeOf(type, new Map()).live;
+
+/**
+ * Does this update depend on history the document doesn't have? Decided from the update's bytes, before
+ * anything is applied, so content Yjs would otherwise park never enters the live document or the shadow.
+ */
+export function missesHistory(update: Uint8Array, doc: Y.Doc): boolean {
+  const { structs, ds } = Y.decodeUpdate(update);
+  const end = new Map<number, number>();
+  const known = (client: number) => end.get(client) ?? Y.getState(doc.store, client);
+  const ordered = structs.filter((x) => !(x instanceof Y.Skip)).sort((x, y) => x.id.client - y.id.client || x.id.clock - y.id.clock);
+  for (const struct of ordered) {
+    const { client, clock } = struct.id;
+    if (clock > known(client)) return true;
+    end.set(client, Math.max(known(client), clock + struct.length));
+  }
+  const has = (id: Y.ID | null) => id === null || id.clock < known(id.client);
+  for (const struct of ordered) {
+    if (!(struct instanceof Y.Item)) continue;
+    const parent = struct.parent as unknown;
+    if (!has(struct.origin) || !has(struct.rightOrigin)) return true;
+    if (parent instanceof Y.ID && !has(parent)) return true;
+  }
+  for (const [client, items] of ds.clients) {
+    for (const item of items) if (item.clock + item.len > known(client)) return true;
+  }
+  return false;
+}
+
+/** Element attributes as ProseMirror sees them (y-prosemirror stores only non-null values). */
+function attrsOf(element: Y.XmlElement): Record<string, unknown> {
+  return element.getAttributes() as Record<string, unknown>;
+}
+
+/** Text nodes for an XmlText, as y-prosemirror reads them. */
+function textNodes(text: Y.XmlText): PMNode[] {
+  const nodes: PMNode[] = [];
+  for (const op of text.toDelta() as { insert: unknown; attributes?: Record<string, object> }[]) {
+    if (typeof op.insert !== "string") throw new DocumentError("text may only contain characters and formatting");
+    const marks = Object.entries(op.attributes ?? {}).map(([key, attrs]) => schema.mark(markName(key), attrs));
+    const node = schema.text(op.insert, marks);
+    node.check(); // refuses mark sets ProseMirror doesn't allow together, such as two links on one run
+    nodes.push(node);
+  }
+  return nodes;
+}
+
+/**
+ * Check one element on its own: its attributes (checkNodeLocal) and its child sequence against the schema's
+ * content rule, with marks on its text. Children appear as empty placeholders: they're checked as units of
+ * their own when they're new or changed.
+ */
+function checkUnit(element: Y.XmlElement | Y.XmlFragment): void {
+  const children: PMNode[] = [];
+  for (const child of element.toArray()) {
+    if (child instanceof Y.XmlText) {
+      for (const node of textNodes(child)) {
+        checkNodeLocal(node, `${element instanceof Y.XmlElement ? element.nodeName : BODY} text`);
+        children.push(node);
+      }
+    } else {
+      const type = nodeTypeOf(child as Y.XmlElement);
+      children.push(type.create(attrsOf(child as Y.XmlElement)));
+    }
+  }
+  if (!(element instanceof Y.XmlElement)) {
+    // An empty body reads as a new page (yDocToDoc); otherwise it holds blocks.
+    if (children.length > 0 && !schema.topNodeType.validContent(Y_FRAGMENT(children))) throw new DocumentError("the page body may only contain blocks");
+    return;
+  }
+  const type = nodeTypeOf(element);
+  let node: PMNode;
+  try {
+    node = type.create(attrsOf(element), children);
+  } catch (error) {
+    throw new DocumentError(`${type.name}: ${(error as Error).message}`);
+  }
+  checkNodeLocal(node, type.name);
+  if (!type.validContent(node.content)) throw new DocumentError(`${type.name}: invalid content`);
+  const depth = depthOf(element);
+  if (depth > MAX_DEPTH || (depth === MAX_DEPTH && children.length > 0)) throw new DocumentError(`document nesting deeper than ${MAX_DEPTH} levels`);
+}
+
+const Y_FRAGMENT = (nodes: PMNode[]) => schema.topNodeType.create(null, nodes).content;
+
+function checkTable(table: Y.XmlElement): void {
+  checkTableWidths(
+    table.toArray().map((row) => (row as Y.XmlElement).length),
+    "table",
+  );
+}
+
+/** Block id of an element, if it has one. */
+const idOf = (element: Y.XmlElement): string | undefined => {
+  const id = element.getAttribute("id") as unknown;
+  return typeof id === "string" ? id : undefined;
+};
+
+export class UpdateGate {
+  /** Number of updates this gate has accepted. */
+  accepted = 0;
+  /** Number of changes the live document has emitted: what the writer stores and "persisted through n" counts. */
+  revision = 0;
+  private readonly onLiveUpdate = () => {
+    this.revision++;
+  };
+  private shadow!: Y.Doc;
+  private capture: Changes | null = null;
+  private elementIds = new Map<Y.XmlElement, string>();
+  private idCounts = new Map<string, number>();
+  private readonly opts: Required<GateOptions>;
+  readonly live: Y.Doc;
+
+  /** Builds the shadow and index from the live document, validating it fully; throws DocumentError if it's invalid. */
+  constructor(live: Y.Doc, opts: GateOptions = {}) {
+    this.live = live;
+    this.opts = { ...DEFAULTS, ...opts };
+    fullCheck(live);
+    this.rebuild();
+    live.on("update", this.onLiveUpdate);
+  }
+
+  /**
+   * Validate an update and, if valid, apply it to the live document. Throws GateRejection otherwise.
+   *
+   * An update that depends on history the server lacks is refused with RESYNC before it touches either
+   * document. Hocuspocus applies whatever a hook lets through, so holding it would put unvalidated content
+   * in the live document, where Yjs would send it to syncing clients and write it into snapshots. The
+   * client still has the missing changes; its next handshake delivers them together.
+   */
+  check(update: Uint8Array, origin: unknown = null): CheckResult {
+    if (update.length > this.opts.maxUpdateBytes) throw new GateRejection(REJECTED, `update larger than ${this.opts.maxUpdateBytes} bytes`);
+    let missing: boolean;
+    try {
+      missing = missesHistory(update, this.shadow);
+    } catch (error) {
+      throw new GateRejection(REJECTED, `invalid update: ${(error as Error).message}`);
+    }
+    if (missing) throw new GateRejection(RESYNC, "update depends on history the server doesn't have");
+    this.admit(update, origin);
+    return { revision: this.revision };
+  }
+
+  /** Validate an update whose history is present against the shadow, then apply it to the live document. */
+  private admit(update: Uint8Array, origin: unknown): void {
+    let changes: Changes;
+    try {
+      changes = this.applyToShadow(update);
+      // missesHistory found nothing missing, so anything parked now is a malformed update (a dependency cycle).
+      if (pendingBytes(this.shadow) > 0) throw new DocumentError("update has unresolvable dependencies");
+      this.validate(changes);
+    } catch (error) {
+      this.rebuild();
+      if (error instanceof GateRejection) throw error;
+      throw new GateRejection(REJECTED, error instanceof DocumentError ? error.message : `invalid update: ${(error as Error).message}`);
+    }
+    const staged = this.stageIds(changes);
+    if (staged instanceof GateRejection) {
+      this.rebuild();
+      throw staged;
+    }
+    for (const [element, id] of staged.removed) if (this.elementIds.get(element) === id) this.elementIds.delete(element);
+    for (const [element, id] of staged.added) this.elementIds.set(element, id);
+    this.idCounts = staged.counts;
+    Y.applyUpdate(this.live, update, origin);
+    this.accepted++;
+  }
+
+  /** True when the shadow and live document hold the same content, deletions and parked content. */
+  inSync(): boolean {
+    return (
+      Y.equalSnapshots(Y.snapshot(this.shadow), Y.snapshot(this.live)) &&
+      pendingBytes(this.shadow) === pendingBytes(this.live)
+    );
+  }
+
+  /** Replace the shadow with a copy of the live document (including parked content) and rebuild the id index. */
+  rebuild(): void {
+    this.shadow?.destroy();
+    this.shadow = copyDoc(this.live);
+    this.shadow.on("afterTransaction", (tr: Y.Transaction) => {
+      if (tr.origin === GATE) this.capture = collect(tr);
+    });
+    this.elementIds.clear();
+    this.idCounts = new Map();
+    for (const type of allTypes(this.shadow)) {
+      if (!(type instanceof Y.XmlElement)) continue;
+      const id = idOf(type);
+      if (id === undefined) continue;
+      this.elementIds.set(type, id);
+      this.idCounts.set(id, (this.idCounts.get(id) ?? 0) + 1);
+    }
+  }
+
+  /** Release the shadow. */
+  destroy(): void {
+    this.live.off("update", this.onLiveUpdate);
+    this.shadow.destroy();
+  }
+
+  private applyToShadow(update: Uint8Array): Changes {
+    this.capture = null;
+    Y.applyUpdate(this.shadow, update, GATE);
+    return this.capture ?? { changed: new Map(), created: [], deleted: [] };
+  }
+
+  private validate(changes: Changes): void {
+    checkRoots(this.shadow);
+    const units = new Set<Y.XmlElement | Y.XmlFragment>();
+    const tables = new Set<Y.XmlElement>();
+    const memo = new Map<Y.AbstractType<any>, Place>();
+    const consider = (type: Y.AbstractType<any>) => {
+      const { live, depth } = placeOf(type, memo);
+      if (!live) return;
+      if (depth > MAX_DEPTH) throw new DocumentError(`document nesting deeper than ${MAX_DEPTH} levels`);
+      checkStructure(type);
+      const unit = type instanceof Y.XmlText ? (type.parent as Y.XmlElement) : (type as Y.XmlElement | Y.XmlFragment);
+      units.add(unit);
+      if (unit instanceof Y.XmlElement) {
+        if (unit.nodeName === "table") tables.add(unit);
+        const parent = unit.parent;
+        if (unit.nodeName === "tableRow" && parent instanceof Y.XmlElement && parent.nodeName === "table") tables.add(parent);
+      }
+    };
+    for (const type of changes.changed.keys()) consider(type);
+    for (const type of changes.created) consider(type);
+    for (const unit of units) checkUnit(unit);
+    for (const table of tables) if (isLive(table)) checkTable(table);
+  }
+
+  private stageIds(changes: Changes): { counts: Map<string, number>; added: [Y.XmlElement, string][]; removed: [Y.XmlElement, string][] } | GateRejection {
+    const counts = new Map(this.idCounts);
+    const added: [Y.XmlElement, string][] = [];
+    const removed: [Y.XmlElement, string][] = [];
+    const bump = (id: string, by: number) => counts.set(id, (counts.get(id) ?? 0) + by);
+    for (const element of changes.deleted) {
+      const id = this.elementIds.get(element);
+      if (id !== undefined) {
+        bump(id, -1);
+        removed.push([element, id]);
+      }
+    }
+    const created = new Set(changes.created);
+    for (const type of changes.created) {
+      if (!(type instanceof Y.XmlElement) || !isLive(type)) continue;
+      const id = idOf(type);
+      if (id !== undefined) {
+        bump(id, 1);
+        added.push([type, id]);
+      }
+    }
+    for (const [type, keys] of changes.changed) {
+      if (!(type instanceof Y.XmlElement) || created.has(type) || !keys.has("id") || !isLive(type)) continue;
+      const before = this.elementIds.get(type);
+      const after = idOf(type);
+      if (before !== undefined) {
+        bump(before, -1);
+        removed.push([type, before]);
+      }
+      if (after !== undefined) {
+        bump(after, 1);
+        added.push([type, after]);
+      }
+    }
+    for (const [, id] of added) {
+      if ((counts.get(id) ?? 0) > 1) return new GateRejection(REJECTED, `duplicate block id "${id}"`);
+    }
+    return { counts, added, removed };
+  }
+}
+
+/** Collect changed types, newly created types and deleted elements from a transaction (before GC). */
+function collect(tr: Y.Transaction): Changes {
+  const changed = new Map<Y.AbstractType<any>, Set<string | null>>();
+  for (const [type, keys] of tr.changed) changed.set(type, new Set(keys));
+  const created: Y.AbstractType<any>[] = [];
+  for (const [client, after] of tr.afterState) {
+    const before = tr.beforeState.get(client) ?? 0;
+    if (after <= before) continue;
+    const structs = tr.doc.store.clients.get(client) ?? [];
+    for (let i = structs.length - 1; i >= 0; i--) {
+      const struct = structs[i]!;
+      if (struct.id.clock + struct.length <= before) break;
+      if (struct instanceof Y.Item && struct.content instanceof Y.ContentType) created.push(struct.content.type);
+    }
+  }
+  const deleted: Y.XmlElement[] = [];
+  Y.iterateDeletedStructs(tr, tr.deleteSet, (struct) => {
+    if (struct instanceof Y.Item && struct.content instanceof Y.ContentType && struct.content.type instanceof Y.XmlElement) {
+      deleted.push(struct.content.type);
+    }
+  });
+  return { changed, created, deleted };
+}

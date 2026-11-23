@@ -1,0 +1,200 @@
+import { describe, expect, it, vi } from "vitest";
+import * as Y from "yjs";
+import { Fenced, PageNotFound } from "./store.ts";
+import { edit, page, paragraph } from "./testkit.ts";
+import { PageWriter } from "./writer.ts";
+
+/** A controllable append: records rows, and can fail, fence or hang. */
+function fakeStore() {
+  const rows: Uint8Array[] = [];
+  let failures = 0;
+  let fenced = false;
+  const gates: (() => void)[] = [];
+  let hold = false;
+  return {
+    rows,
+    failNext: (n: number) => (failures = n),
+    fence: () => (fenced = true),
+    hold: (on: boolean) => {
+      hold = on;
+      if (!on) for (const release of gates.splice(0)) release();
+    },
+    append: async (u: Uint8Array) => {
+      if (hold) await new Promise<void>((r) => gates.push(r));
+      if (fenced) throw new Fenced("fenced");
+      if (failures > 0) {
+        failures--;
+        throw new Error("database unavailable");
+      }
+      rows.push(u);
+      return rows.length;
+    },
+  };
+}
+
+/** Rebuild a document from rows, in order. */
+function replay(rows: Uint8Array[]): Y.Doc {
+  const doc = new Y.Doc();
+  for (const r of rows) Y.applyUpdate(doc, r);
+  return doc;
+}
+
+const body = (doc: Y.Doc) => doc.getXmlFragment("body").toString();
+
+describe("PageWriter", () => {
+  describe("positive", () => {
+    it("writes every update and reports what's persisted", async () => {
+      const store = fakeStore();
+      const persisted: number[] = [];
+      const writer = new PageWriter({ append: store.append, onPersisted: (n) => persisted.push(n) });
+      const doc = page(3);
+      writer.push(Y.encodeStateAsUpdate(doc), 0);
+      for (let i = 1; i <= 3; i++) writer.push(edit(doc, (b) => b.insert(0, [paragraph(`w${i}`)])), i);
+      await writer.idle();
+      expect(body(replay(store.rows))).toBe(body(doc));
+      expect(writer.persisted).toBe(3);
+      expect(persisted.at(-1)).toBe(3);
+      expect(writer.pending).toBe(false);
+    });
+
+    it("merges updates that arrive while a write is in flight into one row", async () => {
+      const store = fakeStore();
+      const writer = new PageWriter({ append: store.append });
+      const doc = page(3);
+      store.hold(true);
+      writer.push(Y.encodeStateAsUpdate(doc), 0);
+      for (let i = 1; i <= 50; i++) writer.push(edit(doc, (b) => b.insert(0, [paragraph(`m${i}`)])), i);
+      store.hold(false);
+      await writer.idle();
+      expect(store.rows).toHaveLength(2);
+      expect(writer.rows).toBe(2);
+      expect(body(replay(store.rows))).toBe(body(doc));
+    });
+  });
+
+  describe("negative", () => {
+    it("retries the same bytes after failures, so later updates that depend on them still load", async () => {
+      const store = fakeStore();
+      const errors: number[] = [];
+      const writer = new PageWriter({ append: store.append, retryBaseMs: 1, onError: (_e, attempt) => errors.push(attempt) });
+      const doc = page(3);
+      writer.push(Y.encodeStateAsUpdate(doc), 0);
+      await writer.idle();
+      store.failNext(3);
+      writer.push(edit(doc, (b) => b.insert(0, [paragraph("first")])), 1);
+      writer.push(edit(doc, (b) => b.insert(0, [paragraph("second")])), 2);
+      await writer.idle();
+      expect(errors).toEqual([1, 2, 3]);
+      expect(body(replay(store.rows))).toBe(body(doc));
+      expect(writer.persisted).toBe(2);
+    });
+
+    it("doesn't report updates as persisted while the database is failing", async () => {
+      vi.useFakeTimers();
+      try {
+        const store = fakeStore();
+        const persisted: number[] = [];
+        const writer = new PageWriter({ append: store.append, retryBaseMs: 100, onPersisted: (n) => persisted.push(n) });
+        store.failNext(100);
+        writer.push(new Uint8Array([0, 0]), 1);
+        await vi.advanceTimersByTimeAsync(2_000);
+        expect(persisted).toEqual([]);
+        expect(writer.persisted).toBe(0);
+        expect(writer.pending).toBe(true);
+        store.failNext(0);
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(persisted).toEqual([1]);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("stops when fenced, reports it once, and drops further updates", async () => {
+      const store = fakeStore();
+      const fenced = vi.fn();
+      const writer = new PageWriter({ append: store.append, onFenced: fenced });
+      store.fence();
+      writer.push(new Uint8Array([0, 0]), 1);
+      await writer.idle();
+      writer.push(new Uint8Array([0, 0]), 2);
+      await writer.idle();
+      expect(fenced).toHaveBeenCalledTimes(1);
+      expect(writer.fenced).toBe(true);
+      expect(writer.pending).toBe(false);
+      expect(store.rows).toHaveLength(0);
+    });
+
+    it("stops on a deleted page instead of retrying forever", async () => {
+      const fenced = vi.fn();
+      const append = vi.fn(async () => {
+        throw new PageNotFound("gone");
+      });
+      const writer = new PageWriter({ append, onFenced: fenced, retryBaseMs: 1 });
+      writer.push(new Uint8Array([0, 0]), 1);
+      await writer.idle();
+      expect(append).toHaveBeenCalledTimes(1);
+      expect(fenced).toHaveBeenCalledTimes(1);
+      expect(writer.pending).toBe(false);
+    });
+
+    it("survives callbacks that throw, without unhandled rejections", async () => {
+      const store = fakeStore();
+      const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+      const writer = new PageWriter({
+        append: store.append,
+        onPersisted: () => {
+          throw new Error("callback bug");
+        },
+        onRow: () => {
+          throw new Error("callback bug");
+        },
+      });
+      writer.push(new Uint8Array([0, 0]), 1);
+      await writer.idle();
+      expect(store.rows).toHaveLength(1);
+      expect(spy).toHaveBeenCalled();
+      spy.mockRestore();
+    });
+  });
+
+  describe("edge cases", () => {
+    it("resolves idle() immediately when nothing is pending, and after stop()", async () => {
+      const store = fakeStore();
+      const writer = new PageWriter({ append: store.append });
+      await writer.idle();
+      store.hold(true);
+      writer.push(new Uint8Array([0, 0]), 1);
+      const waiting = writer.idle();
+      writer.stop();
+      await waiting;
+      expect(writer.fenced).toBe(true);
+      store.hold(false);
+    });
+
+    it("caps the retry delay", async () => {
+      vi.useFakeTimers();
+      try {
+        const store = fakeStore();
+        let attempts = 0;
+        const writer = new PageWriter({ append: store.append, retryBaseMs: 100, retryMaxMs: 400, onError: () => attempts++ });
+        store.failNext(1_000);
+        writer.push(new Uint8Array([0, 0]), 1);
+        await vi.advanceTimersByTimeAsync(4_000);
+        // Delays 100, 200, 400, 400, ... so about 11 attempts in 4 s (not 6, as uncapped doubling would give).
+        expect(attempts).toBeGreaterThanOrEqual(10);
+        writer.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("keeps the highest number persisted even if batches complete out of number order", async () => {
+      const store = fakeStore();
+      const writer = new PageWriter({ append: store.append });
+      writer.push(new Uint8Array([0, 0]), 5);
+      writer.push(new Uint8Array([0, 0]), 3);
+      await writer.idle();
+      expect(writer.persisted).toBe(5);
+    });
+  });
+});

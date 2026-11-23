@@ -1,0 +1,401 @@
+import { Server, type Connection, type Document, type Extension } from "@hocuspocus/server";
+import { decodeDoc, DocumentError } from "@workspace/editor";
+import type { Duplex } from "node:stream";
+import type pg from "pg";
+import * as Y from "yjs";
+import { edit } from "./capture.ts";
+import { copyDoc, GateRejection, REJECTED, RESYNC, UpdateGate, type GateOptions } from "./gate.ts";
+import { TokenError, verifyToken } from "./jwt.ts";
+import { CorruptPage, isValid, repair } from "./repair.ts";
+import { acquire, append, compact, Fenced, load, PageNotFound, recordRepair } from "./store.ts";
+import { PageWriter } from "./writer.ts";
+
+/**
+ * Spike C's collaboration server (design sections 1.2 to 1.5): Hocuspocus with access checks, the update
+ * gate, an update log with compaction in Postgres, fencing, and "persisted" acknowledgements.
+ *
+ * A per-document close reaches the provider with only its reason string, so every reason starts with its code.
+ */
+
+export const EXPIRED = 4401;
+export const REVOKED = 4403;
+export const GONE = 4404;
+export const TOO_MANY = 4429;
+/** The stored page can't be read; retrying won't help. */
+export const UNREADABLE = 4500;
+
+export type Access = "edit" | "view" | "none";
+
+export type ServerOptions = {
+  pool: pg.Pool;
+  access: (userId: string, pageId: string) => Access | Promise<Access>;
+  port?: number;
+  gate?: GateOptions;
+  /** Compact after this many rows since the last compaction. */
+  compactEvery?: number;
+  /** Compact after this long without changes. */
+  idleMs?: number;
+  historyIntervalMs?: number;
+  retentionMs?: number;
+  /** Compare shadow and live document every N handled messages (0 = never). */
+  selfCheckEvery?: number;
+  rejectLimit?: { max: number; windowMs: number; blockMs: number };
+  retryBaseMs?: number;
+  now?: () => number;
+  extensions?: Extension[];
+  /** For tests: replace the store's append. */
+  appendRow?: typeof append;
+};
+
+/** `generation` is the user's revocation count for this page when access was checked. */
+type Context = { userId?: string; exp?: number; generation?: number };
+
+export type PageState = {
+  pageId: string;
+  document: Document;
+  gate: UpdateGate;
+  writer: PageWriter;
+  epoch: number;
+  compactedRows: number;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  compacting: Promise<void> | null;
+  unloadQueued: boolean;
+  messages: number;
+};
+
+export type Metrics = { rejected: number; resyncs: number; compactions: number; repairs: number; fenced: number; shadowRebuilds: number; writeErrors: number };
+
+/** The message a client receives as JSON over the stateless channel. */
+export type ServerNote = { t: "accepted"; n: number; persisted: number } | { t: "persisted"; n: number };
+
+/** A resync is allowed this many times as often as a rejection. */
+const RESYNC_WEIGHT = 10;
+
+const closing = (code: number, reason: string) => ({ code, reason: `${code} ${reason}` });
+
+export async function startPageServer(options: ServerOptions) {
+  const { pool, access } = options;
+  const now = options.now ?? Date.now;
+  const compactEvery = options.compactEvery ?? 100;
+  const idleMs = options.idleMs ?? 5 * 60 * 1000;
+  const selfCheckEvery = options.selfCheckEvery ?? 100;
+  const limit = options.rejectLimit ?? { max: 3, windowMs: 60_000, blockMs: 5 * 60_000 };
+  const appendRow = options.appendRow ?? append;
+  const maxUpdateBytes = options.gate?.maxUpdateBytes ?? 8 * 1024 * 1024;
+
+  const states = new WeakMap<Document, PageState>();
+  const byName = new Map<string, PageState>();
+  const connections = new Map<string, Set<Connection<Context>>>();
+  const rejections = new Map<string, { at: number[]; blockedUntil: number }>();
+  const metrics: Metrics = { rejected: 0, resyncs: 0, compactions: 0, repairs: 0, fenced: 0, shadowRebuilds: 0, writeErrors: 0 };
+  const key = (userId: string, pageId: string) => `${userId}\0${pageId}`;
+  const generations = new Map<string, number>();
+  const generation = (userId: string, pageId: string) => generations.get(key(userId, pageId)) ?? 0;
+
+  const isBlocked = (userId: string, pageId: string) => (rejections.get(key(userId, pageId))?.blockedUntil ?? 0) > now();
+
+  function noteRejection(userId: string, pageId: string, max = limit.max): void {
+    const k = key(userId, pageId);
+    const entry = rejections.get(k) ?? { at: [], blockedUntil: 0 };
+    const t = now();
+    entry.at = [...entry.at.filter((a) => t - a < limit.windowMs), t];
+    if (entry.at.length >= max) {
+      entry.blockedUntil = t + limit.blockMs;
+      entry.at = [];
+    }
+    rejections.set(k, entry);
+  }
+
+  function compactNow(state: PageState): Promise<void> {
+    state.compacting ??= (async () => {
+      if (!state.gate.inSync()) {
+        metrics.shadowRebuilds++;
+        state.gate.rebuild();
+      }
+      const rowsAtStart = state.writer.rows;
+      try {
+        await compact(pool, state.pageId, state.epoch, () => Y.encodeStateAsUpdate(state.document), {
+          ...(options.historyIntervalMs === undefined ? {} : { historyIntervalMs: options.historyIntervalMs }),
+          ...(options.retentionMs === undefined ? {} : { retentionMs: options.retentionMs }),
+        });
+        state.compactedRows = rowsAtStart;
+        metrics.compactions++;
+      } catch (error) {
+        if (error instanceof Fenced || error instanceof PageNotFound) onFenced(state, error);
+        else console.error(`compaction failed for ${state.pageId}`, error);
+      }
+    })().finally(() => {
+      state.compacting = null;
+    });
+    return state.compacting;
+  }
+
+  function onFenced(state: PageState, error: Fenced | PageNotFound): void {
+    state.writer.stop();
+    const gone = error instanceof PageNotFound;
+    if (!gone) metrics.fenced++;
+    const close = gone ? closing(GONE, "page deleted") : closing(RESYNC, "page moved to another server");
+    for (const connection of [...state.document.connections.keys()]) connection.close(close);
+    void server.hocuspocus.unloadDocument(state.document).catch(() => {});
+  }
+
+  function touch(state: PageState): void {
+    if (state.idleTimer) clearTimeout(state.idleTimer);
+    state.idleTimer = setTimeout(() => {
+      state.idleTimer = null;
+      if (state.writer.rows > state.compactedRows) void compactNow(state);
+    }, idleMs);
+    state.idleTimer.unref();
+  }
+
+  function queueUnload(state: PageState): void {
+    if (state.unloadQueued) return;
+    state.unloadQueued = true;
+    void state.writer.idle().then(() => {
+      state.unloadQueued = false;
+      return server.hocuspocus.unloadDocument(state.document);
+    });
+  }
+
+  function release(state: PageState): void {
+    if (state.idleTimer) clearTimeout(state.idleTimer);
+    state.idleTimer = null;
+    state.gate.destroy();
+    if (byName.get(state.pageId) === state) byName.delete(state.pageId);
+  }
+
+  const server = new Server<Context>({
+    port: options.port ?? 0,
+    quiet: true,
+    stopOnSignals: false,
+    // We don't use onStoreDocument (the writer persists every update), so don't let its debounce delay unloads.
+    debounce: 0,
+    extensions: options.extensions ?? [],
+    websocketOptions: { maxPayload: maxUpdateBytes + 64 * 1024 },
+
+    async onAuthenticate({ token, documentName, connectionConfig }) {
+      // Every refusal carries a code. Anything uncoded reaching the client means "the server failed, try again".
+      let claims: ReturnType<typeof verifyToken>;
+      try {
+        claims = verifyToken(token, { now: now() });
+      } catch (error) {
+        throw Object.assign(error as Error, { reason: `${EXPIRED} ${(error as Error).message}` });
+      }
+      if (isBlocked(claims.sub, documentName)) throw Object.assign(new TokenError("too many rejected updates"), { reason: `${TOO_MANY} too many rejected updates` });
+      // Taken before the access check: a revocation from here on is seen in beforeSync, before any content is sent.
+      const seen = generation(claims.sub, documentName);
+      const level = await access(claims.sub, documentName);
+      if (level !== "edit" && level !== "view") throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
+      connectionConfig.readOnly = level === "view";
+      return { userId: claims.sub, exp: claims.exp, generation: seen };
+    },
+
+    async onLoadDocument({ document, documentName }) {
+      let epoch: number;
+      let stored: Awaited<ReturnType<typeof load>>;
+      try {
+        epoch = await acquire(pool, documentName);
+        stored = await load(pool, documentName);
+      } catch (error) {
+        if (error instanceof PageNotFound) throw Object.assign(error, { reason: `${GONE} page not found` });
+        throw error; // a database failure: uncoded, so clients retry
+      }
+      let decoded: Y.Doc;
+      try {
+        decoded = decodeDoc(stored.snapshot, ...stored.updates);
+      } catch (error) {
+        console.error(`refusing page ${documentName}: stored data can't be read`, error);
+        throw Object.assign(new CorruptPage((error as Error).message), { reason: `${UNREADABLE} page can't be read` });
+      }
+      Y.applyUpdate(document, Y.encodeStateAsUpdate(decoded));
+      decoded.destroy();
+
+      let repairUpdate: Uint8Array | null = null;
+      if (!isValid(document)) {
+        let repaired: ReturnType<typeof repair>;
+        try {
+          repaired = repair(document);
+        } catch (error) {
+          console.error(`refusing page ${documentName}: it can't be repaired`, error);
+          throw Object.assign(error as Error, { reason: `${UNREADABLE} page can't be read` });
+        }
+        await recordRepair(pool, documentName, Y.encodeStateAsUpdate(document), repaired.note);
+        Y.applyUpdate(document, repaired.update);
+        repairUpdate = repaired.update;
+        metrics.repairs++;
+        console.error(`repaired page ${documentName}`, JSON.stringify(repaired.note));
+      }
+
+      const gate = new UpdateGate(document, options.gate);
+      const state: PageState = {
+        pageId: documentName,
+        document,
+        gate,
+        epoch,
+        compactedRows: 0,
+        idleTimer: null,
+        compacting: null,
+        unloadQueued: false,
+        messages: 0,
+        writer: new PageWriter({
+          append: (update) => appendRow(pool, documentName, epoch, update),
+          ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
+          onPersisted: (n) => document.broadcastStateless(JSON.stringify({ t: "persisted", n } satisfies ServerNote)),
+          onRow: () => {
+            if (state.writer.rows - state.compactedRows >= compactEvery) void compactNow(state);
+          },
+          onFenced: (error) => onFenced(state, error),
+          onError: (error, attempt) => {
+            metrics.writeErrors++;
+            console.error(`write failed for ${documentName} (attempt ${attempt})`, (error as Error).message);
+          },
+        }),
+      };
+      document.on("update", (update: Uint8Array) => {
+        state.writer.push(update, gate.revision);
+        touch(state);
+      });
+      if (repairUpdate) state.writer.push(repairUpdate, 0);
+      states.set(document, state);
+      byName.set(documentName, state);
+      return document;
+    },
+
+    async connected({ connection, documentName, context }) {
+      // Revoked while the page was loading: this connection must not stay on the broadcast list.
+      if (generation(context.userId as string, documentName) !== context.generation) {
+        connection.close(closing(REVOKED, "access revoked"));
+        return;
+      }
+      const k = key(context.userId as string, documentName);
+      const set = connections.get(k) ?? new Set();
+      set.add(connection);
+      connections.set(k, set);
+      const delay = Math.max(0, (context.exp as number) * 1000 - now());
+      const timer = setTimeout(() => connection.close(closing(EXPIRED, "token expired")), Math.min(delay, 2 ** 31 - 1));
+      timer.unref();
+      connection.onClose(() => {
+        clearTimeout(timer);
+        set.delete(connection);
+        if (set.size === 0 && connections.get(k) === set) connections.delete(k);
+      });
+    },
+
+    // Configuration-level hooks run after every extension's, so nothing can throw after the update is live.
+    async beforeSync({ type, payload, document, documentName, connection, context }) {
+      // Also for SyncStep1, whose reply carries the page: a revocation during load must not reach the client.
+      if (context.userId !== undefined && generation(context.userId, documentName) !== context.generation) {
+        throw closing(REVOKED, "access revoked");
+      }
+      if (type === 0) return;
+      const state = states.get(document);
+      if (!state) throw closing(REJECTED, "page isn't ready");
+      if (connection.readOnly) return;
+      // A client that reached this copy between fencing and unload must move to the new holder.
+      if (state.writer.fenced) throw closing(RESYNC, "page moved to another server");
+      if (!document.hasConnection(connection)) throw closing(REVOKED, "connection closed");
+      if ((context.exp as number) * 1000 <= now()) throw closing(EXPIRED, "token expired");
+      try {
+        const { revision } = state.gate.check(payload, { source: "connection", connection });
+        const note: ServerNote = { t: "accepted", n: revision, persisted: state.writer.persisted };
+        connection.sendStateless(JSON.stringify(note));
+      } catch (error) {
+        if (!(error instanceof GateRejection)) throw error;
+        // Resyncs are normal after a crash but each is a full handshake, so they have a looser limit.
+        if (error.code === REJECTED) {
+          metrics.rejected++;
+          noteRejection(context.userId as string, documentName);
+        } else {
+          metrics.resyncs++;
+          noteRejection(context.userId as string, documentName, limit.max * RESYNC_WEIGHT);
+        }
+        throw closing(error.code, error.reason);
+      }
+    },
+
+    async afterHandleMessage({ document }) {
+      const state = states.get(document);
+      if (!state || selfCheckEvery === 0 || ++state.messages % selfCheckEvery !== 0) return;
+      if (!state.gate.inSync()) {
+        metrics.shadowRebuilds++;
+        console.error(`shadow out of step for ${state.pageId}; rebuilding`);
+        state.gate.rebuild();
+      }
+    },
+
+    async beforeUnloadDocument({ document }) {
+      const state = states.get(document);
+      if (!state || state.writer.fenced) return;
+      if (state.writer.pending) {
+        queueUnload(state);
+        throw new Error("writes pending");
+      }
+      if (state.writer.rows > state.compactedRows) await compactNow(state);
+      if (state.writer.pending) {
+        queueUnload(state);
+        throw new Error("writes pending");
+      }
+    },
+
+    async afterUnloadDocument({ instance, documentName }) {
+      const state = byName.get(documentName);
+      if (state && instance.documents.get(documentName) !== state.document) release(state);
+    },
+  });
+
+  // Hocuspocus's destroy() closes each page but leaves upgraded sockets open, so track them for a clean stop.
+  const sockets = new Set<Duplex>();
+  server.httpServer.on("upgrade", (_request, socket: Duplex) => {
+    sockets.add(socket);
+    socket.once("close", () => sockets.delete(socket));
+  });
+  await server.listen();
+  const port = server.address.port;
+
+  return {
+    url: `ws://127.0.0.1:${port}`,
+    port,
+    server,
+    metrics,
+    /** The loaded page's internals, for tests and monitoring. */
+    page: (pageId: string) => byName.get(pageId),
+    /** Close a user's connections to a page right away. */
+    revoke(userId: string, pageId: string): number {
+      generations.set(key(userId, pageId), generation(userId, pageId) + 1);
+      const set = connections.get(key(userId, pageId));
+      if (!set) return 0;
+      const open = [...set];
+      for (const connection of open) connection.close(closing(REVOKED, "access revoked"));
+      return open.length;
+    },
+    /** A server-side edit: built on a copy and checked by the gate like any client's update. */
+    serverEdit(pageId: string, fn: (body: Y.XmlFragment) => void): void {
+      const state = byName.get(pageId);
+      if (!state) throw new DocumentError(`page ${pageId} isn't loaded`);
+      const copy = copyDoc(state.document);
+      try {
+        state.gate.check(edit(copy, fn), { source: "local" });
+      } finally {
+        copy.destroy();
+      }
+    },
+    /** Finish writes (up to a limit) and shut down. */
+    async stop(waitMs = 2_000): Promise<void> {
+      const pages = [...byName.values()];
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        Promise.all(pages.map((p) => p.writer.idle())),
+        new Promise((resolve) => {
+          timer = setTimeout(resolve, waitMs);
+        }),
+      ]);
+      clearTimeout(timer);
+      for (const p of pages) p.writer.stop();
+      await server.destroy();
+      for (const socket of sockets) socket.destroy();
+      for (const p of [...byName.values()]) release(p);
+    },
+  };
+}
+
+export type PageServer = Awaited<ReturnType<typeof startPageServer>>;

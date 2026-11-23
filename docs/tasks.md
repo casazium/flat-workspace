@@ -38,7 +38,11 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [x] **Spike B: row sync. Decided: PowerSync, self-hosted with Postgres storage, decision record 0006.** Zero dropped: it rejects writes after about a minute offline. PowerSync passes all seven scenarios on 10,000 rows (initial sync 145 ms, filter and sort 6 ms); results in [spikes/spike-b-row-sync.md](spikes/spike-b-row-sync.md).
   - [ ] Follow-up (M2): measure `@powersync/web` in Chromium and WebKit, including 4× CPU throttle
   - [ ] Follow-up (M2): scheduled compaction and monitoring of operations per live row
-- [ ] **Spike C: page bodies.** Hocuspocus with our own update log and snapshot compaction in Postgres (the stock database extension writes full state with no log); multiplex 50 documents over one socket. Also: reject invalid client updates before they are applied and broadcast (Spike A's server only detects them afterwards).
+- [x] **Spike C: page bodies. Decided: Hocuspocus with our own update log, compaction and incremental update gate, decision record 0007.** Invalid updates are rejected before they apply or broadcast (0.3 ms per keystroke on a 5,000-block page); 50 pages sync over one socket in about 53 ms; no committed edit lost under SIGKILL. Results in [spikes/spike-c-page-bodies.md](spikes/spike-c-page-bodies.md).
+  - [ ] Follow-up (M1): presence (awareness) identity from the authenticated context, including for viewers
+  - [ ] Follow-up (M1): user-visible recovery for a client with unresolvable local content; split-and-retry for offline edits over 8 MB
+  - [ ] Follow-up (M1): re-anchor comments after a repair renames block ids
+  - [ ] Follow-up (M1): measure page load in production (at the edge of its 100 ms target) and budget the gate's memory (doubles per loaded page)
 - [ ] **Open-format readers.** Markdown folders with YAML front matter (unified/remark), CSV with type inference (papaparse), HTML (cheerio). Print a first fidelity report on in-house golden files in `/fixtures/open-formats`.
 - [ ] **Formula grammar.** From the OASIS OpenFormula spec (ODF 1.3 Part 4), with 60 test formulas covering math, text, dates, logic and property references.
 - [ ] **iOS install test.** Home Screen install, `persist()` granted, IndexedDB survives 8 days without use.
