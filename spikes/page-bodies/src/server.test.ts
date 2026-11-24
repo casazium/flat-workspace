@@ -101,6 +101,23 @@ describe("page server", () => {
       expect(await history(pool, id)).toHaveLength(1);
     });
 
+    it("compacts after the page goes idle even when its row lands after the idle delay", async () => {
+      const id = await newPage(pool);
+      let release = () => {};
+      const held = new Promise<void>((r) => (release = r));
+      // The insert is held well past the 20 ms idle delay, as a loaded machine or a retrying writer would.
+      const server = await start({ idleMs: 20, appendRow: async (...args) => (await held, append(...args)) });
+      const a = await ready(server, id);
+      addParagraph(a.doc, "late");
+      await sleep(120);
+      expect(await logLength(pool, id)).toBe(0);
+      release();
+      await until(() => a.saved, "save");
+      await until(() => server.metrics.compactions >= 1, "idle compaction after the late row");
+      await until(async () => (await logLength(pool, id)) === 0, "the log to empty");
+      expect(await storedText(pool, id)).toContain("late");
+    });
+
     it("compacts and unloads when the last client leaves", async () => {
       const id = await newPage(pool);
       const server = await start();
@@ -125,6 +142,34 @@ describe("page server", () => {
   });
 
   describe("negative", () => {
+    it("doesn't compact an idle page that has no new rows", async () => {
+      const id = await newPage(pool);
+      const server = await start({ idleMs: 10 });
+      await ready(server, id);
+      await sleep(150);
+      expect(server.metrics.compactions).toBe(0);
+      expect(await history(pool, id)).toHaveLength(0);
+    });
+
+    it("compacts a page released while its write was pending exactly once, on unload", async () => {
+      const id = await newPage(pool);
+      let release = () => {};
+      const held = new Promise<void>((r) => (release = r));
+      const server = await start({ idleMs: 10, appendRow: async (...args) => (await held, append(...args)) });
+      const a = await ready(server, id);
+      addParagraph(a.doc, "leaving");
+      await sleep(60);
+      a.close();
+      release();
+      await until(() => server.page(id) === undefined, "unload");
+      // Unloading compacts once; the idle timer that waited on the held write must not add another.
+      const compactions = server.metrics.compactions;
+      await sleep(100);
+      expect(server.metrics.compactions).toBe(compactions);
+      expect(compactions).toBeLessThanOrEqual(1);
+      expect(await storedText(pool, id)).toContain("leaving");
+    });
+
     it("rejects an invalid update: not applied, not broadcast, not stored", async () => {
       const id = await newPage(pool);
       const server = await start();
@@ -260,6 +305,22 @@ describe("page server", () => {
   });
 
   describe("edge cases", () => {
+    it("compacts once, not once per idle period, when a write is held across several", async () => {
+      const id = await newPage(pool);
+      let release = () => {};
+      const held = new Promise<void>((r) => (release = r));
+      const server = await start({ idleMs: 10, appendRow: async (...args) => (await held, append(...args)) });
+      const a = await ready(server, id);
+      addParagraph(a.doc, "held long");
+      await sleep(100);
+      expect(server.metrics.compactions).toBe(0);
+      release();
+      await until(() => server.metrics.compactions >= 1, "idle compaction");
+      await sleep(100);
+      expect(server.metrics.compactions).toBe(1);
+      expect(await logLength(pool, id)).toBe(0);
+    });
+
     it("repairs an invalid stored page, keeps the original in history, and doesn't repair twice", async () => {
       const id = await newPage(pool);
       const epoch = await acquire(pool, id);

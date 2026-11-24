@@ -139,10 +139,22 @@ export async function startPageServer(options: ServerOptions) {
     void server.hocuspocus.unloadDocument(state.document).catch(() => {});
   }
 
+  /**
+   * Idle means no edits and no pending writes for `idleMs`. Rows are counted only once Postgres has them, so a
+   * timer that fires while a write is still pending waits for the writer, then starts the idle period again;
+   * otherwise a row landing after the delay would never be compacted.
+   */
   function touch(state: PageState): void {
     if (state.idleTimer) clearTimeout(state.idleTimer);
     state.idleTimer = setTimeout(() => {
       state.idleTimer = null;
+      if (state.writer.pending) {
+        void state.writer.idle().then(() => {
+          // Not if the page was released or fenced meanwhile, or a newer edit has already restarted the timer.
+          if (byName.get(state.pageId) === state && !state.writer.fenced && state.idleTimer === null) touch(state);
+        });
+        return;
+      }
       if (state.writer.rows > state.compactedRows) void compactNow(state);
     }, idleMs);
     state.idleTimer.unref();
