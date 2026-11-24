@@ -89,33 +89,32 @@ const MUTANTS: [string, string, string, string][] = [
   ["a tag beats an Error", "functions-math", "for (const arg of args) if (isError(arg)) return arg;", ""],
   ["a tagged digit count blanks the result", "functions-math", "kinds[i] === \"number\" && isEmpty(arg) && arg.date", "isEmpty(arg) && arg.date"],
   ["whole arguments floor", "functions-math", "Math.trunc(snap(numbers[i]!))", "Math.floor(snap(numbers[i]!))"],
-  ["MOD can return its divisor", "functions-math", "canon(r) === canon(b) ? 0 : numberResult(r)", "numberResult(r)"],
-  ["MOD's operands skip snap", "functions-math", "exactModulo(snap(a), snap(b))", "exactModulo(a, b)"],
-  ["MOD's operands use canon", "functions-math", "exactModulo(snap(a), snap(b))", "exactModulo(canon(a), canon(b))"],
-  ["MOD's divisor accepts 15 digits", "functions-math", "B.digits.length > 14", "B.digits.length > 15"],
-  ["MOD treats a subnormal as a decimal", "functions-math", "if (isSubnormal(a) || isSubnormal(b)) return null;", ""],
   ["a list's format error hides an Error item", "convert", "if (firstError !== undefined) return firstError as ErrorValue;", ""],
-  ["MOD treats an underflowed quotient as whole", "functions-math", "quotient !== 0 && Math.abs(quotient) < 1e15", "Math.abs(quotient) < 1e15"],
-  ["MOD drops the whole-quotient rule", "functions-math", "if (near === Math.floor(near)) return 0;", ""],
-  ["MOD accepts 15 digits", "functions-math", "A.digits.length > 14", "A.digits.length > 15"],
-  ["MOD keeps the raw sign", "functions-math", "if (rest !== 0 && rest < 0 !== b < 0) rest += b;", ""],
   ["POWER differs from ^", "functions-math", "[\"POWER\", (args) => powerOf(args[0]!, args[1]!)]", "[\"POWER\", numeric([\"number\", \"number\"], ([x, y]) => powerOf(x!, y!))]"],
   ["half rounds at 6", "functions-math", "next >= 53", "next >= 54"],
   ["ROUND skips canon", "functions-math", "rounding(\"nearest\", canon)", "rounding(\"nearest\", (x) => x)"],
   ["ROUNDDOWN skips snap", "functions-math", "[\"ROUNDDOWN\", rounding(\"down\", snap)]", "[\"ROUNDDOWN\", rounding(\"down\", (x) => x)]"],
   ["ROUNDUP rounds down", "functions-math", "[\"ROUNDUP\", rounding(\"up\", snap)]", "[\"ROUNDUP\", rounding(\"down\", snap)]"],
-  ["a remainder takes the dividend's sign", "functions-math", "if (rest !== 0n && rest < 0n !== scaledB < 0n) rest += scaledB;", ""],
-  ["MOD has no exact path", "functions-math", "if (exact !== null) return finish(exact);", ""],
+  ["MOD can return its divisor", "functions-math", "(canon(r) === canon(b) ? 0 : numberResult(r))", "numberResult(r)"],
+  ["the step count skips canon", "functions-math", "let k = away ? Math.ceil(canon(ratio)) : Math.floor(canon(ratio));", "let k = away ? Math.ceil(ratio) : Math.floor(ratio);"],
+  ["MOD's step count skips canon", "functions-math", "let k = Math.floor(canon(q));", "let k = Math.floor(q);"],
+  ["a plain step multiplies in binary", "functions-math", "  if (!isPlainDecimal(s)) return k * s;", "  return k * s;"],
+  ["an overshoot isn't corrected", "functions-math", "      k += away ? 1 : -1;\n      result = times(k, step);", ""],
+  ["a display-equal neighbor is ignored", "functions-math", "if (canon(result) !== canon(size) && neighbor >= 0 && canon(times(neighbor, step)) === canon(size)) result = times(neighbor, step);", ""],
+  ["the neighbor replaces a display-equal multiple", "functions-math", "if (canon(result) !== canon(size) && neighbor >= 0", "if (neighbor >= 0"],
+  ["MOD wraps an overshoot", "functions-math", "    k -= 1;\n    rest = remainderAfter(a, b, k);", "    rest += b;"],
+  ["MOD ignores the next multiple", "functions-math", " || canon(times(k + 1, b)) === canon(a)) return 0;", ") return 0;"],
+  ["a huge quotient takes a step count", "functions-math", "if (!Number.isFinite(q) || Math.abs(q) >= EXACT_QUOTIENT) return finish(exactRemainder(a, b));", "if (!Number.isFinite(q)) return finish(exactRemainder(a, b));"],
+  ["a remainder is computed in binary", "functions-math", "  if (!isPlainDecimal(b) || isSubnormal(a)) return a - k * b;", "  return a - k * b;"],
+  ["an exact remainder keeps the dividend's sign", "functions-math", "if (rest !== 0n && rest < 0n !== exactB < 0n) rest += exactB;", ""],
   ["CEILING ignores the mode", "functions-math", "n < 0 && mode === 0 ? !upward : upward", "n < 0 ? !upward : upward"],
   ["CEILING ignores a negative N", "functions-math", "n < 0 && mode === 0 ? !upward : upward", "upward"],
-  ["a multiple ignores the remainder", "functions-math", "away && scaledN % scaledS !== 0n", "away"],
-  ["a multiple's N keeps its noise", "functions-math", "const N = snap(n);", "const N = n;"],
-  ["a multiple's step keeps its noise", "functions-math", "const S = snap(s);", "const S = s;"],
-  ["an exact multiple moves", "functions-math", "if (near === Math.floor(near)) return N;", ""],
-  ["a result may pass N", "functions-math", "if (away ? result < size : result > size) result = size;", ""],
-  ["a product keeps its noise", "functions-math", "snap(Number(k) * Math.abs(S))", "Number(k) * Math.abs(S)"],
-  ["opposite signs are allowed", "functions-math", "if (n < 0 !== s < 0) return errorValue(\"#NUM!\");", ""],
   ["an explicit empty S takes the default", "functions-math", "count < 2 ? (n < 0 ? -1 : 1) : givenS!", "givenS || (n < 0 ? -1 : 1)"],
+  ["integer remainders use double", "functions-math", "  if (Number.isSafeInteger(a) && Number.isSafeInteger(b)) return Number(BigInt(a) - BigInt(k) * BigInt(b));\n", ""],
+  ["large quotients keep a 15-digit count", "functions-math", "if (!Number.isFinite(q) || Math.abs(q) >= EXACT_QUOTIENT) return finish(exactRemainder(a, b));", "if (!Number.isFinite(q)) return finish(exactRemainder(a, b));"],
+  ["a large FLOOR returns N", "functions-math", "    result = exactMultiple(size, step, away);", "    result = size;"],
+  ["a large repeated FLOOR moves", "functions-math", "  if (Number(`${nearest * B}e${power}`) === size) return size;\n", ""],
+  ["opposite signs are allowed", "functions-math", "if (n < 0 !== s < 0) return errorValue(\"#NUM!\");", ""],
   ["LOG's explicit empty base is 10", "functions-math", "count < 2 ? 10 : b!", "b || 10"],
   ["Empty converts to 1", "convert", "return value.t === \"empty\" ? 0 : notConvertible();", "return value.t === \"empty\" ? 1 : notConvertible();"],
   ["text converts to a number", "convert", "if (typeof value === \"string\") return notConvertible();\n  if (value.t === \"error\") return value;\n  return value.t === \"empty\" ? 0", "if (typeof value === \"string\") return Number(value);\n  if (value.t === \"error\") return value;\n  return value.t === \"empty\" ? 0"],
@@ -182,8 +181,8 @@ describe("operators, conversions and math functions", () => {
         const s = (next(1_000_000) + 1) / 10 ** (next(9) + 1);
         const floor = call("FLOOR", n, s);
         const ceiling = call("CEILING", n, s);
-        expect(floor as number, `FLOOR(${n};${s})`).toBeLessThanOrEqual(snap(n));
-        expect(ceiling as number, `CEILING(${n};${s})`).toBeGreaterThanOrEqual(snap(n));
+        expect((floor as number) <= n || canon(floor as number) === canon(n), `FLOOR(${n};${s}) is ${floor}`).toBe(true);
+        expect((ceiling as number) >= n || canon(ceiling as number) === canon(n), `CEILING(${n};${s}) is ${ceiling}`).toBe(true);
       }
       expect(call("FLOOR", 975773968473.4044, 0.0014989276193277724) as number).toBeLessThanOrEqual(snap(975773968473.4044));
       expect(call("CEILING", 82892905520.995, 0.002704029709915775) as number).toBeGreaterThanOrEqual(snap(82892905520.995));

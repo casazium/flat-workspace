@@ -176,6 +176,14 @@ function search(needleText: string, text: string, start: number, sink: FuelSink)
   return badText();
 }
 
+const NO_FUEL: FuelSink = { chargeText: () => {}, chargeSearch: () => {} };
+
+/** Where SEARCH would find needle in text, from 1, or 0. Used by view filters, which aren't charged fuel. */
+export function findFolded(needle: string, text: string): number {
+  const found = search(nfc(needle), nfc(text), 1, NO_FUEL);
+  return typeof found === "number" ? found : 0;
+}
+
 function substitute(text: string, old: string, replacement: string, which: number | null): Value {
   if (old.length === 0) return produced(text);
   const points = codePoints(text);

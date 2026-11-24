@@ -1,6 +1,6 @@
 import { toNumber } from "./convert.ts";
 import { exp, ln, log10, logBase } from "./math.ts";
-import { binaryFraction, canon, decimalOf, isSubnormal, powerOfTen, snap } from "./number.ts";
+import { canon, decimalOf, isSubnormal, powerOfTen, snap } from "./number.ts";
 import { powerOf } from "./operators.ts";
 import { DATE_EMPTY, errorValue, isEmpty, isError, numberResult, type Value } from "./value.ts";
 
@@ -59,74 +59,110 @@ function roundDigits(x: number, d: number, direction: Direction): number {
 const rounding = (direction: Direction, prepare: (x: number) => number) =>
   numeric(["number", "whole"], ([x, d]) => numberResult(roundDigits(prepare(x!), d ?? 0, direction)));
 
-/** The floored remainder of two decimals, or null when either needs more than 14 digits or is subnormal. */
-function exactModulo(a: number, b: number): number | null {
-  if (isSubnormal(a) || isSubnormal(b)) return null;
-  const A = decimalOf(a);
-  const B = decimalOf(b);
-  if (A.digits.length > 14 || B.digits.length > 14) return null;
-  if (A.digits.length === 0) return 0;
-  const low = Math.min(A.exponent, B.exponent);
-  const scaledA = BigInt(A.digits) * powerOfTen(A.exponent - low) * (a < 0 ? -1n : 1n);
-  const scaledB = BigInt(B.digits) * powerOfTen(B.exponent - low) * (b < 0 ? -1n : 1n);
-  let rest = scaledA % scaledB;
-  if (rest !== 0n && rest < 0n !== scaledB < 0n) rest += scaledB;
-  return rest === 0n ? 0 : Number(`${rest}e${low}`);
+/** A value written with at most 15 significant digits, like anything a person types. Its shortest decimal is its meaning. */
+const isPlainDecimal = (x: number) => !isSubnormal(x) && decimalOf(x).digits.length <= 15;
+
+/**
+ * k × s for a whole k, as the double nearest the exact decimal product when s is a plain decimal, otherwise in double.
+ * A safe-integer s is plain, so its products are exact before the final rounding.
+ * k is a double holding a whole number, so its BigInt is exact.
+ */
+function times(k: number, s: number): number {
+  if (k === 0) return 0;
+  if (!isPlainDecimal(s)) return k * s;
+  const { digits, exponent } = decimalOf(s);
+  const product = BigInt(k) * BigInt(digits) * (s < 0 ? -1n : 1n);
+  return Number(`${product}e${exponent}`);
+}
+
+/** From here a 15-digit quotient can't hold a whole step count, so the exact paths take over. */
+const EXACT_QUOTIENT = 1e15;
+
+/** a − k × b, exactly on the shortest decimals when b is a plain decimal, otherwise in double. */
+function remainderAfter(a: number, b: number, k: number): number {
+  if (Number.isSafeInteger(a) && Number.isSafeInteger(b)) return Number(BigInt(a) - BigInt(k) * BigInt(b));
+  if (!isPlainDecimal(b) || isSubnormal(a)) return a - k * b;
+  const x = decimalOf(a);
+  const y = decimalOf(b);
+  const power = Math.min(x.exponent, y.exponent);
+  const exactA = BigInt(x.digits) * powerOfTen(x.exponent - power) * (a < 0 ? -1n : 1n);
+  const exactMultiple = BigInt(k) * BigInt(y.digits) * powerOfTen(y.exponent - power) * (b < 0 ? -1n : 1n);
+  const difference = exactA - exactMultiple;
+  return difference === 0n ? 0 : Number(`${difference}e${power}`);
+}
+
+/** The exact floored remainder, for quotients too large for a whole step count. */
+function exactRemainder(a: number, b: number): number {
+  if (isPlainDecimal(b) && !isSubnormal(a)) {
+    const x = decimalOf(a);
+    const y = decimalOf(b);
+    const power = Math.min(x.exponent, y.exponent);
+    const exactA = BigInt(x.digits) * powerOfTen(x.exponent - power) * (a < 0 ? -1n : 1n);
+    const exactB = BigInt(y.digits) * powerOfTen(y.exponent - power) * (b < 0 ? -1n : 1n);
+    let rest = exactA % exactB;
+    if (rest !== 0n && rest < 0n !== exactB < 0n) rest += exactB;
+    return rest === 0n ? 0 : Number(`${rest}e${power}`);
+  }
+  let rest = a % b;
+  if (rest !== 0 && rest < 0 !== b < 0) rest += b;
+  return rest;
 }
 
 function modulo(a: number, b: number): Value {
   if (b === 0) return errorValue("#DIV/0!");
   const finish = (r: number): Value => (canon(r) === canon(b) ? 0 : numberResult(r));
-  const exact = exactModulo(snap(a), snap(b));
-  if (exact !== null) return finish(exact);
-  const quotient = a / b;
-  if (quotient !== 0 && Math.abs(quotient) < 1e15) {
-    const near = snap(quotient);
-    if (near === Math.floor(near)) return 0;
+  const q = a / b;
+  if (!Number.isFinite(q) || Math.abs(q) >= EXACT_QUOTIENT) return finish(exactRemainder(a, b));
+  // The step count comes from the quotient rounded to 15 digits, so a value that displays as a multiple counts as one.
+  let k = Math.floor(canon(q));
+  if (canon(times(k, b)) === canon(a) || canon(times(k + 1, b)) === canon(a)) return 0;
+  let rest = remainderAfter(a, b, k);
+  // Rounding the quotient up past a real remainder overshoots by one step; step back instead of wrapping around.
+  if (rest !== 0 && rest < 0 !== b < 0) {
+    k -= 1;
+    rest = remainderAfter(a, b, k);
   }
-  let rest = a % b;
-  if (rest !== 0 && rest < 0 !== b < 0) rest += b;
   return finish(rest);
 }
 
 /**
- * The multiple of s reached from n. An n that is already a multiple, apart from binary noise, stays put. Otherwise k
- * rounds the exact decimal quotient, and the result never passes snap(n).
+ * For quotients of 1e15 and more: the exact multiple on the shortest decimals when the step is a plain decimal. Any
+ * other step is below N's resolution there, so N is as close to a multiple as a double can say.
  */
+function exactMultiple(size: number, step: number, away: boolean): number {
+  if (!isPlainDecimal(step) || isSubnormal(size)) return size;
+  const x = decimalOf(size);
+  const y = decimalOf(step);
+  const power = Math.min(x.exponent, y.exponent);
+  const A = BigInt(x.digits) * powerOfTen(x.exponent - power);
+  const B = BigInt(y.digits) * powerOfTen(y.exponent - power);
+  // A double holding the nearest value to a multiple is that multiple, so applying FLOOR again leaves it alone.
+  const nearest = (2n * A + B) / (2n * B);
+  if (Number(`${nearest * B}e${power}`) === size) return size;
+  const k = away && A % B !== 0n ? A / B + 1n : A / B;
+  return Number(`${k * B}e${power}`);
+}
+
+/** The multiple of s reached from n, with the same step count as MOD, never on the wrong side unless it displays as n. */
 function nearestMultiple(n: number, s: number, away: boolean): number {
-  const N = snap(n);
-  const S = snap(s);
-  const ratio = n / s;
-  // Below 1e13 a double quotient still resolves the fractions that snap keeps; above it, use the exact path.
-  if (ratio !== 0 && Math.abs(ratio) < 1e13) {
-    const near = snap(ratio);
-    if (near === Math.floor(near)) return N;
-  }
-  // Decimals for ordinary values; a subnormal's shortest decimal isn't its value, so it uses its exact binary value.
-  let scaledN: bigint;
-  let scaledS: bigint;
-  let decimalPower = 0;
-  if (isSubnormal(N) || isSubnormal(S)) {
-    const A = binaryFraction(N);
-    const B = binaryFraction(S);
-    scaledN = A.numerator << B.shift;
-    scaledS = B.numerator << A.shift;
-  } else {
-    const A = decimalOf(N);
-    const B = decimalOf(S);
-    decimalPower = Math.min(A.exponent, B.exponent);
-    scaledN = BigInt(A.digits) * powerOfTen(A.exponent - decimalPower);
-    scaledS = BigInt(B.digits) * powerOfTen(B.exponent - decimalPower);
-  }
-  const whole = scaledN / scaledS;
-  const k = away && scaledN % scaledS !== 0n ? whole + 1n : whole;
-  if (k === 0n) return 0;
+  const size = Math.abs(n);
+  const step = Math.abs(s);
+  const ratio = size / step;
+  if (ratio === 0) return away ? (n < 0 ? -step : step) : 0;
   let result: number;
-  if (k < 9007199254740992n) result = snap(Number(k) * Math.abs(S));
-  else if (isSubnormal(N) || isSubnormal(S)) result = Math.abs(N);
-  else result = Number(`${k * scaledS}e${decimalPower}`);
-  const size = Math.abs(N);
-  if (away ? result < size : result > size) result = size;
+  if (!Number.isFinite(ratio) || ratio >= EXACT_QUOTIENT) {
+    result = exactMultiple(size, step, away);
+  } else {
+    let k = away ? Math.ceil(canon(ratio)) : Math.floor(canon(ratio));
+    result = times(k, step);
+    if ((away ? result < size : result > size) && canon(result) !== canon(size)) {
+      k += away ? 1 : -1;
+      result = times(k, step);
+    }
+    // When this multiple doesn't display as N but its neighbor does, the neighbor is N, as in MOD.
+    const neighbor = k + (away ? -1 : 1);
+    if (canon(result) !== canon(size) && neighbor >= 0 && canon(times(neighbor, step)) === canon(size)) result = times(neighbor, step);
+  }
   return n < 0 ? -result : result;
 }
 

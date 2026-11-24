@@ -98,17 +98,6 @@ function exactSum(A: number, a: Decimal, B: number, b: Decimal): number | null {
 }
 
 /** A subnormal's shortest decimal isn't its value to 15 digits, and IEEE addition of subnormals is already exact. */
-/** A finite double's exact value as an integer over a power of two. */
-export function binaryFraction(x: number): { numerator: bigint; shift: bigint } {
-  bits.setFloat64(0, Math.abs(x));
-  const raw = bits.getBigUint64(0);
-  const field = (raw >> 52n) & 0x7ffn;
-  const mantissa = raw & 0xfffffffffffffn;
-  const numerator = field === 0n ? mantissa : mantissa | (1n << 52n);
-  const exponent = (field === 0n ? 1n : field) - 1075n;
-  return exponent >= 0n ? { numerator: numerator << exponent, shift: 0n } : { numerator, shift: -exponent };
-}
-
 export const isSubnormal = (x: number) => x !== 0 && Math.abs(x) < 2.2250738585072014e-308;
 
 function addRule(a: number, b: number): number {

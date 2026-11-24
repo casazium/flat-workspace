@@ -1,0 +1,143 @@
+import { daysFromCivil, daysInMonth, MAX_DAY, MAX_INSTANT, MIN_DAY, MIN_INSTANT, MS_PER_DAY } from "./calendar.ts";
+import { compareValues, isBlank, type CompareOp } from "./compare.ts";
+import type { DateContext } from "./convert.ts";
+import { findFolded } from "./functions-text.ts";
+import { type DateTimeValue, type DateValue, type Value } from "./value.ts";
+
+/** View filters (design section 7). A filter is not a formula: it decodes its value from exact JSON shapes. */
+export type FilterOperator = "equals" | "notEquals" | "greaterThan" | "lessThan" | "before" | "after" | "contains" | "isEmpty" | "isNotEmpty";
+export type FilterPropertyType = "text" | "url" | "number" | "checkbox" | "select" | "multiSelect" | "person" | "relation" | "date" | "formula" | "rollup";
+
+/** What the filter sees of a row: a value, a select option id, or the item ids of a multi-value property. */
+export type FilterCell =
+  | { kind: "value"; value: Value }
+  | { kind: "option"; id: string | null; live: boolean }
+  | { kind: "items"; ids: readonly string[] };
+
+export type FilterResult = { match: boolean; warning?: "undecodable" };
+
+const NO_MATCH: FilterResult = { match: false };
+const UNDECODABLE: FilterResult = { match: false, warning: "undecodable" };
+const result = (match: boolean): FilterResult => ({ match });
+
+const DAY_TEXT = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
+const INSTANT_TEXT = /^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?([Zz]|[+-][0-9]{2}:[0-9]{2})$/;
+
+function decodeDay(text: string): DateValue | null {
+  const match = DAY_TEXT.exec(text);
+  if (match === null) return null;
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month)) return null;
+  const days = daysFromCivil(year, month, day);
+  return days < MIN_DAY || days > MAX_DAY ? null : { t: "date", days };
+}
+
+function decodeInstant(text: string): DateTimeValue | null {
+  const match = INSTANT_TEXT.exec(text);
+  if (match === null) return null;
+  const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number) as [number, number, number, number, number, number];
+  if (month < 1 || month > 12 || day < 1 || day > daysInMonth(year, month) || hour > 23 || minute > 59 || second > 59) return null;
+  let offset = 0;
+  if (match[8] !== "Z" && match[8] !== "z") {
+    const [h, m] = match[8]!.slice(1).split(":").map(Number) as [number, number];
+    if (h > 23 || m > 59) return null;
+    offset = (h * 60 + m) * 60_000 * (match[8]!.startsWith("-") ? -1 : 1);
+  }
+  const millis = Number((match[7] ?? "").padEnd(3, "0").slice(0, 3));
+  const ms = daysFromCivil(year, month, day) * MS_PER_DAY + hour * 3_600_000 + minute * 60_000 + second * 1000 + millis - offset;
+  return ms < MIN_INSTANT || ms > MAX_INSTANT ? null : { t: "datetime", ms };
+}
+
+const decodeDate = (raw: string): Value | null => decodeDay(raw) ?? decodeInstant(raw);
+
+/** The decoded filter value for a property type, or null when its JSON shape doesn't decode. */
+function decode(type: FilterPropertyType, raw: unknown): Value | null {
+  switch (type) {
+    case "number":
+      return typeof raw === "number" && Number.isFinite(raw) ? raw : null;
+    case "checkbox":
+      return typeof raw === "boolean" ? raw : null;
+    case "date":
+      return typeof raw === "string" ? decodeDate(raw) : null;
+    case "formula":
+    case "rollup":
+      if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
+      return typeof raw === "boolean" || typeof raw === "string" ? raw : null;
+    default:
+      return typeof raw === "string" ? raw : null;
+  }
+}
+
+const kindOf = (value: Value) => (typeof value === "object" ? value.t : typeof value);
+
+const toDateOnly = (value: DateValue | DateTimeValue, context: DateContext): DateValue =>
+  value.t === "date" ? value : { t: "date", days: Math.floor((value.ms + context.offsetSeconds(value.ms) * 1000) / MS_PER_DAY) };
+
+const ORDERED: Partial<Record<FilterOperator, CompareOp>> = { greaterThan: ">", lessThan: "<", before: "<", after: ">" };
+
+/** One value cell against a decoded value whose type matches it. */
+function matchValue(operator: FilterOperator, cell: Value, wanted: Value, context: DateContext): boolean {
+  const compare = (op: CompareOp, a: Value, b: Value) => compareValues(op, a, b, context) === true;
+  if (typeof wanted === "string") {
+    if (operator === "equals") return compare("=", cell, wanted);
+    if (operator === "notEquals") return compare("<>", cell, wanted);
+    return operator === "contains" && wanted !== "" && findFolded(wanted, cell as string) > 0;
+  }
+  if (typeof wanted === "number") {
+    if (operator === "equals") return compare("=", cell, wanted);
+    if (operator === "notEquals") return compare("<>", cell, wanted);
+    return (operator === "greaterThan" || operator === "lessThan") && compare(ORDERED[operator]!, cell, wanted);
+  }
+  if (typeof wanted === "boolean") {
+    if (operator === "equals") return compare("=", cell, wanted);
+    return operator === "notEquals" && compare("<>", cell, wanted);
+  }
+  const date = cell as DateValue | DateTimeValue;
+  const left = (wanted as DateValue | DateTimeValue).t === "date" ? toDateOnly(date, context) : date;
+  if (operator === "equals") return compare("=", left, wanted);
+  if (operator === "notEquals") return compare("<>", left, wanted);
+  return (operator === "before" || operator === "after") && compare(ORDERED[operator]!, left, wanted);
+}
+
+const isDateCell = (value: Value) => typeof value === "object" && (value.t === "date" || value.t === "datetime");
+
+/** Whether a row matches. A value that doesn't decode matches nothing and carries a warning. */
+export function filterMatches(type: FilterPropertyType, operator: FilterOperator, raw: unknown, cell: FilterCell, context: DateContext): FilterResult {
+  const blank = cell.kind === "value" ? isBlank(cell.value) : cell.kind === "option" ? cell.id === null || !cell.live : cell.ids.length === 0;
+  if (operator === "isEmpty") return result(blank);
+  if (operator === "isNotEmpty") return result(!blank);
+  const wanted = decode(type, raw);
+  if (wanted === null) return UNDECODABLE;
+
+  if (cell.kind === "items") {
+    const has = cell.ids.includes(wanted as string);
+    if (operator === "equals" || operator === "contains") return result(has);
+    return result(operator === "notEquals" && !has);
+  }
+  if (blank) return NO_MATCH;
+  if (cell.kind === "option") {
+    if (operator === "equals") return result(cell.id === wanted);
+    return result(operator === "notEquals" && cell.id !== wanted);
+  }
+  // An Error cell never has the decoded value's type, so only isNotEmpty can match it.
+  const value = cell.value;
+  if (type === "formula" || type === "rollup") {
+    if (typeof value === "object" && value.t === "list") {
+      if (typeof wanted === "boolean" || typeof wanted === "number" || typeof wanted === "string") {
+        const any = value.items.some((item) => compareValues("=", item, wanted, context) === true);
+        if (operator === "equals" || operator === "contains") return result(any);
+        return result(operator === "notEquals" && !any);
+      }
+      return NO_MATCH;
+    }
+    if (isDateCell(value) && typeof wanted === "string") {
+      const date = decodeDate(wanted);
+      return date === null ? NO_MATCH : result(operator !== "contains" && matchValue(operator, value, date, context));
+    }
+    return kindOf(value) === kindOf(wanted) ? result(matchValue(operator, value, wanted, context)) : NO_MATCH;
+  }
+  const isDateType = typeof wanted === "object";
+  if (isDateType ? !isDateCell(value) : kindOf(value) !== kindOf(wanted)) return NO_MATCH;
+  if (type === "date" && operator === "contains") return NO_MATCH;
+  return result(matchValue(operator, value, wanted, context));
+}

@@ -51,9 +51,11 @@ const program = (code: string, vectorsJson: string, count: number, mathCode: str
 
 const unicodeTable = readFileSync(new URL("src/eval/unicode-v1.json", root), "utf8");
 const textVectors = readFileSync(new URL("fixtures/text-vectors.json", root), "utf8");
+const compareVectors = readFileSync(new URL("fixtures/compare-vectors.json", root), "utf8");
+const errorCodes = /export const ERROR_CODES = (\[[^\]]*\])/.exec(readFileSync(new URL("src/tree.ts", root), "utf8"))![1];
 const dateVectors = readFileSync(new URL("fixtures/date-logic-vectors.json", root), "utf8");
 const unicodeCases = readFileSync(new URL("fixtures/unicode-nfc-conformance.json", root), "utf8");
-const moduleSource = ["calendar", "number", "math", "value", "convert", "operators", "functions-math", "unicode", "functions-text", "zone", "functions-date", "functions-logic"]
+const moduleSource = ["calendar", "number", "math", "value", "convert", "operators", "functions-math", "unicode", "functions-text", "zone", "functions-date", "functions-logic", "compare", "filter", "aggregates"]
   .map((name) => strip(readFileSync(new URL(`src/eval/${name}.ts`, root), "utf8")).replace(/^import [^;]*;$/gm, ""))
   .join("\n");
 const operatorVectors = readFileSync(new URL("fixtures/operator-vectors.json", root), "utf8");
@@ -61,11 +63,13 @@ const operatorVectors = readFileSync(new URL("fixtures/operator-vectors.json", r
 /** Runs every operator, function and conversion vector, returning failures and a hash of all outputs. */
 const operatorProgram = (code: string) => `(() => {
   const UNICODE_TABLE = ${unicodeTable};
+  const ERROR_CODES = ${errorCodes};
   ${code}
   const v = ${operatorVectors};
   const textCases = ${textVectors};
   const nfcCases = ${unicodeCases};
   const dateCases = ${dateVectors};
+  const compareCases = ${compareVectors};
   const context = { promote: (days) => days * 86400000 + 18000000, offsetSeconds: () => -18000, chargeText: (n) => { fuelUnits += Math.max(1, Math.ceil(n / 16)); }, chargeSearch: (n) => { fuelUnits += n; } };
   let fuelUnits = 0;
   let failures = 0, hash = 2166136261, checks = 0;
@@ -86,6 +90,16 @@ const operatorProgram = (code: string) => `(() => {
   for (const [zone, name, args, want] of dateCases.dates) check(DATE_FUNCTIONS.get(name)(args, zoneContexts[zone]), want);
   for (const [name, args, want] of dateCases.eager) check(LOGIC_FUNCTIONS.get(name)(args), want);
   for (const [name, args, want] of dateCases.lazy) check(LAZY_FUNCTIONS.get(name)(args.map((arg) => () => arg)), want);
+  const compareZones = Object.fromEntries(Object.entries(compareCases.zones).map(([key, zone]) => [key, createZoneContext(zone, 0)]));
+  const asRows = (pairs) => pairs.map(([rowId, value]) => ({ rowId, value }));
+  const asArgs = (pairs) => pairs.map(([value, referenceLike]) => ({ value, referenceLike }));
+  for (const [zone, op, a, b, want] of compareCases.compare) check(compareValues(op, a, b, compareZones[zone]), want);
+  for (const [zone, pairs, descending, want] of compareCases.sort) check(sortRows(asRows(pairs), descending, compareZones[zone]), want);
+  for (const [zone, pairs, descending, want] of compareCases.group) check(groupRows(asRows(pairs), descending, compareZones[zone]).map((g) => [g.label, g.rowIds]), want);
+  for (const [zone, type, op, raw, cell, want] of compareCases.filter) check(filterMatches(type, op, raw, cell, compareZones[zone]), want);
+  for (const [name, pairs, want] of compareCases.aggregate) check(AGGREGATE_FUNCTIONS.get(name)(asArgs(pairs), compareZones.UTC), want);
+  for (const [kind, values, dated, want] of compareCases.rollup) check(rollup(kind, values, dated, compareZones.UTC), want);
+  for (const [list, x, want] of compareCases.has) check(has(list, x, compareZones.UTC), want);
   const cap = "a".repeat(32767);
   check(concatenate([cap, "b"], context), { t: "error", code: "#VALUE!" });
   check(concatenate(["a".repeat(32765) + "\\u1e79", "\\u032d"], context), { t: "error", code: "#VALUE!" });
@@ -108,6 +122,8 @@ const operatorProgram = (code: string) => `(() => {
       mixText(JSON.stringify(DATE_FUNCTIONS.get("DATEVALUE")([formatDay(days) + "T23:30:15.5+05:45"], zone)));
       mixText(JSON.stringify(DATE_FUNCTIONS.get("DAYS")([instant, date], zone)));
       mixText(JSON.stringify(DATE_FUNCTIONS.get("EDATE")([date, 1], zone)));
+      mixText(JSON.stringify(compareValues("<", date, instant, zone)));
+      mixText(JSON.stringify(sortRows([{ rowId: "b", value: instant }, { rowId: "a", value: date }, { rowId: "c", value: civil.year % 2 ? "x" + civil.day : civil.month }], days % 2 === 0, zone)));
       mixText(JSON.stringify(DATE_FUNCTIONS.get("EOMONTH")([date, -1], zone)));
     }
   }
@@ -146,7 +162,8 @@ const parsedOperators = JSON.parse(operatorVectors) as Record<string, unknown[]>
 const parsedText = JSON.parse(textVectors) as Record<string, unknown[]>;
 const parsedCases = JSON.parse(unicodeCases) as { cases: unknown[] };
 const parsedDates = JSON.parse(dateVectors) as Record<string, unknown[]>;
-const expectedChecks = ["operators", "unary", "functions", "conversions"].reduce((sum, key) => sum + parsedOperators[key]!.length, 0) + parsedText.functions!.length + parsedText.concat!.length + parsedCases.cases.length + parsedDates.dates!.length + parsedDates.eager!.length + parsedDates.lazy!.length + 4;
+const parsedCompare = JSON.parse(compareVectors) as Record<string, unknown[]>;
+const expectedChecks = ["operators", "unary", "functions", "conversions"].reduce((sum, key) => sum + parsedOperators[key]!.length, 0) + parsedText.functions!.length + parsedText.concat!.length + parsedCases.cases.length + parsedDates.dates!.length + parsedDates.eager!.length + parsedDates.lazy!.length + ["compare", "sort", "group", "filter", "aggregate", "rollup", "has"].reduce((sum, key) => sum + parsedCompare[key]!.length, 0) + 4;
 
 async function runOperators(type: BrowserType, code: string = moduleSource) {
   const browser = await type.launch();
