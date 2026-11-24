@@ -4,7 +4,8 @@ import * as formula from "../index.ts";
 import { parseFormula } from "../parser.ts";
 import { references } from "../print.ts";
 import { checkCorpus, encodeValue, sameExpected, type CorpusFile } from "../testing.ts";
-import { createFuelMeter, FUEL_V1, textFuel } from "./fuel.ts";
+import costTable from "./fuel-costs.v1.json" with { type: "json" };
+import { createFuelMeter, FUEL_KINDS, FUEL_V1, textBlocks, textFuel, type FuelCosts, type FuelKind } from "./fuel.ts";
 import { CellFuelExhausted, DATE_EMPTY, EMPTY, errorValue, isEmpty, isError, makeList, MAX_LIST_ITEMS, numberResult, REASON_CODES, type Scalar } from "./value.ts";
 
 const load = <T,>(file: string) => JSON.parse(readFileSync(new URL(`../../fixtures/${file}`, import.meta.url), "utf8")) as T;
@@ -16,6 +17,21 @@ const corpus = Object.values(load<Record<string, { source: string }[]>>("corpus.
 
 describe("evaluator values, fuel and corpus harness", () => {
   describe("positive", () => {
+    it("counts units by kind and charges each at its cost, including costs other than 1", () => {
+      const costs = { ...FUEL_V1.costs, searchCodePoint: 7, listItem: 3, textPer16CodePoints: 5 } as FuelCosts;
+      const meter = createFuelMeter(Infinity, costs);
+      meter.charge("listItem", 4);
+      meter.chargeSearch(29);
+      meter.chargeText(17);
+      meter.charge("node", 1);
+      expect(meter.units).toMatchObject({ listItem: 4, searchCodePoint: 29, textPer16CodePoints: 2, node: 1, cell: 0 });
+      expect(meter.total).toBe(4 * 3 + 29 * 7 + 2 * 5 + 1);
+    });
+
+    it("names exactly the cost table's kinds, so a misspelt kind can't charge undefined", () => {
+      expect([...FUEL_KINDS].sort()).toEqual(Object.keys(costTable.costs).sort());
+      expect(Object.keys(createFuelMeter().units).sort()).toEqual([...FUEL_KINDS].sort());
+    });
     it("carries an error's code and reason", () => {
       expect(errorValue("#REF!", "cycle")).toStrictEqual({ t: "error", code: "#REF!", reason: "cycle" });
       expect(errorValue("#NUM!")).toStrictEqual({ t: "error", code: "#NUM!" });
@@ -41,7 +57,7 @@ describe("evaluator values, fuel and corpus harness", () => {
         languageVersion: 1,
         cellFuel: 1_000_000,
         passFuel: 200_000_000,
-        costs: { node: 1, propertyRead: 2, arithmetic: 1, nonIntegerAdd: 64, comparison: 1, wholePowerDigit: 4, transcendental: 256, textPer16CodePoints: 1, searchCodePoint: 1, listItem: 1, dateField: 2, zoneLookup: 4, relationEdge: 1, rollupRow: 2 },
+        costs: { node: 1, propertyRead: 2, arithmetic: 1, nonIntegerAdd: 64, comparison: 1, wholePowerDigit: 4, transcendental: 256, textPer16CodePoints: 1, searchCodePoint: 1, listItem: 1, dateField: 2, zoneLookup: 4, relationEdge: 1, rollupRow: 2, exponentStep: 1, cell: 4, edgeCheck: 1 },
       });
     });
 
@@ -90,6 +106,13 @@ describe("evaluator values, fuel and corpus harness", () => {
   });
 
   describe("negative", () => {
+    it("rejects an unknown kind, and costs that aren't positive whole numbers", () => {
+      const meter = createFuelMeter(10);
+      expect(() => meter.charge("nope" as FuelKind, 1)).toThrow(RangeError);
+      expect(meter.total).toBe(0);
+      for (const bad of [0, -1, 1.5, Number.NaN, Infinity]) expect(() => createFuelMeter(10, { ...FUEL_V1.costs, cell: bad } as FuelCosts), String(bad)).toThrow(RangeError);
+      expect(() => textBlocks(-1)).toThrow(RangeError);
+    });
     it("turns overflow and NaN into #NUM!", () => {
       for (const x of [Infinity, -Infinity, Number.NaN]) expect(numberResult(x)).toEqual({ t: "error", code: "#NUM!" });
     });
@@ -161,6 +184,17 @@ describe("evaluator values, fuel and corpus harness", () => {
   });
 
   describe("edge cases", () => {
+    it("aborts on the charge that crosses the limit, counting it, and not on one that reaches it exactly", () => {
+      const meter = createFuelMeter(12, { ...FUEL_V1.costs, listItem: 3 } as FuelCosts);
+      meter.charge("listItem", 4);
+      expect(meter.total).toBe(12);
+      expect(() => meter.charge("listItem", 1)).toThrow(CellFuelExhausted);
+      // The crossing charge is in the reported total but not in the paid units: its work never runs.
+      expect(meter.units.listItem).toBe(4);
+      expect(meter.total).toBe(15);
+      expect(textBlocks(0)).toBe(1);
+      expect([16, 17].map(textBlocks)).toEqual([1, 2]);
+    });
     it("normalizes negative zero", () => {
       expect(Object.is(numberResult(-0), 0)).toBe(true);
     });

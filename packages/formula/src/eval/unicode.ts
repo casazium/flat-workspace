@@ -1,3 +1,4 @@
+import { WORK } from "./work.ts";
 import UNICODE_TABLE from "./unicode-v1.json" with { type: "json" };
 
 /**
@@ -96,6 +97,7 @@ export const LONGEST_DECOMPOSITION = longest;
 
 /** Code points of well-formed text, with each lone surrogate replaced by U+FFFD. */
 export function codePoints(text: string): number[] {
+  WORK.textCodePoints += text.length;
   const out: number[] = [];
   for (let i = 0; i < text.length; i++) {
     const unit = text.charCodeAt(i);
@@ -201,12 +203,14 @@ function isPlainLatin(text: string): boolean {
 
 /** NFC of well-formed text. Everything below U+0300 is already NFC, so ordinary text takes no table lookups. */
 export function nfc(text: string): string {
+  WORK.textCodePoints += text.length;
   if (isPlainLatin(text)) return text;
   return fromCodePoints(nfcPoints(codePoints(text)));
 }
 
 /** The equality key: NFC, simple case fold, NFC. */
 export function foldKey(text: string): string {
+  WORK.textCodePoints += text.length;
   return nfc(fromCodePoints(codePoints(nfc(text)).map(foldCodePoint)));
 }
 

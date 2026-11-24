@@ -128,7 +128,7 @@ type Api = { exp: typeof exp; ln: typeof ln; log10: typeof log10; logBase: typeo
 
 function load(text: string): Api {
   const strip = (code: string) => stripTypeScriptTypes(code).replace(/^import .*$/gm, "").replace(/^export /gm, "");
-  return new Function(`${strip(numberSource)}\n{${strip(text)}\nreturn { exp, ln, log10, logBase, powWhole, powReal, power };}`)() as Api;
+  return new Function(`${strip(readFileSync(new URL("./work.ts", import.meta.url), "utf8"))}\n${strip(numberSource)}\n{${strip(text)}\nreturn { exp, ln, log10, logBase, powWhole, powReal, power };}`)() as Api;
 }
 
 function failures(api: Api): number {

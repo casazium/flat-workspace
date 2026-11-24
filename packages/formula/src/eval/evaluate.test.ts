@@ -3,9 +3,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { evaluatorWorkload, fnv, runCorpusFormula } from "../evaluator-testing.ts";
 import { checkCorpus, rng, type CorpusFile } from "../testing.ts";
-import { cellKey, evaluate, type EvaluateInput, type EvaluationResult, type RowSource, type SchemaSnapshot, type StoredValue } from "./evaluate.ts";
-import { FUEL_V1 } from "./fuel.ts";
+import { cellKey, evaluate, evaluateInternal, type CellKey, type EvaluateInput, type EvaluationResult, type RowSource, type SchemaSnapshot, type StoredValue } from "./evaluate.ts";
+import { FUEL_V1, type FuelKind } from "./fuel.ts";
 import { DATE_EMPTY, EMPTY, errorValue, MAX_LIST_ITEMS, type Cell, type Value } from "./value.ts";
+import { resetWork, WORK } from "./work.ts";
 import type { ZoneData } from "./zone.ts";
 
 const UTC: ZoneData = { name: "UTC", tzdataVersion: "test", initialOffsetSec: 0, transitions: [] };
@@ -26,8 +27,11 @@ function definition(propertyId: string, text: string, extra: Partial<FormulaDefi
   return { propertyId, databaseId: "db", languageVersion: 1, source: text, rev: 0, disabled: false, updatedBy: null, updatedAt: "2026-11-24T00:00:00.000Z", ...extra };
 }
 
-function run(schema: SchemaSnapshot, definitions: FormulaDefinition[], rows: Record<string, RowData>, overrides: Partial<EvaluateInput> = {}): EvaluationResult {
-  return evaluate({
+type Overrides = Partial<EvaluateInput> & { cellFuel?: number; checkEdges?: number; units?: Map<CellKey, Readonly<Record<FuelKind, number>>> };
+
+function run(schema: SchemaSnapshot, definitions: FormulaDefinition[], rows: Record<string, RowData>, overrides: Overrides = {}): EvaluationResult {
+  const { cellFuel = FUEL_V1.cellFuel, checkEdges, units, ...rest } = overrides;
+  return evaluateInternal({
     schema,
     definitions: new Map(definitions.map((d) => [d.propertyId, d])),
     rows: source(rows),
@@ -36,9 +40,8 @@ function run(schema: SchemaSnapshot, definitions: FormulaDefinition[], rows: Rec
     clock: { nowUtcMs: Date.UTC(2026, 10, 24, 12) },
     zone: UTC,
     maxLanguageVersion: 1,
-    budgets: { cellFuel: FUEL_V1.cellFuel, passFuel: FUEL_V1.passFuel },
-    ...overrides,
-  });
+    ...rest,
+  }, { cellFuel, ...(units === undefined ? {} : { units }), ...(checkEdges === undefined ? {} : { checkEdges }) });
 }
 
 const valueOf = (cell: Cell | undefined): Value | string => {
@@ -56,6 +59,13 @@ const text = (name: string): Property => ({ ...base, id: id(name), name, type: "
 /** One database "db" with the given properties, titled by its first. */
 const single = (...properties: Property[]): SchemaSnapshot => ({ databases: [{ id: "db", titlePropertyId: properties[0]!.id, properties }] });
 
+/** One formula on one row, with its fuel units by kind. */
+function unitsFor(schema: SchemaSnapshot, source: string, rows: Record<string, RowData>, row = "r", target = id("f")) {
+  const units = new Map<CellKey, Readonly<Record<FuelKind, number>>>();
+  const result = run(schema, [definition(target, source)], rows, { units });
+  return { units: units.get(cellKey(row, target))!, value: at(result, row, target), cell: result.cells.get(cellKey(row, target)) };
+}
+
 // ---- The corpus: every formula from the grammar design, evaluated end to end. ----
 
 const corpusFile = JSON.parse(readFileSync(new URL("../../fixtures/corpus-expected.json", import.meta.url), "utf8")) as CorpusFile;
@@ -65,6 +75,122 @@ const workload = JSON.parse(readFileSync(new URL("../../fixtures/evaluator-workl
 
 describe("the evaluator", () => {
   describe("positive", () => {
+    it("the public evaluate fixes cellFuel and defaults passFuel, giving the same reuse key either way", () => {
+      const schema = single(number("a"), formula("b"));
+      const input: EvaluateInput = { schema, definitions: new Map([[id("b"), definition(id("b"), `[#${id("a")}]*2`)]]), rows: source({ r: { db: "db", values: { [id("a")]: 2 } } }), readSet: { hash: "h" }, principal: "member", clock: { nowUtcMs: 0 }, zone: UTC, maxLanguageVersion: 1 };
+      const omitted = evaluate(input);
+      const explicit = evaluate({ ...input, budgets: { passFuel: FUEL_V1.passFuel } });
+      expect(at(omitted, "r", id("b"))).toBe(4);
+      expect(omitted.state.key).toBe(explicit.state.key);
+      expect(evaluate({ ...input, budgets: {} }).state.key).toBe(omitted.state.key);
+      expect(evaluate({ ...input, budgets: { passFuel: 5 } }).state.key).not.toBe(omitted.state.key);
+    });
+
+    it("charges an evaluated cell one `cell`, inside its reported fuel, and nothing for a reused or static cell", () => {
+      const schema = single(number("a"), formula("f"), formula("off"));
+      const rows = { r: { db: "db", values: { [id("a")]: 1 } } };
+      const { units, cell } = unitsFor(schema, "1", rows);
+      expect(units).toMatchObject({ cell: 1, node: 1 });
+      expect(cell).toMatchObject({ kind: "value", fuel: FUEL_V1.costs.cell + FUEL_V1.costs.node });
+      const first = run(schema, [definition(id("f"), "1"), definition(id("off"), "1", { disabled: true })], rows);
+      const units2 = new Map<CellKey, Readonly<Record<FuelKind, number>>>();
+      const second = run(schema, [definition(id("f"), "1"), definition(id("off"), "1", { disabled: true })], rows, { previous: first.state, dirty: [], units: units2 });
+      expect(units2.size).toBe(0);
+      expect(second.cells.get(cellKey("r", id("f")))).toBe(first.cells.get(cellKey("r", id("f"))));
+      expect(at(second, "r", id("off"))).toStrictEqual(errorValue("#N/A", "disabled"));
+    });
+
+    it("charges decimal sums per addition, counting the running total, and integers not at all", () => {
+      const f = (expr: string) => unitsFor(single(formula("f")), expr, { r: { db: "db" } }).units.nonIntegerAdd;
+      expect(f("SUM(1;2;3)")).toBe(0);
+      expect(f("SUM(0.5;1;2;3)")).toBe(4);
+      expect(f("SUM(1;2;0.5;3)")).toBe(2);
+      expect(f("AVERAGE(0.5;1)")).toBe(2);
+      // MEDIAN adds the halves of its two middle values, so 1 and 1.5 for these.
+      expect(f("MEDIAN(1;2;3;4)")).toBe(1);
+      expect(f("MEDIAN(2;4;6;8)")).toBe(0);
+      expect(f("MEDIAN(1;2;3)")).toBe(0);
+      // A 10,000-row SUM rollup over prices pays for every exact addition; over whole numbers, none.
+      const schema: SchemaSnapshot = {
+        databases: [
+          { id: "items", titlePropertyId: id("v"), properties: [number("v")] },
+          {
+            id: "db",
+            titlePropertyId: id("name"),
+            properties: [text("name"), { ...base, id: id("link"), name: "link", type: "relation", targetDatabaseId: "items" }, { ...base, id: id("total"), name: "total", type: "rollup", relationPropertyId: id("link"), targetPropertyId: id("v"), aggregate: "sum" }],
+          },
+        ],
+      };
+      const sumUnits = (value: (i: number) => number) => {
+        const rows: Record<string, RowData> = { r: { db: "db", edges: { [id("link")]: [] } } };
+        for (let i = 0; i < 10_000; i++) {
+          rows[`i${i}`] = { db: "items", values: { [id("v")]: value(i) } };
+          rows.r!.edges![id("link")]!.push(`i${i}`);
+        }
+        const units = new Map<CellKey, Readonly<Record<FuelKind, number>>>();
+        const result = run(schema, [], rows, { units });
+        return { units: units.get(cellKey("r", id("total")))!, value: at(result, "r", id("total")) };
+      };
+      const decimals = sumUnits((i) => i + 0.25);
+      const wholes = sumUnits((i) => i);
+      expect(decimals.value).toBe(49_997_500);
+      expect(decimals.units).toMatchObject({ nonIntegerAdd: 10_000, rollupRow: 10_000 });
+      expect(wholes.units).toMatchObject({ nonIntegerAdd: 0, rollupRow: 10_000 });
+    });
+
+    it("charges whole Lists at their full size: DATEVALUE, MIN over Dates and MEDIAN", () => {
+      const schema: SchemaSnapshot = {
+        databases: [
+          { id: "items", titlePropertyId: id("day"), properties: [{ ...base, id: id("day"), name: "day", type: "date" }, number("v")] },
+          {
+            id: "db",
+            titlePropertyId: id("name"),
+            properties: [
+              text("name"),
+              { ...base, id: id("link"), name: "link", type: "relation", targetDatabaseId: "items" },
+              { ...base, id: id("days"), name: "days", type: "rollup", relationPropertyId: id("link"), targetPropertyId: id("day"), aggregate: "showAll" },
+              { ...base, id: id("nums"), name: "nums", type: "rollup", relationPropertyId: id("link"), targetPropertyId: id("v"), aggregate: "showAll" },
+              formula("f"),
+            ],
+          },
+        ],
+      };
+      const rows: Record<string, RowData> = { r: { db: "db", edges: { [id("link")]: [] } } };
+      for (let i = 0; i < MAX_LIST_ITEMS; i++) {
+        rows[`i${i}`] = { db: "items", values: { [id("day")]: new Date(Date.UTC(2000, 0, 1) + ((i * 7919) % MAX_LIST_ITEMS) * 86_400_000).toISOString().slice(0, 10), [id("v")]: (i * 7919) % MAX_LIST_ITEMS } };
+        rows.r!.edges![id("link")]!.push(`i${i}`);
+      }
+      const units = (expr: string) => unitsFor(schema, expr, rows).units;
+      expect(units(`DATEVALUE([#${id("days")}])`).textPer16CodePoints).toBeGreaterThanOrEqual(Math.floor((MAX_LIST_ITEMS * 12) / 16));
+      // MIN over Dates promotes both sides of every comparison.
+      expect(units(`MIN([#${id("days")}])`).zoneLookup).toBeGreaterThanOrEqual(2 * (MAX_LIST_ITEMS - 1));
+      // MEDIAN pays for its sort: n times the bit length of n, beyond the n it pays to read its argument.
+      expect(units(`MEDIAN([#${id("nums")}])`).listItem).toBe(MAX_LIST_ITEMS + MAX_LIST_ITEMS * 14);
+      expect(at(run(schema, [definition(id("f"), `MEDIAN([#${id("nums")}])`)], rows), "r", id("f"))).toBe(4999.5);
+    });
+
+    it("charges a zone lookup for every Date promoted and every DateTime formatted", () => {
+      const schema = single(formula("f"));
+      const lookups = (expr: string) => unitsFor(schema, expr, { r: { db: "db" } }).units.zoneLookup;
+      // Constructing a DateTime resolves a local time once; comparing it with a Date promotes the Date once.
+      expect(lookups("DB.DATETIME(2024;1;1;12;0;0)")).toBe(1);
+      expect(lookups("DATE(2024;1;1)<DB.DATETIME(2024;1;1;12;0;0)")).toBe(2);
+      expect(lookups("DATE(2024;1;1)<DATE(2024;1;2)")).toBe(0);
+      expect(lookups('DB.DATETIME(2024;1;1;12;0;0)&""')).toBe(2);
+      expect(lookups("MAX(DATE(2024;1;1);DB.DATETIME(2024;1;1;12;0;0))")).toBe(2);
+      expect(lookups("TODAY()")).toBe(1);
+      expect(lookups("NOW()")).toBe(0);
+    });
+
+    it("charges MOD, CEILING and FLOOR a step per 16 digits of exponent gap", () => {
+      const schema = single(formula("f"));
+      const steps = (expr: string) => unitsFor(schema, expr, { r: { db: "db" } }).units.exponentStep;
+      expect(steps("MOD(10;7)")).toBe(0);
+      expect(steps("MOD(1E300;3E-300)")).toBe(37);
+      expect(steps("CEILING(1E-300;1E300)")).toBe(37);
+      expect(steps("MOD(1E31;1E15)")).toBe(1);
+      expect(steps("MOD(1E30;1E15)")).toBe(0);
+    });
     it("evaluates every corpus formula to its hand-derived result", () => {
       expect(pending).toEqual([]);
       expect(checkCorpus(corpusFile, pending, (text, context) => runCorpusFormula(context, text))).toEqual([]);
@@ -196,7 +322,7 @@ describe("the evaluator", () => {
       const definitions = [definition(id("b"), `[#${id("a")}]*2`), definition(id("c"), `[#${id("b")}]+1`)];
       const rows: Record<string, RowData> = {};
       for (let i = 0; i < 8; i++) rows[`r${i}`] = { db: "db", values: { [id("a")]: i } };
-      const small = { cellFuel: FUEL_V1.cellFuel, passFuel: 20 };
+      const small = { passFuel: 20 };
       let result = run(schema, definitions, rows, { budgets: small });
       let passes = 1;
       while ([...result.cells.values()].some((cell) => cell.kind === "calculating")) {
@@ -220,22 +346,26 @@ describe("the evaluator", () => {
 
     it("charges stored reads and comparisons by size, so large values can't be read for free", () => {
       const schema = single(text("t"), { ...base, id: id("m"), name: "m", type: "multiSelect", options: Array.from({ length: 2000 }, (_, i) => ({ id: `o${i}`, name: `Option ${i}` })) }, { ...base, id: id("p"), name: "p", type: "person" }, formula("f"));
-      const fuel = (expr: string, values: Record<string, StoredValue>) => {
-        const cell = run(schema, [definition(id("f"), expr)], { r: { db: "db", values } }).cells.get(cellKey("r", id("f")))!;
-        return (cell as { fuel: number }).fuel;
+      const unitsOf = (expr: string, values: Record<string, StoredValue>) => {
+        const units = new Map<CellKey, Readonly<Record<FuelKind, number>>>();
+        run(schema, [definition(id("f"), expr)], { r: { db: "db", values } }, { units });
+        return units.get(cellKey("r", id("f")))!;
       };
       const t = `[#${id("t")}]`;
       const m = `[#${id("m")}]`;
       const p = `[#${id("p")}]`;
-      expect(fuel(`ISBLANK(${t})`, { [id("t")]: "a".repeat(16_000) }) - fuel(`ISBLANK(${t})`, { [id("t")]: "a" })).toBe(999);
       const ids = Array.from({ length: 2000 }, (_, i) => `o${i}`);
-      expect(fuel(`ISBLANK(${m})`, { [id("m")]: ids }) - fuel(`ISBLANK(${m})`, { [id("m")]: ["o1"] })).toBe(1999);
-      expect(fuel(`ISBLANK(${p})`, { [id("p")]: ["x".repeat(1600)] }) - fuel(`ISBLANK(${p})`, { [id("p")]: ["x"] })).toBe(99);
-      const list = { [id("m")]: ids };
-      expect(fuel(`${m}=${m}`, list)).toBeGreaterThan(2 * fuel(`ISBLANK(${m})`, list));
-      expect(fuel(`DB.HAS(${m};"Option 5")`, list)).toBeGreaterThan(fuel(`ISBLANK(${m})`, list) + 2000);
-      expect(fuel("1=1", {})).toBe(fuel("1+1", {}));
-      expect(fuel(`"${"a".repeat(160)}"="b"`, {}) - fuel('"a"="b"', {})).toBe(10);
+      const idText = Math.ceil(ids.join("").length / 16);
+      expect(unitsOf(t, { [id("t")]: "a".repeat(16_000) })).toMatchObject({ textPer16CodePoints: 1000, listItem: 0 });
+      // Each stored id is an item, and its text with a separator is paid too.
+      expect(unitsOf(m, { [id("m")]: ids }).listItem).toBe(2000);
+      expect(unitsOf(m, { [id("m")]: ids }).textPer16CodePoints).toBeGreaterThanOrEqual(idText);
+      expect(unitsOf(p, { [id("p")]: ["x".repeat(1600)] })).toMatchObject({ listItem: 1, textPer16CodePoints: Math.ceil(1602 / 16) });
+      // Two reads of 2,000 items, then the comparison walks both Lists again.
+      expect(unitsOf(`${m}=${m}`, { [id("m")]: ids })).toMatchObject({ listItem: 8000, comparison: 1 });
+      expect(unitsOf(`DB.HAS(${m};"Option 5")`, { [id("m")]: ids }).listItem).toBe(4000);
+      expect(unitsOf("1=1", {})).toMatchObject({ comparison: 1, arithmetic: 0, textPer16CodePoints: 0 });
+      expect(unitsOf(`"${"a".repeat(160)}"="b"`, {}).textPer16CodePoints - unitsOf('"a"="b"', {}).textPer16CodePoints).toBe(10);
     });
 
     it("an incremental pass equals a full pass after random edits", () => {
@@ -307,6 +437,39 @@ describe("the evaluator", () => {
   });
 
   describe("negative", () => {
+    it("rejects bad budgets, and any cellFuel given to the public evaluate", () => {
+      const schema = single(formula("f"));
+      const input: EvaluateInput = { schema, definitions: new Map(), rows: source({}), readSet: { hash: "h" }, principal: "member", clock: { nowUtcMs: 0 }, zone: UTC, maxLanguageVersion: 1 };
+      for (const passFuel of [0, -1, 1.5, Number.NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) expect(() => evaluate({ ...input, budgets: { passFuel } }), String(passFuel)).toThrow(RangeError);
+      expect(() => evaluate({ ...input, budgets: { cellFuel: FUEL_V1.cellFuel } as { passFuel?: number } })).toThrow(RangeError);
+      for (const cellFuel of [0, -1, 1.5, Number.NaN, Infinity]) expect(() => evaluateInternal(input, { cellFuel }), String(cellFuel)).toThrow(RangeError);
+      for (const budgets of [null, [], 5, "x"]) expect(() => evaluate({ ...input, budgets: budgets as unknown as { passFuel?: number } }), JSON.stringify(budgets)).toThrow(RangeError);
+      expect(() => evaluate({ ...input, budgets: { passFuel: null as unknown as number } })).toThrow(RangeError);
+    });
+
+    it("rejects a zone breaking the zone rules before evaluating anything", () => {
+      const schema = single(formula("f"));
+      const zone = (z: Partial<ZoneData>) => run(schema, [definition(id("f"), "1")], { r: { db: "db" } }, { zone: { ...UTC, ...z } });
+      expect(() => zone({ initialOffsetSec: 18 * 3600 + 1 })).toThrow(RangeError);
+      expect(() => zone({ transitions: [{ atUtcMs: 0, offsetSec: 0 }, { atUtcMs: 3_599_999, offsetSec: 3600 }] })).toThrow(RangeError);
+    });
+
+    it("an oversized stored date string is an Error, charged before it is decoded", () => {
+      const schema = single({ ...base, id: id("d"), name: "d", type: "date" }, formula("f"));
+      const { units, value } = unitsFor(schema, `[#${id("d")}]`, { r: { db: "db", values: { [id("d")]: `2024-01-02${"x".repeat(1600)}` } } });
+      expect(value).toStrictEqual(errorValue("#VALUE!"));
+      expect(units.textPer16CodePoints).toBe(Math.ceil(1610 / 16));
+    });
+
+    it("the returned maps are read-only to the type checker", () => {
+      // Enforced by `pnpm typecheck`, not at run time: each line fails to compile if the map type allows writes.
+      const result = run(single(formula("f")), [definition(id("f"), "1")], { r: { db: "db" } });
+      // @ts-expect-error: cells is a ReadonlyMap.
+      void result.cells.set;
+      // @ts-expect-error: the state's cells are a ReadonlyMap too.
+      void result.state.cells.delete;
+      expect(result.cells.size).toBe(1);
+    });
     it("the corpus runner refuses a formula it can't store, rather than evaluating something else", () => {
       expect(() => runCorpusFormula(corpusFile.context, "[No such property]+1")).toThrow();
       expect(() => runCorpusFormula(corpusFile.context, "1+")).toThrow();
@@ -397,7 +560,7 @@ describe("the evaluator", () => {
 
     it("aborts a cell that runs out of fuel, and its dependents read an ordinary Error", () => {
       const schema = single(formula("heavy"), formula("reader"));
-      const result = run(schema, [definition(id("heavy"), 'IFERROR(LEN(REPT("a";30000)&REPT("b";2000));0)'), definition(id("reader"), `IFERROR([#${id("heavy")}];"read")`)], { r: { db: "db" } }, { budgets: { cellFuel: 1000, passFuel: FUEL_V1.passFuel } });
+      const result = run(schema, [definition(id("heavy"), 'IFERROR(LEN(REPT("a";30000)&REPT("b";2000));0)'), definition(id("reader"), `IFERROR([#${id("heavy")}];"read")`)], { r: { db: "db" } }, { cellFuel: 1000 });
       const heavy = result.cells.get(cellKey("r", id("heavy")))!;
       expect(heavy).toMatchObject({ kind: "error", error: "#NUM!", reason: "fuel" });
       expect((heavy as { fuel: number }).fuel).toBeGreaterThan(1000);
@@ -407,7 +570,7 @@ describe("the evaluator", () => {
     it("leaves later cells calculating once the pass budget is spent", () => {
       const schema = single(formula("a"), formula("b"));
       const rows = { r1: { db: "db" }, r2: { db: "db" } };
-      const result = run(schema, [definition(id("a"), "1+1"), definition(id("b"), "2+2")], rows, { budgets: { cellFuel: FUEL_V1.cellFuel, passFuel: 1 } });
+      const result = run(schema, [definition(id("a"), "1+1"), definition(id("b"), "2+2")], rows, { budgets: { passFuel: 1 } });
       expect(at(result, "r1", id("a"))).toBe(2);
       expect(at(result, "r2", id("a"))).toBe("calculating");
       expect(at(result, "r1", id("b"))).toBe("calculating");
@@ -437,6 +600,138 @@ describe("the evaluator", () => {
   });
 
   describe("edge cases", () => {
+    it("writes static states even after both budgets are spent, and leaves other cells calculating", () => {
+      const schema = single(formula("a"), formula("b"), formula("c"));
+      const rows = { r1: { db: "db" }, r2: { db: "db" } };
+      const result = run(schema, [definition(id("a"), "1+1"), definition(id("b"), "1", { disabled: true }), definition(id("c"), `[#${id("c")}]`)], rows, { budgets: { passFuel: 1 } });
+      expect(at(result, "r1", id("a"))).toBe(2);
+      expect(at(result, "r2", id("a"))).toBe("calculating");
+      for (const row of ["r1", "r2"]) {
+        expect(at(result, row, id("b"))).toStrictEqual(errorValue("#N/A", "disabled"));
+        expect(at(result, row, id("c"))).toStrictEqual(errorValue("#REF!", "cycle"));
+      }
+    });
+
+    it("adds at most cellFuel to the pass from an aborted cell, so the next cell still runs", () => {
+      const schema = single(formula("a"), formula("b"));
+      const rows = { r: { db: "db" } };
+      const defs = [definition(id("a"), 'LEN(REPT("a";30000))'), definition(id("b"), "1+1")];
+      // The abort reports about 1,900 fuel, but the pass gains only the 500 the cell could spend.
+      const result = run(schema, defs, rows, { cellFuel: 500, budgets: { passFuel: 501 } });
+      expect(result.cells.get(cellKey("r", id("a")))).toMatchObject({ kind: "error", reason: "fuel" });
+      expect((result.cells.get(cellKey("r", id("a"))) as { fuel: number }).fuel).toBeGreaterThan(501);
+      expect(at(result, "r", id("b"))).toBe(2);
+      // Exactly at the budget, the next cell waits.
+      expect(at(run(schema, defs, rows, { cellFuel: 500, budgets: { passFuel: 500 } }), "r", id("b"))).toBe("calculating");
+    });
+
+    it("a cell totalling exactly cellFuel completes, and one more unit aborts it", () => {
+      const schema = single(formula("f"));
+      const { cell } = unitsFor(schema, "1+1", { r: { db: "db" } });
+      const exact = (cell as { fuel: number }).fuel;
+      expect(at(run(schema, [definition(id("f"), "1+1")], { r: { db: "db" } }, { cellFuel: exact }), "r", id("f"))).toBe(2);
+      expect(at(run(schema, [definition(id("f"), "1+1")], { r: { db: "db" } }, { cellFuel: exact - 1 }), "r", id("f"))).toStrictEqual(errorValue("#NUM!", "fuel"));
+      expect(at(run(schema, [definition(id("f"), "1")], { r: { db: "db" } }, { cellFuel: FUEL_V1.costs.cell - 1 }), "r", id("f"))).toStrictEqual(errorValue("#NUM!", "fuel"));
+    });
+
+    it("when the check budget runs out, later cells wait without a check, and the next pass recomputes them", () => {
+      const schema: SchemaSnapshot = {
+        databases: [
+          { id: "items", titlePropertyId: id("label"), properties: [text("label")] },
+          { id: "db", titlePropertyId: id("name"), properties: [text("name"), { ...base, id: id("link"), name: "link", type: "relation", targetDatabaseId: "items" }, formula("f"), formula("plain")] },
+        ],
+      };
+      const rows: Record<string, RowData> = {};
+      for (let i = 0; i < 4; i++) rows[`i${i}`] = { db: "items", values: { [id("label")]: `L${i}` } };
+      for (let r = 0; r < 6; r++) rows[`r${r}`] = { db: "db", values: { [id("name")]: `N${r}` }, edges: { [id("link")]: ["i0", "i1", "i2", "i3"] } };
+      const defs = [definition(id("f"), `[#${id("link")}]`), definition(id("plain"), `[#${id("name")}]&"!"`)];
+      const first = run(schema, defs, rows);
+      // Nothing changed, but each row's check visits 4 edges, and the check budget pays for 3 rows' checks.
+      const cut = run(schema, defs, rows, { checkEdges: 12, previous: first.state, dirty: [] });
+      const waiting = (result: EvaluationResult) => ["r0", "r1", "r2", "r3", "r4", "r5"].filter((row) => at(result, row, id("f")) === "calculating");
+      expect(waiting(cut)).toEqual(["r3", "r4", "r5"]);
+      // A formula reading no relation checks without visiting edges, so it is still reused after the budget is spent.
+      for (const row of ["r3", "r4", "r5"]) expect(cut.cells.get(cellKey(row, id("plain")))).toBe(first.cells.get(cellKey(row, id("plain"))));
+      // The next pass recomputes a waiting cell without checking it, so it makes progress however small the budget.
+      const units = new Map<CellKey, Readonly<Record<FuelKind, number>>>();
+      const next = run(schema, defs, rows, { checkEdges: 12, previous: cut.state, dirty: [], units });
+      expect([...units.keys()].sort()).toEqual(["r3", "r4", "r5"].map((row) => cellKey(row, id("f"))).sort());
+      expect(waiting(next)).toEqual([]);
+    });
+
+    it("a small caller passFuel spreads work over passes and then settles, without checks flipping cells", () => {
+      const schema: SchemaSnapshot = {
+        databases: [
+          { id: "items", titlePropertyId: id("label"), properties: [text("label")] },
+          { id: "db", titlePropertyId: id("name"), properties: [text("name"), { ...base, id: id("link"), name: "link", type: "relation", targetDatabaseId: "items" }, formula("f")] },
+        ],
+      };
+      const rows: Record<string, RowData> = {};
+      for (let i = 0; i < 10; i++) rows[`i${i}`] = { db: "items", values: { [id("label")]: `L${i}` } };
+      for (let r = 0; r < 30; r++) rows[`r${String(r).padStart(2, "0")}`] = { db: "db", edges: { [id("link")]: Object.keys(rows).filter((key) => key.startsWith("i")) } };
+      const defs = [definition(id("f"), `[#${id("link")}]`)];
+      const budgets = { passFuel: 250 };
+      const calculating = (result: EvaluationResult) => [...result.cells.values()].filter((cell) => cell.kind === "calculating").length;
+      let result = run(schema, defs, rows, { budgets });
+      const counts = [calculating(result)];
+      for (let pass = 0; pass < 12; pass++) {
+        result = run(schema, defs, rows, { budgets, previous: result.state, dirty: [] });
+        counts.push(calculating(result));
+      }
+      expect(counts[0]).toBeGreaterThan(0);
+      // Once every cell is computed, it stays computed: no pass turns a clean cell back into calculating.
+      const settled = counts.indexOf(0);
+      expect(settled).toBeGreaterThan(0);
+      expect(counts.slice(settled)).toEqual(counts.slice(settled).map(() => 0));
+    });
+
+    it("with a check budget that covers the table, clean cells are reused on every pass and none waits", () => {
+      const schema: SchemaSnapshot = {
+        databases: [
+          { id: "items", titlePropertyId: id("label"), properties: [text("label")] },
+          { id: "db", titlePropertyId: id("name"), properties: [text("name"), { ...base, id: id("link"), name: "link", type: "relation", targetDatabaseId: "items" }, formula("f")] },
+        ],
+      };
+      const rows: Record<string, RowData> = {};
+      for (let i = 0; i < 1100; i++) rows[`i${i}`] = { db: "items", values: { [id("label")]: `L${i}` } };
+      for (let r = 0; r < 6; r++) rows[`r${r}`] = { db: "db", edges: { [id("link")]: Object.keys(rows).filter((key) => key.startsWith("i")) } };
+      const defs = [definition(id("f"), `LEN([#${id("link")}])+LEN([#${id("link")}])`)];
+      let state = run(schema, defs, rows).state;
+      for (let pass = 0; pass < 3; pass++) {
+        const units = new Map<CellKey, Readonly<Record<FuelKind, number>>>();
+        const next = run(schema, defs, rows, { previous: state, dirty: [], units });
+        // Wide relations, read twice in one formula, are still reused when nothing changed.
+        expect(units.size).toBe(0);
+        expect([...next.cells.values()].some((cell) => cell.kind === "calculating")).toBe(false);
+        state = next.state;
+      }
+    });
+
+    it("normalizes a long literal once per pass, not once per row", () => {
+      const schema = single(text("t"), formula("f"));
+      const literal = `"${String.fromCodePoint(0x65, 0x301).repeat(1000)}"`;
+      const rows = (count: number) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`r${i}`, { db: "db" }]));
+      const workFor = (count: number) => {
+        resetWork();
+        run(schema, [definition(id("f"), `ISTEXT(${literal})`)], rows(count));
+        return WORK.textCodePoints;
+      };
+      expect(workFor(50)).toBe(workFor(1));
+    });
+
+    it("DB.HAS folds the text it looks for once, however long the List", () => {
+      const schema = single({ ...base, id: id("m"), name: "m", type: "multiSelect", options: Array.from({ length: 500 }, (_, i) => ({ id: `o${i}`, name: `Name ${i}` })) }, formula("f"));
+      const needle = "x".repeat(4000);
+      const values = (count: number) => ({ r: { db: "db", values: { [id("m")]: Array.from({ length: count }, (_, i) => `o${i}`) } } });
+      const workFor = (count: number) => {
+        resetWork();
+        run(schema, [definition(id("f"), `DB.HAS([#${id("m")}];"${needle}")`)], values(count));
+        return WORK.textCodePoints;
+      };
+      // Each extra item folds only its own short name, never the 4,000-character needle again.
+      expect(workFor(500) - workFor(250)).toBeLessThan(250 * 40);
+      expect(at(run(schema, [definition(id("f"), `DB.HAS([#${id("m")}];"name 7")`)], values(10)), "r", id("f"))).toBe(true);
+    });
     it("a dependency entering or leaving a static state reaches its readers in an incremental pass", () => {
       const schema = single(formula("a"), formula("b"), formula("c"));
       const a = (source: string, extra: Partial<FormulaDefinition> = {}) => definition(id("a"), source, extra);
@@ -642,12 +937,12 @@ describe("the evaluator", () => {
     it("running out of fuel after reading a dependency's state keeps that state", () => {
       const schema = single(formula("newer"), formula("heavy"), formula("waiting"));
       const heavy = (dep: string) => `[#${id(dep)}]&LEN(REPT("a";30000))`;
-      const budgets = { cellFuel: 500, passFuel: FUEL_V1.passFuel };
-      const result = run(schema, [definition(id("newer"), "1", { languageVersion: 2 }), definition(id("heavy"), heavy("newer"))], { r: { db: "db" } }, { budgets });
+      const budgets = { cellFuel: 500 };
+      const result = run(schema, [definition(id("newer"), "1", { languageVersion: 2 }), definition(id("heavy"), heavy("newer"))], { r: { db: "db" } }, budgets);
       expect(at(result, "r", id("heavy"))).toBe("updateRequired");
-      const calculating = run(schema, [definition(id("heavy"), heavy("waiting"))], { r: { db: "db" } }, { budgets });
+      const calculating = run(schema, [definition(id("heavy"), heavy("waiting"))], { r: { db: "db" } }, budgets);
       expect(at(calculating, "r", id("heavy"))).toBe("calculating");
-      const plain = run(schema, [definition(id("heavy"), 'LEN(REPT("a";30000))')], { r: { db: "db" } }, { budgets });
+      const plain = run(schema, [definition(id("heavy"), 'LEN(REPT("a";30000))')], { r: { db: "db" } }, budgets);
       expect(at(plain, "r", id("heavy"))).toStrictEqual(errorValue("#NUM!", "fuel"));
     });
 
@@ -736,12 +1031,12 @@ describe("the evaluator", () => {
       const later = { r: { db: "db", values: { [id("a")]: 2 } } };
       // With a matching key and nothing marked dirty, the stale value is reused: the control case.
       expect(at(run(schema, defs, later, { previous: first.state, dirty: [] }), "r", id("b"))).toBe(1);
-      const changes: Partial<EvaluateInput>[] = [
+      const changes: Overrides[] = [
         { readSet: { hash: "other" } },
         { zone: { ...UTC, name: "Etc/Other" } },
         { zone: { ...UTC, tzdataVersion: "next" } },
         { maxLanguageVersion: 2 },
-        { budgets: { cellFuel: 999, passFuel: FUEL_V1.passFuel } },
+        { cellFuel: 999 },
       ];
       for (const change of changes) expect([change, at(run(schema, defs, later, { previous: first.state, dirty: [], ...change }), "r", id("b"))]).toStrictEqual([change, 2]);
       const renamed = single(number("a"), { ...formula("b"), name: "renamed" });

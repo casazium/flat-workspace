@@ -34,7 +34,7 @@ const call = (name: string, ...args: Value[]) => MATH_FUNCTIONS.get(name)!(args)
 const noNegativeZero = (value: Value) => expect(Object.is(value, -0)).toBe(false);
 
 type Api = { arithmetic: typeof arithmetic; negate: typeof negate; percent: typeof percent; functions: typeof MATH_FUNCTIONS; toNumber: typeof toNumber; toLogical: typeof toLogical; toText: typeof toText };
-const FILES = ["calendar", "number", "math", "value", "convert", "operators", "functions-math"];
+const FILES = ["work", "calendar", "number", "math", "value", "convert", "operators", "functions-math"];
 const read = (file: string) => readFileSync(new URL(`./${file}.ts`, import.meta.url), "utf8");
 
 /** Rebuilds the modules in one scope, with one file's text replaced. */

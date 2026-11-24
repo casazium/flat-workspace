@@ -12,7 +12,9 @@ const typed = readFileSync(new URL("src/eval/number.ts", root), "utf8");
 const strip = (text: string) => stripTypeScriptTypes(text).replace(/^import [^;]*;$/gm, "").replace(/^export /gm, "");
 const typedMath = readFileSync(new URL("src/eval/math.ts", root), "utf8");
 const mathSource = strip(typedMath);
-const source = strip(typed);
+/** number.ts counts work in work.ts, so the two load together. */
+const workSource = strip(readFileSync(new URL("src/eval/work.ts", root), "utf8"));
+const source = `${workSource}\n${strip(typed)}`;
 const vectors = JSON.parse(readFileSync(new URL("fixtures/number-vectors.json", root), "utf8")) as unknown;
 const mathVectors = JSON.parse(readFileSync(new URL("fixtures/math-vectors.json", root), "utf8")) as unknown;
 
@@ -55,7 +57,7 @@ const compareVectors = readFileSync(new URL("fixtures/compare-vectors.json", roo
 const errorCodes = /export const ERROR_CODES = (\[[^\]]*\])/.exec(readFileSync(new URL("src/tree.ts", root), "utf8"))![1];
 const dateVectors = readFileSync(new URL("fixtures/date-logic-vectors.json", root), "utf8");
 const unicodeCases = readFileSync(new URL("fixtures/unicode-nfc-conformance.json", root), "utf8");
-const moduleSource = ["calendar", "number", "math", "value", "convert", "operators", "functions-math", "unicode", "functions-text", "zone", "functions-date", "functions-logic", "compare", "filter", "aggregates"]
+const moduleSource = ["work", "calendar", "number", "math", "value", "convert", "operators", "functions-math", "unicode", "functions-text", "zone", "functions-date", "functions-logic", "compare", "filter", "aggregates"]
   .map((name) => strip(readFileSync(new URL(`src/eval/${name}.ts`, root), "utf8")).replace(/^import [^;]*;$/gm, ""))
   .join("\n");
 const operatorVectors = readFileSync(new URL("fixtures/operator-vectors.json", root), "utf8");
@@ -300,7 +302,7 @@ test.describe("formula number engines", () => {
       const from = "x.toPrecision(15)";
       expect(typed).toContain(from);
       const good = await run(type, 5_000);
-      const bad = await run(type, 5_000, strip(typed.replace(from, "x.toPrecision(14)")));
+      const bad = await run(type, 5_000, `${workSource}\n${strip(typed.replace(from, "x.toPrecision(14)"))}`);
       expect(bad.failures).toBeGreaterThan(0);
       expect(bad.hash).not.toBe(good.hash);
     });

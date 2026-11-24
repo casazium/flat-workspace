@@ -1,5 +1,13 @@
 import { MAX_INSTANT, MIN_INSTANT } from "./calendar.ts";
 import type { DateContext } from "./convert.ts";
+import { WORK } from "./work.ts";
+
+/** Offsets beyond ±18 hours are rejected, as `DATEVALUE` rejects them. */
+export const MAX_ZONE_OFFSET_SEC = 18 * 3600;
+/** Explicit transitions through year 9999 for a daylight-saving zone come to about 16,000. */
+export const MAX_ZONE_TRANSITIONS = 32_768;
+/** With transitions at least an hour apart, `resolveLocal` scans at most 38 intervals within the 36-hour offset spread. */
+export const MIN_TRANSITION_SPACING_MS = 3_600_000;
 
 /** Workspace time zones from server-sent data (design sections 6 and 9a). The evaluator never calls `Intl` or `Temporal`. */
 export type ZoneData = {
@@ -19,14 +27,17 @@ export type ZoneContext = DateContext & {
 
 export function createZoneContext(zone: ZoneData, nowUtcMs: number): ZoneContext {
   if (!Number.isSafeInteger(nowUtcMs) || nowUtcMs < MIN_INSTANT || nowUtcMs > MAX_INSTANT) throw new RangeError("the clock must be a whole in-range instant");
-  if (!Number.isSafeInteger(zone.initialOffsetSec)) throw new RangeError("zone offsets must be whole seconds");
+  const validOffset = (offset: number) => Number.isSafeInteger(offset) && Math.abs(offset) <= MAX_ZONE_OFFSET_SEC;
+  if (!validOffset(zone.initialOffsetSec)) throw new RangeError("zone offsets must be whole seconds within 18 hours");
+  if (zone.transitions.length > MAX_ZONE_TRANSITIONS) throw new RangeError(`a zone may have at most ${MAX_ZONE_TRANSITIONS} transitions`);
   const times: number[] = [];
   const offsets: number[] = [zone.initialOffsetSec];
   let maxOffset = zone.initialOffsetSec;
   let minOffset = zone.initialOffsetSec;
   for (const { atUtcMs, offsetSec } of zone.transitions) {
-    if (!Number.isSafeInteger(atUtcMs) || !Number.isSafeInteger(offsetSec)) throw new RangeError("zone transitions must be whole numbers");
-    if (times.length > 0 && atUtcMs <= times[times.length - 1]!) throw new RangeError("zone transitions must be strictly increasing");
+    if (!Number.isSafeInteger(atUtcMs)) throw new RangeError("zone transitions must be whole milliseconds");
+    if (!validOffset(offsetSec)) throw new RangeError("zone offsets must be whole seconds within 18 hours");
+    if (times.length > 0 && atUtcMs < times[times.length - 1]! + MIN_TRANSITION_SPACING_MS) throw new RangeError("zone transitions must be increasing and at least an hour apart");
     times.push(atUtcMs);
     offsets.push(offsetSec);
     if (offsetSec > maxOffset) maxOffset = offsetSec;
@@ -46,9 +57,11 @@ export function createZoneContext(zone: ZoneData, nowUtcMs: number): ZoneContext
   };
 
   const resolveLocal = (localMs: number) => {
+    WORK.zoneLookups++;
     // The earliest interval holding this local time wins. If none does, the time was skipped: use the first start after it.
     let next = Infinity;
     for (let i = indexAt(localMs - maxOffset * 1000); i <= times.length; i++) {
+      WORK.zoneScan++;
       const offset = offsets[i]! * 1000;
       const start = i === 0 ? -Infinity : times[i - 1]!;
       if (start + offset > localMs) {
@@ -62,7 +75,10 @@ export function createZoneContext(zone: ZoneData, nowUtcMs: number): ZoneContext
   };
 
   return {
-    offsetSeconds: (ms) => offsets[indexAt(ms)]!,
+    offsetSeconds: (ms) => {
+      WORK.zoneLookups++;
+      return offsets[indexAt(ms)]!;
+    },
     resolveLocal,
     promote: (days) => resolveLocal(days * 86_400_000),
     nowUtcMs,

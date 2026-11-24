@@ -115,7 +115,8 @@ function sample(next: (n: number) => number): number {
 
 type Api = { canon: typeof canon; snap: typeof snap; add: typeof add; subtract: typeof subtract };
 function load(text: string, work: { bigints: number } = { bigints: 0 }): Api {
-  const js = stripTypeScriptTypes(text).replace(/^export /gm, "");
+  const strip = (code: string) => stripTypeScriptTypes(code).replace(/^import [^;]*;$/gm, "").replace(/^export /gm, "");
+  const js = `${strip(readFileSync(new URL("./work.ts", import.meta.url), "utf8"))}\n${strip(text)}`;
   return new Function("work", `${js}\nreturn { canon, snap, add, subtract };`)(work) as Api;
 }
 const failures = (api: Api): number =>

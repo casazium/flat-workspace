@@ -2,6 +2,7 @@ import { daysFromCivil, daysInMonth, MAX_DAY, MAX_INSTANT, MIN_DAY, MIN_INSTANT,
 import { compareValues, isBlank, type CompareOp } from "./compare.ts";
 import type { DateContext } from "./convert.ts";
 import { findFolded } from "./functions-text.ts";
+import { WORK } from "./work.ts";
 import { type DateTimeValue, type DateValue, type Value } from "./value.ts";
 
 /** View filters (design section 7). A filter is not a formula: it decodes its value from exact JSON shapes. */
@@ -24,6 +25,7 @@ const DAY_TEXT = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
 const INSTANT_TEXT = /^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?([Zz]|[+-][0-9]{2}:[0-9]{2})$/;
 
 export function decodeDay(text: string): DateValue | null {
+  WORK.textCodePoints += text.length;
   const match = DAY_TEXT.exec(text);
   if (match === null) return null;
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
@@ -33,6 +35,7 @@ export function decodeDay(text: string): DateValue | null {
 }
 
 export function decodeInstant(text: string): DateTimeValue | null {
+  WORK.textCodePoints += text.length;
   const match = INSTANT_TEXT.exec(text);
   if (match === null) return null;
   const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number) as [number, number, number, number, number, number];

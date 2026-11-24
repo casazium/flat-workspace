@@ -1,6 +1,8 @@
+import { WORK } from "./work.ts";
+
 /**
- * The number rules of the semantics design, section 2. This file has no imports, so the
- * cross-engine test can load it directly into a browser.
+ * The number rules of the semantics design, section 2. Its only import is the work counters, so the cross-engine
+ * test can load the two files directly into a browser.
  *
  * `add` and `subtract` return an infinity on overflow; `numberResult` in value.ts turns that into `#NUM!`.
  */
@@ -73,6 +75,7 @@ export function decimalOf(x: number): Decimal {
 /** Built by repeated multiplication, because `**` is banned in the evaluator. */
 export function powerOfTen(exponent: number): bigint {
   let result = 1n;
+  if (exponent > 0) WORK.powerMultiplies += exponent;
   for (let i = 0; i < exponent; i++) result *= 10n;
   return result;
 }
@@ -88,6 +91,7 @@ function exactSum(A: number, a: Decimal, B: number, b: Decimal): number | null {
   if (a.exponent !== b.exponent && Math.abs(topA - topB) >= 2 && Math.max(topA, topB) - 1 - low > 15) return null;
   const scaledA = BigInt(a.digits) * powerOfTen(a.exponent - low);
   const scaledB = BigInt(b.digits) * powerOfTen(b.exponent - low);
+  WORK.bigintDigits += a.digits.length + b.digits.length + a.exponent + b.exponent - 2 * low;
   const sum = (A < 0 ? -scaledA : scaledA) + (B < 0 ? -scaledB : scaledB);
   const negative = sum < 0n;
   const text = String(negative ? -sum : sum);

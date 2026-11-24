@@ -9,7 +9,8 @@ import { DATE_FUNCTIONS } from "./functions-date.ts";
 import { LAZY_FUNCTIONS, LOGIC_FUNCTIONS } from "./functions-logic.ts";
 import { arithmetic } from "./operators.ts";
 import { DATE_EMPTY, EMPTY, errorValue, type Value } from "./value.ts";
-import { createZoneContext, type ZoneContext, type ZoneData } from "./zone.ts";
+import { resetWork, WORK } from "./work.ts";
+import { createZoneContext, MAX_ZONE_OFFSET_SEC, MAX_ZONE_TRANSITIONS, MIN_TRANSITION_SPACING_MS, type ZoneContext, type ZoneData } from "./zone.ts";
 
 type Vectors = {
   zones: Record<string, ZoneData>;
@@ -29,7 +30,7 @@ type Api = {
   lazy: typeof LAZY_FUNCTIONS;
   createZoneContext: typeof createZoneContext;
 };
-const FILES = ["calendar", "number", "value", "convert", "zone", "functions-date", "functions-logic"];
+const FILES = ["work", "calendar", "number", "value", "convert", "zone", "functions-date", "functions-logic"];
 const read = (file: string) => readFileSync(new URL(`./${file}.ts`, import.meta.url), "utf8");
 
 function load(file: string, from: string, to: string): Api {
@@ -156,6 +157,18 @@ describe("dates, zones, logic and information", () => {
   });
 
   describe("negative", () => {
+    it("rejects zones outside the zone rules: offsets, count and spacing", () => {
+      const zone = (z: Partial<ZoneData>) => () => createZoneContext({ name: "z", tzdataVersion: "t", initialOffsetSec: 0, transitions: [], ...z }, 0);
+      const hourly = (count: number, gap = MIN_TRANSITION_SPACING_MS) => Array.from({ length: count }, (_, i) => ({ atUtcMs: i * gap, offsetSec: i % 2 === 0 ? 3600 : 0 }));
+      expect(zone({ initialOffsetSec: MAX_ZONE_OFFSET_SEC + 1 })).toThrow(RangeError);
+      expect(zone({ initialOffsetSec: -MAX_ZONE_OFFSET_SEC - 1 })).toThrow(RangeError);
+      expect(zone({ initialOffsetSec: 0.5 })).toThrow(RangeError);
+      expect(zone({ transitions: [{ atUtcMs: 0, offsetSec: MAX_ZONE_OFFSET_SEC + 1 }] })).toThrow(RangeError);
+      expect(zone({ transitions: [{ atUtcMs: 0.5, offsetSec: 0 }] })).toThrow(RangeError);
+      expect(zone({ transitions: hourly(MAX_ZONE_TRANSITIONS + 1) })).toThrow(RangeError);
+      expect(zone({ transitions: hourly(2, MIN_TRANSITION_SPACING_MS - 1) })).toThrow(RangeError);
+      expect(zone({ transitions: [{ atUtcMs: MIN_TRANSITION_SPACING_MS, offsetSec: 0 }, { atUtcMs: 0, offsetSec: 0 }] })).toThrow(RangeError);
+    });
     it.each(MUTANTS)("the vectors catch this mutant: %s", (_name, file, from, to) => {
       expect(failures(load(file, from, to))).toBeGreaterThan(0);
     });
@@ -205,6 +218,24 @@ describe("dates, zones, logic and information", () => {
   });
 
   describe("edge cases", () => {
+    it("accepts zones exactly at the limits", () => {
+      const zone = (z: Partial<ZoneData>) => createZoneContext({ name: "z", tzdataVersion: "t", initialOffsetSec: 0, transitions: [], ...z }, 0);
+      expect(zone({ initialOffsetSec: MAX_ZONE_OFFSET_SEC }).offsetSeconds(0)).toBe(MAX_ZONE_OFFSET_SEC);
+      expect(zone({ initialOffsetSec: -MAX_ZONE_OFFSET_SEC }).offsetSeconds(0)).toBe(-MAX_ZONE_OFFSET_SEC);
+      const many = Array.from({ length: MAX_ZONE_TRANSITIONS }, (_, i) => ({ atUtcMs: i * MIN_TRANSITION_SPACING_MS, offsetSec: i % 2 === 0 ? MAX_ZONE_OFFSET_SEC : -MAX_ZONE_OFFSET_SEC }));
+      const dense = zone({ transitions: many });
+      expect(dense.offsetSeconds((MAX_ZONE_TRANSITIONS - 1) * MIN_TRANSITION_SPACING_MS)).toBe(-MAX_ZONE_OFFSET_SEC);
+      // Even swinging 36 hours every hour, resolving a local time stays a short scan.
+      let widest = 0;
+      for (let minutes = 0; minutes < 48 * 60; minutes += 10) {
+        resetWork();
+        const instant = dense.resolveLocal(1000 * MIN_TRANSITION_SPACING_MS + minutes * 60_000);
+        expect(Number.isFinite(instant)).toBe(true);
+        widest = Math.max(widest, WORK.zoneScan);
+      }
+      expect(widest).toBeLessThanOrEqual(38);
+      expect(widest).toBeGreaterThan(1);
+    });
     it("every lazy function evaluates each taken thunk exactly once", () => {
       const counted = (value: Value) => {
         const thunk = () => {
@@ -252,7 +283,8 @@ describe("dates, zones, logic and information", () => {
         let at = next(40_000_000);
         const initial = next(28_801) - 14_400;
         const transitions = Array.from({ length: next(6) + 1 }, () => {
-          at += next(100_000_000) + 1000;
+          // Transitions at least an hour apart, as zones require, and often within the 8-hour offset spread.
+          at += next(100_000_000) + 3_600_000;
           return { atUtcMs: at, offsetSec: next(28_801) - 14_400 };
         });
         const zone = createZoneContext({ name: "r", tzdataVersion: "t", initialOffsetSec: initial, transitions }, 0);
@@ -278,9 +310,11 @@ describe("dates, zones, logic and information", () => {
 
     it("finds a local time that exists after a gap and a quick fall-back", () => {
       const hour = 3_600_000;
-      const zone = createZoneContext({ name: "x", tzdataVersion: "t", initialOffsetSec: 0, transitions: [{ atUtcMs: 2 * hour, offsetSec: 3600 }, { atUtcMs: 2.5 * hour, offsetSec: 0 }] }, 0);
-      expect(zone.resolveLocal(2.75 * hour)).toBe(2.75 * hour);
-      expect(zone.resolveLocal(2.25 * hour)).toBe(2 * hour);
+      // A two-hour jump forward, then back an hour later: the closest two transitions may be.
+      const zone = createZoneContext({ name: "x", tzdataVersion: "t", initialOffsetSec: 0, transitions: [{ atUtcMs: 2 * hour, offsetSec: 7200 }, { atUtcMs: 3 * hour, offsetSec: 0 }] }, 0);
+      expect(zone.resolveLocal(3.5 * hour)).toBe(3.5 * hour);
+      expect(zone.resolveLocal(2.5 * hour)).toBe(2 * hour);
+      expect(zone.resolveLocal(4.5 * hour)).toBe(2.5 * hour);
     });
 
     it("applies a transition from its instant inclusive", () => {

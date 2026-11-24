@@ -1,6 +1,7 @@
 import type { DateContext } from "./convert.ts";
 import { canon } from "./number.ts";
 import { foldKey } from "./unicode.ts";
+import { WORK } from "./work.ts";
 import { errorValue, isError, type DateTimeValue, type DateValue, type ErrorValue, type Value } from "./value.ts";
 import { ERROR_CODES } from "../tree.ts";
 
@@ -73,6 +74,7 @@ export function compareValues(op: CompareOp, a: Value, b: Value, context: DateCo
   if (listA || listB) {
     if (!equality) return errorValue("#VALUE!");
     if (!(listA && listB)) return op === "<>";
+    WORK.listItems += Math.min(a.items.length, b.items.length);
     for (let i = 0; i < Math.min(a.items.length, b.items.length); i++) {
       const same = compareValues("=", a.items[i]!, b.items[i]!, context);
       if (typeof same !== "boolean") return same;
@@ -159,6 +161,7 @@ export type SortRow = { rowId: string; value: Value };
 export function sortRows(rows: readonly SortRow[], descending: boolean, context: DateContext): string[] {
   const prepared = rows.map((row) => ({ rowId: row.rowId, key: keyed(row.value), blank: isBlank(row.value) }));
   prepared.sort((a, b) => {
+    WORK.sortCompares++;
     if (a.blank !== b.blank) return a.blank ? 1 : -1;
     const order = a.blank ? 0 : compareKeys(a.key, b.key, context);
     if (order !== 0) return descending ? -order : order;

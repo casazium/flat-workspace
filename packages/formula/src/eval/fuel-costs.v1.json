@@ -16,6 +16,9 @@
     "dateField": 2,
     "zoneLookup": 4,
     "relationEdge": 1,
-    "rollupRow": 2
+    "rollupRow": 2,
+    "exponentStep": 1,
+    "cell": 4,
+    "edgeCheck": 1
   }
 }

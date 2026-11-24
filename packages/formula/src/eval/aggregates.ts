@@ -1,6 +1,8 @@
 import { compareSortKeys, compareValues, isBlank } from "./compare.ts";
 import type { DateContext } from "./convert.ts";
 import { add, canon } from "./number.ts";
+import { foldKey } from "./unicode.ts";
+import { WORK } from "./work.ts";
 import { DATE_EMPTY, EMPTY, errorValue, isEmpty, isError, makeList, numberResult, type Scalar, type Value } from "./value.ts";
 
 /** Aggregates, rollups and DB.HAS (design section 8). Arity is checked by the registry. */
@@ -13,6 +15,7 @@ type Item = { value: Scalar; referenceLike: boolean };
 function flatten(args: readonly AggregateArg[]): Item[] {
   const items: Item[] = [];
   for (const arg of args) {
+    if (typeof arg.value === "object" && arg.value.t === "list") WORK.listItems += arg.value.items.length;
     if (typeof arg.value === "object" && arg.value.t === "list") for (const item of arg.value.items) items.push({ value: item, referenceLike: true });
     else items.push({ value: arg.value as Scalar, referenceLike: arg.referenceLike });
   }
@@ -36,15 +39,24 @@ function numbersOf(items: readonly Item[]): number[] | Value {
   return numbers;
 }
 
-const numericAggregate = (compute: (numbers: number[]) => Value): AggregateFunction => (args) => {
+const numericAggregate = (compute: (numbers: number[], context: DateContext) => Value): AggregateFunction => (args, context) => {
   const numbers = numbersOf(flatten(args));
-  return Array.isArray(numbers) ? compute(numbers) : (numbers as Value);
+  return Array.isArray(numbers) ? compute(numbers, context) : (numbers as Value);
 };
 
+/**
+ * An addition takes the exact decimal path unless both sides are safe integers, so it pays `nonIntegerAdd` then,
+ * decided from its inputs before it runs. After one decimal the running total is one, so later integers pay too.
+ */
+function chargedAdd(a: number, b: number, context: DateContext): number {
+  if (!Number.isSafeInteger(a) || !Number.isSafeInteger(b)) context.charge?.("nonIntegerAdd", 1);
+  return add(a, b);
+}
+
 /** An overflow can't come back to a finite value, so checking the final total is the same as checking each step. */
-function sum(numbers: readonly number[]): Value {
+function sum(numbers: readonly number[], context: DateContext): Value {
   let total = 0;
-  for (const n of numbers) total = add(total, n);
+  for (const n of numbers) total = chargedAdd(total, n, context);
   return numberResult(total);
 }
 
@@ -54,18 +66,25 @@ function product(numbers: readonly number[]): Value {
   return numberResult(total);
 }
 
-function average(numbers: readonly number[]): Value {
+function average(numbers: readonly number[], context: DateContext): Value {
   if (numbers.length === 0) return errorValue("#DIV/0!");
-  const total = sum(numbers);
+  const total = sum(numbers, context);
   return typeof total === "number" ? numberResult(total / numbers.length) : total;
 }
 
-function median(numbers: readonly number[]): Value {
+function median(numbers: readonly number[], context: DateContext): Value {
   if (numbers.length === 0) return errorValue("#DIV/0!");
-  const sorted = [...numbers].sort((a, b) => a - b);
+  // Sorting costs n log n comparisons: pay the bit length of n per item, before sorting.
+  let bits = 1;
+  for (let power = 2; power <= numbers.length; power *= 2) bits++;
+  context.charge?.("listItem", numbers.length * bits);
+  const sorted = [...numbers].sort((a, b) => {
+    WORK.sortCompares++;
+    return a - b;
+  });
   const middle = Math.floor(sorted.length / 2);
   if (sorted.length % 2 === 1) return numberResult(sorted[middle]!);
-  return numberResult(add(sorted[middle - 1]! / 2, sorted[middle]! / 2));
+  return numberResult(chargedAdd(sorted[middle - 1]! / 2, sorted[middle]! / 2, context));
 }
 
 /** MIN or MAX: Numbers by canon or dates by sort key, never both, keeping the first on a tie. */
@@ -123,6 +142,13 @@ export function has(list: Value, x: Value, context: DateContext): Value {
   const error = items.find(isError);
   if (error !== undefined) return error;
   if (typeof x === "object" && x.t === "list") return x.items.find(isError) ?? errorValue("#VALUE!");
+  // Text is folded once, not once per item. A non-blank Text equals only Text with the same key.
+  if (typeof x === "string" && x !== "") {
+    const key = foldKey(x);
+    for (const item of items) if (typeof item === "string" && item !== "" && foldKey(item) === key) return true;
+    return false;
+  }
+  if (typeof list === "object" && list.t === "list") WORK.listItems += items.length;
   for (const item of items) if (compareValues("=", item, x, context) === true) return true;
   return false;
 }

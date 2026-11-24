@@ -262,15 +262,15 @@ evaluate(input: {
   clock: { nowUtcMs: number };            // one reading per pass
   zone: ZoneData;
   maxLanguageVersion: number;
-  budgets: { cellFuel: number; passFuel: number };
+  budgets?: { passFuel?: number };        // passFuel defaults to FUEL_V1.passFuel; cellFuel is fixed (below)
   previous?: EvaluationState;             // the prior pass's state; ignored unless its key matches this input's
   dirty?: readonly { rowId: string; propertyId: PropertyId }[];  // stored values changed since `previous`
   graphStatus?: ReadonlyMap<PropertyId, GraphStatus>;  // M3c: server-computed, for database guests
-}): { cells: Map<CellKey, Cell>; state: EvaluationState };
+}): { cells: ReadonlyMap<CellKey, Cell>; state: EvaluationState };
 // `cells` is always complete: every formula and rollup property x each row of its own database.
 
 // Opaque to callers. `key` covers the read-set hash, principal, maxLanguageVersion, zone name and tzdata version,
-// budgets and the schema snapshot; a mismatch means a full pass. `signatures` holds, per property, its definition
+// cellFuel, the resolved passFuel and the schema snapshot; a mismatch means a full pass. `signatures` holds, per property, its definition
 // rev, static state, parse result and (for a rollup) whether it is date-targeted.
 type EvaluationState = { key: string; cells: ReadonlyMap<CellKey, Cell>; signatures: ReadonlyMap<PropertyId, string>; nowUtcMs: number };
 
@@ -295,6 +295,9 @@ type Cell =
   | { kind: "notAvailable" } | { kind: "updateRequired" } | { kind: "calculating" };
 
 // Each transition applies from atUtcMs inclusive. Explicit transitions run through year 9999, with no recurring rule.
+// Offsets are whole seconds within ±18 hours; at most 32,768 transitions, strictly increasing and at least an hour
+// apart, so resolving a local time scans at most 38 intervals. createZoneContext throws RangeError otherwise, for
+// every principal.
 type ZoneData = { name: string; tzdataVersion: string; initialOffsetSec: number; transitions: { atUtcMs: number; offsetSec: number }[] };
 ```
 
@@ -306,9 +309,12 @@ type ZoneData = { name: string; tzdataVersion: string; initialOffsetSec: number;
 - A reader of an Error gets its code and reason unchanged, `cycle` and `fuel` included. It is an ordinary, catchable Error for the reader.
 - For a `rowOnlyGuest` it returns `notAvailable` for every formula and rollup cell without evaluating. The gate is here and in the server's sync scope, not in the UI.
 - Evaluation order is Kahn's algorithm on the condensed graph, taking the smallest UTF-16 property id first, then row ids in the same order.
-- **Dirty closure.** A cell is recomputed when it has no prior cell or its prior cell is `calculating`; when its property's signature changed (definition `rev`, static state, parse result, or a rollup's date-targeting, which can change through its target's definition); when it is volatile and the clock changed; or when it reads something that changed this pass. For a formula, that is any directly referenced property on its row that is a dirty stored value or a recomputed cell, or a relation whose edges are dirty or whose target rows' titles are. For a rollup, it is its relation's edges, or the target value on any related row, by the same rule. A static cell whose property's signature changed counts as changed for its readers, so a dependency becoming disabled, cyclic, too deep, absent or newer reaches them. Everything else copies `previous`. The caller lists every changed stored value, relation edges included, in `dirty`. A change to which rows are readable changes the read-set hash, so it gets a full pass. An incremental pass must equal a full pass whenever neither reaches `passFuel`. A cell left `calculating` by the budget is recomputed by the next pass, so a small budget spreads work over passes; reused cells don't count toward a pass's total. Tests check this over seeded random edits, including relation titles that are formulas and rollups of relations.
+- **Dirty closure.** A cell is recomputed when it has no prior cell or its prior cell is `calculating`; when its property's signature changed (definition `rev`, static state, parse result, or a rollup's date-targeting, which can change through its target's definition); when it is volatile and the clock changed; or when it reads something that changed this pass. For a formula, that is any directly referenced property on its row that is a dirty stored value or a recomputed cell, or a relation whose edges are dirty or whose target rows' titles are. For a rollup, it is its relation's edges, or the target value on any related row, by the same rule. A static cell whose property's signature changed counts as changed for its readers, so a dependency becoming disabled, cyclic, too deep, absent or newer reaches them. Everything else copies `previous`. The caller lists every changed stored value, relation edges included, in `dirty`. A change to which rows are readable changes the read-set hash, so it gets a full pass. An incremental pass must equal a full pass whenever neither reaches `passFuel`. A cell left `calculating` by the budget is recomputed by the next pass, so a small budget spreads work over passes; reused cells don't count toward a pass's total.
+- **The dirty check is outside cell fuel and bounded per pass.** Each relation edge it visits draws one `edgeCheck` from a check budget of the language's default `passFuel` divided by that cost. The budget doesn't shrink with a caller's smaller `passFuel`, which only spreads evaluation over passes. A formula reading the same property twice checks it once. A cell with no prior cell, or a `calculating` one, is dirty without a check, so a cell left waiting is always recomputed by the next pass. A cell whose check visits no edges (a formula reading no relation) is checked even after the budget is spent. Once the budget is spent, every later cell whose check would visit edges is `calculating`. **Limit, until the warm-pass redesign:** in a table whose clean cells need more than the whole check budget on every pass (about 2 s of checks, ten times the warm target), values of the later cells can flip between a value and `calculating` on alternate passes even when nothing changed. The warm-pass redesign, which makes a check's cost follow the edit rather than the table, removes this. Tests check this over seeded random edits, including relation titles that are formulas and rollups of relations.
 - Static states (`updateRequired`, cycle, depth, disabled, and `calculating` for an absent definition) are recomputed every pass. They cost nothing and never read rows.
-- `cellFuel` is 1,000,000 and `passFuel` 200,000,000. Before starting a cell, if the pass total has reached `passFuel`, that cell and all later ones are `calculating`. A cell aborts when its own total exceeds `cellFuel`. A completed cell is never discarded. Fuel is charged before each operation. An aborted cell reports its total including the charge that crossed the limit, and that total counts toward the pass. The per-operation cost table, `fuel-costs.v1.json`, is committed with the first evaluator pull request, before any formula can be saved. Both are part of language version 1.
+- `cellFuel` is 1,000,000 and `passFuel` 200,000,000 (both provisional until calibration, PR 9). The public `evaluate` takes no `cellFuel`: it always uses `FUEL_V1.cellFuel`, because a different value changes results and results must match between clients. `passFuel` is optional; if given it must be a positive safe integer, and `budgets` must be a plain object (not `null` or an array), or `evaluate` throws `RangeError`.
+- Static cells are written first, whatever the budgets, because their states outrank `calculating`. Before starting any other dirty cell, if the pass total has reached `passFuel`, that cell is `calculating`. A cell aborts when its own total exceeds `cellFuel`. A completed cell is never discarded. Fuel is charged before each operation. An aborted cell reports its total including the charge that crossed the limit, but at most `cellFuel` of it counts toward the pass, since the crossing charge's work never ran. So a pass does at most `passFuel` plus one `cellFuel` of charged work.
+- Per-pass setup is outside fuel: parsing, the reuse key, mapping every select property's option names, normalizing string literals once, sorting row ids once per database, copying reused cells and writing static cells. It grows linearly with schema size and cell count, and the section 11 time targets measure it. The per-operation cost table, `fuel-costs.v1.json`, is committed with the first evaluator pull request, before any formula can be saved. Both are part of language version 1.
 
 ## 10. Language versions
 
@@ -322,16 +328,21 @@ type ZoneData = { name: string; tzdataVersion: string; initialOffsetSec: number;
 ## 11. Cost
 
 - **Fuel is per (row, property)**, charging only that cell's own work, from a cost table versioned with the language. A CI test asserts equal fuel across engines, not only equal values.
+- **Rule.** Inside a cell, no work grows faster than the fuel charged for it, and each charge comes before the work it pays for. The meter counts units by kind; a CI work-counter test runs an adversarial generator for every kind, function and operator and checks each cell's work stays within a fixed multiple of its charged units.
 - **Charges** (unit costs from `fuel-costs.v1.json`):
-  - Every tree node: `node`. A property reference: `propertyRead`. Reading a relation: `relationEdge` per target. A rollup: `rollupRow` per related row.
+  - Each evaluated cell: `cell`, once, inside its reported fuel. Reused and static cells don't pay it.
+  - **Sizes are measured without walking text:** text counts its UTF-16 length, an upper bound on code points, so a charge always comes before any work that grows with the text. Long Lists are paid in chunks of 1,024 items as they are visited. The meter's per-kind units count only paid charges: a charge that crosses `cellFuel` is in the reported total, but its work never ran.
+  - Every tree node: `node`. A property reference: `propertyRead`. String literals are normalized once per pass, not per evaluation.
+  - **Arguments pay for their size.** Every eager operator and function pays `listItem` per List item and text fuel on its arguments' text, before the call, on top of its own charge. Where a value is converted to text (`&`, the text functions, `DATEVALUE`, relation titles), a non-text value counts its longest formatted length: 24 for a Number, 5 for a Logical, 10 for a Date, 29 for a DateTime. A List counts each item plus 2 for the separator. Lazy functions (`IF`, `CHOOSE`, `IFERROR`, `IFNA`) pass values through without walking them and pay nothing extra. `SEARCH` charges its own work: its text arguments by code point and anything else by the most text it can become, before converting it, then each candidate slice.
   - Unary minus, percent and each arithmetic operator: `arithmetic`. A `+` or `-` with an operand that isn't a safe integer (non-integer, or beyond 2^53) also costs `nonIntegerAdd`, for the exact decimal path.
-  - Comparison: `comparison`, plus `listItem` per item of a List operand and text fuel on the operands' text size, since comparing text folds it. `DB.HAS` pays the same operand charges.
-  - Stored reads, before any work that grows with the value: text and URL pay text fuel on their size; multi-select pays `listItem` per stored id (option names are mapped once per pass); person pays `listItem` per name plus text fuel on the names.
+  - `SUM` and `AVERAGE`: `nonIntegerAdd` for each addition where the running total or the item isn't a safe integer, decided from the inputs before the addition. `MEDIAN`: once, for its one addition of the halves of the two middle values, when either half isn't a safe integer. `MEDIAN` also pays `listItem` × n × (bit length of n) for its sort, before sorting.
+  - Comparison: `comparison`, on top of the argument charges.
+  - **Dates:** each Date promoted to an instant, each DateTime formatted as text, and each local time resolved pays `zoneLookup`. The charge goes through the cell's date context, so every site pays wherever it is. Date functions also pay `dateField`.
   - `^` and `POWER` with a whole exponent: `wholePowerDigit` per binary digit of the exponent. Otherwise, and for `EXP`, `LN`, `LOG` and `LOG10`: `transcendental`.
-  - `MOD`, `CEILING` and `FLOOR`: `arithmetic` × (1 + ⌊gap / 16⌋), where gap is the difference between the arguments' decimal exponents. Other math functions: `arithmetic`.
-  - `&` and every text function except `SEARCH`: text fuel on their arguments' size, before the call. A List counts each item's size plus 2 for the separator. `REPT` and `SUBSTITUTE` also pay text fuel on their output size, checked against the cap, before building it. `SEARCH` charges for its own work.
-  - Aggregates and `DB.HAS`: `listItem` per item, with a List counting its items.
-  - Date functions: `dateField`, plus `zoneLookup` per DateTime argument. `TODAY` adds one `zoneLookup`.
+  - `MOD`, `CEILING` and `FLOOR`: `arithmetic`, plus `exponentStep` per 16 digits of gap between the arguments' decimal exponents. Other math functions: `arithmetic`.
+  - `REPT` and `SUBSTITUTE` also pay text fuel on their output size, checked against the cap, before building it.
+  - **Reads**, before any work that grows with the value: text, URL, date and select pay text fuel on the raw string's size; multi-select pays `listItem` per stored id and text fuel on the ids (option names are mapped once per pass); person pays `listItem` per name plus text fuel on the names.
+  - **Relations and rollups charge as they go.** A relation read pays `relationEdge` per target, then each title's size (as converted text) before formatting it. A rollup pays `rollupRow` per related row before reading it, then `listItem` per item of a List it brings. `count` pays `rollupRow` per row and reads none.
   - Text fuel is one `textPer16CodePoints` per started block of 16 code points, and at least one.
 - The CI engine spec runs the corpus and a fixed workload of every function family, rollup kind, cycle, fuel abort, pass-budget cutoff and incremental pass on V8, JavaScriptCore and SpiderMonkey. Every engine must reach the hash pinned in `fixtures/evaluator-workload.json`, which covers every cell's value and fuel. Node checks the same hash in the unit tests.
 - One evaluation per (row, property) per pass.

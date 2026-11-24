@@ -1,6 +1,5 @@
 import type { FormulaDefinition, Property } from "@workspace/schema";
-import { cellKey, evaluate, type EvaluateInput, type EvaluationState, type RowSource, type SchemaSnapshot, type StoredValue } from "./eval/evaluate.ts";
-import { FUEL_V1 } from "./eval/fuel.ts";
+import { cellKey, evaluate, evaluateInternal, type EvaluateInput, type EvaluationState, type RowSource, type SchemaSnapshot, type StoredValue } from "./eval/evaluate.ts";
 import { errorValue, type Value } from "./eval/value.ts";
 import { toStored, type PropertyContext } from "./forms.ts";
 import { rng, type CorpusContext } from "./testing.ts";
@@ -42,7 +41,6 @@ export function runCorpusFormula(context: CorpusContext, text: string): Value {
     clock: { nowUtcMs: Date.parse(context.clockUtc) },
     zone: { name: context.zone, tzdataVersion: "corpus", initialOffsetSec: 0, transitions: [] },
     maxLanguageVersion: 1,
-    budgets: { cellFuel: FUEL_V1.cellFuel, passFuel: FUEL_V1.passFuel },
   });
   const cell = result.cells.get(cellKey("row", formulaId))!;
   if (cell.kind === "value") return cell.value;
@@ -206,7 +204,7 @@ export function evaluatorWorkload(): { hash: number; passes: number; cells: numb
     clock: { nowUtcMs: clock },
     zone,
     maxLanguageVersion: 1,
-    budgets: { cellFuel: 2000, passFuel: 12_000 },
+    budgets: { passFuel: 12_000 },
     ...(previous === undefined ? {} : { previous }),
     ...(dirty === undefined ? {} : { dirty }),
   });
@@ -231,7 +229,7 @@ export function evaluatorWorkload(): { hash: number; passes: number; cells: numb
       }
       clock += next(3) * 86_400_000 + next(3600) * 1000;
     }
-    const result = evaluate(input(state, pass === 0 ? undefined : dirty));
+    const result = evaluateInternal(input(state, pass === 0 ? undefined : dirty), { cellFuel: 2000 });
     for (const [key, cell] of [...result.cells.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) hash = fnv(JSON.stringify([key, cell]), hash);
     cells += result.cells.size;
     state = result.state;

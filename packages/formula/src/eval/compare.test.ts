@@ -36,7 +36,7 @@ type Api = {
   rollup: typeof rollup;
   has: typeof has;
 };
-const FILES = ["calendar", "number", "value", "convert", "unicode", "functions-text", "compare", "filter", "aggregates"];
+const FILES = ["work", "calendar", "number", "value", "convert", "unicode", "functions-text", "compare", "filter", "aggregates"];
 const read = (file: string) => readFileSync(new URL(`./${file}.ts`, import.meta.url), "utf8");
 const table = readFileSync(new URL("./unicode-v1.json", import.meta.url), "utf8");
 const errorCodes = `const ERROR_CODES = ${JSON.stringify(ERROR_CODES)};`;
@@ -105,9 +105,9 @@ const MUTANTS: [string, string, string, string][] = [
   ["a reference-like Text is a type error", "aggregates", "else if (isBlank(value) || referenceLike) continue;", "else if (isBlank(value)) continue;"],
   ["a computed Logical is skipped", "aggregates", "else if (typeof value === \"boolean\") numbers.push(value ? 1 : 0);", "else if (typeof value === \"boolean\") continue;"],
   ["SUM drops an overflow", "aggregates", "return numberResult(total);\n}\n\nfunction product", "return Number.isFinite(total) ? total : 0;\n}\n\nfunction product"],
-  ["SUM adds in binary", "aggregates", "total = add(total, n);", "total = total + n;"],
+  ["SUM adds in binary", "aggregates", "total = chargedAdd(total, n, context);", "total = total + n;"],
   ["AVERAGE of nothing is 0", "aggregates", "if (numbers.length === 0) return errorValue(\"#DIV/0!\");\n  const total", "if (numbers.length === 0) return 0;\n  const total"],
-  ["an even MEDIAN takes the upper middle", "aggregates", "return numberResult(add(sorted[middle - 1]! / 2, sorted[middle]! / 2));", "return numberResult(sorted[middle]!);"],
+  ["an even MEDIAN takes the upper middle", "aggregates", "return numberResult(chargedAdd(sorted[middle - 1]! / 2, sorted[middle]! / 2, context));", "return numberResult(sorted[middle]!);"],
   ["MIN keeps the last of a tie", "aggregates", "if (largest ? order > 0 : order < 0) best = candidate;", "if (largest ? order >= 0 : order <= 0) best = candidate;"],
   ["MIN mixes Numbers and dates", "aggregates", "if (sawNumber && sawDate) return errorValue(\"#VALUE!\");", ""],
   ["MIN of nothing drops the tag", "aggregates", "return tagged ? DATE_EMPTY : EMPTY;", "return EMPTY;"],

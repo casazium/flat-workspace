@@ -1,4 +1,5 @@
 import type { ErrorCode } from "../tree.ts";
+import { WORK } from "./work.ts";
 
 /** Runtime values and cell states (semantics design, sections 1 and 9a). */
 
@@ -55,6 +56,7 @@ export function numberResult(x: number): number | ErrorValue {
  * cap is never truncated. Callers pass scalars already normalized at their boundary.
  */
 export function makeList(items: readonly Scalar[]): ListValue | EmptyValue | ErrorValue {
+  WORK.listItems += items.length;
   const kept = items.filter((item) => item !== "" && !(typeof item === "object" && item.t === "empty"));
   if (kept.length === 0) return items.some((item) => typeof item === "object" && item.t === "empty" && item.date) ? DATE_EMPTY : EMPTY;
   if (kept.length > MAX_LIST_ITEMS) return errorValue("#VALUE!", "list-limit");

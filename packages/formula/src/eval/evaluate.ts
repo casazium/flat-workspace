@@ -5,9 +5,9 @@ import { checkArity } from "../registry.ts";
 import type { Node } from "../tree.ts";
 import { AGGREGATE_FUNCTIONS, has, rollup } from "./aggregates.ts";
 import { compareValues, type CompareOp } from "./compare.ts";
-import { toText } from "./convert.ts";
+import { convertedSize, toText } from "./convert.ts";
 import { decodeDay, decodeInstant } from "./filter.ts";
-import { createFuelMeter, FUEL_V1, textFuel, type FuelSink } from "./fuel.ts";
+import { createFuelMeter, FUEL_V1, type FuelKind, type FuelSink } from "./fuel.ts";
 import { DATE_FUNCTIONS } from "./functions-date.ts";
 import { LAZY_FUNCTIONS, LOGIC_FUNCTIONS } from "./functions-logic.ts";
 import { MATH_FUNCTIONS } from "./functions-math.ts";
@@ -16,6 +16,7 @@ import { decimalOf, snap } from "./number.ts";
 import { arithmetic, negate, percent, type ArithmeticOp } from "./operators.ts";
 import { codePointLength, nfc } from "./unicode.ts";
 import { CellFuelExhausted, DATE_EMPTY, EMPTY, errorValue, isError, makeList, type Cell, type Scalar, type Value } from "./value.ts";
+import { WORK, type WorkCounter } from "./work.ts";
 import { createZoneContext, type ZoneContext, type ZoneData } from "./zone.ts";
 
 /** The evaluator (design sections 9 to 12). It does no I/O: everything it reads comes through its input. */
@@ -54,12 +55,30 @@ export type EvaluateInput = {
   clock: { nowUtcMs: number };
   zone: ZoneData;
   maxLanguageVersion: number;
-  budgets: { cellFuel: number; passFuel: number };
+  /** `cellFuel` is fixed by the language version, so results match between clients. `passFuel` never changes a value. */
+  budgets?: { passFuel?: number };
   previous?: EvaluationState;
   dirty?: readonly { rowId: string; propertyId: PropertyId }[];
 };
 
-export type EvaluationResult = { cells: Map<CellKey, Cell>; state: EvaluationState };
+/** Read-only: the same map is kept in `state` for the next pass, and copying it every pass would cost the warm target. */
+export type EvaluationResult = { cells: ReadonlyMap<CellKey, Cell>; state: EvaluationState };
+
+/** Tests only, never exported from the package: a smaller `cellFuel` exhausts fuel cheaply, and `units` records charges. */
+export type InternalOptions = {
+  cellFuel: number;
+  units?: Map<CellKey, Readonly<Record<FuelKind, number>>>;
+  /** Work counted inside each evaluated cell, excluding per-pass setup. */
+  work?: Map<CellKey, Readonly<Record<WorkCounter, number>>>;
+  /** Edge visits the dirty checks may make this pass; normally fixed by the language version, smaller in tests. */
+  checkEdges?: number;
+};
+
+const workSince = (before: Readonly<Record<WorkCounter, number>>) =>
+  Object.fromEntries((Object.keys(WORK) as WorkCounter[]).map((counter) => [counter, WORK[counter] - before[counter]])) as Record<WorkCounter, number>;
+
+/** What a formula's functions see inside one cell: the zone, metered, and the cell's fuel. */
+type CellContext = ZoneContext & TextContext & FuelSink;
 
 export const cellKey = (rowId: string, propertyId: PropertyId): CellKey => `${rowId}\u0000${propertyId}`;
 
@@ -82,6 +101,8 @@ type Computed = {
   reads: PropertyId[];
   volatile: boolean;
   staticState: Cell | null;
+  /** Whether its dirty check walks relation edges; a check that doesn't costs nothing from the check budget. */
+  visitsEdges: boolean;
 };
 
 /** Higher wins when a cell reads several dependencies in a non-value state. */
@@ -101,11 +122,11 @@ const binaryDigits = (n: number) => {
   return digits;
 };
 
-function textSize(value: Value): number {
-  if (typeof value === "string") return codePointLength(value);
-  if (typeof value === "object" && value.t === "list") return value.items.reduce((sum: number, item) => sum + textSize(item) + 2, 0);
-  return 0;
-}
+/**
+ * The text a scalar holds (`walked`) or becomes (`converted`), measured without walking it: UTF-16 length, an upper
+ * bound on code points, so the charge always comes before any work that grows with the text.
+ */
+const scalarTextSize = (value: Value, converted: boolean) => (converted ? convertedSize(value) : typeof value === "string" ? value.length : 0);
 
 const itemCount = (value: Value) => (typeof value === "object" && value.t === "list" ? value.items.length : 0);
 
@@ -121,7 +142,20 @@ function isReferenceLike(node: Node | null): boolean {
   return current !== null && current.k === "ref";
 }
 
+const isPlainObject = (value: unknown) => typeof value === "object" && value !== null && !Array.isArray(value);
+
 export function evaluate(input: EvaluateInput): EvaluationResult {
+  if (input.budgets !== undefined && !isPlainObject(input.budgets)) throw new RangeError("budgets must be an object");
+  if (input.budgets !== undefined && Object.hasOwn(input.budgets, "cellFuel")) throw new RangeError("cellFuel is fixed by the language version");
+  return evaluateInternal(input, { cellFuel: FUEL_V1.cellFuel });
+}
+
+export function evaluateInternal(input: EvaluateInput, options: InternalOptions): EvaluationResult {
+  const cellFuel = options.cellFuel;
+  if (input.budgets !== undefined && !isPlainObject(input.budgets)) throw new RangeError("budgets must be an object");
+  const passFuel = input.budgets?.passFuel === undefined ? FUEL_V1.passFuel : input.budgets.passFuel;
+  if (!Number.isSafeInteger(cellFuel) || cellFuel <= 0) throw new RangeError("cellFuel must be a positive whole number");
+  if (!Number.isSafeInteger(passFuel) || passFuel <= 0) throw new RangeError("passFuel must be a positive whole number");
   const properties = new Map<PropertyId, Info>();
   const titles = new Map<string, PropertyId>();
   for (const database of input.schema.databases) {
@@ -145,20 +179,44 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
   const signatures = new Map<PropertyId, string>();
-  const key = JSON.stringify([input.readSet.hash, input.principal, input.maxLanguageVersion, input.zone.name, input.zone.tzdataVersion, input.budgets, input.schema]);
+  const key = JSON.stringify([input.readSet.hash, input.principal, input.maxLanguageVersion, input.zone.name, input.zone.tzdataVersion, cellFuel, passFuel, input.schema]);
   const finish = (): EvaluationResult => ({ cells, state: { key, cells, signatures, nowUtcMs: input.clock.nowUtcMs } });
 
+  // Validated for every principal, so a bad zone or clock never passes unnoticed.
+  const zone: ZoneContext = createZoneContext(input.zone, input.clock.nowUtcMs);
   if (input.principal === "rowOnlyGuest") {
     for (const id of computedIds) for (const rowId of input.rows.rowIds(live(id)!.databaseId)) cells.set(cellKey(rowId, id), { kind: "notAvailable" });
     return finish();
   }
   if (input.principal !== "member") throw new RangeError("database guests arrive in M3c, with server graph status");
 
-  const zone: ZoneContext = createZoneContext(input.zone, input.clock.nowUtcMs);
-
   // ---- Static analysis: parse, dependencies, cycles, depth, order. ----
 
   const computed = new Map<PropertyId, Computed>();
+  /** String literals, normalized once per pass rather than on every evaluation. */
+  const literals = new Map<Node, string>();
+  const collectLiterals = (node: Node | null): void => {
+    if (node === null) return;
+    switch (node.k) {
+      case "string":
+        literals.set(node, nfc(node.value));
+        return;
+      case "binary":
+        collectLiterals(node.left);
+        collectLiterals(node.right);
+        return;
+      case "unary":
+      case "percent":
+      case "paren":
+        collectLiterals(node.arg);
+        return;
+      case "call":
+        node.args.forEach(collectLiterals);
+        return;
+      default:
+        return;
+    }
+  };
   /** Reading a relation reads its target database's title. */
   const titleEdge = (relation: Extract<Property, { type: "relation" }>): PropertyId[] => {
     const title = titleOf(relation.targetDatabaseId);
@@ -166,7 +224,7 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
   };
   for (const id of computedIds) {
     const { property, databaseId } = live(id)!;
-    const entry: Computed = { id, databaseId, property, definition: undefined, tree: null, broken: null, dependsOn: [], reads: [], volatile: false, staticState: null };
+    const entry: Computed = { id, databaseId, property, definition: undefined, tree: null, broken: null, dependsOn: [], reads: [], volatile: false, staticState: null, visitsEdges: false };
     if (property.type === "formula") {
       entry.definition = input.definitions.get(id);
       if (entry.definition !== undefined && entry.definition.source !== "") {
@@ -175,6 +233,7 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
           entry.broken = errorValue("#NAME?");
         } else {
           entry.tree = parsed.tree;
+          collectLiterals(parsed.tree);
           for (const ref of references(parsed.tree)) {
             if (ref.by !== "id" || live(ref.key)?.databaseId !== databaseId) continue;
             entry.reads.push(ref.key);
@@ -198,6 +257,8 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
       }
     }
     entry.dependsOn = [...new Set(entry.dependsOn)].sort();
+    entry.reads = [...new Set(entry.reads)];
+    entry.visitsEdges = property.type === "rollup" || entry.reads.some((read) => live(read)?.property.type === "relation");
     computed.set(id, entry);
   }
 
@@ -371,6 +432,21 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
   const freshCells = new Set<CellKey>();
   const clockChanged = previous !== undefined && previous.nowUtcMs !== input.clock.nowUtcMs;
 
+  /** Thrown when the pass's check budget runs out partway through a dirty check. */
+  const CHECK_EXHAUSTED = Symbol("check budget exhausted");
+  /**
+   * The dirty check is outside cell fuel, as section 9a requires, but bounded per pass: each edge it visits draws one
+   * `edgeCheck` from a budget of the language's default `passFuel` divided by that cost. It doesn't shrink with a
+   * caller's smaller `passFuel`, which only spreads evaluation over passes.
+   */
+  let checkBudget = options.checkEdges ?? Math.floor(FUEL_V1.passFuel / COSTS.edgeCheck);
+  const checkedEdges = (row: string, relationId: PropertyId): readonly string[] => {
+    const targets = input.rows.getEdges(row, relationId);
+    checkBudget -= targets.length;
+    if (checkBudget < 0) throw CHECK_EXHAUSTED;
+    return targets;
+  };
+
   const isDirty = (entry: Computed, rowId: string): boolean => {
     if (previous === undefined) return true;
     const prior = previous.cells.get(cellKey(rowId, entry.id));
@@ -383,12 +459,12 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
       const relation = live(id)?.property;
       if (relation?.type !== "relation") return false;
       const title = titleOf(relation.targetDatabaseId);
-      return title !== undefined && input.rows.getEdges(row, id).some((target) => readDirty(target, title));
+      return title !== undefined && checkedEdges(row, id).some((target) => readDirty(target, title));
     };
     if (entry.property.type === "rollup") {
       const relationId = entry.property.relationPropertyId;
       const targetId = entry.property.targetPropertyId;
-      return readDirty(rowId, relationId) || input.rows.getEdges(rowId, relationId).some((related) => valueDirty(related, targetId));
+      return readDirty(rowId, relationId) || checkedEdges(rowId, relationId).some((related) => valueDirty(related, targetId));
     }
     return entry.reads.some((id) => valueDirty(rowId, id));
   };
@@ -412,28 +488,56 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
     return EMPTY;
   };
 
-  type StoredProperty = Exclude<Property, { type: "formula" | "rollup" | "relation" }>;
-  /** Each select property's option names by id, normalized once per pass. */
-  const optionMaps = new Map<PropertyId, Map<string, string>>();
-  const optionsOf = (property: Extract<Property, { type: "select" | "multiSelect" }>) => {
-    let names = optionMaps.get(property.id);
-    if (names === undefined) {
-      names = new Map();
-      for (const option of property.options) if (!names.has(option.id)) names.set(option.id, nfc(option.name));
-      optionMaps.set(property.id, names);
+  /**
+   * A value's size, paid before anything walks it: `listItem` per List item, and text fuel on its text (each List item
+   * adds 2 for its separator). `text` is "walked" for the text it already holds, "converted" when it will be turned
+   * into text, or "none". Long Lists are paid in chunks as their items are visited, so measuring never runs ahead.
+   */
+  const CHUNK = 1024;
+  const chargeSize = (values: readonly Value[], cx: FuelSink, text: "walked" | "converted" | "none" = "walked") => {
+    const converted = text === "converted";
+    let items = 0;
+    let size = 0;
+    const flush = () => {
+      if (items > 0) cx.charge("listItem", items);
+      if (size > 0) cx.chargeText(size);
+      items = 0;
+      size = 0;
+    };
+    for (const value of values) {
+      if (typeof value === "object" && value.t === "list") {
+        for (const item of value.items) {
+          items++;
+          if (text !== "none") size += scalarTextSize(item, converted) + 2;
+          if (items >= CHUNK) flush();
+        }
+      } else if (text !== "none") size += scalarTextSize(value, converted);
     }
-    return names;
+    flush();
   };
 
+  type StoredProperty = Exclude<Property, { type: "formula" | "rollup" | "relation" }>;
+  /** Each select property's option names by id, normalized once per pass as setup, never inside a cell. */
+  const optionMaps = new Map<PropertyId, Map<string, string>>();
+  for (const { property } of properties.values()) {
+    if (property.type !== "select" && property.type !== "multiSelect") continue;
+    const names = new Map<string, string>();
+    for (const option of property.options) if (!names.has(option.id)) names.set(option.id, nfc(option.name));
+    optionMaps.set(property.id, names);
+  }
+  const optionsOf = (property: Extract<Property, { type: "select" | "multiSelect" }>) => optionMaps.get(property.id)!;
+  /** A stored array, charged like a List of its entries: an item each, and the text of those that are strings. */
+  const makeRaw = (raw: readonly unknown[]): Value => ({ t: "list", items: raw as Scalar[] });
+
   /** A stored value, charged by size before any work that grows with it. */
-  function readStored(rowId: string, property: StoredProperty, charge: (units: number) => void): Value {
+  function readStored(rowId: string, property: StoredProperty, cx: FuelSink): Value {
     const raw = input.rows.getValue(rowId, property.id);
     switch (property.type) {
       case "text":
       case "url":
         if (raw === null || raw === "") return EMPTY;
         if (typeof raw !== "string") return errorValue("#VALUE!");
-        charge(textFuel(codePointLength(raw), COSTS.textPer16CodePoints));
+        cx.chargeText(raw.length);
         return nfc(raw);
       case "number":
         if (raw === null) return EMPTY;
@@ -442,16 +546,19 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
         return raw === true;
       case "date": {
         if (raw === null) return DATE_EMPTY;
-        const decoded = typeof raw === "string" ? (decodeDay(raw) ?? decodeInstant(raw)) : null;
-        return decoded ?? errorValue("#VALUE!");
+        if (typeof raw !== "string") return errorValue("#VALUE!");
+        cx.chargeText(raw.length);
+        return decodeDay(raw) ?? decodeInstant(raw) ?? errorValue("#VALUE!");
       }
       case "select":
         if (raw === null) return EMPTY;
-        return (typeof raw === "string" ? optionsOf(property).get(raw) : undefined) ?? EMPTY;
+        if (typeof raw !== "string") return EMPTY;
+        cx.chargeText(raw.length);
+        return optionsOf(property).get(raw) ?? EMPTY;
       case "multiSelect": {
         if (raw === null) return EMPTY;
         if (!Array.isArray(raw)) return errorValue("#VALUE!");
-        charge(COSTS.listItem * raw.length);
+        chargeSize([makeRaw(raw)], cx);
         const options = optionsOf(property);
         const names: Scalar[] = [];
         for (const id of raw) {
@@ -463,72 +570,73 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
       case "person": {
         if (raw === null) return EMPTY;
         if (!Array.isArray(raw) || !raw.every((name) => typeof name === "string")) return errorValue("#VALUE!");
-        charge(COSTS.listItem * raw.length + textFuel(raw.reduce((sum, name) => sum + codePointLength(name), 0), COSTS.textPer16CodePoints));
+        chargeSize([makeRaw(raw)], cx);
         return makeList(raw.map((name) => nfc(name)));
       }
     }
   }
 
-  /** A property's value on a row, as a formula sees it. `charge` pays for each relation edge. */
-  function readProperty(rowId: string, id: PropertyId, charge: (units: number) => void): Value {
+  /** A property's value on a row, as a formula sees it. A relation charges each edge and title before reading it. */
+  function readProperty(rowId: string, id: PropertyId, cx: CellContext): Value {
     const info = live(id);
     if (info === undefined) return errorValue("#REF!", "deleted");
     const property = info.property;
     if (property.type === "formula" || property.type === "rollup") return fromCell(cells.get(cellKey(rowId, id)));
     if (property.type === "relation") {
-      const targets = input.rows.getEdges(rowId, id);
-      charge(COSTS.relationEdge * targets.length);
       // A relation used as a title isn't followed: reading it would walk relations without end.
       const title = titleOf(property.targetDatabaseId);
       const readsTitle = title !== undefined && live(title) !== undefined && live(title)!.property.type !== "relation";
       const items: Scalar[] = [];
       let firstError: Value | null = null;
       // Every target is read, even after an Error, so a state on any of them is noted whatever the order.
-      for (const target of targets) {
-        const text = toText(readsTitle ? readProperty(target, title, charge) : EMPTY, zone);
+      for (const target of input.rows.getEdges(rowId, id)) {
+        cx.charge("relationEdge", 1);
+        WORK.edges++;
+        const value = readsTitle ? readProperty(target, title, cx) : EMPTY;
+        chargeSize([value], cx, "converted");
+        const text = toText(value, cx);
         if (typeof text !== "string") firstError ??= text;
         else if (text !== "") items.push(text);
       }
       return firstError ?? makeList(items);
     }
-    return readStored(rowId, property, charge);
+    return readStored(rowId, property, cx);
   }
 
   // ---- Evaluating a formula tree. ----
 
-  function evaluateTree(tree: Node, databaseId: string, rowId: string, sink: FuelSink & { charge(units: number): void }): Value {
-    const charge = sink.charge;
-    const context: TextContext & ZoneContext = { ...zone, chargeText: sink.chargeText, chargeSearch: sink.chargeSearch };
-
+  function evaluateTree(tree: Node, databaseId: string, rowId: string, cx: CellContext): Value {
     const visit = (node: Node | null): Value => {
       if (node === null) return EMPTY;
-      charge(COSTS.node);
+      cx.charge("node", 1);
       switch (node.k) {
         case "number":
           return node.value;
         case "string":
-          return nfc(node.value);
+          return literals.get(node) ?? nfc(node.value);
         case "logical":
           return node.value;
         case "error":
           return errorValue(node.code);
         case "ref":
           if (node.by !== "id") return errorValue("#NAME?");
-          charge(COSTS.propertyRead);
+          cx.charge("propertyRead", 1);
           // Stored source only names its own database's properties; anything else reads as deleted.
           if (live(node.key)?.databaseId !== databaseId) return errorValue("#REF!", "deleted");
-          return readProperty(rowId, node.key, charge);
+          return readProperty(rowId, node.key, cx);
         case "paren":
           return visit(node.arg);
         case "unary": {
           const value = visit(node.arg);
           if (node.op === "+") return value;
-          charge(COSTS.arithmetic);
+          chargeSize([value], cx);
+          cx.charge("arithmetic", 1);
           return negate(value);
         }
         case "percent": {
           const value = visit(node.arg);
-          charge(COSTS.arithmetic);
+          chargeSize([value], cx);
+          cx.charge("arithmetic", 1);
           return percent(value);
         }
         case "binary":
@@ -539,74 +647,57 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
     };
 
     const binary = (op: string, left: Value, right: Value): Value => {
-      if (op === "&") {
-        sink.chargeText(textSize(left) + textSize(right));
-        return concatenate([left, right], context);
-      }
+      chargeSize([left, right], cx, op === "&" ? "converted" : "walked");
+      if (op === "&") return concatenate([left, right], cx);
       if (op === "=" || op === "<>" || op === "<" || op === ">" || op === "<=" || op === ">=") {
-        charge(COSTS.comparison);
-        chargeOperands(left, right);
-        return compareValues(op as CompareOp, left, right, context);
+        cx.charge("comparison", 1);
+        return compareValues(op as CompareOp, left, right, cx);
       }
-      charge(COSTS.arithmetic);
-      if ((op === "+" || op === "-") && ((typeof left === "number" && !Number.isSafeInteger(left)) || (typeof right === "number" && !Number.isSafeInteger(right)))) charge(COSTS.nonIntegerAdd);
+      cx.charge("arithmetic", 1);
+      if ((op === "+" || op === "-") && ((typeof left === "number" && !Number.isSafeInteger(left)) || (typeof right === "number" && !Number.isSafeInteger(right)))) cx.charge("nonIntegerAdd", 1);
       if (op === "^" && typeof right === "number") chargePower(right);
-      return arithmetic(op as ArithmeticOp, left, right, context);
-    };
-
-    /** Comparing text folds it, and comparing Lists walks them: both pay by size. */
-    const chargeOperands = (left: Value, right: Value) => {
-      const items = itemCount(left) + itemCount(right);
-      if (items > 0) charge(COSTS.listItem * items);
-      const size = textSize(left) + textSize(right);
-      if (size > 0) sink.chargeText(size);
+      return arithmetic(op as ArithmeticOp, left, right, cx);
     };
 
     const chargePower = (exponent: number) => {
       const whole = snap(exponent);
-      if (whole === Math.floor(whole) && Number.isFinite(whole)) charge(COSTS.wholePowerDigit * binaryDigits(whole));
-      else charge(COSTS.transcendental);
+      if (whole === Math.floor(whole) && Number.isFinite(whole)) cx.charge("wholePowerDigit", binaryDigits(whole));
+      else cx.charge("transcendental", 1);
     };
 
     const call = (node: Extract<Node, { k: "call" }>): Value => {
       const name = node.name;
       const lazy = LAZY_FUNCTIONS.get(name);
+      // Lazy functions pass values through without walking them, so they pay nothing for size.
       if (lazy !== undefined) return lazy(node.args.map((arg) => () => visit(arg)));
       const args = node.args.map(visit);
+      // SEARCH charges its own text work; every other eager function pays here for its arguments' size, and text
+      // functions and DATEVALUE for the text their arguments become.
+      chargeSize(args, cx, name === "SEARCH" ? "none" : TEXT_FUNCTIONS.has(name) || name === "DATEVALUE" ? "converted" : "walked");
       const aggregate = AGGREGATE_FUNCTIONS.get(name);
-      if (aggregate !== undefined) {
-        const items = args.reduce((sum: number, value) => sum + (typeof value === "object" && value.t === "list" ? value.items.length : 1), 0);
-        charge(COSTS.listItem * items);
-        return aggregate(args.map((value, i) => ({ value, referenceLike: isReferenceLike(node.args[i]!) })), context);
-      }
-      if (name === "DB.HAS") {
-        const list = args[0]!;
-        charge(COSTS.listItem * (typeof list === "object" && list.t === "list" ? list.items.length : 1));
-        chargeOperands(list, args[1]!);
-        return has(list, args[1]!, context);
-      }
+      if (aggregate !== undefined) return aggregate(args.map((value, i) => ({ value, referenceLike: isReferenceLike(node.args[i]!) })), cx);
+      if (name === "DB.HAS") return has(args[0]!, args[1]!, cx);
       const logic = LOGIC_FUNCTIONS.get(name);
       if (logic !== undefined) return logic(args);
       const text = TEXT_FUNCTIONS.get(name);
-      if (text !== undefined) {
-        // Input here; REPT and SUBSTITUTE also pay for their output, and SEARCH for its own work, inside the call.
-        if (name !== "SEARCH") sink.chargeText(args.reduce((sum: number, value) => sum + textSize(value), 0));
-        return text(args, context);
-      }
+      // REPT and SUBSTITUTE also pay for their output, and SEARCH for its own work, inside the call.
+      if (text !== undefined) return text(args, cx);
       const date = DATE_FUNCTIONS.get(name);
       if (date !== undefined) {
-        const instants = args.filter((value) => typeof value === "object" && value.t === "datetime").length + (name === "TODAY" ? 1 : 0);
-        charge(COSTS.dateField + COSTS.zoneLookup * instants);
-        return date(args, context);
+        // Zone lookups are charged by the context, wherever they happen.
+        cx.charge("dateField", 1);
+        return date(args, cx);
       }
       const math = MATH_FUNCTIONS.get(name)!;
-      if (TRANSCENDENTAL.has(name)) charge(COSTS.transcendental);
+      if (TRANSCENDENTAL.has(name)) cx.charge("transcendental", 1);
       else if (name === "POWER" && typeof args[1] === "number") chargePower(args[1]);
       else if (EXPONENT_GAP.has(name)) {
         const a = decimalExponent(args[0] ?? EMPTY);
         const b = decimalExponent(args[1] ?? EMPTY);
-        charge(COSTS.arithmetic * (1 + (a === null || b === null ? 0 : Math.floor(Math.abs(a - b) / 16))));
-      } else charge(COSTS.arithmetic);
+        cx.charge("arithmetic", 1);
+        const steps = a === null || b === null ? 0 : Math.floor(Math.abs(a - b) / 16);
+        if (steps > 0) cx.charge("exponentStep", steps);
+      } else cx.charge("arithmetic", 1);
       return math(args);
     };
 
@@ -616,44 +707,88 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
   // ---- The pass. ----
 
   let passTotal = 0;
+  /** Row ids in UTF-16 order, sorted once per database. */
+  const sortedRows = new Map<string, readonly string[]>();
+  const rowsOf = (databaseId: string) => {
+    let rows = sortedRows.get(databaseId);
+    if (rows === undefined) {
+      rows = [...input.rows.rowIds(databaseId)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+      sortedRows.set(databaseId, rows);
+    }
+    return rows;
+  };
+  const CALCULATING: Cell = { kind: "calculating" };
   for (const id of order) {
     const entry = computed.get(id)!;
-    const rowIds = [...input.rows.rowIds(entry.databaseId)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-    for (const rowId of rowIds) {
+    for (const rowId of rowsOf(entry.databaseId)) {
       const key = cellKey(rowId, id);
+      // Static states outrank `calculating`, so they are written whatever the budgets.
       if (entry.staticState !== null) {
         cells.set(key, entry.staticState);
         // A static state that differs from last pass is a change its readers must see.
         if (previous === undefined || previous.signatures.get(id) !== signatures.get(id) || !previous.cells.has(key)) freshCells.add(key);
         continue;
       }
-      if (!isDirty(entry, rowId)) {
+      // A cell with nothing to reuse is dirty without a check, so it never waits on the check budget, and a cell an
+      // earlier pass left calculating is always recomputed by the next one.
+      const prior = previous?.cells.get(key);
+      let dirty: boolean;
+      try {
+        if (prior === undefined || prior.kind === "calculating") dirty = true;
+        else if (checkBudget <= 0 && entry.visitsEdges) throw CHECK_EXHAUSTED;
+        else dirty = isDirty(entry, rowId);
+      } catch (error) {
+        if (error !== CHECK_EXHAUSTED) throw error;
+        checkBudget = 0;
+        cells.set(key, CALCULATING);
+        freshCells.add(key);
+        continue;
+      }
+      if (!dirty) {
         cells.set(key, previous!.cells.get(key)!);
         continue;
       }
       freshCells.add(key);
-      if (passTotal >= input.budgets.passFuel) {
-        cells.set(key, { kind: "calculating" });
+      if (passTotal >= passFuel) {
+        cells.set(key, CALCULATING);
         continue;
       }
-      cells.set(key, evaluateCell(entry, rowId));
+      cells.set(key, evaluateCell(entry, rowId, key));
     }
   }
   return finish();
 
-  function evaluateCell(entry: Computed, rowId: string): Cell {
-    const meter = createFuelMeter(input.budgets.cellFuel);
-    const charge = (units: number) => meter.chargeSearch(units / COSTS.searchCodePoint);
+  function evaluateCell(entry: Computed, rowId: string, key: CellKey): Cell {
+    const meter = createFuelMeter(cellFuel);
+    const lookup = () => meter.charge("zoneLookup", 1);
+    const cx: CellContext = {
+      promote: (days) => (lookup(), zone.promote(days)),
+      offsetSeconds: (ms) => (lookup(), zone.offsetSeconds(ms)),
+      resolveLocal: (ms) => (lookup(), zone.resolveLocal(ms)),
+      nowUtcMs: zone.nowUtcMs,
+      charge: meter.charge,
+      chargeText: meter.chargeText,
+      chargeSearch: meter.chargeSearch,
+    };
     statesRead.push({ rank: 0, cell: null });
+    const before = options.work === undefined ? null : { ...WORK };
+    const record = () => {
+      options.units?.set(key, { ...meter.units });
+      if (before !== null) options.work!.set(key, workSince(before));
+    };
     let value: Value;
     try {
-      value = entry.broken ?? (entry.property.type === "rollup" ? evaluateRollup(entry.property, rowId, charge) : entry.tree === null ? EMPTY : evaluateTree(entry.tree, entry.databaseId, rowId, { charge, chargeText: meter.chargeText, chargeSearch: meter.chargeSearch }));
+      meter.charge("cell", 1);
+      value = entry.broken ?? (entry.property.type === "rollup" ? evaluateRollup(entry.property, rowId, cx) : entry.tree === null ? EMPTY : evaluateTree(entry.tree, entry.databaseId, rowId, cx));
     } catch (error) {
       if (!(error instanceof CellFuelExhausted)) throw error;
-      passTotal += error.total;
+      record();
+      // The crossing charge's work never ran, so the pass gains at most `cellFuel` from an abort.
+      passTotal += Math.min(error.total, cellFuel);
       // A non-value state already read outranks evaluation, and so outranks running out of fuel.
       return statesRead.pop()!.cell ?? { kind: "error", error: "#NUM!", reason: "fuel", fuel: error.total };
     }
+    record();
     const state = statesRead.pop()!.cell;
     passTotal += meter.total;
     if (state !== null) return state;
@@ -661,12 +796,21 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
     return { kind: "value", value, fuel: meter.total };
   }
 
-  function evaluateRollup(property: Extract<Property, { type: "rollup" }>, rowId: string, charge: (units: number) => void): Value {
+  /** Each related row is charged before it is read, and each List it brings is charged by its items. */
+  function evaluateRollup(property: Extract<Property, { type: "rollup" }>, rowId: string, cx: CellContext): Value {
     const related = input.rows.getEdges(rowId, property.relationPropertyId);
-    charge(COSTS.rollupRow * related.length);
-    if (property.aggregate === "count") return related.length;
-    const values = related.map((target) => readProperty(target, property.targetPropertyId, charge));
-    return rollup(property.aggregate, values, isDateTargeted(property), zone);
+    if (property.aggregate === "count") {
+      cx.charge("rollupRow", related.length);
+      return related.length;
+    }
+    const values: Value[] = [];
+    for (const target of related) {
+      cx.charge("rollupRow", 1);
+      WORK.edges++;
+      const value = readProperty(target, property.targetPropertyId, cx);
+      chargeSize([value], cx, "none");
+      values.push(value);
+    }
+    return rollup(property.aggregate, values, isDateTargeted(property), cx);
   }
 }
-

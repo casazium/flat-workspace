@@ -14,10 +14,10 @@ const vectors = JSON.parse(readFileSync(new URL("../../fixtures/text-vectors.jso
 const conformance = JSON.parse(readFileSync(new URL("../../fixtures/unicode-nfc-conformance.json", import.meta.url), "utf8")) as { version: string; cases: [string, string][] };
 const dates = { promote: (days: number) => days * 86_400_000, offsetSeconds: () => 0 };
 const unlimited = createFuelMeter(Infinity);
-const context: TextContext = { ...dates, chargeText: unlimited.chargeText, chargeSearch: unlimited.chargeSearch };
+const context: TextContext = { ...dates, charge: unlimited.charge, chargeText: unlimited.chargeText, chargeSearch: unlimited.chargeSearch };
 const metered = (limit: number) => {
   const meter = createFuelMeter(limit);
-  const inner: TextContext = { ...dates, chargeText: meter.chargeText, chargeSearch: meter.chargeSearch };
+  const inner: TextContext = { ...dates, charge: meter.charge, chargeText: meter.chargeText, chargeSearch: meter.chargeSearch };
   return { meter, context: inner };
 };
 const call = (name: string, ...args: Value[]) => TEXT_FUNCTIONS.get(name)!(args, context);
@@ -32,7 +32,7 @@ const ch = (...points: number[]) => String.fromCodePoint(...points);
 const sha = (bytes: Buffer) => createHash("sha256").update(bytes).digest("hex");
 const file = (path: string) => readFileSync(new URL(path, import.meta.url));
 
-const FILES = ["calendar", "number", "math", "value", "convert", "operators", "functions-math", "unicode", "functions-text"];
+const FILES = ["work", "calendar", "number", "math", "value", "convert", "operators", "functions-math", "unicode", "functions-text"];
 const tableText = readFileSync(new URL("./unicode-v1.json", import.meta.url), "utf8");
 const read = (file: string) => readFileSync(new URL(`./${file}.ts`, import.meta.url), "utf8");
 type Api = { functions: typeof TEXT_FUNCTIONS; concatenate: typeof concatenate; nfc: typeof nfc };

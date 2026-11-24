@@ -1,4 +1,4 @@
-import { toNumber, toText, type DateContext } from "./convert.ts";
+import { convertedSize, toNumber, toText, type DateContext } from "./convert.ts";
 import type { FuelSink } from "./fuel.ts";
 import { snap } from "./number.ts";
 import {
@@ -176,7 +176,7 @@ function search(needleText: string, text: string, start: number, sink: FuelSink)
   return badText();
 }
 
-const NO_FUEL: FuelSink = { chargeText: () => {}, chargeSearch: () => {} };
+const NO_FUEL: FuelSink = { charge: () => {}, chargeText: () => {}, chargeSearch: () => {} };
 
 /** Where SEARCH would find needle in text, from 1, or 0. Used by view filters, which aren't charged fuel. */
 export function findFolded(needle: string, text: string): number {
@@ -330,14 +330,13 @@ export const TEXT_FUNCTIONS: ReadonlyMap<string, TextFunction> = new Map<string,
     (args, context) => {
       const error = firstError(args);
       if (error !== null) return error;
+      // Text arguments by UTF-16 length, an upper bound on code points; anything else by the most text it can become.
+      // Both are measured without walking text, before converting anything.
       let size = 0;
-      for (const arg of args.slice(0, 2)) if (typeof arg === "string") size += codePointLength(arg);
+      for (const arg of args.slice(0, 2)) size += convertedSize(arg);
       context.chargeText(size);
       const parsed = parseArguments(args, ["text", "text", "whole"], context);
       if (!Array.isArray(parsed)) return parsed;
-      let converted = 0;
-      for (let i = 0; i < 2; i++) if (typeof args[i] !== "string") converted += codePointLength(parsed[i] as string);
-      if (converted > 0) context.chargeText(converted);
       return search(parsed[0] as string, parsed[1] as string, args.length < 3 ? 1 : (parsed[2] as number), context);
     },
   ],
