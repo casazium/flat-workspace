@@ -6,7 +6,7 @@ import { rng } from "../testing.ts";
 import { civilFromDays, formatDay, formatInstant, MAX_DAY, MAX_INSTANT, MIN_DAY, MIN_INSTANT } from "./calendar.ts";
 import { numberToText, toLogical, toNumber, toText, type DateContext } from "./convert.ts";
 import { MATH_FUNCTIONS } from "./functions-math.ts";
-import { canon } from "./number.ts";
+import { canon, snap } from "./number.ts";
 import { arithmetic, negate, percent, type ArithmeticOp } from "./operators.ts";
 import { DATE_EMPTY, EMPTY, errorValue, type Value } from "./value.ts";
 
@@ -62,8 +62,8 @@ function failures(api: Api): number {
   for (const [name, args, want] of vectors.functions) check(() => api.functions.get(name)!(args), want);
   for (const [kind, x, want] of vectors.conversions) check(() => (kind === "number" ? api.toNumber(x) : kind === "logical" ? api.toLogical(x) : api.toText(x, context)), want);
   for (const [zone, a, b, want] of ZONE_CASES) check(() => api.arithmetic("-", a, b, zone), want);
-  for (const [n, step] of [[975773968473.4044, 0.0014989276193277724], [83596583.37993613, 0.000003874367024819915]] as const) check(() => (api.functions.get("FLOOR")!([n, step]) as number) <= canon(n), true);
-  check(() => (api.functions.get("CEILING")!([82892905520.995, 0.002704029709915775]) as number) >= canon(82892905520.995), true);
+  for (const [n, step] of [[975773968473.4044, 0.0014989276193277724], [83596583.37993613, 0.000003874367024819915]] as const) check(() => (api.functions.get("FLOOR")!([n, step]) as number) <= snap(n), true);
+  check(() => (api.functions.get("CEILING")!([82892905520.995, 0.002704029709915775]) as number) >= snap(82892905520.995), true);
   return count;
 }
 
@@ -85,10 +85,10 @@ const MUTANTS: [string, string, string, string][] = [
   ["a millisecond tie rounds down", "operators", "scaled - truncated >= 0.5", "scaled - truncated > 0.5"],
   ["division by zero overflows", "operators", "y === 0 ? errorValue(\"#DIV/0!\") : numberResult(x / y)", "numberResult(x / y)"],
   ["negation leaves -0", "operators", "x === null ? invalid() : numberResult(apply(x))", "x === null ? invalid() : apply(x)"],
-  ["whole arguments round", "functions-math", "Math.trunc(snap(n))", "Math.round(snap(n))"],
+  ["whole arguments round", "functions-math", "Math.trunc(snap(numbers[i]!))", "Math.round(snap(numbers[i]!))"],
   ["a tag beats an Error", "functions-math", "for (const arg of args) if (isError(arg)) return arg;", ""],
   ["a tagged digit count blanks the result", "functions-math", "kinds[i] === \"number\" && isEmpty(arg) && arg.date", "isEmpty(arg) && arg.date"],
-  ["whole arguments floor", "functions-math", "Math.trunc(snap(n))", "Math.floor(snap(n))"],
+  ["whole arguments floor", "functions-math", "Math.trunc(snap(numbers[i]!))", "Math.floor(snap(numbers[i]!))"],
   ["MOD can return its divisor", "functions-math", "canon(r) === canon(b) ? 0 : numberResult(r)", "numberResult(r)"],
   ["MOD's operands skip snap", "functions-math", "exactModulo(snap(a), snap(b))", "exactModulo(a, b)"],
   ["MOD's operands use canon", "functions-math", "exactModulo(snap(a), snap(b))", "exactModulo(canon(a), canon(b))"],
@@ -109,8 +109,11 @@ const MUTANTS: [string, string, string, string][] = [
   ["CEILING ignores the mode", "functions-math", "n < 0 && mode === 0 ? !upward : upward", "n < 0 ? !upward : upward"],
   ["CEILING ignores a negative N", "functions-math", "n < 0 && mode === 0 ? !upward : upward", "upward"],
   ["a multiple ignores the remainder", "functions-math", "away && scaledN % scaledS !== 0n", "away"],
-  ["a multiple skips snap", "functions-math", "decimalOf(snap(n))", "decimalOf(n)"],
-  ["a multiple skips canon", "functions-math", "const size = canon(Number(`${k * scaledS}e${low}`));", "const size = Number(`${k * scaledS}e${low}`);"],
+  ["a multiple's N keeps its noise", "functions-math", "const N = snap(n);", "const N = n;"],
+  ["a multiple's step keeps its noise", "functions-math", "const S = snap(s);", "const S = s;"],
+  ["an exact multiple moves", "functions-math", "if (near === Math.floor(near)) return N;", ""],
+  ["a result may pass N", "functions-math", "if (away ? result < size : result > size) result = size;", ""],
+  ["a product keeps its noise", "functions-math", "snap(Number(k) * Math.abs(S))", "Number(k) * Math.abs(S)"],
   ["opposite signs are allowed", "functions-math", "if (n < 0 !== s < 0) return errorValue(\"#NUM!\");", ""],
   ["an explicit empty S takes the default", "functions-math", "count < 2 ? (n < 0 ? -1 : 1) : givenS!", "givenS || (n < 0 ? -1 : 1)"],
   ["LOG's explicit empty base is 10", "functions-math", "count < 2 ? 10 : b!", "b || 10"],
@@ -179,12 +182,12 @@ describe("operators, conversions and math functions", () => {
         const s = (next(1_000_000) + 1) / 10 ** (next(9) + 1);
         const floor = call("FLOOR", n, s);
         const ceiling = call("CEILING", n, s);
-        expect(floor as number, `FLOOR(${n};${s})`).toBeLessThanOrEqual(canon(n));
-        expect(ceiling as number, `CEILING(${n};${s})`).toBeGreaterThanOrEqual(canon(n));
+        expect(floor as number, `FLOOR(${n};${s})`).toBeLessThanOrEqual(snap(n));
+        expect(ceiling as number, `CEILING(${n};${s})`).toBeGreaterThanOrEqual(snap(n));
       }
-      expect(call("FLOOR", 975773968473.4044, 0.0014989276193277724) as number).toBeLessThanOrEqual(canon(975773968473.4044));
-      expect(call("CEILING", 82892905520.995, 0.002704029709915775) as number).toBeGreaterThanOrEqual(canon(82892905520.995));
-      expect(call("FLOOR", 83596583.37993613, 0.000003874367024819915) as number).toBeLessThanOrEqual(canon(83596583.37993613));
+      expect(call("FLOOR", 975773968473.4044, 0.0014989276193277724) as number).toBeLessThanOrEqual(snap(975773968473.4044));
+      expect(call("CEILING", 82892905520.995, 0.002704029709915775) as number).toBeGreaterThanOrEqual(snap(82892905520.995));
+      expect(call("FLOOR", 83596583.37993613, 0.000003874367024819915) as number).toBeLessThanOrEqual(snap(83596583.37993613));
     });
 
     it("MOD's result is always below its divisor under canon", () => {

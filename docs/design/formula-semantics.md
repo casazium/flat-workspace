@@ -49,7 +49,7 @@ A deleted or missing reference is `#REF!` (reason `deleted`). A rollup whose rel
 
 For x ≠ 0, `canon(-x) = -canon(x)`. Review confirmed it is monotonic and idempotent over 1.5M adjacent doubles, including boundaries.
 
-**`snap(x)`** is `x` when |x| ≥ 1e14, as an explicit exception. Otherwise it is `canon(x)` when |canon(x) − x| ≤ 8 ulp(m), where m is the smaller of |x| and |canon(x)|, and `x` if not. Using m keeps `snap` monotonic across powers of two. `ulp(x)` is the spacing of doubles just above |x|. It removes binary noise without moving a real fraction: `INT(2.9999999999999996)` is 3, but `INT(123456789012345.5)` is 123456789012345. `INT`, `TRUNC`, `ROUNDUP`, `ROUNDDOWN`, `CEILING`, `FLOOR`, whole-number arguments and the `MOD` whole-quotient test use `snap`.
+**`snap(x)`** is `x` when |x| ≥ 1e14, as an explicit exception. Otherwise it is `canon(x)` when |canon(x) − x| ≤ 8 ulp(m), where m is the smaller of |x| and |canon(x)|, and `x` if not. Using m keeps `snap` monotonic across powers of two. A value with more than 15 significant digits can move, which matches `canon`, so a result never disagrees with the number shown. `ulp(x)` is the spacing of doubles just above |x|. It removes binary noise without moving a real fraction: `INT(2.9999999999999996)` is 3, but `INT(123456789012345.5)` is 123456789012345. `INT`, `TRUNC`, `ROUNDUP`, `ROUNDDOWN`, `CEILING`, `FLOOR`, whole-number arguments and the `MOD` whole-quotient test use `snap`.
 
 **Add and subtract.** For `a+b`, let b′ = b. For `a-b`, let b′ = −b. With A = canon(a) and B = canon(b′):
 
@@ -63,7 +63,7 @@ So `10.1-10` is exactly 0.1, a hundred `0.1`s minus `10` is 0 in any order, `1-1
 
 **Whole-number arguments** (counts, positions, digits, indexes, month offsets): `snap`, then truncate toward zero. A result outside the safe-integer range is `#NUM!`, checked before the function's own rules. `CEILING` and `FLOOR`'s mode is a whole-number argument. Exponents are not whole-number arguments.
 
-Numeric functions in this section return a **date-tagged Empty** when a Number-typed argument is date-tagged, so `ABS([Due]-[Start])` stays blank. The order is: Errors, then that rule, then type errors, then domain errors. `POWER` has exactly the `^` rules of section 4. A List in a numeric argument is `#VALUE!`, even when it holds an Error. A date-tagged Empty in a whole-number argument (digits, mode, count) is 0. Section 8 aggregates are exempt and use their own table.
+Numeric functions in this section return a **date-tagged Empty** when a Number-typed argument is date-tagged, so `ABS([Due]-[Start])` stays blank. The order is: Errors, then that rule, then type errors in every argument, then whole-number range, then domain errors. `POWER` has exactly the `^` rules of section 4. A List in a numeric argument is `#VALUE!`, even when it holds an Error. A date-tagged Empty in a whole-number argument (digits, mode, count) is 0. Section 8 aggregates are exempt and use their own table.
 
 **Math library.** `exp`, `ln`, `log10` and non-integer `pow` are written from scratch in TypeScript, accurate to 1 ulp, and versioned with the language. Their arithmetic may use only `+ - * /`, `Math.sqrt`, `floor`, `ceil`, `trunc`, `abs` and typed-array or `DataView` bit access. Routing a value may also use `snap` from this section. `Math.pow`, `**`, `Math.exp`, `Math.log*`, `expm1`, `cbrt` and `hypot` are banned in the evaluator, by a test. No third-party math code is ported.
 
@@ -77,7 +77,7 @@ Numeric functions in this section return a **date-tagged Empty** when a Number-t
 | `ROUND(x;d=0)` | On canon's decimal digits, half away from zero. `ROUND(1.005;2)` is 1.01 |
 | `ROUNDUP`, `ROUNDDOWN`, `TRUNC` (x; d=0) | Same digit method: away from zero, toward zero, toward zero. `ROUNDDOWN(1.15;2)` is 1.15, and the digits are those of `String(snap(x))`. The spec's `TRUNC` syntax requires d but its text allows omitting it; d is optional |
 | `INT(x)` | Floor of `snap(x)` |
-| `CEILING`, `FLOOR` (N; S; M) | S defaults to +1, or −1 for negative N. N = 0 or S = 0 gives 0. Opposite signs are `#NUM!`. Let q be the exact quotient of the shortest decimals of `snap(N)` and S, so binary noise in N can't move the result and an exact multiple stays put. For N ≥ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). For N < 0 with M = 0, rounding is toward ±infinity as the standard says: `CEILING` uses floor(q), `FLOOR` ceil(q). With M ≠ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). The result is `canon` of the exact decimal k×S, where k is the rounded q |
+| `CEILING`, `FLOOR` (N; S; M) | S defaults to +1, or −1 for negative N. N = 0 or S = 0 gives 0. Opposite signs are `#NUM!`. If N/S is non-zero, below 1e13 in size and `snap(N/S)` is whole, N is already a multiple and the result is `snap(N)`. Otherwise k rounds q, the exact quotient of the shortest decimals of `snap(N)` and `snap(S)`, or of their exact binary values when either is subnormal. For N ≥ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). For N < 0 with M = 0, rounding is toward ±infinity as the standard says: `CEILING` uses floor(q), `FLOOR` ceil(q). With M ≠ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). The result is `snap(k × snap(S))` in double; when \|k\| ≥ 2^53 it is the double nearest the exact decimal, or `snap(N)` on the subnormal path. It never passes `snap(N)`: in size, `FLOOR` ≤ `snap(N)` ≤ `CEILING` |
 | `MOD(a;b)` | b = 0 is `#DIV/0!`. Sign follows the divisor. Let A = `snap(a)` and B = `snap(b)`. If neither is subnormal and both have at most 14 significant digits, the exact decimal floored remainder of A and B. Else if a/b is non-zero, `|a/b| < 1e15` and `snap(a/b)` is an integer (no further `canon`), 0. Else JS `%` on a and b, adding b as a raw add if the signs differ. On any path, a result whose `canon` equals `canon(b)` is 0 |
 | `SIGN`, `ABS`, `PI`, `EXP` | As the standard |
 
@@ -173,7 +173,7 @@ The tag survives parentheses, unary `+`, a selected `IF`/`CHOOSE`/`IFERROR`/`IFN
 | Empty in a count, offset or type argument | 0 |
 | Text, Logical, Number or List where a date is needed | `#VALUE!` |
 
-Across all arguments, the order is: Errors, then Empty, then type errors. `DATEVALUE` and `VALUE` given Empty are `#VALUE!`. `DB.DATETIME(2024;3;10;2;30;0)` in New York is 03:00:00, the transition instant.
+Across all arguments, the order is: Errors, then Empty, then type errors, then whole-number range. `DATEVALUE` converts a non-Empty argument to Text by section 5 first. `DATEVALUE` and `VALUE` given Empty are `#VALUE!`. `DB.DATETIME(2024;3;10;2;30;0)` in New York is 03:00:00, the transition instant.
 
 ## 7. Comparison, sort, group and filter
 
@@ -238,8 +238,9 @@ Aggregates scan for an Error operand first and return the leftmost, except `COUN
 ## 9. Evaluation
 
 - `IF`, `CHOOSE`, `IFERROR` and `IFNA` are lazy. `AND`, `OR` and `XOR` evaluate all arguments.
-- `IF(c)` converts c to Logical. `IF(c;t)` with a false condition is FALSE. **An empty argument is Empty everywhere and never takes a default**, so `CEILING(2.5;)` is 0 and `LEFT("abc";)` is `""` **(differs: the standard treats `IF`'s as 0 and `CEILING`'s as omitted)**.
+- `IF(c)` returns c converted to Logical. `IF(c;t)` with a false condition is FALSE. **An empty argument is Empty everywhere and never takes a default**, so `CEILING(2.5;)` is 0 and `LEFT("abc";)` is `""` **(differs: the standard treats `IF`'s as 0 and `CEILING`'s as omitted)**.
 - `AND`, `OR` and `XOR` convert each argument by section 5.
+- A List holding an Error is not itself an Error: `IFERROR`, `IFNA` and the `IS*` functions treat it as a List.
 - `CHOOSE` with a whole index below 1 or past the list is `#VALUE!`.
 - `ISBLANK` is TRUE for Empty only. `ISTEXT` is TRUE for any Text, including `""`. `ISNONTEXT` is its opposite. `ISNUMBER` is TRUE for Number only and `ISLOGICAL` for Logical only, so Date and DateTime are neither **(differs)**. `ISERR` is TRUE for any Error except `#N/A`. No `IS*` function propagates an Error: on an Error, `ISBLANK`, `ISTEXT`, `ISNUMBER` and `ISLOGICAL` are FALSE, and `ISNONTEXT` is TRUE.
 - **A cycle is the single static rule.** Graph nodes are live formula and rollup properties. Relations aren't nodes. A formula reference to a relation adds an edge to the target database's title property, if that is a formula or rollup. A rollup adds an edge to its target property, except `count`, which adds none, and its relation adds no title edge. A non-`count` rollup whose target is a relation also adds an edge to that relation's target-database title property. Cycles are found iteratively before evaluation. Each cycle member is `#REF!` with reason `cycle`, the same for every principal, and `IFERROR` **inside** the cycle can't catch it. A property outside the cycle reads that as an ordinary Error, which its `IFERROR` can catch. A self-relation alone isn't a cycle; a rollup whose target depends on the rollup itself is.

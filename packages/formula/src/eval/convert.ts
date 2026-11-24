@@ -1,5 +1,5 @@
 import { formatDay, formatInstant } from "./calendar.ts";
-import { canon } from "./number.ts";
+import { canon, snap } from "./number.ts";
 import { errorValue, isError, type ErrorValue, type Value } from "./value.ts";
 
 /** Conversions (design section 5). The zone arrives through this interface; the date step supplies the real one. */
@@ -17,6 +17,15 @@ export function toNumber(value: Value): number | ErrorValue {
   if (typeof value === "string") return notConvertible();
   if (value.t === "error") return value;
   return value.t === "empty" ? 0 : notConvertible();
+}
+
+/** A whole-number argument: snapped, truncated toward zero, and `#NUM!` outside the safe range. */
+export function toWhole(value: Value): number | ErrorValue {
+  const n = toNumber(value);
+  if (typeof n !== "number") return n;
+  const whole = Math.trunc(snap(n));
+  if (!Number.isSafeInteger(whole)) return errorValue("#NUM!");
+  return whole === 0 ? 0 : whole;
 }
 
 export function toLogical(value: Value): boolean | ErrorValue {

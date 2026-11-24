@@ -254,10 +254,6 @@ export function concatenate(args: readonly Value[], context: DateContext): Value
   return joinParts(parts);
 }
 
-const searchArguments = textFunction(["text", "text", "whole"], ([needle, text, start], count, context) =>
-  search(needle as string, text as string, count < 3 ? 1 : (start as number), context),
-);
-
 const substituteArguments = textFunction(["text", "text", "text", "whole"], ([text, old, replacement, which], count) =>
   substitute(text as string, old as string, replacement as string, count < 4 ? null : (which as number)),
 );
@@ -324,7 +320,12 @@ export const TEXT_FUNCTIONS: ReadonlyMap<string, TextFunction> = new Map<string,
       let size = 0;
       for (const arg of args.slice(0, 2)) if (typeof arg === "string") size += codePointLength(arg);
       context.chargeText(size);
-      return searchArguments(args, context);
+      const parsed = parseArguments(args, ["text", "text", "whole"], context);
+      if (!Array.isArray(parsed)) return parsed;
+      let converted = 0;
+      for (let i = 0; i < 2; i++) if (typeof args[i] !== "string") converted += codePointLength(parsed[i] as string);
+      if (converted > 0) context.chargeText(converted);
+      return search(parsed[0] as string, parsed[1] as string, args.length < 3 ? 1 : (parsed[2] as number), context);
     },
   ],
   [

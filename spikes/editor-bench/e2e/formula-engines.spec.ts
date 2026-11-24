@@ -51,8 +51,9 @@ const program = (code: string, vectorsJson: string, count: number, mathCode: str
 
 const unicodeTable = readFileSync(new URL("src/eval/unicode-v1.json", root), "utf8");
 const textVectors = readFileSync(new URL("fixtures/text-vectors.json", root), "utf8");
+const dateVectors = readFileSync(new URL("fixtures/date-logic-vectors.json", root), "utf8");
 const unicodeCases = readFileSync(new URL("fixtures/unicode-nfc-conformance.json", root), "utf8");
-const moduleSource = ["calendar", "number", "math", "value", "convert", "operators", "functions-math", "unicode", "functions-text"]
+const moduleSource = ["calendar", "number", "math", "value", "convert", "operators", "functions-math", "unicode", "functions-text", "zone", "functions-date", "functions-logic"]
   .map((name) => strip(readFileSync(new URL(`src/eval/${name}.ts`, root), "utf8")).replace(/^import [^;]*;$/gm, ""))
   .join("\n");
 const operatorVectors = readFileSync(new URL("fixtures/operator-vectors.json", root), "utf8");
@@ -64,6 +65,7 @@ const operatorProgram = (code: string) => `(() => {
   const v = ${operatorVectors};
   const textCases = ${textVectors};
   const nfcCases = ${unicodeCases};
+  const dateCases = ${dateVectors};
   const context = { promote: (days) => days * 86400000 + 18000000, offsetSeconds: () => -18000, chargeText: (n) => { fuelUnits += Math.max(1, Math.ceil(n / 16)); }, chargeSearch: (n) => { fuelUnits += n; } };
   let fuelUnits = 0;
   let failures = 0, hash = 2166136261, checks = 0;
@@ -80,6 +82,10 @@ const operatorProgram = (code: string) => `(() => {
   for (const [name, args, want] of textCases.functions) check(TEXT_FUNCTIONS.get(name)(args, context), want);
   for (const [a, b, want] of textCases.concat) check(concatenate([a, b], context), want);
   for (const [source, want] of nfcCases.cases) check(nfc(source), want);
+  const zoneContexts = Object.fromEntries(Object.entries(dateCases.zones).map(([key, zone]) => [key, createZoneContext(zone, dateCases.nowUtcMs)]));
+  for (const [zone, name, args, want] of dateCases.dates) check(DATE_FUNCTIONS.get(name)(args, zoneContexts[zone]), want);
+  for (const [name, args, want] of dateCases.eager) check(LOGIC_FUNCTIONS.get(name)(args), want);
+  for (const [name, args, want] of dateCases.lazy) check(LAZY_FUNCTIONS.get(name)(args.map((arg) => () => arg)), want);
   const cap = "a".repeat(32767);
   check(concatenate([cap, "b"], context), { t: "error", code: "#VALUE!" });
   check(concatenate(["a".repeat(32765) + "\\u1e79", "\\u032d"], context), { t: "error", code: "#VALUE!" });
@@ -88,6 +94,23 @@ const operatorProgram = (code: string) => `(() => {
   const count = checks;
   const mixText = (text) => { for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619); };
   mixText(String(fuelUnits));
+  for (const zone of Object.values(zoneContexts)) {
+    for (let days = -719162; days <= 2932896; days += 997) {
+      const date = { t: "date", days };
+      const instant = { t: "datetime", ms: zone.promote(days) + 45296789 };
+      for (const name of ["YEAR", "MONTH", "DAY", "HOUR", "MINUTE", "SECOND", "WEEKDAY", "ISOWEEKNUM", "DB.DATEONLY"]) {
+        mixText(JSON.stringify(DATE_FUNCTIONS.get(name)([date], zone)));
+        mixText(JSON.stringify(DATE_FUNCTIONS.get(name)([instant], zone)));
+      }
+      const civil = civilFromDays(days);
+      mixText(JSON.stringify(DATE_FUNCTIONS.get("DATE")([civil.year, civil.month + 13, civil.day - 40], zone)));
+      mixText(JSON.stringify(DATE_FUNCTIONS.get("DB.DATETIME")([civil.year, civil.month, civil.day, 2, 30, 15], zone)));
+      mixText(JSON.stringify(DATE_FUNCTIONS.get("DATEVALUE")([formatDay(days) + "T23:30:15.5+05:45"], zone)));
+      mixText(JSON.stringify(DATE_FUNCTIONS.get("DAYS")([instant, date], zone)));
+      mixText(JSON.stringify(DATE_FUNCTIONS.get("EDATE")([date, 1], zone)));
+      mixText(JSON.stringify(DATE_FUNCTIONS.get("EOMONTH")([date, -1], zone)));
+    }
+  }
   for (let cp = 0; cp <= 0x1ffff; cp++) {
     if (cp >= 0xd800 && cp <= 0xdfff) continue;
     const text = String.fromCodePoint(cp);
@@ -122,7 +145,8 @@ const operatorProgram = (code: string) => `(() => {
 const parsedOperators = JSON.parse(operatorVectors) as Record<string, unknown[]>;
 const parsedText = JSON.parse(textVectors) as Record<string, unknown[]>;
 const parsedCases = JSON.parse(unicodeCases) as { cases: unknown[] };
-const expectedChecks = ["operators", "unary", "functions", "conversions"].reduce((sum, key) => sum + parsedOperators[key]!.length, 0) + parsedText.functions!.length + parsedText.concat!.length + parsedCases.cases.length + 4;
+const parsedDates = JSON.parse(dateVectors) as Record<string, unknown[]>;
+const expectedChecks = ["operators", "unary", "functions", "conversions"].reduce((sum, key) => sum + parsedOperators[key]!.length, 0) + parsedText.functions!.length + parsedText.concat!.length + parsedCases.cases.length + parsedDates.dates!.length + parsedDates.eager!.length + parsedDates.lazy!.length + 4;
 
 async function runOperators(type: BrowserType, code: string = moduleSource) {
   const browser = await type.launch();

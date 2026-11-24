@@ -1,6 +1,6 @@
 # M3a formula evaluator: build plan
 
-Status: **approved by the product owner on 2026-11-23. PRs 1 to 3 are merged and PR 4 is in progress.** The behavior is defined by the approved [evaluator semantics](formula-semantics.md). If this plan and that design disagree, the design wins.
+Status: **approved by the product owner on 2026-11-23. PRs 1 to 4 are merged and PR 5 is in progress.** The behavior is defined by the approved [evaluator semantics](formula-semantics.md). If this plan and that design disagree, the design wins.
 
 ## Scope
 
@@ -34,7 +34,7 @@ Each one leaves the repo buildable, tested and above the coverage thresholds.
 - **Oracles** are written separately from the code they check, so a shared mistake can't pass both.
 - **Engines:** golden vectors run on V8, JavaScriptCore and SpiderMonkey through Playwright, with no new package. CI installs Chromium and WebKit today, so PR 1 adds Firefox to that install step. They compare values and fuel.
 - **Mutation:** each numeric and ordering rule gets a mutant test like the parser's, proving the suite can fail.
-- **Fuel:** only `SEARCH` charges inside its function so far. PR 7 charges every text function by argument and result length. The version 1 cost table stays provisional until PR 7 calibrates it against measured time. It freezes before any formula can be saved.
+- **Fuel:** only `SEARCH` charges inside its function so far. PR 7 charges every text function by argument and result length, and `MOD`, `CEILING` and `FLOOR` by the exponent gap of their exact decimal path. The version 1 cost table stays provisional until PR 7 calibrates it against measured time. It freezes before any formula can be saved.
 - **Performance:** PR 7 measures the 10,000-row warm and cold passes on the throttled phone profile against section 11. Timing runs are coordinated with other sessions on this machine.
 
 ## Review

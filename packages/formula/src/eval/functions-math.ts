@@ -1,6 +1,6 @@
 import { toNumber } from "./convert.ts";
 import { exp, ln, log10, logBase } from "./math.ts";
-import { canon, decimalOf, isSubnormal, powerOfTen, snap } from "./number.ts";
+import { binaryFraction, canon, decimalOf, isSubnormal, powerOfTen, snap } from "./number.ts";
 import { powerOf } from "./operators.ts";
 import { DATE_EMPTY, errorValue, isEmpty, isError, numberResult, type Value } from "./value.ts";
 
@@ -17,16 +17,16 @@ function numericArgs(args: readonly Value[], kinds: readonly Kind[]): number[] |
     if (kinds[i] === "number" && isEmpty(arg) && arg.date) return DATE_EMPTY;
   }
   const numbers: number[] = [];
-  for (let i = 0; i < args.length; i++) {
-    const n = toNumber(args[i]!);
+  for (const arg of args) {
+    const n = toNumber(arg);
     if (typeof n !== "number") return n;
-    if (kinds[i] !== "whole") {
-      numbers.push(n);
-      continue;
-    }
-    const whole = Math.trunc(snap(n));
+    numbers.push(n);
+  }
+  for (let i = 0; i < numbers.length; i++) {
+    if (kinds[i] !== "whole") continue;
+    const whole = Math.trunc(snap(numbers[i]!));
     if (!Number.isSafeInteger(whole)) return errorValue("#NUM!");
-    numbers.push(whole === 0 ? 0 : whole);
+    numbers[i] = whole === 0 ? 0 : whole;
   }
   return numbers;
 }
@@ -89,18 +89,45 @@ function modulo(a: number, b: number): Value {
   return finish(rest);
 }
 
-/** The multiple of s reached from n, in exact decimal arithmetic on their shortest decimals. */
-function exactMultiple(n: number, s: number, away: boolean): number {
-  const N = decimalOf(snap(n));
-  const S = decimalOf(s);
-  const low = Math.min(N.exponent, S.exponent);
-  const scaledN = BigInt(N.digits) * powerOfTen(N.exponent - low);
-  const scaledS = BigInt(S.digits) * powerOfTen(S.exponent - low);
+/**
+ * The multiple of s reached from n. An n that is already a multiple, apart from binary noise, stays put. Otherwise k
+ * rounds the exact decimal quotient, and the result never passes snap(n).
+ */
+function nearestMultiple(n: number, s: number, away: boolean): number {
+  const N = snap(n);
+  const S = snap(s);
+  const ratio = n / s;
+  // Below 1e13 a double quotient still resolves the fractions that snap keeps; above it, use the exact path.
+  if (ratio !== 0 && Math.abs(ratio) < 1e13) {
+    const near = snap(ratio);
+    if (near === Math.floor(near)) return N;
+  }
+  // Decimals for ordinary values; a subnormal's shortest decimal isn't its value, so it uses its exact binary value.
+  let scaledN: bigint;
+  let scaledS: bigint;
+  let decimalPower = 0;
+  if (isSubnormal(N) || isSubnormal(S)) {
+    const A = binaryFraction(N);
+    const B = binaryFraction(S);
+    scaledN = A.numerator << B.shift;
+    scaledS = B.numerator << A.shift;
+  } else {
+    const A = decimalOf(N);
+    const B = decimalOf(S);
+    decimalPower = Math.min(A.exponent, B.exponent);
+    scaledN = BigInt(A.digits) * powerOfTen(A.exponent - decimalPower);
+    scaledS = BigInt(B.digits) * powerOfTen(B.exponent - decimalPower);
+  }
   const whole = scaledN / scaledS;
   const k = away && scaledN % scaledS !== 0n ? whole + 1n : whole;
   if (k === 0n) return 0;
-  const size = canon(Number(`${k * scaledS}e${low}`));
-  return n < 0 ? -size : size;
+  let result: number;
+  if (k < 9007199254740992n) result = snap(Number(k) * Math.abs(S));
+  else if (isSubnormal(N) || isSubnormal(S)) result = Math.abs(N);
+  else result = Number(`${k * scaledS}e${decimalPower}`);
+  const size = Math.abs(N);
+  if (away ? result < size : result > size) result = size;
+  return n < 0 ? -result : result;
 }
 
 /** CEILING and FLOOR. `upward` is true for CEILING. */
@@ -113,7 +140,7 @@ function multiple(upward: boolean): MathFunction {
     const mode = count < 3 ? 0 : givenMode!;
     // For a negative N in the default mode, "up" is toward zero, so the multiple count rounds down.
     const useCeil = n < 0 && mode === 0 ? !upward : upward;
-    return numberResult(exactMultiple(n, s, useCeil));
+    return numberResult(nearestMultiple(n, s, useCeil));
   });
 }
 
