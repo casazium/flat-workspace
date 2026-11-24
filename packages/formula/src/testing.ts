@@ -1,3 +1,4 @@
+import { foldCodePoint, isLetter, isLetterOrMark, lowerCodePoint, titleCodePoint, upperCodePoint } from "./eval/unicode.ts";
 import type { Value } from "./eval/value.ts";
 import type { Node } from "./tree.ts";
 
@@ -127,4 +128,36 @@ export function checkCorpus(file: CorpusFile, pending: readonly string[], run: (
     if (!waiting.has(source) && !passes) problems.push(`wrong result: ${source}`);
   }
   return problems;
+}
+
+export type PlatformDifferences = Record<"upper" | "lower" | "fold" | "letter" | "letterOrMark" | "titleVsUpper", number[]>;
+
+const single = (text: string): number | null => {
+  const cp = text.codePointAt(0)!;
+  return String.fromCodePoint(cp).length === text.length ? cp : null;
+};
+
+/**
+ * Where the pinned tables differ from the running engine's own Unicode. Test code only: the engine is an independent
+ * source for the tables, and each engine's Unicode version has a reviewed list of expected differences.
+ */
+export function platformDifferences(): PlatformDifferences {
+  const found: PlatformDifferences = { upper: [], lower: [], fold: [], letter: [], letterOrMark: [], titleVsUpper: [] };
+  const letter = /^\p{L}$/u;
+  const letterOrMark = /^[\p{L}\p{M}]$/u;
+  for (let cp = 0; cp <= 0x10ffff; cp++) {
+    if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    const text = String.fromCodePoint(cp);
+    const upper = single(text.toUpperCase());
+    const lower = single(text.toLowerCase());
+    if (upper !== null && upper !== upperCodePoint(cp)) found.upper.push(cp);
+    if (lower !== null && lower !== lowerCodePoint(cp)) found.lower.push(cp);
+    if (letter.test(text) !== isLetter(cp)) found.letter.push(cp);
+    if (letterOrMark.test(text) !== isLetterOrMark(cp)) found.letterOrMark.push(cp);
+    if (titleCodePoint(cp) !== upperCodePoint(cp)) found.titleVsUpper.push(cp);
+    const folded = foldCodePoint(cp);
+    if (folded !== cp && !new RegExp(`^\\u{${cp.toString(16)}}$`, "iu").test(String.fromCodePoint(folded))) found.fold.push(cp);
+    if (folded === cp && lower !== null && lower !== cp && foldCodePoint(lower) !== cp) found.fold.push(cp);
+  }
+  return found;
 }

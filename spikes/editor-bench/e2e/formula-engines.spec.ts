@@ -9,7 +9,7 @@ import { chromium, expect, firefox, test, webkit, type BrowserType } from "@play
 
 const root = new URL("../../../packages/formula/", import.meta.url);
 const typed = readFileSync(new URL("src/eval/number.ts", root), "utf8");
-const strip = (text: string) => stripTypeScriptTypes(text).replace(/^import .*$/gm, "").replace(/^export /gm, "");
+const strip = (text: string) => stripTypeScriptTypes(text).replace(/^import [^;]*;$/gm, "").replace(/^export /gm, "");
 const typedMath = readFileSync(new URL("src/eval/math.ts", root), "utf8");
 const mathSource = strip(typedMath);
 const source = strip(typed);
@@ -49,18 +49,26 @@ const program = (code: string, vectorsJson: string, count: number, mathCode: str
   return { failures, hash: hash >>> 0 };
 })()`;
 
-const moduleSource = ["calendar", "number", "math", "value", "convert", "operators", "functions-math"]
+const unicodeTable = readFileSync(new URL("src/eval/unicode-v1.json", root), "utf8");
+const textVectors = readFileSync(new URL("fixtures/text-vectors.json", root), "utf8");
+const unicodeCases = readFileSync(new URL("fixtures/unicode-nfc-conformance.json", root), "utf8");
+const moduleSource = ["calendar", "number", "math", "value", "convert", "operators", "functions-math", "unicode", "functions-text"]
   .map((name) => strip(readFileSync(new URL(`src/eval/${name}.ts`, root), "utf8")).replace(/^import [^;]*;$/gm, ""))
   .join("\n");
 const operatorVectors = readFileSync(new URL("fixtures/operator-vectors.json", root), "utf8");
 
 /** Runs every operator, function and conversion vector, returning failures and a hash of all outputs. */
 const operatorProgram = (code: string) => `(() => {
+  const UNICODE_TABLE = ${unicodeTable};
   ${code}
   const v = ${operatorVectors};
-  const context = { promote: (days) => days * 86400000 + 18000000, offsetSeconds: () => -18000 };
-  let failures = 0, hash = 2166136261;
+  const textCases = ${textVectors};
+  const nfcCases = ${unicodeCases};
+  const context = { promote: (days) => days * 86400000 + 18000000, offsetSeconds: () => -18000, chargeText: (n) => { fuelUnits += Math.max(1, Math.ceil(n / 16)); }, chargeSearch: (n) => { fuelUnits += n; } };
+  let fuelUnits = 0;
+  let failures = 0, hash = 2166136261, checks = 0;
   const check = (got, want) => {
+    checks++;
     const text = JSON.stringify(got);
     if (text !== JSON.stringify(want) || Object.is(got, -0)) failures++;
     for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619);
@@ -69,7 +77,24 @@ const operatorProgram = (code: string) => `(() => {
   for (const [kind, x, want] of v.unary) check(kind === "neg" ? negate(x) : percent(x), want);
   for (const [name, args, want] of v.functions) check(MATH_FUNCTIONS.get(name)(args), want);
   for (const [kind, x, want] of v.conversions) check(kind === "number" ? toNumber(x) : kind === "logical" ? toLogical(x) : toText(x, context), want);
-  const count = v.operators.length + v.unary.length + v.functions.length + v.conversions.length;
+  for (const [name, args, want] of textCases.functions) check(TEXT_FUNCTIONS.get(name)(args, context), want);
+  for (const [a, b, want] of textCases.concat) check(concatenate([a, b], context), want);
+  for (const [source, want] of nfcCases.cases) check(nfc(source), want);
+  const cap = "a".repeat(32767);
+  check(concatenate([cap, "b"], context), { t: "error", code: "#VALUE!" });
+  check(concatenate(["a".repeat(32765) + "\\u1e79", "\\u032d"], context), { t: "error", code: "#VALUE!" });
+  check(TEXT_FUNCTIONS.get("REPT")(["\\u{16d67}", 65535], context), { t: "error", code: "#VALUE!" });
+  check(TEXT_FUNCTIONS.get("UPPER")([cap], context), "A".repeat(32767));
+  const count = checks;
+  const mixText = (text) => { for (let i = 0; i < text.length; i++) hash = Math.imul(hash ^ text.charCodeAt(i), 16777619); };
+  mixText(String(fuelUnits));
+  for (let cp = 0; cp <= 0x1ffff; cp++) {
+    if (cp >= 0xd800 && cp <= 0xdfff) continue;
+    const text = String.fromCodePoint(cp);
+    for (const name of ["UPPER", "LOWER", "PROPER"]) mixText(TEXT_FUNCTIONS.get(name)([text], context));
+    mixText(nfc(text));
+    mixText(foldKey(text));
+  }
   const view = new DataView(new ArrayBuffer(8));
   let state = 20261125;
   const next = () => { state = (state + 0x6d2b79f5) >>> 0; let t = state; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return (t ^ (t >>> 14)) >>> 0; };
@@ -93,6 +118,11 @@ const operatorProgram = (code: string) => `(() => {
   }
   return { failures, hash: hash >>> 0, count };
 })()`;
+
+const parsedOperators = JSON.parse(operatorVectors) as Record<string, unknown[]>;
+const parsedText = JSON.parse(textVectors) as Record<string, unknown[]>;
+const parsedCases = JSON.parse(unicodeCases) as { cases: unknown[] };
+const expectedChecks = ["operators", "unary", "functions", "conversions"].reduce((sum, key) => sum + parsedOperators[key]!.length, 0) + parsedText.functions!.length + parsedText.concat!.length + parsedCases.cases.length + 4;
 
 async function runOperators(type: BrowserType, code: string = moduleSource) {
   const browser = await type.launch();
@@ -145,7 +175,7 @@ test.describe("formula number engines", () => {
       if (inCi) expect(launched).toEqual(["chromium", "firefox", "webkit"]);
       else expect(launched.length).toBeGreaterThanOrEqual(1);
       for (const result of results) {
-        expect(result.count).toBeGreaterThanOrEqual(390);
+        expect(result.count).toBe(expectedChecks);
         expect({ failures: result.failures, hash: result.hash }).toEqual({ failures: 0, hash: results[0]!.hash });
       }
     });
@@ -159,6 +189,20 @@ test.describe("formula number engines", () => {
       expect(bad.failures).toBeGreaterThan(0);
       expect(bad.hash).not.toBe(good.hash);
     });
+  });
+
+  test.describe("text in the page", () => {
+    for (const [name, from, to] of [
+      ["a broken composition", "const blocked = out.length - 1 > starter && (lastClass === 0 || lastClass >= cc);", "const blocked = false;"],
+      ["the engine's own normalize", "badText() : produced(parts.join(\"\"))", "badText() : parts.join(\"\").normalize(\"NFD\")"],
+    ] as const) {
+      test(`${name} is caught`, async () => {
+        const [, type] = available[0]!;
+        expect(moduleSource).toContain(from);
+        const bad = await runOperators(type, moduleSource.replace(from, to));
+        expect(bad.failures).toBeGreaterThan(0);
+      });
+    }
   });
 
   test.describe("negative", () => {

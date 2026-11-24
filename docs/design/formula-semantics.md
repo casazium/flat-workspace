@@ -63,7 +63,7 @@ So `10.1-10` is exactly 0.1, a hundred `0.1`s minus `10` is 0 in any order, `1-1
 
 **Whole-number arguments** (counts, positions, digits, indexes, month offsets): `snap`, then truncate toward zero. A result outside the safe-integer range is `#NUM!`, checked before the function's own rules. `CEILING` and `FLOOR`'s mode is a whole-number argument. Exponents are not whole-number arguments.
 
-Numeric functions in this section return a **date-tagged Empty** when a Number-typed argument is date-tagged, so `ABS([Due]-[Start])` stays blank. The order is: Errors, then that rule, then type errors, then domain errors. `POWER` has exactly the `^` rules of section 4. A date-tagged Empty in a whole-number argument (digits, mode, count) is 0. Section 8 aggregates are exempt and use their own table.
+Numeric functions in this section return a **date-tagged Empty** when a Number-typed argument is date-tagged, so `ABS([Due]-[Start])` stays blank. The order is: Errors, then that rule, then type errors, then domain errors. `POWER` has exactly the `^` rules of section 4. A List in a numeric argument is `#VALUE!`, even when it holds an Error. A date-tagged Empty in a whole-number argument (digits, mode, count) is 0. Section 8 aggregates are exempt and use their own table.
 
 **Math library.** `exp`, `ln`, `log10` and non-integer `pow` are written from scratch in TypeScript, accurate to 1 ulp, and versioned with the language. Their arithmetic may use only `+ - * /`, `Math.sqrt`, `floor`, `ceil`, `trunc`, `abs` and typed-array or `DataView` bit access. Routing a value may also use `snap` from this section. `Math.pow`, `**`, `Math.exp`, `Math.log*`, `expm1`, `cbrt` and `hypot` are banned in the evaluator, by a test. No third-party math code is ported.
 
@@ -77,7 +77,7 @@ Numeric functions in this section return a **date-tagged Empty** when a Number-t
 | `ROUND(x;d=0)` | On canon's decimal digits, half away from zero. `ROUND(1.005;2)` is 1.01 |
 | `ROUNDUP`, `ROUNDDOWN`, `TRUNC` (x; d=0) | Same digit method: away from zero, toward zero, toward zero. `ROUNDDOWN(1.15;2)` is 1.15, and the digits are those of `String(snap(x))`. The spec's `TRUNC` syntax requires d but its text allows omitting it; d is optional |
 | `INT(x)` | Floor of `snap(x)` |
-| `CEILING`, `FLOOR` (N; S; M) | S defaults to +1, or −1 for negative N. N = 0 or S = 0 gives 0. Opposite signs are `#NUM!`. `q = snap(N/S)`. For N ≥ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). For N < 0 with M = 0, rounding is toward ±infinity as the standard says: `CEILING` uses floor(q), `FLOOR` ceil(q). With M ≠ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). Result is `canon(k×S)`, where k is the rounded q. If that lands on the wrong side of `canon(N)`, k moves one multiple the right way, and if it is still wrong the result is `canon(N)`. If N/S underflows to 0, the away-from-zero case gives `canon(S)` and the toward-zero case gives 0. If q overflows, the result is `canon(N)` |
+| `CEILING`, `FLOOR` (N; S; M) | S defaults to +1, or −1 for negative N. N = 0 or S = 0 gives 0. Opposite signs are `#NUM!`. Let q be the exact quotient of the shortest decimals of `snap(N)` and S, so binary noise in N can't move the result and an exact multiple stays put. For N ≥ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). For N < 0 with M = 0, rounding is toward ±infinity as the standard says: `CEILING` uses floor(q), `FLOOR` ceil(q). With M ≠ 0, `CEILING` uses ceil(q) and `FLOOR` floor(q). The result is `canon` of the exact decimal k×S, where k is the rounded q |
 | `MOD(a;b)` | b = 0 is `#DIV/0!`. Sign follows the divisor. Let A = `snap(a)` and B = `snap(b)`. If neither is subnormal and both have at most 14 significant digits, the exact decimal floored remainder of A and B. Else if a/b is non-zero, `|a/b| < 1e15` and `snap(a/b)` is an integer (no further `canon`), 0. Else JS `%` on a and b, adding b as a raw add if the signs differ. On any path, a result whose `canon` equals `canon(b)` is 0 |
 | `SIGN`, `ABS`, `PI`, `EXP` | As the standard |
 
@@ -89,9 +89,11 @@ All tables are generated from pinned Unicode data, with the version tied to the 
 
 - **Data version:** language version 1 pins one Unicode version and its CaseFolding (C and S), simple case mappings and NFC data, named in the decision 4 record.
 - **Equal, sort, group:** NFC, simple case fold, NFC, compare by code point. `ß` doesn't equal `SS`, and Turkish `İ` doesn't equal `i`.
-- **`SEARCH`:** returns the smallest position i for which some j has key(T[i..j)) = key(needle), where key is the equality key above, so it agrees with `=`.
+- **`SEARCH`:** returns the smallest position i for which some j has key(T[i..j)) = key(needle), where key is the equality key above, so it agrees with `=`. It charges fuel for its text arguments before normalizing them, then for each slice whose canonical decomposition has exactly the needle's multiset of code points. Exceeding the cell's fuel aborts the cell.
 - **Positions and `LEN`** count code points of NFC text.
-- **Cap:** any Text **produced** by a function, operator or conversion, including `&` and List to Text, over 32,767 code points of its NFC result is `#VALUE!`. If the summed operand lengths are within the cap, accept. Otherwise compute the exact NFC length, normalizing only the joins, before allocating the result. A long property value can be read, and `T` passes it through.
+- **Cap:** any Text **produced** by a function, operator or conversion, including `&` and List to Text, over 32,767 code points of its NFC result is `#VALUE!`. A canonical decomposition has at most 4 code points, so summed operand lengths over 4 times the cap are rejected without building the text. Otherwise the exact NFC result is computed and measured, because NFC of a join can be longer or shorter than its parts. A long property value can be read, and `T` passes it through.
+
+Except in `T`, Errors come first in every text function and in `&`: the leftmost Error operand, then the first Error item of the leftmost List holding one, before any conversion or argument check.
 
 | Function | Rule |
 | --- | --- |
@@ -100,13 +102,13 @@ All tables are generated from pinned Unicode data, with the version tied to the 
 | `REPLACE(T;s;n;new)` | s < 1 or n < 0 is `#VALUE!`; s past the end appends |
 | `FIND(needle;T;s=1)` | Exact code points, no wildcards. s < 1 or s > LEN+1 is `#VALUE!`. Empty needle returns s. Not found is `#VALUE!` |
 | `SEARCH(needle;T;s=1)` | As `FIND`, but folded. **No wildcards in version 1** |
-| `SUBSTITUTE(T;old;new;which)` | Left to right, non-overlapping. which < 1 is `#VALUE!`, checked first. Empty `old` returns T. which past the last occurrence returns T |
-| `REPT(T;n)` | n is converted first; n < 0 is `#VALUE!`; then empty T is `""` without looping |
+| `SUBSTITUTE(T;old;new;which)` | Left to right, non-overlapping. After Errors, which < 1 is `#VALUE!`, checked before T is converted. Empty `old` returns T. which past the last occurrence returns T |
+| `REPT(T;n)` | After Errors, n is converted first; n < 0 is `#VALUE!`; then empty T is `""` without looping |
 | `TRIM` | Removes leading and trailing U+0020 and collapses inner runs of it |
 | `UPPER`, `LOWER` | Pinned simple mappings, one code point to one, then NFC, so `LEN` can change |
-| `PROPER` | A letter after a character that is neither a letter nor a mark gets simple titlecase, others simple lowercase. `o'neil` is `O'Neil`, `2nd` is `2Nd` |
+| `PROPER` | A letter after a character that is neither a letter nor a mark gets simple titlecase. Every other code point gets simple lowercase. `o'neil` is `O'Neil`, `2nd` is `2Nd` |
 | `EXACT` | Code points of NFC text, case-sensitive |
-| `T(x)` | Text stays; anything else is `""`; an Error propagates |
+| `T(x)` | Text stays; anything else is `""`, including a List; an Error propagates |
 | `LEN` | Code points |
 | `CONCATENATE` | Same as `&` |
 | `VALUE(T)` | Trims U+0020. Accepts `[+-]? (D+ (. D+)? | . D+) ([eE] [+-]? D+)? %?`, with ASCII digits only. Everything else is `#VALUE!`, including `""`, `5.`, hex, `Infinity`, grouping, currency, times and dates **(differs)**. The number is range-checked before `%`: overflow or a non-zero value underflowing to 0 is `#NUM!` |

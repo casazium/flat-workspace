@@ -11,6 +11,7 @@
     "wholePowerDigit": 4,
     "transcendental": 256,
     "textPer16CodePoints": 1,
+    "searchCodePoint": 1,
     "listItem": 1,
     "dateField": 2,
     "zoneLookup": 4,

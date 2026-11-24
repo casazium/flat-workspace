@@ -89,13 +89,18 @@ function modulo(a: number, b: number): Value {
   return finish(rest);
 }
 
-/** k multiples of s, moved one multiple if rounding put it on the wrong side of the limit. */
-function onCorrectSide(k: number, s: number, limit: number, away: boolean): number {
-  const wrong = (r: number) => (away ? Math.abs(r) < Math.abs(limit) : Math.abs(r) > Math.abs(limit));
-  const result = canon(k * s);
-  if (!wrong(result)) return result;
-  const stepped = canon((away ? k + 1 : k - 1) * s);
-  return wrong(stepped) ? limit : stepped;
+/** The multiple of s reached from n, in exact decimal arithmetic on their shortest decimals. */
+function exactMultiple(n: number, s: number, away: boolean): number {
+  const N = decimalOf(snap(n));
+  const S = decimalOf(s);
+  const low = Math.min(N.exponent, S.exponent);
+  const scaledN = BigInt(N.digits) * powerOfTen(N.exponent - low);
+  const scaledS = BigInt(S.digits) * powerOfTen(S.exponent - low);
+  const whole = scaledN / scaledS;
+  const k = away && scaledN % scaledS !== 0n ? whole + 1n : whole;
+  if (k === 0n) return 0;
+  const size = canon(Number(`${k * scaledS}e${low}`));
+  return n < 0 ? -size : size;
 }
 
 /** CEILING and FLOOR. `upward` is true for CEILING. */
@@ -108,11 +113,7 @@ function multiple(upward: boolean): MathFunction {
     const mode = count < 3 ? 0 : givenMode!;
     // For a negative N in the default mode, "up" is toward zero, so the multiple count rounds down.
     const useCeil = n < 0 && mode === 0 ? !upward : upward;
-    const ratio = n / s;
-    if (ratio === 0) return useCeil ? canon(s) : 0;
-    if (!Number.isFinite(ratio)) return numberResult(canon(n));
-    const q = snap(ratio);
-    return numberResult(onCorrectSide(useCeil ? Math.ceil(q) : Math.floor(q), s, canon(n), useCeil));
+    return numberResult(exactMultiple(n, s, useCeil));
   });
 }
 

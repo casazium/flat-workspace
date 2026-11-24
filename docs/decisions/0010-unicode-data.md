@@ -20,8 +20,17 @@ Formula text must compare, search and change case identically on every engine an
 
 - The product owner approved Unicode-3.0 for this data on 2026-11-23.
 - The approval covers only Unicode Character Database files and tables generated from them, for CaseFolding (C and S), simple case mappings and NFC. It does not add Unicode-3.0 to the allowlist for packages or code.
-- Language version 1 pins one Unicode version. The pull request that imports the data records the version, source URLs and file hashes here.
-- The Unicode license notice ships with the generated tables and in the product's third-party notices.
+- Language version 1 pins Unicode 18.0.0, from `https://www.unicode.org/Public/18.0.0/ucd/`. The raw files stay out of the repository, and `packages/formula/tools/generate-unicode.ts` refuses any file whose SHA-256 differs:
+
+| File | SHA-256 |
+| --- | --- |
+| `UnicodeData.txt` | `0736451de439ae7baf1425136617da495e09ee5afbe6e394374db7009ea08950` |
+| `CaseFolding.txt` | `a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d` |
+| `CompositionExclusions.txt` | `c759b100e9ae8960ae6b50fc5765950a7581fd9f30d4ef95f68f25a6d97e818e` |
+| `NormalizationTest.txt` | `25a50d816764b04abfb4a646d3eb2b2a803284c3873d9a06757b94fe4513dde3` |
+| `license.txt` (`https://www.unicode.org/license.txt`) | `e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96` |
+
+- The Unicode license notice sits beside the generated tables as `unicode-v1.LICENSE.txt`, and must also appear in the product's third-party notices when those exist.
 - Changing the Unicode version requires a new language version.
 
 ## Consequences

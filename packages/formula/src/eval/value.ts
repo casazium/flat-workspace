@@ -24,6 +24,16 @@ export type Cell =
   | { kind: "updateRequired" }
   | { kind: "calculating" };
 
+/** Thrown when a cell runs out of fuel. It aborts the whole cell, so no function inside the cell can observe it. */
+export class CellFuelExhausted extends Error {
+  readonly total: number;
+
+  constructor(total: number) {
+    super("cell fuel exhausted");
+    this.total = total;
+  }
+}
+
 export const EMPTY: EmptyValue = Object.freeze({ t: "empty", date: false });
 export const DATE_EMPTY: EmptyValue = Object.freeze({ t: "empty", date: true });
 

@@ -4,8 +4,8 @@ import * as formula from "../index.ts";
 import { parseFormula } from "../parser.ts";
 import { references } from "../print.ts";
 import { checkCorpus, encodeValue, sameExpected, type CorpusFile } from "../testing.ts";
-import { FUEL_V1, textFuel } from "./fuel.ts";
-import { DATE_EMPTY, EMPTY, errorValue, isEmpty, isError, makeList, MAX_LIST_ITEMS, numberResult, REASON_CODES, type Scalar } from "./value.ts";
+import { createFuelMeter, FUEL_V1, textFuel } from "./fuel.ts";
+import { CellFuelExhausted, DATE_EMPTY, EMPTY, errorValue, isEmpty, isError, makeList, MAX_LIST_ITEMS, numberResult, REASON_CODES, type Scalar } from "./value.ts";
 
 const load = <T,>(file: string) => JSON.parse(readFileSync(new URL(`../../fixtures/${file}`, import.meta.url), "utf8")) as T;
 const file = load<CorpusFile>("corpus-expected.json");
@@ -41,7 +41,7 @@ describe("evaluator values, fuel and corpus harness", () => {
         languageVersion: 1,
         cellFuel: 1_000_000,
         passFuel: 200_000_000,
-        costs: { node: 1, propertyRead: 2, arithmetic: 1, nonIntegerAdd: 64, comparison: 1, wholePowerDigit: 4, transcendental: 256, textPer16CodePoints: 1, listItem: 1, dateField: 2, zoneLookup: 4, relationEdge: 1, rollupRow: 2 },
+        costs: { node: 1, propertyRead: 2, arithmetic: 1, nonIntegerAdd: 64, comparison: 1, wholePowerDigit: 4, transcendental: 256, textPer16CodePoints: 1, searchCodePoint: 1, listItem: 1, dateField: 2, zoneLookup: 4, relationEdge: 1, rollupRow: 2 },
       });
     });
 
@@ -125,6 +125,27 @@ describe("evaluator values, fuel and corpus harness", () => {
       for (const cost of [Number.NaN, Infinity, -1, 0, 1.5]) expect(() => textFuel(1, cost)).toThrow(RangeError);
     });
 
+    it("a meter aborts past its limit and reports the total including that charge", () => {
+      const meter = createFuelMeter(10);
+      meter.chargeSearch(10);
+      expect(meter.total).toBe(10);
+      let caught: unknown = null;
+      try {
+        meter.chargeText(17);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(CellFuelExhausted);
+      expect((caught as CellFuelExhausted).total).toBe(12);
+    });
+
+    it("a meter refuses invalid units and limits", () => {
+      const meter = createFuelMeter(10);
+      for (const units of [Number.NaN, -1, 0.5, Infinity]) expect(() => meter.chargeSearch(units)).toThrow(RangeError);
+      expect(meter.total).toBe(0);
+      for (const limit of [Number.NaN, -1, 0.5]) expect(() => createFuelMeter(limit)).toThrow(RangeError);
+    });
+
     it("a wrong tag, reason, sign or NaN does not match", () => {
       expect(checkCorpus(one({ empty: true }), [], () => DATE_EMPTY)).toEqual(["wrong result: a"]);
       expect(checkCorpus(one({ error: "#REF!" }), [], () => errorValue("#REF!", "cycle"))).toEqual(["wrong result: a"]);
@@ -135,7 +156,7 @@ describe("evaluator values, fuel and corpus harness", () => {
     });
 
     it("does not expose the evaluator from the package entry point before the Unicode gate", () => {
-      for (const name of ["evaluate", "canon", "snap", "add", "subtract", "makeList", "FUEL_V1"]) expect(Object.keys(formula)).not.toContain(name);
+      for (const name of ["evaluate", "canon", "snap", "add", "subtract", "makeList", "FUEL_V1", "nfc", "foldKey", "concatenate", "TEXT_FUNCTIONS", "MATH_FUNCTIONS"]) expect(Object.keys(formula)).not.toContain(name);
     });
   });
 
@@ -162,6 +183,13 @@ describe("evaluator values, fuel and corpus harness", () => {
     it("has fixed empties and all six reasons", () => {
       expect(Object.isFrozen(EMPTY) && Object.isFrozen(DATE_EMPTY)).toBe(true);
       expect(REASON_CODES).toEqual(["cycle", "depth", "deleted", "disabled", "fuel", "list-limit"]);
+    });
+
+    it("a default meter uses the cell budget, exactly at the limit", () => {
+      const meter = createFuelMeter();
+      meter.chargeSearch(FUEL_V1.cellFuel);
+      expect(meter.total).toBe(FUEL_V1.cellFuel);
+      expect(() => meter.chargeSearch(1)).toThrow(CellFuelExhausted);
     });
 
     it("charges text per started block of 16", () => {
