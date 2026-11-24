@@ -263,10 +263,16 @@ evaluate(input: {
   zone: ZoneData;
   maxLanguageVersion: number;
   budgets: { cellFuel: number; passFuel: number };
-  previous?: ReadonlyMap<CellKey, Cell>;  // the prior complete result
-  dirty?: readonly { rowId: string; propertyId: PropertyId }[];  // needs `previous`; ignored without it
+  previous?: EvaluationState;             // the prior pass's state; ignored unless its key matches this input's
+  dirty?: readonly { rowId: string; propertyId: PropertyId }[];  // stored values changed since `previous`
   graphStatus?: ReadonlyMap<PropertyId, GraphStatus>;  // M3c: server-computed, for database guests
-}): Map<CellKey, Cell>;  // always complete: every formula and rollup property x each row of its own database
+}): { cells: Map<CellKey, Cell>; state: EvaluationState };
+// `cells` is always complete: every formula and rollup property x each row of its own database.
+
+// Opaque to callers. `key` covers the read-set hash, principal, maxLanguageVersion, zone name and tzdata version,
+// budgets and the schema snapshot; a mismatch means a full pass. `signatures` holds, per property, its definition
+// rev, static state, parse result and (for a rollup) whether it is date-targeted.
+type EvaluationState = { key: string; cells: ReadonlyMap<CellKey, Cell>; signatures: ReadonlyMap<PropertyId, string>; nowUtcMs: number };
 
 type CellKey = `${string}\u0000${PropertyId}`;  // rowId, NUL, propertyId
 type RowSource = {
@@ -294,10 +300,14 @@ type ZoneData = { name: string; tzdataVersion: string; initialOffsetSec: number;
 
 - The evaluator runs on the latest complete sync checkpoint plus the local upload queue, never on a partly applied checkpoint.
 - A `databaseGuest` needs `graphStatus` and arrives in M3c. M3a evaluates members only. Stored source that fails to parse, which validation should prevent, is `#NAME?`.
-- A relation's text comes from the target database's designated title property in `schema`.
+- A relation's text comes from the target database's designated title property in `schema`. Every target's title is read, even after an Error, so a state on any target is noted whatever the edge order; the first Error in edge order is the result. A title that is itself a relation isn't followed and reads as Empty, so title reads never recurse.
+- Stored source names only its own database's properties. A reference to another database's property reads as `#REF!` with reason `deleted` and adds no graph edge.
+- A cell that reads a dependency in a non-value state and later runs out of fuel takes that state, since states outrank evaluation. Only reads evaluated before the abort count, so `[#X]&REPT(…)` and `REPT(…)&[#X]` can differ, as with any untaken branch.
+- A reader of an Error gets its code and reason unchanged, `cycle` and `fuel` included. It is an ordinary, catchable Error for the reader.
 - For a `rowOnlyGuest` it returns `notAvailable` for every formula and rollup cell without evaluating. The gate is here and in the server's sync scope, not in the UI.
 - Evaluation order is Kahn's algorithm on the condensed graph, taking the smallest UTF-16 property id first, then row ids in the same order.
-- **Dirty closure:** dependents through the property graph; every row whose edges reach a dirty row; every volatile cell when the clock changes; every cell of a property whose definition `rev` changed. Anything else copies `previous`.
+- **Dirty closure.** A cell is recomputed when it has no prior cell or its prior cell is `calculating`; when its property's signature changed (definition `rev`, static state, parse result, or a rollup's date-targeting, which can change through its target's definition); when it is volatile and the clock changed; or when it reads something that changed this pass. For a formula, that is any directly referenced property on its row that is a dirty stored value or a recomputed cell, or a relation whose edges are dirty or whose target rows' titles are. For a rollup, it is its relation's edges, or the target value on any related row, by the same rule. A static cell whose property's signature changed counts as changed for its readers, so a dependency becoming disabled, cyclic, too deep, absent or newer reaches them. Everything else copies `previous`. The caller lists every changed stored value, relation edges included, in `dirty`. A change to which rows are readable changes the read-set hash, so it gets a full pass. An incremental pass must equal a full pass whenever neither reaches `passFuel`. A cell left `calculating` by the budget is recomputed by the next pass, so a small budget spreads work over passes; reused cells don't count toward a pass's total. Tests check this over seeded random edits, including relation titles that are formulas and rollups of relations.
+- Static states (`updateRequired`, cycle, depth, disabled, and `calculating` for an absent definition) are recomputed every pass. They cost nothing and never read rows.
 - `cellFuel` is 1,000,000 and `passFuel` 200,000,000. Before starting a cell, if the pass total has reached `passFuel`, that cell and all later ones are `calculating`. A cell aborts when its own total exceeds `cellFuel`. A completed cell is never discarded. Fuel is charged before each operation. An aborted cell reports its total including the charge that crossed the limit, and that total counts toward the pass. The per-operation cost table, `fuel-costs.v1.json`, is committed with the first evaluator pull request, before any formula can be saved. Both are part of language version 1.
 
 ## 10. Language versions
@@ -312,6 +322,18 @@ type ZoneData = { name: string; tzdataVersion: string; initialOffsetSec: number;
 ## 11. Cost
 
 - **Fuel is per (row, property)**, charging only that cell's own work, from a cost table versioned with the language. A CI test asserts equal fuel across engines, not only equal values.
+- **Charges** (unit costs from `fuel-costs.v1.json`):
+  - Every tree node: `node`. A property reference: `propertyRead`. Reading a relation: `relationEdge` per target. A rollup: `rollupRow` per related row.
+  - Unary minus, percent and each arithmetic operator: `arithmetic`. A `+` or `-` with an operand that isn't a safe integer (non-integer, or beyond 2^53) also costs `nonIntegerAdd`, for the exact decimal path.
+  - Comparison: `comparison`, plus `listItem` per item of a List operand and text fuel on the operands' text size, since comparing text folds it. `DB.HAS` pays the same operand charges.
+  - Stored reads, before any work that grows with the value: text and URL pay text fuel on their size; multi-select pays `listItem` per stored id (option names are mapped once per pass); person pays `listItem` per name plus text fuel on the names.
+  - `^` and `POWER` with a whole exponent: `wholePowerDigit` per binary digit of the exponent. Otherwise, and for `EXP`, `LN`, `LOG` and `LOG10`: `transcendental`.
+  - `MOD`, `CEILING` and `FLOOR`: `arithmetic` × (1 + ⌊gap / 16⌋), where gap is the difference between the arguments' decimal exponents. Other math functions: `arithmetic`.
+  - `&` and every text function except `SEARCH`: text fuel on their arguments' size, before the call. A List counts each item's size plus 2 for the separator. `REPT` and `SUBSTITUTE` also pay text fuel on their output size, checked against the cap, before building it. `SEARCH` charges for its own work.
+  - Aggregates and `DB.HAS`: `listItem` per item, with a List counting its items.
+  - Date functions: `dateField`, plus `zoneLookup` per DateTime argument. `TODAY` adds one `zoneLookup`.
+  - Text fuel is one `textPer16CodePoints` per started block of 16 code points, and at least one.
+- The CI engine spec runs the corpus and a fixed workload of every function family, rollup kind, cycle, fuel abort, pass-budget cutoff and incremental pass on V8, JavaScriptCore and SpiderMonkey. Every engine must reach the hash pinned in `fixtures/evaluator-workload.json`, which covers every cell's value and fuel. Node checks the same hash in the unit tests.
 - One evaluation per (row, property) per pass.
 - A pass has a total fuel budget. Reaching it stops the pass, leaving remaining cells `calculating`. It never changes a computed value. A view that filters, sorts or groups on an uncomputed cell shows "calculating" as a whole, never a partial row set.
 - Lists are capped at 10,000 items. Exceeding it is `#VALUE!` with reason `list-limit`, never truncated, for any relation, `showAll` or flattened value. `REPT` and `SUBSTITUTE` check result size before allocating.

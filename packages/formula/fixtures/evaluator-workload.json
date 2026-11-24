@@ -1,0 +1,6 @@
+{
+  "note": "Every cell of every pass of evaluatorWorkload(), fuel included, hashed with FNV-1a. Node and all three browser engines must produce this. Regenerate only for a deliberate semantic or fuel change.",
+  "hash": 578569840,
+  "passes": 25,
+  "cells": 6750
+}

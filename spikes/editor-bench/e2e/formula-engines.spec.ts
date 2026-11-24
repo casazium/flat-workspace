@@ -60,6 +60,54 @@ const moduleSource = ["calendar", "number", "math", "value", "convert", "operato
   .join("\n");
 const operatorVectors = readFileSync(new URL("fixtures/operator-vectors.json", root), "utf8");
 
+/**
+ * The whole evaluator as real ES modules, served from a routed origin: each file has its types stripped, `.ts`
+ * imports pointed at `.js`, JSON imports inlined (import attributes aren't in every engine yet) and the two schema
+ * values it needs served as their own module.
+ */
+const sourceRoot = new URL("src/", root);
+const schemaRoot = new URL("../schema/src/", root);
+const maxSourceUnits = /export const MAX_FORMULA_SOURCE_UNITS = ([0-9_]+);/.exec(readFileSync(new URL("index.ts", schemaRoot), "utf8"))![1];
+const schemaModule = `${stripTypeScriptTypes(readFileSync(new URL("names.ts", schemaRoot), "utf8"))}\nexport const MAX_FORMULA_SOURCE_UNITS = ${maxSourceUnits};`;
+const JSON_IMPORT = /^import (\w+) from "(\.\/[^"]+\.json)" with \{ type: "json" \};$/gm;
+
+function servedModule(path: string, edit: (text: string) => string = (text) => text): string {
+  const file = new URL(path, sourceRoot);
+  return stripTypeScriptTypes(edit(readFileSync(file, "utf8")))
+    .replace(JSON_IMPORT, (_, name: string, json: string) => `const ${name} = ${readFileSync(new URL(json, file), "utf8")};`)
+    .replace(/from "@workspace\/schema"/g, 'from "/schema.js"')
+    .replace(/from "(\.\.?\/[^"]+)\.ts"/g, 'from "$1.js"');
+}
+
+const corpusJson = readFileSync(new URL("fixtures/corpus-expected.json", root), "utf8");
+const workload = JSON.parse(readFileSync(new URL("fixtures/evaluator-workload.json", root), "utf8")) as { hash: number; passes: number; cells: number };
+type EvaluatorRun = { problems: string[]; hash: number; passes: number; cells: number; engine: string };
+
+/** Runs the corpus and the pinned workload in one engine. `edits` changes a source file before it is served. */
+async function runEvaluator(type: BrowserType, edits: Record<string, (text: string) => string> = {}): Promise<EvaluatorRun> {
+  const browser = await type.launch();
+  try {
+    const page = await browser.newPage();
+    await page.route("http://formula.test/**", (route) => {
+      const path = new URL(route.request().url()).pathname.slice(1);
+      if (path === "") return route.fulfill({ contentType: "text/html", body: "<!doctype html><title>formula</title>" });
+      if (path === "schema.js") return route.fulfill({ contentType: "text/javascript", body: schemaModule });
+      const typed = path.replace(/\.js$/, ".ts");
+      return route.fulfill({ contentType: "text/javascript", body: servedModule(typed, edits[typed]) });
+    });
+    await page.goto("http://formula.test/");
+    const result = (await page.evaluate(`(async () => {
+      const { evaluatorWorkload, runCorpusFormula } = await import("/evaluator-testing.js");
+      const { checkCorpus } = await import("/testing.js");
+      const problems = checkCorpus(${corpusJson}, [], (text, context) => runCorpusFormula(context, text));
+      return { problems, ...evaluatorWorkload() };
+    })()`)) as Omit<EvaluatorRun, "engine">;
+    return { ...result, engine: type.name() };
+  } finally {
+    await browser.close();
+  }
+}
+
 /** Runs every operator, function and conversion vector, returning failures and a hash of all outputs. */
 const operatorProgram = (code: string) => `(() => {
   const UNICODE_TABLE = ${unicodeTable};
@@ -272,6 +320,36 @@ test.describe("formula number engines", () => {
         expect(bad.hash).not.toBe(good.hash);
       });
     }
+  });
+
+  test.describe("the evaluator", () => {
+    test("every engine evaluates the corpus and reaches the pinned workload hash, fuel included", async () => {
+      test.setTimeout(120_000);
+      const results = [];
+      for (const [, type] of available) results.push(await runEvaluator(type));
+      const launched = results.map((r) => r.engine).sort();
+      if (inCi) expect(launched).toEqual(["chromium", "firefox", "webkit"]);
+      else expect(launched.length).toBeGreaterThanOrEqual(1);
+      for (const result of results) expect({ engine: result.engine, problems: result.problems, hash: result.hash, passes: result.passes, cells: result.cells }).toEqual({ engine: result.engine, problems: [], hash: workload.hash, passes: workload.passes, cells: workload.cells });
+    });
+
+    test("a wrong stored-value rule is caught by the corpus and the hash", async () => {
+      const [, type] = available[0]!;
+      const from = "return raw === true;";
+      expect(readFileSync(new URL("eval/evaluate.ts", sourceRoot), "utf8")).toContain(from);
+      const bad = await runEvaluator(type, { "eval/evaluate.ts": (text) => text.replace(from, "return raw !== true;") });
+      expect(bad.problems.length).toBeGreaterThan(0);
+      expect(bad.hash).not.toBe(workload.hash);
+    });
+
+    test("a fuel change alone moves the hash, though every value stays the same", async () => {
+      const [, type] = available[0]!;
+      const from = "if (size > MAX_INPUT_CODE_POINTS) return badText();\n  sink.chargeText(size);\n  return produced(text.repeat(count));";
+      expect(readFileSync(new URL("eval/functions-text.ts", sourceRoot), "utf8")).toContain(from);
+      const bad = await runEvaluator(type, { "eval/functions-text.ts": (text) => text.replace(from, "if (size > MAX_INPUT_CODE_POINTS) return badText();\n  return produced(text.repeat(count));") });
+      expect(bad.problems).toEqual([]);
+      expect(bad.hash).not.toBe(workload.hash);
+    });
   });
 
   test.describe("edge cases", () => {

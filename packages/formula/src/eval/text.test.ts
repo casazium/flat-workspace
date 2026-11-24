@@ -154,6 +154,23 @@ describe("text functions and pinned Unicode", () => {
       expect(platformDifferences()).toEqual(allowed[version]);
     }, 60_000);
 
+    it("charges REPT and SUBSTITUTE for their output before building it", () => {
+      const cost = (name: string, limit: number, ...args: Value[]) => {
+        const { meter, context: cell } = metered(limit);
+        try {
+          return [TEXT_FUNCTIONS.get(name)!(args, cell), meter.total];
+        } catch (error) {
+          return [(error as Error).name, meter.total];
+        }
+      };
+      expect(cost("REPT", Infinity, "ab", 3)).toEqual(["ababab", 1]);
+      expect(cost("REPT", Infinity, "a", 4000)).toEqual(["a".repeat(4000), 250]);
+      expect(cost("REPT", Infinity, "a", 0)).toEqual(["", 0]);
+      expect(cost("SUBSTITUTE", Infinity, "aaaa", "a", "bbbbbbbb")).toEqual(["b".repeat(32), 2]);
+      expect(cost("SUBSTITUTE", Infinity, "abc", "x", "y")).toEqual(["abc", 0]);
+      expect(cost("REPT", 100, "a", 4000)[1]).toBe(250);
+    });
+
     it("pins SEARCH's fuel", () => {
       const cost = (...args: Value[]) => {
         const { meter, context: cell } = metered(Infinity);

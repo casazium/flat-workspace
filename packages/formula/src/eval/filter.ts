@@ -23,7 +23,7 @@ const result = (match: boolean): FilterResult => ({ match });
 const DAY_TEXT = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
 const INSTANT_TEXT = /^([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(?:\.([0-9]+))?([Zz]|[+-][0-9]{2}:[0-9]{2})$/;
 
-function decodeDay(text: string): DateValue | null {
+export function decodeDay(text: string): DateValue | null {
   const match = DAY_TEXT.exec(text);
   if (match === null) return null;
   const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])];
@@ -32,7 +32,7 @@ function decodeDay(text: string): DateValue | null {
   return days < MIN_DAY || days > MAX_DAY ? null : { t: "date", days };
 }
 
-function decodeInstant(text: string): DateTimeValue | null {
+export function decodeInstant(text: string): DateTimeValue | null {
   const match = INSTANT_TEXT.exec(text);
   if (match === null) return null;
   const [year, month, day, hour, minute, second] = match.slice(1, 7).map(Number) as [number, number, number, number, number, number];

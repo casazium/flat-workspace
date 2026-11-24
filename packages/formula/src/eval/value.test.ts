@@ -45,9 +45,9 @@ describe("evaluator values, fuel and corpus harness", () => {
       });
     });
 
-    it("has one expected value for every corpus formula, and the pending list is consistent", () => {
+    it("has one expected value for every corpus formula, and nothing is still pending", () => {
       expect(Object.keys(expected).sort()).toEqual(corpus.map((c) => c.source).sort());
-      expect(checkCorpus(file, pending, null)).toEqual([]);
+      expect(pending).toEqual([]);
     });
 
     it("declares every property the corpus reads, with a row value decoded by its type", () => {

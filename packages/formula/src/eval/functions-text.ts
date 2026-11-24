@@ -184,7 +184,8 @@ export function findFolded(needle: string, text: string): number {
   return typeof found === "number" ? found : 0;
 }
 
-function substitute(text: string, old: string, replacement: string, which: number | null): Value {
+/** REPT and SUBSTITUTE can return far more than they take, so each pays for its output's size before building it. */
+function substitute(text: string, old: string, replacement: string, which: number | null, sink: FuelSink): Value {
   if (old.length === 0) return produced(text);
   const points = codePoints(text);
   const target = codePoints(old);
@@ -197,7 +198,9 @@ function substitute(text: string, old: string, replacement: string, which: numbe
     if (which !== null) break;
   }
   if (found.length === 0) return produced(text);
-  if (points.length + found.length * (codePointLength(replacement) - target.length) > MAX_INPUT_CODE_POINTS) return badText();
+  const size = points.length + found.length * (codePointLength(replacement) - target.length);
+  if (size > MAX_INPUT_CODE_POINTS) return badText();
+  sink.chargeText(size);
   const parts: string[] = [];
   let position = 0;
   for (const index of found) {
@@ -208,9 +211,11 @@ function substitute(text: string, old: string, replacement: string, which: numbe
   return joinParts(parts);
 }
 
-function repeat(text: string, count: number): Value {
+function repeat(text: string, count: number, sink: FuelSink): Value {
   if (text.length === 0 || count === 0) return "";
-  if (count * codePointLength(text) > MAX_INPUT_CODE_POINTS) return badText();
+  const size = count * codePointLength(text);
+  if (size > MAX_INPUT_CODE_POINTS) return badText();
+  sink.chargeText(size);
   return produced(text.repeat(count));
 }
 
@@ -262,8 +267,8 @@ export function concatenate(args: readonly Value[], context: DateContext): Value
   return joinParts(parts);
 }
 
-const substituteArguments = textFunction(["text", "text", "text", "whole"], ([text, old, replacement, which], count) =>
-  substitute(text as string, old as string, replacement as string, count < 4 ? null : (which as number)),
+const substituteArguments = textFunction(["text", "text", "text", "whole"], ([text, old, replacement, which], count, context) =>
+  substitute(text as string, old as string, replacement as string, count < 4 ? null : (which as number), context),
 );
 
 export const TEXT_FUNCTIONS: ReadonlyMap<string, TextFunction> = new Map<string, TextFunction>([
@@ -308,7 +313,7 @@ export const TEXT_FUNCTIONS: ReadonlyMap<string, TextFunction> = new Map<string,
       if (typeof count !== "number") return count;
       if (count < 0) return badText();
       const text = textArgument(args[0]!, context);
-      return typeof text === "string" ? repeat(text, count) : text;
+      return typeof text === "string" ? repeat(text, count, context) : text;
     },
   ],
   [
