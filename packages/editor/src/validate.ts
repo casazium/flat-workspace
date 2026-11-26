@@ -10,6 +10,8 @@ export class DocumentError extends Error {
 
 /** Non-empty and not only whitespace: used for ids that other systems anchor to. */
 const nonBlank = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
+/** A safe URL that a browser fetches over the web: http or https, never mailto. */
+export const isWebUrl = (v: unknown): v is string => isSafeUrl(v) && /^https?:/i.test(v);
 const nullOrString = (v: unknown): boolean => v === null || typeof v === "string";
 const nullOrCount = (v: unknown): boolean => v === null || (Number.isSafeInteger(v) && (v as number) >= 0);
 
@@ -56,14 +58,19 @@ export function checkNodeLocal(node: PMNode, at = node.type.name): void {
       if (typeof attrs["checked"] !== "boolean") throw new DocumentError(`${at}: checked must be a boolean`);
       break;
     case "image":
+      if (attrs["url"] !== null && attrs["url"] !== undefined) {
+        if (attrs["attachmentId"] !== null && attrs["attachmentId"] !== undefined) throw new DocumentError(`${at}: an image has an attachmentId or a url, not both`);
+        if (!isWebUrl(attrs["url"])) throw new DocumentError(`${at}: url must be an http or https URL`);
+      } else if (!nonBlank(attrs["attachmentId"])) {
+        throw new DocumentError(`${at}: attachmentId is required, or a url for an image from the web`);
+      }
+      if (typeof attrs["alt"] !== "string") throw new DocumentError(`${at}: alt must be a string`);
+      if (!nullOrCount(attrs["width"])) throw new DocumentError(`${at}: width must be null or a non-negative integer`);
+      break;
     case "file":
       if (!nonBlank(attrs["attachmentId"])) throw new DocumentError(`${at}: attachmentId is required`);
-      if (node.type.name === "image") {
-        if (!nullOrCount(attrs["width"])) throw new DocumentError(`${at}: width must be null or a non-negative integer`);
-      } else {
-        if (!nonBlank(attrs["name"])) throw new DocumentError(`${at}: name is required`);
-        if (!nullOrCount(attrs["size"])) throw new DocumentError(`${at}: size must be null or a non-negative integer`);
-      }
+      if (!nonBlank(attrs["name"])) throw new DocumentError(`${at}: name is required`);
+      if (!nullOrCount(attrs["size"])) throw new DocumentError(`${at}: size must be null or a non-negative integer`);
       break;
     case "callout":
       if (!nullOrString(attrs["icon"])) throw new DocumentError(`${at}: icon must be null or a string`);
