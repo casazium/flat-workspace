@@ -64,7 +64,8 @@ describe("adversarial generators and work counters", () => {
           }
           expect(measuredCount).toBe(GENERATORS.length);
           expect(problems).toEqual([]);
-        });
+          // Async now, so the default 20-second test timeout applies; a CI runner takes about 25 seconds here.
+        }, 300_000);
       }
     }
 
