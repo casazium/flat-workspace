@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { because } from "./reasons.ts";
 import { basename, dirname, extension, joinPath, normalizeImportPath, stem } from "./paths.ts";
 import { Reporter } from "./report.ts";
 import { clean, decodeText, idOf, isClean, sha256 } from "./text.ts";
 
 const ok = (p: string) => {
   const r = normalizeImportPath(p);
-  if (!r.ok) throw new Error(r.reason);
+  if (!r.ok) throw new Error(r.reason.text);
   return r.path;
 };
 
@@ -33,9 +34,9 @@ describe("paths, text and report", () => {
       const r = new Reporter("f.md");
       r.add("p", "exact", { line: 1 });
       r.add("p", "exact", { line: 2 });
-      r.add("p", "approximate", { reason: "x", preserved: "kept" });
+      r.add("p", "approximate", { reason: because("raw-html"), preserved: "kept" });
       expect(r.toItems()).toEqual([
-        { file: "f.md", construct: "p", outcome: "approximate", count: 1, sampleLines: [], reason: "x", preserved: ["kept"] },
+        { file: "f.md", construct: "p", outcome: "approximate", count: 1, sampleLines: [], reason: "raw HTML kept as text", code: "raw-html", preserved: ["kept"] },
         { file: "f.md", construct: "p", outcome: "exact", count: 2, sampleLines: [1, 2] },
       ]);
     });
@@ -45,7 +46,7 @@ describe("paths, text and report", () => {
       const b = new Reporter("g");
       a.add("x", "exact", { line: 1 });
       b.add("x", "exact", { line: 2 });
-      b.add("y", "skipped", { reason: "r", preserved: "p" });
+      b.add("y", "skipped", { reason: because("styling"), preserved: "p" });
       b.add("z", "approximate", { preserved: "q" });
       a.add("z", "approximate", { preserved: "o" });
       a.merge(b.toItems());
@@ -81,7 +82,7 @@ describe("paths, text and report", () => {
     ])("refuses %j", (path, reason) => {
       const r = normalizeImportPath(path);
       expect(r.ok).toBe(false);
-      if (!r.ok) expect(r.reason).toContain(reason);
+      if (!r.ok) expect(r.reason.text).toContain(reason);
     });
 
     it("refuses a non-string path", () => {
@@ -128,10 +129,10 @@ describe("paths, text and report", () => {
       const a = new Reporter("f");
       const b = new Reporter("f");
       a.add("b", "exact");
-      a.add("a", "skipped", { reason: "z" });
-      a.add("a", "skipped", { reason: "y" });
-      b.add("a", "skipped", { reason: "y" });
-      b.add("a", "skipped", { reason: "z" });
+      a.add("a", "skipped", { reason: because("styling") });
+      a.add("a", "skipped", { reason: because("cdata") });
+      b.add("a", "skipped", { reason: because("cdata") });
+      b.add("a", "skipped", { reason: because("styling") });
       b.add("b", "exact");
       expect(a.toItems()).toEqual(b.toItems());
     });

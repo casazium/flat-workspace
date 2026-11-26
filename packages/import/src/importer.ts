@@ -4,6 +4,7 @@ import { DocBuilder, safeHref, type LinkTarget } from "./build.ts";
 import { LIMITS } from "./limits.ts";
 import { basename, dirname, extension, normalizeImportPath, stem } from "./paths.ts";
 import { ParsePool } from "./pool.ts";
+import { because, type Reason } from "./reasons.ts";
 import { compareItems, Reporter } from "./report.ts";
 import { clean, decodeText, idOf, sha256 } from "./text.ts";
 import type { JobResult } from "./worker/handler.ts";
@@ -42,7 +43,7 @@ function admit(input: ImportInput, report: Reporter[]): Entry[] {
   const folderNames = new Set<string>();
   for (const file of sorted) {
     if ((counts.get(file.path) ?? 0) > 1) {
-      fileReport(file.path).add("path", "skipped", { reason: "the same path appears more than once" });
+      fileReport(file.path).add("path", "skipped", { reason: because("path-duplicate") });
       continue;
     }
     const normal = normalizeImportPath(file.path);
@@ -52,17 +53,17 @@ function admit(input: ImportInput, report: Reporter[]): Entry[] {
     }
     const segments = normal.path.split("/");
     if (normal.path.length > LIMITS.pathChars || segments.length > LIMITS.pathSegments) {
-      fileReport(file.path.slice(0, 200)).add("path", "skipped", { reason: "path is too long or too deep" });
+      fileReport(file.path.slice(0, 200)).add("path", "skipped", { reason: because("path-too-long") });
       continue;
     }
     const format = formatOf(normal.path);
     const newFolders = format === null ? [] : segments.slice(0, -1).map((_, i) => segments.slice(0, i + 1).join("/")).filter((d) => !folderNames.has(d));
     if (folderNames.size + newFolders.length > LIMITS.folders) {
-      fileReport(normal.path).add("path", "skipped", { reason: "import has too many folders" });
+      fileReport(normal.path).add("path", "skipped", { reason: because("import-too-many-folders") });
       continue;
     }
     if (entries.length >= LIMITS.files || total + file.bytes.length > LIMITS.totalBytes) {
-      fileReport(normal.path).add("file", "skipped", { reason: "import is too large" });
+      fileReport(normal.path).add("file", "skipped", { reason: because("import-too-large") });
       continue;
     }
     for (const d of newFolders) folderNames.add(d);
@@ -74,35 +75,35 @@ function admit(input: ImportInput, report: Reporter[]): Entry[] {
     if ((seen.get(entry.path) ?? 0) > 1) {
       // A file already at its normal name keeps its id, so adding a colliding file later doesn't change it.
       if (entry.raw !== entry.path) entry.idParts = ["raw", entry.raw];
-      fileReport(entry.path).add("path", "approximate", { reason: "different paths normalize to the same name" });
+      fileReport(entry.path).add("path", "approximate", { reason: because("path-same-after-normalizing") });
     }
   }
   const lower = new Map<string, number>();
   for (const entry of entries) lower.set(entry.path.toLowerCase(), (lower.get(entry.path.toLowerCase()) ?? 0) + 1);
   for (const entry of entries) {
     if ((lower.get(entry.path.toLowerCase()) ?? 0) > 1 && (seen.get(entry.path) ?? 0) === 1) {
-      fileReport(entry.path).add("path", "approximate", { reason: "paths differ only by case" });
+      fileReport(entry.path).add("path", "approximate", { reason: because("path-same-but-case") });
     }
   }
   return entries;
 }
 
-function fallbackPage(entry: Entry, reason: string, keepSource = true): ParsedFile | null {
+function fallbackPage(entry: Entry, cause: Reason, keepSource = true): ParsedFile | null {
   const report = new Reporter(entry.path);
   if (!keepSource || entry.bytes.length > LIMITS.fallbackBytes) {
-    report.add("file", "skipped", { reason: `${reason}; too large to keep as text` });
+    report.add("file", "skipped", { reason: because("file-dropped", { cause: cause.text }) });
     return { kind: "page", path: entry.path, title: clean(stem(entry.path)), properties: Object.create(null), blocks: [], report: report.toItems() };
   }
-  report.add("file", "failed", { reason: `${reason}; source kept as text` });
+  report.add("file", "failed", { reason: because("file-kept-as-text", { cause: cause.text }) });
   const blocks: Block[] = [{ k: "code", language: null, text: decodeText(entry.bytes).text }];
   return { kind: "page", path: entry.path, title: clean(stem(entry.path)), properties: Object.create(null), blocks, report: report.toItems() };
 }
 
-const overLimit = (entry: Entry): string | null => {
+const overLimit = (entry: Entry): Reason | null => {
   const size = entry.bytes.length;
-  if (entry.format === "markdown" && size > LIMITS.markdownBytes) return `larger than ${LIMITS.markdownBytes} bytes`;
-  if (entry.format === "html" && size > LIMITS.htmlBytes) return `larger than ${LIMITS.htmlBytes} bytes`;
-  if (entry.format === "csv" && size > LIMITS.csvBytes) return `larger than ${LIMITS.csvBytes} bytes`;
+  if (entry.format === "markdown" && size > LIMITS.markdownBytes) return because("file-too-large", { bytes: LIMITS.markdownBytes });
+  if (entry.format === "html" && size > LIMITS.htmlBytes) return because("file-too-large", { bytes: LIMITS.htmlBytes });
+  if (entry.format === "csv" && size > LIMITS.csvBytes) return because("file-too-large", { bytes: LIMITS.csvBytes });
   return null;
 };
 
@@ -134,7 +135,7 @@ async function parseAll(entries: readonly Entry[], workers: number, poolOptions:
       buffered -= result.ok ? result.cost : 0;
       if (exhausted || held + cost > LIMITS.importOutputCost) {
         exhausted = true;
-        parsed.set(entry, fallbackPage(entry, "import output is too large", false)!);
+        parsed.set(entry, fallbackPage(entry, because("import-output-too-large"), false)!);
       } else {
         held += cost;
         parsed.set(entry, result.ok ? result.file : fallbackPage(entry, result.reason)!);
@@ -168,7 +169,7 @@ async function parseAll(entries: readonly Entry[], workers: number, poolOptions:
   } finally {
     await pool.close();
   }
-  for (const entry of toRun) if (!parsed.has(entry)) parsed.set(entry, fallbackPage(entry, "import output is too large", false)!);
+  for (const entry of toRun) if (!parsed.has(entry)) parsed.set(entry, fallbackPage(entry, because("import-output-too-large"), false)!);
   return parsed;
 }
 
@@ -307,7 +308,7 @@ export async function importFiles(input: ImportInput, options: ImportOptions = {
     reports.push(report);
     if (file.kind === "database") {
       if (!admittedDatabases.has(entry)) {
-        report.add("file", "skipped", { reason: "import has too many database cells" });
+        report.add("file", "skipped", { reason: because("import-too-many-cells") });
         continue;
       }
       for (const column of file.columns) Property.parse(column.property);
@@ -362,7 +363,7 @@ function buildPage(entry: Entry, file: ParsedPage, id: string, parentId: string 
     const built = new DocBuilder({ pageId: id, resolve, report }).build(file.blocks);
     doc = parseDoc(built).toJSON();
   } catch (error) {
-    report.add("file", "failed", { reason: `couldn't build the page: ${(error as Error).message}`.slice(0, 200) });
+    report.add("file", "failed", { reason: because("page-build-failed", { message: (error as Error).message }) });
     const source = clean(decodeText(entry.bytes).text);
     const fallback = { type: "doc", content: [{ type: "code", attrs: { id: idOf("b", id, "0") }, ...(source ? { content: [{ type: "text", text: source }] } : {}) }] };
     doc = parseDoc(fallback).toJSON();

@@ -1,4 +1,5 @@
 import { LIMITS } from "../limits.ts";
+import { because, type Reason } from "../reasons.ts";
 import { readCsv } from "../readers/csv.ts";
 import { readHtml } from "../readers/html.ts";
 import { readMarkdown } from "../readers/markdown.ts";
@@ -7,7 +8,7 @@ import { decodeText } from "../text.ts";
 import type { ParsedFile, ParseJob } from "../types.ts";
 
 /** One file through its reader. Never throws: a failure is a value, so the parent can use the fallback. */
-export type JobResult = { ok: true; file: ParsedFile; cost: number } | { ok: false; reason: string; backstop: boolean };
+export type JobResult = { ok: true; file: ParsedFile; cost: number } | { ok: false; reason: Reason; backstop: boolean };
 
 const OBJECT_COST = 400;
 
@@ -44,8 +45,8 @@ export function parseJob(job: ParseJob): ParsedFile {
   if (decoded.replaced || decoded.encoding !== "utf-8") {
     const note = new Reporter(job.path);
     note.merge(file.report);
-    if (decoded.replaced) note.add("encoding", "approximate", { reason: "invalid UTF-8 replaced" });
-    else note.add("encoding", "exact", { reason: decoded.encoding });
+    if (decoded.replaced) note.add("encoding", "approximate", { reason: because("encoding-replaced") });
+    else note.add("encoding", "exact", { reason: because("encoding-detected", { encoding: decoded.encoding }) });
     file.report = note.toItems();
   }
   return file;
@@ -55,9 +56,9 @@ export function handleJob(job: ParseJob): JobResult {
   try {
     const file = parseJob(job);
     const cost = estimateCost(file);
-    if (cost > LIMITS.fileOutputCost) return { ok: false, reason: "parsed result too large", backstop: false };
+    if (cost > LIMITS.fileOutputCost) return { ok: false, reason: because("parse-too-large"), backstop: false };
     return { ok: true, file, cost };
   } catch (error) {
-    return { ok: false, reason: error instanceof RangeError ? "nested too deeply to parse" : (error as Error).message, backstop: false };
+    return { ok: false, reason: error instanceof RangeError ? because("parse-too-deep") : because("parse-error", { message: (error as Error).message }), backstop: false };
   }
 }

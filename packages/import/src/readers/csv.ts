@@ -1,3 +1,4 @@
+import { because, type Reason } from "../reasons.ts";
 import type { Property } from "@workspace/schema";
 import { LIMITS } from "../limits.ts";
 import { extension, stem } from "../paths.ts";
@@ -171,17 +172,17 @@ function columnNames(header: readonly string[], width: number, report: Reporter)
     let name = sanitizeName(original);
     if (original === "") {
       name = `Column ${i + 1}`;
-      report.add("header", "approximate", { reason: i < header.length ? "blank column name" : "row longer than the header" });
+      report.add("header", "approximate", { reason: i < header.length ? because("header-blank") : because("header-row-longer") });
     } else if (name === "") {
       name = `Column ${i + 1}`;
-      report.add("header", "approximate", { reason: "column name has no visible characters", preserved: original });
+      report.add("header", "approximate", { reason: because("header-invisible"), preserved: original });
     } else if (name !== original) {
-      report.add("header", "approximate", { reason: "column name adjusted", preserved: original });
+      report.add("header", "approximate", { reason: because("header-adjusted"), preserved: original });
     }
     if (used.has(name)) {
       let k = 2;
       while (used.has(withSuffix(name, k))) k++;
-      report.add("header", "approximate", { reason: "duplicate column name", preserved: name });
+      report.add("header", "approximate", { reason: because("header-duplicate"), preserved: name });
       name = withSuffix(name, k);
     }
     used.add(name);
@@ -212,11 +213,11 @@ export function readCsv(text: string, path: string): ParsedDatabase {
   const report = new Reporter(path);
   const detected: Detected = extension(path) === "tsv" ? { delimiter: "\t", sure: true, oneColumn: false } : detectDelimiter(text);
   const { delimiter, oneColumn } = detected;
-  if (!detected.sure) report.add("delimiter", "approximate", { reason: detected.note });
-  else report.add("delimiter", "exact", oneColumn ? { reason: "one column" } : {});
+  if (!detected.sure) report.add("delimiter", "approximate", { reason: because("delimiter-unsure", { note: detected.note ?? "" }) });
+  else report.add("delimiter", "exact", oneColumn ? { reason: because("delimiter-one-column") } : {});
   const scanned = oneColumn ? scanOneColumn(text) : scanCsv(text, delimiter);
   for (const issue of scanned.issues) {
-    report.add("csv-quote", "approximate", { reason: issue.kind === "unterminated-quote" ? "unterminated quote runs to the end of the file" : "text after a closing quote", line: issue.row + 1 });
+    report.add("csv-quote", "approximate", { reason: issue.kind === "unterminated-quote" ? because("quote-unterminated") : because("quote-trailing-text"), line: issue.row + 1 });
   }
   const header = scanned.rows[0] ?? [];
   const body = scanned.rows.slice(1);
@@ -226,16 +227,16 @@ export function readCsv(text: string, path: string): ParsedDatabase {
   if (width * body.length > LIMITS.csvCells) throw new ReaderLimit(`more than ${LIMITS.csvCells} cells after padding`);
   const names = columnNames(header, width, report);
   body.forEach((row, index) => {
-    if (row.length === 1 && row[0] === "" && width > 1) report.add("row", "approximate", { reason: "blank line kept as an empty row", line: index + 2 });
-    else if (row.length < width) report.add("row", "approximate", { reason: "short row padded with empty cells", line: index + 2 });
-    else if (row.length > header.length) report.add("row", "approximate", { reason: "row longer than the header", line: index + 2 });
+    if (row.length === 1 && row[0] === "" && width > 1) report.add("row", "approximate", { reason: because("row-blank"), line: index + 2 });
+    else if (row.length < width) report.add("row", "approximate", { reason: because("row-short"), line: index + 2 });
+    else if (row.length > header.length) report.add("row", "approximate", { reason: because("row-long"), line: index + 2 });
     else report.add("row", "exact");
   });
   const trimmed = (cell: string | undefined) => clean(cell ?? "").trim();
   const inferred = names.map((name, c) => inferColumn(name, body.map((row) => trimmed(row[c]))));
   const optionId = (column: number) => (value: string) => idOf("opt", path, column, value);
   const columns: ImportColumn[] = inferred.map((inf, c) => {
-    report.add(`column:${inf.type}`, inf.confidence === "certain" ? "exact" : "approximate", inf.confidence === "certain" ? {} : { reason: inf.note ?? "needs confirmation" });
+    report.add(`column:${inf.type}`, inf.confidence === "certain" ? "exact" : "approximate", inf.confidence === "certain" ? {} : { reason: inf.note === undefined ? because("column-needs-confirmation") : because("column-uncertain", { note: inf.note }) });
     return {
       // Provisional: stable across previews and re-runs, and replaced with a fresh id when an import is committed.
       property: propertyFor(idOf("p", path, c), names[c]!, inf, optionId(c)),
@@ -255,7 +256,7 @@ export function readCsv(text: string, path: string): ParsedDatabase {
     });
     return { id: idOf("row", path, r), raw, values };
   });
-  if (formulas > 0) report.add("formula-text", "approximate", { reason: `${formulas} cells look like spreadsheet formulas and stay text` });
+  if (formulas > 0) report.add("formula-text", "approximate", { reason: because("formula-text", { count: formulas }) });
   return { kind: "database", path, name: clean(stem(path)), columns, rows, report: report.toItems() };
 }
 

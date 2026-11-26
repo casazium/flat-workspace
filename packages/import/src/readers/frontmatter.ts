@@ -1,3 +1,4 @@
+import { because, type Reason } from "../reasons.ts";
 import { isAlias, isMap, isScalar, isSeq, parseDocument, visit, type Document, type Node, type Scalar } from "yaml";
 import { LIMITS } from "../limits.ts";
 import type { Reporter } from "../report.ts";
@@ -25,7 +26,7 @@ const CORE_TAGS = new Set(["tag:yaml.org,2002:str", "tag:yaml.org,2002:int", "ta
 function scalarValue(node: Scalar, report: Reporter): JsonValue {
   const source = typeof node.source === "string" ? node.source : null;
   if (node.tag && !CORE_TAGS.has(node.tag)) {
-    report.add("yaml-tag", "approximate", { reason: `tag ${node.tag} kept as its source text` });
+    report.add("yaml-tag", "approximate", { reason: because("yaml-tag", { tag: String(node.tag) }) });
     return clean(source ?? String(node.value));
   }
   const value = node.value;
@@ -35,7 +36,7 @@ function scalarValue(node: Scalar, report: Reporter): JsonValue {
     if (Number.isFinite(value) && source !== null && String(value) === source) return value;
     return clean(source ?? String(value));
   }
-  report.add("yaml-value", "approximate", { reason: "value kept as text" });
+  report.add("yaml-value", "approximate", { reason: because("yaml-value-text") });
   return clean(source ?? String(value));
 }
 
@@ -55,16 +56,16 @@ function convert(node: unknown, doc: Document, report: Reporter, budget: Budget,
     for (const pair of node.items) {
       const key = keyOf(pair.key);
       if (key === null) {
-        report.add("yaml-key", "skipped", { reason: "non-scalar key" });
+        report.add("yaml-key", "skipped", { reason: because("yaml-key-not-scalar") });
       } else if (Object.hasOwn(out, key)) {
-        report.add("yaml-key", "skipped", { reason: "key collides after conversion to text", preserved: key });
+        report.add("yaml-key", "skipped", { reason: because("yaml-key-collision"), preserved: key });
       } else {
         out[key] = convert(pair.value, doc, report, budget, depth + 1);
       }
     }
     return out;
   }
-  report.add("yaml-value", "skipped", { reason: "unsupported value" });
+  report.add("yaml-value", "skipped", { reason: because("yaml-value-unsupported") });
   return null;
 }
 
@@ -75,7 +76,7 @@ const keyOf = (key: unknown): string | null => {
 
 function reportComments(doc: Document, report: Reporter): void {
   const note = (comment: string | null | undefined) => {
-    if (comment) report.add("yaml-comment", "approximate", { reason: "comments aren't stored", preserved: comment.trim() });
+    if (comment) report.add("yaml-comment", "approximate", { reason: because("yaml-comment"), preserved: comment.trim() });
   };
   note(doc.commentBefore);
   note(doc.comment);
@@ -109,9 +110,9 @@ export function readFrontMatter(raw: string, report: Reporter): FrontMatter {
     for (const pair of contents.items) {
       const key = keyOf(pair.key);
       if (key === null) {
-        report.add("yaml-key", "skipped", { reason: "non-scalar key" });
+        report.add("yaml-key", "skipped", { reason: because("yaml-key-not-scalar") });
       } else if (Object.hasOwn(properties, key)) {
-        report.add("yaml-key", "skipped", { reason: "key collides after conversion to text", preserved: key });
+        report.add("yaml-key", "skipped", { reason: because("yaml-key-collision"), preserved: key });
       } else {
         const value = convert(pair.value, doc, report, budget, 0);
         const source = isScalar(pair.value) && typeof pair.value.source === "string" ? clean(pair.value.source) : null;

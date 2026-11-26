@@ -1,8 +1,9 @@
+import { because, type Reason } from "./reasons.ts";
 /** Path rules for untrusted import paths (design section 9). Nothing here touches the file system. */
 
 const FORBIDDEN = /[\u0000-\u001f\u007f‪-‮⁦-⁩]/u;
 
-export type PathResult = { ok: true; path: string; changed: boolean } | { ok: false; reason: string };
+export type PathResult = { ok: true; path: string; changed: boolean } | { ok: false; reason: Reason };
 
 /** Decoded repeatedly, so %252e%252e can't hide a traversal behind one decoding pass. */
 function fullyDecoded(value: string): string {
@@ -24,18 +25,18 @@ function fullyDecoded(value: string): string {
 }
 
 export function normalizeImportPath(raw: string): PathResult {
-  if (typeof raw !== "string" || raw.length === 0) return { ok: false, reason: "empty path" };
-  if (!raw.isWellFormed()) return { ok: false, reason: "path isn't valid Unicode" };
+  if (typeof raw !== "string" || raw.length === 0) return { ok: false, reason: because("path-empty") };
+  if (!raw.isWellFormed()) return { ok: false, reason: because("path-not-unicode") };
   const decoded = fullyDecoded(raw);
-  if (FORBIDDEN.test(raw) || FORBIDDEN.test(decoded)) return { ok: false, reason: "path contains control or bidirectional characters" };
+  if (FORBIDDEN.test(raw) || FORBIDDEN.test(decoded)) return { ok: false, reason: because("path-control-characters") };
   const slashed = raw.replaceAll("\\", "/");
   const decodedSlashed = decoded.replaceAll("\\", "/");
   for (const form of [slashed, decodedSlashed]) {
-    if (form.startsWith("/") || /^[a-z]:/i.test(form)) return { ok: false, reason: "absolute path" };
-    if (form.split("/").includes("..")) return { ok: false, reason: "path escapes the import root" };
+    if (form.startsWith("/") || /^[a-z]:/i.test(form)) return { ok: false, reason: because("path-absolute") };
+    if (form.split("/").includes("..")) return { ok: false, reason: because("path-escapes") };
   }
   const segments = slashed.split("/").filter((s) => s !== "" && s !== ".");
-  if (segments.length === 0) return { ok: false, reason: "empty path" };
+  if (segments.length === 0) return { ok: false, reason: because("path-empty") };
   const path = segments.join("/").normalize("NFC");
   return { ok: true, path, changed: path !== raw };
 }

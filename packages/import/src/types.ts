@@ -1,3 +1,4 @@
+import type { ReasonCode } from "./reasons.ts";
 import type { Property, PropertyType } from "@workspace/schema";
 
 /** The importer's intermediate form (docs/design/open-format-readers.md, section 4). */
@@ -15,6 +16,8 @@ export type ReportItem = {
   count: number;
   sampleLines: number[];
   reason?: string;
+  /** The reason's stable code; its plain sentence is in reasons.ts. */
+  code?: ReasonCode;
   preserved?: string[];
 };
 

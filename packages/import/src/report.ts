@@ -1,11 +1,12 @@
 import { clean } from "./text.ts";
+import type { Reason } from "./reasons.ts";
 import type { Outcome, ReportItem } from "./types.ts";
 
 const MAX_SAMPLES = 5;
 const MAX_PRESERVED = 20;
 const MAX_PRESERVED_CHARS = 200;
 
-export type Note = { reason?: string | undefined; line?: number | undefined; preserved?: string | undefined };
+export type Note = { reason?: Reason | undefined; line?: number | undefined; preserved?: string | undefined };
 
 /** Collects report items for one file, aggregated by (construct, outcome, reason). */
 /** A short, valid excerpt: never cuts a character in half. */
@@ -25,12 +26,16 @@ export class Reporter {
   }
 
   add(construct: string, outcome: Outcome, note: Note = {}): void {
-    const reason = note.reason === undefined ? undefined : clean(note.reason);
-    const key = JSON.stringify([construct, outcome, reason ?? null]);
+    const reason = note.reason === undefined ? undefined : clean(note.reason.text);
+    // The code is part of the key, so two codes that share a text under one construct stay apart.
+    const key = JSON.stringify([construct, outcome, note.reason?.code ?? null, reason ?? null]);
     let item = this.items.get(key);
     if (!item) {
       item = { file: this.file, construct, outcome, count: 0, sampleLines: [] };
-      if (reason !== undefined) item.reason = reason;
+      if (reason !== undefined) {
+        item.reason = reason;
+        item.code = note.reason!.code;
+      }
       this.items.set(key, item);
     }
     item.count++;
@@ -43,7 +48,7 @@ export class Reporter {
 
   merge(items: readonly ReportItem[]): void {
     for (const incoming of items) {
-      const key = JSON.stringify([incoming.construct, incoming.outcome, incoming.reason ?? null]);
+      const key = JSON.stringify([incoming.construct, incoming.outcome, incoming.code ?? null, incoming.reason ?? null]);
       const item = this.items.get(key);
       if (!item) {
         this.items.set(key, { ...incoming, file: this.file, sampleLines: [...incoming.sampleLines], ...(incoming.preserved ? { preserved: [...incoming.preserved] } : {}) });
@@ -62,4 +67,4 @@ export class Reporter {
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 export const compareItems = (a: ReportItem, b: ReportItem): number =>
-  cmp(a.file, b.file) || cmp(a.construct, b.construct) || cmp(a.outcome, b.outcome) || cmp(a.reason ?? "", b.reason ?? "");
+  cmp(a.file, b.file) || cmp(a.construct, b.construct) || cmp(a.outcome, b.outcome) || cmp(a.reason ?? "", b.reason ?? "") || cmp(a.code ?? "", b.code ?? "");

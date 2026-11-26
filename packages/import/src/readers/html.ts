@@ -1,3 +1,4 @@
+import { because, type Reason } from "../reasons.ts";
 import { defaultTreeAdapter, parse, type DefaultTreeAdapterMap, type TreeAdapter } from "parse5";
 import { listBlocks, type ListEntry } from "../ir.ts";
 import { LIMITS } from "../limits.ts";
@@ -108,19 +109,19 @@ class HtmlReader {
     const style = attr(el, "style");
     if (!this.styled && (style !== null || attr(el, "class") !== null)) {
       this.styled = true;
-      this.report.add("styling", "skipped", { reason: "colors, classes and inline styles aren't stored" });
+      this.report.add("styling", "skipped", { reason: because("styling") });
     }
     if (attr(el, "hidden") !== null || (style !== null && /display\s*:\s*none/i.test(style))) {
-      this.report.add("hidden", "approximate", { reason: "hidden content kept as visible text" });
+      this.report.add("hidden", "approximate", { reason: because("hidden") });
     }
   }
 
   /** Content reduced to its text still counts in the report: every element and comment under it. */
-  private noteSubtree(root: Node5, reason: string, exactTags: ReadonlySet<string> = new Set()): void {
+  private noteSubtree(root: Node5, reason: Reason, exactTags: ReadonlySet<string> = new Set()): void {
     const stack: Node5[] = [root];
     while (stack.length > 0) {
       const node = stack.pop()!;
-      if (node.nodeName === "#comment") this.report.add("comment", "skipped", { reason: "HTML comments aren't stored" });
+      if (node.nodeName === "#comment") this.report.add("comment", "skipped", { reason: because("html-comment") });
       if (isElement(node)) {
         const href = node.tagName === "a" ? attr(node, "href") : null;
         const construct = node.tagName === "a" && href !== null ? "link" : node.tagName === "img" ? "image" : node.tagName;
@@ -133,7 +134,7 @@ class HtmlReader {
 
   private noteComments(parent: Node5): void {
     for (const child of children(parent)) {
-      if (child.nodeName === "#comment") this.report.add("comment", "skipped", { reason: "HTML comments aren't stored" });
+      if (child.nodeName === "#comment") this.report.add("comment", "skipped", { reason: because("html-comment") });
     }
   }
 
@@ -146,23 +147,23 @@ class HtmlReader {
     if (node.nodeName === "#comment") {
       const data = (node as Map5["commentNode"]).data;
       if (data.startsWith("[CDATA[")) {
-        this.report.add("cdata", "approximate", { reason: "CDATA kept as text" });
+        this.report.add("cdata", "approximate", { reason: because("cdata") });
         inlineText(data.slice(7).replace(/\]\]$/, ""));
       } else {
-        this.report.add("comment", "skipped", { reason: "HTML comments aren't stored" });
+        this.report.add("comment", "skipped", { reason: because("html-comment") });
       }
       return;
     }
     if (!isElement(node)) return;
     const tag = node.tagName;
     if (depth > LIMITS.walkDepth) {
-      this.noteSubtree(node, "nested too deeply; kept as text");
+      this.noteSubtree(node, because("kept-as-text-too-deep"));
       inlineText(textUnder(node));
       return;
     }
     if (tag === "frameset") throw new ReaderLimit("framesets discard content");
     if (DROPPED.has(tag)) {
-      this.report.add(tag, "skipped", { reason: "not stored" });
+      this.report.add(tag, "skipped", { reason: because("element-dropped") });
       return;
     }
     this.noteAttributes(node);
@@ -192,7 +193,7 @@ class HtmlReader {
         return;
     }
     if (TEXT_CONTROLS.has(tag)) {
-      this.report.add(tag, "approximate", { reason: "form control kept as text" });
+      this.report.add(tag, "approximate", { reason: because("form-control") });
       for (const child of children(node)) this.visit(child, frame, marks, link, depth + 1);
       return;
     }
@@ -203,20 +204,20 @@ class HtmlReader {
       return;
     }
     if (CONTAINERS.has(tag)) {
-      this.report.add(tag, tag === "noscript" ? "approximate" : "exact", tag === "noscript" ? { reason: "noscript content kept" } : {});
+      this.report.add(tag, tag === "noscript" ? "approximate" : "exact", tag === "noscript" ? { reason: because("noscript") } : {});
       this.flush(frame);
       for (const child of children(node)) this.visit(child, frame, marks, link, depth + 1);
       this.flush(frame);
       return;
     }
-    this.report.add(tag, "approximate", { reason: "unknown element; its content is kept" });
+    this.report.add(tag, "approximate", { reason: because("unknown-element") });
     for (const child of children(node)) this.visit(child, frame, marks, link, depth + 1);
   }
 
   private anchor(node: Element5, frame: Frame, marks: readonly MarkName[], link: LinkRef | undefined, depth: number): void {
     const href = attr(node, "href");
     if (href === null) {
-      this.report.add("a", "approximate", { reason: "anchor without href kept as text" });
+      this.report.add("a", "approximate", { reason: because("anchor-without-href") });
       for (const child of children(node)) this.visit(child, frame, marks, link, depth + 1);
       return;
     }
@@ -232,7 +233,7 @@ class HtmlReader {
     const src = attr(node, "src")?.trim() ?? "";
     const alt = attr(node, "alt") ?? "";
     if (src === "" || /^data:/i.test(src)) {
-      this.report.add("image", "skipped", { reason: src === "" ? "image has no source" : "embedded data images aren't extracted" });
+      this.report.add("image", "skipped", { reason: src === "" ? because("image-no-source") : because("image-data-url") });
       if (alt !== "") frame.run.push(link ? { k: "text", text: alt, marks: [...marks], link } : { k: "text", text: alt, marks: [...marks] });
       return;
     }
@@ -247,13 +248,13 @@ class HtmlReader {
     }
     const type = (attr(node, "type") ?? "text").toLowerCase();
     if (type === "checkbox" || type === "radio") {
-      this.report.add("input", "approximate", { reason: "form control kept as text" });
+      this.report.add("input", "approximate", { reason: because("form-control") });
       inlineText(attr(node, "checked") !== null ? "[x] " : "[ ] ");
     } else if (type !== "hidden" && attr(node, "value")) {
-      this.report.add("input", "approximate", { reason: "form control kept as text" });
+      this.report.add("input", "approximate", { reason: because("form-control") });
       inlineText(attr(node, "value") as string);
     } else {
-      this.report.add("input", "skipped", { reason: "empty or hidden form control" });
+      this.report.add("input", "skipped", { reason: because("form-control-empty") });
     }
   }
 
@@ -269,7 +270,7 @@ class HtmlReader {
       case "ol":
         return this.list(node, marks, link, depth);
       case "li": {
-        this.report.add(tag, "approximate", { reason: "list item outside a list" });
+        this.report.add(tag, "approximate", { reason: because("list-item-outside-list") });
         return listBlocks([this.entry(node, marks, link, depth)], false, 1).blocks;
       }
       case "blockquote":
@@ -296,7 +297,7 @@ class HtmlReader {
     const inner = this.blocksOf(node, marks, link, depth + 1);
     const first = inner[0];
     const approximate = node.tagName > "h3" || inner.length > 1 || (first !== undefined && first.k !== "paragraph");
-    this.report.add(node.tagName, approximate ? "approximate" : "exact", approximate ? { reason: node.tagName > "h3" ? "heading level became 3" : "blocks moved out of the heading" } : {});
+    this.report.add(node.tagName, approximate ? "approximate" : "exact", approximate ? { reason: node.tagName > "h3" ? because("html-heading-level") : because("heading-blocks-moved") } : {});
     if (first?.k === "paragraph") return [{ k: "heading", level, children: first.children }, ...inner.slice(1)];
     return [{ k: "heading", level, children: [] }, ...inner];
   }
@@ -343,7 +344,7 @@ class HtmlReader {
     }
     const { blocks, split } = listBlocks(entries, ordered, start);
     const approximate = repaired || split || numbering;
-    const reason = numbering ? "reversed, lettered or custom numbering isn't stored" : split ? "list with tasks was split or lost its numbers" : "malformed list repaired";
+    const reason = numbering ? because("list-numbering-style") : split ? because("list-split") : because("list-repaired");
     this.report.add(node.tagName, approximate ? "approximate" : "exact", approximate ? { reason } : {});
     return blocks;
   }
@@ -360,14 +361,14 @@ class HtmlReader {
       if (isElement(n) && !plain.has(n.tagName)) other = true;
       stack.push(...children(n));
     }
-    this.report.add("pre", other ? "approximate" : "exact", other ? { reason: "only the text of nested elements is kept" } : {});
-    for (const child of children(node)) this.noteSubtree(child, "code blocks hold only text", plain);
+    this.report.add("pre", other ? "approximate" : "exact", other ? { reason: because("nested-text-only") } : {});
+    for (const child of children(node)) this.noteSubtree(child, because("code-block-text"), plain);
     return { k: "code", language, text: textUnder(node) };
   }
 
   private details(node: Element5, marks: readonly MarkName[], link: LinkRef | undefined, depth: number): Block {
     const summary = children(node).find((c): c is Element5 => isElement(c) && c.tagName === "summary");
-    this.report.add("details", summary ? "exact" : "approximate", summary ? {} : { reason: "details without a summary" });
+    this.report.add("details", summary ? "exact" : "approximate", summary ? {} : { reason: because("details-no-summary") });
     const head: Block[] = summary ? this.blocksOf(summary, marks, link, depth + 2) : [];
     if (summary) this.report.add("summary", "exact");
     const frame: Frame = { blocks: [], run: [] };
@@ -385,7 +386,7 @@ class HtmlReader {
     for (const child of children(node)) {
       if (!isElement(child)) continue;
       if (child.tagName === "caption") {
-        this.report.add("caption", "approximate", { reason: "caption kept as a paragraph before the table" });
+        this.report.add("caption", "approximate", { reason: because("table-caption") });
         before.push(...this.blocksOf(child, marks, link, depth + 1));
       } else if (child.tagName === "tr") {
         trs.push(child);
@@ -394,7 +395,7 @@ class HtmlReader {
         this.noteComments(child);
         for (const row of children(child)) if (isElement(row) && row.tagName === "tr") trs.push(row);
       } else if (child.tagName === "colgroup") {
-        this.report.add("colgroup", "skipped", { reason: "column settings aren't stored" });
+        this.report.add("colgroup", "skipped", { reason: because("table-columns") });
       }
     }
     const rows: TableCell[][] = [];
@@ -440,11 +441,11 @@ class HtmlReader {
       }
     } catch (error) {
       if (!(error instanceof TableTooLarge)) throw error;
-      this.report.add("table", "approximate", { reason: "table too large; kept as paragraphs" });
+      this.report.add("table", "approximate", { reason: because("table-too-large") });
       const text = textUnder(node).trim();
       return [...before, ...(text === "" ? [] : [{ k: "paragraph" as const, children: [{ k: "text" as const, text, marks: [] }] }])];
     }
-    this.report.add("table", spanned ? "approximate" : "exact", spanned ? { reason: "merged cells became blank cells" } : {});
+    this.report.add("table", spanned ? "approximate" : "exact", spanned ? { reason: because("table-merged-cells") } : {});
     return [...before, { k: "table", rows }];
   }
 }
@@ -480,7 +481,7 @@ export function readHtml(text: string, path: string): ParsedPage {
   for (const parent of [document, html, head]) {
     if (!parent) continue;
     for (const child of children(parent)) {
-      if (child.nodeName === "#comment") report.add("comment", "skipped", { reason: "HTML comments aren't stored" });
+      if (child.nodeName === "#comment") report.add("comment", "skipped", { reason: because("html-comment") });
     }
   }
   let titleText = "";
@@ -492,10 +493,10 @@ export function readHtml(text: string, path: string): ParsedPage {
           titleText = textUnder(child).replace(/\s+/g, " ").trim();
           report.add("title", "exact");
         } else {
-          report.add("title", "approximate", { reason: "only the first title is kept", preserved: textUnder(child).trim() });
+          report.add("title", "approximate", { reason: because("title-first-only"), preserved: textUnder(child).trim() });
         }
       } else {
-        report.add(child.tagName, "skipped", { reason: "not stored" });
+        report.add(child.tagName, "skipped", { reason: because("element-dropped") });
       }
     }
   }
