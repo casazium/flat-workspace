@@ -50,12 +50,14 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [ ] Follow-up: our own round-trip format, once the exporter exists
 - [x] **Formula grammar.** From the OASIS OpenFormula spec (ODF 1.3 Part 4), with 60 test formulas covering math, text, dates, logic and property references. Built in `packages/formula`; see [docs/design/formula-grammar.md](design/formula-grammar.md) and decision 0009.
   - [x] Before M3: independent review and approval of [the evaluator semantics](design/formula-semantics.md), including its four product decisions (approved 2026-11-23)
-  - [ ] M3a: build the evaluator from [the plan](design/formula-evaluator-plan.md), including expected values for the corpus
+  - [x] M3a: build the evaluator from [the plan](design/formula-evaluator-plan.md), including expected values for the corpus (done 2026-11-25; demo in [demos/m3a-formula-evaluator.md](demos/m3a-formula-evaluator.md))
+  - [ ] Later, when a database view exists: the [warm-pass redesign](design/formula-warm-pass.md), stage A, starting with its measurement
   - [x] Before M3a ships: product owner's Unicode-3.0 approval and [its decision record](decisions/0010-unicode-data.md)
-  - [ ] Before M3a ships: merge the pinned Unicode 18.0.0 tables with their license notice (in PR 4)
+  - [x] Before M3a ships: merge the pinned Unicode 18.0.0 tables with their license notice (in PR 4)
   - [ ] Follow-up (M2): formula write endpoint, one-definition-per-property constraints, per-operation conflict results, tombstones and id remapping
 - [ ] **iOS install test.** Home Screen install, `persist()` granted, IndexedDB survives 8 days without use.
-- [ ] **Staging** with seeded demo data.
+- [ ] **Staging** with seeded demo data (M1 plan, PR 6).
+- [ ] **M1: the editor app**, from [the plan](design/m1-editor.md). Done so far: decision 0014 and the TipTap wrapper moved into `packages/editor`.
 - [ ] **Non-code week-0 items:** counsel on the clean-room policy and trademark search; 10 design-partner interviews.
 
 ## After the beta

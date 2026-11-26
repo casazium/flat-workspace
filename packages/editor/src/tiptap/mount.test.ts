@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { Extension, Mark, Node, type Editor } from "@tiptap/core";
-import { BODY, DocumentError, encodeDoc, jsonToYDoc, decodeDoc, yDocToDoc } from "@workspace/editor";
-import { generateDocument } from "@workspace/editor/fixtures";
+import { BODY, DocumentError, encodeDoc, jsonToYDoc, decodeDoc, yDocToDoc } from "../index.ts";
+import { generateDocument } from "../fixtures.ts";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { mountEditor } from "./mount.ts";

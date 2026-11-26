@@ -1,6 +1,6 @@
 import { Editor, type AnyExtension } from "@tiptap/core";
 import Collaboration from "@tiptap/extension-collaboration";
-import { BODY, yDocToDoc } from "@workspace/editor";
+import { BODY, yDocToDoc } from "../index.ts";
 import type * as Y from "yjs";
 import { schemaExtensions } from "./extensions.ts";
 

@@ -2,7 +2,7 @@ import { HocuspocusProvider } from "@hocuspocus/provider";
 import type { Editor } from "@tiptap/core";
 import CollaborationCaret from "@tiptap/extension-collaboration-caret";
 import * as Y from "yjs";
-import { mountEditor } from "./mount.ts";
+import { mountEditor } from "@workspace/editor/tiptap";
 
 export type CollabParams = { room: string; user: string; ws: string };
 

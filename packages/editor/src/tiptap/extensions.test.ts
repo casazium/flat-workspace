@@ -1,6 +1,6 @@
 import { getSchema } from "@tiptap/core";
-import { schema } from "@workspace/editor";
-import { generateDocument } from "@workspace/editor/fixtures";
+import { schema } from "../index.ts";
+import { generateDocument } from "../fixtures.ts";
 import { describe, expect, it } from "vitest";
 import { schemaExtensions } from "./extensions.ts";
 

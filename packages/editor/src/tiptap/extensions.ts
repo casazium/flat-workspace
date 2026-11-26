@@ -1,6 +1,6 @@
 import { Mark, Node, type AnyExtension } from "@tiptap/core";
 import type { DOMOutputSpec, MarkSpec, NodeSpec } from "@tiptap/pm/model";
-import { schema } from "@workspace/editor";
+import { schema } from "../index.ts";
 
 /**
  * TipTap extensions generated from OUR schema (packages/editor), so TipTap is only a wrapper

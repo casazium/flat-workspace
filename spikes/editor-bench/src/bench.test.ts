@@ -4,7 +4,7 @@ import { decodeDoc, yDocToDoc } from "@workspace/editor";
 import { MAX_BLOCKS } from "@workspace/editor/fixtures";
 import { afterEach, describe, expect, it } from "vitest";
 import { focusAt, nextPaint, parseParams, prepareFixture, probeLatency, run, VISIBLE_BLOCKS, type Fixture } from "./bench.ts";
-import { mountEditor } from "./mount.ts";
+import { mountEditor } from "@workspace/editor/tiptap";
 import { encodeDoc, jsonToYDoc } from "@workspace/editor";
 
 const editors: Editor[] = [];
