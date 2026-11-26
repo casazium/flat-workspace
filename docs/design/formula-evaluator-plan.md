@@ -1,6 +1,6 @@
 # M3a formula evaluator: build plan
 
-Status: **approved by the product owner on 2026-11-23. PRs 1 to 8 are merged and PR 9 is in review.** The behavior is defined by the approved [evaluator semantics](formula-semantics.md). If this plan and that design disagree, the design wins.
+Status: **approved by the product owner on 2026-11-23. PRs 1 to 9 are merged and PR 10 is in review.** The behavior is defined by the approved [evaluator semantics](formula-semantics.md). If this plan and that design disagree, the design wins.
 
 ## Scope
 
@@ -10,7 +10,7 @@ It excludes the write contract and guest sync scopes (M2/M3b), database guests (
 
 ## The ship gate
 
-The product owner approved Unicode-3.0 data on 2026-11-23 ([decision 0010](../decisions/0010-unicode-data.md)), and PR 4 adds the pinned Unicode 18.0.0 tables. `evaluate` stays **unexported** from the package entry point until PR 10, and a test asserts this, so no app can call a partial evaluator.
+The product owner approved Unicode-3.0 data on 2026-11-23 ([decision 0010](../decisions/0010-unicode-data.md)), and PR 4 adds the pinned Unicode 18.0.0 tables. `evaluate` stayed **unexported** from the package entry point until PR 10, and a test asserted this, so no app could call a partial evaluator. PR 10 exports it with an exact list that a test checks.
 
 ## Pull requests
 
@@ -459,6 +459,14 @@ A test asserts the entry point's runtime exports equal this exact list. A compil
   - The source's resolved imports are only the entry point.
   - A broken formula in the demo data shows `#NAME?` rather than crashing.
 - `docs/demos/m3a-formula-evaluator.md` walks through it.
+
+**Amendments from building and reviewing PR 10** (independent reviews by Opus and Fable; neither found a disagreement between `prepareFilter` and `filterMatches` over 500,000 fuzzed pairs):
+
+- **Person and relation filter cells take item ids.** Section 7 filters person by item id, while section 9a's `StoredValue` gives formulas person display names. So `filterCellOf` takes the row's person ids for a person property and its readable edge targets for a relation, not `getValue`'s names. Its documentation says so.
+- **`filterCellOf` prepares once per property object.** Property objects are snapshots: a schema change yields a new object, prepared afresh, and an in-place change isn't seen.
+- **Whole-view states are the view's job.** The export list is unchanged: a view reads each cell of the columns it filters, sorts or groups on with `cellValue`, and if any is in a state, shows the strongest (`notAvailable`, `updateRequired`, `calculating`) for the whole view. The demo does this, and its test checks it.
+- **One sort key.** `sortRows` takes one key and breaks ties by row id, and `groupRows` orders rows within a group the same way, so a view with several sorts, or a sort inside groups, reapplies its own order by rank. Multi-key sorting is out of scope for M3a, with relation sorting.
+- **The demo lives in `src/demo/`** (`demo.ts`, `bin.ts`), so its entry point is covered by the repository's `bin.ts` coverage rule.
 
 ## Testing
 

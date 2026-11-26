@@ -1,7 +1,9 @@
+import type { Property, View } from "@workspace/schema";
 import { daysFromCivil, daysInMonth, MAX_DAY, MAX_INSTANT, MIN_DAY, MIN_INSTANT, MS_PER_DAY } from "./calendar.ts";
 import { compareValues, isBlank, type CompareOp } from "./compare.ts";
-import type { DateContext } from "./convert.ts";
-import { findFolded } from "./functions-text.ts";
+import { UNCHARGED, type DateContext } from "./convert.ts";
+import { findFolded, prepareFindFolded } from "./functions-text.ts";
+import { foldKey } from "./unicode.ts";
 import { WORK } from "./work.ts";
 import { type DateTimeValue, type DateValue, type Value } from "./value.ts";
 
@@ -17,8 +19,9 @@ export type FilterCell =
 
 export type FilterResult = { match: boolean; warning?: "undecodable" };
 
-const NO_MATCH: FilterResult = { match: false };
-const UNDECODABLE: FilterResult = { match: false, warning: "undecodable" };
+// Shared and frozen, so a caller that writes to one result can't change later ones.
+const NO_MATCH: FilterResult = Object.freeze({ match: false });
+const UNDECODABLE: FilterResult = Object.freeze({ match: false, warning: "undecodable" });
 const result = (match: boolean): FilterResult => ({ match });
 
 const DAY_TEXT = /^([0-9]{4})-([0-9]{2})-([0-9]{2})$/;
@@ -104,9 +107,14 @@ function matchValue(operator: FilterOperator, cell: Value, wanted: Value, contex
 
 const isDateCell = (value: Value) => typeof value === "object" && (value.t === "date" || value.t === "datetime");
 
-/** Whether a row matches. A value that doesn't decode matches nothing and carries a warning. */
+const isBlankCell = (cell: FilterCell) => (cell.kind === "value" ? isBlank(cell.value) : cell.kind === "option" ? cell.id === null || !cell.live : cell.ids.length === 0);
+
+/**
+ * Whether a row matches. A value that doesn't decode matches nothing and carries a warning. This is the reference
+ * definition; views use `prepareFilter`, which must agree with it on every input.
+ */
 export function filterMatches(type: FilterPropertyType, operator: FilterOperator, raw: unknown, cell: FilterCell, context: DateContext): FilterResult {
-  const blank = cell.kind === "value" ? isBlank(cell.value) : cell.kind === "option" ? cell.id === null || !cell.live : cell.ids.length === 0;
+  const blank = isBlankCell(cell);
   if (operator === "isEmpty") return result(blank);
   if (operator === "isNotEmpty") return result(!blank);
   const wanted = decode(type, raw);
@@ -143,4 +151,87 @@ export function filterMatches(type: FilterPropertyType, operator: FilterOperator
   if (isDateType ? !isDateCell(value) : kindOf(value) !== kindOf(wanted)) return NO_MATCH;
   if (type === "date" && operator === "contains") return NO_MATCH;
   return result(matchValue(operator, value, wanted, context));
+}
+
+/** One of a view's filters, as the schema stores it. */
+export type FilterSpec = View["filters"][number];
+
+/** A filter with its per-filter work done once, applied to each row's cell. */
+export type PreparedFilter = (cell: FilterCell) => FilterResult;
+
+const OPERATORS: ReadonlySet<string> = new Set<FilterOperator>(["equals", "notEquals", "greaterThan", "lessThan", "before", "after", "contains", "isEmpty", "isNotEmpty"]);
+const MATCH: FilterResult = Object.freeze({ match: true });
+const MISS: FilterResult = Object.freeze({ match: false });
+const answer = (match: boolean) => (match ? MATCH : MISS);
+
+/**
+ * `compareValues("=", value, wanted)` is TRUE, with a Text value's folded key computed once. Text `""` is Empty, so it
+ * equals only a blank; any other Text equals only Text with the same key.
+ */
+function prepareEquals(wanted: Value, context: DateContext): (value: Value) => boolean {
+  if (typeof wanted !== "string") return (value) => compareValues("=", value, wanted, context) === true;
+  if (wanted === "") return isBlank;
+  const key = foldKey(wanted, UNCHARGED);
+  return (value) => typeof value === "string" && value !== "" && foldKey(value, UNCHARGED) === key;
+}
+
+/**
+ * A view filter prepared once for a property (design section 7): the value decoded, its text folded, a formula or
+ * rollup's text and date readings both made, and a `contains` needle built, so each row does only its own work. Views
+ * aren't metered. Results equal `filterMatches` for every cell. Throws `RangeError` when the filter names another
+ * property or an unknown operator.
+ */
+export function prepareFilter(filter: FilterSpec, property: Property, context: DateContext): PreparedFilter {
+  if (filter.propertyId !== property.id) throw new RangeError("the filter is for another property");
+  if (!OPERATORS.has(filter.operator)) throw new RangeError(`unknown filter operator ${String(filter.operator)}`);
+  const type: FilterPropertyType = property.type;
+  const operator = filter.operator;
+  if (operator === "isEmpty") return (cell) => answer(isBlankCell(cell));
+  if (operator === "isNotEmpty") return (cell) => answer(!isBlankCell(cell));
+  const wanted = decode(type, filter.value);
+  if (wanted === null) return () => UNDECODABLE;
+
+  const equalsWanted = prepareEquals(wanted, context);
+  const find = typeof wanted === "string" && wanted !== "" ? prepareFindFolded(wanted) : null;
+  const computed = type === "formula" || type === "rollup";
+  // A formula or rollup's string value is read per row as a date or as text, so both readings are made now.
+  const wantedDate = computed && typeof wanted === "string" ? decodeDate(wanted) : null;
+
+  /** `matchValue`, with Text compared through the prepared key and needle. */
+  const matchPrepared = (value: Value, target: Value): boolean => {
+    if (typeof target !== "string") return matchValue(operator, value, target, context);
+    if (operator === "equals") return equalsWanted(value);
+    if (operator === "notEquals") return !equalsWanted(value);
+    return operator === "contains" && find !== null && find(value as string) > 0;
+  };
+
+  return (cell) => {
+    if (cell.kind === "items") {
+      const has = cell.ids.includes(wanted as string);
+      if (operator === "equals" || operator === "contains") return answer(has);
+      return answer(operator === "notEquals" && !has);
+    }
+    if (isBlankCell(cell)) return NO_MATCH;
+    if (cell.kind === "option") {
+      if (operator === "equals") return answer(cell.id === wanted);
+      return answer(operator === "notEquals" && cell.id !== wanted);
+    }
+    const value = cell.value;
+    if (computed) {
+      // A formula or rollup's filter value decodes only to a Number, Logical or Text, all of which a List item can equal.
+      if (typeof value === "object" && value.t === "list") {
+        const any = value.items.some(equalsWanted);
+        if (operator === "equals" || operator === "contains") return answer(any);
+        return answer(operator === "notEquals" && !any);
+      }
+      if (isDateCell(value) && typeof wanted === "string") {
+        return wantedDate === null ? NO_MATCH : answer(operator !== "contains" && matchValue(operator, value, wantedDate, context));
+      }
+      return kindOf(value) === kindOf(wanted) ? answer(matchPrepared(value, wanted)) : NO_MATCH;
+    }
+    const isDateType = typeof wanted === "object";
+    if (isDateType ? !isDateCell(value) : kindOf(value) !== kindOf(wanted)) return NO_MATCH;
+    if (type === "date" && operator === "contains") return NO_MATCH;
+    return answer(matchPrepared(value, wanted));
+  };
 }

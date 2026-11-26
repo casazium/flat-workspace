@@ -179,8 +179,8 @@ describe("evaluator values, fuel and corpus harness", () => {
       expect(sameExpected({ text: "a" }, { number: 1 })).toBe(false);
     });
 
-    it("does not expose the evaluator from the package entry point before the Unicode gate", () => {
-      for (const name of ["evaluate", "canon", "snap", "add", "subtract", "makeList", "FUEL_V1", "nfc", "foldKey", "concatenate", "TEXT_FUNCTIONS", "MATH_FUNCTIONS"]) expect(Object.keys(formula)).not.toContain(name);
+    it("keeps number rules, Unicode, fuel and function tables out of the package entry point", () => {
+      for (const name of ["canon", "snap", "add", "subtract", "makeList", "FUEL_V1", "nfc", "foldKey", "concatenate", "TEXT_FUNCTIONS", "MATH_FUNCTIONS"]) expect(Object.keys(formula)).not.toContain(name);
     });
   });
 

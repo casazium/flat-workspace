@@ -337,9 +337,9 @@ test.describe("formula number engines", () => {
 
     test("a wrong stored-value rule is caught by the corpus and the hash", async () => {
       const [, type] = available[0]!;
-      const from = "return raw === true;";
-      expect(readFileSync(new URL("eval/evaluate.ts", sourceRoot), "utf8")).toContain(from);
-      const bad = await runEvaluator(type, { "eval/evaluate.ts": (text) => text.replace(from, "return raw !== true;") });
+      const from = "return (raw) => raw === true;";
+      expect(readFileSync(new URL("eval/stored.ts", sourceRoot), "utf8")).toContain(from);
+      const bad = await runEvaluator(type, { "eval/stored.ts": (text) => text.replace(from, "return (raw) => raw !== true;") });
       expect(bad.problems.length).toBeGreaterThan(0);
       expect(bad.hash).not.toBe(workload.hash);
     });

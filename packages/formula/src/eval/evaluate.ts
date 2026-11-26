@@ -5,8 +5,7 @@ import { checkArity } from "../registry.ts";
 import type { Node } from "../tree.ts";
 import { AGGREGATE_FUNCTIONS, has, rollup } from "./aggregates.ts";
 import { compareValues, type CompareOp } from "./compare.ts";
-import { convertedSize, toText, UNCHARGED } from "./convert.ts";
-import { decodeDay, decodeInstant } from "./filter.ts";
+import { toText, UNCHARGED } from "./convert.ts";
 import { createFuelMeter, FUEL_V1, type FuelCosts, type FuelKind, type FuelSink } from "./fuel.ts";
 import { DATE_FUNCTIONS } from "./functions-date.ts";
 import { LAZY_FUNCTIONS, LOGIC_FUNCTIONS } from "./functions-logic.ts";
@@ -15,7 +14,8 @@ import { concatenate, TEXT_FUNCTIONS, type TextContext } from "./functions-text.
 import { decimalOf, snap } from "./number.ts";
 import { arithmetic, negate, percent, type ArithmeticOp } from "./operators.ts";
 import { codePointLength, nfc } from "./unicode.ts";
-import { CellFuelExhausted, DATE_EMPTY, EMPTY, errorValue, isError, makeList, type Cell, type Scalar, type Value } from "./value.ts";
+import { CellFuelExhausted, EMPTY, errorValue, isError, makeList, type Cell, type Scalar, type Value } from "./value.ts";
+import { chargeSize, isStoredProperty, prepareMeteredReader, type MeteredReader, type StoredValue } from "./stored.ts";
 import { WORK, type WorkCounter } from "./work.ts";
 import { createZoneContext, type ZoneContext, type ZoneData } from "./zone.ts";
 
@@ -23,7 +23,7 @@ import { createZoneContext, type ZoneContext, type ZoneData } from "./zone.ts";
 
 export type PropertyId = string;
 export type CellKey = `${string}\u0000${PropertyId}`;
-export type StoredValue = null | string | number | boolean | readonly string[];
+export type { StoredValue };
 
 export type SchemaSnapshot = {
   databases: readonly { id: string; titlePropertyId: PropertyId; properties: readonly Property[] }[];
@@ -125,12 +125,6 @@ const binaryDigits = (n: number) => {
   }
   return digits;
 };
-
-/**
- * The text a scalar holds (`walked`) or becomes (`converted`), measured without walking it: UTF-16 length, an upper
- * bound on code points, so the charge always comes before any work that grows with the text.
- */
-const scalarTextSize = (value: Value, converted: boolean) => (converted ? convertedSize(value) : typeof value === "string" ? value.length : 0);
 
 const itemCount = (value: Value) => (typeof value === "object" && value.t === "list" ? value.items.length : 0);
 
@@ -495,94 +489,9 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
     return EMPTY;
   };
 
-  /**
-   * A value's size, paid before anything walks it: `listItem` per List item, and text fuel on its text (each List item
-   * adds 2 for its separator when the List is converted to text). `text` is "walked" for the text it already holds, "converted" when it will be turned
-   * into text, or "none". Long Lists are paid in chunks as their items are visited, so measuring never runs ahead.
-   */
-  const CHUNK = 1024;
-  const chargeSize = (values: readonly Value[], cx: FuelSink, text: "walked" | "converted" | "none" = "walked") => {
-    const converted = text === "converted";
-    let items = 0;
-    let size = 0;
-    const flush = () => {
-      if (items > 0) cx.charge("listItem", items);
-      if (size > 0) cx.chargeText(size);
-      items = 0;
-      size = 0;
-    };
-    for (const value of values) {
-      if (typeof value === "object" && value.t === "list") {
-        for (const item of value.items) {
-          items++;
-          // A separator is text only when the List becomes text.
-          if (text !== "none") size += scalarTextSize(item, converted) + (converted ? 2 : 0);
-          if (items >= CHUNK) flush();
-        }
-      } else if (text !== "none") size += scalarTextSize(value, converted);
-    }
-    flush();
-  };
-
-  type StoredProperty = Exclude<Property, { type: "formula" | "rollup" | "relation" }>;
-  /** Each select property's option names by id, normalized once per pass as setup, never inside a cell. */
-  const optionMaps = new Map<PropertyId, Map<string, string>>();
-  for (const { property } of properties.values()) {
-    if (property.type !== "select" && property.type !== "multiSelect") continue;
-    const names = new Map<string, string>();
-    for (const option of property.options) if (!names.has(option.id)) names.set(option.id, nfc(option.name, UNCHARGED));
-    optionMaps.set(property.id, names);
-  }
-  const optionsOf = (property: Extract<Property, { type: "select" | "multiSelect" }>) => optionMaps.get(property.id)!;
-  /** A stored array, charged like a List of its entries: an item each, and the text of those that are strings. */
-  const makeRaw = (raw: readonly unknown[]): Value => ({ t: "list", items: raw as Scalar[] });
-
-  /** A stored value, charged by size before any work that grows with it. */
-  function readStored(rowId: string, property: StoredProperty, cx: FuelSink): Value {
-    const raw = input.rows.getValue(rowId, property.id);
-    switch (property.type) {
-      case "text":
-      case "url":
-        if (raw === null || raw === "") return EMPTY;
-        if (typeof raw !== "string") return errorValue("#VALUE!");
-        cx.chargeText(raw.length);
-        return nfc(raw, cx.chargeComplex);
-      case "number":
-        if (raw === null) return EMPTY;
-        return typeof raw === "number" && Number.isFinite(raw) ? (raw === 0 ? 0 : raw) : errorValue("#VALUE!");
-      case "checkbox":
-        return raw === true;
-      case "date": {
-        if (raw === null) return DATE_EMPTY;
-        if (typeof raw !== "string") return errorValue("#VALUE!");
-        cx.chargeText(raw.length);
-        return decodeDay(raw) ?? decodeInstant(raw) ?? errorValue("#VALUE!");
-      }
-      case "select":
-        if (raw === null) return EMPTY;
-        if (typeof raw !== "string") return EMPTY;
-        cx.chargeText(raw.length);
-        return optionsOf(property).get(raw) ?? EMPTY;
-      case "multiSelect": {
-        if (raw === null) return EMPTY;
-        if (!Array.isArray(raw)) return errorValue("#VALUE!");
-        chargeSize([makeRaw(raw)], cx);
-        const options = optionsOf(property);
-        const names: Scalar[] = [];
-        for (const id of raw) {
-          const name = options.get(id);
-          if (name !== undefined) names.push(name);
-        }
-        return makeList(names);
-      }
-      case "person": {
-        if (raw === null) return EMPTY;
-        if (!Array.isArray(raw) || !raw.every((name) => typeof name === "string")) return errorValue("#VALUE!");
-        chargeSize([makeRaw(raw)], cx);
-        return makeList(raw.map((name) => nfc(name, cx.chargeComplex)));
-      }
-    }
-  }
+  /** Each stored property's reader, prepared once per pass as setup, never inside a cell. */
+  const readers = new Map<PropertyId, MeteredReader>();
+  for (const { property } of properties.values()) if (property.deletedAt === null && isStoredProperty(property)) readers.set(property.id, prepareMeteredReader(property));
 
   /** A property's value on a row, as a formula sees it. A relation charges each edge and title before reading it. */
   function readProperty(rowId: string, id: PropertyId, cx: CellContext): Value {
@@ -608,7 +517,7 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
       }
       return firstError ?? makeList(items);
     }
-    return readStored(rowId, property, cx);
+    return readers.get(id)!(input.rows.getValue(rowId, id), cx);
   }
 
   // ---- Evaluating a formula tree. ----
