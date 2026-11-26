@@ -154,14 +154,19 @@ const nodes: Record<string, NodeSpec> = {
     toDOM: (node): DOMOutputSpec => ["hr", withId(node)],
   },
 
+  // An image is an uploaded attachment or, until uploads exist (M1), an http or https URL: exactly one of the two.
+  // A URL image loads with no referrer, so the host never learns which page showed it.
   image: {
     group: "block",
     atom: true,
-    attrs: { ...blockId, attachmentId: {}, alt: { default: "" }, width: { default: null as number | null } },
-    toDOM: (node): DOMOutputSpec => [
-      "figure",
-      withId(node, { "data-type": "image", "data-attachment": String(node.attrs["attachmentId"]) }),
-    ],
+    attrs: { ...blockId, attachmentId: { default: null as string | null }, url: { default: null as string | null }, alt: { default: "" }, width: { default: null as number | null } },
+    toDOM: (node): DOMOutputSpec => {
+      const url = node.attrs["url"] as string | null;
+      if (url === null) return ["figure", withId(node, { "data-type": "image", "data-attachment": String(node.attrs["attachmentId"]) })];
+      const img: Record<string, string> = { src: url, alt: String(node.attrs["alt"]), referrerpolicy: "no-referrer", loading: "lazy", decoding: "async" };
+      if (node.attrs["width"] !== null) img["width"] = String(node.attrs["width"]);
+      return ["figure", withId(node, { "data-type": "image", "data-url": url }), ["img", img]];
+    },
   },
 
   file: {

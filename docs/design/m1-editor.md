@@ -92,6 +92,9 @@ Each is a small pull request that leaves the repository buildable and tested, wi
    - Drag handles, callouts, code blocks, dividers, link cards, and page links and mentions.
    - **Images by URL:** http and https only, loaded with `referrerpolicy="no-referrer"`, under the editor's own content security policy.
    - **Every block the interface can create is tested** to pass `parseDoc` and carry only our attributes. Paste is re-checked for every new parse rule (decision 0005 conditions 2 and 3).
+   - As built, this step is split in two pull requests:
+     - **7a:** the keyboard behaviour; a slash menu built as our own small plugin, so it adds no dependency; to-do checkboxes and toggles as node views; callouts, code blocks, dividers and tables from the menu; images by URL; and the test that every block the interface creates passes `parseDoc`. It adds no parse rules, so paste is unchanged. Images by URL needed one schema change: `image` gains an optional `url`, and validation requires exactly one of `url` or `attachmentId`.
+     - **7b:** drag handles, link cards, page links and mentions.
 8. **Offline.**
    - **An app shell that loads offline,** through `vite-plugin-pwa`, with its own decision record.
    - **`y-indexeddb`** for queued edits and instant open, and an online and offline indicator.

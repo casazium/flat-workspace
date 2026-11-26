@@ -1,7 +1,8 @@
-import { BlockIds, MarkdownShortcuts, mountEditor } from "@workspace/editor/tiptap";
+import { editingExtensions, mountEditor } from "@workspace/editor/tiptap";
 import { useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 import type { Connect, PageConnection } from "./connection.ts";
+import { SlashMenu } from "./SlashMenu.tsx";
 
 type Editor = ReturnType<typeof mountEditor>;
 
@@ -43,11 +44,16 @@ function stateOf(connection: PageConnection): EditorState {
 export function PageEditor({ pageId, connect }: { pageId: string; connect: Connect }) {
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<EditorState>("connecting");
+  const [editor, setEditor] = useState<Editor | null>(null);
 
   useEffect(() => {
     const doc = new Y.Doc();
     let connection = connect(pageId, doc);
     let editor: Editor | null = null;
+    const show = (next: Editor | null) => {
+      editor = next;
+      setEditor(next);
+    };
     let disposed = false;
     let reopens = 0;
     let off = () => {};
@@ -66,7 +72,7 @@ export function PageEditor({ pageId, connect }: { pageId: string; connect: Conne
         reopens = 0;
         if (editor === null && host.current !== null) {
           try {
-            editor = mountEditor({ element: host.current, ydoc: doc, extensions: [BlockIds, MarkdownShortcuts] });
+            show(mountEditor({ element: host.current, ydoc: doc, extensions: editingExtensions() }));
           } catch {
             // The body failed validation: never load it, and stop syncing it.
             disposed = true;
@@ -80,7 +86,7 @@ export function PageEditor({ pageId, connect }: { pageId: string; connect: Conne
       const next = stateOf(connection);
       if (next === "no-access" && editor !== null) {
         editor.destroy();
-        editor = null;
+        show(null);
       }
       editor?.setEditable(next === "saved" || next === "saving" || next === "connecting");
       setState(next);
@@ -93,6 +99,7 @@ export function PageEditor({ pageId, connect }: { pageId: string; connect: Conne
       off();
       connection.close();
       editor?.destroy();
+      setEditor(null);
       doc.destroy();
     };
   }, [pageId, connect]);
@@ -104,6 +111,7 @@ export function PageEditor({ pageId, connect }: { pageId: string; connect: Conne
         {STATE_LABEL[state]}
       </p>
       <div ref={host} className="editor" hidden={state === "no-access" || state === "invalid"} />
+      {editor === null ? null : <SlashMenu editor={editor} />}
     </section>
   );
 }
