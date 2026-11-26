@@ -12,5 +12,6 @@ export { mountEditor, type MountOptions } from "./mount.ts";
 export { insertMention, Mentions, mentionState, setMention, suggestMentions, type MentionItem, type MentionState } from "./mentions.ts";
 export { dateLabel, localDate, pageLabel, RefStore, type MemberRef, type PageRef } from "./refs.ts";
 export { linkCardView, mentionView, pageLinkView, WorkspaceRefs } from "./refviews.ts";
+export { DEFAULT_BUDGET, dormantCount, initialState, PartialMount, partialKey, wakeBlocks, type PartialOptions } from "./partial.ts";
 export { MarkdownShortcuts } from "./shortcuts.ts";
 export { filterSlashItems, runSlashItem, setSlash, SLASH_ITEMS, SlashCommands, slashKey, slashState, type SlashItem, type SlashItemId, type SlashState } from "./slash.ts";

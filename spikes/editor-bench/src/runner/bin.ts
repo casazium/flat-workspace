@@ -25,7 +25,8 @@ const newPage = async (browser: Awaited<ReturnType<BrowserType["launch"]>>, name
 };
 for (const [name, type] of browsers) {
   const browser = await type.launch(name === "chromium" ? { args: ["--enable-precise-memory-info"] } : {});
-  for (const [mode, cv] of [["tiptap", 0], ["cached", 0], ["tiptap", 1], ["cached", 1]] as const) {
+  const modes = (process.env["MODES"] ?? "tiptap,cached,partial,cached-partial").split(",");
+  for (const [mode, cv] of modes.flatMap((m) => [[m, 0], [m, 1]] as const)) {
     for (let i = 0; i < runs + 1; i++) {
       const page = await newPage(browser, name);
       await page.goto(`${base}/?mode=${mode}&blocks=${blocks}&cv=${cv}`);

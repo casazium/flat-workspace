@@ -38,3 +38,33 @@ Spike A mounted a 5,000-block page in about 450–580 ms to interactive on a pho
 - A 5,000-block page is interactive in under 400 ms at 4× throttle in Chromium. Interactive means typing in the first block is reflected within one frame.
 - Typing, Enter, arrow keys, select-all with copy, undo, and remote edits across dormant blocks behave as on a fully mounted page. The editor-bench browser tests run with dormancy on.
 - If the target can't be reached within the time box, decision 0005's "Revisit if" applies, and M1 ships on the full mount, as the product owner agreed.
+
+## Progress (2026-11-26)
+
+Built as designed, with two changes found while building it:
+- **Blocks start awake until the real body arrives.** The editor starts on a placeholder that the Yjs binding replaces, so the long-page decision waits for the first document change.
+- **Dormant blocks are marked, not awake ones.** Marking awake blocks made each node view look up its own position, which is linear in the page's length, so mounting was quadratic. A profile showed about 150 ms in that lookup on 5,000 blocks.
+
+Partial mounting is in `packages/editor` as `PartialMount`, tested for waking, edits, selection, copying and ids, and wired into `editingExtensions`. It is **off by default** until it measures faster.
+
+Measurements: 5,000 blocks, 4× CPU throttle, Chromium, 5 runs, median / p90 interactive.
+
+| Mode | First run | Second run (load average 11–15) |
+| --- | --- | --- |
+| Full mount | 786 / 805 ms | 677 / 688 ms |
+| Full mount, content-visibility | 616 / 628 ms | 571 / 3,138 ms |
+| Cached first paint, content-visibility | 529 / 535 ms | 719 / 906 ms |
+| Partial (awake marks, quadratic) | 634 / 652 ms | (not rerun) |
+| Partial (dormant marks), content-visibility | (not run) | 646 / 693 ms |
+
+**Neither run is trustworthy.** A self-hosted GitHub Actions runner was running another project's tests on this machine at full CPU during the second run, and likely during the first: decision 0005 measured the full mount at 450–580 ms.
+
+Two things hold either way:
+- Partial mounting halves layout and paint, from about 250 ms to 130 ms.
+- About 320–390 ms goes to building the editor, which partial mounting doesn't reach. That time is converting Yjs to ProseMirror (done twice, once to validate and once in the binding) and initialising TipTap.
+
+Next, within the 15-day time box:
+1. Re-measure on a quiet machine, or a CI runner with nothing else on it.
+2. Convert Yjs to ProseMirror once: validate the binding's own result instead of converting separately, which saves about 60 ms.
+3. Measure keystroke latency with partial mounting on. Mapping the dormant marks on every edit could cost time on long pages.
+4. Turn it on in the app only if it beats the full mount with content-visibility.
