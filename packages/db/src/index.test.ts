@@ -30,7 +30,7 @@ describe("positive", () => {
     expect(ran).toEqual(readMigrations().map((x) => x.id));
     expect(ran[0]).toBe("0001_page_bodies");
     expect(await tables("page_bodies")).toEqual(["page_body", "page_history", "page_update"]);
-    expect(await tables("app")).toEqual(["page", "workspace"]);
+    expect(await tables("app")).toEqual(["invite", "member", "page", "session", "workspace"]);
     expect((await db.pool.query("SELECT id FROM meta.migration ORDER BY id")).rows.map((r) => r.id)).toEqual(ran);
   });
 

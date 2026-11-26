@@ -1,0 +1,20 @@
+{
+  "name": "@workspace/server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node src/bin.ts",
+    "admin": "node src/admin/bin.ts",
+    "test": "vitest run --coverage --test-timeout=20000",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@workspace/db": "workspace:*",
+    "@workspace/tokens": "workspace:*",
+    "fastify": "5.12.8",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.23.1"
+  }
+}
