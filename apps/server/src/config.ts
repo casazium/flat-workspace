@@ -6,7 +6,7 @@ import { checkSecret, DEV_SECRET } from "@workspace/tokens";
  */
 export type Config = { databaseUrl: string | undefined; host: string; port: number; tokenSecret: string; production: boolean; migrate: boolean; publicUrl: string };
 
-export const DEFAULT_PORT = 4321;
+export const DEFAULT_PORT = 4323;
 export const DEFAULT_PUBLIC_URL = "http://localhost:5173";
 
 export function readConfig(env: Record<string, string | undefined>): Config {

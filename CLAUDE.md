@@ -65,7 +65,7 @@ pnpm clean-room      # fails on Notion technology
 docker compose -f spikes/row-sync/docker-compose.yml up -d --wait   # local Postgres for db and sync tests
 pnpm --filter @workspace/db migrate                                  # apply migrations to DATABASE_URL
 pnpm --filter @workspace/sync dev                                    # page-body service on :4322 (development secret)
-pnpm --filter @workspace/server dev                                  # API on :4321 (development secret)
+pnpm --filter @workspace/server dev                                  # API on :4323 (development secret)
 pnpm --filter @workspace/server admin invite w_demo Demo             # create a workspace and print an invite link
 ```
 
