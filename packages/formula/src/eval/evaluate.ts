@@ -5,9 +5,9 @@ import { checkArity } from "../registry.ts";
 import type { Node } from "../tree.ts";
 import { AGGREGATE_FUNCTIONS, has, rollup } from "./aggregates.ts";
 import { compareValues, type CompareOp } from "./compare.ts";
-import { convertedSize, toText } from "./convert.ts";
+import { convertedSize, toText, UNCHARGED } from "./convert.ts";
 import { decodeDay, decodeInstant } from "./filter.ts";
-import { createFuelMeter, FUEL_V1, type FuelKind, type FuelSink } from "./fuel.ts";
+import { createFuelMeter, FUEL_V1, type FuelCosts, type FuelKind, type FuelSink } from "./fuel.ts";
 import { DATE_FUNCTIONS } from "./functions-date.ts";
 import { LAZY_FUNCTIONS, LOGIC_FUNCTIONS } from "./functions-logic.ts";
 import { MATH_FUNCTIONS } from "./functions-math.ts";
@@ -72,6 +72,10 @@ export type InternalOptions = {
   work?: Map<CellKey, Readonly<Record<WorkCounter, number>>>;
   /** Edge visits the dirty checks may make this pass; normally fixed by the language version, smaller in tests. */
   checkEdges?: number;
+  /** A candidate cost table, for calibration's acceptance checks before a table is frozen. */
+  costs?: FuelCosts;
+  /** Counts the edges this pass's dirty checks visit, for calibration: of one property's cells, or of all. */
+  checkVisits?: { count: number; property?: string };
 };
 
 const workSince = (before: Readonly<Record<WorkCounter, number>>) =>
@@ -199,7 +203,7 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
     if (node === null) return;
     switch (node.k) {
       case "string":
-        literals.set(node, nfc(node.value));
+        literals.set(node, nfc(node.value, UNCHARGED));
         return;
       case "binary":
         collectLiterals(node.left);
@@ -440,9 +444,12 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
    * caller's smaller `passFuel`, which only spreads evaluation over passes.
    */
   let checkBudget = options.checkEdges ?? Math.floor(FUEL_V1.passFuel / COSTS.edgeCheck);
+  /** The property whose cell is being checked, for `checkVisits`. */
+  let checking = "";
   const checkedEdges = (row: string, relationId: PropertyId): readonly string[] => {
     const targets = input.rows.getEdges(row, relationId);
     checkBudget -= targets.length;
+    if (options.checkVisits !== undefined && (options.checkVisits.property === undefined || options.checkVisits.property === checking)) options.checkVisits.count += targets.length;
     if (checkBudget < 0) throw CHECK_EXHAUSTED;
     return targets;
   };
@@ -490,7 +497,7 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
 
   /**
    * A value's size, paid before anything walks it: `listItem` per List item, and text fuel on its text (each List item
-   * adds 2 for its separator). `text` is "walked" for the text it already holds, "converted" when it will be turned
+   * adds 2 for its separator when the List is converted to text). `text` is "walked" for the text it already holds, "converted" when it will be turned
    * into text, or "none". Long Lists are paid in chunks as their items are visited, so measuring never runs ahead.
    */
   const CHUNK = 1024;
@@ -508,7 +515,8 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
       if (typeof value === "object" && value.t === "list") {
         for (const item of value.items) {
           items++;
-          if (text !== "none") size += scalarTextSize(item, converted) + 2;
+          // A separator is text only when the List becomes text.
+          if (text !== "none") size += scalarTextSize(item, converted) + (converted ? 2 : 0);
           if (items >= CHUNK) flush();
         }
       } else if (text !== "none") size += scalarTextSize(value, converted);
@@ -522,7 +530,7 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
   for (const { property } of properties.values()) {
     if (property.type !== "select" && property.type !== "multiSelect") continue;
     const names = new Map<string, string>();
-    for (const option of property.options) if (!names.has(option.id)) names.set(option.id, nfc(option.name));
+    for (const option of property.options) if (!names.has(option.id)) names.set(option.id, nfc(option.name, UNCHARGED));
     optionMaps.set(property.id, names);
   }
   const optionsOf = (property: Extract<Property, { type: "select" | "multiSelect" }>) => optionMaps.get(property.id)!;
@@ -538,7 +546,7 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
         if (raw === null || raw === "") return EMPTY;
         if (typeof raw !== "string") return errorValue("#VALUE!");
         cx.chargeText(raw.length);
-        return nfc(raw);
+        return nfc(raw, cx.chargeComplex);
       case "number":
         if (raw === null) return EMPTY;
         return typeof raw === "number" && Number.isFinite(raw) ? (raw === 0 ? 0 : raw) : errorValue("#VALUE!");
@@ -571,7 +579,7 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
         if (raw === null) return EMPTY;
         if (!Array.isArray(raw) || !raw.every((name) => typeof name === "string")) return errorValue("#VALUE!");
         chargeSize([makeRaw(raw)], cx);
-        return makeList(raw.map((name) => nfc(name)));
+        return makeList(raw.map((name) => nfc(name, cx.chargeComplex)));
       }
     }
   }
@@ -613,7 +621,8 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
         case "number":
           return node.value;
         case "string":
-          return literals.get(node) ?? nfc(node.value);
+          // Every literal in a tree is normalized at setup.
+          return literals.get(node)!;
         case "logical":
           return node.value;
         case "error":
@@ -736,7 +745,10 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
       try {
         if (prior === undefined || prior.kind === "calculating") dirty = true;
         else if (checkBudget <= 0 && entry.visitsEdges) throw CHECK_EXHAUSTED;
-        else dirty = isDirty(entry, rowId);
+        else {
+          checking = entry.id;
+          dirty = isDirty(entry, rowId);
+        }
       } catch (error) {
         if (error !== CHECK_EXHAUSTED) throw error;
         checkBudget = 0;
@@ -759,7 +771,7 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
   return finish();
 
   function evaluateCell(entry: Computed, rowId: string, key: CellKey): Cell {
-    const meter = createFuelMeter(cellFuel);
+    const meter = createFuelMeter(cellFuel, options.costs);
     const lookup = () => meter.charge("zoneLookup", 1);
     const cx: CellContext = {
       promote: (days) => (lookup(), zone.promote(days)),
@@ -769,6 +781,7 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
       charge: meter.charge,
       chargeText: meter.chargeText,
       chargeSearch: meter.chargeSearch,
+      chargeComplex: meter.chargeComplex,
     };
     statesRead.push({ rank: 0, cell: null });
     const before = options.work === undefined ? null : { ...WORK };

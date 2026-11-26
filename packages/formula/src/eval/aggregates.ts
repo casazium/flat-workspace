@@ -74,10 +74,11 @@ function average(numbers: readonly number[], context: DateContext): Value {
 
 function median(numbers: readonly number[], context: DateContext): Value {
   if (numbers.length === 0) return errorValue("#DIV/0!");
-  // Sorting costs n log n comparisons: pay the bit length of n per item, before sorting.
+  // Sorting costs n log n comparisons, each a fraction of a list item's walk: pay one `sortStep` per 4 bits of n, per
+  // value, before sorting.
   let bits = 1;
   for (let power = 2; power <= numbers.length; power *= 2) bits++;
-  context.charge?.("listItem", numbers.length * bits);
+  context.charge?.("sortStep", numbers.length * Math.ceil(bits / 4));
   const sorted = [...numbers].sort((a, b) => {
     WORK.sortCompares++;
     return a - b;
@@ -144,8 +145,8 @@ export function has(list: Value, x: Value, context: DateContext): Value {
   if (typeof x === "object" && x.t === "list") return x.items.find(isError) ?? errorValue("#VALUE!");
   // Text is folded once, not once per item. A non-blank Text equals only Text with the same key.
   if (typeof x === "string" && x !== "") {
-    const key = foldKey(x);
-    for (const item of items) if (typeof item === "string" && item !== "" && foldKey(item) === key) return true;
+    const key = foldKey(x, context.chargeComplex);
+    for (const item of items) if (typeof item === "string" && item !== "" && foldKey(item, context.chargeComplex) === key) return true;
     return false;
   }
   if (typeof list === "object" && list.t === "list") WORK.listItems += items.length;

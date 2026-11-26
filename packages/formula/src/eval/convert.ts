@@ -11,7 +11,18 @@ export type DateContext = {
   offsetSeconds(ms: number): number;
   /** Present inside a cell: functions whose work depends on their data charge through it before doing that work. */
   charge?(kind: FuelKind, units: number): void;
+  /** Pays for text that fails the NFC quick check where it is normalized: the cell's meter, or `UNCHARGED` outside cells. */
+  chargeComplex: ComplexCharge;
 };
+
+/**
+ * What a normalization pays when its text fails the NFC quick check, before the slow path runs: `complexTextPer16` per
+ * started block of 16 of the larger of its UTF-16 units and its decomposed code points, in blocks `nfc` counts, through
+ * the cell's meter. Setup and views pass `UNCHARGED`. It is a required
+ * argument, so no site inside a cell can run free by leaving it out.
+ */
+export type ComplexCharge = (blocks: number) => void;
+export const UNCHARGED: ComplexCharge = () => {};
 
 const notConvertible = () => errorValue("#VALUE!");
 

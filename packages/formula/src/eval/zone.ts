@@ -1,5 +1,5 @@
 import { MAX_INSTANT, MIN_INSTANT } from "./calendar.ts";
-import type { DateContext } from "./convert.ts";
+import { UNCHARGED, type DateContext } from "./convert.ts";
 import { WORK } from "./work.ts";
 
 /** Offsets beyond ±18 hours are rejected, as `DATEVALUE` rejects them. */
@@ -82,5 +82,7 @@ export function createZoneContext(zone: ZoneData, nowUtcMs: number): ZoneContext
     resolveLocal,
     promote: (days) => resolveLocal(days * 86_400_000),
     nowUtcMs,
+    // A zone's own context serves views; a cell's context replaces this with its meter.
+    chargeComplex: UNCHARGED,
   };
 }

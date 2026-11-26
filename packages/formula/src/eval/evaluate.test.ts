@@ -164,8 +164,9 @@ describe("the evaluator", () => {
       expect(units(`DATEVALUE([#${id("days")}])`).textPer16CodePoints).toBeGreaterThanOrEqual(Math.floor((MAX_LIST_ITEMS * 12) / 16));
       // MIN over Dates promotes both sides of every comparison.
       expect(units(`MIN([#${id("days")}])`).zoneLookup).toBeGreaterThanOrEqual(2 * (MAX_LIST_ITEMS - 1));
-      // MEDIAN pays for its sort: n times the bit length of n, beyond the n it pays to read its argument.
-      expect(units(`MEDIAN([#${id("nums")}])`).listItem).toBe(MAX_LIST_ITEMS + MAX_LIST_ITEMS * 14);
+      // MEDIAN pays for its sort in `sortStep`: n times a quarter of the bit length of n (14 bits, so 4). Its argument
+      // pays n list items.
+      expect(units(`MEDIAN([#${id("nums")}])`)).toMatchObject({ listItem: MAX_LIST_ITEMS, sortStep: MAX_LIST_ITEMS * 4 });
       expect(at(run(schema, [definition(id("f"), `MEDIAN([#${id("nums")}])`)], rows), "r", id("f"))).toBe(4999.5);
     });
 
@@ -314,7 +315,8 @@ describe("the evaluator", () => {
       expect(fuel(`LEN("${"a".repeat(16)}")`)).toBe(fuel('LEN("a")'));
       expect(fuel('REPT("a";4000)')).toBeGreaterThanOrEqual(fuel('REPT("a";4)') + 4000 / 16 - 1);
       expect(fuel("SUM(1;2;3)")).toBeGreaterThan(fuel("SUM(1)"));
-      expect(fuel("TODAY()")).toBeGreaterThan(fuel("DATE(2024;1;1)"));
+      // TODAY reads the zone's offset for the clock; NOW doesn't.
+      expect(fuel("TODAY()") - fuel("NOW()")).toBe(FUEL_V1.costs.zoneLookup);
     });
 
     it("spreads a small pass budget over several passes and ends where one large pass does", () => {
@@ -360,7 +362,7 @@ describe("the evaluator", () => {
       // Each stored id is an item, and its text with a separator is paid too.
       expect(unitsOf(m, { [id("m")]: ids }).listItem).toBe(2000);
       expect(unitsOf(m, { [id("m")]: ids }).textPer16CodePoints).toBeGreaterThanOrEqual(idText);
-      expect(unitsOf(p, { [id("p")]: ["x".repeat(1600)] })).toMatchObject({ listItem: 1, textPer16CodePoints: Math.ceil(1602 / 16) });
+      expect(unitsOf(p, { [id("p")]: ["x".repeat(1600)] })).toMatchObject({ listItem: 1, textPer16CodePoints: 100 });
       // Two reads of 2,000 items, then the comparison walks both Lists again.
       expect(unitsOf(`${m}=${m}`, { [id("m")]: ids })).toMatchObject({ listItem: 8000, comparison: 1 });
       expect(unitsOf(`DB.HAS(${m};"Option 5")`, { [id("m")]: ids }).listItem).toBe(4000);

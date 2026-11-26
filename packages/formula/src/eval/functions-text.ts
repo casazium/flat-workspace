@@ -1,20 +1,23 @@
-import { convertedSize, toNumber, toText, type DateContext } from "./convert.ts";
+import { convertedSize, toNumber, toText, UNCHARGED, type ComplexCharge, type DateContext } from "./convert.ts";
 import type { FuelSink } from "./fuel.ts";
 import { snap } from "./number.ts";
 import {
   codePointLength,
   codePoints,
-  foldedDecomposition,
+  foldedLength,
+  forEachFoldedPart,
   foldKey,
   fromCodePoints,
   isLetter,
   isLetterOrMark,
   LONGEST_DECOMPOSITION,
   lowerCodePoint,
+  mapCodePoints,
   nfc,
   titleCodePoint,
   upperCodePoint,
 } from "./unicode.ts";
+import { WORK } from "./work.ts";
 import { errorValue, isError, numberResult, type ErrorValue, type Value } from "./value.ts";
 
 /** The text function family and `&` (design section 3). Arity is checked by the registry. */
@@ -54,11 +57,11 @@ function textArgument(value: Value, context: DateContext): string | ErrorValue {
       if (size > MAX_INPUT_CODE_POINTS) return badText();
       parts.push(text);
     }
-    const joined = nfc(parts.join(", "));
+    const joined = nfc(parts.join(", "), context.chargeComplex);
     return codePointLength(joined) > MAX_TEXT_CODE_POINTS ? badText() : joined;
   }
   const text = toText(value, context);
-  return typeof text === "string" ? nfc(text) : text;
+  return typeof text === "string" ? nfc(text, context.chargeComplex) : text;
 }
 
 function wholeArgument(value: Value): number | ErrorValue {
@@ -93,16 +96,16 @@ function textFunction(kinds: readonly Kind[], compute: (parsed: Parsed, count: n
 }
 
 /** Produced text: NFC and within the cap. */
-function produced(text: string): Value {
-  const normal = nfc(text);
+function produced(text: string, charge: ComplexCharge): Value {
+  const normal = nfc(text, charge);
   return codePointLength(normal) > MAX_TEXT_CODE_POINTS ? badText() : normal;
 }
 
 /** Joins NFC parts, rejecting input that can't fit before building the text. */
-function joinParts(parts: readonly string[]): Value {
+function joinParts(parts: readonly string[], charge: ComplexCharge): Value {
   let sum = 0;
   for (const part of parts) sum += codePointLength(part);
-  return sum > MAX_INPUT_CODE_POINTS ? badText() : produced(parts.join(""));
+  return sum > MAX_INPUT_CODE_POINTS ? badText() : produced(parts.join(""), charge);
 }
 
 /** The first index of needle at or after `from`, in time linear in both lengths. */
@@ -129,11 +132,13 @@ function find(needleText: string, text: string, start: number): Value {
   return index < 0 ? badText() : index + 1;
 }
 
+const SEARCH_CHUNK = 1024;
+
 function search(needleText: string, text: string, start: number, sink: FuelSink): Value {
   const points = codePoints(text);
   if (start < 1 || start > points.length + 1) return badText();
   if (needleText.length === 0) return start;
-  const key = foldKey(needleText);
+  const key = foldKey(needleText, sink.chargeComplex);
 
   // Equal keys have equal canonical decompositions, so a match has exactly the needle's multiset of code points.
   // A slice's decomposed length only grows with its end, so each start has one candidate end. `balance` is the slice's
@@ -147,46 +152,59 @@ function search(needleText: string, text: string, start: number, sink: FuelSink)
     if (after === 0) unbalanced--;
     balance.set(cp, after);
   };
-  let wantSize = 0;
-  for (const cp of codePoints(key)) {
-    for (const part of foldedDecomposition(cp)) {
-      wantSize++;
-      adjust(part, -1);
-    }
-  }
+  const enter = (part: number) => {
+    size++;
+    WORK.searchSteps++;
+    adjust(part, 1);
+  };
+  const leave = (part: number) => {
+    size--;
+    adjust(part, -1);
+  };
   let size = 0;
+  for (const cp of codePoints(key)) forEachFoldedPart(cp, leave);
+  const wantSize = -size;
+  size = 0;
   let end = start - 1;
+  // The window's leading edge pays `searchStep` for each code point of the folded decompositions it enters, a chunk of
+  // 1,024 characters at a time before it enters the chunk; an early match keeps the rest of its chunk. Counting a
+  // chunk's parts reads a precomputed length per character, a linear pass the text fuel already paid for.
+  let paid = start - 1;
   for (let i = start - 1; i < points.length; i++) {
     while (end < points.length && size < wantSize) {
-      for (const part of foldedDecomposition(points[end]!)) {
-        size++;
-        adjust(part, 1);
+      if (end === paid) {
+        const chunkEnd = Math.min(paid + SEARCH_CHUNK, points.length);
+        let parts = 0;
+        for (let k = paid; k < chunkEnd; k++) parts += foldedLength(points[k]!);
+        sink.charge("searchStep", parts);
+        paid = chunkEnd;
       }
+      forEachFoldedPart(points[end]!, enter);
       end++;
     }
     if (size === wantSize && unbalanced === 0) {
       sink.chargeSearch(wantSize);
-      if (foldKey(fromCodePoints(points.slice(i, end))) === key) return i + 1;
+      if (foldKey(fromCodePoints(points.slice(i, end)), sink.chargeComplex) === key) return i + 1;
     }
-    for (const part of foldedDecomposition(points[i]!)) {
-      size--;
-      adjust(part, -1);
-    }
+    forEachFoldedPart(points[i]!, leave);
   }
   return badText();
 }
 
-const NO_FUEL: FuelSink = { charge: () => {}, chargeText: () => {}, chargeSearch: () => {} };
+const NO_FUEL: FuelSink = { charge: () => {}, chargeText: () => {}, chargeSearch: () => {}, chargeComplex: UNCHARGED };
 
 /** Where SEARCH would find needle in text, from 1, or 0. Used by view filters, which aren't charged fuel. */
 export function findFolded(needle: string, text: string): number {
-  const found = search(nfc(needle), nfc(text), 1, NO_FUEL);
+  const found = search(nfc(needle, UNCHARGED), nfc(text, UNCHARGED), 1, NO_FUEL);
   return typeof found === "number" ? found : 0;
 }
 
-/** REPT and SUBSTITUTE can return far more than they take, so each pays for its output's size before building it. */
+/**
+ * REPT and SUBSTITUTE can return far more than they take, so each pays for its output's size before building it: the
+ * cap is in code points, and the charge in UTF-16 units, like every text charge.
+ */
 function substitute(text: string, old: string, replacement: string, which: number | null, sink: FuelSink): Value {
-  if (old.length === 0) return produced(text);
+  if (old.length === 0) return produced(text, sink.chargeComplex);
   const points = codePoints(text);
   const target = codePoints(old);
   const found: number[] = [];
@@ -197,10 +215,10 @@ function substitute(text: string, old: string, replacement: string, which: numbe
     found.push(index);
     if (which !== null) break;
   }
-  if (found.length === 0) return produced(text);
+  if (found.length === 0) return produced(text, sink.chargeComplex);
   const size = points.length + found.length * (codePointLength(replacement) - target.length);
   if (size > MAX_INPUT_CODE_POINTS) return badText();
-  sink.chargeText(size);
+  sink.chargeText(text.length + found.length * (replacement.length - old.length));
   const parts: string[] = [];
   let position = 0;
   for (const index of found) {
@@ -208,15 +226,15 @@ function substitute(text: string, old: string, replacement: string, which: numbe
     position = index + target.length;
   }
   parts.push(fromCodePoints(points.slice(position)));
-  return joinParts(parts);
+  return joinParts(parts, sink.chargeComplex);
 }
 
 function repeat(text: string, count: number, sink: FuelSink): Value {
   if (text.length === 0 || count === 0) return "";
   const size = count * codePointLength(text);
   if (size > MAX_INPUT_CODE_POINTS) return badText();
-  sink.chargeText(size);
-  return produced(text.repeat(count));
+  sink.chargeText(count * text.length);
+  return produced(text.repeat(count), sink.chargeComplex);
 }
 
 function trimSpaces(text: string): string {
@@ -227,16 +245,16 @@ function trimSpaces(text: string): string {
   return text.slice(start, end).replace(/ +/g, " ");
 }
 
-const mapCase = (map: (cp: number) => number) => textFunction(["text"], ([text]) => produced(fromCodePoints(codePoints(text as string).map(map))));
+const mapCase = (map: (cp: number) => number) => textFunction(["text"], ([text], _count, context) => produced(mapCodePoints(text as string, map), context.chargeComplex));
 
-function properCase(text: string): Value {
+function properCase(text: string, charge: ComplexCharge): Value {
   let afterLetter = false;
-  const mapped = codePoints(text).map((cp) => {
+  const mapped = mapCodePoints(text, (cp) => {
     const result = isLetter(cp) && !afterLetter ? titleCodePoint(cp) : lowerCodePoint(cp);
     afterLetter = isLetterOrMark(cp);
     return result;
   });
-  return produced(fromCodePoints(mapped));
+  return produced(mapped, charge);
 }
 
 const NUMBER_TEXT = /^[+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?%?$/;
@@ -264,7 +282,7 @@ export function concatenate(args: readonly Value[], context: DateContext): Value
     if (typeof text !== "string") return text;
     parts.push(text);
   }
-  return joinParts(parts);
+  return joinParts(parts, context.chargeComplex);
 }
 
 const substituteArguments = textFunction(["text", "text", "text", "whole"], ([text, old, replacement, which], count, context) =>
@@ -277,31 +295,31 @@ export const TEXT_FUNCTIONS: ReadonlyMap<string, TextFunction> = new Map<string,
   ["FIND", textFunction(["text", "text", "whole"], ([needle, text, start], count) => find(needle as string, text as string, count < 3 ? 1 : (start as number)))],
   [
     "LEFT",
-    textFunction(["text", "whole"], ([text, n], count) => {
+    textFunction(["text", "whole"], ([text, n], count, context) => {
       const size = count < 2 ? 1 : (n as number);
-      return size < 0 ? badText() : produced(fromCodePoints(codePoints(text as string).slice(0, size)));
+      return size < 0 ? badText() : produced(fromCodePoints(codePoints(text as string).slice(0, size)), context.chargeComplex);
     }),
   ],
   ["LEN", textFunction(["text"], ([text]) => codePointLength(text as string))],
   ["LOWER", mapCase(lowerCodePoint)],
   [
     "MID",
-    textFunction(["text", "whole", "whole"], ([text, s, n]) => {
+    textFunction(["text", "whole", "whole"], ([text, s, n], _count, context) => {
       const start = s as number;
       const size = n as number;
       if (start < 1 || size < 0) return badText();
-      return produced(fromCodePoints(codePoints(text as string).slice(start - 1, start - 1 + size)));
+      return produced(fromCodePoints(codePoints(text as string).slice(start - 1, start - 1 + size)), context.chargeComplex);
     }),
   ],
-  ["PROPER", textFunction(["text"], ([text]) => properCase(text as string))],
+  ["PROPER", textFunction(["text"], ([text], _count, context) => properCase(text as string, context.chargeComplex))],
   [
     "REPLACE",
-    textFunction(["text", "whole", "whole", "text"], ([text, s, n, replacement]) => {
+    textFunction(["text", "whole", "whole", "text"], ([text, s, n, replacement], _count, context) => {
       const start = s as number;
       const size = n as number;
       if (start < 1 || size < 0) return badText();
       const points = codePoints(text as string);
-      return joinParts([fromCodePoints(points.slice(0, start - 1)), replacement as string, fromCodePoints(points.slice(start - 1 + size))]);
+      return joinParts([fromCodePoints(points.slice(0, start - 1)), replacement as string, fromCodePoints(points.slice(start - 1 + size))], context.chargeComplex);
     }),
   ],
   [
@@ -318,11 +336,11 @@ export const TEXT_FUNCTIONS: ReadonlyMap<string, TextFunction> = new Map<string,
   ],
   [
     "RIGHT",
-    textFunction(["text", "whole"], ([text, n], count) => {
+    textFunction(["text", "whole"], ([text, n], count, context) => {
       const size = count < 2 ? 1 : (n as number);
       if (size < 0) return badText();
       const points = codePoints(text as string);
-      return produced(fromCodePoints(points.slice(Math.max(0, points.length - size))));
+      return produced(fromCodePoints(points.slice(Math.max(0, points.length - size))), context.chargeComplex);
     }),
   ],
   [
@@ -361,7 +379,7 @@ export const TEXT_FUNCTIONS: ReadonlyMap<string, TextFunction> = new Map<string,
       return isTextValue(value) ? value : "";
     },
   ],
-  ["TRIM", textFunction(["text"], ([text]) => produced(trimSpaces(text as string)))],
+  ["TRIM", textFunction(["text"], ([text], _count, context) => produced(trimSpaces(text as string), context.chargeComplex))],
   ["UPPER", mapCase(upperCodePoint)],
   ["VALUE", textFunction(["text"], ([text]) => parseValue(text as string))],
 ]);

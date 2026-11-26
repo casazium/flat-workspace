@@ -1,4 +1,4 @@
-import type { DateContext } from "./convert.ts";
+import { UNCHARGED, type DateContext } from "./convert.ts";
 import { canon } from "./number.ts";
 import { foldKey } from "./unicode.ts";
 import { WORK } from "./work.ts";
@@ -84,7 +84,7 @@ export function compareValues(op: CompareOp, a: Value, b: Value, context: DateCo
   }
   let order: number;
   if (typeof a === "number" && typeof b === "number") order = sign(canon(a) - canon(b));
-  else if (typeof a === "string" && typeof b === "string") order = sign(compareCodePoints(foldKey(a), foldKey(b)));
+  else if (typeof a === "string" && typeof b === "string") order = sign(compareCodePoints(foldKey(a, context.chargeComplex), foldKey(b, context.chargeComplex)));
   else if (typeof a === "boolean" && typeof b === "boolean") order = Number(a) - Number(b);
   else if (isDateOrTime(a) && isDateOrTime(b)) {
     if (a.t !== b.t && equality) return op === "<>";
@@ -118,7 +118,8 @@ function rank(value: Value): number {
 type Keyed = { value: Value; text: string | null; items: Keyed[] | null };
 const keyed = (value: Value): Keyed => ({
   value,
-  text: typeof value === "string" ? foldKey(value) : null,
+  // Sort keys are built for views, outside any cell.
+  text: typeof value === "string" ? foldKey(value, UNCHARGED) : null,
   items: typeof value === "object" && value.t === "list" ? value.items.map(keyed) : null,
 });
 

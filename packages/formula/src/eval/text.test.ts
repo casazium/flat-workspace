@@ -4,20 +4,24 @@ import { stripTypeScriptTypes } from "node:module";
 import { describe, expect, it } from "vitest";
 import { FUNCTIONS } from "../registry.ts";
 import { platformDifferences, rng, type PlatformDifferences } from "../testing.ts";
-import { createFuelMeter, FUEL_V1 } from "./fuel.ts";
+import { UNCHARGED } from "./convert.ts";
+import { createFuelMeter, FUEL_V1, textFuel } from "./fuel.ts";
 import { concatenate, MAX_TEXT_CODE_POINTS, TEXT_FUNCTIONS, type TextContext } from "./functions-text.ts";
 import { codePointLength, codePoints, foldKey, fromCodePoints, isLetter, isLetterOrMark, LONGEST_DECOMPOSITION, nfc, UNICODE_VERSION } from "./unicode.ts";
 import { CellFuelExhausted, errorValue, type Value } from "./value.ts";
+import { resetWork, WORK } from "./work.ts";
 
 type Vectors = { functions: [string, Value[], Value][]; concat: [Value, Value, Value][] };
 const vectors = JSON.parse(readFileSync(new URL("../../fixtures/text-vectors.json", import.meta.url), "utf8")) as Vectors;
 const conformance = JSON.parse(readFileSync(new URL("../../fixtures/unicode-nfc-conformance.json", import.meta.url), "utf8")) as { version: string; cases: [string, string][] };
-const dates = { promote: (days: number) => days * 86_400_000, offsetSeconds: () => 0 };
+const dates = { promote: (days: number) => days * 86_400_000, offsetSeconds: () => 0, chargeComplex: UNCHARGED };
+const nfcU = (text: string) => nfc(text, UNCHARGED);
+const foldKeyU = (text: string) => foldKey(text, UNCHARGED);
 const unlimited = createFuelMeter(Infinity);
-const context: TextContext = { ...dates, charge: unlimited.charge, chargeText: unlimited.chargeText, chargeSearch: unlimited.chargeSearch };
+const context: TextContext = { ...dates, charge: unlimited.charge, chargeText: unlimited.chargeText, chargeSearch: unlimited.chargeSearch, chargeComplex: unlimited.chargeComplex };
 const metered = (limit: number) => {
   const meter = createFuelMeter(limit);
-  const inner: TextContext = { ...dates, charge: meter.charge, chargeText: meter.chargeText, chargeSearch: meter.chargeSearch };
+  const inner: TextContext = { ...dates, charge: meter.charge, chargeText: meter.chargeText, chargeSearch: meter.chargeSearch, chargeComplex: meter.chargeComplex };
   return { meter, context: inner };
 };
 const call = (name: string, ...args: Value[]) => TEXT_FUNCTIONS.get(name)!(args, context);
@@ -57,7 +61,7 @@ function failures(api: Api): number {
   };
   for (const [name, args, want] of vectors.functions) check(() => api.functions.get(name)!(args, context), want);
   for (const [a, b, want] of vectors.concat) check(() => api.concatenate([a, b], context), want);
-  for (const [source, want] of conformance.cases) check(() => api.nfc(source), want);
+  for (const [source, want] of conformance.cases) check(() => api.nfc(source, () => {}), want);
   const cap = "a".repeat(MAX_TEXT_CODE_POINTS);
   check(() => api.concatenate([cap, "b"], context), TOO_LONG);
   check(() => codePointLength(api.concatenate([cap, COMBINING_ACUTE], context) as string), MAX_TEXT_CODE_POINTS);
@@ -71,12 +75,12 @@ function failures(api: Api): number {
 const MUTANTS: [string, string, string, string][] = [
   ["the cap is off by one", "functions-text", "export const MAX_TEXT_CODE_POINTS = 32_767;", "export const MAX_TEXT_CODE_POINTS = 32_768;"],
   ["the input limit is the cap itself", "functions-text", "const MAX_INPUT_CODE_POINTS = MAX_TEXT_CODE_POINTS * LONGEST_DECOMPOSITION;", "const MAX_INPUT_CODE_POINTS = MAX_TEXT_CODE_POINTS;"],
-  ["REPT skips the exact length", "functions-text", "return produced(text.repeat(count));", "return nfc(text.repeat(count));"],
-  ["joins aren't normalized", "functions-text", "badText() : produced(parts.join(\"\"))", "badText() : parts.join(\"\")"],
+  ["REPT skips the exact length", "functions-text", "return produced(text.repeat(count), sink.chargeComplex);", "return nfc(text.repeat(count), sink.chargeComplex);"],
+  ["joins aren't normalized", "functions-text", "badText() : produced(parts.join(\"\"), charge)", "badText() : parts.join(\"\")"],
   ["an Error loses to a conversion", "functions-text", "const error = firstError(args);\n  if (error !== null) return error;\n  const parsed", "const parsed"],
   ["FIND allows a start past the end", "functions-text", "if (start < 1 || start > points.length + 1) return badText();\n  if (needleText.length === 0) return start;\n  const index", "if (start < 1) return badText();\n  if (needleText.length === 0) return start;\n  const index"],
-  ["FIND is 0-based", "functions-text", "return index < 0 ? badText() : index + 1;\n}\n\nfunction search", "return index < 0 ? badText() : index;\n}\n\nfunction search"],
-  ["SEARCH doesn't fold", "functions-text", "const key = foldKey(needleText);", "const key = needleText;"],
+  ["FIND is 0-based", "functions-text", "return index < 0 ? badText() : index + 1;\n}\n\nconst SEARCH_CHUNK", "return index < 0 ? badText() : index;\n}\n\nconst SEARCH_CHUNK"],
+  ["SEARCH doesn't fold", "functions-text", "const key = foldKey(needleText, sink.chargeComplex);", "const key = needleText;"],
   ["SUBSTITUTE skips the which check", "functions-text", "if (which < 1) return badText();", ""],
   ["SUBSTITUTE overlaps", "functions-text", "index = indexOfPoints(points, target, index + target.length)", "index = indexOfPoints(points, target, index + 1)"],
   ["TRIM removes tabs", "functions-text", "text.charCodeAt(start) === 32", "text.charCodeAt(start) <= 32"],
@@ -88,10 +92,10 @@ const MUTANTS: [string, string, string, string][] = [
   ["VALUE lets underflow through", "functions-text", "|| (x === 0 && /[1-9]/.test(mantissa))", ""],
   ["VALUE ignores percent", "functions-text", "isPercent ? x / 100 : x", "x"],
   ["T converts numbers", "functions-text", "return isTextValue(value) ? value : \"\";", "return String(value);"],
-  ["LEFT accepts a negative count", "functions-text", "return size < 0 ? badText() : produced(fromCodePoints(codePoints(text as string).slice(0, size)));", "return produced(fromCodePoints(codePoints(text as string).slice(0, size)));"],
+  ["LEFT accepts a negative count", "functions-text", "return size < 0 ? badText() : produced(fromCodePoints(codePoints(text as string).slice(0, size)), context.chargeComplex);", "return produced(fromCodePoints(codePoints(text as string).slice(0, size)), context.chargeComplex);"],
   ["an explicit empty count takes the default", "functions-text", "const size = count < 2 ? 1 : (n as number);\n      return size < 0", "const size = (n as number) || 1;\n      return size < 0"],
   ["composition ignores blocking", "unicode", "const blocked = out.length - 1 > starter && (lastClass === 0 || lastClass >= cc);", "const blocked = false;"],
-  ["marks aren't reordered", "unicode", "if (!ordered) {", "if (false) {"],
+  ["marks aren't reordered", "unicode", "if (!ordered) sortRun(points, i, end);", ""],
   ["Hangul LV+T is skipped", "unicode", "if (a >= S_BASE && a < S_BASE + S_COUNT && (a - S_BASE) % T_COUNT === 0 && isHangulT(b)) return a + (b - T_BASE);", ""],
   ["excluded composites compose", "unicode", "if (count === 2 && !EXCLUDED.has(cp)) {", "if (count === 2) {"],
   ["a lone surrogate stays", "unicode", "out.push(unit >= 0xd800 && unit <= 0xdfff ? 0xfffd : unit);", "out.push(unit);"],
@@ -118,7 +122,7 @@ describe("text functions and pinned Unicode", () => {
 
     it("passes the official normalization conformance cases", () => {
       expect(conformance.cases.length).toBeGreaterThan(4000);
-      for (const [source, want] of conformance.cases) if (nfc(source) !== want) throw new Error(`NFC differs for ${show(source)}`);
+      for (const [source, want] of conformance.cases) if (nfcU(source) !== want) throw new Error(`NFC differs for ${show(source)}`);
     });
 
     it("keeps the Unicode data byte-identical to what was generated from the pinned files", () => {
@@ -134,7 +138,7 @@ describe("text functions and pinned Unicode", () => {
         const v = 0x1161 + Math.floor((index % 588) / 28);
         const t = index % 28;
         const jamo = t === 0 ? ch(l, v) : ch(l, v, 0x11a7 + t);
-        if (nfc(syllable) !== syllable || nfc(jamo) !== syllable) throw new Error(`Hangul differs at ${index}`);
+        if (nfcU(syllable) !== syllable || nfcU(jamo) !== syllable) throw new Error(`Hangul differs at ${index}`);
       }
     });
 
@@ -142,8 +146,8 @@ describe("text functions and pinned Unicode", () => {
       const pieces = ["a", "e", "d", COMBINING_ACUTE, HANGUL_L, HANGUL_V, HANGUL_LV, ch(0x11a8), ch(0x323), ch(0x9c7), ch(0x9be), E_ACUTE, ch(0x1e79), ch(0x32d), ch(0x16d67), ch(0x16d68), ""];
       const next = rng(41);
       for (let i = 0; i < 5000; i++) {
-        const parts = Array.from({ length: next(5) + 1 }, () => nfc(Array.from({ length: next(3) }, () => pieces[next(pieces.length)]!).join("")));
-        expect(concatenate(parts, context), show(parts)).toBe(nfc(parts.join("")));
+        const parts = Array.from({ length: next(5) + 1 }, () => nfcU(Array.from({ length: next(3) }, () => pieces[next(pieces.length)]!).join("")));
+        expect(concatenate(parts, context), show(parts)).toBe(nfcU(parts.join("")));
       }
     });
 
@@ -163,12 +167,13 @@ describe("text functions and pinned Unicode", () => {
           return [(error as Error).name, meter.total];
         }
       };
-      expect(cost("REPT", Infinity, "ab", 3)).toEqual(["ababab", 1]);
-      expect(cost("REPT", Infinity, "a", 4000)).toEqual(["a".repeat(4000), 250]);
+      const text = FUEL_V1.costs.textPer16CodePoints;
+      expect(cost("REPT", Infinity, "ab", 3)).toEqual(["ababab", text]);
+      expect(cost("REPT", Infinity, "a", 4000)).toEqual(["a".repeat(4000), 250 * text]);
       expect(cost("REPT", Infinity, "a", 0)).toEqual(["", 0]);
-      expect(cost("SUBSTITUTE", Infinity, "aaaa", "a", "bbbbbbbb")).toEqual(["b".repeat(32), 2]);
+      expect(cost("SUBSTITUTE", Infinity, "aaaa", "a", "bbbbbbbb")).toEqual(["b".repeat(32), 2 * text]);
       expect(cost("SUBSTITUTE", Infinity, "abc", "x", "y")).toEqual(["abc", 0]);
-      expect(cost("REPT", 100, "a", 4000)[1]).toBe(250);
+      expect(cost("REPT", 100, "a", 4000)[1]).toBe(250 * text);
     });
 
     it("pins SEARCH's fuel", () => {
@@ -177,12 +182,18 @@ describe("text functions and pinned Unicode", () => {
         const result = TEXT_FUNCTIONS.get("SEARCH")!(args, cell);
         return [result, meter.total];
       };
-      expect(cost("", "")).toEqual([1, 1]);
-      expect(cost(ch(0xac00), ch(0xac00))).toEqual([1, 3]);
-      expect(cost(E_ACUTE, E_ACUTE)).toEqual([1, 3]);
-      expect(cost("1%", " 12 ")).toEqual([TOO_LONG, 1]);
-      expect(cost("a", "abc", 5)).toEqual([TOO_LONG, 1]);
-      expect(cost("1%".repeat(500), "2 ".repeat(1500))).toEqual([TOO_LONG, 250]);
+      // Text fuel for the arguments (at least one block), one step per code point of the folded decompositions the
+      // window's leading edge enters (in chunks of 1,024 characters), and one unit per candidate code point.
+      const { textPer16CodePoints: text, searchStep: step, searchCodePoint: candidate } = FUEL_V1.costs;
+      expect(cost("", "")).toEqual([1, text]);
+      // U+AC00 decomposes to two jamo, and é to e and a mark: two steps each.
+      expect(cost(ch(0xac00), ch(0xac00))).toEqual([1, text + 2 * step + 2 * candidate]);
+      expect(cost(E_ACUTE, E_ACUTE)).toEqual([1, text + 2 * step + 2 * candidate]);
+      // U+1F82 folds and decomposes to four, and the chunk is paid whole: ten characters, forty steps.
+      expect(cost("z", ch(0x1f82).repeat(10))).toEqual([TOO_LONG, text + 40 * step]);
+      expect(cost("1%", " 12 ")).toEqual([TOO_LONG, text + 4 * step]);
+      expect(cost("a", "abc", 5)).toEqual([TOO_LONG, text]);
+      expect(cost("1%".repeat(500), "2 ".repeat(1500))).toEqual([TOO_LONG, 250 * text + 3000 * step]);
     });
 
     it("FIND and SUBSTITUTE match a naive reference on repetitive text", () => {
@@ -202,14 +213,14 @@ describe("text functions and pinned Unicode", () => {
       const pieces = ["a", "A", "e", "E", "s", "S", "k", "d", E_ACUTE, COMBINING_ACUTE, ch(0x323), ch(0x17f), ch(0x345), ch(0x31b), ch(0x212a), ch(0x308), HANGUL_L, HANGUL_V, ch(0x16d67)];
       const next = rng(42);
       for (let i = 0; i < 1500; i++) {
-        const make = (n: number) => nfc(Array.from({ length: next(n) + 1 }, () => pieces[next(pieces.length)]!).join(""));
+        const make = (n: number) => nfcU(Array.from({ length: next(n) + 1 }, () => pieces[next(pieces.length)]!).join(""));
         const text = codePoints(make(6));
         const needle = make(2);
-        const key = foldKey(needle);
+        const key = foldKeyU(needle);
         let want: Value = TOO_LONG;
         outer: for (let start = 0; start < text.length; start++) {
           for (let end = start + 1; end <= text.length; end++) {
-            if (foldKey(fromCodePoints(text.slice(start, end))) === key) {
+            if (foldKeyU(fromCodePoints(text.slice(start, end))) === key) {
               want = start + 1;
               break outer;
             }
@@ -271,11 +282,15 @@ describe("text functions and pinned Unicode", () => {
     it("SEARCH charges its cell's meter, so several searches share one limit", () => {
       const text = "ab".repeat(800);
       const needle = `${"a".repeat(500)}${"b".repeat(500)}`;
-      const { meter, context: cell } = metered(FUEL_V1.cellFuel);
       const search = TEXT_FUNCTIONS.get("SEARCH")!;
+      const probe = metered(Infinity);
+      expect(search([needle, text], probe.context)).toStrictEqual(TOO_LONG);
+      const spent = probe.meter.total;
+      expect(spent).toBeGreaterThan(100_000);
+      // A limit room for one search and a half: the second runs out partway.
+      const { meter, context: cell } = metered(Math.floor(spent * 1.5));
       expect(search([needle, text], cell)).toStrictEqual(TOO_LONG);
-      const spent = meter.total;
-      expect(spent).toBeGreaterThan(1_000_000 / 2);
+      expect(meter.total).toBe(spent);
       expect(() => search([needle, text], cell)).toThrow(CellFuelExhausted);
     });
 
@@ -285,18 +300,22 @@ describe("text functions and pinned Unicode", () => {
       const cost = (tail: string) => {
         const { meter, context: cell } = metered(Infinity);
         const result = search([needle, `${"ab".repeat(1500)}ba${tail}`], cell);
-        return { result, total: meter.total };
+        return { result, steps: meter.units.searchStep, candidates: meter.units.searchCodePoint, complex: meter.units.complexTextPer16 };
       };
       const plain = cost(" x");
-      expect(plain.result).toBe(2003);
+      // The leading edge ends at 3,002 of 3,004 code points, in the chunk that reaches the end; 1,001 candidates of 2,000 code points each.
+      expect(plain).toEqual({ result: 2003, steps: 3004, candidates: 2_002_000, complex: 0 });
       expect(cost(" y")).toEqual(plain);
-      expect(cost(` ${COMBINING_ACUTE}`)).toEqual(plain);
+      // Decomposed jamo make the text complex: its one normalization pays for 3,004 units, and composes them into one
+      // syllable of two folded code points, so the search itself costs the same.
+      expect(cost("\u1100\u1161")).toEqual({ ...plain, complex: 188 });
     });
 
     it("SEARCH's multiset filter avoids charging for impossible slices", () => {
       const { meter, context: cell } = metered(Infinity);
       expect(TEXT_FUNCTIONS.get("SEARCH")!(["c".repeat(1000), `${"ab".repeat(1000)}${COMBINING_ACUTE}`], cell)).toStrictEqual(TOO_LONG);
-      expect(meter.total).toBeLessThan(1000);
+      expect(meter.units.searchCodePoint).toBe(0);
+      expect(meter.units.searchStep).toBe(2001);
     });
 
     it("converts SUBSTITUTE's which and REPT's count before a failing text conversion", () => {
@@ -331,6 +350,53 @@ describe("text functions and pinned Unicode", () => {
   });
 
   describe("edge cases", () => {
+    it("charges REPT's and SUBSTITUTE's output in UTF-16 units, so an emoji pays twice a letter", () => {
+      const textUnits = (name: string, ...args: Value[]) => {
+        const { meter, context: cell } = metered(Infinity);
+        TEXT_FUNCTIONS.get(name)!(args, cell);
+        return meter.units.textPer16CodePoints;
+      };
+      const emoji = String.fromCodePoint(0x1f600);
+      // The difference between 3,200 and 1,600 copies is only the output's charge.
+      const repeatDelta = (text: string) => textUnits("REPT", text, 3200) - textUnits("REPT", text, 1600);
+      expect(repeatDelta("a")).toBe(100);
+      expect(repeatDelta(emoji)).toBe(200);
+      const substituteDelta = (replacement: string) => textUnits("SUBSTITUTE", "a".repeat(3200), "a", replacement) - textUnits("SUBSTITUTE", "a".repeat(1600), "a", replacement);
+      expect(substituteDelta(emoji) - substituteDelta("b")).toBe(100);
+      // The cap stays in code points: 16,383 emoji is 32,766 units, within it.
+      expect(typeof call("REPT", emoji, 16_383)).toBe("string");
+      expect(call("REPT", emoji, 32_768)).toStrictEqual(TOO_LONG);
+    });
+
+    it("charges SEARCH's walk a chunk at a time, ahead of the leading edge, from the start position", () => {
+      const steps = (args: Value[], limit = Infinity) => {
+        const { meter, context: cell } = metered(limit);
+        resetWork();
+        let result: Value | string;
+        try {
+          result = TEXT_FUNCTIONS.get("SEARCH")!(args, cell);
+        } catch (error) {
+          if (!(error instanceof CellFuelExhausted)) throw error;
+          result = "aborted";
+        }
+        return { result, paid: meter.units.searchStep, walked: WORK.searchSteps };
+      };
+      const text = "a".repeat(5000);
+      // An early match pays the whole first chunk; one past a chunk's end pays the next.
+      expect(steps(["a", text])).toEqual({ result: 1, paid: 1024, walked: 1 });
+      expect(steps(["b", text])).toEqual({ result: TOO_LONG, paid: 5000, walked: 5000 });
+      expect(steps(["a", text, 1025])).toEqual({ result: 1025, paid: 1024, walked: 1 });
+      expect(steps(["a", text, 4999])).toEqual({ result: 4999, paid: 2, walked: 1 });
+      expect(steps(["b", "a".repeat(1024)])).toEqual({ result: TOO_LONG, paid: 1024, walked: 1024 });
+      expect(steps(["b", "a".repeat(1025)])).toEqual({ result: TOO_LONG, paid: 1025, walked: 1025 });
+      // The leading edge runs a needle's length ahead of the start; it is paid before it moves.
+      expect(steps(["b".repeat(2000), text])).toMatchObject({ result: TOO_LONG, paid: 5000 });
+      // A budget that runs out mid-walk stops it before the unpaid chunk.
+      const budget = textFuel(5001) + 2048 * FUEL_V1.costs.searchStep;
+      const cut = steps(["b", text], budget);
+      expect(cut).toEqual({ result: "aborted", paid: 2048, walked: 2048 });
+    });
+
     it("accepts exactly the cap", () => {
       expect(MAX_TEXT_CODE_POINTS).toBe(32_767);
       expect(LONGEST_DECOMPOSITION).toBe(4);
@@ -364,7 +430,7 @@ describe("text functions and pinned Unicode", () => {
     it("replaces a lone surrogate at every boundary", () => {
       const lone = String.fromCharCode(0xd800);
       const replacement = String.fromCodePoint(0xfffd);
-      expect(nfc(`${String.fromCodePoint(0x301)}${lone}`).endsWith(replacement)).toBe(true);
+      expect(nfcU(`${String.fromCodePoint(0x301)}${lone}`).endsWith(replacement)).toBe(true);
       expect(codePoints(lone)).toEqual([0xfffd]);
       expect(codePoints(`a${lone}b`)).toEqual([0x61, 0xfffd, 0x62]);
       expect(codePoints(String.fromCharCode(0xdc00))).toEqual([0xfffd]);
@@ -374,7 +440,7 @@ describe("text functions and pinned Unicode", () => {
       expect(codePoints(ch(0xd7ff, 0xe000))).toEqual([0xd7ff, 0xe000]);
       expect(codePoints(`${lone}${ch(0xe000)}`)).toEqual([0xfffd, 0xe000]);
       expect(codePoints(String.fromCharCode(0xdbff, 0xdfff))).toEqual([0x10ffff]);
-      expect(foldKey(ch(0x30b, 0x345))).toBe(foldKey(nfc(ch(0x30b, 0x345))));
+      expect(foldKeyU(ch(0x30b, 0x345))).toBe(foldKeyU(nfcU(ch(0x30b, 0x345))));
       expect(codePointLength(`a${lone}b`)).toBe(3);
     });
 
@@ -405,19 +471,19 @@ describe("text functions and pinned Unicode", () => {
     it("long mark runs normalize in near-linear time", () => {
       const marks = `a${ch(0x301).repeat(100_000)}${ch(0x323).repeat(100_000)}`;
       const started = performance.now();
-      expect(codePointLength(nfc(marks))).toBe(200_000);
+      expect(codePointLength(nfcU(marks))).toBe(200_000);
       expect(performance.now() - started).toBeLessThan(5_000);
     });
 
     it("leaves Hangul outside the composing ranges alone", () => {
       for (const points of [[0x1113, 0x1161], [0x1100, 0x1176], [0xac00, 0x11c3], [0xabe4, 0x11a8], [0xd7a4, 0x11a8], [0xd7a4, 0x301], [0xac00, 0x4e2d]]) {
         const text = ch(...points);
-        expect(nfc(text), points.join(" ")).toBe(text);
+        expect(nfcU(text), points.join(" ")).toBe(text);
       }
     });
 
     it("sorts a long mark run stably and completely", () => {
-      const result = nfc(`a${ch(0x301, 0x300).repeat(500)}${ch(0x323).repeat(500)}`);
+      const result = nfcU(`a${ch(0x301, 0x300).repeat(500)}${ch(0x323).repeat(500)}`);
       expect(result).toBe(`${ch(0x1ea1)}${ch(0x323).repeat(499)}${ch(0x301, 0x300).repeat(500)}`);
     });
 
@@ -426,9 +492,9 @@ describe("text functions and pinned Unicode", () => {
     });
 
     it("folded keys treat sharp s and dotted I as distinct", () => {
-      expect(foldKey("STRASSE")).not.toBe(foldKey(`STRA${String.fromCodePoint(0xdf)}E`));
-      expect(foldKey(String.fromCodePoint(0x130))).not.toBe(foldKey("i"));
-      expect(foldKey(String.fromCodePoint(0x3c2))).toBe(foldKey(String.fromCodePoint(0x3a3)));
+      expect(foldKeyU("STRASSE")).not.toBe(foldKeyU(`STRA${String.fromCodePoint(0xdf)}E`));
+      expect(foldKeyU(String.fromCodePoint(0x130))).not.toBe(foldKeyU("i"));
+      expect(foldKeyU(String.fromCodePoint(0x3c2))).toBe(foldKeyU(String.fromCodePoint(0x3a3)));
     });
 
     it("leaves no state between calls", () => {

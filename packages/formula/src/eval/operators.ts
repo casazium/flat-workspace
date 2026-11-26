@@ -1,5 +1,5 @@
 import { MAX_DAY, MAX_INSTANT, MIN_DAY, MIN_INSTANT, MS_PER_DAY } from "./calendar.ts";
-import type { DateContext } from "./convert.ts";
+import { UNCHARGED, type DateContext } from "./convert.ts";
 import { power } from "./math.ts";
 import { add, snap, subtract } from "./number.ts";
 import { DATE_EMPTY, errorValue, isEmpty, isError, numberResult, type DateTimeValue, type DateValue, type Value } from "./value.ts";
@@ -76,7 +76,7 @@ export function arithmetic(op: ArithmeticOp, a: Value, b: Value, context: DateCo
   }
 }
 
-const NO_DATES: DateContext = { promote: (days) => days, offsetSeconds: () => 0 };
+const NO_DATES: DateContext = { promote: (days) => days, offsetSeconds: () => 0, chargeComplex: UNCHARGED };
 
 /** POWER has exactly the rules of `^`, which never reads the zone. */
 export const powerOf = (a: Value, b: Value): Value => arithmetic("^", a, b, NO_DATES);
