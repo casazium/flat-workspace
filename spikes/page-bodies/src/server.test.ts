@@ -271,9 +271,10 @@ describe("page server", () => {
       const server = await start({ access: () => "view" });
       const socket = new PageSocket(server.url);
       sockets.push(socket);
-      const h = socket.open(id, issueToken("alice", { lifetimeS: 1 }));
+      // Three seconds, not one: on a loaded CI runner a one-second token could expire before the page opened.
+      const h = socket.open(id, issueToken("alice", { lifetimeS: 3 }));
       await until(() => h.status === "open", "open");
-      await until(() => h.status === "expired", "expiry", 3_000);
+      await until(() => h.status === "expired", "expiry", 8_000);
     });
 
     it("rate-limits repeated rejections, then lets the user back in", async () => {
