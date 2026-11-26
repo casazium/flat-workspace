@@ -1,0 +1,49 @@
+# Staging on Coolify
+
+The staging stack can also run on a Coolify server ([decision 0015](../../docs/decisions/0015-staging-host.md)), using this folder's `docker-compose.yml`. It has the same images as [deploy/staging](../staging/README.md):
+- Postgres;
+- one Node image running `apps/sync` and `apps/server`;
+- Caddy serving the web app, with `/api` and `/sync` proxied on one origin.
+
+The difference: Coolify's proxy serves the domain over HTTPS, so Caddy listens on plain HTTP inside, and no host ports are published.
+
+Staging data is for trying the product. Don't put real data in it.
+
+## Create the resource
+
+1. In Coolify, add a resource from the GitHub repository.
+   - Build pack: **Docker Compose**.
+   - **Base Directory:** `/`
+   - **Docker Compose Location:** `/deploy/coolify/docker-compose.yml`
+2. Under **Domains**, attach the domain to the **web** service with port 80, for example `https://staging.example.com:80`. The `:80` tells the proxy which container port to use; partners still open the plain https address.
+3. Under **Environment Variables**, set `PUBLIC_URL` to the same https address without a port, for example `https://staging.example.com`. Coolify generates `SERVICE_PASSWORD_POSTGRES` and `SERVICE_PASSWORD_64_TOKEN` itself; keep them.
+4. Deploy.
+
+Both services run the database migrations when they start; a lock keeps them from racing.
+
+## Check it
+
+1. Open the domain. You should see "Sign in with your invite link".
+2. Make an invite (next section) and open its link.
+3. Open a page and type. The status should go to **Saved**. If it stays at "Connecting…", Coolify's proxy isn't passing the `/sync` WebSocket through: check the proxy logs in Coolify.
+
+## Invite a partner and seed demo pages
+
+Run these in the containers, from Coolify's terminal for the resource if your version has one, or over SSH on the server with `docker exec` (find the container names with `docker ps`):
+
+```bash
+node apps/server/src/admin/bin.ts invite w_acme "Acme Studio" --days 30   # in the server container
+node apps/sync/src/seed/bin.ts w_acme                                     # in the sync container
+```
+
+The first command creates the workspace and prints an invite link; send it privately. The second fills the empty workspace with demo pages.
+
+To revoke a link, run this in the server container:
+
+```bash
+node apps/server/src/admin/bin.ts revoke <invite-id>
+```
+
+## Reset all data
+
+Delete the resource's `pgdata` volume in Coolify, then redeploy. This deletes every page and every invite.
