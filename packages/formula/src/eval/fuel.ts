@@ -31,6 +31,8 @@ export type FuelSink = {
   charge(kind: FuelKind, units: number): void;
   chargeText(codePoints: number): void;
   chargeSearch(codePoints: number): void;
+  /** Blocks of text that fails the NFC quick check, at a normalization point before its slow path (`nfc` counts them). */
+  chargeComplex(blocks: number): void;
 };
 
 export type FuelMeter = FuelSink & {
@@ -65,6 +67,7 @@ export function createFuelMeter(limit: number = FUEL_V1.cellFuel, costs: FuelCos
     charge,
     chargeText: (codePoints) => charge("textPer16CodePoints", textBlocks(codePoints)),
     chargeSearch: (codePoints) => charge("searchCodePoint", codePoints),
+    chargeComplex: (blocks) => charge("complexTextPer16", blocks),
     get total() {
       return total;
     },

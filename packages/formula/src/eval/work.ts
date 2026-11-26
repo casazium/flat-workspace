@@ -20,6 +20,10 @@ export const WORK = {
   zoneScan: 0,
   /** Comparisons made by sorts. */
   sortCompares: 0,
+  /** The larger of UTF-16 units and decomposed code points of text that took NFC's slow path. */
+  complexUnits: 0,
+  /** Code points SEARCH's window passed over. */
+  searchSteps: 0,
 };
 
 export type WorkCounter = keyof typeof WORK;

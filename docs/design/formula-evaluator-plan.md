@@ -1,6 +1,6 @@
 # M3a formula evaluator: build plan
 
-Status: **approved by the product owner on 2026-11-23. PRs 1 to 7 are merged and PR 8 is in progress.** The behavior is defined by the approved [evaluator semantics](formula-semantics.md). If this plan and that design disagree, the design wins.
+Status: **approved by the product owner on 2026-11-23. PRs 1 to 8 are merged and PR 9 is in review.** The behavior is defined by the approved [evaluator semantics](formula-semantics.md). If this plan and that design disagree, the design wins.
 
 ## Scope
 
@@ -26,7 +26,7 @@ Each one leaves the repo buildable, tested and above the coverage thresholds.
 | 6 | Comparison, sort, group, filter, aggregates, rollups | 7, 8 | Ordering laws as property tests |
 | 7 | `evaluate`: graph, cycles, depth, fuel, state precedence, dirty closure, guest gate | 9, 9a, 10, 11, 12 | Incremental result equals a full recompute; leak-surface diff |
 | 8 | Fuel completeness: every kind of work charged by size; budget and zone validation | 9a, 11 | Work counters within a fixed multiple of fuel |
-| 9 | Calibration and the frozen version 1 table | 9a, 11 | Measured costs; adversarial cells within 75 ms throttled |
+| 9 | Calibration and the frozen version 1 table | 9a, 11 | Measured costs; adversarial cells within 150 ms throttled |
 | 10 | Public export, prepared readers and filters, demo script | 7, 14 | Exact export list; prepared filters agree with the reference; golden demo output |
 
 ## PRs 8 to 10 design
@@ -172,6 +172,157 @@ Each must stay within its known bound: one per charged unit for the sort (MEDIAN
 
 ### PR 9: calibration and freeze
 
+**What was built** ([decision 0011](../decisions/0011-fuel-calibration.md) records the outcome). Steps 2 to 4 below were the plan; building showed whole-cell timings can't be split reliably into per-kind prices, because work kinds come bundled in fixed ratios. Four fits were tried (the least-cost linear program, least squares, and two isolation-first variants), and each misattributed some kind's time to another. The product owner approved replacing them with **measurement pairs**: for each kind, formulas that differ only in that kind's units, run through the real evaluator; a test proves every pair isolates its kind. The derivation (step 4's ratios, ceiling, T and budgets) and the acceptance checks are as planned. The first derivation broke the realistic check; the product owner then chose:
+
+- text priced by content: plain text below U+0300 and a `complexTextPer16` surcharge on NFC's slow path;
+- MEDIAN's sort charge cut to one list item per 4 bits of n, per value;
+- a 100 ms cell target.
+
+The 10,000-row decimal SUM and `showAll` rollups use 28% of `cellFuel`, just over the planned quarter, as projected and accepted.
+
+**Revision after review (2026-11-25).** Three independent reviews of the first freeze found that the table derived correctly, but that the charges and the calibration around it had gaps:
+
+- the complex-text surcharge followed how many times the code happened to normalize (`T` once, `LEN` twice, `UPPER` three times), through a module-level hook, so a refactor could move where a formula stops;
+- `SEARCH`'s sliding window wasn't charged, so a no-match search on plain text ran about 1.8× past its fuel;
+- complex text was timed on one shape, while scrambled combining marks and deep decompositions run about 1.6× slower;
+- every unit at or above U+0300 paid Hangul's rate, so a 10,000-row `showAll` over Hangul titles used 94% of `cellFuel` and a 10,000-row Hangul workspace overran `passFuel`;
+- MEDIAN's sort was priced at one size and order, and its charge shared `listItem`, the anchor;
+- the reproduction test trusted stored units and differences, one pair's units were cut short by the new `cellFuel`, and a missing pair or engine went unnoticed.
+
+The product owner approved this revision, which is remeasured from scratch:
+
+1. **Normalization points, not normalization calls.** Every Text value inside evaluation is NFC, so text is normalized only where text enters or is made:
+   - a literal, at setup;
+   - a stored text, URL or person name, when read;
+   - text a function or `&` produces, and a List joined into text;
+   - a fold key, once per text compared or matched.
+
+   `nfc(text, charge?)` takes the cell's charge explicitly; there is no module state. Redundant calls go: a text argument is already NFC, and `foldKey` normalizes once, after folding. The semantics doc lists these points as the rule, and a unit test pins each function's complex-text units.
+2. **An NFC quick check decides what is complex.** Text is complex when it fails the Unicode quick check: a code point whose NFC quick-check value is No or Maybe, or combining classes out of order. The flags are derived from the pinned decomposition, exclusion and combining-class tables, into a 64 KB table for the BMP and a set above it. Precomposed Hangul, Cyrillic, Greek, CJK and emoji pass, and take no slow path. Complex text pays `complexTextPer16` per started block of 16 UTF-16 units, at a normalization point, before the slow path runs. A test checks every code point alone, and every quick-check-passing BMP code point followed by each Maybe or combining code point, and proves text that passes is unchanged by NFC.
+3. **`SEARCH` pays for its walk.** A new kind, `searchStep`, charges one unit per code point of the folded decompositions the window passes over (Latin one per character, Hangul syllables two or three, U+1F82 four), for chunks of 1,024 characters before each chunk is walked. `searchCodePoint` still pays for each candidate's comparison.
+4. **Sorting has its own kind.** `sortStep` replaces the list items MEDIAN charged for its sort, still `n × ⌈bits(n)/4⌉`. It is priced on shuffled values at n = 4,095 (the least generous ratio of charge to comparisons) and n = 10,000. `listItem`, the anchor, no longer depends on a sort.
+5. **Every text shape is measured.** `textPer16CodePoints` is the worst of plain Latin and quick-check-passing shapes: Hangul syllables, Cyrillic, CJK and emoji. `complexTextPer16` is the worst of the following shapes:
+   - decomposed jamo;
+   - a base with one mark;
+   - scrambled marks;
+   - deep decompositions in decomposed form;
+   - singletons and excluded composites.
+
+   `searchStep` is priced on no-match searches over Latin, syllables and marks. Every one of these shapes also joins the acceptance run, as generators and as exhaust formulas.
+6. **The calibration checks itself.**
+   - Micro runs and unit counts use unlimited fuel, and a pair whose cell aborts is refused.
+   - The reproduction test recomputes every pair's units and `checked` count at its measured size and compares them with the fixture.
+   - It recomputes every difference from the raw samples.
+   - It requires every pair exactly once in each reference engine and in throttled Chromium.
+   - Differences are no longer clamped at zero.
+   - The acceptance run's per-cell times are committed in `fixtures/fuel-acceptance.json`, and a test checks they cover every generator and exhaust formula, all within 150 ms.
+   - The timing loops are tested with a fake clock.
+7. **Realistic checks include non-Latin text.** These each stay within a quarter of `cellFuel`:
+   - `showAll` over 10,000 Hangul-syllable or Cyrillic titles;
+   - text functions three deep on cap-length syllables.
+
+   A 10,000-row Hangul workspace pass completes inside `passFuel`. Combining-heavy text is recorded, not held to a quarter.
+8. **Docs say what is guaranteed.**
+   - The guarantee is 150 ms per cell, and the 100 ms target is what sets the budget.
+   - T is the slowest kind per unit of cost, whichever kind that is (at the first freeze `zoneLookup`, and after the second revision `listItem`, both about 0.46 µs).
+   - Text blocks count UTF-16 units.
+
+Two design reviews, one per model, added the following:
+
+- **Surrogates.** The quick check decodes surrogate pairs and looks up code points above the BMP, both their flags and their combining class. A lone surrogate fails the check, so NFC still replaces it with U+FFFD.
+- **The charge is a required argument.** `nfc` and `foldKey` take it as a required argument. Setup and views pass an explicit `UNCHARGED`, so a site inside a cell can't run for free by omission. Select option names are a fifth normalization point, at setup.
+- **`foldKey` needs NFC input.** It folds and then normalizes once. View filters normalize their decoded filter value at the boundary, because without that "ᾳ" and its decomposed form would stop matching.
+- **The quick-check test isn't circular.**
+  - Every second element in the composition table, and all L×V and LV×T jamo pairs, is flagged Maybe.
+  - Every single code point is unchanged by NFC exactly when it passes alone.
+  - Every passing base, including those above the BMP, is followed by each passing mark in combining-class order.
+  - Seeded random strings over the passing alphabet pass.
+- **The work bounds watch the new kinds.** `WORK` gains `searchSteps` and `complexUnits` counters, checked against `searchStep` and `complexTextPer16` units. The sort bound moves to `sortStep`.
+- **`searchStep` follows the leading pointer.** Chunks are counted on `end` from `start`. Each chunk charges min(1,024, remaining) before `end` crosses into it, and an early match keeps its chunk. Candidate fold keys pass the charge through. It is also priced on deep four-part decompositions and on all-distinct code points, the largest balance map.
+- **`sortStep` is priced at every hard size.**
+  - The least generous ratio recurs at n = 2^(4k)−1.
+  - MEDIAN flattens several Lists past 10,000, up to the largest n `cellFuel` allows.
+  - So it is priced at 4,095, at 10,000, and at that largest n, on seeded-shuffled decimals.
+  - The largest n is also an exhaust formula.
+- **Reordering is priced at its worst.** It sorts each run of marks, so "scrambled marks" is one run at the cap length.
+- **Pricing can't hide a bad pair.**
+  - Each surcharge pair's baseline carries the same text in the same shape, so the text delta is zero.
+  - No clamp is applied at the sample level or the price level.
+  - A pair whose price isn't positive is refused, and the cost floor of 1 applies only after that.
+  - Pairs whose difference is within three times their spread are listed in the decision record.
+- **Acceptance is tied to the table.**
+  - A deterministic test checks that every exhaust formula aborts (fuel above `cellFuel`).
+  - Every kind has an exhaust formula that spends most of its fuel on that kind.
+  - `fuel-acceptance.json` stores the table's hash, the engine and the throttle, along with each cell's fuel. A test recomputes that fuel and compares it, so stale timings fail.
+- **Docs.** The semantics doc's §3 `SEARCH` line, §11's text, MEDIAN and budget lines, and the stale "75 ms" comment change in the same PR.
+
+**Outcome.** The revision was measured twice. The first remeasurement priced plain text at 3 and the SEARCH walk at 2, set by hash-map lookups over many distinct characters and by four-part decompositions, which put a Latin `showAll` at 33% and a plain-text SEARCH at 37%. The product owner chose to make the lookups faster rather than loosen the limits: per-character lookups read flat BMP tables, folded decompositions are precomputed, and `searchStep` counts decomposed code points. The second gave the frozen table in decision 0011: realistic formulas at 23% or less in every script tested, and all 1,072 acceptance cells within 150 ms (the slowest 114 ms).
+
+If the quick-check-passing shapes cost more than twice plain Latin per block, `textPer16CodePoints` would rise for everyone. In that case, a `nonPlainTextPer16` surcharge for them goes to the product owner, instead of raising plain text's price.
+
+**Second revision after the build review (2026-11-25).** Three reviews of the built table found no charge-order or determinism bugs, but found these gaps. The product owner approved the fixes below, which are remeasured from scratch.
+
+- **Composed text with one stray mark was underpriced.** Every complex shape measured was already decomposed, so one charged unit meant about one code point of work. Text like 32,766 copies of U+1F82 followed by one U+0301 fails the quick check as a whole, and each precomposed character then decomposes into up to four code points and recomposes. The reviewers estimated about 170 ms throttled.
+- **Ordinary Tamil, Bengali, Malayalam, Kannada, Telugu, Oriya and Sinhala text paid the complex rate.** Their everyday vowel signs are quick-check Maybe, though after an ordinary consonant they combine with nothing.
+- **Cap-length calibration text was 32,768 code points,** one over the cap, so the text functions returned an error and their output path was never timed.
+- **REPT and SUBSTITUTE charged their output in code points,** while text blocks count UTF-16 units, so REPT of an emoji paid for half its work.
+- **The realistic test held two formulas to 30%,** not a quarter, and the docs said "in every script" though SEARCH over cap-length Hangul uses about 49%.
+
+The fixes:
+
+1. **Complex text pays for its decomposed length.** At a normalization point, text that fails the quick check pays `complexTextPer16` per started block of 16 of the larger of its UTF-16 units and the code points it decomposes to.
+   - It pays in two charges, both before the slow path. The first covers its UTF-16 units, as now. Then a scan, no longer than the quick check, sums each code point's full canonical decomposition length from a precomputed table (a `Uint8Array` for the BMP, Hangul by arithmetic, and the decomposition map above it). The second charge covers the blocks beyond the first.
+   - The work the slow path does (decoding, decomposing, reordering, composing, encoding) is linear in that larger count. (Reordering was then n log n per run of marks; the review below made it linear.)
+   - The greatest ratio is 4 code points per UTF-16 unit (U+1F82), so the worst complex text pays at most four times what it pays now.
+   - `WORK.complexUnits` counts the slow path's real work, the larger of the input's units and the decomposed array's length, not the scan's result, so the work bound fails if the scan undercounts.
+2. **A Maybe that can't combine with what precedes it passes.** For a Maybe code point with combining class 0 and no decomposition of its own (93 code points at the pinned version: Indic and Brahmic vowel parts, Hangul V and T jamo, and others), composition can only join it to the code point just before it. A starter in between would be the last starter, and a non-starter in between blocks it, because its class is at least 0.
+   - So the quick check keeps the previous code point. Such a Maybe passes when the previous code point is not the first element of a composition with it (`composePair(previous, cp)` is null), or when there is no previous code point. It is then a starter, and checking continues.
+   - Before the composition lookup, a flat table says whether a BMP code point is the first element of any composition whose second element is a class-0 Maybe. Tamil consonants aren't, so ordinary text takes one array read per vowel sign.
+   - Maybes with a nonzero class (U+0301 and 38 others) and composites whose decomposition starts with a Maybe (U+16D68, U+113C7 and the like) still fail, as now.
+   - Units below U+0300 still take the fast path, and they now record the previous code point.
+   - **Tests.** For every one of the 93 Maybes after every BMP code point, and after every code point above it that is the first element of a composition, the pair passes exactly when NFC leaves it unchanged. Seeded random strings over passing bases, resolvable Maybes and marks never pass while NFC changes them. Mutants that skip the lookup or ignore the previous code point fail.
+3. **New text shapes, in calibration and acceptance:**
+   - `tamil`, consonant plus vowel sign AA (U+0B95 U+0BBE), which must now pass. It joins plain-text pricing.
+   - `greekTail`, U+1F82 repeated with a final U+0301: composed text that fails as a whole, four code points per unit.
+   - `syllableTail`, LV syllables (U+AC00, U+B098) with a final T jamo (U+11A8) that composes with the last syllable: two code points per unit.
+
+   Both tails join complex-text pricing, priced per 16 code points of decomposed length, and every exhaust formula runs on them. A tail shape puts its mark in place of the text's last code point, so the length is unchanged.
+4. **Cap-length text is exactly the cap.** Shape text is cut to `MAX_TEXT_CODE_POINTS` (32,767), and a test checks that every cap-length generator returns a value, not the text-too-long error, unless it is built to.
+5. **REPT and SUBSTITUTE charge their output in UTF-16 units.** The cap check stays in code points. A unit test pins REPT of an emoji at twice the blocks of REPT of a letter.
+6. **The realistic check holds every row to a quarter.** The SUM and `showAll` rows drop from 30% to 25%, and a 10,000-row `showAll` of Tamil titles joins them. Two rows are recorded, not held to a quarter: SEARCH with no match in cap-length Hangul syllables (about 49%, two or three decomposed code points per syllable, held below half), and a 10,000-row `showAll` of emoji titles (about 32%, two UTF-16 units per emoji, held below 35%). Both finish inside the cell budget. The docs say "Latin, Hangul, Cyrillic and Tamil" instead of "every script", and list the two recorded rows.
+7. **Docs.** Semantics §11 states the decomposed-length rule and the Maybe rule. Decision 0011 gets the new table, the new shapes and the acceptance numbers.
+
+Not changed: the cost of a stored read, the normalization points, `searchStep` and `sortStep`, and how the table is derived.
+
+Two design reviews, one per model, found the Maybe rule correct (0 counterexamples in over 100 million pairs, triples and seeded strings) and added the following:
+
+- **Reordering becomes linear.** `reorder` used a comparison sort, and "scrambled" was a period-4 pattern the engine's sort handles as presorted runs. Seeded random mark order ran 1.3 to 1.8× the priced shape, and a stored text read has no length cap, so one run of marks can be as long as `cellFuel` buys. Runs longer than 16 marks now sort by a stable counting sort over the combining classes that occur, and shorter runs by insertion sort, so every slow path is linear in what it is charged. (It was 32 at the measurement; the build review found descending runs of up to 32 cost more per block than the priced shapes. At 16 the worst orders cost about what the scrambled shape does, in Node.) "Scrambled" becomes a seeded shuffle of marks from many classes, none with a case mapping (U+0345's upper case is a starter, which broke `UPPER`'s runs).
+- **The resolvable Maybes are 81, not 93.** Twelve class-0 Maybes have a decomposition (U+113C5, U+113C7, U+113C8, U+16121 to U+16128, U+16D68) and still fail. The tests derive the set from the tables.
+- **Nonzero-class Maybes after a plain starter pass too.** Devanagari nukta U+093C follows ड and ढ in everyday Hindi (U+095C and U+095D are composition exclusions, so NFC keeps the nukta separate), and Sinhala al-lakuna U+0DCA is class 9. A Maybe with no decomposition and a nonzero class passes when the previous code point is a starter with no decomposition of its own (so not a Hangul syllable) and the two don't compose. The previous code point is then the last starter, nothing stands between them, and it stays as it is. A starter with a decomposition is excluded: U+1E0B (ḋ) then U+0323 reorders and recomposes. The second reviewer cross-checks this rule exhaustively; the tests cover it as below.
+- **The composition lookup is an exact table, not a hash.** Hangul V and T are decided by arithmetic (V composes only after an L jamo, T only after an LV syllable). For the rest, a first-element index (a BMP `Int16Array`, and a map above it) and a Maybe index select a cell in a small byte matrix. A first element followed by a Maybe it doesn't compose with (U+0B92 U+0BBE, U+1100 U+11A8) took a hash miss on a 2^31-plus key every second unit, 3 to 4× Latin on the quick check. A `maybeMiss` passing shape of exactly that joins plain-text pricing and acceptance, as do `tamil` and `hindi` (बड़ा).
+- **The two charges round as one.** The second charge is `blocks(max) − blocks(units)` and is skipped at zero, through a blocks argument, so text that doesn't expand pays exactly what it pays now. A test checks that a budget covering the first charge but not the second leaves `WORK.complexUnits` at 0.
+- **`syllableTail` is in acceptance, not pricing.** After its first normalization it recomposes and passes, so its pairs would charge plain Hangul's difference to the complex kind. `greekTail` fails at every normalization and is priced. U+FA6C, one BMP unit that becomes a supplementary singleton, joins `excluded`.
+- **Tests that can't pass by accident.**
+  - The pair test is exact (passes exactly when NFC leaves the pair unchanged) for previous code points that pass alone, and an implication (passes ⇒ unchanged) for the rest, which include the 12 composites. Mutants: a first-element table without Hangul; the previous code point not updated after a surrogate pair or after a resolved Maybe; the nonzero rule allowing a decomposable starter.
+  - Seeded strings are weighted toward first elements, L and LV, and the four first elements that are themselves Maybes, and the test asserts a minimum count both of strings that pass through a resolved Maybe and of strings that fail only on a composing pair.
+  - At the cap, each generator's result kind on Latin, emoji and `greekTail` text equals its kind 15 code points under the cap, and the output functions turn to an error at the cap plus one. No hand-kept exemption list.
+  - `CAP_SHAPES` in the work-bound test gains every new shape, and a mutant scan that returns `text.length` fails it.
+  - `tamil`, `hindi` and `maybeMiss` charge no complex units, checked directly.
+  - REPT's test compares unit deltas at a count large enough that block rounding can't hide a factor of 2.
+- **Cap-length runs reach the cap in every shape.** Emoji and supplementary shapes run at 2,048 items too, cut to 32,767 code points. A tail shape puts its mark only on cap-length text, not on labels or option names.
+- **Still complex, and recorded:** a nonzero-class Maybe after a decomposable starter or another mark, such as Yoruba ẹ́ or Navajo ą́ in NFC. That text pays the complex rate at every normalization point.
+
+**First remeasurement of the second revision.** It priced plain text at 3, not 2. In Chromium, PROPER and UPPER of Tamil and Hindi ran at about 2.2 list items per block, against 1.3 for Latin and 1.7 for emoji, the worst shape before, and a cost of 3 would put the 10,000-row `showAll` rollups at about 32%. Under the product owner's standing choice of speed over looser limits, the measurement was stopped and three things were made faster, with no change to any charge:
+
+- **The quick check decides an ordinary Maybe with array reads.** When the previous code point can't start a composition (a flat table, with Hangul L jamo and LV syllables marked as starting one), a class-0 Maybe passes, and a nonzero-class one passes after a plain starter, without a function call. Otherwise one byte of the composition table decides it, and only Hangul jamo and code points above the BMP take the general path.
+- **Planes 1 and 2 have flat class tables,** like the BMP, so emoji and supplementary scripts take no hash lookup.
+- **Case mapping and folding run in one pass** over UTF-16 units into a reused buffer, with no array of code points and no mapped copy. UPPER of Latin runs about 3× faster and PROPER 2×.
+
+A Chromium run of the text pairs alone put the slowest passing shape (PROPER of `maybeMiss`) at about 0.63 of its earlier time, and every plain-text pair below the old Latin price. The full measurement was then rerun.
+
+**Outcome of the second revision.** Plain text stays at 2 (the slowest passing shape, PROPER of `maybeMiss`, at 1.29 list items per block), complex text falls from 9 to 5, and `zoneLookup` rises to 2 on a ratio of 1.00, rounded up as the method says. `cellFuel` is 216,609. Every ordinary realistic row is at 23% or less in Latin, Hangul, Cyrillic, Tamil and Hindi; Hangul SEARCH (49%) and emoji `showAll` (32%) are recorded. All 1,167 acceptance cells finish within 150 ms on throttled Chromium; the slowest is 91 ms.
+
+
 1. **Generators.** Each generator is a formula with stored data, run end to end through `evaluate`.
    - They come from PR 8's generator table, extended with timing sizes.
    - Together they cover the worst known inputs:
@@ -199,7 +350,7 @@ Each must stay within its known bound: one per charged unit for the sort (MEDIAN
    - T is the largest, over kinds, of throttled-Chromium `ns(kind) / cost(kind)`.
    - `cellFuel = floor(50 ms / T)` and `passFuel = floor(2 s / T)`.
 5. **Acceptance.**
-   - **Adversarial:** for every kind, the worst known formula, or one that exhausts `cellFuel` where that is reachable, finishes within 75 ms at p95 on the throttled profile.
+   - **Adversarial:** for every kind, the worst known formula, or one that exhausts `cellFuel` where that is reachable, finishes within 75 ms at p95 on the throttled profile (150 ms once the cell target became 100 ms).
    - **Realistic:** each of these finishes within one quarter of `cellFuel`:
      - every corpus formula;
      - cap-length text functions three deep;

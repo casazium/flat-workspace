@@ -120,7 +120,7 @@ const operatorProgram = (code: string) => `(() => {
   const nfcCases = ${unicodeCases};
   const dateCases = ${dateVectors};
   const compareCases = ${compareVectors};
-  const context = { promote: (days) => days * 86400000 + 18000000, offsetSeconds: () => -18000, chargeText: (n) => { fuelUnits += Math.max(1, Math.ceil(n / 16)); }, chargeSearch: (n) => { fuelUnits += n; } };
+  const context = { promote: (days) => days * 86400000 + 18000000, offsetSeconds: () => -18000, chargeText: (n) => { fuelUnits += Math.max(1, Math.ceil(n / 16)); }, chargeSearch: (n) => { fuelUnits += n; }, chargeComplex: (blocks) => { fuelUnits += blocks; }, charge: (kind, n) => { fuelUnits += n; } };
   let fuelUnits = 0;
   let failures = 0, hash = 2166136261, checks = 0;
   const check = (got, want) => {
@@ -135,7 +135,7 @@ const operatorProgram = (code: string) => `(() => {
   for (const [kind, x, want] of v.conversions) check(kind === "number" ? toNumber(x) : kind === "logical" ? toLogical(x) : toText(x, context), want);
   for (const [name, args, want] of textCases.functions) check(TEXT_FUNCTIONS.get(name)(args, context), want);
   for (const [a, b, want] of textCases.concat) check(concatenate([a, b], context), want);
-  for (const [source, want] of nfcCases.cases) check(nfc(source), want);
+  for (const [source, want] of nfcCases.cases) check(nfc(source, () => {}), want);
   const zoneContexts = Object.fromEntries(Object.entries(dateCases.zones).map(([key, zone]) => [key, createZoneContext(zone, dateCases.nowUtcMs)]));
   for (const [zone, name, args, want] of dateCases.dates) check(DATE_FUNCTIONS.get(name)(args, zoneContexts[zone]), want);
   for (const [name, args, want] of dateCases.eager) check(LOGIC_FUNCTIONS.get(name)(args), want);
@@ -181,8 +181,8 @@ const operatorProgram = (code: string) => `(() => {
     if (cp >= 0xd800 && cp <= 0xdfff) continue;
     const text = String.fromCodePoint(cp);
     for (const name of ["UPPER", "LOWER", "PROPER"]) mixText(TEXT_FUNCTIONS.get(name)([text], context));
-    mixText(nfc(text));
-    mixText(foldKey(text));
+    mixText(nfc(text, () => {}));
+    mixText(foldKey(text, () => {}));
   }
   const view = new DataView(new ArrayBuffer(8));
   let state = 20261125;
@@ -285,7 +285,7 @@ test.describe("formula number engines", () => {
   test.describe("text in the page", () => {
     for (const [name, from, to] of [
       ["a broken composition", "const blocked = out.length - 1 > starter && (lastClass === 0 || lastClass >= cc);", "const blocked = false;"],
-      ["the engine's own normalize", "badText() : produced(parts.join(\"\"))", "badText() : parts.join(\"\").normalize(\"NFD\")"],
+      ["the engine's own normalize", "badText() : produced(parts.join(\"\"), charge)", "badText() : parts.join(\"\").normalize(\"NFD\")"],
     ] as const) {
       test(`${name} is caught`, async () => {
         const [, type] = available[0]!;
@@ -346,9 +346,9 @@ test.describe("formula number engines", () => {
 
     test("a fuel change alone moves the hash, though every value stays the same", async () => {
       const [, type] = available[0]!;
-      const from = "if (size > MAX_INPUT_CODE_POINTS) return badText();\n  sink.chargeText(size);\n  return produced(text.repeat(count));";
+      const from = "if (size > MAX_INPUT_CODE_POINTS) return badText();\n  sink.chargeText(count * text.length);\n  return produced(text.repeat(count), sink.chargeComplex);";
       expect(readFileSync(new URL("eval/functions-text.ts", sourceRoot), "utf8")).toContain(from);
-      const bad = await runEvaluator(type, { "eval/functions-text.ts": (text) => text.replace(from, "if (size > MAX_INPUT_CODE_POINTS) return badText();\n  return produced(text.repeat(count));") });
+      const bad = await runEvaluator(type, { "eval/functions-text.ts": (text) => text.replace(from, "if (size > MAX_INPUT_CODE_POINTS) return badText();\n  return produced(text.repeat(count), sink.chargeComplex);") });
       expect(bad.problems).toEqual([]);
       expect(bad.hash).not.toBe(workload.hash);
     });

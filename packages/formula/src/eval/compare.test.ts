@@ -74,7 +74,7 @@ const MUTANTS: [string, string, string, string][] = [
   ["Empty equals zero", "compare", "if (op === \"=\") return blankA && blankB;", "if (op === \"=\") return blankA === blankB || a === 0 || b === 0;"],
   ["an ordered comparison with Empty is TRUE", "compare", "    return false;\n  }\n  const equality", "    return true;\n  }\n  const equality"],
   ["an Error loses to Empty", "compare", "if (isError(a)) return a;\n  if (isError(b)) return b;\n  for (const side", "for (const side"],
-  ["Text compares without folding", "compare", "order = sign(compareCodePoints(foldKey(a), foldKey(b)))", "order = sign(compareCodePoints(a, b))"],
+  ["Text compares without folding", "compare", "order = sign(compareCodePoints(foldKey(a, context.chargeComplex), foldKey(b, context.chargeComplex)))", "order = sign(compareCodePoints(a, b))"],
   ["Numbers compare without canon", "compare", "order = sign(canon(a) - canon(b));", "order = sign(a - b);"],
   ["a Date equals a DateTime", "compare", "if (a.t !== b.t && equality) return op === \"<>\";", ""],
   ["Dates of one type compare by instant", "compare", "a.t === \"date\" && b.t === \"date\" ? sign(a.days - b.days) :", ""],
@@ -116,7 +116,7 @@ const MUTANTS: [string, string, string, string][] = [
   ["DB.HAS accepts a List x", "aggregates", "if (typeof x === \"object\" && x.t === \"list\") return x.items.find(isError) ?? errorValue(\"#VALUE!\");", ""],
   ["DB.HAS hides an Error in a List x", "aggregates", "return x.items.find(isError) ?? errorValue(\"#VALUE!\");", "return errorValue(\"#VALUE!\");"],
   ["the right List's Error wins", "compare", "for (const side of [a, b]) {", "for (const side of [b, a]) {"],
-  ["contains searches unnormalized text", "functions-text", "const found = search(nfc(needle), nfc(text), 1, NO_FUEL);", "const found = search(nfc(needle), text, 1, NO_FUEL);"],
+  ["contains searches unnormalized text", "functions-text", "const found = search(nfc(needle, UNCHARGED), nfc(text, UNCHARGED), 1, NO_FUEL);", "const found = search(nfc(needle, UNCHARGED), text, 1, NO_FUEL);"],
   ["a formula mismatch matches notEquals", "filter", "return kindOf(value) === kindOf(wanted) ? result(matchValue(operator, value, wanted, context)) : NO_MATCH;", "return result(matchValue(operator, value, wanted, context));"],
   ["showAll keeps an Error", "aggregates", "    const error = firstItemError(items);\n    if (error !== undefined) return error;\n    const list", "    const list"],
   ["a date-targeted rollup drops the tag", "aggregates", "return dateTargeted && isEmpty(value) ? DATE_EMPTY : value;", "return value;"],
@@ -229,6 +229,21 @@ describe("comparison, sort, group, filter, aggregates and rollups", () => {
   });
 
   describe("edge cases", () => {
+    it("charges MEDIAN's sort per value by a quarter of the bit length of n, and nothing for no values", () => {
+      const charged = (n: number) => {
+        const units: Record<string, number> = {};
+        const value = AGGREGATE_FUNCTIONS.get("MEDIAN")!(args([[{ t: "list", items: Array.from({ length: n }, (_, i) => n - i) }, true]]), { ...utc, charge: (kind, count) => void (units[kind] = (units[kind] ?? 0) + count) });
+        return { value, sortStep: units.sortStep ?? 0 };
+      };
+      expect(charged(0)).toEqual({ value: errorValue("#DIV/0!"), sortStep: 0 });
+      expect(charged(1)).toEqual({ value: 1, sortStep: 1 });
+      expect(charged(15).sortStep).toBe(15);
+      expect(charged(16).sortStep).toBe(32);
+      expect(charged(4095).sortStep).toBe(3 * 4095);
+      expect(charged(4096).sortStep).toBe(4 * 4096);
+      expect(charged(MAX_LIST_ITEMS)).toEqual({ value: 5000.5, sortStep: 4 * MAX_LIST_ITEMS });
+    });
+
     it("sorts and groups a large set in a stable, total order", () => {
       const next = rng(62);
       const values: Value[] = [1, 2, "a", "B", true, false, EMPTY, "", { t: "date", days: next(10) }, errorValue("#N/A"), { t: "list", items: [1] }];

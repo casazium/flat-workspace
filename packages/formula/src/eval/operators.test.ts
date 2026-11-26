@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { FUNCTIONS } from "../registry.ts";
 import { rng } from "../testing.ts";
 import { civilFromDays, formatDay, formatInstant, MAX_DAY, MAX_INSTANT, MIN_DAY, MIN_INSTANT } from "./calendar.ts";
-import { numberToText, toLogical, toNumber, toText, type DateContext } from "./convert.ts";
+import { numberToText, toLogical, toNumber, toText, UNCHARGED, type DateContext } from "./convert.ts";
 import { MATH_FUNCTIONS } from "./functions-math.ts";
 import { canon, snap } from "./number.ts";
 import { arithmetic, negate, percent, type ArithmeticOp } from "./operators.ts";
@@ -19,10 +19,10 @@ type Vectors = {
 const vectors = JSON.parse(readFileSync(new URL("../../fixtures/operator-vectors.json", import.meta.url), "utf8")) as Vectors;
 const FIVE_HOURS = 5 * 3_600_000;
 /** A fixed UTC-5 zone. Real zone data arrives with the date functions. */
-const context: DateContext = { promote: (days) => days * 86_400_000 + FIVE_HOURS, offsetSeconds: () => -18_000 };
+const context: DateContext = { promote: (days) => days * 86_400_000 + FIVE_HOURS, offsetSeconds: () => -18_000, chargeComplex: UNCHARGED };
 /** Zones where a day isn't 24 hours, or that sit ahead of UTC at the range limit. */
-const SPRING: DateContext = { promote: (days) => days * 86_400_000 + (days >= 19795 ? 4 : 5) * 3_600_000, offsetSeconds: () => -18_000 };
-const PLUS_14: DateContext = { promote: (days) => days * 86_400_000 - 14 * 3_600_000, offsetSeconds: () => 50_400 };
+const SPRING: DateContext = { promote: (days) => days * 86_400_000 + (days >= 19795 ? 4 : 5) * 3_600_000, offsetSeconds: () => -18_000, chargeComplex: UNCHARGED };
+const PLUS_14: DateContext = { promote: (days) => days * 86_400_000 - 14 * 3_600_000, offsetSeconds: () => 50_400, chargeComplex: UNCHARGED };
 const ZONE_CASES: [DateContext, Value, Value, Value][] = [
   [SPRING, { t: "date", days: 19800 }, { t: "date", days: 19790 }, 10],
   [SPRING, { t: "datetime", ms: 19800 * 86_400_000 + 4 * 3_600_000 }, { t: "date", days: 19790 }, (10 * 24 - 1) / 24],

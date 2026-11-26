@@ -55,9 +55,9 @@ describe("evaluator values, fuel and corpus harness", () => {
     it("pins every value in the version 1 fuel table", () => {
       expect(FUEL_V1).toStrictEqual({
         languageVersion: 1,
-        cellFuel: 1_000_000,
-        passFuel: 200_000_000,
-        costs: { node: 1, propertyRead: 2, arithmetic: 1, nonIntegerAdd: 64, comparison: 1, wholePowerDigit: 4, transcendental: 256, textPer16CodePoints: 1, searchCodePoint: 1, listItem: 1, dateField: 2, zoneLookup: 4, relationEdge: 1, rollupRow: 2, exponentStep: 1, cell: 4, edgeCheck: 1 },
+        cellFuel: 216_609,
+        passFuel: 4_332_184,
+        costs: { node: 1, propertyRead: 1, arithmetic: 1, nonIntegerAdd: 4, comparison: 1, wholePowerDigit: 1, transcendental: 8, textPer16CodePoints: 2, complexTextPer16: 5, searchCodePoint: 1, searchStep: 1, listItem: 1, sortStep: 1, dateField: 2, zoneLookup: 2, relationEdge: 1, rollupRow: 1, exponentStep: 3, cell: 3, edgeCheck: 1 },
       });
     });
 
@@ -159,7 +159,8 @@ describe("evaluator values, fuel and corpus harness", () => {
         caught = error;
       }
       expect(caught).toBeInstanceOf(CellFuelExhausted);
-      expect((caught as CellFuelExhausted).total).toBe(12);
+      // 10 search units, then 17 code points of text: two blocks at the text cost.
+      expect((caught as CellFuelExhausted).total).toBe(10 + 2 * FUEL_V1.costs.textPer16CodePoints);
     });
 
     it("a meter refuses invalid units and limits", () => {
@@ -227,7 +228,7 @@ describe("evaluator values, fuel and corpus harness", () => {
     });
 
     it("charges text per started block of 16", () => {
-      expect([0, 1, 16, 17, 32, 33].map((n) => textFuel(n))).toEqual([1, 1, 1, 2, 2, 3]);
+      expect([0, 1, 16, 17, 32, 33].map((n) => textFuel(n))).toEqual([1, 1, 1, 2, 2, 3].map((blocks) => blocks * FUEL_V1.costs.textPer16CodePoints));
       expect(textFuel(17, 3)).toBe(6);
     });
 

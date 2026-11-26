@@ -1,0 +1,9348 @@
+{
+"note": "Acceptance for fuel language version 1 (decision 0011): every planned cell's p95 milliseconds on 4x-throttled Chromium under the table with this hash, with the dirty check's edges added back, and its paid fuel. A test checks every planned cell is here, within 150 ms, and that the code still charges the recorded fuel.",
+"engine": "chromium-4x",
+"browser": "159.0.8154.6",
+"throttle": 4,
+"cpu": "Apple M4 Pro",
+"os": "darwin 27.2.0",
+"tableHash": "2e8df7fb",
+"edgeCheckNs": 366.97387677122606,
+"cells": [
+{
+"id": "ABS(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.36541666587193805,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "ABS(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20166666557391486,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "ABS(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2383333370089531,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "ABS(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.17791666835546494,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "CEILING(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.47458333522081375,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "CEILING(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.17749999463558197,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "CEILING(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.11375000327825546,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "CEILING(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20624999950329462,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "EXP(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.24874999622503915,
+"fuel": 8206,
+"aborted": false
+},
+{
+"id": "EXP(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.12333333988984425,
+"fuel": 7044,
+"aborted": false
+},
+{
+"id": "EXP(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.01708333690961202,
+"fuel": 2062,
+"aborted": false
+},
+{
+"id": "EXP(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1629166677594185,
+"fuel": 2062,
+"aborted": false
+},
+{
+"id": "FLOOR(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.36041666318972904,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "FLOOR(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.06791666895151138,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "FLOOR(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1233333299557368,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "FLOOR(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.12583333998918533,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "INT(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4279166708389918,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "INT(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.30625000099341076,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "INT(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.05166666954755783,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "INT(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1554166649778684,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "LN(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1287499989072482,
+"fuel": 8206,
+"aborted": false
+},
+{
+"id": "LN(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.7945833429694176,
+"fuel": 7044,
+"aborted": false
+},
+{
+"id": "LN(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.17875000089406967,
+"fuel": 2062,
+"aborted": false
+},
+{
+"id": "LN(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.18583333243926367,
+"fuel": 2062,
+"aborted": false
+},
+{
+"id": "LOG(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1774999996026357,
+"fuel": 8206,
+"aborted": false
+},
+{
+"id": "LOG(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.41625000536441803,
+"fuel": 7044,
+"aborted": false
+},
+{
+"id": "LOG(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2383333295583725,
+"fuel": 2062,
+"aborted": false
+},
+{
+"id": "LOG(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1525000035762787,
+"fuel": 2062,
+"aborted": false
+},
+{
+"id": "LOG10(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2924999992052714,
+"fuel": 8206,
+"aborted": false
+},
+{
+"id": "LOG10(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.11625000089406967,
+"fuel": 7044,
+"aborted": false
+},
+{
+"id": "LOG10(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.19291667143503824,
+"fuel": 2062,
+"aborted": false
+},
+{
+"id": "LOG10(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.18624999622503915,
+"fuel": 2062,
+"aborted": false
+},
+{
+"id": "MOD(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4454166715343793,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "MOD(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.08249999831120174,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "MOD(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2654166693488757,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "MOD(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.22250000139077505,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "PI()",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.15499999870856604,
+"fuel": 5,
+"aborted": false
+},
+{
+"id": "POWER(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4387499963243802,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "POWER(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.28333333134651184,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "POWER(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.5716666728258133,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "POWER(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20624999950329462,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "ROUND(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.22541666527589163,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "ROUND(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.18250000476837158,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "ROUND(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.24458333353201547,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "ROUND(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.047500001887480416,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "ROUNDDOWN(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2904166628917058,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "ROUNDDOWN(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.14499999582767487,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "ROUNDDOWN(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2812499950329463,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "ROUNDDOWN(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1820833384990692,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "ROUNDUP(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.26541666438182193,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "ROUNDUP(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1450000007947286,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "ROUNDUP(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.13416666289170584,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "ROUNDUP(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.13916666557391486,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "SIGN(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.30916667232910794,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "SIGN(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1279166688521703,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "SIGN(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1883333350221316,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "SIGN(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.12166666239500046,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "SQRT(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.8312499970197678,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "SQRT(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.22291666517655054,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "SQRT(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.12625000377496082,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "SQRT(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3466666713356972,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "TRUNC(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.42916667461395264,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "TRUNC(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.11249999453624089,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "TRUNC(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.0949999988079071,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "TRUNC(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2441666747132937,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "AVERAGE(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2483333299557368,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "AVERAGE(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.11541666587193807,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "AVERAGE(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 3.0958333363135657,
+"fuel": 10246,
+"aborted": false
+},
+{
+"id": "AVERAGE(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3108333349227905,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "COUNT(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.14833333094914755,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "COUNT(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.31708333641290665,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "COUNT(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.35624999552965164,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "COUNT(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3174999952316284,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "COUNTA(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3045833334326744,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "COUNTA(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.7145833348234495,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "COUNTA(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1783333346247673,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "COUNTA(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.23083332926034927,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "COUNTBLANK(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2095833346247673,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "COUNTBLANK(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.13166667024294534,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "COUNTBLANK(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2462500035762787,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "COUNTBLANK(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.11208333323399226,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "MAX(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.16625000288089117,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "MAX(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.33499999592701596,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "MAX(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.054166667163372,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "MAX(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2937500054637591,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "MEDIAN(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2916666666666667,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "MEDIAN(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.36916666726271313,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "MEDIAN(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.1683333317438762,
+"fuel": 8202,
+"aborted": false
+},
+{
+"id": "MEDIAN(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20374999940395355,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "MIN(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2920833354194959,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "MIN(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.27833332618077594,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "MIN(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.2458333348234494,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "MIN(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4587500070532163,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "PRODUCT(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.25125000129143393,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "PRODUCT(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2720833321412404,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "PRODUCT(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3641666645805041,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "PRODUCT(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1654166653752327,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "SUM(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.18333332985639572,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "SUM(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.18166666477918625,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "SUM(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 3.2804166600108147,
+"fuel": 10246,
+"aborted": false
+},
+{
+"id": "SUM(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.13124999652306238,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "CONCATENATE(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.7549999952316284,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "CONCATENATE(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.9741666689515114,
+"fuel": 7548,
+"aborted": false
+},
+{
+"id": "CONCATENATE(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.3625000019868214,
+"fuel": 8710,
+"aborted": false
+},
+{
+"id": "CONCATENATE(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.32166666785876,
+"fuel": 14086,
+"aborted": false
+},
+{
+"id": "EXACT(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.8129166662693024,
+"fuel": 16392,
+"aborted": false
+},
+{
+"id": "EXACT(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.0558333372076352,
+"fuel": 15092,
+"aborted": false
+},
+{
+"id": "EXACT(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.3049999997019768,
+"fuel": 17416,
+"aborted": false
+},
+{
+"id": "EXACT(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.460416664679845,
+"fuel": 24072,
+"aborted": false
+},
+{
+"id": "FIND(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.329583336909612,
+"fuel": 16392,
+"aborted": false
+},
+{
+"id": "FIND(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.0100000003973642,
+"fuel": 15092,
+"aborted": false
+},
+{
+"id": "FIND(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 3.3291666681567826,
+"fuel": 17416,
+"aborted": false
+},
+{
+"id": "FIND(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.118333327273527,
+"fuel": 24072,
+"aborted": false
+},
+{
+"id": "LEFT(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.8920833344260851,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "LEFT(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.9437499990065893,
+"fuel": 7548,
+"aborted": false
+},
+{
+"id": "LEFT(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.4404166638851166,
+"fuel": 8710,
+"aborted": false
+},
+{
+"id": "LEFT(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.063333337505659,
+"fuel": 14086,
+"aborted": false
+},
+{
+"id": "LEN(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.5083333278695743,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "LEN(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.979583332935969,
+"fuel": 7548,
+"aborted": false
+},
+{
+"id": "LEN(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.4366666674613953,
+"fuel": 8710,
+"aborted": false
+},
+{
+"id": "LEN(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.04791667064031,
+"fuel": 14086,
+"aborted": false
+},
+{
+"id": "LOWER(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.190833327670892,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "LOWER(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.8545833304524422,
+"fuel": 7548,
+"aborted": false
+},
+{
+"id": "LOWER(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.5783333405852318,
+"fuel": 8710,
+"aborted": false
+},
+{
+"id": "LOWER(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.104166666666666,
+"fuel": 14086,
+"aborted": false
+},
+{
+"id": "MID(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.7112500046690305,
+"fuel": 24586,
+"aborted": false
+},
+{
+"id": "MID(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.0958333338300388,
+"fuel": 22636,
+"aborted": false
+},
+{
+"id": "MID(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.5629166662693024,
+"fuel": 26122,
+"aborted": false
+},
+{
+"id": "MID(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.310833332439263,
+"fuel": 34058,
+"aborted": false
+},
+{
+"id": "PROPER(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.6870833362142246,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "PROPER(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.8279166668653488,
+"fuel": 7548,
+"aborted": false
+},
+{
+"id": "PROPER(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.8200000002980232,
+"fuel": 8710,
+"aborted": false
+},
+{
+"id": "PROPER(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.0466666643818225,
+"fuel": 14086,
+"aborted": false
+},
+{
+"id": "REPLACE(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.8937499970197678,
+"fuel": 32780,
+"aborted": false
+},
+{
+"id": "REPLACE(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.3279166693488758,
+"fuel": 30180,
+"aborted": false
+},
+{
+"id": "REPLACE(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.5679166664679844,
+"fuel": 34828,
+"aborted": false
+},
+{
+"id": "REPLACE(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.758333330353101,
+"fuel": 44044,
+"aborted": false
+},
+{
+"id": "REPT(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.5958333313465118,
+"fuel": 16392,
+"aborted": false
+},
+{
+"id": "REPT(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.5533333321412405,
+"fuel": 15092,
+"aborted": false
+},
+{
+"id": "REPT(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3737499962250392,
+"fuel": 17416,
+"aborted": false
+},
+{
+"id": "REPT(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.6195833310484886,
+"fuel": 19976,
+"aborted": false
+},
+{
+"id": "RIGHT(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.7829166675607363,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "RIGHT(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.9491666679581007,
+"fuel": 7548,
+"aborted": false
+},
+{
+"id": "RIGHT(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.561249998708566,
+"fuel": 8710,
+"aborted": false
+},
+{
+"id": "RIGHT(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.170416668057442,
+"fuel": 14086,
+"aborted": false
+},
+{
+"id": "SEARCH(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 21.91500000158946,
+"fuel": 212994,
+"aborted": false
+},
+{
+"id": "SEARCH(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.028749997417132,
+"fuel": 15092,
+"aborted": false
+},
+{
+"id": "SEARCH(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 7.8266666655739145,
+"fuel": 47960,
+"aborted": false
+},
+{
+"id": "SEARCH(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.439583333830039,
+"fuel": 24072,
+"aborted": false
+},
+{
+"id": "SUBSTITUTE(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 3.309166664878527,
+"fuel": 28682,
+"aborted": false
+},
+{
+"id": "SUBSTITUTE(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.2329166680574417,
+"fuel": 22636,
+"aborted": false
+},
+{
+"id": "SUBSTITUTE(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.698333337903023,
+"fuel": 28032,
+"aborted": false
+},
+{
+"id": "SUBSTITUTE(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.520000005761783,
+"fuel": 34058,
+"aborted": false
+},
+{
+"id": "T(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4533333331346512,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "T(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.07791666934887569,
+"fuel": 7548,
+"aborted": false
+},
+{
+"id": "T(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.17500000447034836,
+"fuel": 8710,
+"aborted": false
+},
+{
+"id": "T(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2720833321412404,
+"fuel": 9990,
+"aborted": false
+},
+{
+"id": "TRIM(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.7958333318432173,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "TRIM(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.9945833285649618,
+"fuel": 7548,
+"aborted": false
+},
+{
+"id": "TRIM(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.532500001291434,
+"fuel": 8710,
+"aborted": false
+},
+{
+"id": "TRIM(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.163333334028721,
+"fuel": 14086,
+"aborted": false
+},
+{
+"id": "UPPER(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.4145833278695743,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "UPPER(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.7333333392937978,
+"fuel": 7548,
+"aborted": false
+},
+{
+"id": "UPPER(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.7262500052650769,
+"fuel": 8710,
+"aborted": false
+},
+{
+"id": "UPPER(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.199999998013179,
+"fuel": 14086,
+"aborted": false
+},
+{
+"id": "VALUE(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.6066666642824808,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "VALUE(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.7675000031789144,
+"fuel": 7548,
+"aborted": false
+},
+{
+"id": "VALUE(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.3091666648785274,
+"fuel": 8710,
+"aborted": false
+},
+{
+"id": "VALUE(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.312500002483527,
+"fuel": 14086,
+"aborted": false
+},
+{
+"id": "AND(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.27416666597127914,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "AND(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3479166701436043,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "AND(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.11166667441527049,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "AND(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.5787500018874804,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "CHOOSE(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20874999463558197,
+"fuel": 4102,
+"aborted": false
+},
+{
+"id": "CHOOSE(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.16374999781449637,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "CHOOSE(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.034166661401589714,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "CHOOSE(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.07374999920527141,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "FALSE()",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.18750000248352686,
+"fuel": 4,
+"aborted": false
+},
+{
+"id": "IF(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1524999961256981,
+"fuel": 4102,
+"aborted": false
+},
+{
+"id": "IF(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.003750001390775045,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IF(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.0741666629910469,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IF(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.0429166704416275,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFERROR(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3416666661699613,
+"fuel": 4102,
+"aborted": false
+},
+{
+"id": "IFERROR(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.012499998013178507,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFERROR(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.05749999980131785,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFERROR(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.041666669150193535,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFNA(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.18583333492279053,
+"fuel": 4102,
+"aborted": false
+},
+{
+"id": "IFNA(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.14166667064030966,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFNA(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1412500018874804,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFNA(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.23166666428248087,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "NOT(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.28333332886298496,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "NOT(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20499999821186066,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "NOT(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.03208333502213161,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "NOT(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20333333810170492,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "OR(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3775000050663948,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "OR(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2720833296577136,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "OR(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2545833339293798,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "OR(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2337499981125196,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "TRUE()",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.18000000466903052,
+"fuel": 4,
+"aborted": false
+},
+{
+"id": "XOR(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3129166637857755,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "XOR(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.16208333025376,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "XOR(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.26458332935969037,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "XOR(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.30375000089406967,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISBLANK(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20583333571751913,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISBLANK(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.25833333283662796,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "ISBLANK(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.16791667292515436,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISBLANK(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.15208333233992258,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISERR(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.21875000496705374,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISERR(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1737500006953875,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "ISERR(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.07499999552965164,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISERR(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.07333334038654964,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISERROR(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3241666629910469,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISERROR(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1250000049670537,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "ISERROR(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.06583333512147267,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISERROR(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.28499999394019443,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISLOGICAL(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2666666656732559,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISLOGICAL(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20333333561817804,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "ISLOGICAL(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2958333343267441,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISLOGICAL(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.294583335518837,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISNA(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20708333452542624,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISNA(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.25833333035310113,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "ISNA(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2783333311478297,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISNA(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.29749999940395355,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISNONTEXT(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.31999999781449634,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISNONTEXT(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3062499985098839,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "ISNONTEXT(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3412499974171321,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISNONTEXT(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.09458332757155101,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISNUMBER(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.37958333641290665,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISNUMBER(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.6533333336313566,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "ISNUMBER(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.30291666587193805,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISNUMBER(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1570833350221316,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISTEXT(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.38999999562899273,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISTEXT(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20208333432674408,
+"fuel": 7036,
+"aborted": false
+},
+{
+"id": "ISTEXT(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.09041665991147359,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "ISTEXT(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.12083333482344945,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "NA()",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1387499993046125,
+"fuel": 4,
+"aborted": false
+},
+{
+"id": "DATE(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.7808333386977514,
+"fuel": 24588,
+"aborted": false
+},
+{
+"id": "DATE(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3058333272735278,
+"fuel": 21102,
+"aborted": false
+},
+{
+"id": "DATE(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2954166655739148,
+"fuel": 6156,
+"aborted": false
+},
+{
+"id": "DATE(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.30291666587193805,
+"fuel": 6156,
+"aborted": false
+},
+{
+"id": "DATEVALUE(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.27708332737286884,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "DATEVALUE(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.6233333299557368,
+"fuel": 7550,
+"aborted": false
+},
+{
+"id": "DATEVALUE(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.0158333331346512,
+"fuel": 8712,
+"aborted": false
+},
+{
+"id": "DATEVALUE(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 3.159999998907248,
+"fuel": 14088,
+"aborted": false
+},
+{
+"id": "DAY(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.41750000168879825,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "DAY(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.19291666398445764,
+"fuel": 7038,
+"aborted": false
+},
+{
+"id": "DAY(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.027916669845581055,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "DAY(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2370833307504654,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "DAYS(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.29375000049670535,
+"fuel": 16394,
+"aborted": false
+},
+{
+"id": "DAYS(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.33750000099341076,
+"fuel": 14070,
+"aborted": false
+},
+{
+"id": "DAYS(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1645833378036817,
+"fuel": 4106,
+"aborted": false
+},
+{
+"id": "DAYS(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.29750000437100727,
+"fuel": 4106,
+"aborted": false
+},
+{
+"id": "EDATE(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.5008333325386047,
+"fuel": 16394,
+"aborted": false
+},
+{
+"id": "EDATE(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.06041666865348816,
+"fuel": 14070,
+"aborted": false
+},
+{
+"id": "EDATE(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20333333313465118,
+"fuel": 4106,
+"aborted": false
+},
+{
+"id": "EDATE(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.39666666587193805,
+"fuel": 4106,
+"aborted": false
+},
+{
+"id": "EOMONTH(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4799999992052714,
+"fuel": 16394,
+"aborted": false
+},
+{
+"id": "EOMONTH(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1566666637857755,
+"fuel": 14070,
+"aborted": false
+},
+{
+"id": "EOMONTH(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2445833384990692,
+"fuel": 4106,
+"aborted": false
+},
+{
+"id": "EOMONTH(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1879166637857755,
+"fuel": 4106,
+"aborted": false
+},
+{
+"id": "HOUR(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.26500000307957333,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "HOUR(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.18499999990065893,
+"fuel": 7038,
+"aborted": false
+},
+{
+"id": "HOUR(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.0062499990065892535,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "HOUR(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20749999831120172,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "ISOWEEKNUM(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.6174999997019768,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "ISOWEEKNUM(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4079166650772095,
+"fuel": 7038,
+"aborted": false
+},
+{
+"id": "ISOWEEKNUM(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.33416666835546494,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "ISOWEEKNUM(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2829166625936826,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "MINUTE(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3120833362142245,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "MINUTE(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3708333323399226,
+"fuel": 7038,
+"aborted": false
+},
+{
+"id": "MINUTE(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.42499999950329465,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "MINUTE(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4187499980131785,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "MONTH(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20541667193174362,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "MONTH(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.24249999473492304,
+"fuel": 7038,
+"aborted": false
+},
+{
+"id": "MONTH(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2758333335320155,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "MONTH(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.16791667292515436,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "NOW()",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.12583333502213162,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "SECOND(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1700000042716662,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "SECOND(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.0008333375056584676,
+"fuel": 7038,
+"aborted": false
+},
+{
+"id": "SECOND(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2179166649778684,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "SECOND(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.01083333045244217,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "TODAY()",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3041666696468989,
+"fuel": 8,
+"aborted": false
+},
+{
+"id": "WEEKDAY(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.582916667064031,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "WEEKDAY(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.0095833291610082,
+"fuel": 7038,
+"aborted": false
+},
+{
+"id": "WEEKDAY(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.02708333482344945,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "WEEKDAY(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.20916666587193808,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "YEAR(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.36791666597127914,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "YEAR(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1524999961256981,
+"fuel": 7038,
+"aborted": false
+},
+{
+"id": "YEAR(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.32791666438182193,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "YEAR(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.17083333184321722,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "DB.DATEONLY(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3245833292603493,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "DB.DATEONLY(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.263333335518837,
+"fuel": 7038,
+"aborted": false
+},
+{
+"id": "DB.DATEONLY(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.16958333055178323,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "DB.DATEONLY(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.26458332935969037,
+"fuel": 2056,
+"aborted": false
+},
+{
+"id": "DB.DATETIME(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.6237500011920929,
+"fuel": 24588,
+"aborted": false
+},
+{
+"id": "DB.DATETIME(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2529166663686434,
+"fuel": 21102,
+"aborted": false
+},
+{
+"id": "DB.DATETIME(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.23458333313465118,
+"fuel": 6156,
+"aborted": false
+},
+{
+"id": "DB.DATETIME(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.34958333025376004,
+"fuel": 6156,
+"aborted": false
+},
+{
+"id": "DB.HAS(T*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.4129166677594185,
+"fuel": 16392,
+"aborted": false
+},
+{
+"id": "DB.HAS(L*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3958333358168602,
+"fuel": 14068,
+"aborted": false
+},
+{
+"id": "DB.HAS(N*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.8320833370089531,
+"fuel": 4104,
+"aborted": false
+},
+{
+"id": "DB.HAS(D*)",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.14083333313465118,
+"fuel": 4104,
+"aborted": false
+},
+{
+"id": "T=T",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.7183333411812782,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L=L",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.952083329359691,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "N=N",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.3308333332339923,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "D=D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.6374999980131785,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "T<>T",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.768333323299885,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L<>L",
+"size": 2048,
+"shape": "syllables",
+"ms": 5.002500002582868,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "N<>N",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.508333330353101,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "D<>D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.5416666691501936,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "T<T",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.7570833265781403,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L<L",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3549999992052714,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "N<N",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.28666666398445767,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "D<D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1412499969204267,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "T<=T",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.7554166664679847,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L<=L",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.21291666974624,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "N<=N",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3833333303531011,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "D<=D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.5366666664679846,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "T>T",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.6962499991059303,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L>L",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.289166659116745,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "N>N",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.28833333402872086,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "D>D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.30666666477918625,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "T>=T",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.659583335121473,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L>=L",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.39958332975705463,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "N>=N",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.23874999831120172,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "D>=D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.30958333363135654,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "T&T",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.4591666633884113,
+"fuel": 16392,
+"aborted": false
+},
+{
+"id": "L&L",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.1354166666666667,
+"fuel": 15092,
+"aborted": false
+},
+{
+"id": "N&N",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.64874999721845,
+"fuel": 17416,
+"aborted": false
+},
+{
+"id": "D&D",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.2662499994039536,
+"fuel": 24072,
+"aborted": false
+},
+{
+"id": "T+T",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.43416666984558105,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L+L",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2629166692495346,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "N+N",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.28125,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "D+D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.26083333045244217,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "T-T",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4691666637857755,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L-L",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.0141666680574417,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "N-N",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.08833333601554234,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "D-D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3854166666666667,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "T*T",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.7200000012914339,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L*L",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.19958333422740301,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "N*N",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2866666689515114,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "D*D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1358333354194959,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "T/T",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3779166688521703,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L/L",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.0845833346247673,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "N/N",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.032083332538604736,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "D/D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.23208333055178323,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "T^T",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.38083333273728687,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L^L",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2720833371082942,
+"fuel": 14069,
+"aborted": false
+},
+{
+"id": "N^N",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4679166649778684,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "D^D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.12958332647879917,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "-T",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3008333370089531,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "T%",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4412499964237213,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "-L",
+"size": 2048,
+"shape": "syllables",
+"ms": -0.029583334922790527,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "L%",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.19416666527589163,
+"fuel": 7037,
+"aborted": false
+},
+{
+"id": "-D",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.09416666626930237,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "D%",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1987499992052714,
+"fuel": 2055,
+"aborted": false
+},
+{
+"id": "read text",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3799999977151553,
+"fuel": 4101,
+"aborted": false
+},
+{
+"id": "read url",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4312500034769376,
+"fuel": 4101,
+"aborted": false
+},
+{
+"id": "read long date string",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.07208333661158879,
+"fuel": 4103,
+"aborted": false
+},
+{
+"id": "read long select id",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.1149999996026357,
+"fuel": 4103,
+"aborted": false
+},
+{
+"id": "read multi-select",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3141666650772095,
+"fuel": 3195,
+"aborted": false
+},
+{
+"id": "read person",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.44875000417232513,
+"fuel": 7035,
+"aborted": false
+},
+{
+"id": "relation with text titles",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.4765624961505333,
+"fuel": 18437,
+"aborted": false
+},
+{
+"id": "relation with DateTime titles",
+"size": 2048,
+"shape": "syllables",
+"ms": 6.5269791693737105,
+"fuel": 22533,
+"aborted": false
+},
+{
+"id": "relation with computed List titles",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.6904549156596955,
+"fuel": 120693,
+"aborted": false
+},
+{
+"id": "relation with blank titles",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.7828124921768904,
+"fuel": 2053,
+"aborted": false
+},
+{
+"id": "REPT output",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.3862499992052715,
+"fuel": 16395,
+"aborted": false
+},
+{
+"id": "REPT from a short text",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.32583333055178326,
+"fuel": 4010,
+"aborted": false
+},
+{
+"id": "SUBSTITUTE growth",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.5525000045696895,
+"fuel": 8202,
+"aborted": false
+},
+{
+"id": "SEARCH anagram-dense",
+"size": 2048,
+"shape": "syllables",
+"ms": 10.457499998311201,
+"fuel": 106502,
+"aborted": false
+},
+{
+"id": "FIND absent",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.0824999983112018,
+"fuel": 8201,
+"aborted": false
+},
+{
+"id": "text literal",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.11166666944821675,
+"fuel": 255,
+"aborted": false
+},
+{
+"id": "MOD widest gap",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.13374999910593033,
+"fuel": 118,
+"aborted": false
+},
+{
+"id": "CEILING widest gap",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.23083332926034927,
+"fuel": 118,
+"aborted": false
+},
+{
+"id": "FLOOR widest gap",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.046666666865348816,
+"fuel": 118,
+"aborted": false
+},
+{
+"id": "decimal add, widest gap",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.007083329061667125,
+"fuel": 11,
+"aborted": false
+},
+{
+"id": "decimal add",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.019999998311201733,
+"fuel": 12,
+"aborted": false
+},
+{
+"id": "whole power",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.19958332926034927,
+"fuel": 27,
+"aborted": false
+},
+{
+"id": "real power",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.11625000089406967,
+"fuel": 14,
+"aborted": false
+},
+{
+"id": "SUM of decimals",
+"size": 2048,
+"shape": "syllables",
+"ms": 3.2283333291610083,
+"fuel": 10246,
+"aborted": false
+},
+{
+"id": "MEDIAN of decimals",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.0958333338300388,
+"fuel": 8202,
+"aborted": false
+},
+{
+"id": "MIN over DateTimes",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.47083332637945813,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "MAX over DateTimes",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.42875000089406967,
+"fuel": 2054,
+"aborted": false
+},
+{
+"id": "MIN over Dates",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.334166665871938,
+"fuel": 10242,
+"aborted": false
+},
+{
+"id": "MAX over Dates and a DateTime",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.172083335618178,
+"fuel": 10250,
+"aborted": false
+},
+{
+"id": "Dates against DateTimes",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.23000000913937887,
+"fuel": 4105,
+"aborted": false
+},
+{
+"id": "DB.HAS Dates for a DateTime",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.4712499976158142,
+"fuel": 2060,
+"aborted": false
+},
+{
+"id": "Dates as text",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.2854166651765506,
+"fuel": 5127,
+"aborted": false
+},
+{
+"id": "rollup min of Dates",
+"size": 2048,
+"shape": "syllables",
+"ms": 3.7732291679829357,
+"fuel": 14335,
+"aborted": false
+},
+{
+"id": "Date against DateTime",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.2508333300550779,
+"fuel": 17,
+"aborted": false
+},
+{
+"id": "DateTimes as text",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.121249998609224,
+"fuel": 14087,
+"aborted": false
+},
+{
+"id": "DB.HAS text",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.328333335618178,
+"fuel": 7039,
+"aborted": false
+},
+{
+"id": "DB.HAS DateTime",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.34166666368643445,
+"fuel": 2060,
+"aborted": false
+},
+{
+"id": "DATEVALUE of a List",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.35083333402872086,
+"fuel": 7550,
+"aborted": false
+},
+{
+"id": "rollup count",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.3111458357423544,
+"fuel": 2051,
+"aborted": false
+},
+{
+"id": "rollup sum of decimals",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.043645835046967,
+"fuel": 10243,
+"aborted": false
+},
+{
+"id": "rollup average",
+"size": 2048,
+"shape": "syllables",
+"ms": 3.8882291700690983,
+"fuel": 10243,
+"aborted": false
+},
+{
+"id": "rollup min of DateTimes",
+"size": 2048,
+"shape": "syllables",
+"ms": 3.6032291637112697,
+"fuel": 10243,
+"aborted": false
+},
+{
+"id": "rollup max of DateTimes",
+"size": 2048,
+"shape": "syllables",
+"ms": 3.680729164307316,
+"fuel": 10243,
+"aborted": false
+},
+{
+"id": "rollup showAll of Lists",
+"size": 2048,
+"shape": "syllables",
+"ms": 10.044479167585573,
+"fuel": 216587,
+"aborted": true
+},
+{
+"id": "rollup showAll of computed Lists",
+"size": 2048,
+"shape": "syllables",
+"ms": 17.438645835841694,
+"fuel": 133123,
+"aborted": false
+},
+{
+"id": "rollup sum of computed Lists",
+"size": 2048,
+"shape": "syllables",
+"ms": 9.976562493667007,
+"fuel": 133123,
+"aborted": false
+},
+{
+"id": "rollup showAll of text",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.6873958345502615,
+"fuel": 10243,
+"aborted": false
+},
+{
+"id": "ABS(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6250000024835268,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "ABS(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5487500006953875,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "ABS(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.2933333267768224,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "ABS(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5629166662693024,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "CEILING(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8179166739185652,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "CEILING(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5320833325386047,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "CEILING(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6295833314458529,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "CEILING(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6170833309491476,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "EXP(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5075000027815502,
+"fuel": 8206,
+"aborted": false
+},
+{
+"id": "EXP(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6237500036756197,
+"fuel": 34876,
+"aborted": false
+},
+{
+"id": "EXP(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.26500000804662704,
+"fuel": 10014,
+"aborted": false
+},
+{
+"id": "EXP(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3320833295583725,
+"fuel": 10014,
+"aborted": false
+},
+{
+"id": "FLOOR(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5654166614015897,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "FLOOR(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4125000014901161,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "FLOOR(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5562500034769376,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "FLOOR(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8041666721304258,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "INT(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5600000023841858,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "INT(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6416666681567827,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "INT(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.31916667024294537,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "INT(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7383333370089531,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "LN(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5620833337306976,
+"fuel": 8206,
+"aborted": false
+},
+{
+"id": "LN(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.877083328862985,
+"fuel": 34876,
+"aborted": false
+},
+{
+"id": "LN(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.308749998609225,
+"fuel": 10014,
+"aborted": false
+},
+{
+"id": "LN(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7383333345254263,
+"fuel": 10014,
+"aborted": false
+},
+{
+"id": "LOG(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3620833307504654,
+"fuel": 8206,
+"aborted": false
+},
+{
+"id": "LOG(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.40333333363135654,
+"fuel": 34876,
+"aborted": false
+},
+{
+"id": "LOG(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6783333321412405,
+"fuel": 10014,
+"aborted": false
+},
+{
+"id": "LOG(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9695833375056585,
+"fuel": 10014,
+"aborted": false
+},
+{
+"id": "LOG10(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5691666652758917,
+"fuel": 8206,
+"aborted": false
+},
+{
+"id": "LOG10(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.25666667272647226,
+"fuel": 34876,
+"aborted": false
+},
+{
+"id": "LOG10(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3462500000993411,
+"fuel": 10014,
+"aborted": false
+},
+{
+"id": "LOG10(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.47708333283662796,
+"fuel": 10014,
+"aborted": false
+},
+{
+"id": "MOD(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5166666706403096,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "MOD(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7345833306511244,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "MOD(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.824583334227403,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "MOD(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.156249997516473,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "PI()",
+"size": 10000,
+"shape": "latin",
+"ms": 0.1991666704416275,
+"fuel": 5,
+"aborted": false
+},
+{
+"id": "POWER(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3779166638851166,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "POWER(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.1637500027815502,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "POWER(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7383333345254263,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "POWER(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.838749997317791,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "ROUND(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.41625000288089115,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "ROUND(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5804166619976362,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "ROUND(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7212500075499216,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "ROUND(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8033333395918211,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "ROUNDDOWN(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.2800000011920929,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "ROUNDDOWN(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.1979166641831398,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "ROUNDDOWN(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6779166683554649,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "ROUNDDOWN(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.43666666249434155,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "ROUNDUP(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6662500028808912,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "ROUNDUP(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.41208333770434064,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "ROUNDUP(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4441666603088379,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "ROUNDUP(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9024999986092249,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "SIGN(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6929166664679846,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "SIGN(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5220833371082942,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "SIGN(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.2904166728258133,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "SIGN(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.35083332906166714,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "SQRT(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.19291666398445764,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "SQRT(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9787500028808912,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "SQRT(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6841666599114736,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "SQRT(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4195833330353101,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "TRUNC(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.35833333681027096,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "TRUNC(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7041666681567827,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "TRUNC(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5504166608055433,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "TRUNC(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6562500024835268,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "AVERAGE(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.48249999930461246,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "AVERAGE(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7841666638851166,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "AVERAGE(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 15.406666666269302,
+"fuel": 50006,
+"aborted": false
+},
+{
+"id": "AVERAGE(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8899999956289927,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "COUNT(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.18208333601554236,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "COUNT(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5512499958276749,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "COUNT(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.927916665871938,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "COUNT(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.617499994734923,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "COUNTA(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.32874999692042667,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "COUNTA(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.2879166652758915,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "COUNTA(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8445833375056585,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "COUNTA(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.450833335518837,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "COUNTBLANK(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.646666668355465,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "COUNTBLANK(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5941666662693024,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "COUNTBLANK(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5558333223064741,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "COUNTBLANK(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.3566666692495346,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "MAX(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3833333303531011,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "MAX(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9641666635870934,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "MAX(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 5.182916671037674,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "MAX(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.8195833340287209,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "MEDIAN(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.44208333392937976,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "MEDIAN(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8891666680574417,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "MEDIAN(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 6.7387500032782555,
+"fuel": 50010,
+"aborted": false
+},
+{
+"id": "MEDIAN(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 2.0800000056624413,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "MIN(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.451666663090388,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "MIN(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.0254166697462401,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "MIN(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 5.0512500032782555,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "MIN(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.9304166634877522,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "PRODUCT(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.1312499965230625,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "PRODUCT(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 2.070833332836628,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "PRODUCT(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.0954166625936825,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "PRODUCT(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.5824999983112018,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "SUM(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5333333338300387,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "SUM(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.3145833387970924,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "SUM(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 15.290416670342287,
+"fuel": 50006,
+"aborted": false
+},
+{
+"id": "SUM(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.9445833365122478,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "CONCATENATE(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.299583335717519,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "CONCATENATE(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.3020833333333333,
+"fuel": 37368,
+"aborted": false
+},
+{
+"id": "CONCATENATE(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 5.721250005066395,
+"fuel": 42506,
+"aborted": false
+},
+{
+"id": "CONCATENATE(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 9.163749997814497,
+"fuel": 57214,
+"aborted": false
+},
+{
+"id": "EXACT(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.716249999900659,
+"fuel": 16392,
+"aborted": false
+},
+{
+"id": "EXACT(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 2.2650000055631003,
+"fuel": 74734,
+"aborted": false
+},
+{
+"id": "EXACT(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 6.251666670044263,
+"fuel": 85008,
+"aborted": false
+},
+{
+"id": "EXACT(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 8.68625000367562,
+"fuel": 105966,
+"aborted": false
+},
+{
+"id": "FIND(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 2.2662499994039536,
+"fuel": 16392,
+"aborted": false
+},
+{
+"id": "FIND(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.8762499963243802,
+"fuel": 74734,
+"aborted": false
+},
+{
+"id": "FIND(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 6.505000002682209,
+"fuel": 85008,
+"aborted": false
+},
+{
+"id": "FIND(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 8.449999998013178,
+"fuel": 105966,
+"aborted": false
+},
+{
+"id": "LEFT(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.625416671236356,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "LEFT(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.0620833312471707,
+"fuel": 37368,
+"aborted": false
+},
+{
+"id": "LEFT(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 9.442083331445852,
+"fuel": 42506,
+"aborted": false
+},
+{
+"id": "LEFT(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 9.596249997615814,
+"fuel": 57214,
+"aborted": false
+},
+{
+"id": "LEN(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 2.818333332737287,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "LEN(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.781250002483527,
+"fuel": 37368,
+"aborted": false
+},
+{
+"id": "LEN(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 5.539583337803681,
+"fuel": 42506,
+"aborted": false
+},
+{
+"id": "LEN(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 8.282083342472713,
+"fuel": 57214,
+"aborted": false
+},
+{
+"id": "LOWER(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.8070833285649617,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "LOWER(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.4450000077486038,
+"fuel": 37368,
+"aborted": false
+},
+{
+"id": "LOWER(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 5.990416668355465,
+"fuel": 42506,
+"aborted": false
+},
+{
+"id": "LOWER(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 8.245000002284844,
+"fuel": 57214,
+"aborted": false
+},
+{
+"id": "MID(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.1316666652758915,
+"fuel": 24586,
+"aborted": false
+},
+{
+"id": "MID(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 3.063750001291434,
+"fuel": 112100,
+"aborted": false
+},
+{
+"id": "MID(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 7.432083333532016,
+"fuel": 127510,
+"aborted": false
+},
+{
+"id": "MID(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 11.015833330651125,
+"fuel": 154718,
+"aborted": false
+},
+{
+"id": "PROPER(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 3.2433333322405815,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "PROPER(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.645416667064031,
+"fuel": 37368,
+"aborted": false
+},
+{
+"id": "PROPER(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 6.3533333366115885,
+"fuel": 42506,
+"aborted": false
+},
+{
+"id": "PROPER(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 9.289583330353102,
+"fuel": 57214,
+"aborted": false
+},
+{
+"id": "REPLACE(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.3970833346247673,
+"fuel": 32780,
+"aborted": false
+},
+{
+"id": "REPLACE(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 4.267916661997636,
+"fuel": 149466,
+"aborted": false
+},
+{
+"id": "REPLACE(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 8.799999994536241,
+"fuel": 170012,
+"aborted": false
+},
+{
+"id": "REPLACE(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 11.745000002284845,
+"fuel": 203470,
+"aborted": false
+},
+{
+"id": "REPT(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 2.035416667660077,
+"fuel": 16392,
+"aborted": false
+},
+{
+"id": "REPT(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.4220833356181781,
+"fuel": 74734,
+"aborted": false
+},
+{
+"id": "REPT(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 2.9991666649778685,
+"fuel": 85008,
+"aborted": false
+},
+{
+"id": "REPT(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 3.679166662196318,
+"fuel": 97508,
+"aborted": false
+},
+{
+"id": "RIGHT(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 2.1162500008940697,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "RIGHT(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.7133333335320156,
+"fuel": 37368,
+"aborted": false
+},
+{
+"id": "RIGHT(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 5.675416668256124,
+"fuel": 42506,
+"aborted": false
+},
+{
+"id": "RIGHT(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 8.621666659911474,
+"fuel": 57214,
+"aborted": false
+},
+{
+"id": "SEARCH(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 8.43499999990066,
+"fuel": 81926,
+"aborted": false
+},
+{
+"id": "SEARCH(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 3.633750004072984,
+"fuel": 74732,
+"aborted": false
+},
+{
+"id": "SEARCH(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 8.082916662096977,
+"fuel": 85008,
+"aborted": false
+},
+{
+"id": "SEARCH(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 10.071666670342287,
+"fuel": 105966,
+"aborted": false
+},
+{
+"id": "SUBSTITUTE(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 4.0016666650772095,
+"fuel": 28682,
+"aborted": false
+},
+{
+"id": "SUBSTITUTE(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 3.59375,
+"fuel": 112100,
+"aborted": false
+},
+{
+"id": "SUBSTITUTE(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 7.823750001688798,
+"fuel": 127510,
+"aborted": false
+},
+{
+"id": "SUBSTITUTE(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 10.021666668355465,
+"fuel": 154718,
+"aborted": false
+},
+{
+"id": "T(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.4037500023841858,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "T(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.43708333124717075,
+"fuel": 37368,
+"aborted": false
+},
+{
+"id": "T(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": -0.08333333333333333,
+"fuel": 42506,
+"aborted": false
+},
+{
+"id": "T(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3154166614015897,
+"fuel": 48756,
+"aborted": false
+},
+{
+"id": "TRIM(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.4045833423733711,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "TRIM(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.8295833344260852,
+"fuel": 37368,
+"aborted": false
+},
+{
+"id": "TRIM(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 6.265833333134651,
+"fuel": 42506,
+"aborted": false
+},
+{
+"id": "TRIM(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 8.378333335121471,
+"fuel": 57214,
+"aborted": false
+},
+{
+"id": "UPPER(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.575833335518837,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "UPPER(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5337499976158142,
+"fuel": 37368,
+"aborted": false
+},
+{
+"id": "UPPER(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 6.3583333392937975,
+"fuel": 42506,
+"aborted": false
+},
+{
+"id": "UPPER(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 10.209583329657713,
+"fuel": 57214,
+"aborted": false
+},
+{
+"id": "VALUE(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.48375000556310016,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "VALUE(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 2.22916666418314,
+"fuel": 37368,
+"aborted": false
+},
+{
+"id": "VALUE(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 5.869166667262713,
+"fuel": 42506,
+"aborted": false
+},
+{
+"id": "VALUE(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 7.865833334624767,
+"fuel": 57214,
+"aborted": false
+},
+{
+"id": "AND(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5449999968210856,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "AND(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6454166645805041,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "AND(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7820833325386047,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "AND(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3608333344260852,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "CHOOSE(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.78125,
+"fuel": 4102,
+"aborted": false
+},
+{
+"id": "CHOOSE(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.3162499989072483,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "CHOOSE(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3229166666666667,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "CHOOSE(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.48625000069538754,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "FALSE()",
+"size": 10000,
+"shape": "latin",
+"ms": 0.28333333879709244,
+"fuel": 4,
+"aborted": false
+},
+{
+"id": "IF(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5816666707396507,
+"fuel": 4102,
+"aborted": false
+},
+{
+"id": "IF(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3879166692495346,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IF(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.41458333532015484,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IF(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.747916671137015,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFERROR(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5087499966224034,
+"fuel": 4102,
+"aborted": false
+},
+{
+"id": "IFERROR(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3983333259820938,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFERROR(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.12791666388511658,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFERROR(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.45000000049670535,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFNA(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5395833303531011,
+"fuel": 4102,
+"aborted": false
+},
+{
+"id": "IFNA(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5041666676600773,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFNA(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.0012499988079071045,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "IFNA(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.29083333164453506,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "NOT(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.0199999983112016,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "NOT(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.6195833335320156,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "NOT(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.48499999692042667,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "NOT(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6575000012914339,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "OR(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.24000000208616257,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "OR(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3670833309491475,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "OR(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.34083333363135654,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "OR(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.35124999781449634,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "TRUE()",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3420833349227905,
+"fuel": 4,
+"aborted": false
+},
+{
+"id": "XOR(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4258333370089531,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "XOR(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.29625000307957333,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "XOR(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5674999952316284,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "XOR(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.49916666994492215,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISBLANK(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.47041666756073636,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISBLANK(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5516666695475578,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "ISBLANK(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6100000018874804,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISBLANK(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6704166655739149,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISERR(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6629166702429453,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISERR(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5504166632890701,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "ISERR(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.2604166666666667,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISERR(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.3070833360155423,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISERROR(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.16458333532015482,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISERROR(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9512499968210856,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "ISERROR(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5358333364129066,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISERROR(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.192083331445853,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISLOGICAL(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.467499998708566,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISLOGICAL(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6783333346247673,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "ISLOGICAL(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9583333308498064,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISLOGICAL(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.6999999930461247,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISNA(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 2.765000003079573,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISNA(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.002500000099341,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "ISNA(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5304166674613953,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISNA(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5004166637857754,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISNONTEXT(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.761250006655852,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISNONTEXT(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.2999999970197678,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "ISNONTEXT(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9129166652758917,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISNONTEXT(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.42749999711910885,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISNUMBER(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6291666626930237,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISNUMBER(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9654166648785273,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "ISNUMBER(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5195833419760068,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISNUMBER(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7633333305517832,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISTEXT(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5233333309491475,
+"fuel": 8198,
+"aborted": false
+},
+{
+"id": "ISTEXT(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.38333333532015484,
+"fuel": 34868,
+"aborted": false
+},
+{
+"id": "ISTEXT(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6358333304524422,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "ISTEXT(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7720833321412405,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "NA()",
+"size": 10000,
+"shape": "latin",
+"ms": 0.055416665971279144,
+"fuel": 4,
+"aborted": false
+},
+{
+"id": "DATE(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5162500043710072,
+"fuel": 24588,
+"aborted": false
+},
+{
+"id": "DATE(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.0216666658719382,
+"fuel": 104602,
+"aborted": false
+},
+{
+"id": "DATE(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.1062499980131786,
+"fuel": 30012,
+"aborted": false
+},
+{
+"id": "DATE(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.073333332935969,
+"fuel": 30012,
+"aborted": false
+},
+{
+"id": "DATEVALUE(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.41625000288089115,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "DATEVALUE(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.4899999996026356,
+"fuel": 37370,
+"aborted": false
+},
+{
+"id": "DATEVALUE(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 5.348333326478799,
+"fuel": 42508,
+"aborted": false
+},
+{
+"id": "DATEVALUE(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 15.48541667064031,
+"fuel": 68758,
+"aborted": false
+},
+{
+"id": "DAY(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.25208333383003867,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "DAY(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.32583333055178326,
+"fuel": 34870,
+"aborted": false
+},
+{
+"id": "DAY(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.214166668554147,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "DAY(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8129166687528292,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "DAYS(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.600833331545194,
+"fuel": 16394,
+"aborted": false
+},
+{
+"id": "DAYS(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7341666668653488,
+"fuel": 69736,
+"aborted": false
+},
+{
+"id": "DAYS(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.783750000099341,
+"fuel": 20010,
+"aborted": false
+},
+{
+"id": "DAYS(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6437500044703484,
+"fuel": 20010,
+"aborted": false
+},
+{
+"id": "EDATE(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.39375000695387524,
+"fuel": 16394,
+"aborted": false
+},
+{
+"id": "EDATE(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7154166723291079,
+"fuel": 69736,
+"aborted": false
+},
+{
+"id": "EDATE(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.1662499979138374,
+"fuel": 20010,
+"aborted": false
+},
+{
+"id": "EDATE(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7237500051657358,
+"fuel": 20010,
+"aborted": false
+},
+{
+"id": "EOMONTH(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8199999978144964,
+"fuel": 16394,
+"aborted": false
+},
+{
+"id": "EOMONTH(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6279166663686434,
+"fuel": 69736,
+"aborted": false
+},
+{
+"id": "EOMONTH(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.757083331545194,
+"fuel": 20010,
+"aborted": false
+},
+{
+"id": "EOMONTH(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6504166647791862,
+"fuel": 20010,
+"aborted": false
+},
+{
+"id": "HOUR(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4895833308498065,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "HOUR(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5308333312471708,
+"fuel": 34870,
+"aborted": false
+},
+{
+"id": "HOUR(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4104166701436043,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "HOUR(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.39375000447034836,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "ISOWEEKNUM(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.559999999900659,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "ISOWEEKNUM(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.43541666865348816,
+"fuel": 34870,
+"aborted": false
+},
+{
+"id": "ISOWEEKNUM(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5983333339293798,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "ISOWEEKNUM(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5775000030795733,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "MINUTE(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.2995833357175191,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "MINUTE(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9975000023841858,
+"fuel": 34870,
+"aborted": false
+},
+{
+"id": "MINUTE(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4816666692495346,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "MINUTE(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7325000017881393,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "MONTH(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4204166680574417,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "MONTH(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.18541666120290756,
+"fuel": 34870,
+"aborted": false
+},
+{
+"id": "MONTH(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5049999977151554,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "MONTH(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7483333398898443,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "NOW()",
+"size": 10000,
+"shape": "latin",
+"ms": 0.047500001887480416,
+"fuel": 6,
+"aborted": false
+},
+{
+"id": "SECOND(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4933333347241084,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "SECOND(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5237500046690304,
+"fuel": 34870,
+"aborted": false
+},
+{
+"id": "SECOND(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6449999983112017,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "SECOND(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.47583333402872086,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "TODAY()",
+"size": 10000,
+"shape": "latin",
+"ms": 0.2337499956289927,
+"fuel": 8,
+"aborted": false
+},
+{
+"id": "WEEKDAY(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7887500002980232,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "WEEKDAY(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.36291666825612384,
+"fuel": 34870,
+"aborted": false
+},
+{
+"id": "WEEKDAY(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.173333336909612,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "WEEKDAY(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.35958333561817807,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "YEAR(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4008333335320155,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "YEAR(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.1920833314458529,
+"fuel": 34870,
+"aborted": false
+},
+{
+"id": "YEAR(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.671666664381822,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "YEAR(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.48500000188748044,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "DB.DATEONLY(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.44749999543031055,
+"fuel": 8200,
+"aborted": false
+},
+{
+"id": "DB.DATEONLY(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8162499989072481,
+"fuel": 34870,
+"aborted": false
+},
+{
+"id": "DB.DATEONLY(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.1816666672627132,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "DB.DATEONLY(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6208333373069763,
+"fuel": 10008,
+"aborted": false
+},
+{
+"id": "DB.DATETIME(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8425000011920929,
+"fuel": 24588,
+"aborted": false
+},
+{
+"id": "DB.DATETIME(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.0737500016887982,
+"fuel": 104602,
+"aborted": false
+},
+{
+"id": "DB.DATETIME(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.0750000054637592,
+"fuel": 30012,
+"aborted": false
+},
+{
+"id": "DB.DATETIME(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9033333336313566,
+"fuel": 30012,
+"aborted": false
+},
+{
+"id": "DB.HAS(T*)",
+"size": 10000,
+"shape": "latin",
+"ms": 2.651249997317791,
+"fuel": 16392,
+"aborted": false
+},
+{
+"id": "DB.HAS(L*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.4762500002980232,
+"fuel": 69734,
+"aborted": false
+},
+{
+"id": "DB.HAS(N*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.5454166655739148,
+"fuel": 20008,
+"aborted": false
+},
+{
+"id": "DB.HAS(D*)",
+"size": 10000,
+"shape": "latin",
+"ms": 1.0208333283662796,
+"fuel": 20008,
+"aborted": false
+},
+{
+"id": "T=T",
+"size": 10000,
+"shape": "latin",
+"ms": 2.58916666607062,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L=L",
+"size": 10000,
+"shape": "latin",
+"ms": 22.589166668554146,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "N=N",
+"size": 10000,
+"shape": "latin",
+"ms": 7.135833332935969,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "D=D",
+"size": 10000,
+"shape": "latin",
+"ms": 2.4029166673620543,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "T<>T",
+"size": 10000,
+"shape": "latin",
+"ms": 2.5604166612029076,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L<>L",
+"size": 10000,
+"shape": "latin",
+"ms": 22.844583335022133,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "N<>N",
+"size": 10000,
+"shape": "latin",
+"ms": 5.493333329757054,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "D<>D",
+"size": 10000,
+"shape": "latin",
+"ms": 1.7587499991059303,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "T<T",
+"size": 10000,
+"shape": "latin",
+"ms": 2.943750001490116,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L<L",
+"size": 10000,
+"shape": "latin",
+"ms": 1.2325000042716663,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "N<N",
+"size": 10000,
+"shape": "latin",
+"ms": 1.0674999977151554,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "D<D",
+"size": 10000,
+"shape": "latin",
+"ms": 1.2224999964237213,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "T<=T",
+"size": 10000,
+"shape": "latin",
+"ms": 2.883750001589457,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L<=L",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6191666672627131,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "N<=N",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8991666634877523,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "D<=D",
+"size": 10000,
+"shape": "latin",
+"ms": 1.6679166704416275,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "T>T",
+"size": 10000,
+"shape": "latin",
+"ms": 3.2179166649778685,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L>L",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7899999966224035,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "N>N",
+"size": 10000,
+"shape": "latin",
+"ms": 1.505416673918565,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "D>D",
+"size": 10000,
+"shape": "latin",
+"ms": 1.075833335518837,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "T>=T",
+"size": 10000,
+"shape": "latin",
+"ms": 2.7191666637857757,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L>=L",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9883333370089531,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "N>=N",
+"size": 10000,
+"shape": "latin",
+"ms": 1.3562499955296516,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "D>=D",
+"size": 10000,
+"shape": "latin",
+"ms": 1.3145833363135655,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "T&T",
+"size": 10000,
+"shape": "latin",
+"ms": 1.5566666598121326,
+"fuel": 16392,
+"aborted": false
+},
+{
+"id": "L&L",
+"size": 10000,
+"shape": "latin",
+"ms": 2.0420833354194956,
+"fuel": 74734,
+"aborted": false
+},
+{
+"id": "N&N",
+"size": 10000,
+"shape": "latin",
+"ms": 6.512499995529652,
+"fuel": 85008,
+"aborted": false
+},
+{
+"id": "D&D",
+"size": 10000,
+"shape": "latin",
+"ms": 9.175416668256124,
+"fuel": 105966,
+"aborted": false
+},
+{
+"id": "T+T",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5658333351214727,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L+L",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6099999944368998,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "N+N",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5095833316445351,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "D+D",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8491666639844576,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "T-T",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6358333354194959,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L-L",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8320833295583725,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "N-N",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8441666712363561,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "D-D",
+"size": 10000,
+"shape": "latin",
+"ms": 1.396666665871938,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "T*T",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4679166649778684,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L*L",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3841666678587596,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "N*N",
+"size": 10000,
+"shape": "latin",
+"ms": 1.054166667163372,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "D*D",
+"size": 10000,
+"shape": "latin",
+"ms": 0.9779166678587595,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "T/T",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6399999981125196,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L/L",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7783333410819372,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "N/N",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7949999968210856,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "D/D",
+"size": 10000,
+"shape": "latin",
+"ms": 1.1862500036756198,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "T^T",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4804166679581006,
+"fuel": 16393,
+"aborted": false
+},
+{
+"id": "L^L",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8429166649778684,
+"fuel": 69735,
+"aborted": false
+},
+{
+"id": "N^N",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8383333310484886,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "D^D",
+"size": 10000,
+"shape": "latin",
+"ms": 0.8637499958276749,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "-T",
+"size": 10000,
+"shape": "latin",
+"ms": 0.07125000407298406,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "T%",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6154166683554649,
+"fuel": 8199,
+"aborted": false
+},
+{
+"id": "-L",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5845833321412405,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "L%",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6704166705409685,
+"fuel": 34869,
+"aborted": false
+},
+{
+"id": "-D",
+"size": 10000,
+"shape": "latin",
+"ms": 0.33500000089406967,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "D%",
+"size": 10000,
+"shape": "latin",
+"ms": 0.5729166666666666,
+"fuel": 10007,
+"aborted": false
+},
+{
+"id": "read text",
+"size": 10000,
+"shape": "latin",
+"ms": 0.42375000069538754,
+"fuel": 4101,
+"aborted": false
+},
+{
+"id": "read url",
+"size": 10000,
+"shape": "latin",
+"ms": 0.45499999821186066,
+"fuel": 4101,
+"aborted": false
+},
+{
+"id": "read long date string",
+"size": 10000,
+"shape": "latin",
+"ms": 0.28708333025376004,
+"fuel": 20007,
+"aborted": false
+},
+{
+"id": "read long select id",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3766666650772095,
+"fuel": 20007,
+"aborted": false
+},
+{
+"id": "read multi-select",
+"size": 10000,
+"shape": "latin",
+"ms": 1.330416661997636,
+"fuel": 16117,
+"aborted": false
+},
+{
+"id": "read person",
+"size": 10000,
+"shape": "latin",
+"ms": 1.7937500029802322,
+"fuel": 34867,
+"aborted": false
+},
+{
+"id": "relation with text titles",
+"size": 10000,
+"shape": "latin",
+"ms": 8.215572107006057,
+"fuel": 90005,
+"aborted": false
+},
+{
+"id": "relation with DateTime titles",
+"size": 10000,
+"shape": "latin",
+"ms": 32.88682210263505,
+"fuel": 110005,
+"aborted": false
+},
+{
+"id": "relation with computed List titles",
+"size": 10000,
+"shape": "latin",
+"ms": 6.16170491327551,
+"fuel": 214587,
+"aborted": true
+},
+{
+"id": "relation with blank titles",
+"size": 10000,
+"shape": "latin",
+"ms": 3.129322099853501,
+"fuel": 10005,
+"aborted": false
+},
+{
+"id": "REPT output",
+"size": 10000,
+"shape": "latin",
+"ms": 1.4149999991059303,
+"fuel": 16395,
+"aborted": false
+},
+{
+"id": "REPT from a short text",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6891666675607363,
+"fuel": 4010,
+"aborted": false
+},
+{
+"id": "SUBSTITUTE growth",
+"size": 10000,
+"shape": "latin",
+"ms": 6.83166666328907,
+"fuel": 14346,
+"aborted": false
+},
+{
+"id": "SEARCH anagram-dense",
+"size": 10000,
+"shape": "latin",
+"ms": 1.2050000006953876,
+"fuel": 9229,
+"aborted": false
+},
+{
+"id": "FIND absent",
+"size": 10000,
+"shape": "latin",
+"ms": 1.034999998907248,
+"fuel": 8201,
+"aborted": false
+},
+{
+"id": "text literal",
+"size": 10000,
+"shape": "latin",
+"ms": 0.12958333392937976,
+"fuel": 255,
+"aborted": false
+},
+{
+"id": "MOD widest gap",
+"size": 10000,
+"shape": "latin",
+"ms": 0.15458332747220993,
+"fuel": 118,
+"aborted": false
+},
+{
+"id": "CEILING widest gap",
+"size": 10000,
+"shape": "latin",
+"ms": 0.13833333055178323,
+"fuel": 118,
+"aborted": false
+},
+{
+"id": "FLOOR widest gap",
+"size": 10000,
+"shape": "latin",
+"ms": 0.7133333260814348,
+"fuel": 118,
+"aborted": false
+},
+{
+"id": "decimal add, widest gap",
+"size": 10000,
+"shape": "latin",
+"ms": 0.3541666716337204,
+"fuel": 11,
+"aborted": false
+},
+{
+"id": "decimal add",
+"size": 10000,
+"shape": "latin",
+"ms": 0.21750000367561975,
+"fuel": 12,
+"aborted": false
+},
+{
+"id": "whole power",
+"size": 10000,
+"shape": "latin",
+"ms": 0.16625000288089117,
+"fuel": 27,
+"aborted": false
+},
+{
+"id": "real power",
+"size": 10000,
+"shape": "latin",
+"ms": 0.4979166661699613,
+"fuel": 14,
+"aborted": false
+},
+{
+"id": "SUM of decimals",
+"size": 10000,
+"shape": "latin",
+"ms": 15.479583335419496,
+"fuel": 50006,
+"aborted": false
+},
+{
+"id": "MEDIAN of decimals",
+"size": 10000,
+"shape": "latin",
+"ms": 6.916250000397365,
+"fuel": 50010,
+"aborted": false
+},
+{
+"id": "MIN over DateTimes",
+"size": 10000,
+"shape": "latin",
+"ms": 1.9266666620969772,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "MAX over DateTimes",
+"size": 10000,
+"shape": "latin",
+"ms": 1.7866666664679844,
+"fuel": 10006,
+"aborted": false
+},
+{
+"id": "MIN over Dates",
+"size": 10000,
+"shape": "latin",
+"ms": 10.03749999900659,
+"fuel": 50002,
+"aborted": false
+},
+{
+"id": "MAX over Dates and a DateTime",
+"size": 10000,
+"shape": "latin",
+"ms": 10.841666666169962,
+"fuel": 50010,
+"aborted": false
+},
+{
+"id": "Dates against DateTimes",
+"size": 10000,
+"shape": "latin",
+"ms": 1.0204166620969772,
+"fuel": 20009,
+"aborted": false
+},
+{
+"id": "DB.HAS Dates for a DateTime",
+"size": 10000,
+"shape": "latin",
+"ms": 1.3145833313465118,
+"fuel": 10012,
+"aborted": false
+},
+{
+"id": "Dates as text",
+"size": 10000,
+"shape": "latin",
+"ms": 5.705416661997636,
+"fuel": 25007,
+"aborted": false
+},
+{
+"id": "rollup min of Dates",
+"size": 10000,
+"shape": "latin",
+"ms": 19.77015543547168,
+"fuel": 69999,
+"aborted": false
+},
+{
+"id": "Date against DateTime",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6495833347241083,
+"fuel": 17,
+"aborted": false
+},
+{
+"id": "DateTimes as text",
+"size": 10000,
+"shape": "latin",
+"ms": 11.069166665275892,
+"fuel": 57215,
+"aborted": false
+},
+{
+"id": "DB.HAS text",
+"size": 10000,
+"shape": "latin",
+"ms": 12.134999997913837,
+"fuel": 34871,
+"aborted": false
+},
+{
+"id": "DB.HAS DateTime",
+"size": 10000,
+"shape": "latin",
+"ms": 1.8433333312471707,
+"fuel": 10012,
+"aborted": false
+},
+{
+"id": "DATEVALUE of a List",
+"size": 10000,
+"shape": "latin",
+"ms": 1.142916664481163,
+"fuel": 37370,
+"aborted": false
+},
+{
+"id": "rollup count",
+"size": 10000,
+"shape": "latin",
+"ms": 1.3109887671162141,
+"fuel": 10003,
+"aborted": false
+},
+{
+"id": "rollup sum of decimals",
+"size": 10000,
+"shape": "latin",
+"ms": 19.470988770990516,
+"fuel": 50003,
+"aborted": false
+},
+{
+"id": "rollup average",
+"size": 10000,
+"shape": "latin",
+"ms": 21.01015543755784,
+"fuel": 50003,
+"aborted": false
+},
+{
+"id": "rollup min of DateTimes",
+"size": 10000,
+"shape": "latin",
+"ms": 18.58265544043873,
+"fuel": 50003,
+"aborted": false
+},
+{
+"id": "rollup max of DateTimes",
+"size": 10000,
+"shape": "latin",
+"ms": 18.730572105118576,
+"fuel": 50003,
+"aborted": false
+},
+{
+"id": "rollup showAll of Lists",
+"size": 10000,
+"shape": "latin",
+"ms": 11.153488770791835,
+"fuel": 216587,
+"aborted": true
+},
+{
+"id": "rollup showAll of computed Lists",
+"size": 10000,
+"shape": "latin",
+"ms": 10.17098876403664,
+"fuel": 216584,
+"aborted": true
+},
+{
+"id": "rollup sum of computed Lists",
+"size": 10000,
+"shape": "latin",
+"ms": 8.96807209965482,
+"fuel": 216584,
+"aborted": true
+},
+{
+"id": "rollup showAll of text",
+"size": 10000,
+"shape": "latin",
+"ms": 7.835155433087493,
+"fuel": 50003,
+"aborted": false
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "latin",
+"ms": 25.18958333383004,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "anagrams",
+"ms": 25.237083330750465,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "syllables",
+"ms": 28.838750002284844,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 29.007500005265076,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 28.841250002384186,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "cjk",
+"ms": 29.012500000496704,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "emoji",
+"ms": 28.89916667093833,
+"fuel": 213032,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "distinct",
+"ms": 28.29833333194256,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "hangul",
+"ms": 40.09666667381922,
+"fuel": 206900,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "combining",
+"ms": 36.47874999791384,
+"fuel": 206900,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "scrambled",
+"ms": 45.586249992251396,
+"fuel": 206892,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "deep",
+"ms": 47.52916666865349,
+"fuel": 213052,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "excluded",
+"ms": 67.55416666467984,
+"fuel": 214423,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "tamil",
+"ms": 37.26250000546376,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "hindi",
+"ms": 36.806249998509884,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 45.630000000198685,
+"fuel": 215104,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "greekTail",
+"ms": 62.87583333750566,
+"fuel": 190476,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 35.537083335220814,
+"fuel": 210976,
+"aborted": true
+},
+{
+"id": "exhaust text",
+"size": 10000,
+"shape": "latin",
+"ms": 27.7025000055631,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "latin",
+"ms": 27.62375000367562,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "anagrams",
+"ms": 28.5470833281676,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "syllables",
+"ms": 31.27750000109275,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 31.275000000993412,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 32.09875000764926,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "cjk",
+"ms": 31.166249997913837,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "emoji",
+"ms": 30.65416666616996,
+"fuel": 213032,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "distinct",
+"ms": 31.849583327770233,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "hangul",
+"ms": 40.13833333551884,
+"fuel": 206900,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "combining",
+"ms": 37.302916668355465,
+"fuel": 206900,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "scrambled",
+"ms": 46.22000000129143,
+"fuel": 206892,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "deep",
+"ms": 47.837499998509884,
+"fuel": 213052,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "excluded",
+"ms": 65.86250000198683,
+"fuel": 214423,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "tamil",
+"ms": 40.62666666507721,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "hindi",
+"ms": 37.397500003377594,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 47.53791666775942,
+"fuel": 215104,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "greekTail",
+"ms": 62.48249999433756,
+"fuel": 190476,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 35.46750000367562,
+"fuel": 210976,
+"aborted": true
+},
+{
+"id": "exhaust complex text",
+"size": 10000,
+"shape": "latin",
+"ms": 31.14874999721845,
+"fuel": 213068,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "latin",
+"ms": 25.2037499944369,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "anagrams",
+"ms": 25.440000000099342,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "syllables",
+"ms": 18.132500005265076,
+"fuel": 213011,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 21.238750005761784,
+"fuel": 215063,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 26.133333335320156,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "cjk",
+"ms": 25.37874999890725,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "emoji",
+"ms": 41.87166666736206,
+"fuel": 216093,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "distinct",
+"ms": 42.85249999910593,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "hangul",
+"ms": 31.17208333313465,
+"fuel": 215079,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "combining",
+"ms": 30.43041666348775,
+"fuel": 215079,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "scrambled",
+"ms": 44.22791666785876,
+"fuel": 208933,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "deep",
+"ms": 34.500833332538605,
+"fuel": 216103,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "excluded",
+"ms": 44.629166662693024,
+"fuel": 208930,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "tamil",
+"ms": 33.047916670640305,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "hindi",
+"ms": 36.62583333502213,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 42.10833333184322,
+"fuel": 215074,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "greekTail",
+"ms": 42.93958333631357,
+"fuel": 213003,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 30.5775000055631,
+"fuel": 213007,
+"aborted": true
+},
+{
+"id": "exhaust search walk",
+"size": 10000,
+"shape": "latin",
+"ms": 29.885000000397365,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "latin",
+"ms": 32.97416666895151,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "anagrams",
+"ms": 63.002083326379456,
+"fuel": 216608,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "syllables",
+"ms": 25.223749997715156,
+"fuel": 213011,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 36.8291666607062,
+"fuel": 215063,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 32.094583332538605,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "cjk",
+"ms": 33.03125,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "emoji",
+"ms": 39.04291666547457,
+"fuel": 216103,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "distinct",
+"ms": 44.192916659017406,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "hangul",
+"ms": 30.324583334227402,
+"fuel": 215079,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "combining",
+"ms": 29.52416666348775,
+"fuel": 215079,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "scrambled",
+"ms": 46.952083334326744,
+"fuel": 208933,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "deep",
+"ms": 32.733333334326744,
+"fuel": 216103,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "excluded",
+"ms": 41.98375000059605,
+"fuel": 208930,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "tamil",
+"ms": 31.4537499944369,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "hindi",
+"ms": 34.04749999940395,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 38.77208332965771,
+"fuel": 215084,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "greekTail",
+"ms": 42.389166663090386,
+"fuel": 213003,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 36.45999999344349,
+"fuel": 213011,
+"aborted": true
+},
+{
+"id": "exhaust search",
+"size": 10000,
+"shape": "latin",
+"ms": 32.344166668752834,
+"fuel": 216110,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "latin",
+"ms": 21.55708332856496,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "anagrams",
+"ms": 21.133333332836628,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "syllables",
+"ms": 21.409166666368645,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 20.87208333114783,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 18.935416668653488,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "cjk",
+"ms": 18.66833334416151,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "emoji",
+"ms": 18.78499999642372,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "distinct",
+"ms": 18.93916666259368,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "hangul",
+"ms": 18.523333325982094,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "combining",
+"ms": 18.72375000019868,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "scrambled",
+"ms": 18.57999999821186,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "deep",
+"ms": 18.41291666775942,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "excluded",
+"ms": 18.742916661004227,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "tamil",
+"ms": 18.585416667163372,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "hindi",
+"ms": 18.619166664779186,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 20.11791666348775,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "greekTail",
+"ms": 18.589999998609226,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 19.38250000278155,
+"fuel": 216386,
+"aborted": true
+},
+{
+"id": "exhaust list items",
+"size": 10000,
+"shape": "latin",
+"ms": 17.14250000069539,
+"fuel": 216214,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "latin",
+"ms": 5.1549999962250395,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "anagrams",
+"ms": 5.153333333631356,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "syllables",
+"ms": 6.916666666666667,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 6.417499999205272,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 6.434166672329108,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "cjk",
+"ms": 6.418333329260349,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "emoji",
+"ms": 4.158333323895931,
+"fuel": 212482,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "distinct",
+"ms": 6.2412499984105425,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "hangul",
+"ms": 8.980416665474573,
+"fuel": 215386,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "combining",
+"ms": 9.029166666169962,
+"fuel": 215386,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "scrambled",
+"ms": 6.237083330750465,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "deep",
+"ms": 11.220833333830038,
+"fuel": 215811,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "excluded",
+"ms": 4.443749999006589,
+"fuel": 212714,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "tamil",
+"ms": 6.271249994635582,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "hindi",
+"ms": 5.818333335220814,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 5.155833336214225,
+"fuel": 214471,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "greekTail",
+"ms": 5.388333328068256,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 5.568333337704341,
+"fuel": 215467,
+"aborted": true
+},
+{
+"id": "exhaust list text",
+"size": 10000,
+"shape": "latin",
+"ms": 5.908333338797092,
+"fuel": 216227,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "latin",
+"ms": 23.1020833303531,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "anagrams",
+"ms": 23.26583333313465,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "syllables",
+"ms": 22.551666669547558,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 21.05708333104849,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 22.23666666696469,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "cjk",
+"ms": 21.817916666467983,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "emoji",
+"ms": 20.71708333740632,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "distinct",
+"ms": 21.280416664977867,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "hangul",
+"ms": 21.363750000794727,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "combining",
+"ms": 21.507083331545193,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "scrambled",
+"ms": 21.096666666368645,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "deep",
+"ms": 21.15083333849907,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "excluded",
+"ms": 21.337500005960464,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "tamil",
+"ms": 20.72333333392938,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "hindi",
+"ms": 21.52916666616996,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 22.255833337704342,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "greekTail",
+"ms": 22.065000000099342,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 20.793333334227402,
+"fuel": 213070,
+"aborted": true
+},
+{
+"id": "exhaust MEDIAN",
+"size": 10000,
+"shape": "latin",
+"ms": 30.214166668554146,
+"fuel": 216410,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "latin",
+"ms": 69.99250000218551,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "anagrams",
+"ms": 70.66166666895151,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "syllables",
+"ms": 76.29208332796891,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 77.44208333144586,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 78.48499999940395,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "cjk",
+"ms": 76.57458333671093,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "emoji",
+"ms": 65.58041666199765,
+"fuel": 212500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "distinct",
+"ms": 75.28124999503295,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "hangul",
+"ms": 79.68208333353202,
+"fuel": 215428,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "combining",
+"ms": 75.12416666497786,
+"fuel": 215428,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "scrambled",
+"ms": 75.79000000158946,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "deep",
+"ms": 83.50500000019868,
+"fuel": 215868,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "excluded",
+"ms": 72.95750000327826,
+"fuel": 212734,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "tamil",
+"ms": 83.55249999711911,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "hindi",
+"ms": 82.325416666766,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 90.48458333065112,
+"fuel": 214500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "greekTail",
+"ms": 75.28416666636865,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 76.04000000655651,
+"fuel": 215500,
+"aborted": true
+},
+{
+"id": "exhaust list comparison",
+"size": 10000,
+"shape": "latin",
+"ms": 72.83458333959182,
+"fuel": 216242,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "latin",
+"ms": 43.23416666686535,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "anagrams",
+"ms": 42.06874999652306,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "syllables",
+"ms": 42.14750000089407,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 42.105833334227405,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 42.33291666706403,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "cjk",
+"ms": 43.10916666686535,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "emoji",
+"ms": 42.70458333442608,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "distinct",
+"ms": 42.20249999811252,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "hangul",
+"ms": 42.15833333134651,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "combining",
+"ms": 42.547916665673256,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "scrambled",
+"ms": 41.770833330849804,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "deep",
+"ms": 42.06291667123636,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "excluded",
+"ms": 43.22166666885217,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "tamil",
+"ms": 42.50833332786957,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "hindi",
+"ms": 42.31125000119209,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 42.373333329955734,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "greekTail",
+"ms": 42.222083335121475,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 42.015416664381824,
+"fuel": 216114,
+"aborted": true
+},
+{
+"id": "exhaust zone lookups",
+"size": 10000,
+"shape": "latin",
+"ms": 41.377083333830036,
+"fuel": 216608,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "latin",
+"ms": 65.32374999672174,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "anagrams",
+"ms": 65.23250000178814,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "syllables",
+"ms": 65.45291666934887,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 65.79583333681026,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 64.93124999850988,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "cjk",
+"ms": 65.42291666318974,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "emoji",
+"ms": 65.50041666378578,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "distinct",
+"ms": 65.04791666567326,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "hangul",
+"ms": 65.51625000188747,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "combining",
+"ms": 66.40250000357628,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "scrambled",
+"ms": 65.82583333551884,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "deep",
+"ms": 67.07541666676602,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "excluded",
+"ms": 64.69416666775942,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "tamil",
+"ms": 69.46374999980132,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "hindi",
+"ms": 68.05583332727353,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 67.26708333939314,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "greekTail",
+"ms": 67.33916665862004,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 66.7683333257834,
+"fuel": 216134,
+"aborted": true
+},
+{
+"id": "exhaust decimal sums",
+"size": 10000,
+"shape": "latin",
+"ms": 65.65124999483427,
+"fuel": 216607,
+"aborted": true
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "latin",
+"ms": 11.459583334624767,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "anagrams",
+"ms": 11.366250003377596,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "syllables",
+"ms": 10.9375,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 10.467916667461395,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 10.575000005463759,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "cjk",
+"ms": 10.23333332935969,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "emoji",
+"ms": 9.944166667759418,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "distinct",
+"ms": 10.41041666517655,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "hangul",
+"ms": 10.242500002185503,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "combining",
+"ms": 10.191666662693024,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "scrambled",
+"ms": 10.228750002880892,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "deep",
+"ms": 11.124583328763643,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "excluded",
+"ms": 10.744583336015543,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "tamil",
+"ms": 10.552916665871939,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "hindi",
+"ms": 10.569166670242945,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 10.258333330353102,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "greekTail",
+"ms": 9.935833332439264,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 9.96875,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust exponent steps",
+"size": 10000,
+"shape": "latin",
+"ms": 10.254166662693024,
+"fuel": 30349,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "latin",
+"ms": 2.642916664481163,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "anagrams",
+"ms": 2.56708333392938,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "syllables",
+"ms": 2.4770833402872086,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 2.600416670242945,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 2.4462500090400376,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "cjk",
+"ms": 2.332500005761782,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "emoji",
+"ms": 2.3483333388964334,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "distinct",
+"ms": 2.352083332836628,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "hangul",
+"ms": 2.286250007649263,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "combining",
+"ms": 2.272916667163372,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "scrambled",
+"ms": 2.5549999997019768,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "deep",
+"ms": 2.628750001390775,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "excluded",
+"ms": 2.4650000035762787,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "tamil",
+"ms": 2.4091666638851166,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "hindi",
+"ms": 2.457916669547558,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 2.389166660606861,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "greekTail",
+"ms": 2.399999998509884,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 2.6450000007947287,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust transcendental",
+"size": 10000,
+"shape": "latin",
+"ms": 2.910000001390775,
+"fuel": 7654,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "latin",
+"ms": 1.3041666621963184,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "anagrams",
+"ms": 0.9295833359162012,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "syllables",
+"ms": 1.1916666602094967,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 0.9879166682561239,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 1.021666668355465,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "cjk",
+"ms": 1.0700000002980232,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "emoji",
+"ms": 1.1412500018874805,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "distinct",
+"ms": 1.0287500048677125,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "hangul",
+"ms": 1.0975000088413556,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "combining",
+"ms": 1.12666667252779,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "scrambled",
+"ms": 0.9295833359162012,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "deep",
+"ms": 1.0520833308498065,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "excluded",
+"ms": 1.0795833319425583,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "tamil",
+"ms": 1.0808333307504654,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "hindi",
+"ms": 1.291250002880891,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 0.9908333371082941,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "greekTail",
+"ms": 1.1112500056624413,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 1.0795833269755046,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust whole powers",
+"size": 10000,
+"shape": "latin",
+"ms": 1.3620833307504654,
+"fuel": 7144,
+"aborted": false
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "latin",
+"ms": 4.926288247602254,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "anagrams",
+"ms": 4.838371590273648,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "syllables",
+"ms": 4.982121587293416,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 5.140871582425704,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 5.299204908805161,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "cjk",
+"ms": 5.213371575372487,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "emoji",
+"ms": 4.312954913076828,
+"fuel": 186247,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "distinct",
+"ms": 5.418788249787758,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "hangul",
+"ms": 7.916704918441246,
+"fuel": 215530,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "combining",
+"ms": 7.669204911090007,
+"fuel": 215530,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "scrambled",
+"ms": 4.9842049161564015,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "deep",
+"ms": 8.385038249688417,
+"fuel": 181854,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "excluded",
+"ms": 4.365038251377215,
+"fuel": 165767,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "tamil",
+"ms": 5.106288249787758,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "hindi",
+"ms": 5.67920491148737,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 4.490454917646518,
+"fuel": 137095,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "greekTail",
+"ms": 5.340038242933224,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 5.201288251079192,
+"fuel": 216150,
+"aborted": true
+},
+{
+"id": "exhaust relations",
+"size": 10000,
+"shape": "latin",
+"ms": 6.295454914864967,
+"fuel": 214589,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "latin",
+"ms": 67.98781250032286,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "anagrams",
+"ms": 66.00114583335817,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "syllables",
+"ms": 67.17322916152575,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 66.7565624948591,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 67.71072917295,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "cjk",
+"ms": 69.24739582948386,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "emoji",
+"ms": 70.12364583325882,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "distinct",
+"ms": 67.31656249724328,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "hangul",
+"ms": 69.02656250062088,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "combining",
+"ms": 69.84781249724328,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "scrambled",
+"ms": 69.9990624970446,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "deep",
+"ms": 68.07281250121693,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "excluded",
+"ms": 66.91447916241984,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "tamil",
+"ms": 67.7911458324641,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "hindi",
+"ms": 67.36656250171363,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 66.71697916698953,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "greekTail",
+"ms": 67.17697915794948,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 66.97656249863407,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust relation edges",
+"size": 10000,
+"shape": "latin",
+"ms": 74.67473876294389,
+"fuel": 216609,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "latin",
+"ms": 3.999166669944922,
+"fuel": 213077,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "anagrams",
+"ms": 3.9241666619976363,
+"fuel": 213077,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "syllables",
+"ms": 5.510833335419496,
+"fuel": 213077,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 5.585000003377597,
+"fuel": 213077,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 5.7991666694482165,
+"fuel": 213077,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "cjk",
+"ms": 5.481250005463759,
+"fuel": 213077,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "emoji",
+"ms": 4.917500001688798,
+"fuel": 213038,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "distinct",
+"ms": 5.918749995529652,
+"fuel": 213077,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "hangul",
+"ms": 36.53333333631357,
+"fuel": 213038,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "combining",
+"ms": 35.20249999562899,
+"fuel": 213038,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "scrambled",
+"ms": 38.91125000268221,
+"fuel": 206888,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "deep",
+"ms": 48.11416667203108,
+"fuel": 215089,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "excluded",
+"ms": 48.57249999791384,
+"fuel": 214414,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "tamil",
+"ms": 9.188749998807907,
+"fuel": 213077,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "hindi",
+"ms": 8.279166663686436,
+"fuel": 213077,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 11.480416667958101,
+"fuel": 215110,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "greekTail",
+"ms": 57.68833333005508,
+"fuel": 210963,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 29.6200000072519,
+"fuel": 215068,
+"aborted": true
+},
+{
+"id": "exhaust stored text",
+"size": 10000,
+"shape": "latin",
+"ms": 4.504166667660077,
+"fuel": 213077,
+"aborted": true
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "latin",
+"ms": 0.7095833321412405,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "anagrams",
+"ms": 0.8687499985098839,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.5933333287636439,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 0.7254166627923647,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 0.9337500035762787,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "cjk",
+"ms": 0.8570833380023638,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "emoji",
+"ms": 0.8754166662693024,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "distinct",
+"ms": 0.6937499965230624,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "hangul",
+"ms": 0.7083333308498064,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "combining",
+"ms": 0.702916661898295,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "scrambled",
+"ms": 0.730833334227403,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "deep",
+"ms": 0.6891666675607363,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "excluded",
+"ms": 0.5204166695475578,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "tamil",
+"ms": 0.6408333331346512,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "hindi",
+"ms": 0.6099999994039536,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 0.43666666249434155,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "greekTail",
+"ms": 0.5058333302537601,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 0.5949999963243803,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust arithmetic",
+"size": 10000,
+"shape": "latin",
+"ms": 0.6262500037749609,
+"fuel": 3001,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "latin",
+"ms": 0.4462500090400378,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "anagrams",
+"ms": 0.38083333273728687,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.36249999950329465,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 1.1474999984105427,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 0.5224999984105427,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "cjk",
+"ms": 0.4933333347241084,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "emoji",
+"ms": 0.47291666517655057,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "distinct",
+"ms": 0.4812500054637591,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "hangul",
+"ms": 0.35083333402872086,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "combining",
+"ms": 0.4545833269755046,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "scrambled",
+"ms": 0.6312499965230624,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "deep",
+"ms": 0.47958333293596905,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "excluded",
+"ms": 0.45291666438182193,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "tamil",
+"ms": 0.4166666666666667,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "hindi",
+"ms": 0.58624999721845,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 0.432499997317791,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "greekTail",
+"ms": 0.2966666668653488,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 0.3804166664679845,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust comparison",
+"size": 10000,
+"shape": "latin",
+"ms": 0.1975000003973643,
+"fuel": 1534,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "latin",
+"ms": 0.9408333425720533,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "anagrams",
+"ms": 1.014583334326744,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "syllables",
+"ms": 0.774166668454806,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "syllableAnagrams",
+"ms": 0.6437500019868215,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "cyrillic",
+"ms": 0.846250000099341,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "cjk",
+"ms": 0.7854166676600774,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "emoji",
+"ms": 0.7612499992052714,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "distinct",
+"ms": 0.6795833309491476,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "hangul",
+"ms": 0.7533333376049995,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "combining",
+"ms": 0.6199999948342642,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "scrambled",
+"ms": 0.7658333405852318,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "deep",
+"ms": 0.7316666667660078,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "excluded",
+"ms": 0.7470833361148834,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "tamil",
+"ms": 0.7308333292603493,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "hindi",
+"ms": 0.7133333360155424,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "maybeMiss",
+"ms": 0.5679166739185652,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "greekTail",
+"ms": 0.6445833320418993,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 2048,
+"shape": "syllableTail",
+"ms": 0.9662499924500784,
+"fuel": 2299,
+"aborted": false
+},
+{
+"id": "exhaust date fields",
+"size": 10000,
+"shape": "latin",
+"ms": 1.1533333361148834,
+"fuel": 2299,
+"aborted": false
+}
+]
+}
