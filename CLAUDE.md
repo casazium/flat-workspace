@@ -67,6 +67,7 @@ pnpm --filter @workspace/db migrate                                  # apply mig
 pnpm --filter @workspace/sync dev                                    # page-body service on :4322 (development secret)
 pnpm --filter @workspace/server dev                                  # API on :4323 (development secret)
 pnpm --filter @workspace/server admin invite w_demo Demo             # create a workspace and print an invite link
+pnpm --filter @workspace/web dev                                     # the app on :4320, proxying /api and /sync
 ```
 
 TypeScript runs directly on Node 24+ (type stripping), so tools have no build step. Use only erasable TypeScript syntax (no enums, namespaces or parameter properties) and `.ts` extensions in relative imports.

@@ -1,13 +1,32 @@
 import { PricingPage } from "./pricing/PricingPage.tsx";
+import type { Api } from "./workspace/api.ts";
+import type { Connect } from "./workspace/connection.ts";
+import { InvitePage } from "./workspace/InvitePage.tsx";
+import { Workspace } from "./workspace/Workspace.tsx";
 
-/** The public tools. One route for now; the import check joins it in phase 2 (docs/design/partner-demo.md). */
-export function App({ path, search }: { path: string; search: string }) {
-  if (path === "/pricing" || path === "/") return <PricingPage search={search} />;
+/** What the workspace routes talk to: apps/server through `api`, apps/sync through `connect`. */
+export type Services = { api: Api; connect: Connect };
+
+export type AppProps = { path: string; search: string; hash?: string; navigate?: (path: string, options?: { replace?: boolean }) => void; services?: () => Services };
+
+/**
+ * Routes: the workspace at "/" and "/p/<id>", invite links at "/invite#<secret>", and the public pricing calculator
+ * at "/pricing" (docs/design/partner-demo.md). Services are made on first use, so the pricing page never opens a socket.
+ */
+export function App({ path, search, hash = "", navigate = () => {}, services }: AppProps) {
+  if (path === "/pricing") return <PricingPage search={search} />;
+  if (services !== undefined) {
+    if (path === "/invite") return <InvitePage api={services().api} secret={hash.replace(/^#/, "")} onSignedIn={() => navigate("/", { replace: true })} />;
+    if (path === "/" || path.startsWith("/p/")) {
+      const { api, connect } = services();
+      return <Workspace api={api} connect={connect} path={path} navigate={navigate} />;
+    }
+  }
   return (
     <main className="page">
       <h1>Page not found</h1>
       <p>
-        <a href="/pricing">See the pricing calculator</a>
+        <a href="/">Go to the workspace</a> or <a href="/pricing">see the pricing calculator</a>
       </p>
     </main>
   );

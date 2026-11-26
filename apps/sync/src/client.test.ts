@@ -1,0 +1,113 @@
+import { testDatabase } from "@workspace/db/testing";
+import { DEV_SECRET } from "@workspace/tokens";
+import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { PageSocket, type PageStatus } from "./client.ts";
+import { newPage, token, until } from "./harness.ts";
+import { startPageServer, type PageServer } from "./server.ts";
+import { paragraph } from "./testkit.ts";
+
+/** The client's change notifications and fetched tokens, which the web app relies on (M1 plan, PR 5). */
+
+const db = await testDatabase();
+const pool = db.pool;
+afterAll(() => db.drop());
+
+let server: PageServer;
+let sockets: PageSocket[] = [];
+afterEach(async () => {
+  for (const s of sockets) s.destroy();
+  sockets = [];
+  await server.stop();
+});
+async function socket(): Promise<PageSocket> {
+  server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: () => "edit" });
+  const s = new PageSocket(server.url);
+  sockets.push(s);
+  return s;
+}
+
+describe("positive", () => {
+  it("tells listeners when the page opens and when an edit is saved", async () => {
+    const s = await socket();
+    const id = await newPage(pool);
+    const h = s.open(id, token("alice"));
+    const seen: Array<{ status: PageStatus; saved: boolean }> = [];
+    h.onChange(() => seen.push({ status: h.status, saved: h.saved }));
+    await until(() => seen.some((x) => x.status === "open"), "a notification for open");
+    const before = seen.length;
+    h.doc.transact(() => h.doc.getXmlFragment("body").insert(0, [paragraph("b_1", "hello")]));
+    await until(() => seen.slice(before).some((x) => x.saved), "a notification that it's saved");
+    expect(seen.slice(before).some((x) => !x.saved)).toBe(true);
+  });
+
+  it("fetches a token when it connects, and a new one when it reconnects", async () => {
+    const s = await socket();
+    const id = await newPage(pool);
+    let fetched = 0;
+    const h = s.open(id, async () => {
+      fetched++;
+      return token("alice");
+    });
+    await until(() => h.status === "open", "open");
+    expect(fetched).toBe(1);
+    s.socket.webSocket?.close();
+    await until(() => fetched >= 2 && h.status === "open", "a second token after reconnecting");
+  });
+});
+
+describe("negative", () => {
+  it("reports a refused token as denied, and notifies", async () => {
+    const s = await socket();
+    const id = await newPage(pool);
+    const h = s.open(id, async () => "not-a-token");
+    const statuses: PageStatus[] = [];
+    h.onChange(() => statuses.push(h.status));
+    await until(() => h.status === "denied", "denied");
+    expect(statuses).toContain("denied");
+    expect(h.saved).toBe(false);
+  });
+
+  it("stops calling a listener once it is removed", async () => {
+    const s = await socket();
+    const id = await newPage(pool);
+    const h = s.open(id, token("alice"));
+    let calls = 0;
+    const off = h.onChange(() => calls++);
+    off();
+    await until(() => h.status === "open", "open");
+    h.close();
+    expect(calls).toBe(0);
+  });
+});
+
+describe("edge cases", () => {
+  it("lets a listener remove itself while being called, without skipping the others", async () => {
+    const s = await socket();
+    const id = await newPage(pool);
+    const h = s.open(id, token("alice"));
+    let first = 0;
+    let second = 0;
+    const off = h.onChange(() => {
+      first++;
+      off();
+    });
+    h.onChange(() => second++);
+    await until(() => h.status === "open", "open");
+    h.close();
+    expect(first).toBe(1);
+    expect(second).toBeGreaterThanOrEqual(2);
+  });
+
+  it("notifies once for close and not again for a second close", async () => {
+    const s = await socket();
+    const id = await newPage(pool);
+    const h = s.open(id, token("alice"));
+    await until(() => h.status === "open", "open");
+    let calls = 0;
+    h.onChange(() => calls++);
+    h.close();
+    h.close();
+    expect(h.status).toBe("closed");
+    expect(calls).toBe(1);
+  });
+});

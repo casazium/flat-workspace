@@ -16,6 +16,9 @@ export const closeCode = (reason: string | undefined): number | null => {
   return match ? Number(match[1]) : null;
 };
 
+/** A token, or a function that fetches a fresh one each time the page connects or reconnects. */
+export type TokenSource = string | (() => Promise<string>);
+
 export class PageHandle {
   readonly doc: Y.Doc;
   readonly provider: HocuspocusProvider;
@@ -32,8 +35,9 @@ export class PageHandle {
   private opened = false;
   private backoffMs = 0;
   private resyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private readonly listeners = new Set<() => void>();
 
-  constructor(socket: HocuspocusProviderWebsocket, pageId: string, token: string, doc = new Y.Doc()) {
+  constructor(socket: HocuspocusProviderWebsocket, pageId: string, token: TokenSource, doc = new Y.Doc()) {
     this.doc = doc;
     this.socket = socket;
     this.provider = new HocuspocusProvider({
@@ -44,7 +48,9 @@ export class PageHandle {
       onSynced: () => {
         if (this.status === "connecting") this.status = "open";
         this.opened = true;
+        this.notify();
       },
+      onUnsyncedChanges: () => this.notify(),
       onAuthenticationFailed: ({ reason }) => this.onDenied(reason),
       onStateless: ({ payload }) => this.onNote(payload),
       onClose: ({ event }) => this.onClosed(event.reason),
@@ -59,6 +65,16 @@ export class PageHandle {
 
   close(): void {
     this.stop("closed", null);
+  }
+
+  /** Calls `listener` whenever `status` or `saved` may have changed. Returns a function that removes it. */
+  onChange(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  private notify(): void {
+    for (const listener of [...this.listeners]) listener();
   }
 
   private get isStopped(): boolean {
@@ -96,6 +112,7 @@ export class PageHandle {
     } else if (note.t === "persisted") {
       this.persisted = Math.max(this.persisted, note.n);
     }
+    this.notify();
   }
 
   private onClosed(reason: string | undefined): void {
@@ -130,6 +147,7 @@ export class PageHandle {
     this.resyncs++;
     this.reset();
     this.status = "connecting";
+    this.notify();
     if (!this.holdingUpdates) this.holdUpdates();
     // Back off, so a server that keeps asking can't put the client in a tight loop.
     this.backoffMs = Math.min(2_000, this.backoffMs === 0 ? 25 : this.backoffMs * 2);
@@ -175,18 +193,24 @@ export class PageHandle {
     this.status = status;
     this.reason = reason;
     this.provider.destroy();
+    this.notify();
   }
 }
+
+/** Reconnect timing in milliseconds. Tests retry fast; a browser backs off to `maxDelay`. */
+export type Backoff = { delay: number; minDelay: number; maxDelay: number };
+export const TEST_BACKOFF: Backoff = { delay: 50, minDelay: 50, maxDelay: 200 };
+export const BROWSER_BACKOFF: Backoff = { delay: 1_000, minDelay: 1_000, maxDelay: 30_000 };
 
 /** One websocket shared by every open page. */
 export class PageSocket {
   readonly socket: HocuspocusProviderWebsocket;
 
-  constructor(url: string) {
-    this.socket = new HocuspocusProviderWebsocket({ url, delay: 50, minDelay: 50, maxDelay: 200 });
+  constructor(url: string, backoff: Backoff = TEST_BACKOFF) {
+    this.socket = new HocuspocusProviderWebsocket({ url, ...backoff });
   }
 
-  open(pageId: string, token: string, doc?: Y.Doc): PageHandle {
+  open(pageId: string, token: TokenSource, doc?: Y.Doc): PageHandle {
     return new PageHandle(this.socket, pageId, token, doc);
   }
 

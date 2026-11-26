@@ -1,0 +1,123 @@
+// @vitest-environment happy-dom
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { jsonToYDoc } from "@workspace/editor";
+import { afterEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { MAX_REOPENS, PageEditor, STATE_LABEL } from "./PageEditor.tsx";
+import { fakeConnector } from "./testing.ts";
+
+afterEach(cleanup);
+
+const status = () => screen.getByRole("status");
+const editorDom = () => document.querySelector(".editor .ProseMirror");
+
+describe("positive", () => {
+  it("connects, mounts the editor once synced, and shows saving then saved", () => {
+    const { connect, made } = fakeConnector();
+    render(<PageEditor pageId="p_1" connect={connect} />);
+    expect(made).toHaveLength(1);
+    expect(made[0]!.pageId).toBe("p_1");
+    expect(status().textContent).toBe(STATE_LABEL.connecting);
+    expect(editorDom()).toBeNull();
+    act(() => made[0]!.set("open", false));
+    expect(editorDom()).not.toBeNull();
+    expect(status().textContent).toBe("Saving…");
+    act(() => made[0]!.set("open", true));
+    expect(status().textContent).toBe("Saved");
+    expect(status().getAttribute("data-state")).toBe("saved");
+  });
+
+  it("shows the synced body and edits it in place", () => {
+    const { connect, made } = fakeConnector();
+    render(<PageEditor pageId="p_1" connect={connect} />);
+    const doc = made[0]!.doc;
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content: [{ type: "paragraph", attrs: { id: "b_1" }, content: [{ type: "text", text: "from the server" }] }] })));
+    act(() => made[0]!.set("open", true));
+    expect(editorDom()!.textContent).toBe("from the server");
+  });
+
+  it("reopens with a fresh connection when the token expires, keeping the same document", () => {
+    const { connect, made } = fakeConnector();
+    render(<PageEditor pageId="p_1" connect={connect} />);
+    act(() => made[0]!.set("open", true));
+    act(() => made[0]!.set("expired"));
+    expect(made).toHaveLength(2);
+    expect(made[1]!.doc).toBe(made[0]!.doc);
+    expect(status().textContent).toBe(STATE_LABEL.connecting);
+    act(() => made[1]!.set("open", true));
+    expect(status().textContent).toBe("Saved");
+  });
+});
+
+describe("negative", () => {
+  it("hides the editor and says so when access is denied or revoked", () => {
+    for (const end of ["denied", "revoked"] as const) {
+      const { connect, made } = fakeConnector();
+      const view = render(<PageEditor pageId="p_1" connect={connect} />);
+      act(() => made[0]!.set("open", true));
+      act(() => made[0]!.set(end));
+      expect(status().textContent).toBe(STATE_LABEL["no-access"]);
+      expect(editorDom()).toBeNull();
+      expect((document.querySelector(".editor") as HTMLElement).hidden).toBe(true);
+      view.unmount();
+    }
+  });
+
+  it("never loads a body that fails validation, and stops syncing it", () => {
+    const { connect, made } = fakeConnector();
+    render(<PageEditor pageId="p_1" connect={connect} />);
+    // Two blocks with one id: the gate would never allow it, but the editor must not trust that.
+    const bad = jsonToYDoc({ type: "doc", content: [{ type: "paragraph", attrs: { id: "b_x" } }] });
+    const body = bad.getXmlFragment("body");
+    body.insert(1, [(body.get(0) as Y.XmlElement).clone()]);
+    Y.applyUpdate(made[0]!.doc, Y.encodeStateAsUpdate(bad));
+    act(() => made[0]!.set("open", true));
+    expect(status().textContent).toBe(STATE_LABEL.invalid);
+    expect(editorDom()).toBeNull();
+    expect(made[0]!.closed).toBe(true);
+  });
+
+  it("makes the editor read-only once the server refuses an edit", () => {
+    const { connect, made } = fakeConnector();
+    render(<PageEditor pageId="p_1" connect={connect} />);
+    act(() => made[0]!.set("open", true));
+    expect(editorDom()!.getAttribute("contenteditable")).toBe("true");
+    act(() => made[0]!.set("rejected"));
+    expect(status().textContent).toBe(STATE_LABEL.rejected);
+    expect(editorDom()!.getAttribute("contenteditable")).toBe("false");
+  });
+});
+
+describe("edge cases", () => {
+  it(`stops reopening after ${MAX_REOPENS} expiries in a row and asks to sign in again`, () => {
+    const { connect, made } = fakeConnector();
+    render(<PageEditor pageId="p_1" connect={connect} />);
+    for (let i = 0; i <= MAX_REOPENS; i++) act(() => made.at(-1)!.set("expired"));
+    expect(made).toHaveLength(MAX_REOPENS + 1);
+    expect(status().textContent).toBe(STATE_LABEL["signed-out"]);
+  });
+
+  it("closes the connection and ignores late events after unmounting, and reconnects for a new page", () => {
+    const { connect, made } = fakeConnector();
+    const view = render(<PageEditor pageId="p_1" connect={connect} />);
+    view.rerender(<PageEditor pageId="p_2" connect={connect} />);
+    expect(made.map((c) => [c.pageId, c.closed])).toEqual([
+      ["p_1", true],
+      ["p_2", false],
+    ]);
+    view.unmount();
+    expect(made[1]!.closed).toBe(true);
+    expect(() => made[0]!.set("open", true)).not.toThrow();
+  });
+
+  it("counts expiries again from zero after a successful open", () => {
+    const { connect, made } = fakeConnector();
+    render(<PageEditor pageId="p_1" connect={connect} />);
+    for (let round = 0; round < MAX_REOPENS + 2; round++) {
+      act(() => made.at(-1)!.set("open", true));
+      act(() => made.at(-1)!.set("expired"));
+    }
+    expect(made).toHaveLength(MAX_REOPENS + 3);
+    expect(status().textContent).toBe(STATE_LABEL.connecting);
+  });
+});

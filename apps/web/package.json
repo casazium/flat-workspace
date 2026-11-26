@@ -11,8 +11,12 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@hocuspocus/provider": "4.9.0",
+    "@workspace/editor": "workspace:*",
+    "@workspace/sync": "workspace:*",
     "react": "19.3.1",
-    "react-dom": "19.3.1"
+    "react-dom": "19.3.1",
+    "yjs": "^13.6.33"
   },
   "devDependencies": {
     "@playwright/test": "1.65.1",
