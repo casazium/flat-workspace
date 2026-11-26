@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { App, type Services } from "./App.tsx";
 import "./styles.css";
 import { createApi } from "./workspace/api.ts";
+import { indexedDbServices } from "./offline/local.ts";
 import { syncConnector, syncUrl } from "./workspace/connection.ts";
 
 /** Made once, on first use: one API client and one socket to apps/sync for the whole tab. */
@@ -13,8 +14,9 @@ export function lazyServices(make: () => Services): () => Services {
 
 const services = lazyServices(() => {
   const api = createApi();
-  const env = (import.meta as ImportMeta & { env?: { VITE_SYNC_URL?: string } }).env ?? {};
-  return { api, connect: syncConnector(syncUrl(env, location), api.syncToken).connect };
+  // Written out as import.meta.env so Vite replaces it at build time.
+  const env = { VITE_SYNC_URL: import.meta.env.VITE_SYNC_URL as string | undefined };
+  return { api, connect: syncConnector(syncUrl(env, location), api.syncToken).connect, local: indexedDbServices };
 });
 
 /** Follows the address bar: links inside the app push a path; back and forward re-render. */
@@ -43,4 +45,16 @@ export function mount(doc: Document = document, where: Location = location, h: H
   return app;
 }
 
-if (typeof document !== "undefined" && document.getElementById("root") !== null) mount();
+/** The offline app shell (step 8): registered only in built apps, so development always loads fresh code. */
+export function registerShell(nav: Pick<Navigator, "serviceWorker"> | undefined, production: boolean): boolean {
+  if (!production || nav?.serviceWorker === undefined) return false;
+  void nav.serviceWorker.register("/sw.js").catch(() => {
+    // Without the worker the app still works online; it just won't open offline.
+  });
+  return true;
+}
+
+if (typeof document !== "undefined" && document.getElementById("root") !== null) {
+  mount();
+  registerShell(typeof navigator === "undefined" ? undefined : navigator, import.meta.env.PROD);
+}

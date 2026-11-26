@@ -28,6 +28,7 @@ describe("package entry point", () => {
           "measureYjs",
           "parseDoc",
           "schema",
+          "schemaFingerprint",
           "yDocToDoc",
         ].sort(),
       );

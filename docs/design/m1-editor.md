@@ -106,6 +106,13 @@ Each is a small pull request that leaves the repository buildable and tested, wi
    - Both caches are keyed by user and schema version, purged on revocation (4403) and sign-out, and the local copy is validated before mounting.
    - **Recovery** for local content that can't be saved: reload from the server and keep a copy of the local text (0007 follow-up).
    - **Split and retry** for offline edits over 8 MB (0007 follow-up).
+   - As built ([decision 0016](../decisions/0016-offline-app-shell.md)), this step is split in two:
+     - **8a:**
+       - our own service worker instead of `vite-plugin-pwa`, which would bring a large build-time tree;
+       - `y-indexeddb` page copies keyed by user and schema fingerprint;
+       - the first paint from the validated local copy through the serializer, with no stored HTML;
+       - a session snapshot, so the workspace opens offline.
+     - **8b:** recovery and split-and-retry.
 9. **Partial mounting.**
    - Built to the design from PR 5, measured at 4× throttle against decision 0005's 400 ms target.
    - **Time box: 15 working days.** If it misses, M1 ships on the full mount, and decision 0005 is revisited and updated, as its "Revisit if" requires.

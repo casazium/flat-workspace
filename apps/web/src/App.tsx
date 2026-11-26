@@ -1,11 +1,12 @@
 import { PricingPage } from "./pricing/PricingPage.tsx";
 import type { Api } from "./workspace/api.ts";
+import type { LocalServices } from "./offline/local.ts";
 import type { Connect } from "./workspace/connection.ts";
 import { InvitePage } from "./workspace/InvitePage.tsx";
 import { Workspace } from "./workspace/Workspace.tsx";
 
 /** What the workspace routes talk to: apps/server through `api`, apps/sync through `connect`. */
-export type Services = { api: Api; connect: Connect };
+export type Services = { api: Api; connect: Connect; local?: LocalServices };
 
 export type AppProps = { path: string; search: string; hash?: string; navigate?: (path: string, options?: { replace?: boolean }) => void; services?: () => Services };
 
@@ -18,8 +19,8 @@ export function App({ path, search, hash = "", navigate = () => {}, services }: 
   if (services !== undefined) {
     if (path === "/invite") return <InvitePage api={services().api} secret={hash.replace(/^#/, "")} onSignedIn={() => navigate("/", { replace: true })} />;
     if (path === "/" || path.startsWith("/p/")) {
-      const { api, connect } = services();
-      return <Workspace api={api} connect={connect} path={path} navigate={navigate} />;
+      const { api, connect, local } = services();
+      return <Workspace api={api} connect={connect} path={path} navigate={navigate} {...(local === undefined ? {} : { local })} />;
     }
   }
   return (

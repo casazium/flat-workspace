@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { App, type Services } from "./App.tsx";
-import { lazyServices, mount, Root } from "./main.tsx";
+import { lazyServices, mount, registerShell, Root } from "./main.tsx";
 import { fakeApi, fakeConnector, page } from "./workspace/testing.ts";
 
 afterEach(() => {
@@ -85,6 +85,19 @@ describe("edge cases", () => {
     fireEvent.click(screen.getByRole("button", { name: "Join" }));
     expect(await screen.findByText("Studio")).toBeTruthy();
     expect(calls).toEqual(["replace /"]);
+  });
+
+  it("registers the offline shell only in a built app with service workers", async () => {
+    const registered: string[] = [];
+    const nav = { serviceWorker: { register: async (url: string) => void registered.push(url) } } as unknown as Navigator;
+    expect(registerShell(nav, false)).toBe(false);
+    expect(registerShell({} as Navigator, true)).toBe(false);
+    expect(registerShell(undefined, true)).toBe(false);
+    expect(registerShell(nav, true)).toBe(true);
+    const failing = { serviceWorker: { register: async () => Promise.reject(new Error("blocked")) } } as unknown as Navigator;
+    expect(registerShell(failing, true)).toBe(true);
+    await Promise.resolve();
+    expect(registered).toEqual(["/sw.js"]);
   });
 
   it("strips the # from an invite link and handles a link without one", () => {

@@ -20,7 +20,7 @@ export function syncConnector(url: string, token: () => Promise<string>): { conn
  * apps/sync's address: VITE_SYNC_URL, or /sync on the page's own origin. Same-origin keeps the page's strict
  * Content-Security-Policy (connect-src 'self'): Vite proxies /sync in development, and the host's proxy does in staging.
  */
-export function syncUrl(env: { VITE_SYNC_URL?: string }, where: Pick<Location, "protocol" | "host">): string {
+export function syncUrl(env: { VITE_SYNC_URL?: string | undefined }, where: Pick<Location, "protocol" | "host">): string {
   if (env.VITE_SYNC_URL) return env.VITE_SYNC_URL;
   return `${where.protocol === "https:" ? "wss" : "ws"}://${where.host}/sync`;
 }
