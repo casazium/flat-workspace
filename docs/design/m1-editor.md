@@ -129,6 +129,11 @@ Each is a small pull request that leaves the repository buildable and tested, wi
       - every block type created through the interface.
     - First paint measured on a 5,000-block page.
     - A demo script in `docs/demos/`.
+    - As built:
+      - `apps/web/e2e/m1.spec.ts` runs against all three services on a fresh database, in Chromium and WebKit, in CI's `e2e` job.
+      - Offline is simulated by cutting the sync socket as well as going offline. Playwright's offline mode leaves an open WebSocket working.
+      - The offline reload test runs in Chromium only, because Playwright's WebKit doesn't run service workers.
+      - The demo is [docs/demos/m1-editor.md](../demos/m1-editor.md).
 
 **Testing approach.** ProseMirror in happy-dom is unreliable, and Playwright doesn't count toward coverage. So slash-menu filtering, the shortcuts table, block-id assignment and the save-state logic are pure modules tested in Vitest, and end-to-end tests cover their wiring. CI time is watched as the gate's fuzz and crash suites move into `apps/sync`.
 
