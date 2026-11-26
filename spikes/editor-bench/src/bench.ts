@@ -2,7 +2,7 @@ import type { Editor } from "@tiptap/core";
 import { DOMSerializer } from "@tiptap/pm/model";
 import { decodeDoc, encodeDoc, jsonToYDoc, schema, yDocToDoc } from "@workspace/editor";
 import { generateDocument, MAX_BLOCKS } from "@workspace/editor/fixtures";
-import { mountEditor } from "./mount.ts";
+import { mountEditor } from "@workspace/editor/tiptap";
 
 /**
  * Spike A benchmark page logic. Modes:

@@ -12,8 +12,16 @@ export const RULES: Rule[] = [
   {
     name: "editor",
     packages: /^@tiptap\//,
-    allowedIn: /^(packages\/editor|apps\/web|spikes\/[^/]+)\//,
-    why: "only packages/editor, apps/web and spikes/ may use the editor library",
+    // Inside packages/editor, only the wrapper's own folder (and the manifest that declares it) may use the library,
+    // so the package's main entry, which storage, sync and import load, never pulls it in.
+    allowedIn: /^(packages\/editor\/(src\/tiptap\/|package\.json$)|apps\/web\/|spikes\/[^/]+\/)/,
+    why: "only packages/editor/src/tiptap, apps/web and spikes/ may use the editor library",
+  },
+  {
+    name: "editor-wrapper",
+    packages: /^@workspace\/editor\/tiptap$/,
+    allowedIn: /^(apps\/web|spikes\/[^/]+)\//,
+    why: "only apps/web and spikes/ may load the editor wrapper; everything else works with our schema",
   },
 ];
 

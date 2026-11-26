@@ -73,8 +73,13 @@ describe("dependenciesIn", () => {
 
 describe("checkFile", () => {
   describe("positive", () => {
-    it.each([["packages/editor/src/a.ts"], ["apps/web/src/App.tsx"], ["spikes/editor-bench/src/mount.ts"]])("allows the editor library in %s", (file) => {
+    it.each([["packages/editor/src/tiptap/mount.ts"], ["apps/web/src/App.tsx"], ["spikes/editor-bench/src/mount.ts"]])("allows the editor library in %s", (file) => {
       expect(checkFile(file, 'import { Editor } from "@tiptap/core";')).toEqual([]);
+    });
+
+    it("allows the editor wrapper's entry point in the web app and spikes", () => {
+      expect(checkFile("apps/web/src/page/Editor.tsx", 'import { mountEditor } from "@workspace/editor/tiptap";')).toEqual([]);
+      expect(checkFile("spikes/editor-bench/src/bench.ts", 'import { mountEditor } from "@workspace/editor/tiptap";')).toEqual([]);
     });
 
     it("allows other libraries anywhere", () => {
@@ -90,6 +95,17 @@ describe("checkFile", () => {
     it("flags the editor library imported from storage, sync, import or export code", () => {
       for (const file of ["packages/schema/src/a.ts", "packages/import/src/a.ts", "apps/server/src/a.ts", "tools/x/src/a.ts"]) {
         expect(specs(file, 'import { Editor } from "@tiptap/core";'), file).toEqual(["@tiptap/core"]);
+      }
+    });
+
+    it("flags the editor library in packages/editor outside its wrapper folder, so the main entry stays free of it", () => {
+      expect(specs("packages/editor/src/yjs.ts", 'import { Editor } from "@tiptap/core";')).toEqual(["@tiptap/core"]);
+      expect(specs("packages/editor/src/index.ts", 'export * from "@tiptap/core";')).toEqual(["@tiptap/core"]);
+    });
+
+    it("flags the editor wrapper's entry point anywhere outside the web app and spikes", () => {
+      for (const file of ["apps/sync/src/server.ts", "apps/server/src/a.ts", "packages/import/src/a.ts", "packages/editor/src/index.ts"]) {
+        expect(specs(file, 'import { mountEditor } from "@workspace/editor/tiptap";'), file).toEqual(["@workspace/editor/tiptap"]);
       }
     });
 
@@ -129,6 +145,11 @@ describe("checkFile", () => {
       expect(specs("packages/editor-extras/src/a.ts", 'import "@tiptap/core";')).toEqual(["@tiptap/core"]);
       expect(specs("packages/schema/src/editor/a.ts", 'import "@tiptap/core";')).toEqual(["@tiptap/core"]);
       expect(specs("spikes/a.ts", 'import "@tiptap/core";')).toEqual(["@tiptap/core"]); // spikes/ needs a package folder
+    });
+
+    it("allows the main editor entry and its other subpaths anywhere", () => {
+      expect(specs("apps/sync/src/a.ts", 'import { decodeDoc } from "@workspace/editor"; import "@workspace/editor/fixtures";')).toEqual([]);
+      expect(specs("apps/sync/src/a.ts", 'import "@workspace/editor/tiptapx";')).toEqual([]);
     });
 
     it("doesn't confuse a similarly named package", () => {
@@ -177,7 +198,7 @@ describe("checkRepo, listRepoFiles, readerFor and report", () => {
 
   describe("negative", () => {
     it("fails and lists every violation", () => {
-      const files: Record<string, string> = { "apps/server/a.ts": 'import "@tiptap/core";', "packages/editor/b.ts": 'import "@tiptap/core";' };
+      const files: Record<string, string> = { "apps/server/a.ts": 'import "@tiptap/core";', "packages/editor/src/tiptap/b.ts": 'import "@tiptap/core";' };
       const violations = checkRepo(Object.keys(files), (p) => files[p]);
       const r = report(2, violations);
       expect(r.code).toBe(1);

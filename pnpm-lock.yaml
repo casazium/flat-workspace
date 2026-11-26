@@ -60,6 +60,15 @@ importers:
 
   packages/editor:
     dependencies:
+      '@tiptap/core':
+        specifier: 3.35.0
+        version: 3.35.0(@tiptap/pm@3.35.0)
+      '@tiptap/extension-collaboration':
+        specifier: 3.35.0
+        version: 3.35.0(@tiptap/core@3.35.0(@tiptap/pm@3.35.0))(@tiptap/pm@3.35.0)(@tiptap/y-tiptap@3.3.1(prosemirror-model@1.25.13)(prosemirror-state@1.4.4)(prosemirror-view@1.43.0)(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33))(yjs@13.6.33)
+      '@tiptap/pm':
+        specifier: 3.35.0
+        version: 3.35.0
       '@workspace/schema':
         specifier: workspace:*
         version: link:../schema
@@ -81,6 +90,10 @@ importers:
       yjs:
         specifier: ^13.6.33
         version: 13.6.33
+    devDependencies:
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
 
   packages/formula:
     dependencies:
