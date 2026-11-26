@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ApiError } from "./api.ts";
+import { memoryLocal } from "../offline/testing.ts";
 import { fakeApi, fakeConnector, page } from "./testing.ts";
 import { pageIdOf, pagePath, Workspace } from "./Workspace.tsx";
 
@@ -101,6 +102,60 @@ describe("positive, links", () => {
     render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
     expect(await screen.findByText("Alpha")).toBeTruthy();
     expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("positive, local copies", () => {
+  it("drops copies from other schemas on open, names each page's copy by user, and deletes the user's copies on sign-out", async () => {
+    const local = memoryLocal();
+    local.stored.set("fw1:u_1:oldschema:p_a", new Uint8Array());
+    const api = fakeApi([page({ id: "p_a", title: "Alpha" })]);
+    render(<Workspace api={api} connect={fakeConnector().connect} path="/p/p_a" navigate={() => {}} local={local} />);
+    await screen.findByLabelText("Page title");
+    await waitFor(() => expect(local.stored.has("fw1:u_1:oldschema:p_a")).toBe(false));
+    await waitFor(() => expect(local.log.some((l) => /^open fw1:u_1:[0-9a-z]+:p_a$/.test(l))).toBe(true));
+    local.stored.set("fw1:u_2:s:p_a", new Uint8Array());
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await screen.findByRole("heading", { name: "Sign in with your invite link" });
+    expect([...local.stored.keys()]).toEqual(["fw1:u_2:s:p_a"]);
+  });
+});
+
+describe("positive, offline", () => {
+  it("opens from the saved snapshot when the server can't be reached, and says so", async () => {
+    const local = memoryLocal();
+    const online = fakeApi([page({ id: "p_a", title: "Alpha" })]);
+    const first = render(<Workspace api={online} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    await screen.findByText("Alpha");
+    await waitFor(() => expect(local.recall()?.pages.map((p) => p.title)).toEqual(["Alpha"]));
+    first.unmount();
+    const offline = fakeApi();
+    offline.me = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    render(<Workspace api={offline} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    expect(await screen.findByText("Alpha")).toBeTruthy();
+    expect(screen.getByRole("note").textContent).toBe("Offline: showing the pages saved on this device.");
+  });
+
+  it("forgets the snapshot when the server says the session has ended", async () => {
+    const local = memoryLocal();
+    local.remember({ me: { user: { id: "u_1", name: "Ada" }, workspace: { id: "w", name: "W" } }, pages: [] });
+    render(<Workspace api={fakeApi([], null)} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    await screen.findByRole("heading", { name: "Sign in with your invite link" });
+    expect(local.recall()).toBeNull();
+  });
+
+  it("still fails plainly offline with nothing saved, or on a server error", async () => {
+    const local = memoryLocal();
+    const offline = fakeApi();
+    offline.me = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    const view = render(<Workspace api={offline} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    expect(await screen.findByText("can't reach the server")).toBeTruthy();
+    view.unmount();
+    local.remember({ me: { user: { id: "u_1", name: "Ada" }, workspace: { id: "w", name: "W" } }, pages: [] });
+    const broken = fakeApi();
+    broken.me = async () => Promise.reject(new ApiError(500, "internal error"));
+    render(<Workspace api={broken} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    expect(await screen.findByText("internal error")).toBeTruthy();
   });
 });
 

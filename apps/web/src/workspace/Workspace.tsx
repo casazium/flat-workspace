@@ -1,17 +1,24 @@
+import { schemaFingerprint } from "@workspace/editor";
 import { RefStore } from "@workspace/editor/tiptap";
+import { localName, notSchema, ofUser, type LocalServices } from "../offline/local.ts";
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { ApiError, type Api, type Me, type Page } from "./api.ts";
 import type { Connect } from "./connection.ts";
-import { PageEditor } from "./PageEditor.tsx";
+import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 
 /**
  * The workspace (M1 plan, PR 5): a sidebar of pages and the open page. Paths are "/" and "/p/<page id>". Page rows
  * come from apps/server; bodies come from apps/sync through `connect`.
  */
-export type WorkspaceProps = { api: Api; connect: Connect; path: string; navigate: (path: string) => void };
+/** `local` keeps a copy of each page on this device (step 8); without it, pages load from the server only. */
+export type WorkspaceProps = { api: Api; connect: Connect; path: string; navigate: (path: string) => void; local?: LocalServices };
 
-type Load = { state: "loading" } | { state: "signed-out" } | { state: "failed"; message: string } | { state: "ready"; me: Me };
+/** Local copies are keyed by this, so a copy made under an older schema is never mounted. */
+export const SCHEMA = schemaFingerprint();
+
+/** `offline`: the server couldn't be reached, so the workspace opened from what this device saved last time. */
+type Load = { state: "loading" } | { state: "signed-out" } | { state: "failed"; message: string } | { state: "ready"; me: Me; offline?: boolean };
 
 export const pagePath = (id: string) => `/p/${encodeURIComponent(id)}`;
 export function pageIdOf(path: string): string | null {
@@ -24,7 +31,7 @@ export function pageIdOf(path: string): string | null {
   }
 }
 
-export function Workspace({ api, connect, path, navigate }: WorkspaceProps) {
+export function Workspace({ api, connect, path, navigate, local }: WorkspaceProps) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [pages, setPages] = useState<Page[]>([]);
   const [trash, setTrash] = useState<Page[] | null>(null);
@@ -34,6 +41,10 @@ export function Workspace({ api, connect, path, navigate }: WorkspaceProps) {
   const refs = useMemo(() => new RefStore(), []);
   useEffect(() => refs.setPages(pages.map(({ id, title, icon }) => ({ id, title, icon }))), [refs, pages]);
   const ready = load.state === "ready";
+  // Copies made under another schema can't be mounted; delete them once, when the workspace opens.
+  useEffect(() => {
+    if (ready) void local?.purge(notSchema(SCHEMA)).catch(() => {});
+  }, [local, ready]);
   useEffect(() => {
     if (!ready) return;
     let live = true;
@@ -48,10 +59,21 @@ export function Workspace({ api, connect, path, navigate }: WorkspaceProps) {
     };
   }, [api, refs, ready]);
 
-  const fail = useCallback((e: unknown) => {
-    if (e instanceof ApiError && e.status === 401) setLoad({ state: "signed-out" });
-    else setError((e as Error).message);
-  }, []);
+  const signedOut = useCallback(() => {
+    local?.forget();
+    setLoad({ state: "signed-out" });
+  }, [local]);
+  const fail = useCallback(
+    (e: unknown) => {
+      if (e instanceof ApiError && e.status === 401) signedOut();
+      else setError((e as Error).message);
+    },
+    [signedOut],
+  );
+  // Keep the snapshot current, so the workspace can open offline with the latest page list.
+  useEffect(() => {
+    if (load.state === "ready" && load.offline !== true) local?.remember({ me: load.me, pages });
+  }, [local, load, pages]);
 
   const refresh = useCallback(async () => {
     setPages(await api.listPages());
@@ -69,13 +91,17 @@ export function Workspace({ api, connect, path, navigate }: WorkspaceProps) {
       })
       .catch((e: unknown) => {
         if (!live) return;
-        if (e instanceof ApiError && e.status === 401) setLoad({ state: "signed-out" });
-        else setLoad({ state: "failed", message: (e as Error).message });
+        if (e instanceof ApiError && e.status === 401) return signedOut();
+        const saved = e instanceof ApiError && e.status === 0 ? local?.recall() : null;
+        if (saved) {
+          setPages(saved.pages);
+          setLoad({ state: "ready", me: saved.me, offline: true });
+        } else setLoad({ state: "failed", message: (e as Error).message });
       });
     return () => {
       live = false;
     };
-  }, [api]);
+  }, [api, local, signedOut]);
 
   const act = (work: () => Promise<void>) => () => {
     setError(null);
@@ -96,7 +122,9 @@ export function Workspace({ api, connect, path, navigate }: WorkspaceProps) {
     });
   const signOut = act(async () => {
     await api.signOut();
-    setLoad({ state: "signed-out" });
+    // Nothing of this person's pages stays on the device after they sign out.
+    if (load.state === "ready") await local?.purge(ofUser(load.me.user.id));
+    signedOut();
   });
 
   if (load.state === "loading") return <main className="page">Loading…</main>;
@@ -124,6 +152,11 @@ export function Workspace({ api, connect, path, navigate }: WorkspaceProps) {
         <header>
           <strong>{load.me.workspace.name}</strong>
           <span className="who">{load.me.user.name}</span>
+          {load.offline === true ? (
+            <span className="offline-note" role="note">
+              Offline: showing the pages saved on this device.
+            </span>
+          ) : null}
         </header>
         <button type="button" onClick={newPage(null)}>
           + New page
@@ -168,6 +201,7 @@ export function Workspace({ api, connect, path, navigate }: WorkspaceProps) {
             connect={connect}
             refs={refs}
             openPage={(id) => navigate(pagePath(id))}
+            {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open } })}
             onRename={(title) =>
               act(async () => {
                 await api.updatePage(open.id, { title });
@@ -215,8 +249,8 @@ function PageList({ nodes, selected, navigate, onAdd }: { nodes: PageNode[]; sel
   );
 }
 
-type PageViewProps = { page: Page; connect: Connect; refs: RefStore; openPage: (id: string) => void; onRename: (title: string) => void; onTrash: () => void };
-function PageView({ page, connect, refs, openPage, onRename, onTrash }: PageViewProps) {
+type PageViewProps = { page: Page; connect: Connect; refs: RefStore; openPage: (id: string) => void; local?: LocalOption; onRename: (title: string) => void; onTrash: () => void };
+function PageView({ page, connect, refs, openPage, local, onRename, onTrash }: PageViewProps) {
   const [title, setTitle] = useState(page.title);
   const commit = () => {
     if (title !== page.title) onRename(title);
@@ -233,7 +267,7 @@ function PageView({ page, connect, refs, openPage, onRename, onTrash }: PageView
           Move to trash
         </button>
       </header>
-      <PageEditor pageId={page.id} connect={connect} refs={refs} openPage={openPage} />
+      <PageEditor pageId={page.id} connect={connect} refs={refs} openPage={openPage} {...(local === undefined ? {} : { local })} />
     </article>
   );
 }

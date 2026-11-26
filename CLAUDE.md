@@ -33,7 +33,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 ## Repository layout
 
 ```text
-/apps/web               React + Vite client: the workspace, invite sign-in and pricing calculator
+/apps/web               React + Vite client: the workspace, invite sign-in, offline shell and pricing calculator
 /apps/server            Fastify API: M1's invite sign-in and page list; later MCP and import jobs
 /apps/sync              Hocuspocus service for page bodies, with the update gate
 /apps/zero-cache        Relational sync service (Zero or PowerSync)     (not yet created)
