@@ -16,6 +16,7 @@
     "@tiptap/core": "3.35.0",
     "@tiptap/extension-collaboration": "3.35.0",
     "@tiptap/pm": "3.35.0",
+    "@tiptap/y-tiptap": "3.3.1",
     "@workspace/schema": "workspace:*",
     "prosemirror-model": "^1.25.13",
     "prosemirror-state": "^1.4.4",

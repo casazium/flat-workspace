@@ -50,12 +50,12 @@ describe("the pricing page", () => {
       expect(screen.getByRole("img").getAttribute("aria-label")).toBe("Monthly cost from 1 to 120 members: per seat against flat");
     });
 
-    it("routes / and /pricing to the calculator, and mounts into #root", () => {
-      render(<App path="/" search="?members=3&seat=5" />);
+    it("routes /pricing to the calculator, and mounts into #root", () => {
+      render(<App path="/pricing" search="?members=3&seat=5" />);
       expect(amount("ours")).toBe("$0");
       cleanup();
       document.body.innerHTML = '<div id="root"></div>';
-      const root = mount(document, { pathname: "/pricing", search: "?members=4&seat=5" } as Location);
+      const root = mount(document, { pathname: "/pricing", search: "?members=4&seat=5", hash: "" } as Location);
       return new Promise<void>((resolve) =>
         setTimeout(() => {
           expect(document.querySelector('[data-testid="ours"]')!.textContent).toBe("$39");
@@ -85,13 +85,9 @@ describe("the pricing page", () => {
 
     it("shows a page-not-found link for any other path", () => {
       render(<App path="/check" search="" />);
-      expect(screen.getByRole("link", { name: "See the pricing calculator" }).getAttribute("href")).toBe("/pricing");
+      expect(screen.getByRole("link", { name: "see the pricing calculator" }).getAttribute("href")).toBe("/pricing");
     });
 
-    it("refuses to mount without a #root element", () => {
-      document.body.innerHTML = "";
-      expect(() => mount(document, { pathname: "/", search: "" } as Location)).toThrow("no #root");
-    });
   });
 
   describe("edge cases", () => {

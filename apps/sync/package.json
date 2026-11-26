@@ -2,6 +2,9 @@
   "name": "@workspace/sync",
   "private": true,
   "type": "module",
+  "exports": {
+    "./client": "./src/client.ts"
+  },
   "scripts": {
     "dev": "node src/bin.ts",
     "test": "vitest run --coverage --no-file-parallelism --test-timeout=20000",

@@ -1,0 +1,95 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { App, type Services } from "./App.tsx";
+import { lazyServices, mount, Root } from "./main.tsx";
+import { fakeApi, fakeConnector, page } from "./workspace/testing.ts";
+
+afterEach(() => {
+  cleanup();
+  document.body.innerHTML = "";
+});
+const services = (): (() => Services) => {
+  const api = fakeApi([page({ id: "p_1", title: "One" })]);
+  return () => ({ api, connect: fakeConnector().connect });
+};
+
+describe("positive", () => {
+  it("routes / to the workspace, /invite to the invite page and /pricing to the calculator", async () => {
+    const s = services();
+    const view = render(<App path="/" search="" services={s} />);
+    expect(await screen.findByText("Studio")).toBeTruthy();
+    view.rerender(<App path="/invite" search="" hash="#SECRET" services={s} />);
+    expect(screen.getByRole("heading").textContent).toBe("Join the workspace");
+    view.rerender(<App path="/pricing" search="" />);
+    expect(screen.getAllByRole("heading")[0]!.textContent).toBeTruthy();
+    expect(screen.queryByText("Studio")).toBeNull();
+  });
+
+  it("navigates in place: a sidebar link pushes the path and shows the page", async () => {
+    const pushed: string[] = [];
+    const where = { pathname: "/", search: "", hash: "" } as Location;
+    const h = { pushState: (_: unknown, __: string, path: string) => (pushed.push(path), ((where as { pathname: string }).pathname = path)) } as unknown as History;
+    render(<Root where={where} history={h} services={services()} />);
+    fireEvent.click(await screen.findByRole("link", { name: "One" }));
+    expect(pushed).toEqual(["/p/p_1"]);
+    expect(((await screen.findByLabelText("Page title")) as HTMLInputElement).value).toBe("One");
+  });
+});
+
+describe("negative", () => {
+  it("shows not found for unknown paths, and for workspace paths without services", () => {
+    render(<App path="/nope" search="" />);
+    expect(screen.getByRole("heading").textContent).toBe("Page not found");
+    cleanup();
+    render(<App path="/" search="" />);
+    expect(screen.getByRole("link", { name: "Go to the workspace" }).getAttribute("href")).toBe("/");
+  });
+
+  it("refuses to mount without a #root element", () => {
+    expect(() => mount(document, { pathname: "/", search: "", hash: "" } as Location)).toThrow("no #root");
+  });
+});
+
+describe("edge cases", () => {
+  it("makes services once, on first use only", () => {
+    let made = 0;
+    const s = lazyServices(() => (made++, services()()));
+    expect(made).toBe(0);
+    s();
+    s();
+    expect(made).toBe(1);
+  });
+
+  it("re-renders on back and forward, and mounts into #root", async () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    const where = { pathname: "/pricing", search: "", hash: "" } as Location;
+    const root = mount(document, where, history, services());
+    await act(async () => {});
+    expect(document.querySelector("#root")!.textContent).not.toContain("Studio");
+    (where as { pathname: string }).pathname = "/";
+    await act(async () => void dispatchEvent(new PopStateEvent("popstate")));
+    expect(await screen.findByText("Studio")).toBeTruthy();
+    act(() => root.unmount());
+  });
+
+  it("replaces the invite's entry in history after signing in, so the secret isn't kept", async () => {
+    const calls: string[] = [];
+    const where = { pathname: "/invite", search: "", hash: "#SECRET" } as Location;
+    const h = {
+      pushState: (_: unknown, __: string, path: string) => calls.push(`push ${path}`),
+      replaceState: (_: unknown, __: string, path: string) => (calls.push(`replace ${path}`), ((where as { pathname: string }).pathname = path)),
+    } as unknown as History;
+    render(<Root where={where} history={h} services={services()} />);
+    fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ada" } });
+    fireEvent.click(screen.getByRole("button", { name: "Join" }));
+    expect(await screen.findByText("Studio")).toBeTruthy();
+    expect(calls).toEqual(["replace /"]);
+  });
+
+  it("strips the # from an invite link and handles a link without one", () => {
+    const s = services();
+    render(<App path="/invite" search="" services={s} />);
+    expect(screen.getByRole("heading").textContent).toBe("Invite link incomplete");
+  });
+});

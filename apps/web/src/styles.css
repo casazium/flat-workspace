@@ -43,3 +43,46 @@ body { margin: 0; }
 .ranges { padding-left: 20px; }
 .plans { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .plans th, .plans td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); }
+
+/* The workspace (M1 plan, PR 5). */
+.narrow { max-width: 440px; }
+.problem { color: var(--warn); }
+button { font: inherit; }
+button.link { background: none; border: 0; padding: 0; color: var(--muted); cursor: pointer; }
+button.link:hover { color: var(--ink); text-decoration: underline; }
+form label { display: grid; gap: 4px; font-weight: 600; margin-bottom: 12px; }
+form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
+.workspace { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; min-height: 100vh; }
+.sidebar { border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
+.sidebar header { display: grid; }
+.sidebar .who { color: var(--muted); font-size: 13px; }
+.sidebar ul { list-style: none; margin: 0; padding: 0 0 0 12px; }
+.sidebar > ul { padding: 0; }
+.sidebar .row { display: flex; align-items: center; gap: 4px; }
+.sidebar a { flex: 1; color: inherit; text-decoration: none; padding: 4px 6px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar a:hover, .sidebar a[aria-current="page"] { background: color-mix(in srgb, var(--line) 60%, transparent); }
+.sidebar .icon { margin-right: 6px; }
+.sidebar .add { visibility: hidden; background: none; border: 0; color: var(--muted); cursor: pointer; }
+.sidebar .row:hover .add, .sidebar .add:focus-visible { visibility: visible; }
+.sidebar footer { margin-top: auto; display: flex; gap: 12px; }
+.sidebar .trash li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+.main { padding: 32px 48px 96px; min-width: 0; }
+.empty { color: var(--muted); }
+.page-view { max-width: 760px; margin: 0 auto; }
+.page-view header { display: flex; align-items: baseline; gap: 12px; }
+.page-view .title { flex: 1; font: inherit; font-size: 32px; font-weight: 700; border: 0; background: transparent; color: inherit; padding: 0; outline: none; }
+.save-state { color: var(--muted); font-size: 13px; margin: 4px 0 16px; min-height: 1.5em; }
+.editor .ProseMirror { outline: none; line-height: 1.6; min-height: 40vh; }
+.editor blockquote { border-left: 3px solid var(--line); margin-left: 0; padding-left: 14px; }
+.editor pre { background: color-mix(in srgb, var(--line) 40%, transparent); padding: 12px; border-radius: 6px; overflow-x: auto; }
+.editor aside { background: color-mix(in srgb, var(--line) 40%, transparent); padding: 10px 14px; border-radius: 6px; }
+.editor div[data-type="todo"] { padding-left: 1.6em; position: relative; }
+.editor div[data-type="todo"]::before { content: "☐"; position: absolute; left: 0; color: var(--muted); }
+.editor div[data-type="todo"][data-checked="true"]::before { content: "☑"; }
+.editor div[data-type="todo"][data-checked="true"] > p { color: var(--muted); text-decoration: line-through; }
+.editor hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
+@media (max-width: 720px) {
+  .workspace { grid-template-columns: 1fr; }
+  .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
+  .main { padding: 24px 16px 64px; }
+}
