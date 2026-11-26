@@ -44,6 +44,16 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # The web app's end-to-end tests run all three services against this Postgres (apps/web/e2e/stack.ts).
+    services:
+      postgres:
+        image: postgres:17.6
+        env:
+          POSTGRES_USER: spike
+          POSTGRES_PASSWORD: spike-local-only
+          POSTGRES_DB: app
+        ports: ["54329:5432"]
+        options: --health-cmd "pg_isready -U spike -d app" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -54,3 +64,4 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @spikes/editor-bench exec playwright install --with-deps chromium webkit firefox
       - run: pnpm --filter @spikes/editor-bench e2e
+      - run: pnpm --filter @workspace/web e2e

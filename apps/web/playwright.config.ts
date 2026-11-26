@@ -1,8 +1,17 @@
 import { defineConfig } from "@playwright/test";
 
+/**
+ * End-to-end tests (M1 plan, step 10): the built web app with apps/sync, apps/server and Postgres behind it, in
+ * Chromium and WebKit. Needs Postgres at E2E_BASE_DATABASE_URL (default: the development container on :54329).
+ */
 export default defineConfig({
   testDir: "e2e",
+  timeout: 60_000,
+  workers: 2,
   use: { baseURL: "http://localhost:4321" },
-  webServer: { command: "pnpm exec vite build && pnpm exec vite preview", url: "http://localhost:4321/pricing", reuseExistingServer: false, timeout: 120_000 },
-  projects: [{ name: "chromium", use: { browserName: "chromium" } }],
+  webServer: { command: "pnpm exec vite build && node e2e/stack.ts", url: "http://localhost:4321/pricing", reuseExistingServer: false, timeout: 180_000 },
+  projects: [
+    { name: "chromium", use: { browserName: "chromium" } },
+    { name: "webkit", use: { browserName: "webkit" } },
+  ],
 });
