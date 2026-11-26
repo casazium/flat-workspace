@@ -36,6 +36,8 @@ export type ServerOptions = {
   audience?: string;
   access: (identity: Identity, pageId: string) => Access | Promise<Access>;
   port?: number;
+  /** The interface to listen on; Hocuspocus listens on all of them when this is unset. */
+  address?: string;
   gate?: GateOptions;
   /** Compact after this many rows since the last compaction. */
   compactEvery?: number;
@@ -188,6 +190,7 @@ export async function startPageServer(options: ServerOptions) {
 
   const server = new Server<Context>({
     port: options.port ?? 0,
+    ...(options.address === undefined ? {} : { address: options.address }),
     quiet: true,
     stopOnSignals: false,
     // We don't use onStoreDocument (the writer persists every update), so don't let its debounce delay unloads.

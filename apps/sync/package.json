@@ -8,9 +8,11 @@
   "scripts": {
     "dev": "node src/bin.ts",
     "test": "vitest run --coverage --no-file-parallelism --test-timeout=20000",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "seed": "node src/seed/bin.ts"
   },
   "dependencies": {
+    "@hocuspocus/provider": "4.9.0",
     "@hocuspocus/server": "4.9.0",
     "@workspace/db": "workspace:*",
     "@workspace/editor": "workspace:*",
@@ -21,7 +23,6 @@
     "yjs": "^13.6.33"
   },
   "devDependencies": {
-    "@hocuspocus/provider": "4.9.0",
     "@types/pg": "^8.23.1",
     "y-protocols": "^1.0.7"
   }

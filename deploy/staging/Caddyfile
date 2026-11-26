@@ -1,0 +1,27 @@
+# One origin for everything, so the web app keeps connect-src 'self' and the session cookie stays first-party.
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy server:4323
+	}
+
+	# The page-body websocket. Caddy passes the upgrade through.
+	handle /sync* {
+		reverse_proxy sync:4322
+	}
+
+	handle {
+		root * /srv
+		try_files {path} /index.html
+		file_server
+	}
+}

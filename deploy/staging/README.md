@@ -1,0 +1,61 @@
+# Staging
+
+M1's staging copy runs on one Linux host ([decision 0015](../../docs/decisions/0015-staging-host.md)). It holds:
+- Postgres;
+- `apps/sync` and `apps/server`, from one Node image;
+- Caddy, which serves the web app and proxies `/api` and `/sync` on one HTTPS origin.
+
+Staging data is for trying the product. It is not backed up for keeps, so don't put real data in it.
+
+## Set up a host
+
+1. Create a small Linux VM, for example 2 vCPU and 4 GB, with Docker Engine and the Compose plugin. Open ports 80 and 443.
+2. Point a DNS name, for example `staging.example.com`, at it.
+3. Clone the repository on the host, then:
+
+```bash
+cd deploy/staging
+cp .env.example .env    # set SITE_ADDRESS and PUBLIC_URL to the name; fill both secrets with: openssl rand -hex 32
+docker compose up -d --build --wait
+```
+
+Caddy gets a Let's Encrypt certificate for the name on first start. Both services run the migrations on start; the runner takes a lock, so they don't race.
+
+## Invite a partner and seed demo pages
+
+```bash
+docker compose exec server node apps/server/src/admin/bin.ts invite w_acme "Acme Studio" --days 30
+docker compose exec sync node apps/sync/src/seed/bin.ts w_acme
+```
+
+The first command creates the workspace and prints an invite link. Send the link privately: anyone who has it can join that workspace until it expires.
+
+The second command fills the empty workspace with a few demo pages. It writes them through the sync service, so the update gate checks them.
+
+To revoke a link:
+
+```bash
+docker compose exec server node apps/server/src/admin/bin.ts revoke <invite-id>
+```
+
+## Update
+
+```bash
+git pull && docker compose up -d --build --wait
+```
+
+## Reset all data
+
+```bash
+docker compose down -v
+```
+
+This deletes the database, so every page and every invite link is gone.
+
+## Try it on a laptop
+
+Use `SITE_ADDRESS=localhost`, `PUBLIC_URL=https://localhost:8443`, `HTTP_PORT=8080` and `HTTPS_PORT=8443`. Caddy then issues a certificate from its own local authority, which browsers warn about. This setup was checked end to end:
+- the app shell and the security headers;
+- the invite sign-in with a `Secure` cookie;
+- the seeded page list;
+- a seeded body read over `wss://localhost:8443/sync`.
