@@ -1,0 +1,61 @@
+M3a formula evaluator demo
+
+Clock 2026-11-25T09:00:00.000Z, zone Fixture/Central (UTC+1).
+
+1. Writing a formula with names
+
+  typed:  IF([Done], 0, [Estimate])
+  stored: IF([#p_Done__________________]; 0; [#p_Estimate______________])
+  Stored source names properties by id, with the language's own separator, so renaming a property never breaks it.
+
+2. A full pass
+
+  Task           Remaining  Days left  Due hour  Pace               Safe pace          Urgency     Label
+  -------------  ---------  ---------  --------  -----------------  -----------------  ----------  ---------------
+  write copy     6          2          17        3                  3                  "Due soon"  "W: Ana"
+  pick photos    3          0          0         #DIV/0!            "due today"        "Due soon"  "P: Börje"
+  launch         8          9          9         0.888888888888889  0.888888888888889  "Later"     "L: Ana, Börje"
+  set up domain  0          -5         0         0                  0                  "Done"      "S: "
+
+  Website's Hours left (a rollup summing Remaining over its tasks): 17
+  "launch" is due 2026-12-04T09:00:00.000+01:00 local time; Due hour reads 9 in the zone, not 8 as in UTC.
+  "pick photos" is due today, so its Pace is #DIV/0!, and Safe pace catches it with IFERROR: "due today".
+
+3. An edit, and an incremental pass
+
+  "write copy" is marked done. Cells that changed: t1 Remaining, web Hours left, t1 Pace, t1 Safe pace, t1 Urgency.
+  Website's Hours left is now 11.
+  The incremental pass equals a full recompute: yes.
+
+4. A view: open tasks, sorted by Days left, grouped by Urgency
+
+  Filter Remaining > 0 keeps 2 of 4 tasks.
+  Due soon: pick photos (0 days)
+  Later: launch (9 days)
+
+5. The same view while a formula it uses hasn't synced
+
+  Task           Remaining
+  -------------  -----------
+  write copy     calculating
+  pick photos    calculating
+  launch         calculating
+  set up domain  calculating
+
+  The whole view shows: calculating.
+  It filters on Remaining, so it waits rather than showing a partial set of rows. A row-only guest's view:
+  The whole view shows: notAvailable.
+
+6. Cells that end in a state
+
+  Formula     Why                                 Member sees      Row-only guest sees
+  ----------  ----------------------------------  ---------------  -------------------
+  Cycle A     reads Cycle B, which reads Cycle A  #REF! (cycle)    notAvailable
+  Disabled    an admin turned it off              #N/A (disabled)  notAvailable
+  Not synced  no definition yet                   calculating      notAvailable
+  Newer       written for language version 2      updateRequired   notAvailable
+  Too costly  runs out of cell fuel               #NUM! (fuel)     notAvailable
+  Broken      source that doesn't parse           #NAME?           notAvailable
+
+  The costly cell stopped after 217,316 units of fuel; every cell may spend 216,609.
+  A row-only guest gets notAvailable for every formula without any evaluation.

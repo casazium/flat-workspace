@@ -5,7 +5,8 @@
   "exports": "./src/index.ts",
   "scripts": {
     "test": "vitest run --coverage --test-timeout=20000",
-    "typecheck": "tsc --noEmit -p ."
+    "typecheck": "tsc --noEmit -p .",
+    "demo": "node src/demo/bin.ts"
   },
   "dependencies": {
     "@workspace/schema": "workspace:*"

@@ -134,17 +134,37 @@ function find(needleText: string, text: string, start: number): Value {
 
 const SEARCH_CHUNK = 1024;
 
+/** A non-empty SEARCH needle's folded key and the multiset of its folded parts, which don't depend on the text. */
+type Needle = { key: string; parts: ReadonlyMap<number, number>; size: number };
+
+function prepareNeedle(needleText: string, sink: FuelSink): Needle {
+  const key = foldKey(needleText, sink.chargeComplex);
+  const parts = new Map<number, number>();
+  let size = 0;
+  for (const cp of codePoints(key)) {
+    forEachFoldedPart(cp, (part) => {
+      size++;
+      parts.set(part, (parts.get(part) ?? 0) + 1);
+    });
+  }
+  return { key, parts, size };
+}
+
 function search(needleText: string, text: string, start: number, sink: FuelSink): Value {
   const points = codePoints(text);
   if (start < 1 || start > points.length + 1) return badText();
   if (needleText.length === 0) return start;
-  const key = foldKey(needleText, sink.chargeComplex);
+  return searchFor(prepareNeedle(needleText, sink), points, start, sink);
+}
 
+function searchFor(needle: Needle, points: readonly number[], start: number, sink: FuelSink): Value {
+  const key = needle.key;
   // Equal keys have equal canonical decompositions, so a match has exactly the needle's multiset of code points.
   // A slice's decomposed length only grows with its end, so each start has one candidate end. `balance` is the slice's
   // count of each code point minus the needle's, and `unbalanced` counts the non-zero entries.
   const balance = new Map<number, number>();
-  let unbalanced = 0;
+  for (const [part, count] of needle.parts) balance.set(part, -count);
+  let unbalanced = needle.parts.size;
   const adjust = (cp: number, delta: number) => {
     const before = balance.get(cp) ?? 0;
     const after = before + delta;
@@ -161,10 +181,8 @@ function search(needleText: string, text: string, start: number, sink: FuelSink)
     size--;
     adjust(part, -1);
   };
+  const wantSize = needle.size;
   let size = 0;
-  for (const cp of codePoints(key)) forEachFoldedPart(cp, leave);
-  const wantSize = -size;
-  size = 0;
   let end = start - 1;
   // The window's leading edge pays `searchStep` for each code point of the folded decompositions it enters, a chunk of
   // 1,024 characters at a time before it enters the chunk; an early match keeps the rest of its chunk. Counting a
@@ -193,7 +211,22 @@ function search(needleText: string, text: string, start: number, sink: FuelSink)
 
 const NO_FUEL: FuelSink = { charge: () => {}, chargeText: () => {}, chargeSearch: () => {}, chargeComplex: UNCHARGED };
 
-/** Where SEARCH would find needle in text, from 1, or 0. Used by view filters, which aren't charged fuel. */
+/**
+ * Where SEARCH would find a needle, prepared once, in each text: from 1, or 0. View filters use it, outside any cell, so
+ * nothing is charged; the needle's key and parts are built once rather than for every row.
+ */
+export function prepareFindFolded(needleText: string): (text: string) => number {
+  const normal = nfc(needleText, UNCHARGED);
+  const needle = normal.length === 0 ? null : prepareNeedle(normal, NO_FUEL);
+  return (text) => {
+    if (needle === null) return 1;
+    const points = codePoints(nfc(text, UNCHARGED));
+    const found = searchFor(needle, points, 1, NO_FUEL);
+    return typeof found === "number" ? found : 0;
+  };
+}
+
+/** Where SEARCH would find needle in text, from 1, or 0: the reference the prepared form is checked against. */
 export function findFolded(needle: string, text: string): number {
   const found = search(nfc(needle, UNCHARGED), nfc(text, UNCHARGED), 1, NO_FUEL);
   return typeof found === "number" ? found : 0;
