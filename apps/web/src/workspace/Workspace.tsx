@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState, type KeyboardEvent } from "react";
+import { RefStore } from "@workspace/editor/tiptap";
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { ApiError, type Api, type Me, type Page } from "./api.ts";
 import type { Connect } from "./connection.ts";
 import { PageEditor } from "./PageEditor.tsx";
@@ -29,6 +30,23 @@ export function Workspace({ api, connect, path, navigate }: WorkspaceProps) {
   const [trash, setTrash] = useState<Page[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const selected = pageIdOf(path);
+  // Titles and names for page links and mentions; kept current as pages change and members load.
+  const refs = useMemo(() => new RefStore(), []);
+  useEffect(() => refs.setPages(pages.map(({ id, title, icon }) => ({ id, title, icon }))), [refs, pages]);
+  const ready = load.state === "ready";
+  useEffect(() => {
+    if (!ready) return;
+    let live = true;
+    api
+      .members()
+      .then((members) => live && refs.setMembers(members))
+      .catch(() => {
+        // Mentions of people show "Someone" until the list loads; nothing else depends on it.
+      });
+    return () => {
+      live = false;
+    };
+  }, [api, refs, ready]);
 
   const fail = useCallback((e: unknown) => {
     if (e instanceof ApiError && e.status === 401) setLoad({ state: "signed-out" });
@@ -148,6 +166,8 @@ export function Workspace({ api, connect, path, navigate }: WorkspaceProps) {
             key={open.id}
             page={open}
             connect={connect}
+            refs={refs}
+            openPage={(id) => navigate(pagePath(id))}
             onRename={(title) =>
               act(async () => {
                 await api.updatePage(open.id, { title });
@@ -195,7 +215,8 @@ function PageList({ nodes, selected, navigate, onAdd }: { nodes: PageNode[]; sel
   );
 }
 
-function PageView({ page, connect, onRename, onTrash }: { page: Page; connect: Connect; onRename: (title: string) => void; onTrash: () => void }) {
+type PageViewProps = { page: Page; connect: Connect; refs: RefStore; openPage: (id: string) => void; onRename: (title: string) => void; onTrash: () => void };
+function PageView({ page, connect, refs, openPage, onRename, onTrash }: PageViewProps) {
   const [title, setTitle] = useState(page.title);
   const commit = () => {
     if (title !== page.title) onRename(title);
@@ -212,7 +233,7 @@ function PageView({ page, connect, onRename, onTrash }: { page: Page; connect: C
           Move to trash
         </button>
       </header>
-      <PageEditor pageId={page.id} connect={connect} />
+      <PageEditor pageId={page.id} connect={connect} refs={refs} openPage={openPage} />
     </article>
   );
 }

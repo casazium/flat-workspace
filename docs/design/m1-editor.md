@@ -95,6 +95,10 @@ Each is a small pull request that leaves the repository buildable and tested, wi
    - As built, this step is split in two pull requests:
      - **7a:** the keyboard behaviour; a slash menu built as our own small plugin, so it adds no dependency; to-do checkboxes and toggles as node views; callouts, code blocks, dividers and tables from the menu; images by URL; and the test that every block the interface creates passes `parseDoc`. It adds no parse rules, so paste is unchanged. Images by URL needed one schema change: `image` gains an optional `url`, and validation requires exactly one of `url` or `attachmentId`.
      - **7b:** drag handles, link cards, page links and mentions.
+       - As built, a drag handle beside the hovered block hands it to ProseMirror's own drag and drop, and Mod-Shift-Up and Mod-Shift-Down move a block without a mouse.
+       - Page links and mentions get their titles and names from a store the app keeps current, so a rename shows everywhere at once. Members come from a new `GET /api/members`.
+       - Mentions cover people, pages and dates.
+       - Link cards show the link and its host. Their previews wait for server-side fetching, as planned.
 8. **Offline.**
    - **An app shell that loads offline,** through `vite-plugin-pwa`, with its own decision record.
    - **`y-indexeddb`** for queued edits and instant open, and an online and offline indicator.

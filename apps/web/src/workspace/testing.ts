@@ -61,6 +61,7 @@ export function fakeApi(start: Page[] = [], me: Me | null = ME): Api & { pages: 
     me: async () => (me === null ? unauthorized() : me),
     acceptInvite: async () => ME,
     syncToken: async () => "token",
+    members: async () => [{ id: "u_1", name: "Ada" }],
     signOut: async () => {
       calls.push("signOut");
       return { signedOut: true as const };

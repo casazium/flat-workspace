@@ -39,7 +39,7 @@ const make = (id: SlashItemId) => {
   const mounted = mountBlocks([p("", "b_p")]);
   cursorIn(mounted.editor, "");
   typeText(mounted.editor, "/");
-  expect(runSlashItem(mounted.editor, id, { url: "https://images.example.test/a.png" }), id).toBe(true);
+  expect(runSlashItem(mounted.editor, id, { url: "https://images.example.test/a.png", pageId: "p_other" }), id).toBe(true);
   typeText(mounted.editor, "text");
   return mounted;
 };

@@ -8,8 +8,9 @@ import { isWebUrl } from "../validate.ts";
  * follows. This plugin keeps the menu's state and runs the choice; the app draws the menu from `slashKey`'s state.
  * Every item makes only nodes and attributes from our schema, and a test checks each against parseDoc.
  */
-export type SlashItem = { id: SlashItemId; label: string; hint: string; keywords: string[]; needsUrl?: true };
-export type SlashItemId = "text" | "h1" | "h2" | "h3" | "bullets" | "numbers" | "todo" | "toggle" | "quote" | "callout" | "code" | "divider" | "table" | "image";
+/** `asks` names what the menu must ask before making the block: a web link, or a page of this workspace. */
+export type SlashItem = { id: SlashItemId; label: string; hint: string; keywords: string[]; asks?: "url" | "page" };
+export type SlashItemId = "text" | "h1" | "h2" | "h3" | "bullets" | "numbers" | "todo" | "toggle" | "quote" | "callout" | "code" | "divider" | "table" | "image" | "linkCard" | "pageLink";
 
 export const SLASH_ITEMS: readonly SlashItem[] = [
   { id: "text", label: "Text", hint: "A plain paragraph", keywords: ["paragraph", "plain"] },
@@ -25,7 +26,9 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
   { id: "code", label: "Code", hint: "A code block", keywords: ["snippet", "pre", "```"] },
   { id: "divider", label: "Divider", hint: "Separate sections", keywords: ["rule", "line", "hr", "---"] },
   { id: "table", label: "Table", hint: "Rows and columns", keywords: ["grid", "cells"] },
-  { id: "image", label: "Image", hint: "Show an image from a link", keywords: ["picture", "photo", "url"], needsUrl: true },
+  { id: "image", label: "Image", hint: "Show an image from a link", keywords: ["picture", "photo", "url"], asks: "url" },
+  { id: "linkCard", label: "Link card", hint: "A link shown as a card", keywords: ["bookmark", "url", "web", "embed"], asks: "url" },
+  { id: "pageLink", label: "Link to page", hint: "Link another page here", keywords: ["page", "reference", "subpage"], asks: "page" },
 ];
 
 /** Items whose label or keywords start with the query, ignoring case; the order stays fixed. */
@@ -79,10 +82,11 @@ export function setSlash(editor: Editor, meta: SlashMeta): void {
  * Turns the "/query" paragraph into the chosen block. An image needs a web URL. Returns false, changing nothing, when
  * the block can't go where the paragraph is (a divider as a list item's first block, say) or the URL isn't http(s).
  */
-export function runSlashItem(editor: Editor, id: SlashItemId, options: { url?: string; alt?: string } = {}): boolean {
+export function runSlashItem(editor: Editor, id: SlashItemId, options: { url?: string; alt?: string; pageId?: string } = {}): boolean {
   const menu = slashState(editor.state);
   if (!menu.active) return false;
-  if (id === "image" && !isWebUrl(options.url)) return false;
+  if ((id === "image" || id === "linkCard") && !isWebUrl(options.url)) return false;
+  if (id === "pageLink" && (typeof options.pageId !== "string" || options.pageId.trim() === "")) return false;
   const { schema } = editor;
   const n = schema.nodes;
   const paragraph = () => n["paragraph"]!.create();
@@ -139,6 +143,10 @@ export function runSlashItem(editor: Editor, id: SlashItemId, options: { url?: s
     }
     case "image":
       return replaceWith([n["image"]!.create({ url: options.url, alt: options.alt ?? "" }), paragraph()], 2);
+    case "linkCard":
+      return replaceWith([n["linkCard"]!.create({ url: options.url, title: null }), paragraph()], 2);
+    case "pageLink":
+      return replaceWith([n["pageLink"]!.create({ pageId: options.pageId }), paragraph()], 2);
   }
 }
 
@@ -169,7 +177,7 @@ export const SlashCommands = Extension.create({
             }
             if (event.key === "Enter" || event.key === "Tab") {
               const item = menu.items[menu.index]!;
-              if (item.needsUrl === true) setSlash(editor, { ask: item.id });
+              if (item.asks !== undefined) setSlash(editor, { ask: item.id });
               else runSlashItem(editor, item.id);
               return true;
             }

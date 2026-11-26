@@ -1,7 +1,7 @@
 import { issueToken } from "@workspace/tokens";
 import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
 import type pg from "pg";
-import { acceptInvite, InviteError, SESSION_DAYS, sessionFor, signOut, type Session } from "./auth.ts";
+import { acceptInvite, InviteError, listMembers, SESSION_DAYS, sessionFor, signOut, type Session } from "./auth.ts";
 import { createPage, listPages, PageNotFound, restorePage, trashPage, updatePage, type PageChange } from "./pages.ts";
 
 /**
@@ -84,6 +84,8 @@ export function buildApp({ pool, tokenSecret, production, logger = false }: AppO
   );
 
   app.get("/api/me", async (request) => me(await session(request)));
+
+  app.get("/api/members", async (request) => ({ members: await listMembers(pool, (await session(request)).workspaceId) }));
 
   app.post("/api/session/token", async (request) => {
     const s = await session(request);
