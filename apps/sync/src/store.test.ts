@@ -1,15 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { testDatabase } from "@workspace/db/testing";
+import { pageRow } from "./harness.ts";
 import { acquire, append, compact, createBody, databaseUrl, DEFAULT_DATABASE_URL, Fenced, history, load, logLength, migrate, newPool, PageNotFound, pruneHistory, recordRepair } from "./store.ts";
 import { edit, page, paragraph } from "./testkit.ts";
 
-const pool = newPool();
+const db = await testDatabase();
+const pool = db.pool;
 beforeAll(async () => {
   // Twice, concurrently: migration must be idempotent and safe to race.
   await Promise.all([migrate(pool), migrate(pool)]);
 });
-afterAll(() => pool.end());
+afterAll(() => db.drop());
 
 const pid = () => `page-${randomUUID()}`;
 
@@ -17,6 +20,7 @@ const pid = () => `page-${randomUUID()}`;
 async function newPage() {
   const id = pid();
   const doc = page(5);
+  await pageRow(pool, id);
   await createBody(pool, id, Y.encodeStateAsUpdate(doc));
   const epoch = await acquire(pool, id);
   return { id, doc, epoch };
@@ -96,6 +100,7 @@ describe("page body store", () => {
       await expect(load(pool, "")).rejects.toThrow(RangeError);
       const { id, epoch } = await newPage();
       await expect(append(pool, id, epoch, new Uint8Array())).rejects.toThrow(RangeError);
+      await pageRow(pool, id);
       expect(await createBody(pool, id, new Uint8Array([0, 0]))).toBe(false);
     });
 
@@ -118,6 +123,7 @@ describe("page body store", () => {
       expect(text(await stored(id))).toBe(text(doc));
       const empty = new Y.Doc();
       const id2 = pid();
+      await pageRow(pool, id2);
       await createBody(pool, id2, Y.encodeStateAsUpdate(empty));
       const epoch2 = await acquire(pool, id2);
       await append(pool, id2, epoch2, edit(empty, (b) => b.insert(0, [paragraph("only-in-log")])));

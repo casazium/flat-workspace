@@ -4,20 +4,21 @@ import * as Y from "yjs";
 import { closeCode, PageSocket, type PageHandle } from "./client.ts";
 import { addParagraph, bodyText, newPage, storedText, token, until } from "./harness.ts";
 import { startPageServer, type PageServer } from "./server.ts";
-import { migrate, newPool } from "./store.ts";
+import { testDatabase } from "@workspace/db/testing";
+import { DEV_SECRET } from "@workspace/tokens";
 
-const pool = newPool(undefined, 12);
+const db = await testDatabase(undefined, { max: 12 });
+const pool = db.pool;
 let server: PageServer;
 let sockets: PageSocket[] = [];
 /** Every websocket the server has seen: a socket that was terminated and reconnected counts twice. */
 const socketIds = new Set<string>();
 
-beforeAll(() => migrate(pool));
-afterAll(() => pool.end());
+afterAll(() => db.drop());
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   socketIds.clear();
-  server = await startPageServer({ pool, access: () => "edit", extensions: [{ connected: async ({ socketId }) => void socketIds.add(socketId) }] });
+  server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: () => "edit", extensions: [{ connected: async ({ socketId }) => void socketIds.add(socketId) }] });
 });
 afterEach(async () => {
   for (const s of sockets.splice(0)) s.destroy();

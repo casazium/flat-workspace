@@ -1,0 +1,118 @@
+import { createHmac } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { AUDIENCE, bearer, checkSecret, DEV_SECRET, issueToken, MAX_LIFETIME_S, MAX_NAME_UNITS, TokenError, verifyToken } from "./index.ts";
+
+const NOW = Date.UTC(2026, 10, 25, 12);
+const secret = DEV_SECRET;
+const alice = { sub: "u_alice", ws: "w_studio", name: "Alice" };
+const issue = (identity = alice, extra: { lifetimeS?: number; now?: number; audience?: string; secret?: string } = {}) => issueToken(identity, { secret, now: NOW, ...extra });
+const verify = (token: string, extra: { now?: number; audience?: string; secret?: string } = {}) => verifyToken(token, { secret, now: NOW, ...extra });
+const decode = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>;
+/** A token with any payload, correctly signed, to test the claim checks behind the signature. */
+const forge = (payload: object, header: object = { alg: "HS256", typ: "JWT" }) => {
+  const h = Buffer.from(JSON.stringify(header)).toString("base64url");
+  const p = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  return `${h}.${p}.${createHmac("sha256", secret).update(`${h}.${p}`).digest("base64url")}`;
+};
+const valid = { ...alice, aud: AUDIENCE, iat: NOW / 1000, exp: NOW / 1000 + 900 };
+
+describe("positive", () => {
+  it("round-trips the user, workspace, name, audience and times", () => {
+    expect(verify(issue())).toEqual(valid);
+  });
+
+  it("puts the algorithm and key id in the header", () => {
+    expect(decode(issue().split(".")[0]!)).toEqual({ alg: "HS256", typ: "JWT", kid: "m1" });
+  });
+
+  it("accepts a real secret in production, and the development secret outside it", () => {
+    expect(checkSecret("x".repeat(48), true)).toBe("x".repeat(48));
+    expect(checkSecret(DEV_SECRET, false)).toBe(DEV_SECRET);
+  });
+
+  it("reads a bearer header", () => {
+    expect(bearer("Bearer abc.def.ghi")).toBe("abc.def.ghi");
+  });
+});
+
+describe("negative", () => {
+  it("rejects another secret, a tampered payload, another audience and an expired token", () => {
+    expect(() => verify(issue(alice, { secret: "y".repeat(40) }))).toThrow("bad signature");
+    const [h, , s] = issue().split(".");
+    expect(() => verify(`${h}.${Buffer.from(JSON.stringify({ ...valid, ws: "w_other" })).toString("base64url")}.${s}`)).toThrow("bad signature");
+    expect(() => verify(issue(alice, { audience: "other" }))).toThrow("wrong audience");
+    expect(() => verify(issue(alice, { lifetimeS: 60 }), { now: NOW + 61_000 })).toThrow("expired");
+  });
+
+  it("rejects alg none and other algorithms even with a matching signature", () => {
+    expect(() => verify(forge(valid, { alg: "none" }))).toThrow("unsupported algorithm");
+    expect(() => verify(forge(valid, { alg: "HS512" }))).toThrow("unsupported algorithm");
+  });
+
+  it("rejects signed tokens whose claims are missing or malformed", () => {
+    expect(() => verify(forge({ ...valid, sub: "" }))).toThrow("missing subject");
+    expect(() => verify(forge({ ...valid, ws: "two words" }))).toThrow("missing workspace");
+    expect(() => verify(forge({ ...valid, name: " " }))).toThrow("missing name");
+    expect(() => verify(forge({ ...valid, exp: "later" }))).toThrow("missing iat or exp");
+    expect(() => verify(forge({ ...valid, iat: NOW / 1000 + 120 }))).toThrow("issued in the future");
+    expect(() => verify(forge([1, 2]))).toThrow(TokenError);
+  });
+
+  it("rejects malformed tokens as TokenError", () => {
+    for (const token of ["", "a.b", "a.b.c.d", "x.y.z"]) expect(() => verify(token), token).toThrow(TokenError);
+    expect(() => verify(42 as unknown as string)).toThrow("malformed token");
+  });
+
+  it("refuses to issue for bad identities and lifetimes", () => {
+    expect(() => issue({ ...alice, sub: "a b" })).toThrow(RangeError);
+    expect(() => issue({ ...alice, ws: "" })).toThrow(RangeError);
+    expect(() => issue({ ...alice, name: "" })).toThrow(RangeError);
+    expect(() => issue({ ...alice, name: "line\nbreak" })).toThrow(RangeError);
+    expect(() => issue(alice, { lifetimeS: 0 })).toThrow(RangeError);
+    expect(() => issue(alice, { lifetimeS: 1.5 })).toThrow(RangeError);
+  });
+
+  it("refuses a missing or short secret anywhere, and the development secret in production", () => {
+    expect(() => checkSecret(undefined, false)).toThrow("required");
+    expect(() => checkSecret("", true)).toThrow("required");
+    expect(() => checkSecret("short", false)).toThrow("at least 32");
+    expect(() => checkSecret(DEV_SECRET, true)).toThrow("production");
+  });
+
+  it("refuses a bearer header in any other shape", () => {
+    for (const header of [undefined, "", "Bearer", "Bearer a b", "bearer abc", "Basic abc"]) expect(() => bearer(header), String(header)).toThrow(TokenError);
+  });
+});
+
+describe("edge cases", () => {
+  it("accepts lifetimes of 1 second and of the 60-minute maximum, and refuses just over", () => {
+    expect(verify(issue(alice, { lifetimeS: 1 })).exp).toBe(NOW / 1000 + 1);
+    expect(verify(issue(alice, { lifetimeS: MAX_LIFETIME_S })).exp).toBe(NOW / 1000 + MAX_LIFETIME_S);
+    expect(() => issue(alice, { lifetimeS: MAX_LIFETIME_S + 1 })).toThrow(RangeError);
+  });
+
+  it("expires exactly at exp, and allows a minute of clock skew on iat", () => {
+    const token = issue(alice, { lifetimeS: 60 });
+    expect(() => verify(token, { now: NOW + 59_999 })).not.toThrow();
+    expect(() => verify(token, { now: NOW + 60_000 })).toThrow("expired");
+    expect(() => verify(token, { now: NOW - 60_000 })).not.toThrow();
+    expect(() => verify(token, { now: NOW - 61_000 })).toThrow("issued in the future");
+  });
+
+  it("carries a Unicode name of the maximum length, and refuses one unit more or a lone surrogate", () => {
+    const name = "É".repeat(MAX_NAME_UNITS);
+    expect(verify(issue({ ...alice, name })).name).toBe(name);
+    expect(() => issue({ ...alice, name: `${name}x` })).toThrow(RangeError);
+    expect(() => issue({ ...alice, name: "\ud800" })).toThrow(RangeError);
+    expect(verify(issue({ ...alice, name: "Zoë 👩‍💻" })).name).toBe("Zoë 👩‍💻");
+  });
+
+  it("returns only the known claims, dropping anything extra a signer added", () => {
+    expect(verify(forge({ ...valid, admin: true }))).toEqual(valid);
+  });
+
+  it("accepts a secret of exactly the minimum length", () => {
+    expect(checkSecret("s".repeat(32), true)).toHaveLength(32);
+    expect(() => checkSecret("s".repeat(31), false)).toThrow(RangeError);
+  });
+});

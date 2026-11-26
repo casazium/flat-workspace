@@ -2,18 +2,19 @@ import { BODY } from "@workspace/editor";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { closeCode, PageSocket, type PageHandle } from "./client.ts";
-import { addParagraph, bodyText, newPage, sleep, storedText, token, until } from "./harness.ts";
-import { issueToken } from "./jwt.ts";
+import { addParagraph, bodyText, newPage, pageRow, sleep, storedText, token, until } from "./harness.ts";
+import { testDatabase } from "@workspace/db/testing";
+import { DEV_SECRET } from "@workspace/tokens";
 import { startPageServer, type PageServer, type ServerOptions } from "./server.ts";
-import { acquire, append, createBody, history, load, logLength, migrate, newPool } from "./store.ts";
+import { acquire, append, createBody, history, load, logLength } from "./store.ts";
 import { paragraph } from "./testkit.ts";
 
-const pool = newPool();
+const db = await testDatabase();
+const pool = db.pool;
 let servers: PageServer[] = [];
 let sockets: PageSocket[] = [];
 
-beforeAll(() => migrate(pool));
-afterAll(() => pool.end());
+afterAll(() => db.drop());
 beforeEach(() => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -25,7 +26,7 @@ afterEach(async () => {
 });
 
 async function start(opts: Partial<ServerOptions> = {}) {
-  const server = await startPageServer({ pool, access: () => "edit", selfCheckEvery: 1, retryBaseMs: 5, ...opts });
+  const server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: () => "edit", selfCheckEvery: 1, retryBaseMs: 5, ...opts });
   servers.push(server);
   return server;
 }
@@ -188,8 +189,8 @@ describe("page server", () => {
 
     it("denies a forged token, an expired token and a user without access", async () => {
       const id = await newPage(pool);
-      const server = await start({ access: (u) => (u === "alice" ? "edit" : "none") });
-      for (const t of [issueToken("alice", { secret: "wrong" }), issueToken("alice", { now: Date.now() - 3_600_000 }), token("mallory")]) {
+      const server = await start({ access: ({ userId: u }) => (u === "alice" ? "edit" : "none") });
+      for (const t of [token("alice", 600, { secret: "w".repeat(40) }), token("alice", 600, { now: Date.now() - 3_600_000 }), token("mallory")]) {
         const socket = new PageSocket(server.url);
         sockets.push(socket);
         const h = socket.open(id, t);
@@ -210,6 +211,7 @@ describe("page server", () => {
     it("refuses a page whose stored bytes can't be decoded, leaving them untouched", async () => {
       const id = `page-corrupt-${Date.now()}`;
       const garbage = new Uint8Array([1, 2, 3, 250, 251]);
+      await pageRow(pool, id);
       await createBody(pool, id, garbage);
       const server = await start();
       const h = openPage(server, id);
@@ -234,7 +236,7 @@ describe("page server", () => {
 
     it("doesn't apply or store a viewer's edit, and a viewer's delete can't free an id", async () => {
       const id = await newPage(pool);
-      const server = await start({ access: (u) => (u === "viewer" ? "view" : "edit") });
+      const server = await start({ access: ({ userId: u }) => (u === "viewer" ? "view" : "edit") });
       const editor = await ready(server, id);
       addParagraph(editor.doc, "protected");
       await until(() => editor.saved, "save");
@@ -272,7 +274,7 @@ describe("page server", () => {
       const socket = new PageSocket(server.url);
       sockets.push(socket);
       // Three seconds, not one: on a loaded CI runner a one-second token could expire before the page opened.
-      const h = socket.open(id, issueToken("alice", { lifetimeS: 3 }));
+      const h = socket.open(id, token("alice", 3));
       await until(() => h.status === "open", "open");
       await until(() => h.status === "expired", "expiry", 8_000);
     });
@@ -554,6 +556,7 @@ describe("page server", () => {
         }
       });
       const bytes = Y.encodeStateAsUpdate(deep);
+      await pageRow(pool, id);
       await createBody(pool, id, bytes);
       const server = await start();
       const h = openPage(server, id);
@@ -625,7 +628,7 @@ describe("page server", () => {
       sockets.push(socket);
       const cached = new Y.Doc();
       addParagraph(cached, "my-unsaved-work");
-      const h = socket.open(id, issueToken("alice", { secret: "stale-key" }), cached);
+      const h = socket.open(id, token("alice", 600, { secret: "s".repeat(40) }), cached);
       await until(() => h.status === "denied", "the denial");
       expect(h.purged).toBe(false);
       expect(bodyText(cached)).toContain("my-unsaved-work");

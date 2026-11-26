@@ -4,15 +4,16 @@ import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { PageSocket } from "./client.ts";
 import { addParagraph, bodyText, newPage, storedText, token, until } from "./harness.ts";
-import { logLength, migrate, newPool } from "./store.ts";
+import { testDatabase } from "@workspace/db/testing";
+import { logLength } from "./store.ts";
 
-const pool = newPool();
+const db = await testDatabase();
+const pool = db.pool;
 const children: ChildProcess[] = [];
 const sockets: PageSocket[] = [];
 const BIN = fileURLToPath(new URL("./crash/bin.ts", import.meta.url));
 
-beforeAll(() => migrate(pool));
-afterAll(() => pool.end());
+afterAll(() => db.drop());
 afterEach(() => {
   for (const s of sockets.splice(0)) s.destroy();
   for (const c of children.splice(0)) c.kill("SIGKILL");
@@ -29,7 +30,7 @@ const freePort = () =>
 
 /** Start a page server in its own process and wait until it listens. */
 function boot(port: number, env: Record<string, string> = {}): Promise<ChildProcess> {
-  const child = spawn(process.execPath, [BIN], { env: { ...process.env, PORT: String(port), ...env }, stdio: ["ignore", "pipe", "ignore"] });
+  const child = spawn(process.execPath, [BIN], { env: { ...process.env, DATABASE_URL: db.url, PORT: String(port), ...env }, stdio: ["ignore", "pipe", "ignore"] });
   children.push(child);
   return new Promise((resolve, reject) => {
     child.once("exit", (code) => reject(new Error(`server exited early (${code})`)));

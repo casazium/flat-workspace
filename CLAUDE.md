@@ -35,10 +35,12 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 ```text
 /apps/web               React + Vite client (PWA)                       (not yet created)
 /apps/server            Fastify API, MCP endpoint, import jobs          (not yet created)
-/apps/sync              Hocuspocus service for page bodies              (not yet created)
+/apps/sync              Hocuspocus service for page bodies, with the update gate
 /apps/zero-cache        Relational sync service (Zero or PowerSync)     (not yet created)
 /packages/schema        Block, property and view types; Zod schemas
-/packages/editor        Editor wrapper and block definitions            (not yet created)
+/packages/db            Postgres migrations shared by the services; per-test databases
+/packages/tokens        Signed session tokens (HS256), issued by apps/server, verified by apps/sync
+/packages/editor        Our document schema and Yjs encoding; the TipTap wrapper at @workspace/editor/tiptap
 /packages/import        Open-format readers, intermediate form, fidelity score
 /packages/export        Markdown + YAML exporter and re-importer        (not yet created)
 /packages/formula       OpenFormula-based parser and stored forms; evaluator in M3
@@ -60,6 +62,9 @@ pnpm boundaries      # only packages/editor, apps/web and spikes/ import the edi
 pnpm typecheck       # tsc --noEmit in every package
 pnpm license-audit   # fails on licenses outside the allowlist and on @tiptap-pro packages
 pnpm clean-room      # fails on Notion technology
+docker compose -f spikes/row-sync/docker-compose.yml up -d --wait   # local Postgres for db and sync tests
+pnpm --filter @workspace/db migrate                                  # apply migrations to DATABASE_URL
+pnpm --filter @workspace/sync dev                                    # page-body service on :4322 (development secret)
 ```
 
 TypeScript runs directly on Node 24+ (type stripping), so tools have no build step. Use only erasable TypeScript syntax (no enums, namespaces or parameter properties) and `.ts` extensions in relative imports.

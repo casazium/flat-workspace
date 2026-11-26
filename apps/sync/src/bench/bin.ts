@@ -6,15 +6,18 @@ import { edit } from "../capture.ts";
 import { copyDoc, fullCheck, GateRejection, UpdateGate } from "../gate.ts";
 import { addParagraph, newPage, token, until } from "../harness.ts";
 import { startPageServer } from "../server.ts";
-import { acquire, append, compact, load, migrate, newPool } from "../store.ts";
+import { testDatabase } from "@workspace/db/testing";
+import { DEV_SECRET } from "@workspace/tokens";
+import { acquire, append, compact, load } from "../store.ts";
 import { elements, firstText, page, paragraph } from "../testkit.ts";
 
-// Spike C benchmark (design 1.7). Needs Postgres from spikes/row-sync. Run on a quiet machine.
+// Page-body benchmark (spike C design 1.7), on a fresh database next to the development one. Needs Postgres from
+// spikes/row-sync. Run on a quiet machine.
 // Usage: node --expose-gc src/bench/bin.ts [runs] [blocks]
 const runs = Number(process.argv[2] ?? 10);
 const blocks = Number(process.argv[3] ?? 5_000);
-const pool = newPool();
-await migrate(pool);
+const db = await testDatabase();
+const pool = db.pool;
 console.error = () => {};
 
 const timed = <T>(fn: () => T): [number, T] => {
@@ -126,7 +129,7 @@ const result = await compact(pool, id, epoch, () => Y.encodeStateAsUpdate(stored
 rows.push(`| Compact 100 rows (one run) | ${round(performance.now() - compactTime)} | |`);
 
 // 50 pages over one socket.
-const server = await startPageServer({ pool, access: () => "edit" });
+const server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: () => "edit" });
 const sync: number[] = [];
 const saves: number[] = [];
 for (let r = 0; r < runs; r++) {
@@ -185,5 +188,5 @@ console.log(rows.join("\n"));
 console.log(`Log bytes before compaction ${before}, snapshot bytes ${result.snapshotBytes}`);
 console.log(`Typing: 200 keystrokes produced ${typedRows} rows`);
 console.log(`Heap: page ${round(h1 - h0)} MB, gate (shadow + index) ${round(h2 - h1)} MB`);
-await pool.end();
+await db.drop();
 process.exit(0);
