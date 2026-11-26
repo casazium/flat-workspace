@@ -131,3 +131,5 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .recovered { border: 1px solid var(--warn); border-radius: 8px; padding: 12px 14px; margin: 0 0 16px; }
 .recovered p { margin: 0 0 8px; }
 .recovered .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+/* Dormant blocks on long pages (step 9): plain text the browser can skip laying out until it is near the screen. */
+.editor .dormant { white-space: pre-wrap; content-visibility: auto; contain-intrinsic-size: auto 1.6em; margin: 1em 0; color: inherit; }

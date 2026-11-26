@@ -29,11 +29,11 @@ const track = <T extends { editor: Editor }>(r: T) => (editors.push(r.editor), r
 describe("parseParams", () => {
   describe("positive", () => {
     it("defaults to TipTap on the 5,000-block page", () => {
-      expect(parseParams("")).toEqual({ mode: "tiptap", blocks: 5000, cv: false });
+      expect(parseParams("")).toEqual({ mode: "tiptap", blocks: 5000, cv: false, budget: 200 });
     });
 
     it("reads mode and blocks", () => {
-      expect(parseParams("?mode=cached&blocks=1000")).toEqual({ mode: "cached", blocks: 1000, cv: false });
+      expect(parseParams("?mode=cached&blocks=1000")).toEqual({ mode: "cached", blocks: 1000, cv: false, budget: 200 });
       expect(parseParams(`?blocks=${MAX_BLOCKS}`).blocks).toBe(MAX_BLOCKS);
     });
 
@@ -69,7 +69,7 @@ describe("parseParams", () => {
     });
 
     it("uses the first value of a repeated parameter and ignores unknown ones", () => {
-      expect(parseParams("?mode=cached&mode=tiptap&blocks=10&extra=1")).toEqual({ mode: "cached", blocks: 10, cv: false });
+      expect(parseParams("?mode=cached&mode=tiptap&blocks=10&extra=1")).toEqual({ mode: "cached", blocks: 10, cv: false, budget: 200 });
     });
 
     it("works with or without the leading ?", () => {
@@ -142,7 +142,7 @@ describe("prepareFixture", () => {
 describe("run", () => {
   describe("positive", () => {
     it("tiptap mode: first paint equals interactive, and the editor holds the whole body", async () => {
-      const r = track(await run(root(), { mode: "tiptap", blocks: 100, cv: false }, fixture100(), fakeClock(), instant));
+      const r = track(await run(root(), { mode: "tiptap", blocks: 100, cv: false, budget: 200 }, fixture100(), fakeClock(), instant));
       // Clock reads: t0 5, decode 10, validate 15, build 20, paint 25, done 30.
       expect(r.firstPaintMs).toBe(r.interactiveMs);
       expect(r.interactiveMs).toBe(25);
@@ -158,7 +158,7 @@ describe("run", () => {
         seen.push(el.querySelectorAll(".cached").length);
         return Promise.resolve();
       };
-      const r = track(await run(el, { mode: "cached", blocks: 100, cv: false }, fixture100(), fakeClock(), frame));
+      const r = track(await run(el, { mode: "cached", blocks: 100, cv: false, budget: 200 }, fixture100(), fakeClock(), frame));
       expect(seen).toEqual([1, 0]); // cached HTML on screen at first paint, gone by interactive
       // Clock reads: t0 5, first paint 10, decode 15, validate 20, build 25, paint 30, done 35.
       expect(r.firstPaintMs).toBe(5);
@@ -172,7 +172,7 @@ describe("run", () => {
       const perf = performance as Performance & { memory?: unknown };
       perf.memory = { usedJSHeapSize: 1234 };
       try {
-        const r = track(await run(root(), { mode: "tiptap", blocks: 100, cv: false }, fixture100(), fakeClock(), instant));
+        const r = track(await run(root(), { mode: "tiptap", blocks: 100, cv: false, budget: 200 }, fixture100(), fakeClock(), instant));
         expect(r.heapBytes).toBe(1234);
       } finally {
         delete perf.memory;
@@ -180,17 +180,17 @@ describe("run", () => {
     });
 
     it("uses the real clock and frame by default", async () => {
-      const r = track(await run(root(), { mode: "tiptap", blocks: 100, cv: false }, fixture100()));
+      const r = track(await run(root(), { mode: "tiptap", blocks: 100, cv: false, budget: 200 }, fixture100()));
       expect(r.interactiveMs).toBeGreaterThan(0);
     });
 
     it("turns content-visibility on and off with the cv switch", async () => {
       const el = root();
-      track(await run(el, { mode: "tiptap", blocks: 100, cv: true }, fixture100(), fakeClock(), instant));
+      track(await run(el, { mode: "tiptap", blocks: 100, cv: true, budget: 200 }, fixture100(), fakeClock(), instant));
       expect(el.classList.contains("cv")).toBe(true);
       const off = root();
       off.classList.add("cv");
-      track(await run(off, { mode: "tiptap", blocks: 100, cv: false }, fixture100(), fakeClock(), instant));
+      track(await run(off, { mode: "tiptap", blocks: 100, cv: false, budget: 200 }, fixture100(), fakeClock(), instant));
       expect(off.classList.contains("cv")).toBe(false);
     });
   });
@@ -201,7 +201,7 @@ describe("run", () => {
       const image = new (await import("yjs")).XmlElement("image");
       bad.getXmlFragment("body").insert(0, [image]);
       const el = root();
-      await expect(run(el, { mode: "tiptap", blocks: 1, cv: false }, { bytes: encodeDoc(bad), cachedHtml: "" }, fakeClock(), instant)).rejects.toThrow(
+      await expect(run(el, { mode: "tiptap", blocks: 1, cv: false, budget: 200 }, { bytes: encodeDoc(bad), cachedHtml: "" }, fakeClock(), instant)).rejects.toThrow(
         /attachmentId/,
       );
       expect(el.querySelector(".ProseMirror:not(.cached)")?.childElementCount ?? 0).toBe(0);
@@ -209,7 +209,7 @@ describe("run", () => {
 
     it("fails on bytes that aren't a Yjs update", async () => {
       await expect(
-        run(root(), { mode: "cached", blocks: 1, cv: false }, { bytes: new Uint8Array([9, 9, 9]), cachedHtml: "<p>x</p>" }, fakeClock(), instant),
+        run(root(), { mode: "cached", blocks: 1, cv: false, budget: 200 }, { bytes: new Uint8Array([9, 9, 9]), cachedHtml: "<p>x</p>" }, fakeClock(), instant),
       ).rejects.toThrow(/invalid Yjs update/);
     });
   });
@@ -217,7 +217,7 @@ describe("run", () => {
   describe("edge cases", () => {
     it("cached mode with empty cached HTML still paints and hands over", async () => {
       const f = fixture100();
-      const r = track(await run(root(), { mode: "cached", blocks: 100, cv: false }, { ...f, cachedHtml: "" }, fakeClock(), instant));
+      const r = track(await run(root(), { mode: "cached", blocks: 100, cv: false, budget: 200 }, { ...f, cachedHtml: "" }, fakeClock(), instant));
       expect(r.firstPaintMs).toBeLessThan(r.interactiveMs);
       expect(r.editor.state.doc.childCount).toBe(100);
     });
@@ -225,21 +225,21 @@ describe("run", () => {
     it("leaves the cached HTML on screen when mounting fails, so the user isn't left with a blank page", async () => {
       const el = root();
       await expect(
-        run(el, { mode: "cached", blocks: 1, cv: false }, { bytes: new Uint8Array([9]), cachedHtml: "<p>still here</p>" }, fakeClock(), instant),
+        run(el, { mode: "cached", blocks: 1, cv: false, budget: 200 }, { bytes: new Uint8Array([9]), cachedHtml: "<p>still here</p>" }, fakeClock(), instant),
       ).rejects.toThrow();
       expect(el.querySelector(".cached")?.textContent).toBe("still here");
     });
 
     it("measures zero for every phase with a clock that never advances", async () => {
-      const r = track(await run(root(), { mode: "tiptap", blocks: 100, cv: false }, fixture100(), () => 42, instant));
+      const r = track(await run(root(), { mode: "tiptap", blocks: 100, cv: false, budget: 200 }, fixture100(), () => 42, instant));
       expect(r.interactiveMs).toBe(0);
       expect(r.phases).toEqual({ decodeMs: 0, validateMs: 0, buildMs: 0, paintMs: 0 });
     });
 
     it("runs twice into the same root, leaving two editors (callers must clear the root)", async () => {
       const el = root();
-      track(await run(el, { mode: "tiptap", blocks: 100, cv: false }, fixture100(), fakeClock(), instant));
-      track(await run(el, { mode: "tiptap", blocks: 100, cv: false }, fixture100(), fakeClock(), instant));
+      track(await run(el, { mode: "tiptap", blocks: 100, cv: false, budget: 200 }, fixture100(), fakeClock(), instant));
+      track(await run(el, { mode: "tiptap", blocks: 100, cv: false, budget: 200 }, fixture100(), fakeClock(), instant));
       expect(el.querySelectorAll(".ProseMirror")).toHaveLength(2);
     });
   });
@@ -398,6 +398,29 @@ describe("probeLatency", () => {
       expect(one.samples).toEqual([]);
       expect(two.samples).toHaveLength(1);
       two.stop();
+    });
+  });
+});
+
+describe("partial mounting in the bench", () => {
+  describe("positive", () => {
+    it("reads the partial modes and a budget, and mounts long pages partially", async () => {
+      expect(parseParams("?mode=cached-partial&budget=50")).toMatchObject({ mode: "cached-partial", budget: 50 });
+      const r = track(await run(root(), { mode: "partial", blocks: 100, cv: false, budget: 10 }, fixture100(), fakeClock(), instant));
+      expect(r.dormant).toBeGreaterThan(80);
+    });
+  });
+  describe("negative", () => {
+    it.each([["?budget=0"], ["?budget=-1"], ["?budget=x"], ["?budget="]])("rejects %s", (search) => {
+      expect(() => parseParams(search)).toThrow(/budget must be/);
+    });
+  });
+  describe("edge cases", () => {
+    it("renders every block when the budget covers the page, and none dormant without partial mounting", async () => {
+      const all = track(await run(root(), { mode: "partial", blocks: 100, cv: false, budget: 1000 }, fixture100(), fakeClock(), instant));
+      expect(all.dormant).toBe(0);
+      const full = track(await run(root(), { mode: "tiptap", blocks: 100, cv: false, budget: 10 }, fixture100(), fakeClock(), instant));
+      expect(full.dormant).toBe(0);
     });
   });
 });

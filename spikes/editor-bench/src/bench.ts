@@ -2,18 +2,19 @@ import type { Editor } from "@tiptap/core";
 import { DOMSerializer } from "@tiptap/pm/model";
 import { decodeDoc, encodeDoc, jsonToYDoc, schema, yDocToDoc } from "@workspace/editor";
 import { generateDocument, MAX_BLOCKS } from "@workspace/editor/fixtures";
-import { mountEditor } from "@workspace/editor/tiptap";
+import { DEFAULT_BUDGET, dormantCount, mountEditor, PartialMount } from "@workspace/editor/tiptap";
 
 /**
  * Spike A benchmark page logic. Modes:
  * - "tiptap": decode the stored body, validate, mount TipTap. First paint is when the editor is on screen.
  * - "cached": paint the stored HTML of the first blocks immediately, then decode, validate and mount TipTap
  *   in place of it. First paint is the cached HTML; interactive is when the editor replaces it.
+ * - "partial", "cached-partial": the same, with partial mounting (M1 step 9): blocks past `budget` start dormant.
  */
-export const MODES = ["tiptap", "cached"] as const;
+export const MODES = ["tiptap", "cached", "partial", "cached-partial"] as const;
 export type Mode = (typeof MODES)[number];
 /** cv: apply CSS content-visibility to blocks, so the browser can skip layout and paint of off-screen ones. */
-export type BenchParams = { mode: Mode; blocks: number; cv: boolean };
+export type BenchParams = { mode: Mode; blocks: number; cv: boolean; budget: number };
 
 /** How many blocks the cached HTML covers: enough to fill a tall screen. */
 export const VISIBLE_BLOCKS = 60;
@@ -27,7 +28,10 @@ export function parseParams(search: string): BenchParams {
   if (!/^\d+$/.test(raw) || blocks < 1 || blocks > MAX_BLOCKS) throw new Error(`blocks must be 1 to ${MAX_BLOCKS}`);
   const cv = q.get("cv") ?? "0";
   if (cv !== "0" && cv !== "1") throw new Error("cv must be 0 or 1");
-  return { mode: mode as Mode, blocks, cv: cv === "1" };
+  const rawBudget = q.get("budget") ?? String(DEFAULT_BUDGET);
+  const budget = Number(rawBudget);
+  if (!/^\d+$/.test(rawBudget) || budget < 1) throw new Error("budget must be a positive whole number");
+  return { mode: mode as Mode, blocks, cv: cv === "1", budget };
 }
 
 export type Fixture = { bytes: Uint8Array; cachedHtml: string };
@@ -64,6 +68,8 @@ export type RunResult = {
   cv: boolean;
   firstPaintMs: number;
   interactiveMs: number;
+  /** Top-level blocks rendered dormant at interactive. */
+  dormant: number;
   phases: Phases;
   heapBytes: number | null;
   editor: Editor;
@@ -81,7 +87,7 @@ export async function run(
   let firstPaintMs: number | undefined;
   let cached: HTMLElement | undefined;
 
-  if (params.mode === "cached") {
+  if (params.mode.startsWith("cached")) {
     cached = document.createElement("div");
     cached.className = "ProseMirror cached";
     cached.innerHTML = fixture.cachedHtml;
@@ -96,7 +102,8 @@ export async function run(
   const ydoc = decodeDoc(fixture.bytes);
   const tValidate = clock();
   let tBuild = tValidate;
-  const editor = mountEditor({ element: host, ydoc, onValidated: () => (tBuild = clock()) });
+  const extensions = params.mode.endsWith("partial") ? [PartialMount.configure({ budget: params.budget })] : [];
+  const editor = mountEditor({ element: host, ydoc, extensions, onValidated: () => (tBuild = clock()) });
   const tPaint = clock();
   cached?.remove();
   await frame();
@@ -109,6 +116,7 @@ export async function run(
     cv: params.cv,
     firstPaintMs: firstPaintMs ?? tDone - t0,
     interactiveMs: tDone - t0,
+    dormant: dormantCount(editor.view),
     phases: { decodeMs: tValidate - tDecode, validateMs: tBuild - tValidate, buildMs: tPaint - tBuild, paintMs: tDone - tPaint },
     heapBytes: memory ? memory.usedJSHeapSize : null,
     editor,
