@@ -1,7 +1,8 @@
-import { editingExtensions, mountEditor } from "@workspace/editor/tiptap";
+import { editingExtensions, mountEditor, RefStore } from "@workspace/editor/tiptap";
 import { useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
 import type { Connect, PageConnection } from "./connection.ts";
+import { MentionMenu } from "./MentionMenu.tsx";
 import { SlashMenu } from "./SlashMenu.tsx";
 
 type Editor = ReturnType<typeof mountEditor>;
@@ -41,7 +42,14 @@ function stateOf(connection: PageConnection): EditorState {
   }
 }
 
-export function PageEditor({ pageId, connect }: { pageId: string; connect: Connect }) {
+export type PageEditorProps = { pageId: string; connect: Connect; refs?: RefStore; openPage?: (pageId: string) => void };
+
+const NO_REFS = new RefStore();
+
+export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {} }: PageEditorProps) {
+  // Read through a ref, so a new navigate function on each render doesn't remount the editor.
+  const opener = useRef(openPage);
+  opener.current = openPage;
   const host = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<EditorState>("connecting");
   const [editor, setEditor] = useState<Editor | null>(null);
@@ -72,7 +80,7 @@ export function PageEditor({ pageId, connect }: { pageId: string; connect: Conne
         reopens = 0;
         if (editor === null && host.current !== null) {
           try {
-            show(mountEditor({ element: host.current, ydoc: doc, extensions: editingExtensions() }));
+            show(mountEditor({ element: host.current, ydoc: doc, extensions: editingExtensions({ refs, openPage: (id) => opener.current(id) }) }));
           } catch {
             // The body failed validation: never load it, and stop syncing it.
             disposed = true;
@@ -102,7 +110,7 @@ export function PageEditor({ pageId, connect }: { pageId: string; connect: Conne
       setEditor(null);
       doc.destroy();
     };
-  }, [pageId, connect]);
+  }, [pageId, connect, refs]);
 
   const problem = state === "no-access" || state === "rejected" || state === "signed-out" || state === "invalid";
   return (
@@ -111,7 +119,12 @@ export function PageEditor({ pageId, connect }: { pageId: string; connect: Conne
         {STATE_LABEL[state]}
       </p>
       <div ref={host} className="editor" hidden={state === "no-access" || state === "invalid"} />
-      {editor === null ? null : <SlashMenu editor={editor} />}
+      {editor === null ? null : (
+        <>
+          <SlashMenu editor={editor} refs={refs} />
+          <MentionMenu editor={editor} />
+        </>
+      )}
     </section>
   );
 }

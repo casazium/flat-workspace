@@ -4,9 +4,13 @@
  */
 export { BlockIds, blockIdsKey, mayAddBlocks, newBlockId, type BlockIdsOptions } from "./block-ids.ts";
 export { schemaExtensions } from "./extensions.ts";
-export { editingExtensions } from "./editing.ts";
+export { editingExtensions, type EditingOptions } from "./editing.ts";
+export { DragHandle, moveBlock, startDrag, topBlockAt } from "./drag.ts";
 export { EditingKeymap } from "./keymap.ts";
 export { BlockViews, blockViewsKey, todoView, toggleView } from "./nodeviews.ts";
 export { mountEditor, type MountOptions } from "./mount.ts";
+export { insertMention, Mentions, mentionState, setMention, suggestMentions, type MentionItem, type MentionState } from "./mentions.ts";
+export { dateLabel, localDate, pageLabel, RefStore, type MemberRef, type PageRef } from "./refs.ts";
+export { linkCardView, mentionView, pageLinkView, WorkspaceRefs } from "./refviews.ts";
 export { MarkdownShortcuts } from "./shortcuts.ts";
 export { filterSlashItems, runSlashItem, setSlash, SLASH_ITEMS, SlashCommands, slashKey, slashState, type SlashItem, type SlashItemId, type SlashState } from "./slash.ts";

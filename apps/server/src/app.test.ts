@@ -99,6 +99,18 @@ describe("positive", () => {
     expect((await listed(cookie)).find((p) => p.id === child.id)?.parentId).toBe(parent.id);
   });
 
+  it("lists the members of the session's workspace only, by name", async () => {
+    const zed = await signIn("w_studio", "Zed");
+    await signIn("w_studio", "Ann");
+    await signIn("w_other", "Outsider");
+    const res = await call(zed, "GET", "/api/members");
+    const names = res.json<{ members: Array<{ id: string; name: string }> }>().members.map((m) => m.name);
+    expect(names).toContain("Ann");
+    expect(names).toContain("Zed");
+    expect(names).not.toContain("Outsider");
+    expect(names).toEqual([...names].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)));
+  });
+
   it("signs out: the session stops working and the cookie is cleared", async () => {
     const cookie = await signIn();
     const out = await call(cookie, "POST", "/api/sign-out");
@@ -114,6 +126,7 @@ describe("negative", () => {
       expect((await call(cookie, "GET", "/api/me")).statusCode).toBe(401);
       expect((await call(cookie, "POST", "/api/session/token")).statusCode).toBe(401);
       expect((await call(cookie, "GET", "/api/pages")).statusCode).toBe(401);
+      expect((await call(cookie, "GET", "/api/members")).statusCode).toBe(401);
       expect((await call(cookie, "POST", "/api/pages", {})).statusCode).toBe(401);
     }
   });

@@ -98,6 +98,11 @@ export async function sessionFor(pool: pg.Pool, secret: string): Promise<Session
   return found.rows[0] ?? null;
 }
 
+/** The workspace's members, by name, for mentions. */
+export async function listMembers(pool: pg.Pool, workspaceId: string): Promise<Array<{ id: string; name: string }>> {
+  return (await pool.query<{ id: string; name: string }>("SELECT id, name FROM app.member WHERE workspace_id = $1 ORDER BY name, id", [workspaceId])).rows;
+}
+
 export async function signOut(pool: pg.Pool, secret: string): Promise<void> {
   if (!isSecret(secret)) return;
   await pool.query("UPDATE app.session SET revoked_at = now() WHERE secret_hash = $1 AND revoked_at IS NULL", [hashSecret(secret)]);

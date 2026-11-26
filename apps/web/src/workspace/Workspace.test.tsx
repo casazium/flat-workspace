@@ -75,6 +75,35 @@ describe("positive", () => {
   });
 });
 
+describe("positive, links", () => {
+  it("loads members and page titles for mentions, and opens a linked page through navigate", async () => {
+    const pages = [page({ id: "p_a", title: "Alpha" }), page({ id: "p_b", title: "Beta" })];
+    const api = fakeApi(pages);
+    const { connect, made } = fakeConnector();
+    const visited: string[] = [];
+    render(<Workspace api={api} connect={connect} path="/p/p_a" navigate={(p) => visited.push(p)} />);
+    await screen.findByLabelText("Page title");
+    const doc = made[0]!.doc;
+    const { jsonToYDoc } = await import("@workspace/editor");
+    const Y = await import("yjs");
+    Y.applyUpdate(doc, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content: [{ type: "pageLink", attrs: { id: "b_l", pageId: "p_b" } }, { type: "paragraph", attrs: { id: "b_m" }, content: [{ type: "mention", attrs: { kind: "user", targetId: "u_1" } }] }] })));
+    act(() => made[0]!.set("open", true));
+    await waitFor(() => expect(document.querySelector('[data-type="mention"]')!.textContent).toBe("@Ada"));
+    const link = document.querySelector<HTMLAnchorElement>('[data-type="page-link"] a')!;
+    expect(link.textContent).toContain("Beta");
+    link.click();
+    expect(visited).toEqual(["/p/p_b"]);
+  });
+
+  it("keeps working when the member list can't load", async () => {
+    const api = fakeApi([page({ id: "p_a", title: "Alpha" })]);
+    api.members = async () => Promise.reject(new ApiError(500, "internal error"));
+    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    expect(await screen.findByText("Alpha")).toBeTruthy();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
 describe("negative", () => {
   it("asks for an invite link when there is no session", async () => {
     render(<Workspace api={fakeApi([], null)} connect={fakeConnector().connect} path="/" navigate={() => {}} />);

@@ -21,11 +21,12 @@ describe("positive", () => {
 
   it("calls each endpoint with the right method and path", async () => {
     const seen: Seen[] = [];
-    const api = server(200, { pages: [], ids: [], page: {}, token: "t", expiresAt: "x", signedOut: true }, seen);
+    const api = server(200, { pages: [], ids: [], page: {}, token: "t", expiresAt: "x", signedOut: true, members: [] }, seen);
     await api.me();
     await api.acceptInvite("s", "Ada");
     expect(await api.syncToken()).toBe("t");
     await api.signOut();
+    await api.members();
     await api.listPages();
     await api.listPages(true);
     await api.updatePage("p/1", { title: "x" });
@@ -36,6 +37,7 @@ describe("positive", () => {
       "POST /api/invites/accept",
       "POST /api/session/token",
       "POST /api/sign-out",
+      "GET /api/members",
       "GET /api/pages",
       "GET /api/pages?trashed=true",
       "PATCH /api/pages/p%2F1",

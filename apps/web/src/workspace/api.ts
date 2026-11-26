@@ -40,6 +40,7 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     acceptInvite: (invite: string, name: string) => call<Me>("POST", "/api/invites/accept", { invite, name }),
     syncToken: async () => (await call<{ token: string; expiresAt: string }>("POST", "/api/session/token")).token,
     signOut: () => call<{ signedOut: true }>("POST", "/api/sign-out"),
+    members: async () => (await call<{ members: Array<{ id: string; name: string }> }>("GET", "/api/members")).members,
     listPages: async (trashed = false) => (await call<{ pages: Page[] }>("GET", `/api/pages${trashed ? "?trashed=true" : ""}`)).pages,
     createPage: async (page: NewPage = {}) => (await call<{ page: Page }>("POST", "/api/pages", page)).page,
     updatePage: async (id: string, change: PageChange) => (await call<{ page: Page }>("PATCH", `/api/pages/${encodeURIComponent(id)}`, change)).page,
