@@ -33,7 +33,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 ## Repository layout
 
 ```text
-/apps/web               React + Vite client (PWA)                       (not yet created)
+/apps/web               React + Vite client: the workspace, invite sign-in and pricing calculator
 /apps/server            Fastify API: M1's invite sign-in and page list; later MCP and import jobs
 /apps/sync              Hocuspocus service for page bodies, with the update gate
 /apps/zero-cache        Relational sync service (Zero or PowerSync)     (not yet created)
@@ -45,6 +45,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 /packages/export        Markdown + YAML exporter and re-importer        (not yet created)
 /packages/formula       OpenFormula-based parser and stored forms; evaluator in M3
 /packages/notify        Notification inbox, email and Slack delivery    (not yet created)
+/deploy/staging         Docker Compose and Caddy for the staging host (decision 0015)
 /docs/decisions         One decision record per dependency or design choice
 /docs/research          Market research and competitor notes
 /tools/license-audit    pnpm licenses JSON + allowlist check

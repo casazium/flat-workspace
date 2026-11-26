@@ -45,6 +45,9 @@ importers:
 
   apps/sync:
     dependencies:
+      '@hocuspocus/provider':
+        specifier: 4.9.0
+        version: 4.9.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       '@hocuspocus/server':
         specifier: 4.9.0
         version: 4.9.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
@@ -70,9 +73,6 @@ importers:
         specifier: ^13.6.33
         version: 13.6.33
     devDependencies:
-      '@hocuspocus/provider':
-        specifier: 4.9.0
-        version: 4.9.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
       '@types/pg':
         specifier: ^8.23.1
         version: 8.23.1

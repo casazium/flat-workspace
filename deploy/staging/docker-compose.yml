@@ -1,0 +1,58 @@
+# Staging (M1 plan, step 6): Postgres, apps/sync, apps/server and Caddy on one host. See deploy/staging/README.md.
+name: flat-workspace-staging
+
+x-app: &app
+  build: { context: ../.., dockerfile: deploy/staging/Dockerfile, target: app }
+  image: flat-workspace-staging-app
+  restart: unless-stopped
+  depends_on:
+    postgres: { condition: service_healthy }
+
+services:
+  postgres:
+    image: postgres:17.6
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: app
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      interval: 2s
+      retries: 30
+
+  sync:
+    <<: *app
+    command: ["node", "apps/sync/src/bin.ts"]
+    environment:
+      DATABASE_URL: postgres://app:${POSTGRES_PASSWORD}@postgres:5432/app
+      TOKEN_SECRET: ${TOKEN_SECRET:?set TOKEN_SECRET in .env}
+      SYNC_HOST: 0.0.0.0
+      SYNC_PORT: "4322"
+
+  server:
+    <<: *app
+    command: ["node", "apps/server/src/bin.ts"]
+    environment:
+      DATABASE_URL: postgres://app:${POSTGRES_PASSWORD}@postgres:5432/app
+      TOKEN_SECRET: ${TOKEN_SECRET}
+      PUBLIC_URL: ${PUBLIC_URL:?set PUBLIC_URL in .env}
+      SERVER_HOST: 0.0.0.0
+      SERVER_PORT: "4323"
+
+  proxy:
+    build: { context: ../.., dockerfile: deploy/staging/Dockerfile, target: proxy }
+    restart: unless-stopped
+    depends_on: [sync, server]
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes: [caddy_data:/data, caddy_config:/config]
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

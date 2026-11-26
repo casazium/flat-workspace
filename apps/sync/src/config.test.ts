@@ -7,11 +7,11 @@ const production = { NODE_ENV: "production", DATABASE_URL: "postgres://u@db/app"
 
 describe("positive", () => {
   it("runs in development with defaults: the development secret, the default port and migrations on", () => {
-    expect(readConfig({})).toEqual({ databaseUrl: undefined, port: DEFAULT_PORT, tokenSecret: DEV_SECRET, production: false, migrate: true });
+    expect(readConfig({})).toEqual({ databaseUrl: undefined, host: "127.0.0.1", port: DEFAULT_PORT, tokenSecret: DEV_SECRET, production: false, migrate: true });
   });
 
   it("reads every setting in production", () => {
-    expect(readConfig({ ...production, SYNC_PORT: "8080", SYNC_MIGRATE: "false" })).toEqual({ databaseUrl: production.DATABASE_URL, port: 8080, tokenSecret: real, production: true, migrate: false });
+    expect(readConfig({ ...production, SYNC_HOST: "0.0.0.0", SYNC_PORT: "8080", SYNC_MIGRATE: "false" })).toEqual({ databaseUrl: production.DATABASE_URL, host: "0.0.0.0", port: 8080, tokenSecret: real, production: true, migrate: false });
   });
 });
 
