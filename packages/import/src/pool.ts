@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { LIMITS } from "./limits.ts";
+import { because, type Reason } from "./reasons.ts";
 import type { ParseJob } from "./types.ts";
 import type { JobResult } from "./worker/handler.ts";
 
@@ -36,10 +37,10 @@ export class ParsePool {
     const slot: Slot = { worker, task: null, timer: null };
     worker.on("message", (result: JobResult) => this.finish(slot, result));
     worker.on("error", (error: Error & { code?: string }) => {
-      const reason = error.code === "ERR_WORKER_OUT_OF_MEMORY" ? "ran out of memory" : `parser crashed: ${error.message}`;
+      const reason = error.code === "ERR_WORKER_OUT_OF_MEMORY" ? because("parse-out-of-memory") : because("parse-crashed", { message: error.message });
       this.fail(slot, reason);
     });
-    worker.on("exit", () => this.fail(slot, "parser exited"));
+    worker.on("exit", () => this.fail(slot, because("parse-exited")));
     return slot;
   }
 
@@ -53,7 +54,7 @@ export class ParsePool {
   }
 
   /** The worker is gone or must go. Replace it, and fail only the file it was working on. */
-  private fail(slot: Slot, reason: string): void {
+  private fail(slot: Slot, reason: Reason): void {
     const index = this.slots.indexOf(slot);
     if (index === -1) return;
     if (slot.timer) clearTimeout(slot.timer);
@@ -76,7 +77,7 @@ export class ParsePool {
       if (slot.task || this.queue.length === 0) continue;
       const task = this.queue.shift()!;
       slot.task = task;
-      slot.timer = setTimeout(() => this.fail(slot, "parsing timed out"), this.deadlineMs);
+      slot.timer = setTimeout(() => this.fail(slot, because("parse-timed-out")), this.deadlineMs);
       slot.worker.postMessage(task.job);
     }
   }

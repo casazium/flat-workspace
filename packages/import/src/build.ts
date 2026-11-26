@@ -1,6 +1,7 @@
 import { isSafeUrl, MAX_LIST_START, schema } from "@workspace/editor";
 import { blockInlines, textOf } from "./ir.ts";
 import { LIMITS } from "./limits.ts";
+import { because, type Reason } from "./reasons.ts";
 import type { Reporter } from "./report.ts";
 import { clean, idOf } from "./text.ts";
 import type { Block, Inline, LinkRef, MarkName, ProseMirrorJson, TableCell } from "./types.ts";
@@ -109,13 +110,13 @@ export class DocBuilder {
   private itemContent(blocks: readonly Block[], depth: number, construct: string): Pm[] {
     const content = this.renderAll(blocks, "flow", depth);
     if (content[0]?.type !== "paragraph") {
-      if (content.length > 0) this.ctx.report.add(construct, "approximate", { reason: "empty first paragraph added" });
+      if (content.length > 0) this.ctx.report.add(construct, "approximate", { reason: because("empty-first-paragraph") });
       content.unshift({ type: "paragraph" });
     }
     return content;
   }
 
-  private flattened(block: Block, construct: string, reason: string): Pm[] {
+  private flattened(block: Block, construct: string, reason: Reason): Pm[] {
     this.ctx.report.add(construct, "approximate", { reason });
     return blockInlines(block)
       .filter((line) => line.length > 0)
@@ -124,8 +125,8 @@ export class DocBuilder {
 
   private render(block: Block, mode: Mode, depth: number): Pm[] {
     if (++this.blocks > LIMITS.blocksPerPage) throw new RangeError("too many blocks");
-    if (depth > LIMITS.buildDepth && block.k !== "paragraph") return this.flattened(block, "nesting", "nested too deeply; kept as paragraphs");
-    if (mode === "cell" && block.k !== "paragraph") return this.flattened(block, "table-cell-content", "tables hold only text; kept as paragraphs");
+    if (depth > LIMITS.buildDepth && block.k !== "paragraph") return this.flattened(block, "nesting", because("nesting-flattened"));
+    if (mode === "cell" && block.k !== "paragraph") return this.flattened(block, "table-cell-content", because("table-cell-flattened"));
     switch (block.k) {
       case "paragraph":
         return this.textBlock("paragraph", {}, block.children, mode);
@@ -133,7 +134,7 @@ export class DocBuilder {
         return this.textBlock("heading", { level: block.level }, block.children, mode);
       case "list": {
         const start = Math.min(Math.max(block.start, 1), MAX_LIST_START);
-        if (block.ordered && start !== block.start) this.ctx.report.add("list", "approximate", { reason: `numbering changed: ${block.start} is out of range` });
+        if (block.ordered && start !== block.start) this.ctx.report.add("list", "approximate", { reason: because("list-numbering-changed", { start: block.start }) });
         const content = block.items.map((item) => ({ type: "listItem", content: this.itemContent(item, depth + 2, "listItem") }));
         return [block.ordered ? { type: "orderedList", attrs: { start }, content } : { type: "bulletList", content }];
       }
@@ -160,11 +161,11 @@ export class DocBuilder {
   private table(rows: readonly TableCell[][], depth: number): Pm[] {
     const width = rows.reduce((max, r) => Math.max(max, r.length), 0);
     if (width === 0) {
-      this.ctx.report.add("table", "skipped", { reason: "table has no cells" });
+      this.ctx.report.add("table", "skipped", { reason: because("table-empty") });
       return [];
     }
     if (width * rows.length > LIMITS.tableCells) {
-      return this.flattened({ k: "table", rows: rows as TableCell[][] }, "table", "table too large; kept as paragraphs");
+      return this.flattened({ k: "table", rows: rows as TableCell[][] }, "table", because("table-too-large"));
     }
     // Counted with padding, before anything is allocated: short rows in a wide table are the expensive case.
     this.cells += width * rows.length;
@@ -180,7 +181,7 @@ export class DocBuilder {
     return [{ type: "table", content }];
   }
 
-  private noteLink(link: LinkRef, outcome: "exact" | "approximate", reason?: string, preserved?: string): void {
+  private noteLink(link: LinkRef, outcome: "exact" | "approximate", reason?: Reason, preserved?: string): void {
     if (this.seenLinks.has(link)) return;
     this.seenLinks.add(link);
     this.ctx.report.add("link", outcome, { reason, preserved });
@@ -199,7 +200,7 @@ export class DocBuilder {
         this.noteLink(only.link, "exact");
         return [{ type: "pageLink", attrs: { pageId: target.id } }];
       }
-      this.noteLink(only.link, "approximate", extra.reason ?? "link label differs from the page title", extra.preserved);
+      this.noteLink(only.link, "approximate", extra.reason ?? because("link-label-not-title"), extra.preserved);
       return [{ type: "pageLink", attrs: { pageId: target.id } }, ...(label !== target.title && label !== "" ? [labelParagraph(label)] : []), ...(only.link.title ? [labelParagraph(only.link.title)] : [])];
     }
     if (target.kind === "attachment") {
@@ -209,16 +210,16 @@ export class DocBuilder {
         this.noteLink(only.link, "exact");
         return [file];
       }
-      this.noteLink(only.link, "approximate", extra.reason ?? "link label differs from the file name", extra.preserved);
+      this.noteLink(only.link, "approximate", extra.reason ?? because("link-label-not-file"), extra.preserved);
       return [file, ...(label !== target.name && label !== "" ? [labelParagraph(label)] : []), ...(only.link.title ? [labelParagraph(only.link.title)] : [])];
     }
     return null;
   }
 
-  private linkExtras(link: LinkRef, fragment: string | null, items: readonly Inline[]): { reason?: string; preserved?: string } {
-    if (fragment !== null) return { reason: "link fragment or query has no destination", preserved: fragment };
-    if (link.title) return { reason: "link title kept as text" };
-    if (items.some((i) => i.k === "text" && i.marks.length > 0)) return { reason: "formatting on the link label isn't stored" };
+  private linkExtras(link: LinkRef, fragment: string | null, items: readonly Inline[]): { reason?: Reason; preserved?: string } {
+    if (fragment !== null) return { reason: because("link-fragment"), preserved: fragment };
+    if (link.title) return { reason: because("link-title") };
+    if (items.some((i) => i.k === "text" && i.marks.length > 0)) return { reason: because("link-label-formatting") };
     return {};
   }
 
@@ -270,18 +271,18 @@ export class DocBuilder {
     const target = this.ctx.resolve(item.src);
     const alt = clean(item.alt);
     const extras = [item.title ? ` (${item.title})` : "", item.link ? ` (link: ${item.link.href})` : ""].join("");
-    if (item.link) this.noteLink(item.link, "approximate", "link on an image kept as text");
+    if (item.link) this.noteLink(item.link, "approximate", because("image-link"));
     if (target.kind === "attachment" && mode === "flow") {
       const exact = alone && !item.title && !item.link;
-      this.ctx.report.add("image", exact ? "exact" : "approximate", exact ? {} : { reason: alone ? "image title or link kept as text" : "image moved out of its text" });
+      this.ctx.report.add("image", exact ? "exact" : "approximate", exact ? {} : { reason: alone ? because("image-title") : because("image-moved") });
       return { block: { type: "image", attrs: { attachmentId: target.id, alt } }, text: "", href: null, after: extras.trim() };
     }
     if (target.kind === "attachment") {
-      this.ctx.report.add("image", "approximate", { reason: "tables hold only text; image kept as a reference" });
+      this.ctx.report.add("image", "approximate", { reason: because("image-in-table") });
       return { text: `[image: ${alt}] (${target.path})`, href: null, after: extras };
     }
     const href = target.kind === "external" ? target.href : null;
-    this.ctx.report.add("image", "approximate", { reason: target.kind === "external" ? "remote images aren't fetched" : "image file not found" });
+    this.ctx.report.add("image", "approximate", { reason: target.kind === "external" ? because("image-remote") : because("image-missing") });
     const shown = target.kind === "external" ? target.href : item.src;
     return { text: alt === "" ? shown : `${alt} (${shown})`, href, after: extras };
   }
@@ -300,7 +301,7 @@ export class DocBuilder {
     switch (target.kind) {
       case "external":
         writeLabel(target.href);
-        this.noteLink(link, title ? "approximate" : "exact", title ? "link title kept as text" : undefined);
+        this.noteLink(link, title ? "approximate" : "exact", title ? because("link-title") : undefined);
         break;
       case "page":
         run.atom({ type: "mention", attrs: { kind: "page", targetId: target.id } });
@@ -308,17 +309,17 @@ export class DocBuilder {
           run.text(" ", []);
           writeLabel(null);
         }
-        this.noteLink(link, "approximate", "link to a page inside text became a mention", target.fragment ?? undefined);
+        this.noteLink(link, "approximate", because("link-became-mention"), target.fragment ?? undefined);
         break;
       case "attachment":
         writeLabel(null);
         run.text(` (${target.path})`, []);
-        this.noteLink(link, "approximate", "link to a file inside text kept as a reference", target.fragment ?? undefined);
+        this.noteLink(link, "approximate", because("link-file-reference"), target.fragment ?? undefined);
         break;
       case "unresolved":
         writeLabel(null);
         run.text(label.trim() === "" ? target.target : ` (${target.target})`, []);
-        this.noteLink(link, "approximate", "link target not found or not allowed");
+        this.noteLink(link, "approximate", because("link-unresolved"));
         break;
     }
     if (title) run.text(title, []);

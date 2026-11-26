@@ -1,5 +1,6 @@
 import { parseDoc } from "@workspace/editor";
 import { describe, expect, it } from "vitest";
+import { because } from "./reasons.ts";
 import { safeHref } from "./build.ts";
 import { importFiles } from "./importer.ts";
 import { LIMITS } from "./limits.ts";
@@ -257,7 +258,7 @@ describe("code review regressions", () => {
 
     it("never cuts an emoji in half in a preserved excerpt", () => {
       const r = new Reporter("f");
-      r.add("c", "approximate", { preserved: `${"x".repeat(199)}😀tail`, reason: "bad\uD800" });
+      r.add("c", "approximate", { preserved: `${"x".repeat(199)}😀tail`, reason: because("parse-error", { message: "bad\uD800" }) });
       const [item] = r.toItems();
       expect(isClean(item!.preserved![0]!)).toBe(true);
       expect(item!.preserved![0]).toBe("x".repeat(199));

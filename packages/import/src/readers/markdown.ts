@@ -1,3 +1,4 @@
+import { because, type Reason } from "../reasons.ts";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
@@ -110,12 +111,12 @@ class MarkdownReader {
     while (stack.length > 0) {
       const node = stack.pop()!;
       const construct = node.type === "linkReference" ? "link" : node.type === "imageReference" ? "image" : node.type;
-      this.report.add(construct, "approximate", { reason: "nested too deeply; kept as text", line: node.position?.start.line });
+      this.report.add(construct, "approximate", { reason: because("kept-as-text-too-deep"), line: node.position?.start.line });
       if (node.children) for (const child of node.children) stack.push(child);
     }
   }
 
-  private add(node: Md, outcome: "exact" | "approximate" = "exact", reason?: string, preserved?: string): void {
+  private add(node: Md, outcome: "exact" | "approximate" = "exact", reason?: Reason, preserved?: string): void {
     this.report.add(node.type, outcome, { reason, line: node.position?.start.line, preserved });
   }
 
@@ -156,7 +157,7 @@ class MarkdownReader {
           const def = this.definition(node);
           if (def) out.push(...this.link(node, def.url ?? "", def.title ?? null, marks, depth));
           else {
-            this.add(node, "approximate", "reference has no definition");
+            this.add(node, "approximate", because("reference-undefined"));
             out.push(...this.inlines(node.children ?? [], marks, link, depth + 1));
           }
           break;
@@ -168,21 +169,21 @@ class MarkdownReader {
           const def = this.definition(node);
           if (def) out.push(withLink({ k: "image", src: def.url ?? "", alt: node.alt ?? "", title: def.title ?? null }));
           else {
-            this.add(node, "approximate", "reference has no definition");
+            this.add(node, "approximate", because("reference-undefined"));
             out.push(withLink({ k: "text", text: node.alt ?? "", marks: [...marks] }));
           }
           break;
         }
         case "html":
-          this.add(node, "approximate", "raw HTML kept as text");
+          this.add(node, "approximate", because("raw-html"));
           out.push(withLink({ k: "text", text: node.value ?? "", marks: [...marks] }));
           break;
         case "footnoteReference":
-          this.add(node, "approximate", "footnote kept as text");
+          this.add(node, "approximate", because("footnote"));
           out.push(withLink({ k: "text", text: `[^${node.label ?? node.identifier ?? ""}]`, marks: [...marks] }));
           break;
         default:
-          this.add(node, "approximate", "unknown construct kept as text");
+          this.add(node, "approximate", because("unknown-construct"));
           out.push(withLink({ k: "text", text: nodeText(node), marks: [...marks] }));
       }
     }
@@ -224,7 +225,7 @@ class MarkdownReader {
     switch (node.type) {
       case "heading": {
         const source = node.depth ?? 1;
-        this.add(node, source <= 3 ? "exact" : "approximate", source <= 3 ? undefined : `level ${source} became level 3`);
+        this.add(node, source <= 3 ? "exact" : "approximate", source <= 3 ? undefined : because("heading-level", { level: source }));
         return [{ k: "heading", level: Math.min(source, 3) as 1 | 2 | 3, children: this.inlines(node.children ?? [], [], undefined, depth + 1) }];
       }
       case "paragraph":
@@ -236,7 +237,7 @@ class MarkdownReader {
         this.add(node);
         return [{ k: "quote", children: this.blocks(node.children ?? [], depth + 1) }];
       case "code":
-        if (node.meta) this.add(node, "approximate", "code fence info after the language isn't stored", node.meta);
+        if (node.meta) this.add(node, "approximate", because("code-fence-info"), node.meta);
         else this.add(node);
         return [{ k: "code", language: node.lang ?? null, text: node.value ?? "" }];
       case "thematicBreak":
@@ -245,7 +246,7 @@ class MarkdownReader {
       case "table":
         return this.table(node, depth);
       case "html":
-        this.add(node, "approximate", "raw HTML kept as text");
+        this.add(node, "approximate", because("raw-html"));
         return [{ k: "paragraph", children: [{ k: "text", text: node.value ?? "", marks: [] }] }];
       case "definition":
         return [];
@@ -253,7 +254,7 @@ class MarkdownReader {
         this.footnotes.push(node);
         return [];
       default: {
-        this.add(node, "approximate", "unknown construct kept as text");
+        this.add(node, "approximate", because("unknown-construct"));
         const text = nodeText(node);
         return text === "" ? [] : [{ k: "paragraph", children: [{ k: "text", text, marks: [] }] }];
       }
@@ -266,13 +267,13 @@ class MarkdownReader {
       return { checked: item.checked ?? null, blocks: this.blocks(item.children ?? [], depth + 2) };
     });
     const { blocks, split } = listBlocks(entries, node.ordered === true, node.start ?? 1);
-    this.add(node, split ? "approximate" : "exact", split ? "list with tasks was split or lost its numbers" : undefined);
+    this.add(node, split ? "approximate" : "exact", split ? because("list-split") : undefined);
     return blocks;
   }
 
   private table(node: Md, depth: number): Block[] {
     const aligned = (node.align ?? []).some((a) => a !== null);
-    this.add(node, aligned ? "approximate" : "exact", aligned ? "column alignment isn't stored" : undefined);
+    this.add(node, aligned ? "approximate" : "exact", aligned ? because("table-alignment") : undefined);
     const rows = (node.children ?? []).map((row, r) => {
       this.add(row);
       return (row.children ?? []).map((cell) => {
@@ -288,7 +289,7 @@ class MarkdownReader {
     const out: Block[] = [];
     for (let i = 0; i < this.footnotes.length; i++) {
       const note = this.footnotes[i]!;
-      this.add(note, "approximate", "footnote kept as text");
+      this.add(note, "approximate", because("footnote"));
       out.push({ k: "paragraph", children: [{ k: "text", text: `[^${note.label ?? note.identifier ?? ""}]:`, marks: [] }] });
       out.push(...this.blocks(note.children ?? [], depth));
     }
@@ -296,13 +297,13 @@ class MarkdownReader {
       if (used) {
         this.add(node);
       } else {
-        this.add(node, "approximate", "unused reference definition kept as text");
+        this.add(node, "approximate", because("definition-unused"));
         const title = node.title ? ` "${node.title}"` : "";
         out.push({ k: "paragraph", children: [{ k: "text", text: `[${node.label ?? node.identifier ?? ""}]: ${node.url ?? ""}${title}`, marks: [] }] });
       }
     }
     for (const node of this.duplicates) {
-      this.add(node, "approximate", "repeated reference definition kept as text");
+      this.add(node, "approximate", because("definition-repeated"));
       const title = node.title ? ` "${node.title}"` : "";
       out.push({ k: "paragraph", children: [{ k: "text", text: `[${node.label ?? node.identifier ?? ""}]: ${node.url ?? ""}${title}`, marks: [] }] });
     }
@@ -327,12 +328,12 @@ export function readMarkdown(text: string, path: string): ParsedPage {
       report.add("yaml", "exact", { line });
     } else if (matter.kind === "body") {
       // Not metadata: read the whole file as Markdown, so its dashes and headings mean what they say.
-      report.add("yaml", "approximate", { reason: "opening block isn't a mapping; read as Markdown", line });
+      report.add("yaml", "approximate", { reason: because("yaml-not-mapping"), line });
       root = bodyProcessor.parse(text) as unknown as Md;
       children = root.children ?? [];
     } else {
       children = children.slice(1);
-      report.add("yaml", "approximate", { reason: `invalid YAML kept as code: ${matter.reason}`.slice(0, 200), line });
+      report.add("yaml", "approximate", { reason: because("yaml-invalid", { message: matter.reason }), line });
       head.push({ k: "code", language: "yaml", text: matter.text });
     }
   }

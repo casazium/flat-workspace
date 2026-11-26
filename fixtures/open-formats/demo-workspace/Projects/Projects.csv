@@ -1,0 +1,5 @@
+Name,Client,Start,Budget,Billable,Stage,Margin
+Coastline rebrand,Coastline Ferries,2026-09-01,18500,true,Live,=D2*0.3
+Meadow packaging,Meadow Dairy,2026-11-24,9200,true,Drafting,=D3*0.25
+Studio website,Harbor & Pine,2026-10-15,0,false,Paused,
+Spring campaign,Meadow Dairy,2027-02-01,12000,true,Planned,=D5*0.3

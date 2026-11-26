@@ -100,7 +100,7 @@ describe("import", () => {
       const pool = new ParsePool({ size: 1, deadlineMs: 5 });
       try {
         const slow = await pool.run({ path: "a.csv", format: "csv", bytes: e.encode("a,b\n1,2\n".repeat(150_000)) });
-        expect(slow).toMatchObject({ ok: false, reason: "parsing timed out", backstop: true });
+        expect(slow).toMatchObject({ ok: false, reason: { code: "parse-timed-out", text: "parsing timed out" }, backstop: true });
       } finally {
         await pool.close();
       }
