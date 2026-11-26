@@ -27,7 +27,8 @@ export class TokenError extends Error {
 const b64 = (data: string) => Buffer.from(data).toString("base64url");
 const sign = (input: string, secret: string) => createHmac("sha256", secret).update(input).digest("base64url");
 const isId = (value: unknown): value is string => typeof value === "string" && /^\S{1,200}$/.test(value);
-const isName = (value: unknown): value is string =>
+/** A name others see in presence: visible text of at most MAX_NAME_UNITS UTF-16 units, with no control characters. */
+export const isDisplayName = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0 && value.length <= MAX_NAME_UNITS && value.isWellFormed() && !/[\u0000-\u001f\u007f]/.test(value);
 
 /**
@@ -46,7 +47,7 @@ export type IssueOptions = { secret: string; audience?: string; lifetimeS?: numb
 export function issueToken(identity: Identity, { secret, audience = AUDIENCE, lifetimeS = 15 * 60, now = Date.now() }: IssueOptions): string {
   if (!isId(identity.sub)) throw new RangeError("sub must be 1 to 200 characters with no whitespace");
   if (!isId(identity.ws)) throw new RangeError("ws must be 1 to 200 characters with no whitespace");
-  if (!isName(identity.name)) throw new RangeError(`name must be visible text of at most ${MAX_NAME_UNITS} UTF-16 units`);
+  if (!isDisplayName(identity.name)) throw new RangeError(`name must be visible text of at most ${MAX_NAME_UNITS} UTF-16 units`);
   if (!Number.isInteger(lifetimeS) || lifetimeS < 1 || lifetimeS > MAX_LIFETIME_S) throw new RangeError(`lifetimeS must be 1 to ${MAX_LIFETIME_S}`);
   const iat = Math.floor(now / 1000);
   const header = b64(JSON.stringify({ alg: "HS256", typ: "JWT", kid: KID }));
@@ -79,7 +80,7 @@ export function verifyToken(token: string, { secret, audience = AUDIENCE, now = 
   if (claims.aud !== audience) throw new TokenError("wrong audience");
   if (!isId(claims.sub)) throw new TokenError("missing subject");
   if (!isId(claims.ws)) throw new TokenError("missing workspace");
-  if (!isName(claims.name)) throw new TokenError("missing name");
+  if (!isDisplayName(claims.name)) throw new TokenError("missing name");
   if (typeof claims.exp !== "number" || typeof claims.iat !== "number") throw new TokenError("missing iat or exp");
   const nowS = Math.floor(now / 1000);
   if (claims.exp <= nowS) throw new TokenError("expired");

@@ -75,6 +75,7 @@ Each is a small pull request that leaves the repository buildable and tested, wi
    - **Pages:** list, create, rename, trash and restore.
    - **Creating a page writes only the page row;** its body is made on first open, through the gate (0007 condition 1).
    - **The page table is shaped like the proposal's page row:** workspace, title, icon, parent, order and epoch. M2 then changes the transport, not the data.
+     - As built: the writer's epoch lives with the body (`page_bodies.page_body.holder_epoch`), not on the page row, and order is a byte-ordered string key. M1 signs people in as members of one workspace (`app.member`), which M2's accounts replace.
    - M2's plan removes the invite sign-in when real accounts arrive.
 5. **The editor page in `apps/web`: the first demo.**
    - A sidebar of pages, and a page route with the editor mounted from the wrapper, connected through the Hocuspocus provider.

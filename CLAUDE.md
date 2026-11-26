@@ -34,7 +34,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 
 ```text
 /apps/web               React + Vite client (PWA)                       (not yet created)
-/apps/server            Fastify API, MCP endpoint, import jobs          (not yet created)
+/apps/server            Fastify API: M1's invite sign-in and page list; later MCP and import jobs
 /apps/sync              Hocuspocus service for page bodies, with the update gate
 /apps/zero-cache        Relational sync service (Zero or PowerSync)     (not yet created)
 /packages/schema        Block, property and view types; Zod schemas
@@ -65,6 +65,8 @@ pnpm clean-room      # fails on Notion technology
 docker compose -f spikes/row-sync/docker-compose.yml up -d --wait   # local Postgres for db and sync tests
 pnpm --filter @workspace/db migrate                                  # apply migrations to DATABASE_URL
 pnpm --filter @workspace/sync dev                                    # page-body service on :4322 (development secret)
+pnpm --filter @workspace/server dev                                  # API on :4321 (development secret)
+pnpm --filter @workspace/server admin invite w_demo Demo             # create a workspace and print an invite link
 ```
 
 TypeScript runs directly on Node 24+ (type stripping), so tools have no build step. Use only erasable TypeScript syntax (no enums, namespaces or parameter properties) and `.ts` extensions in relative imports.

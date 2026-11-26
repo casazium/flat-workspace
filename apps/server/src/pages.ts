@@ -1,0 +1,128 @@
+import type pg from "pg";
+import { keyAfter } from "./order.ts";
+import { newId } from "./secrets.ts";
+
+/**
+ * The page list for M1 (docs/design/m1-editor.md, PR 4). Every function takes the caller's workspace and touches only
+ * rows in it, so a page of another workspace looks the same as one that doesn't exist. Creating a page writes only its
+ * row: `apps/sync` creates the body when the page is first opened.
+ */
+export type Page = {
+  id: string;
+  parentId: string | null;
+  title: string;
+  icon: string | null;
+  sortKey: string;
+  trashedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export class PageNotFound extends Error {
+  override name = "PageNotFound";
+}
+
+const COLUMNS = `id, parent_id AS "parentId", title, icon, sort_key AS "sortKey", trashed_at AS "trashedAt", created_at AS "createdAt", updated_at AS "updatedAt"`;
+const BYTE_ORDER = `sort_key COLLATE "C"`;
+
+/** The workspace's pages, parents before children and siblings in order; or its trash, most recently trashed first. */
+export async function listPages(pool: pg.Pool, workspaceId: string, { trashed = false } = {}): Promise<Page[]> {
+  const sql = trashed
+    ? `SELECT ${COLUMNS} FROM app.page WHERE workspace_id = $1 AND trashed_at IS NOT NULL ORDER BY trashed_at DESC, ${BYTE_ORDER}, id`
+    : `SELECT ${COLUMNS} FROM app.page WHERE workspace_id = $1 AND trashed_at IS NULL ORDER BY parent_id NULLS FIRST, ${BYTE_ORDER}, id`;
+  return (await pool.query<Page>(sql, [workspaceId])).rows;
+}
+
+async function lastKey(db: pg.Pool | pg.PoolClient, workspaceId: string, parentId: string | null): Promise<string | null> {
+  const found = await db.query<{ sort_key: string }>(
+    `SELECT sort_key FROM app.page WHERE workspace_id = $1 AND parent_id IS NOT DISTINCT FROM $2 ORDER BY ${BYTE_ORDER} DESC LIMIT 1`,
+    [workspaceId, parentId],
+  );
+  return found.rows[0]?.sort_key ?? null;
+}
+
+export type NewPage = { title?: string; icon?: string | null; parentId?: string | null };
+
+/** Adds a page after its last sibling. A parent must be a page of this workspace that isn't trashed. */
+export async function createPage(pool: pg.Pool, workspaceId: string, { title = "", icon = null, parentId = null }: NewPage = {}): Promise<Page> {
+  if (parentId !== null) {
+    const parent = await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND trashed_at IS NULL", [parentId, workspaceId]);
+    if (parent.rowCount === 0) throw new PageNotFound("parent page not found");
+  }
+  const sortKey = keyAfter(await lastKey(pool, workspaceId, parentId));
+  const created = await pool.query<Page>(
+    `INSERT INTO app.page (id, workspace_id, parent_id, title, icon, sort_key) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${COLUMNS}`,
+    [newId("p"), workspaceId, parentId, title, icon, sortKey],
+  );
+  return created.rows[0]!;
+}
+
+export type PageChange = { title?: string; icon?: string | null };
+
+/** Renames a page or changes its icon. Trashed pages are read-only until restored. */
+export async function updatePage(pool: pg.Pool, workspaceId: string, id: string, change: PageChange): Promise<Page> {
+  const updated = await pool.query<Page>(
+    `UPDATE app.page SET title = COALESCE($3, title), icon = CASE WHEN $4 THEN $5 ELSE icon END, updated_at = now()
+     WHERE id = $1 AND workspace_id = $2 AND trashed_at IS NULL RETURNING ${COLUMNS}`,
+    [id, workspaceId, change.title ?? null, "icon" in change, change.icon ?? null],
+  );
+  if (updated.rowCount === 0) throw new PageNotFound("page not found");
+  return updated.rows[0]!;
+}
+
+/**
+ * Moves a page and every page under it to the trash, with one timestamp, and returns their ids. Pages under it that
+ * were already trashed keep their own timestamp, so restoring this page doesn't bring them back.
+ */
+export async function trashPage(pool: pg.Pool, workspaceId: string, id: string): Promise<string[]> {
+  const trashed = await pool.query<{ id: string }>(
+    `WITH RECURSIVE tree AS (
+       SELECT id FROM app.page WHERE id = $1 AND workspace_id = $2 AND trashed_at IS NULL
+       UNION
+       SELECT p.id FROM app.page p JOIN tree t ON p.parent_id = t.id WHERE p.trashed_at IS NULL
+     )
+     UPDATE app.page SET trashed_at = now(), updated_at = now() WHERE id IN (SELECT id FROM tree) RETURNING id`,
+    [id, workspaceId],
+  );
+  if (trashed.rowCount === 0) throw new PageNotFound("page not found");
+  return trashed.rows.map((r) => r.id);
+}
+
+/**
+ * Restores a trashed page and the pages trashed with it, and returns their ids. If its parent is still in the trash,
+ * the page comes back at the top level, after the last top-level page.
+ */
+export async function restorePage(pool: pg.Pool, workspaceId: string, id: string): Promise<string[]> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const found = await client.query<{ parent_trashed: boolean }>(
+      `SELECT p.parent_id IS NOT NULL AND parent.trashed_at IS NOT NULL AS parent_trashed
+       FROM app.page p LEFT JOIN app.page parent ON parent.id = p.parent_id
+       WHERE p.id = $1 AND p.workspace_id = $2 AND p.trashed_at IS NOT NULL FOR UPDATE OF p`,
+      [id, workspaceId],
+    );
+    if (found.rowCount === 0) throw new PageNotFound("page not found in the trash");
+    const restored = await client.query<{ id: string }>(
+      `WITH RECURSIVE root AS (SELECT id, trashed_at FROM app.page WHERE id = $1),
+       tree AS (
+         SELECT id FROM root
+         UNION
+         SELECT p.id FROM app.page p JOIN tree t ON p.parent_id = t.id JOIN root ON p.trashed_at = root.trashed_at
+       )
+       UPDATE app.page SET trashed_at = NULL, updated_at = now() WHERE id IN (SELECT id FROM tree) RETURNING id`,
+      [id],
+    );
+    if (found.rows[0]!.parent_trashed) {
+      const sortKey = keyAfter(await lastKey(client, workspaceId, null));
+      await client.query("UPDATE app.page SET parent_id = NULL, sort_key = $2 WHERE id = $1", [id, sortKey]);
+    }
+    await client.query("COMMIT");
+    return restored.rows.map((r) => r.id);
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
