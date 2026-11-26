@@ -1,0 +1,41 @@
+import { DEV_SECRET } from "@workspace/tokens";
+import { describe, expect, it } from "vitest";
+import { DEFAULT_PORT, readConfig } from "./config.ts";
+
+const real = "r".repeat(48);
+const production = { NODE_ENV: "production", DATABASE_URL: "postgres://u@db/app", TOKEN_SECRET: real };
+
+describe("positive", () => {
+  it("runs in development with defaults: the development secret, the default port and migrations on", () => {
+    expect(readConfig({})).toEqual({ databaseUrl: undefined, port: DEFAULT_PORT, tokenSecret: DEV_SECRET, production: false, migrate: true });
+  });
+
+  it("reads every setting in production", () => {
+    expect(readConfig({ ...production, SYNC_PORT: "8080", SYNC_MIGRATE: "false" })).toEqual({ databaseUrl: production.DATABASE_URL, port: 8080, tokenSecret: real, production: true, migrate: false });
+  });
+});
+
+describe("negative", () => {
+  it("refuses to start in production without a database, without a secret, or with the development secret", () => {
+    expect(() => readConfig({ ...production, DATABASE_URL: undefined })).toThrow("DATABASE_URL is required");
+    expect(() => readConfig({ ...production, TOKEN_SECRET: undefined })).toThrow("secret is required");
+    expect(() => readConfig({ ...production, TOKEN_SECRET: DEV_SECRET })).toThrow("production");
+  });
+
+  it("refuses a short secret anywhere, and a port that isn't a port", () => {
+    expect(() => readConfig({ TOKEN_SECRET: "short" })).toThrow("at least 32");
+    for (const port of ["", "0", "65536", "80a", "-1", " 80"]) expect(() => readConfig({ SYNC_PORT: port }), port).toThrow("SYNC_PORT");
+  });
+});
+
+describe("edge cases", () => {
+  it("accepts the lowest and highest ports", () => {
+    expect(readConfig({ SYNC_PORT: "1" }).port).toBe(1);
+    expect(readConfig({ SYNC_PORT: "65535" }).port).toBe(65535);
+  });
+
+  it("treats only NODE_ENV=production as production, and only SYNC_MIGRATE=false as turning migrations off", () => {
+    expect(readConfig({ NODE_ENV: "Production" }).production).toBe(false);
+    expect(readConfig({ SYNC_MIGRATE: "0" }).migrate).toBe(true);
+  });
+});

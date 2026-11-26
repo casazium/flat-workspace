@@ -2,7 +2,7 @@ import { BODY } from "@workspace/editor";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import * as Y from "yjs";
-import { issueToken } from "./jwt.ts";
+import { DEV_SECRET, issueToken } from "@workspace/tokens";
 import { createBody, load } from "./store.ts";
 import { page, paragraph } from "./testkit.ts";
 
@@ -17,11 +17,21 @@ export async function until(condition: () => boolean | Promise<boolean>, label: 
 }
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-export const token = (user = "alice", lifetimeS = 600) => issueToken(user, { lifetimeS });
+export const WORKSPACE = "w_test";
+/** A token for a user of the test workspace, signed with the development secret the test servers use. */
+export const token = (user = "alice", lifetimeS = 600, extra: { ws?: string; now?: number; secret?: string } = {}) =>
+  issueToken({ sub: user, ws: extra.ws ?? WORKSPACE, name: `User ${user}` }, { secret: extra.secret ?? DEV_SECRET, lifetimeS, ...(extra.now === undefined ? {} : { now: extra.now }) });
+
+/** The page row a body belongs to, in a workspace (created if needed). */
+export async function pageRow(pool: pg.Pool, id: string, workspace = WORKSPACE, trashed = false): Promise<void> {
+  await pool.query("INSERT INTO app.workspace (id, name) VALUES ($1, $1) ON CONFLICT DO NOTHING", [workspace]);
+  await pool.query("INSERT INTO app.page (id, workspace_id, sort_key, trashed_at) VALUES ($1, $2, 'a', CASE WHEN $3 THEN now() END) ON CONFLICT DO NOTHING", [id, workspace, trashed]);
+}
 export const bodyText = (doc: Y.Doc) => doc.getXmlFragment(BODY).toString();
 
 export async function newPage(pool: pg.Pool, blocks = 5): Promise<string> {
   const id = `page-${randomUUID()}`;
+  await pageRow(pool, id);
   await createBody(pool, id, Y.encodeStateAsUpdate(page(blocks)));
   return id;
 }

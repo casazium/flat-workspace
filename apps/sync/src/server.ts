@@ -5,9 +5,9 @@ import type pg from "pg";
 import * as Y from "yjs";
 import { edit } from "./capture.ts";
 import { copyDoc, GateRejection, REJECTED, RESYNC, UpdateGate, type GateOptions } from "./gate.ts";
-import { TokenError, verifyToken } from "./jwt.ts";
+import { TokenError, verifyToken } from "@workspace/tokens";
 import { CorruptPage, isValid, repair } from "./repair.ts";
-import { acquire, append, compact, Fenced, load, PageNotFound, recordRepair } from "./store.ts";
+import { acquire, append, compact, createBody, Fenced, load, PageNotFound, recordRepair } from "./store.ts";
 import { PageWriter } from "./writer.ts";
 
 /**
@@ -26,9 +26,15 @@ export const UNREADABLE = 4500;
 
 export type Access = "edit" | "view" | "none";
 
+/** Who is asking, from the verified token. */
+export type Identity = { userId: string; workspaceId: string };
+
 export type ServerOptions = {
   pool: pg.Pool;
-  access: (userId: string, pageId: string) => Access | Promise<Access>;
+  /** Signs and verifies tokens; `checkSecret` from `@workspace/tokens` decides which secrets a deployment may use. */
+  tokenSecret: string;
+  audience?: string;
+  access: (identity: Identity, pageId: string) => Access | Promise<Access>;
   port?: number;
   gate?: GateOptions;
   /** Compact after this many rows since the last compaction. */
@@ -48,7 +54,10 @@ export type ServerOptions = {
 };
 
 /** `generation` is the user's revocation count for this page when access was checked. */
-type Context = { userId?: string; exp?: number; generation?: number };
+type Context = { userId?: string; workspaceId?: string; name?: string; exp?: number; generation?: number };
+
+/** A brand-new body: an empty Yjs document, which reads as a page with one empty paragraph. */
+const EMPTY_BODY = Y.encodeStateAsUpdate(new Y.Doc());
 
 export type PageState = {
   pageId: string;
@@ -84,6 +93,7 @@ export async function startPageServer(options: ServerOptions) {
   const maxUpdateBytes = options.gate?.maxUpdateBytes ?? 8 * 1024 * 1024;
 
   const states = new WeakMap<Document, PageState>();
+  const presenceOwner = new WeakMap<Connection<Context>, number>();
   const byName = new Map<string, PageState>();
   const connections = new Map<string, Set<Connection<Context>>>();
   const rejections = new Map<string, { at: number[]; blockedUntil: number }>();
@@ -189,23 +199,25 @@ export async function startPageServer(options: ServerOptions) {
       // Every refusal carries a code. Anything uncoded reaching the client means "the server failed, try again".
       let claims: ReturnType<typeof verifyToken>;
       try {
-        claims = verifyToken(token, { now: now() });
+        claims = verifyToken(token, { secret: options.tokenSecret, now: now(), ...(options.audience === undefined ? {} : { audience: options.audience }) });
       } catch (error) {
         throw Object.assign(error as Error, { reason: `${EXPIRED} ${(error as Error).message}` });
       }
       if (isBlocked(claims.sub, documentName)) throw Object.assign(new TokenError("too many rejected updates"), { reason: `${TOO_MANY} too many rejected updates` });
       // Taken before the access check: a revocation from here on is seen in beforeSync, before any content is sent.
       const seen = generation(claims.sub, documentName);
-      const level = await access(claims.sub, documentName);
+      const level = await access({ userId: claims.sub, workspaceId: claims.ws }, documentName);
       if (level !== "edit" && level !== "view") throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
       connectionConfig.readOnly = level === "view";
-      return { userId: claims.sub, exp: claims.exp, generation: seen };
+      return { userId: claims.sub, workspaceId: claims.ws, name: claims.name, exp: claims.exp, generation: seen };
     },
 
     async onLoadDocument({ document, documentName }) {
       let epoch: number;
       let stored: Awaited<ReturnType<typeof load>>;
       try {
+        // The body is made by the server on first open, never by a client (decision 0007, condition 1).
+        await createBody(pool, documentName, EMPTY_BODY);
         epoch = await acquire(pool, documentName);
         stored = await load(pool, documentName);
       } catch (error) {
@@ -323,6 +335,24 @@ export async function startPageServer(options: ServerOptions) {
         }
         throw closing(error.code, error.reason);
       }
+    },
+
+    /**
+     * Presence carries the identity from the token, never what the client claims (decision 0007 follow-up). Each
+     * connection may publish and remove only its own Yjs client's state: the first client id it publishes is its own.
+     */
+    async beforeHandleAwareness({ states, removedClients, connection, context }) {
+      if (connection === undefined || context?.userId === undefined) return;
+      for (const [clientId, state] of states) {
+        const own = presenceOwner.get(connection) ?? clientId;
+        presenceOwner.set(connection, own);
+        if (clientId !== own) {
+          states.delete(clientId);
+          continue;
+        }
+        state["user"] = { id: context.userId, name: context.name };
+      }
+      for (const clientId of removedClients) if (presenceOwner.get(connection) !== clientId) removedClients.delete(clientId);
     },
 
     async afterHandleMessage({ document }) {

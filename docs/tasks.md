@@ -57,7 +57,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [ ] Follow-up (M2): formula write endpoint, one-definition-per-property constraints, per-operation conflict results, tombstones and id remapping
 - [ ] **iOS install test.** Home Screen install, `persist()` granted, IndexedDB survives 8 days without use.
 - [ ] **Staging** with seeded demo data (M1 plan, PR 6).
-- [ ] **M1: the editor app**, from [the plan](design/m1-editor.md). Done so far: decision 0014 and the TipTap wrapper moved into `packages/editor`.
+- [ ] **M1: the editor app**, from [the plan](design/m1-editor.md). Done so far: decision 0014; the TipTap wrapper moved into `packages/editor`; `apps/sync` promoted from spike C with shared migrations (`packages/db`), tokens (`packages/tokens`), workspace access, first-open bodies and presence identity from the token.
 - [ ] **Non-code week-0 items:** counsel on the clean-room policy and trademark search; 10 design-partner interviews.
 
 ## After the beta

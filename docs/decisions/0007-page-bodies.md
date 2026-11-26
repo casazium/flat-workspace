@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-11-22
-- Evidence: [docs/spikes/spike-c-page-bodies.md](../spikes/spike-c-page-bodies.md), `spikes/page-bodies`
+- Evidence: [docs/spikes/spike-c-page-bodies.md](../spikes/spike-c-page-bodies.md), `spikes/page-bodies` (now `apps/sync`, M1)
 
 ## Context
 

@@ -2,11 +2,11 @@ import pg from "pg";
 
 /**
  * Page-body storage in Postgres (design 1.4): a snapshot per page plus an append-only log of Yjs updates,
- * compacted into the snapshot. One holder per page, fenced by an epoch on the page_body row.
+ * compacted into the snapshot. One holder per page, fenced by an epoch on the page_body row. The tables are created by
+ * `@workspace/db`'s migrations; a body belongs to a page row in `app.page`.
  */
 
-export const DEFAULT_DATABASE_URL = "postgres://spike:spike-local-only@127.0.0.1:54329/app";
-export const databaseUrl = (env: NodeJS.ProcessEnv = process.env): string => env["DATABASE_URL"] ?? DEFAULT_DATABASE_URL;
+export { databaseUrl, DEFAULT_DATABASE_URL, migrate, newPool } from "@workspace/db";
 
 export class PageNotFound extends Error {
   override name = "PageNotFound";
@@ -15,48 +15,6 @@ export class PageNotFound extends Error {
 /** This process no longer holds the page: another loaded it since. */
 export class Fenced extends Error {
   override name = "Fenced";
-}
-
-const MIGRATION = `
-CREATE SCHEMA IF NOT EXISTS page_bodies;
-CREATE TABLE IF NOT EXISTS page_bodies.page_body (
-  page_id      text PRIMARY KEY CHECK (length(trim(page_id)) > 0),
-  snapshot     bytea NOT NULL,
-  compacted_at timestamptz NOT NULL DEFAULT now(),
-  holder_epoch bigint NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS page_bodies.page_update (
-  seq        bigserial PRIMARY KEY,
-  page_id    text NOT NULL REFERENCES page_bodies.page_body (page_id) ON DELETE CASCADE,
-  update     bytea NOT NULL CHECK (length(update) > 0),
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-CREATE INDEX IF NOT EXISTS page_update_page ON page_bodies.page_update (page_id, seq);
-CREATE TABLE IF NOT EXISTS page_bodies.page_history (
-  page_id    text NOT NULL REFERENCES page_bodies.page_body (page_id) ON DELETE CASCADE,
-  taken_at   timestamptz NOT NULL DEFAULT clock_timestamp(),
-  snapshot   bytea NOT NULL,
-  expires_at timestamptz NOT NULL,
-  repaired   boolean NOT NULL DEFAULT false,
-  note       jsonb,
-  PRIMARY KEY (page_id, taken_at)
-);
-`;
-
-/** Create the schema if it doesn't exist. Safe to run concurrently and repeatedly. */
-export async function migrate(pool: pg.Pool): Promise<void> {
-  const client = await pool.connect();
-  try {
-    // Serialize concurrent migrations: CREATE ... IF NOT EXISTS can still race on the catalog.
-    await client.query("SELECT pg_advisory_lock(hashtext('page_bodies.migrate'))");
-    try {
-      await client.query(MIGRATION);
-    } finally {
-      await client.query("SELECT pg_advisory_unlock(hashtext('page_bodies.migrate'))");
-    }
-  } finally {
-    client.release();
-  }
 }
 
 const isConnectionError = (error: unknown): boolean =>
@@ -91,11 +49,20 @@ const requireId = (pageId: string) => {
   if (typeof pageId !== "string" || pageId.trim().length === 0) throw new RangeError("pageId must be a non-blank string");
 };
 
-/** Create a page's body with its first snapshot. Returns false if the body already exists (left untouched). */
+/**
+ * Create a page's body with its first snapshot. Returns false if the body already exists (left untouched), and throws
+ * PageNotFound if there is no page row for it.
+ */
 export async function createBody(pool: pg.Pool, pageId: string, snapshot: Uint8Array): Promise<boolean> {
   requireId(pageId);
-  const res = await pool.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2) ON CONFLICT DO NOTHING", [pageId, snapshot]);
-  return res.rowCount === 1;
+  try {
+    const res = await pool.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2) ON CONFLICT DO NOTHING", [pageId, snapshot]);
+    return res.rowCount === 1;
+  } catch (error) {
+    // A body belongs to a page row; without one there is no page.
+    if ((error as { code?: string }).code === "23503") throw new PageNotFound(`page ${pageId} doesn't exist`);
+    throw error;
+  }
 }
 
 /**
@@ -215,4 +182,3 @@ export async function logLength(pool: pg.Pool, pageId: string): Promise<number> 
   return Number(res.rows[0]!.n);
 }
 
-export const newPool = (url = databaseUrl(), max = 8): pg.Pool => new pg.Pool({ connectionString: url, max });
