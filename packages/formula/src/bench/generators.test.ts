@@ -13,6 +13,9 @@ const zeroWork = () => Object.fromEntries(Object.keys(WORK).map((key) => [key, 0
 // At the text cap, the shapes that take NFC's slow path or have the most work per code point.
 const CAP_SHAPES: TextShape[] = ["latin", "syllables", "emoji", "distinct", "combining", "hangul", "scrambled", "deep", "excluded", "tamil", "hindi", "maybeMiss", "greekTail", "syllableTail"];
 
+const GENERATOR_CHUNK = 10;
+const yieldToRunner = () => new Promise((resolve) => setTimeout(resolve, 0));
+
 /** Each generator's result kind (a value, or its error code) in one pass. */
 function resultKinds(size: number, shape: TextShape): Map<string, string> {
   const workload = buildWorkload(GENERATORS, size, shape);
@@ -47,12 +50,22 @@ describe("adversarial generators and work counters", () => {
     // 2,048 items reach the text cap (cut to 32,767 code points); 10,000 reach the List cap.
     for (const [size, shapes] of [[32, TEXT_SHAPES], [512, TEXT_SHAPES], [2048, CAP_SHAPES], [10_000, ["latin"]]] as const) {
       for (const shape of shapes) {
-        it(`keeps every cell's work within a fixed multiple of its fuel: ${size} items, ${shape} text`, () => {
-          const measured = measure(GENERATORS, size, shape);
-          expect(measured.size).toBe(GENERATORS.length);
-          const problems = [...measured].flatMap(([id, m]) => workViolations(m).map((problem) => `${id}: ${problem}`));
+        it(`keeps every cell's work within a fixed multiple of its fuel: ${size} items, ${shape} text`, async () => {
+          // A few generators at a time, yielding between them, so the test runner's worker can answer its messages: one
+          // pass over every generator at 10,000 items held a CI worker past Vitest's 60-second RPC timeout. Each cell's
+          // work is counted on its own, so splitting the pass doesn't change what is checked.
+          const problems: string[] = [];
+          let measuredCount = 0;
+          for (let i = 0; i < GENERATORS.length; i += GENERATOR_CHUNK) {
+            await yieldToRunner();
+            const measured = measure(GENERATORS.slice(i, i + GENERATOR_CHUNK), size, shape);
+            measuredCount += measured.size;
+            problems.push(...[...measured].flatMap(([id, m]) => workViolations(m).map((problem) => `${id}: ${problem}`)));
+          }
+          expect(measuredCount).toBe(GENERATORS.length);
           expect(problems).toEqual([]);
-        });
+          // Async now, so the default 20-second test timeout applies; a CI runner takes about 25 seconds here.
+        }, 300_000);
       }
     }
 
