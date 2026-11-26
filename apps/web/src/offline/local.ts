@@ -146,3 +146,21 @@ export function paintPreview(target: HTMLElement, doc: Y.Doc): boolean {
   target.replaceChildren(DOMSerializer.fromSchema(schema).serializeFragment(node.content, { document: target.ownerDocument }));
   return true;
 }
+
+/**
+ * The page's text as this device has it, for recovery when the server refuses it (step 8b): blocks separated by blank
+ * lines. A body that fails validation is read as raw text, so nothing typed is lost.
+ */
+export function recoverText(doc: Y.Doc): string {
+  try {
+    const node = yDocToDoc(doc);
+    return node.textBetween(0, node.content.size, "\n\n", (leaf) => (leaf.type.name === "hardBreak" ? "\n" : ""));
+  } catch {
+    return doc
+      .getXmlFragment(BODY)
+      .toString()
+      .replace(/<[^>]*>/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+  }
+}

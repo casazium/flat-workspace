@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { jsonToYDoc } from "@workspace/editor";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
@@ -77,14 +77,21 @@ describe("negative", () => {
     expect(made[0]!.closed).toBe(true);
   });
 
-  it("makes the editor read-only once the server refuses an edit", () => {
+  it("recovers from a refused edit once, keeping the text; a second refusal soon after makes the editor read-only", async () => {
     const { connect, made } = fakeConnector();
-    render(<PageEditor pageId="p_1" connect={connect} />);
+    render(<PageEditor pageId="p_refused" connect={connect} />);
+    Y.applyUpdate(made[0]!.doc, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content: [{ type: "paragraph", attrs: { id: "b_1" }, content: [{ type: "text", text: "typed here" }] }] })));
     act(() => made[0]!.set("open", true));
-    expect(editorDom()!.getAttribute("contenteditable")).toBe("true");
     act(() => made[0]!.set("rejected"));
+    await waitFor(() => expect(made).toHaveLength(2));
+    expect(made[1]!.doc).not.toBe(made[0]!.doc);
+    expect(screen.getByRole("alert").textContent).toContain("couldn't be saved");
+    act(() => made[1]!.set("open", true));
+    expect(editorDom()!.getAttribute("contenteditable")).toBe("true");
+    act(() => made[1]!.set("too-large"));
     expect(status().textContent).toBe(STATE_LABEL.rejected);
     expect(editorDom()!.getAttribute("contenteditable")).toBe("false");
+    expect(made).toHaveLength(2);
   });
 });
 

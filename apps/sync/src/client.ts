@@ -8,7 +8,11 @@ import type { ServerNote } from "./server.ts";
  * "saved" only when the server has confirmed the edits are in Postgres.
  */
 
-export type PageStatus = "connecting" | "open" | "rejected" | "revoked" | "expired" | "denied" | "closed";
+/** "too-large": this page tried to send an update over the server's limit; it stops rather than resend it forever. */
+export type PageStatus = "connecting" | "open" | "rejected" | "too-large" | "revoked" | "expired" | "denied" | "closed";
+
+/** The server's largest accepted update (apps/sync's gate default). A page never sends a message bigger than this. */
+export const MAX_UPDATE_BYTES = 8 * 1024 * 1024;
 
 /** The server's code, from the start of a close reason. */
 export const closeCode = (reason: string | undefined): number | null => {
@@ -37,7 +41,10 @@ export class PageHandle {
   private resyncTimer: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<() => void>();
 
-  constructor(socket: HocuspocusProviderWebsocket, pageId: string, token: TokenSource, doc = new Y.Doc()) {
+  private readonly maxBytes: number;
+
+  constructor(socket: HocuspocusProviderWebsocket, pageId: string, token: TokenSource, doc = new Y.Doc(), maxBytes = MAX_UPDATE_BYTES) {
+    this.maxBytes = maxBytes;
     this.doc = doc;
     this.socket = socket;
     this.provider = new HocuspocusProvider({
@@ -54,6 +61,13 @@ export class PageHandle {
       onAuthenticationFailed: ({ reason }) => this.onDenied(reason),
       onStateless: ({ payload }) => this.onNote(payload),
       onClose: ({ event }) => this.onClosed(event.reason),
+      // The provider can't hold a message back, so a page that sends one over the limit stops itself at once. The server
+      // then refuses it or drops the socket, and the other pages on the socket resync as after any drop.
+      onOutgoingMessage: ({ message }) => {
+        if (this.isStopped) return;
+        const bytes = message.toUint8Array().byteLength;
+        if (bytes > this.maxBytes) queueMicrotask(() => this.stop("too-large", `an update of ${bytes} bytes is over the ${this.maxBytes}-byte limit`));
+      },
     });
     this.provider.attach();
   }
@@ -78,7 +92,7 @@ export class PageHandle {
   }
 
   private get isStopped(): boolean {
-    return ["rejected", "revoked", "expired", "denied", "closed"].includes(this.status);
+    return ["rejected", "too-large", "revoked", "expired", "denied", "closed"].includes(this.status);
   }
 
   /**
@@ -210,8 +224,8 @@ export class PageSocket {
     this.socket = new HocuspocusProviderWebsocket({ url, ...backoff });
   }
 
-  open(pageId: string, token: TokenSource, doc?: Y.Doc): PageHandle {
-    return new PageHandle(this.socket, pageId, token, doc);
+  open(pageId: string, token: TokenSource, doc?: Y.Doc, maxBytes?: number): PageHandle {
+    return new PageHandle(this.socket, pageId, token, doc, maxBytes);
   }
 
   destroy(): void {

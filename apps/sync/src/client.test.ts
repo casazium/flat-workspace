@@ -2,7 +2,7 @@ import { testDatabase } from "@workspace/db/testing";
 import { DEV_SECRET } from "@workspace/tokens";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { PageSocket, type PageStatus } from "./client.ts";
-import { newPage, token, until } from "./harness.ts";
+import { newPage, storedText, token, until } from "./harness.ts";
 import { startPageServer, type PageServer } from "./server.ts";
 import { paragraph } from "./testkit.ts";
 
@@ -19,8 +19,8 @@ afterEach(async () => {
   sockets = [];
   await server.stop();
 });
-async function socket(): Promise<PageSocket> {
-  server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: () => "edit" });
+async function socket(gate?: { maxUpdateBytes: number }): Promise<PageSocket> {
+  server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: () => "edit", ...(gate === undefined ? {} : { gate }) });
   const s = new PageSocket(server.url);
   sockets.push(s);
   return s;
@@ -56,6 +56,24 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("stops a page that sends an update over the limit, once, while another page on the socket keeps saving", async () => {
+    const s = await socket({ maxUpdateBytes: 4_000 });
+    const big = await newPage(pool);
+    const small = await newPage(pool);
+    const heavy = s.open(big, token("alice"), undefined, 4_000);
+    const light = s.open(small, token("alice"), undefined, 4_000);
+    await until(() => heavy.status === "open" && light.status === "open", "both open");
+    heavy.doc.transact(() => heavy.doc.getXmlFragment("body").insert(0, [paragraph("b_big", "x".repeat(20_000))]));
+    await until(() => heavy.status === "too-large", "the heavy page stops");
+    expect(heavy.reason).toMatch(/over the 4000-byte limit/);
+    expect(heavy.resyncs).toBe(0);
+    light.doc.transact(() => light.doc.getXmlFragment("body").insert(0, [paragraph("b_small", "still saving")]));
+    await until(() => light.saved, "the other page saves");
+    expect(await storedText(pool, small)).toContain("still saving");
+    expect(await storedText(pool, big)).not.toContain("xxxx");
+  });
+
+
   it("reports a refused token as denied, and notifies", async () => {
     const s = await socket();
     const id = await newPage(pool);

@@ -1,7 +1,7 @@
 import { editingExtensions, mountEditor, RefStore } from "@workspace/editor/tiptap";
 import { useEffect, useRef, useState } from "react";
 import * as Y from "yjs";
-import { hasContent, isValidBody, paintPreview, type LocalCopy, type OpenLocal } from "../offline/local.ts";
+import { hasContent, isValidBody, paintPreview, recoverText, type LocalCopy, type OpenLocal } from "../offline/local.ts";
 import type { Connect, PageConnection } from "./connection.ts";
 import { MentionMenu } from "./MentionMenu.tsx";
 import { SlashMenu } from "./SlashMenu.tsx";
@@ -21,13 +21,15 @@ export const STATE_LABEL: Record<EditorState, string> = {
   saving: "Saving…",
   saved: "Saved",
   "no-access": "You don't have access to this page.",
-  rejected: "The server refused an edit. Reload the page to continue.",
+  rejected: "The server refused an edit again. Reload the page to continue.",
   "signed-out": "Your session has ended. Sign in again to keep editing.",
   invalid: "This page's content can't be shown.",
 };
 
 /** A token expiring mid-session closes the socket; reopen with a new one, but don't loop if every reopen fails. */
 export const MAX_REOPENS = 3;
+/** Recoveries allowed within this many milliseconds of the last one, before the page stops and asks for a reload. */
+export const RECOVERY_WINDOW_MS = 60_000;
 
 function stateOf(connection: PageConnection, online: boolean, local: boolean): EditorState {
   switch (connection.status) {
@@ -37,6 +39,7 @@ function stateOf(connection: PageConnection, online: boolean, local: boolean): E
     case "revoked":
       return "no-access";
     case "rejected":
+    case "too-large":
       return "rejected";
     case "expired":
       return "signed-out";
@@ -61,6 +64,11 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
   const preview = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<EditorState>("connecting");
   const [editor, setEditor] = useState<Editor | null>(null);
+  // Recovery (step 8b): text from this device that the server refused, kept for the person; and a counter that
+  // remounts the page from the server's copy.
+  const [recovered, setRecovered] = useState<string | null>(null);
+  const [generation, setGeneration] = useState(0);
+  const lastRecovery = useRef(0);
   const localName = local?.name;
   const openLocal = local?.open;
 
@@ -104,6 +112,23 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         connection = connect(pageId, doc);
         off = connection.onChange(update);
         setState("connecting");
+        return;
+      }
+      if ((connection.status === "rejected" || connection.status === "too-large") && Date.now() - lastRecovery.current > RECOVERY_WINDOW_MS) {
+        // The server refused what this device holds. Keep its text for the person, drop the local copy, and start
+        // again from the server's body. A second refusal soon after stops here instead of looping.
+        lastRecovery.current = Date.now();
+        const text = recoverText(doc);
+        disposed = true;
+        off();
+        connection.close();
+        editor?.destroy();
+        show(null);
+        clearPreview();
+        void (copy === null ? Promise.resolve() : copy.clear()).finally(() => {
+          setRecovered(text);
+          setGeneration((g) => g + 1);
+        });
         return;
       }
       if (connection.status === "open") {
@@ -166,7 +191,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
       const closed = doc;
       void (closing === null ? Promise.resolve() : closing.destroy()).finally(() => closed.destroy());
     };
-  }, [pageId, connect, refs, localName, openLocal]);
+  }, [pageId, connect, refs, localName, openLocal, generation]);
 
   const problem = state === "no-access" || state === "rejected" || state === "signed-out" || state === "invalid";
   return (
@@ -174,6 +199,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
       <p className={problem ? "save-state problem" : state === "offline" ? "save-state offline" : "save-state"} role="status" aria-live="polite" data-state={state}>
         {STATE_LABEL[state]}
       </p>
+      {recovered === null ? null : <Recovered text={recovered} pageId={pageId} onDismiss={() => setRecovered(null)} />}
       <div ref={host} className="editor" hidden={state === "no-access" || state === "invalid"} />
       <div ref={preview} className="editor preview" aria-hidden="true" hidden={state === "no-access" || state === "invalid"} />
       {editor === null ? null : (
@@ -183,5 +209,43 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         </>
       )}
     </section>
+  );
+}
+
+/** What the server refused, kept for the person: they can download or copy it, then dismiss it. */
+function Recovered({ text, pageId, onDismiss }: { text: string; pageId: string; onDismiss: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `${pageId}-from-this-device.txt`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 0);
+  };
+  const copy = () => {
+    void navigator.clipboard?.writeText(text).then(
+      () => setCopied(true),
+      () => setCopied(false),
+    );
+  };
+  return (
+    <div className="recovered" role="alert">
+      <p>
+        Some edits on this device couldn't be saved, so the page was reloaded from the server. The text this device had is
+        kept here until you dismiss it.
+      </p>
+      <div className="actions">
+        <button type="button" onClick={download}>
+          Download the text
+        </button>
+        <button type="button" onClick={copy}>
+          {copied ? "Copied" : "Copy the text"}
+        </button>
+        <button type="button" className="link" onClick={onDismiss}>
+          Dismiss
+        </button>
+      </div>
+    </div>
   );
 }

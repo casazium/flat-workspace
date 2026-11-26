@@ -33,6 +33,9 @@ Page bodies are Yjs documents in our schema. The proposal requires an update log
 3. **Budget memory:** the shadow doubles memory per loaded page (about 35 MB for a 5,000-block page). Unload idle pages, and measure before sizing servers.
 4. **Measure load time in production.** It is at the edge of its 100 ms target here (p95 98–107 ms).
 5. **M1 follow-ups:** presence identity from the authenticated context; recovery for a client with unresolvable local content; split-and-retry for offline edits over 8 MB; re-anchoring comments after a repair.
+   - Update, 2026-11-26 (M1 step 8b): recovery is built. When the server refuses what a device holds, or a page's update is over the limit, the client keeps that text for the person to download or copy and reloads the page from the server.
+   - The client now stops a page that sends an oversized update, where before it resent it forever.
+   - **Split-and-retry is closed by the product owner:** recovery covers the 8 MB case for M1, since nothing typed is lost. Revisit if real use produces offline edits that large.
 
 ## Consequences
 

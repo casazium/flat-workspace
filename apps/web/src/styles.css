@@ -128,3 +128,6 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .save-state.offline { color: var(--ink); }
 .editor.preview:empty { display: none; }
 .editor.preview { pointer-events: none; }
+.recovered { border: 1px solid var(--warn); border-radius: 8px; padding: 12px 14px; margin: 0 0 16px; }
+.recovered p { margin: 0 0 8px; }
+.recovered .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }

@@ -113,6 +113,11 @@ Each is a small pull request that leaves the repository buildable and tested, wi
        - the first paint from the validated local copy through the serializer, with no stored HTML;
        - a session snapshot, so the workspace opens offline.
      - **8b:** recovery and split-and-retry.
+       - As built, recovery:
+         - When the server refuses what a device holds (4422), or a page's update is over the 8 MB limit, the page keeps the device's text for the person to download or copy, deletes the local copy, and reloads from the server.
+         - A second refusal within a minute stops instead of looping.
+         - The client now stops a page that sends an oversized update (`too-large`). Before, the server's 1009 close made it resync and resend forever.
+       - Split-and-retry is not built: the product owner closed it with recovery, which keeps the text, so nothing is lost (decision 0007).
 9. **Partial mounting.**
    - Built to the design from PR 5, measured at 4× throttle against decision 0005's 400 ms target.
    - **Time box: 15 working days.** If it misses, M1 ships on the full mount, and decision 0005 is revisited and updated, as its "Revisit if" requires.
