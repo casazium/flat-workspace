@@ -59,12 +59,51 @@ Measurements: 5,000 blocks, 4× CPU throttle, Chromium, 5 runs, median / p90 int
 
 **Neither run is trustworthy.** A self-hosted GitHub Actions runner was running another project's tests on this machine at full CPU during the second run, and likely during the first: decision 0005 measured the full mount at 450–580 ms.
 
-Two things hold either way:
+**Quiet-machine re-measurement (2026-11-27).** The `license` runner was paused, the other three self-hosted runners were idle (no jobs ran), and the load average was 2.5–2.9. Same setup, two runs of five:
+
+| Mode | Interactive, median / p90 | Build editor | Layout and paint |
+| --- | --- | --- | --- |
+| Full mount | 566 / 637 ms; 576 / 588 ms | 263 ms | 190 ms |
+| Full mount, content-visibility | 435 / 475 ms; 431 / 437 ms | 190 ms | 135 ms |
+| Cached first paint, content-visibility | 487 / 531 ms (first paint 30 ms) | 188 ms | 149 ms |
+| Partial | 700 / 722 ms; 649 / 676 ms | 440 ms | 132 ms |
+| Partial, content-visibility | 532 / 568 ms; 547 / 622 ms | 332 ms | 89 ms |
+
+Partial mounting was **slower** than the full mount with content-visibility, by about 100 ms: it cut layout and paint by a third (135 to 89 ms), but building the editor rose from 190 to 332 ms.
+
+**The cause, from a profile.** Each dormant block carried a node decoration, 4,800 of them on this page. ProseMirror keeps a node's decorations in one list and scans the whole list once per child, both when building the set (`takeSpansForNode`) and when rendering (`DecorationSet.forChild`), so the cost was quadratic: about 195 ms of the build, at a 4× throttle.
+
+**The fix.** Sleeping blocks are now a set of block ids in the plugin state. A node view checks its own id, in constant time, and the transaction that wakes a block gives it a node decoration for that one update, so ProseMirror redraws just that block; the next transaction drops it. One behaviour changed: a remote edit to a dormant block no longer wakes it, since the block keeps its id; it shows the new text, still dormant. Blocks without an id never sleep.
+
+**After the fix (2026-11-27, load average 2.7–5, no runner jobs).** Same setup, five runs:
+
+| Mode | Interactive, median / p90 | Build editor | Layout and paint |
+| --- | --- | --- | --- |
+| Full mount | 592 / 685 ms | 283 ms | 189 ms |
+| Full mount, content-visibility | 424 / 432 ms | 184 ms | 129 ms |
+| Cached first paint, content-visibility | 443 / 446 ms (first paint 26 ms) | 175 ms | 129 ms |
+| Partial | 422 / 428 ms | 191 ms | 117 ms |
+| **Partial, content-visibility** | **326 / 333 ms** | 123 ms | 91 ms |
+| **Cached first paint, partial, content-visibility** | **340 / 349 ms (first paint 26 ms)** | 111 ms | 92 ms |
+
+Partial mounting with content-visibility is now about 100 ms faster than the full mount with content-visibility, and with the cached first paint it meets both targets (150 ms first paint, 400 ms interactive) at a 4× throttle. An earlier run during another project's test suite gave the same order (334 against 482 ms).
+
+Keystroke to painted frame, median / p90, three runs each:
+
+| Position | Full mount | Partial |
+| --- | --- | --- |
+| Top | 24.8 / 27.5 ms | 18.9 / 21.8 ms |
+| Middle | 29.3 / 31.3 ms | 22.8 / 26.3 ms |
+| End | 34.3 / 36.7 ms | 26.1 / 28.8 ms |
+
+Typing is faster with partial mounting on, not slower: the per-edit work is now a lookup in the id set and the blocks near the selection, with no decorations to map.
+
+Two things held in the earlier runs:
 - Partial mounting halves layout and paint, from about 250 ms to 130 ms.
 - About 320–390 ms goes to building the editor, which partial mounting doesn't reach. That time is converting Yjs to ProseMirror (done twice, once to validate and once in the binding) and initialising TipTap.
 
 Next, within the 15-day time box:
-1. Re-measure on a quiet machine, or a CI runner with nothing else on it.
-2. Convert Yjs to ProseMirror once: validate the binding's own result instead of converting separately, which saves about 60 ms.
-3. Measure keystroke latency with partial mounting on. Mapping the dormant marks on every edit could cost time on long pages.
-4. Turn it on in the app only if it beats the full mount with content-visibility.
+1. ~~Re-measure on a quiet machine.~~ Done, above.
+2. ~~Measure keystroke latency with partial mounting on.~~ Done, above: faster than the full mount.
+3. Turn it on in the app (`editingExtensions({ partial: {} })` in `apps/web`), with content-visibility, and check scrolling, search and the e2e suite with it on. It now beats the full mount with content-visibility, the condition set here.
+4. Convert Yjs to ProseMirror once: validate the binding's own result instead of converting separately, which saves about 60 ms. No longer needed for the target, but still worth it.

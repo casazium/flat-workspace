@@ -6,7 +6,7 @@ import * as Y from "yjs";
 import { jsonToYDoc, yDocToDoc } from "../index.ts";
 import { editingExtensions } from "./editing.ts";
 import { mountEditor } from "./mount.ts";
-import { dormantCount, initialState, wakeBlocks } from "./partial.ts";
+import { dormantCount, initialState, partialKey, wakeBlocks } from "./partial.ts";
 import { press, typeText } from "./testing.ts";
 
 const editors: Editor[] = [];
@@ -77,15 +77,15 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
-  it("shows a remote edit to a dormant block by waking just that block", () => {
+  it("shows a remote edit to a dormant block as its new text, keeping it and its neighbours dormant", () => {
     const { editor, ydoc } = mount(many(8), 2);
     const remote = new Y.Doc();
     Y.applyUpdate(remote, Y.encodeStateAsUpdate(ydoc));
     const target = remote.getXmlFragment("body").get(6) as Y.XmlElement;
     (target.get(0) as Y.XmlText).insert(0, "edited ");
     Y.applyUpdate(ydoc, Y.encodeStateAsUpdate(remote, Y.encodeStateVector(ydoc)));
-    // The binding replaces an edited block whole, which drops its dormant mark; its neighbours stay dormant.
-    expect(top(editor)[6]).toBe("edited block 6");
+    // The binding replaces an edited block whole; its id, and so its dormancy, carry over.
+    expect(top(editor)[6]).toBe("~edited block 6");
     expect(top(editor)[5]).toBe("~block 5");
     expect(top(editor)[7]).toBe("~block 7");
   });
@@ -97,6 +97,31 @@ describe("edge cases", () => {
     press(editor, "Enter");
     typeText(editor, "new");
     expect(top(editor)[7]).toBe("block 6");
+  });
+
+  it("keeps a short page fully rendered as it grows past the budget", () => {
+    const { editor } = mount(many(3), 3);
+    editor.view.dispatch(editor.state.tr.setSelection(TextSelection.create(editor.state.doc, startOf(editor, 2) + 1)));
+    for (let i = 0; i < 4; i++) press(editor, "Enter");
+    expect(editor.state.doc.childCount).toBe(7);
+    expect(dormantCount(editor.view)).toBe(0);
+  });
+
+  it("ignores wake requests outside the page, for awake blocks, and for blocks without an id", () => {
+    const noId = { type: "paragraph", content: [{ type: "text", text: "no id" }] };
+    const { editor } = mount([...many(6), noId, para(7)], 2);
+    // Blocks 0 and 1 are the budget, 2 wakes with the cursor at the top; the id-less block never sleeps; 3, 4, 5 and 7 do.
+    expect(top(editor).slice(5)).toEqual(["~block 5", "no id", "~block 7"]);
+    const before = partialKey.getState(editor.state)!.dormant;
+    wakeBlocks(editor.view, [-1, editor.state.doc.content.size + 5, startOf(editor, 0), startOf(editor, 6)]);
+    expect(partialKey.getState(editor.state)!.dormant).toBe(before);
+    expect(dormantCount(editor.view)).toBe(4);
+    // The wake mark lasts one transaction: the next one leaves no decorations behind.
+    wakeBlocks(editor.view, [startOf(editor, 7)]);
+    expect(partialKey.getState(editor.state)!.waking.find().length).toBe(1);
+    editor.view.dispatch(editor.state.tr);
+    expect(partialKey.getState(editor.state)!.waking.find().length).toBe(0);
+    expect(top(editor)[7]).toBe("block 7");
   });
 
   it("selects all and copies the whole page, dormant blocks included", () => {
