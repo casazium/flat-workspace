@@ -117,6 +117,28 @@ test.describe("edge cases", () => {
     await expect(page.locator('.ProseMirror a[href*="javascript"]')).toHaveCount(0);
   });
 
+  test("partial mode wakes dormant blocks as they scroll into view, and typing at the end lands in real content", async ({ page }) => {
+    expect(await open(page, "mode=partial&blocks=1000")).toBe("ready");
+    const dormant = () => page.locator(".ProseMirror > .dormant").count();
+    const before = await dormant();
+    expect(before).toBeGreaterThan(700);
+    // Scroll halfway down: the block at the centre of the screen must render in full, not as dormant text.
+    await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight / 2));
+    await expect
+      .poll(() =>
+        page.evaluate(() => {
+          const hit = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+          const block = hit?.closest(".ProseMirror > *");
+          return block === null || block === undefined ? "none" : block.classList.contains("dormant") ? "dormant" : "awake";
+        }),
+      )
+      .toBe("awake");
+    expect(await dormant()).toBeLessThan(before);
+    await page.evaluate(() => (window as unknown as { bench: Bench }).bench.focusAt("end"));
+    await page.keyboard.type("THE-END");
+    await expect(page.locator(".ProseMirror > p").last()).toContainText("THE-END");
+  });
+
   test("content-visibility mode renders the same page", async ({ page }) => {
     expect(await open(page, "mode=cached&blocks=500&cv=1")).toBe("ready");
     await expect(page.locator(".ProseMirror > *")).toHaveCount(500);

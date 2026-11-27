@@ -96,6 +96,26 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  // Partial mounting is on in the app (docs/design/partial-mounting.md): blocks past the first 200 start dormant.
+  const longPage = (blocks: number) => {
+    const { connect, made } = fakeConnector();
+    render(<PageEditor pageId="p_long" connect={connect} />);
+    const content = Array.from({ length: blocks }, (_, i) => ({ type: "paragraph", attrs: { id: `b_${i}` }, content: [{ type: "text", text: `block ${i}` }] }));
+    Y.applyUpdate(made[0]!.doc, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content })));
+    act(() => made[0]!.set("open", true));
+    return editorDom()!.querySelectorAll(":scope > .dormant");
+  };
+
+  it("renders a long page partially: blocks past the first 200 are dormant text until woken", () => {
+    const dormant = longPage(201);
+    expect(dormant).toHaveLength(1);
+    expect(dormant[0]!.textContent).toBe("block 200");
+  });
+
+  it("renders a page of exactly 200 blocks in full", () => {
+    expect(longPage(200)).toHaveLength(0);
+  });
+
   it(`stops reopening after ${MAX_REOPENS} expiries in a row and asks to sign in again`, () => {
     const { connect, made } = fakeConnector();
     render(<PageEditor pageId="p_1" connect={connect} />);

@@ -89,7 +89,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
     const mount = (): boolean => {
       if (editor !== null || host.current === null) return true;
       try {
-        show(mountEditor({ element: host.current, ydoc: doc, extensions: editingExtensions({ refs, openPage: (id) => opener.current(id) }) }));
+        show(mountEditor({ element: host.current, ydoc: doc, extensions: editingExtensions({ refs, openPage: (id) => opener.current(id), partial: {} }) }));
         clearPreview();
         return true;
       } catch {
