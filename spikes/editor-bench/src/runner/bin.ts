@@ -4,6 +4,7 @@ import { formatReport, latencyRows, loadRows, type LatencySample, type Sample } 
 // Spike A browser benchmark. Needs `pnpm preview` running on :4317.
 // Usage: node src/runner/bin.ts [runs] [blocks] [cpuThrottle]
 // cpuThrottle > 1 slows Chromium's CPU through DevTools (4 ≈ a mid-range phone) and skips WebKit, which has no equivalent.
+// MODES picks the load modes (default all); LATENCY_MODE the mode keystrokes are timed in (default tiptap).
 const runs = Number(process.argv[2] ?? 10);
 const blocks = Number(process.argv[3] ?? 5000);
 const throttle = Number(process.argv[4] ?? 1);
@@ -37,7 +38,7 @@ for (const [name, type] of browsers) {
     }
   }
   const page = await newPage(browser, name);
-  await page.goto(`${base}/?mode=tiptap&blocks=${blocks}`);
+  await page.goto(`${base}/?mode=${process.env["LATENCY_MODE"] ?? "tiptap"}&blocks=${blocks}`);
   await page.waitForFunction(() => document.body.dataset["state"] === "ready", undefined, { timeout: 60_000 });
   for (const position of ["top", "middle", "end"]) {
     await page.evaluate((w) => {

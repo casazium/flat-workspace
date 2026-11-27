@@ -6,9 +6,10 @@ import { Decoration, DecorationSet, type EditorView, type NodeView, type NodeVie
 /**
  * Partial mounting (M1 plan, step 9; docs/design/partial-mounting.md). On a long page, top-level blocks past a budget
  * start dormant: their plain text in one element, sized by `content-visibility`, instead of ProseMirror's full DOM.
- * A block wakes, and renders fully, as it nears the viewport or the selection. Which blocks are awake is kept as node
- * decorations, so it follows the blocks through every edit; waking changes a decoration, and ProseMirror re-renders
- * just that block. The document, the Yjs binding, undo and block ids are the same whether a block is awake or not.
+ * A block wakes, and renders fully, as it nears the viewport or the selection. Which blocks sleep is kept as a set of
+ * block ids, which follow the blocks through every edit; the transaction that wakes a block gives it a decoration for
+ * that one update, so ProseMirror re-renders just that block. The document, the Yjs binding, undo and block ids are the
+ * same whether a block is awake or not.
  */
 export const partialKey = new PluginKey<PartialState>("partialMount");
 
@@ -17,20 +18,25 @@ export const DEFAULT_BUDGET = 200;
 /** Blocks woken on each side of the one the selection enters, so arrow keys land in real content. */
 export const NEIGHBOURS = 2;
 
-/** `decided`: whether the page is long was settled. The editor starts on a placeholder and the Yjs binding fills it in
- * one transaction, so the decision waits for the first change to the document. */
-/** `decided`: whether the page is long was settled. The editor starts on a placeholder and the Yjs binding fills it in
- * one transaction, so the decision waits for the first change to the document. `dormant` marks the sleeping blocks:
- * a node view tells from its own decorations whether to sleep, without looking up its position, which is linear in
- * the page's length and made mounting quadratic. */
-type PartialState = { active: boolean; decided: boolean; dormant: DecorationSet };
+/**
+ * `decided`: whether the page is long was settled. The editor starts on a placeholder and the Yjs binding fills it in
+ * one transaction, so the decision waits for the first change to the document.
+ * `dormant`: ids of the sleeping blocks. A node view tells from its own id whether to sleep, in constant time. (Earlier
+ * versions marked the sleeping blocks with node decorations; ProseMirror scans a node's decorations once per child, so
+ * thousands of them made mounting quadratic: about 200 ms on 5,000 blocks at a 4x CPU throttle.)
+ * `waking`: the blocks this transaction woke, marked so ProseMirror redraws them; empty again on the next transaction.
+ */
+type PartialState = { active: boolean; decided: boolean; dormant: ReadonlySet<string>; waking: DecorationSet };
 type PartialMeta = { wake: number[] };
 
-const isDormant = (decorations: readonly Decoration[]) => decorations.some((d) => (d.spec as { dormant?: boolean }).dormant === true);
+const NONE: ReadonlySet<string> = new Set();
+const idOf = (node: PMNode): string | undefined => (typeof node.attrs["id"] === "string" ? node.attrs["id"] : undefined);
 
-function dormantAt(pos: number, node: PMNode): Decoration {
-  return Decoration.node(pos, pos + node.nodeSize, {}, { dormant: true });
-}
+/** Whether a block renders dormant in the given state. */
+const sleeps = (state: EditorState, node: PMNode): boolean => {
+  const id = idOf(node);
+  return id !== undefined && partialKey.getState(state)?.dormant.has(id) === true;
+};
 
 /** Starts of the top-level blocks the selection touches, with their neighbours, found without scanning the page. */
 function selectedStarts(state: EditorState): number[] {
@@ -56,21 +62,30 @@ function selectedStarts(state: EditorState): number[] {
   return starts;
 }
 
-/** Removes the dormant mark from the blocks starting at the given positions. */
-function wake(set: DecorationSet, starts: readonly number[]): DecorationSet {
-  if (starts.length === 0) return set;
-  const wanted = new Set(starts);
-  const found = set.find(Math.min(...starts), Math.max(...starts) + 1, (spec) => spec.dormant === true).filter((d) => wanted.has(d.from));
-  return found.length === 0 ? set : set.remove(found);
+/** Wakes the dormant blocks starting at the given positions: drops their ids, and marks them for one redraw. */
+function wake(doc: PMNode, dormant: ReadonlySet<string>, starts: readonly number[]): { dormant: ReadonlySet<string>; marks: Decoration[] } {
+  let next = dormant;
+  const marks: Decoration[] = [];
+  for (const pos of starts) {
+    if (pos < 0 || pos >= doc.content.size) continue;
+    const node = doc.nodeAt(pos);
+    const id = node === null ? undefined : idOf(node);
+    if (node === null || id === undefined || !next.has(id)) continue;
+    if (next === dormant) next = new Set(dormant);
+    (next as Set<string>).delete(id);
+    marks.push(Decoration.node(pos, pos + node.nodeSize, {}, { waking: true }));
+  }
+  return { dormant: next, marks };
 }
 
 export function initialState(doc: PMNode, budget: number, decided = true): PartialState {
-  if (doc.childCount <= budget) return { active: false, decided, dormant: DecorationSet.empty };
-  const marks: Decoration[] = [];
-  doc.forEach((node, offset, index) => {
-    if (index >= budget) marks.push(dormantAt(offset, node));
+  if (doc.childCount <= budget) return { active: false, decided, dormant: NONE, waking: DecorationSet.empty };
+  const dormant = new Set<string>();
+  doc.forEach((node, _offset, index) => {
+    const id = idOf(node);
+    if (index >= budget && id !== undefined) dormant.add(id);
   });
-  return { active: true, decided: true, dormant: DecorationSet.create(doc, marks) };
+  return { active: true, decided: true, dormant, waking: DecorationSet.empty };
 }
 
 /** Wakes top-level blocks by their start positions; for the viewport observer, and for tests. */
@@ -85,7 +100,12 @@ const dormantText = (node: PMNode) => node.textBetween(0, node.content.size, "\n
  * A dormant top-level block: its text in a div, which the browser can skip laying out while off screen. It has no
  * content DOM, so ProseMirror builds nothing inside it. It wakes when it enters the observed margin.
  */
-function dormantView(node: PMNode, observe: (dom: HTMLElement, getPos: () => number | undefined) => () => void, getPos: () => number | undefined): NodeView {
+function dormantView(
+  node: PMNode,
+  view: EditorView,
+  observe: (dom: HTMLElement, getPos: () => number | undefined) => () => void,
+  getPos: () => number | undefined,
+): NodeView {
   let current = node;
   const dom = document.createElement("div");
   dom.className = "dormant";
@@ -95,8 +115,8 @@ function dormantView(node: PMNode, observe: (dom: HTMLElement, getPos: () => num
   const stop = observe(dom, getPos);
   return {
     dom,
-    update(next, decorations) {
-      if (next.type !== current.type || !isDormant(decorations)) return false;
+    update(next) {
+      if (next.type !== current.type || !sleeps(view.state, next)) return false;
       current = next;
       // A remote edit to a dormant block: show its new text, still without building its DOM.
       dom.textContent = dormantText(next);
@@ -152,8 +172,8 @@ export const PartialMount = Extension.create<PartialOptions>({
             });
             for (const name of new Set([...blockTypes, ...Object.keys(views)])) {
               nodeViews[name] = (node, view, getPos, decorations, inner) => {
-                // Only top-level blocks ever carry the dormant mark, so no position lookup is needed here.
-                if (isDormant(decorations)) return dormantView(node, observe, getPos as () => number | undefined);
+                // Only top-level blocks' ids are ever dormant, so no position lookup is needed here.
+                if (sleeps(view.state, node)) return dormantView(node, view, observe, getPos as () => number | undefined);
                 const own = views[name];
                 return own === undefined ? (undefined as unknown as NodeView) : own(node, view, getPos, decorations, inner);
               };
@@ -163,27 +183,27 @@ export const PartialMount = Extension.create<PartialOptions>({
           apply(tr: Transaction, prev, _old, state) {
             // The first change brings the real body (or is the first edit of a new page): decide once, then keep it, so a
             // page that grows past the budget while being written stays fully rendered.
-            let dormant: DecorationSet;
+            let base: PartialState;
             if (!prev.decided) {
               if (!tr.docChanged) return prev;
-              const decided = initialState(state.doc, budget, true);
-              if (!decided.active) return decided;
-              // Already placed on the new document: nothing to map.
-              dormant = decided.dormant;
+              base = initialState(state.doc, budget, true);
+              if (!base.active) return base;
             } else if (!prev.active) {
               return prev;
             } else {
-              dormant = prev.dormant.map(tr.mapping, tr.doc);
+              base = prev;
             }
             const meta = tr.getMeta(partialKey) as PartialMeta | undefined;
-            if (meta !== undefined) dormant = wake(dormant, meta.wake);
             // The selection never sits in a dormant block: wake it, and its neighbours, before it renders.
-            dormant = wake(dormant, selectedStarts(state));
-            return { active: true, decided: true, dormant };
+            const starts = meta === undefined ? selectedStarts(state) : [...meta.wake, ...selectedStarts(state)];
+            const { dormant, marks } = wake(state.doc, base.dormant, starts);
+            const waking = marks.length === 0 ? DecorationSet.empty : DecorationSet.create(state.doc, marks);
+            if (dormant === prev.dormant && waking === DecorationSet.empty && prev.waking === DecorationSet.empty && prev.decided) return prev;
+            return { active: true, decided: true, dormant, waking };
           },
         },
         props: {
-          decorations: (state) => partialKey.getState(state)?.dormant,
+          decorations: (state) => partialKey.getState(state)?.waking,
           nodeViews,
         },
         view(view) {
