@@ -105,5 +105,24 @@ Two things held in the earlier runs:
 Next, within the 15-day time box:
 1. ~~Re-measure on a quiet machine.~~ Done, above.
 2. ~~Measure keystroke latency with partial mounting on.~~ Done, above: faster than the full mount.
-3. Turn it on in the app (`editingExtensions({ partial: {} })` in `apps/web`), with content-visibility, and check scrolling, search and the e2e suite with it on. It now beats the full mount with content-visibility, the condition set here.
+3. ~~Turn it on in the app.~~ Done: `apps/web` passes `partial: {}`. See "On in the app" below.
 4. Convert Yjs to ProseMirror once: validate the binding's own result instead of converting separately, which saves about 60 ms. No longer needed for the target, but still worth it.
+
+## On in the app (2026-11-27)
+
+`apps/web` mounts pages with `editingExtensions({ partial: {} })`: blocks past the first 200 start dormant.
+
+**Content-visibility stays on dormant blocks only**, as `apps/web/src/styles.css` already had it. Putting it on every top-level block, as the bench's `cv=1` does, broke typing in the app: in Chromium and WebKit, keystrokes typed quickly right after a Markdown shortcut made a new block landed in the wrong place, and the M1 end-to-end test failed. Dormant blocks never hold the cursor, so they are safe.
+
+Timed in the bench with the app's rule written into the page (5,000 blocks, 4× throttle, five runs, median):
+
+| CSS | Interactive | Build editor | Layout and paint |
+| --- | --- | --- | --- |
+| Partial, no content-visibility | 425 ms | 190 ms | 117 ms |
+| **Partial, content-visibility on dormant blocks (the app)** | **330 ms** | 138 ms | 77 ms |
+| Partial, content-visibility on every block | 335 ms | 125 ms | 95 ms |
+| Full mount, content-visibility on every block | 432 ms | 187 ms | 133 ms |
+
+The app's rule is as fast as content-visibility everywhere. (A style added from a Playwright init script is dropped while the page parses, and one added at `DOMContentLoaded` lands mid-mount and forces a full layout; the rule has to be in the HTML, which the script did by rewriting the page response.)
+
+Waking on scroll uses IntersectionObserver, which the unit tests' DOM lacks, so the bench's end-to-end suite checks it in Chromium and WebKit: scrolling halfway down a 1,000-block page wakes the block in view, and typing at the end lands in real content.

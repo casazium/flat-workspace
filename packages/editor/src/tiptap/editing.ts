@@ -11,8 +11,8 @@ import { MarkdownShortcuts } from "./shortcuts.ts";
 import { SlashCommands } from "./slash.ts";
 
 /**
- * `partial`: render long pages partially (step 9). It now measures faster than the full mount (docs/design/partial-mounting.md,
- * "Progress"), but stays off by default until the app turns it on and is checked with it; pass `{}` or a budget to turn it on.
+ * `partial`: render long pages partially (step 9; docs/design/partial-mounting.md). Off by default here; `apps/web` turns
+ * it on with `{}`. Pass a budget to change how many blocks render in full at mount.
  */
 export type EditingOptions = { refs?: RefStore; openPage?: (pageId: string) => void; now?: () => Date; partial?: false | { budget?: number; margin?: string } };
 
