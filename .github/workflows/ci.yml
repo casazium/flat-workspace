@@ -4,9 +4,14 @@ on:
   push:
     branches: [main]
   pull_request:
+  # Weekly, the formula suite runs whatever changed (see the formula job), so nothing it depends on drifts unnoticed.
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
 
 jobs:
   check:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -29,19 +34,46 @@ jobs:
 
   formula:
     runs-on: ubuntu-latest
-    # The suite itself takes about 19 minutes on a hosted runner, most of it in the fuel-table benchmarks.
+    # The suite itself takes about 19 minutes on a hosted runner, most of it in the fuel-table benchmarks, so it runs
+    # only when something it depends on changed, on the weekly schedule, or when started by hand. The job always
+    # reports, so a required check is never left waiting; its typecheck runs in the check job either way.
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+        with:
+          fetch-depth: 0
+      - name: Decide whether the formula suite needs to run
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          # A new branch pushed to main has no "before" commit: run, to be safe.
+          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed=$(git diff --name-only "$(git merge-base "$BASE" "$HEAD")" "$HEAD")
+          echo "$changed"
+          if echo "$changed" | grep -qE '^(packages/(formula|schema)/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.nvmrc$|tsconfig\.base\.json$|vitest\.shared\.ts$|turbo\.json$|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            echo "Nothing the formula package depends on changed; skipping its suite." >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: pnpm/action-setup@v6
+      - if: steps.scope.outputs.run == 'true'
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @workspace/formula test
+      - if: steps.scope.outputs.run == 'true'
+        run: pnpm install --frozen-lockfile
+      - if: steps.scope.outputs.run == 'true'
+        run: pnpm --filter @workspace/formula test
 
   e2e:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # The web app's end-to-end tests run all three services against this Postgres (apps/web/e2e/stack.ts).
