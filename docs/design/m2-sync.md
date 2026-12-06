@@ -1,6 +1,6 @@
 # M2: sync, auth and permissions
 
-Status: **draft for review (2026-12-06). Not approved.** Revised the same day from [research on its five open questions](../research/m2-open-questions.md): Google sign-in plus emailed codes instead of passwords, the write contract's generic part, a personal Private section, a guest stream that stays within PowerSync's bucket limit, legacy members kept for mentions, and read-only links. Milestone M2 of [proposal v3](../research/proposal-v3.md) ("Build plan": rows sync with permission scopes; two clients merge offline edits; guest rules enforced on the server; revocation purges). It builds on [0006](../decisions/0006-row-sync-powersync.md) (PowerSync, self-hosted, Postgres storage), [0007](../decisions/0007-page-bodies.md) (page bodies through Hocuspocus) and the M1 services ([m1-editor.md](m1-editor.md)).
+Status: **draft for review (2026-12-06). Not approved.** Revised the same day from [research on its five open questions](../research/m2-open-questions.md): Google sign-in plus emailed codes instead of passwords, the write contract's generic part, a personal Private section, a guest stream that stays within PowerSync's bucket limit, legacy members kept for mentions, and read-only links. Revised again from an independent review (Opus): an upload connector that can't block revocation, access changes serialized per workspace, PR 5 split so every PR leaves the app working, revocation notices that fit and reach connections still opening, presence refused from and kept from link viewers, purge by reconciliation, guests who don't see other guests, and the deployment and CI wiring PowerSync needs. Milestone M2 of [proposal v3](../research/proposal-v3.md) ("Build plan": rows sync with permission scopes; two clients merge offline edits; guest rules enforced on the server; revocation purges). It builds on [0006](../decisions/0006-row-sync-powersync.md) (PowerSync, self-hosted, Postgres storage), [0007](../decisions/0007-page-bodies.md) (page bodies through Hocuspocus) and the M1 services ([m1-editor.md](m1-editor.md)).
 
 ## Goal
 
@@ -53,15 +53,21 @@ M2 builds the row-sync path that M3's databases then use. M3 adds tables to it; 
 ### Accounts and tokens
 
 - Better Auth's tables (`auth.user`, `auth.session`, `auth.account`, `auth.verification`) live in their own schema. Its SQL is generated once and committed as our migration, its runtime schema validation is off, and CI runs its schema check against our migrations. Its session cookie is the browser's session with `apps/server`.
-- **Better Auth is pinned at 1.7.16 or later** (its November 2026 release fixed 12 advisories), and its advisory feed is watched; expect a patch upgrade about once a month.
+- **Better Auth is pinned to an exact version** chosen in decision 0017 after reading the patched ranges in its GitHub advisories (1.7.29 was current on 2026-11-28; the November release alone fixed 12). Its advisory feed is watched; expect a patch upgrade about once a month.
+- **Hardening:**
+  - Its cookie cache is off: one November advisory let revoked sessions stay valid through it.
+  - Its rate-limit state is kept in Postgres, not in memory, so it survives restarts and holds across instances.
+  - Code *sends* are limited per address and per IP, not only code attempts.
+  - Asking for a code gives the same response whether or not the address has an account. A code is mailed only to an address that has an account or is redeeming a valid invite, since sign-up is by invite only.
+  - Request URLs come from the configured public origin, never `http://` plus the `Host` header as in the official Fastify recipe, so sign-in mail never links to a host an attacker chose.
 - **Its organization plugin is not used.** Its invitation rule (the signed-in email must match the invite) conflicts with shareable invite links, and its tables would duplicate ours. Several of its recent advisories were in that plugin.
-- **Sign-up happens only by redeeming an invite.** Accounts are never linked automatically unless both sides have a verified email.
-- The official Fastify recipe builds request URLs from `http://` and the `Host` header. Ours uses the configured public origin, so sign-in mail never links to a host an attacker chose.
-- Sign-in codes: 6 to 8 digits, short expiry, limited attempts. PR 5 confirms the email-code plugin's defaults and tightens them where needed. Codes rather than links, because corporate mail scanners open links and use up single-use tokens.
-- `app.workspace_member (workspace_id, user_id, role, created_at, removed_at)` replaces `app.member`. A workspace always has at least one owner; the server refuses a change that would leave none.
+- **Sign-up happens only by redeeming an invite.** The invite secret is in the URL fragment, which doesn't survive the Google redirect, so redeeming one first records it server-side against a short-lived, httpOnly cookie bound to the OAuth `state`. Accounts are never linked automatically unless both sides have a verified email.
+- Sign-in codes: 6 to 8 digits, short expiry, limited attempts. PR 5 confirms the email-code plugin's defaults from its source and tightens them where needed. Codes rather than links, because corporate mail scanners open links and use up single-use tokens.
+- `app.workspace_member (workspace_id, user_id, role, created_at, removed_at)` replaces `app.member`, and `app.profile (user_id, name)` holds the display name others see, so synced member lists never carry emails.
+- **Owners.** A workspace always has at least one owner once it has members; the server refuses a change that would leave none. Only the admin CLI (`invite --role owner`) and existing owners can make someone an owner. Workspaces carried over from M1 have no owner until the operator's owner invite is redeemed.
 - `app.invite` keeps its hashed secret, expiry and use count, gains a `role`, and is redeemed by a signed-in account instead of creating a member.
-- **M1's members are not migrated to accounts.** They have no email, so a claim could only be proved by a link anyone could forward. Partners are re-invited. Before `app.member` and `app.session` are dropped, members are copied to `app.legacy_member (id, workspace_id, name, account_id)`. An operator command, `admin link-legacy <legacy id> <account id>`, links one to an account. Mentions in page bodies store member ids, so the mention list maps legacy ids to the linked account's name, or the old name if unlinked. No page body is rewritten.
-- `apps/server` issues two short-lived tokens from the session through `packages/tokens`: one for `apps/sync` and one for PowerSync, with different audiences. Both carry only the user id and display name, **not a workspace**: access is looked up on the server per page and per sync stream, so one token covers every workspace and a revocation doesn't wait for a token to expire.
+- **M1's members are not migrated to accounts.** They have no email, so a claim could only be proved by a link anyone could forward. Partners are re-invited. M1's tables stay, unused for sign-in, until the cleanup PR, which copies members to `app.legacy_member (id, workspace_id, name, account_id)` before dropping `app.member` and `app.session`. An operator command, `admin link-legacy <legacy id> <account id>`, links one to an account. Mentions in page bodies store member ids, so the member list maps legacy ids to the linked account's name, or the old name if unlinked. No page body is rewritten.
+- **Tokens.** `apps/server` issues two short-lived tokens from the session through `packages/tokens`: one for `apps/sync` and one for PowerSync, with different audiences. Both carry only the user id and display name, **not a workspace**: access is looked up on the server per page and per sync stream, so one token covers every workspace and a revocation doesn't wait for a token to expire. Today `verifyToken` requires a workspace and `apps/sync` trusts it without checking membership, so dropping the claim and adding the membership check land in the same pull request.
 - PowerSync verifies HS256 with a key we configure (as in spike B). Production refuses the development secret, as `apps/server` and `apps/sync` already do.
 
 ### Who can see what
@@ -70,48 +76,71 @@ Access is defined once, in a new `packages/access` with no UI or framework impor
 
 | Role | Reads | Writes |
 | --- | --- | --- |
-| Owner | Every page | Everything, including roles, invites and deleting the workspace |
-| Admin | Every page | Everything except owners' roles and deleting the workspace |
-| Member | Every page | Every page; can share pages |
+| Owner | Every page outside others' Private sections | Everything, including roles, invites and deleting the workspace |
+| Admin | Every page outside others' Private sections | Everything except owners' roles and deleting the workspace |
+| Member | Every page outside others' Private sections | Every such page; can share pages |
 | Guest | Pages shared with them, and their subpages | Pages shared with them at edit level and their subpages; subpages under those; never top-level pages; can't share |
 
-Sharing grants `view` or `edit` on a page and everything under it. A share to a member or admin changes nothing in M2, because they already see every page outside other people's Private sections; shares matter for guests and for read-only links.
+Sharing grants `view` or `edit` on a page and everything under it. A share to a member or admin changes nothing in M2, because they already see every workspace page; shares matter for guests and for read-only links.
 
-**The Private section.** Each member has a Private section in the sidebar. Its pages carry `scope = 'private'` and an `owner_id`, copied from the root page to every page under it. Only the owner sees them; admins and owners don't either, so the Private section is somewhere to draft. Moving a page out of Private into the workspace, or back, rewrites the scope of its subtree and is the only case that sends purge events for it. Private pages can't be shared with guests or by link until they are moved into the workspace.
+**Who guests see.** Guests see the workspace's owners, admins and members by name, and themselves, but **not other guests**. A workspace that invites several clients as guests mustn't show one client the others.
+
+**The Private section.** Each member has a Private section in the sidebar. Its pages carry `scope = 'private'` and an `owner_id`, copied from the root page to every page under it. Only the owner sees them; admins and owners don't either, so the Private section is somewhere to draft. Moving a page out of Private into the workspace, or back, rewrites the scope of its subtree. Private pages can't be shared with guests or by link until they are moved into the workspace. When a member is removed, their Private pages are kept, unseen, for 30 days so they come back if the member is re-added, then deleted (decision 6 below).
 
 **The scope key.** Every `page` gets a `scope_id`, which in M2 is the workspace id for shared pages and the owner's id for Private ones. Teamspaces later become another kind of scope, keyed the same way, so they need no migration of every row. M3's database rows get the same column.
 
-**The access table.** PowerSync's Sync Streams filter with nested subqueries and inner joins, but no recursion, outer joins or `UNION`; they can't walk a page tree. So the server keeps a derived table, `app.page_access (user_id, page_id, workspace_id, level)`, for guests only, written in the same transaction as any change that affects it: a share added or removed, a page moved, created under a shared page, trashed or restored, or a role changed. Members and above are scoped by `workspace_member` alone, so the table stays small.
+**The guest table.** PowerSync's Sync Streams filter with nested subqueries and inner joins, but no recursion, outer joins or `UNION`, so they can't walk a page tree. And PowerSync makes one bucket for each distinct value a stream is keyed on, with a limit of 1,000 buckets and 1,000 parameter-query results per user and no documented way to raise either. A stream keyed on page ids would stop a guest with 1,001 pages, counting subpages, from syncing.
 
-`packages/access` has two implementations of the same rule: the incremental update the server runs, and a from-scratch computation used only as a test oracle. A property-based test runs random sequences of shares, moves, creates, trashes, Private moves and role changes, and checks that the table always equals the oracle. This is the proposal's "property-based sync tests" for permissions.
+So the server keeps one derived table, `app.guest_page (user_id, page_id, workspace_id, level, title, icon, parent_id, sort_key, trashed_at)`: a row for each page a guest can see, with the columns their sidebar needs. The guest stream is keyed on `user_id`, so each guest has one bucket. It is written in the same transaction as any change that affects it: a share added or removed, a page created, moved, renamed, trashed or restored under a share, or a role changed. Members and above are scoped by `workspace_member` alone, so the table holds only guests' rows.
 
-**Buckets.** PowerSync makes one bucket for each distinct value a stream is keyed on, and by default a user may have at most 1,000 buckets and 1,000 parameter-query results. A guest stream of the form `page WHERE id IN (SELECT page_id FROM page_access …)` would make one bucket per page, so a guest with 1,001 pages, counting subpages, couldn't sync. Instead, the server copies the page columns a guest needs into `app.guest_page (user_id, page_id, workspace_id, level, title, icon, parent_id, sort_key, trashed_at)`, maintained alongside `page_access`, and the guest stream is keyed on `user_id`: one bucket per guest. A rename or move under a share updates one row per guest who can see it, which is acceptable because guests are few. If the bucket test in PR 2 shows the limits can be raised safely, the plan can return to a plain `page_access` stream with a server cap on pages per guest.
+**Fan-out.** A rename or move under a share writes one row per guest who can see the page, and a large move with many guests could write hundreds of thousands of rows in one transaction, all of which PowerSync must replicate and compact. The proposal allows unlimited guests, so "guests are few" can't be assumed. PR 2 measures the cost, and the plan sets caps from it: on pages per guest and on the rows one change may rewrite (a larger move is refused with a clear message, or applied in batches outside the request).
+
+**Concurrency.** Two transactions that each change access can race: sharing page A while another moves page B under A, or removing a guest while that guest creates a subpage. At READ COMMITTED both could compute from stale state. Every transaction that reads or changes access in a workspace therefore takes `pg_advisory_xact_lock` on that workspace first, and the permission check and the `guest_page` update happen under it. Writes in different workspaces don't wait for each other.
+
+`packages/access` has two implementations of the same rule: the incremental update the server runs, and a from-scratch computation used only as a test oracle. A property-based test runs random sequences of shares, moves, creates, trashes, Private moves and role changes, and checks that the table always equals the oracle. A second test runs random pairs of those changes concurrently against Postgres and checks the oracle afterwards. This is the proposal's "property-based sync tests" for permissions.
 
 **Sync Streams** (`powersync/sync-config.yaml`, versioned with the server), each a separate stream query rather than an `OR`, since each `OR` branch is its own bucket:
 
-- `workspace` and `workspace_member` for every workspace the user belongs to. Guests get member names, not emails. One bucket per workspace.
+- `workspace` for every workspace the user belongs to. One bucket per workspace.
+- For owners, admins and members: `workspace_member` and `profile` for everyone in the workspace, and `legacy_member`, so mentions resolve legacy names. For guests, a separate stream that leaves out other guests. One bucket per workspace.
 - `page` rows for owners, admins and members: the workspace's shared pages, keyed on the workspace. One bucket per workspace.
 - `page` rows in the user's Private section, keyed on `owner_id = auth.user_id()`. One bucket.
 - `guest_page` rows for a guest, keyed on the user. One bucket.
 - `page_share` rows for pages the user can share (members and above), keyed on the workspace.
 
-Trashed pages sync as rows with `trashed_at`, so the trash works offline, and leave a guest's device when the share that covers them goes. **Whether PowerSync removes a dropped bucket's rows from the device is not yet confirmed**; the purge depends on it, so PR 2 tests it directly, and if it doesn't, the client deletes them itself.
+PR 2 also counts parameter-query results for a user in many workspaces, the other limit.
+
+Trashed pages sync as rows with `trashed_at`, so the trash works offline. When a guest loses a share, its pages are ordinary deletes inside their one bucket, which spike B showed reach the device (10,000 rows removed in about 100 ms). A user who loses a workspace loses whole buckets; PR 2 checks that their rows leave the device's SQLite too.
+
+**Replication.** PowerSync's Postgres publication lists the synced tables explicitly, as spike B's does, and never includes the `auth` schema: `auth.account` holds OAuth tokens. The replication role has `SELECT` on the synced tables only.
 
 ### Writes
 
 Every row write from the client goes through PowerSync's upload queue to one endpoint, `POST /api/sync/upload` in `apps/server`. PowerSync delivers each write at least once and doesn't remove duplicates: after a lost response it sends the whole transaction again. So the endpoint is built to sections 2–4 of the formula write contract, generalized to every table:
 
+- **Authentication:** the session cookie, with JSON-only requests, which keeps `apps/server`'s existing rule against cross-site form posts.
+- **Size:** this route has its own body limit (1,000,000 bytes, per the contract) and at most 1,000 operations; the rest of the API keeps its 64 KB limit.
 - Each operation carries a random `opId` in its metadata.
 - A ledger keyed by `(userId, installId, opId)`, with a hash of the payload, is committed in the same transaction as the operation's effect, so a retry returns the original result instead of applying twice. The ledger is partitioned by date.
 - Each operation applies in its own savepoint, and writes are applied before the endpoint returns 200. The open edition of PowerSync has no custom write checkpoints, so nothing may be applied later in the background.
-- The response gives one result per operation. **M2 emits `applied`, `duplicate` (with the original result), `rejected:<code>`, `expired`, and `skipped:dependency` only for a later operation on the same row in the same request.** `conflict`, `baseRev`, `afterOpId` and dependencies across requests are reserved in the format and arrive with M3; clients treat a status they don't know as a rejection. "Not found" and "forbidden" share one code.
-- **Expiry is enforced in M2:** an operation more than 30 days old is `expired`. Ledger entries are kept 90 days, which is only safe while nothing older than 30 days is applied.
+- **Every authenticated, well-formed request gets a 200** with one result per operation, even when everything is refused (a removed member's whole batch comes back as rejections). 400 is only for a malformed request and 401 only for a missing or expired session.
+- **M2 emits `applied`, `duplicate` (with the original result), `rejected:<code>`, `expired`, and `skipped:dependency` only for a later operation on the same row in the same request.** `conflict`, `baseRev`, `afterOpId` and dependencies across requests are reserved in the format and arrive with M3; clients treat a status they don't know as a rejection. "Not found", "forbidden" and an id that already exists in another workspace share one code, so a response never reveals that an id exists.
+- **Expiry:** an operation more than 30 days old is `expired`. Ledger entries are kept 90 days, which is only safe while nothing older than 30 days is applied. The age comes from the client's own timestamp, capped by when the server first saw the operation, so expiry protects honest clients from replaying old work, not the server from a hostile one; the ledger and permission checks do that.
 - Side effects, such as purge notifications and invite mail, are written as jobs in the same transaction, keyed by `opId`, so a retry can't send them twice.
 - Writes stay naturally safe to repeat where they can (ids made on the client, absolute values, soft deletes), so the ledger is a second line of defence.
 
-Permission is checked when each operation applies, so a revoked user's queued writes are refused.
+Permission is checked when each operation applies, under the workspace's access lock, so a revoked user's queued writes are refused.
 
-**The client connector** completes a transaction only after a 200 whose results cover every `opId` exactly once. On any other 4xx it keeps the transaction queued and shows it as blocked; on 401, 5xx and network errors it retries. This deliberately differs from `spikes/row-sync`, whose connector completes the whole transaction on 400, 403 or 422, so one bad operation silently throws away the user's other edits in that transaction. A test covers one rejected operation in a transaction of several.
+**The client connector.** PowerSync's queue is first in, first out, and a device with pending uploads doesn't reach the checkpoint that removes revoked data (spike B, finding 3). So nothing may sit at the head of the queue for ever:
+
+- On a 200 whose results cover every `opId` exactly once, it completes the transaction. Rejected operations go to a local "couldn't save" list with their reason.
+- On 5xx and network errors it retries with backoff.
+- On 401 it asks `/api/me`. If the session is really gone, the app shows the sign-in screen; local data stays until the person signs in again (the queue then drains) or chooses to discard it, and signing in as someone else deletes it.
+- On a 400, or any response that doesn't cover every operation, it retries a few times, then copies the transaction to the "couldn't save" list and completes it, so the queue drains and revocation still reaches the device.
+
+This deliberately differs from `spikes/row-sync`, whose connector completes the whole transaction on 400, 403 or 422 with no record, silently throwing away the user's other edits. Tests cover one rejected operation in a transaction of several, and a revoked user whose queue holds a poisoned transaction still being purged.
+
+A rejected change isn't undone by a compensating local write, which would itself be queued. Server state replaces the local change at the next checkpoint after the upload.
 
 Page writes in M2: create, rename, set icon, move (parent and sort key), trash, restore, and delete from the trash (owners and admins). The server also refuses a move that makes a cycle or takes a page out of what the writer may edit, and a guest's create without an editable parent.
 
@@ -119,99 +148,117 @@ Conflicts are last writer wins per field, in the order writes reach the server (
 
 ### Page bodies
 
-- `apps/sync`'s access check calls `packages/access`: `edit`, `view` or `none`. A `view` connection is read-only in Hocuspocus, and the update gate also refuses any update from it, so a modified client can't write.
-- When access changes, `apps/server` sends a Postgres `NOTIFY` with the affected user and pages in the same transaction. `apps/sync` listens, re-checks every open connection for that user, and closes with 4403 any that lost access, or reconnects as read-only any that went from edit to view. If the listener's connection drops, `apps/sync` re-checks every open connection once it is back.
-- Presence shows names from the account, as it does from M1's token now.
+- `apps/sync`'s access check calls `packages/access`: `edit`, `view` or `none`, from the user's membership and role, not from a token claim. A `view` connection is read-only in Hocuspocus, and the update gate also refuses any update from it, so a modified client can't write.
+- **Revocation.** When access changes, `apps/server` sends a Postgres `NOTIFY` in the same transaction. The payload holds only user ids, or a workspace id when a whole workspace's links are switched off, because a payload is limited to 8,000 bytes. On each notification, `apps/sync` bumps a per-user generation counter and re-checks every connection for that user, including ones still between authentication and being connected, which see the new generation and re-check before they finish. This extends the existing per-page guard used by `revoke()`. If the listener's connection drops, `apps/sync` re-checks every connection once it is back.
+- **Losing edit rights.** Access going from edit to view closes the connection with a new code, 4430 ("view only"), not 4403, which would make the client delete its copy of a page the person can still read. The client reconnects read-only, makes the editor non-editable, and passes any unsynced local edits to the existing recovery, which keeps the text for the person to copy. At open, the client knows its level from the local database (its role, or `guest_page.level`).
+- **Presence.** Names come from the account's profile, as they come from M1's token now. Hocuspocus's read-only mode still accepts presence messages, and today `beforeHandleAwareness` skips connections without a user id; it now **refuses presence from any connection without a user**. View-only members and guests still show their presence, because they are people in the workspace.
 
 ### Read-only links
 
-A live, view-only link to a page and its subpages, for people without an account. It reuses PR 6's view check, update gate and `NOTIFY` closes, and needs nothing from M5: link viewers see no comments and no history.
+A live, view-only link to a page and its subpages, for people without an account. It reuses PR 6's view check, update gate and revocation, and needs nothing from M5: link viewers see no comments and no history.
 
 - **Token:** a `page_share` row of kind `link` holds the SHA-256 of a 256-bit random token, who made it, and when it was revoked. Turning a link off and on again issues a new token; the old one never comes back.
 - **Who can make one:** members and above with edit access. Guests can't, and Private pages can't be linked.
 - **Access:** `packages/access` resolves a link to `view` on the shared page and its subpages only. An unknown, revoked, trashed or disabled link gives the same 404.
-- **Connecting:** `/s/:token` trades the link for a short-lived sync token scoped to that share, so the link itself is never in a websocket URL. `apps/sync` makes the connection read-only, sends link viewers no presence (no members' names or cursors), and caps link connections per page. Link lookups are rate-limited.
-- **The public page** has no PowerSync, no IndexedDB copy and no session cookie. It sends `X-Robots-Tag: noindex` (and `/s/` is not blocked in robots.txt, or crawlers would never see the noindex), `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, a strict content security policy with no third-party scripts, `frame-ancestors 'none'`, and generic Open Graph tags, so a chat app's link preview doesn't show the page's content.
-- **The switch:** owners and admins can turn off links for the workspace. Turning it off, or revoking a link, closes open link connections through `NOTIFY`.
+- **Connecting:** `/s/:token` trades the link for a short-lived sync token scoped to that share, so the link itself is never in a websocket URL. `apps/sync` makes the connection read-only, refuses presence from it, and caps link connections per page. Link lookups are rate-limited.
+- **No presence to link viewers.** Hocuspocus has no per-connection filter on outgoing presence, so members' names and cursors would reach anyone with the link. PR 6b tries the ways to stop that: wrapping the connection's send, or serving link viewers from a separate document name that relays only document updates. If neither works cleanly, link viewers get the page without live updates instead, from an HTTP endpoint on `apps/sync` that returns the current document, validated through `parseDoc`, and is fetched again on an interval.
+- **The public page** has no PowerSync, no IndexedDB copy and no session cookie. Caddy (and Coolify's proxy) set its headers, since the app serves `/s/` from `index.html`: `X-Robots-Tag: noindex` (and `/s/` is not blocked in robots.txt, or crawlers would never see the noindex), `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, a strict content security policy with no third-party scripts, `frame-ancestors 'none'`, and generic Open Graph tags, so a chat app's link preview doesn't show the page's content.
+- **The switch:** owners and admins can turn off links for the workspace. Turning it off, or revoking a link, closes open link connections through the same `NOTIFY`.
 - A list of a workspace's active links, and who made each, is in its settings.
 
 ### The client
 
 - `@powersync/web` in `apps/web`, with its local SQLite in a database named per user and install (decision 0006, condition 5), so two accounts on one browser never share one.
-- The sidebar, page links, mentions and the trash read from the local database. Creating, renaming, moving and trashing pages write locally and queue. The REST page endpoints and `/api/members` go.
+- The sidebar, page links, mentions and the trash read from the local database. Creating, renaming, moving and trashing pages write locally and queue.
 - A page row's writes and its body's writes stay separate: creating a page offline queues the row, and its body is created when it is first opened after the row is on the server, as now (0007 condition 1).
-- Rejected writes appear in a small "couldn't save" list with the reason, and the local change is undone.
-- **Purge.** When a page disappears from the local database because access went, the client deletes its `y-indexeddb` copy and its first-paint data. When a workspace disappears, it deletes everything for that workspace. Sign-out deletes the local database and all page copies for that user. One function does all three, and the end-to-end tests check that IndexedDB holds nothing afterwards.
+- **Purge by reconciliation.** Local page copies are named by user, schema and page, with no workspace, and pages can be removed while the app is closed, so reacting to rows disappearing isn't enough. Instead, once the local database has completed a full sync (never before, or a fresh sign-in would delete everything), the client deletes every page copy and first-paint record whose page isn't in the local database. It runs after each full sync and on 4403. Sign-out deletes the local database and all page copies for that user. The end-to-end tests check that IndexedDB holds nothing for a removed page afterwards.
+- **The session snapshot** that lets the workspace open offline is one localStorage key today, holding one workspace. It is keyed per user, and the workspace list comes from the local database.
+- **Cutover from M1.** Better Auth gives partners new user ids, so M1's page copies, including unsynced offline edits, belong to a user who no longer exists. Partners are asked to open the app online before the switch so their edits save, and on first sign-in the client deletes copies belonging to other users.
 - Workspace switching for accounts in more than one workspace.
 
 ### Operations
 
 - The PowerSync service joins `spikes/row-sync`'s compose file for development and CI (it is already there), and is added to `deploy/staging` and `deploy/coolify` with Postgres at `wal_level=logical` and Postgres bucket storage.
+- **Routes:** the app's content security policy allows only same-origin connections, so PowerSync is served at `/powersync` on the app's origin, in the Caddyfile (which has only `/api` and `/sync` now), in Coolify and in the Vite development proxy.
+- **WebAssembly:** the content security policy in `apps/web/index.html` gains `'wasm-unsafe-eval'` if PowerSync's SQLite needs it. PR 1 measures with the app's real policy in place.
 - **Compaction** runs on a schedule (nightly to start), and a metric of operations per live row is logged and exposed on the server's health endpoint. A test churns rows, compacts and checks initial sync returns to normal (decision 0006, condition 1).
-- The security page states the revocation limits: rows leave a device only after its pending uploads drain, a device that never reconnects keeps what it had (condition 4), and a link viewer keeps what is already on screen. It also says that every member sees every page outside Private sections.
+- **CI:** the end-to-end job's Postgres comes from GitHub's `services`, without logical replication, so it switches to the compose file. PowerSync already runs in the main test job on every push; CI minutes are watched as the end-to-end job grows.
+- The security page states the revocation limits: rows leave a device only after its pending uploads drain (bounded now by the connector's retry limit), a device that never reconnects keeps what it had (condition 4), and a link viewer keeps what is already on screen. It also says that every member sees every page outside Private sections.
 
 ## Pull requests
 
 Each leaves the repository buildable and tested, with positive, negative and edge-case suites. Each dependency is added in the pull request that first uses it, with its license checked.
 
-1. **Browser measurement of `@powersync/web`, first.** Extend `spikes/row-sync` with a browser client and Playwright runs on 10,000 rows in Chromium and WebKit, including 4× CPU throttle: initial sync, the reference filter and sort, and a local write. It goes first because a miss against the 200 ms target reopens decision 0006 before anything is built on it. Results in the spike log; decision 0006 updated either way.
-2. **Prove the write contract and the bucket model.** Extend `spikes/row-sync` as the contract requires: a lost response, a concurrent retry (including the same `opId` from two tabs), a batch with one rejected operation, two offline clients racing, and a page move that would make a cycle. Also check what the plan relies on but PowerSync's docs don't confirm:
+1. **Browser measurement of `@powersync/web`, first.** Extend `spikes/row-sync` with a browser client and Playwright runs on 10,000 rows in Chromium and WebKit, including 4× CPU throttle: initial sync, the reference filter and sort, and a local write, under the app's content security policy. It goes first because a miss against the 200 ms target reopens decision 0006 before anything is built on it. Results in the spike log; decision 0006 updated either way.
+2. **Prove the write contract and the guest model.** Extend `spikes/row-sync` as the contract requires: a lost response, a concurrent retry (including the same `opId` from two tabs), a batch with one rejected operation, two offline clients racing, and a page move that would make a cycle. Also check what the plan relies on but PowerSync's docs don't confirm, and measure what it caps:
    - that an update setting `_deleted` and `_metadata` reaches the upload queue as a delete that carries the metadata;
-   - that a guest with 1,001 accessible pages syncs through the `guest_page` stream, and what happens with a per-page stream at that size (and whether the bucket limits can be raised);
-   - that rows in a bucket a user loses are removed from the device's SQLite;
+   - that a guest with 1,001 accessible pages syncs through a `guest_page` stream, and the parameter-query count for a user in many workspaces;
+   - that a user's rows leave the device's SQLite when they lose a whole bucket;
+   - `guest_page` fan-out: a move of a 2,000-page subtree with 200 guests, its transaction time and its replication and compaction cost, to set the caps;
    - the cost of a savepoint per operation at 1,000 operations in one request.
 
    If the contract changes, it is updated here.
-3. **Decision record 0017** for M2's dependencies and providers: Better Auth (version pin, plugins used and not used), `@powersync/web` and its SQLite build (checking the wa-sqlite npm name caveat in the proposal), the PowerSync service image version, and the mail provider (Postmark or Resend, called over HTTP with no SDK; set up with SPF, DKIM and DMARC). No code.
-4. **`packages/access`.** The role table, Private scope, link shares, the incremental access update and the oracle, with the property-based test. Pure code, no database.
-5. **Migrations and accounts in `apps/server`.** Starts with a read-through of what Better Auth writes. Better Auth's tables, `workspace_member`, `page_share`, `page_access`, `guest_page`, `legacy_member`, and `scope_id` and `owner_id` on `page`; Better Auth wired into Fastify with Google and emailed codes; the mail transport; invites redeemed by accounts; tokens without a workspace claim. M1's members are copied to `legacy_member`, then `app.member` and `app.session` are dropped. The admin CLI keeps `invite` and gains `link-legacy`. A search for any other stored member ids comes first.
-6. **Page bodies under the new access rules** in `apps/sync`: view and edit, read-only connections, the gate refusing view-only writes, and closing or downgrading open connections on `NOTIFY`.
-7. **The write endpoint** in `apps/server`, with the ledger, expiry, side effects as jobs and per-operation results, for page, share and membership writes. Tests cover every rule in the role table from the negative side: each thing a guest or a removed member must not do is attempted directly against the endpoint.
-8. **PowerSync in the stack:** Sync Streams, the service in development, CI, `deploy/staging` and `deploy/coolify`, and scheduled compaction with its metric. Integration tests run the real service, as spike B's did.
-9. **The client on synced rows.** `@powersync/web` in `apps/web`; the sidebar (with the Private section), links, mentions and trash from the local database; writes through the queue, with the connector described under Writes; the rejected-writes list; workspace switching; purge. The REST page endpoints and `/api/members` are removed in this PR.
-10. **Sharing and members interface.** A share dialog (people and view or edit), a members screen for owners and admins (roles, invites, removal), moving pages in and out of Private, and the guest's view of the sidebar.
-11. **Read-only links**, with a short threat model in the pull request: the token, `/s/:token`, the public page and its headers, presence turned off for link viewers, the workspace switch and the list of active links. Negative tests for revoked, trashed and disabled links, a link to a sibling page or another workspace, and a write attempted over a link connection. **The first thing cut if M2 runs long;** it then moves to early M3, since nothing in M5 is needed for it.
-12. **Acceptance and demo.** End-to-end tests in Chromium and WebKit against all four services and Postgres, in CI:
+3. **Decision record 0017** for M2's dependencies and providers: Better Auth (exact version, plugins used and not used), `@powersync/web` and its SQLite build (checking the wa-sqlite npm name caveat in the proposal), the PowerSync service image version, the property-testing library if one is used, and the mail provider (Postmark or Resend, called over HTTP with no SDK; set up with SPF, DKIM and DMARC). No code.
+4. **`packages/access`.** The role table, guest visibility of members, Private scope, link shares, the incremental access update and the oracle, with the sequential property test. Pure code, no database. CLAUDE.md's repository layout gains the package.
+5. **Accounts.** Starts with a read-through of what Better Auth writes, including its cookies against our CSRF rule. Better Auth's tables, `profile` and `workspace_member`; Better Auth wired into Fastify with emailed codes and the development mail adapter; the hardening above; invites with roles, redeemed by accounts; the sign-in, code entry and invite screens in `apps/web`, replacing M1's invite page. The REST page routes and `/api/members` keep working, scoped to an active workspace chosen from the account's memberships. M1's tables stay. The admin CLI's `invite` gains `--role`, including `owner`.
+6. **Page bodies under the new rules,** in two parts:
+   - **6a.** Tokens without a workspace claim, and in the same PR `apps/sync`'s check of membership and role through `packages/access`: view and edit, read-only connections, the gate refusing view-only writes, and presence refused from connections without a user.
+   - **6b.** Revocation through `NOTIFY` with the per-user generation, the 4430 downgrade and its client handling, and the trial of ways to keep presence from link viewers. Tests include a revocation that lands while a document is loading.
+7. **Google sign-in and the production mail provider,** with the invite carried across the redirect. Checked by hand on staging.
+8. **The write endpoint** in `apps/server`: `page_share`, `guest_page` and the `page` scope columns; the workspace access lock and the concurrent property test; the ledger, expiry, side effects as jobs and per-operation results, for page, share and membership writes. Tests cover every rule in the role table from the negative side: each thing a guest or a removed member must not do is attempted directly against the endpoint.
+9. **PowerSync in the stack:** Sync Streams, the explicit publication and replication role, the `/powersync` route in Caddy, Coolify and Vite, the service in `deploy/staging` and `deploy/coolify`, the end-to-end CI job on the compose file, and scheduled compaction with its metric. Integration tests run the real service, as spike B's did.
+10. **The client on synced rows,** in three parts:
+    - **10a.** `@powersync/web` in `apps/web`, read-only: the sidebar, links, mentions and trash from the local database; purge by reconciliation; the snapshot keyed per user.
+    - **10b.** Writes through the queue, the connector and its 401 handling, and the "couldn't save" list.
+    - **10c.** The Private section and workspace switching.
+11. **Sharing and members interface.** A share dialog (people and view or edit), a members screen for owners and admins (roles, invites, removal), moving pages in and out of Private, and the guest's view of the sidebar.
+12. **Read-only links**, with a short threat model in the pull request: the token, `/s/:token`, the public page and its headers in Caddy and Coolify, presence kept from link viewers (or the non-live fallback from 6b), the workspace switch and the list of active links. Negative tests for revoked, trashed and disabled links, a link to a sibling page or another workspace, presence sent from a link connection, and a write attempted over one. **The first thing cut if M2 runs long;** it then moves to early M3, since nothing in M5 is needed for it.
+13. **Cleanup.** Copy M1's members to `legacy_member` and add `admin link-legacy` (after a search for any other stored member ids); drop `app.member`, `app.session`, M1's invite sign-in, the REST page routes and `/api/members`; delete other users' page copies on first sign-in. The cutover steps for staging go in its README.
+14. **Acceptance and demo.** End-to-end tests in Chromium and WebKit against all four services and Postgres, in CI:
     - two browsers rename, move and create pages offline, reconnect, and converge;
-    - a guest sees only shared pages and their subpages, can't create a top-level page, and can't read an unshared page by id through the API, `apps/sync` or PowerSync;
-    - removing a guest's share closes their open page, removes its rows, and leaves nothing for it in IndexedDB;
-    - removing a member from a workspace does the same for the whole workspace;
-    - a view-only guest can't type into a page;
+    - a guest sees only shared pages and their subpages, and no other guests; can't create a top-level page; and can't read an unshared page by id through the API, `apps/sync` or PowerSync;
+    - removing a guest's share closes their open page, removes its rows, and leaves nothing for it in IndexedDB, including when the app was closed at the time;
+    - removing a member from a workspace does the same for the whole workspace, even with a poisoned transaction in their upload queue;
+    - a view-only guest can't type into a page, and a guest dropped from edit to view keeps the page open read-only, with their unsaved text recoverable;
     - another member, an admin and a guest can't see a member's Private pages;
-    - a read-only link shows the page live without signing in, and stops working when revoked;
+    - a read-only link shows the page without signing in, shows no members' presence, and stops working when revoked;
     - signing in with an emailed code, through the development mail adapter. Google sign-in is checked by hand on staging, and in the demo script.
 
     The 10,000-row browser timings from PR 1 are rerun on the real stack. A demo script in `docs/demos/`, and the security page's revocation wording.
 
-PRs 1 and 2 are spikes and can run in parallel; 3 and 4 don't depend on them. The first demo, accounts and sharing on page bodies, comes after PR 6. Synced rows arrive in PR 9.
+PRs 1 and 2 are spikes and can run in parallel; 3 and 4 don't depend on them. The first demo, accounts and permissions on page bodies, comes after PR 6b. Synced rows arrive in PR 10a. Every PR leaves the running app working: the M1 routes serve the sidebar until 10a replaces them, and are removed only in 13.
 
 ## Acceptance (from the proposal)
 
 - Rows sync with permission scopes: the page tree, members and shares, each scoped on the server.
 - Two clients merge offline edits.
-- Guest rules are enforced on the server, for rows, page bodies and writes.
-- Revocation purges synced rows, page copies and open connections, including read-only link viewers.
+- Guest rules are enforced on the server, for rows, page bodies, presence and writes.
+- Revocation purges synced rows, page copies and open connections, including read-only link viewers, and isn't blocked by a stuck upload.
 - Decision 0006's conditions are met: browser measurement, scheduled compaction, server-side write authorization, unique local database names, and the revocation caveat documented.
 - The usual repository checks and coverage pass.
 
 ## Risks
 
 - **Browser performance of `@powersync/web`,** especially WebKit and throttled CPUs. PR 1 measures it before anything depends on it.
-- **The access table drifting from the rule.** One module owns both the update and the oracle, and the property-based test compares them.
-- **Revocation timing.** Pending uploads delay removal (spike B, finding 3). Tested and documented, not hidden.
-- **Better Auth's security record.** It has shipped many advisories in 2026, including 12 in one release. It is pinned, its feed is watched, and we avoid the plugin most of them were in. Its tables come from our migrations, and PR 5 starts with a read-through of what it writes, including its cookies against our CSRF rules.
-- **PowerSync's bucket limits and purge behaviour** aren't fully documented. The guest stream is designed to need one bucket, and PR 2 tests the limits and the removal of rows from the device before anything relies on them.
-- **The connector dropping edits.** The spike's shortcut would lose work silently; the plan forbids it and a test checks it.
+- **The access table drifting from the rule,** sequentially or under concurrency. One module owns both the update and the oracle; property tests compare them, one of them concurrent, and access changes are serialized per workspace.
+- **Guest fan-out.** Large moves in workspaces with many guests write many rows. PR 2 measures it and the plan caps it.
+- **Revocation timing.** Pending uploads delay removal (spike B, finding 3). The connector bounds how long, and the limit is documented, not hidden.
+- **Better Auth's security record.** It has shipped many advisories in 2026, including 12 in one release. It is pinned exactly, its feed is watched, its cookie cache is off, and we avoid the plugin most of them were in.
+- **PowerSync's limits** aren't fully documented. The streams are designed to need a handful of buckets per user, and PR 2 tests the limits and the removal of rows from the device before anything relies on them.
+- **Presence leaking to link viewers.** Hocuspocus can't filter outgoing presence per connection. PR 6b tries two ways, with a non-live fallback.
 - **Mail deliverability.** Sign-in now depends on mail arriving. A reputable transactional provider with SPF, DKIM and DMARC, and Google as a second way in.
 - **Read-only links on our own domain** could be abused to host phishing. They are unlisted, view-only and can be turned off per workspace; a separate domain for public pages is revisited if abuse appears.
-- **Four services in CI** add minutes on a billed plan. The PowerSync job runs only when its inputs change, as the formula job does.
+- **Fourteen pull requests, some split in parts.** M2 is the proposal's longest milestone (weeks 3–8). Read-only links are cut first if it runs long.
+- **CI minutes on a billed plan.** Four services in the end-to-end job, which is watched as it grows.
 
 ## Decisions to confirm
 
-Each was an open question in the first draft. The plan now follows the recommendation in [the research](../research/m2-open-questions.md); approving the plan confirms all five.
+The first five were open questions in the first draft. The plan follows the recommendation in [the research](../research/m2-open-questions.md); the last two came from the independent review. Approving the plan confirms all seven.
 
 1. **Sign-in:** Google and emailed one-time codes, no passwords, with a mail provider chosen in M2. Passwords would need mail for verification and reset anyway. (Fallback if no mail in M2: invite-only passwords of at least 15 characters with a breached-password check, for staging only.)
 2. **The write contract:** its generic part (one endpoint, operation ids, ledger, per-operation results, expiry) for every row write in M2, with revision checks and conflicts reserved for M3.
-3. **Visibility:** members see every workspace page, plus a personal Private section; no teamspaces in M2, but pages get a scope key so they can follow.
+3. **Visibility:** members see every workspace page, plus a personal Private section that owners and admins can't see; no teamspaces in M2, but pages get a scope key so they can follow.
 4. **M1's staging members:** re-invited rather than migrated, with `legacy_member` keeping names in existing mentions.
-5. **Read-only links:** in M2, as PR 11, and the first thing cut if M2 runs long (then early M3).
+5. **Read-only links:** in M2, as PR 12, and the first thing cut if M2 runs long (then early M3).
+6. **A removed member's Private pages** are kept, unseen by anyone, for 30 days, then deleted.
+7. **Guests don't see other guests** in the member list, mentions or presence.
