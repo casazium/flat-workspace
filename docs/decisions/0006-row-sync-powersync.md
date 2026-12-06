@@ -39,3 +39,7 @@ Measured on 10,000 rows (Node client, quiet machine): initial sync 145 ms, filte
 ## Amendment (2026-11-23): formula writes
 
 Last-writer-wins per field does not apply to `FormulaDefinition`. A formula write carries a base revision and is checked per operation, as specified in [formula-write-contract.md](../design/formula-write-contract.md), which is still to be approved before this is built in M2. See [0009](0009-formula-identity.md).
+
+## Amendment (2026-12-06): browser measurement
+
+Condition 6 is met. `@powersync/web` 2.7.1 was measured in Chromium and WebKit on 10,000 rows, including Chromium at 4× CPU throttle with SQLite on the throttled page ([spike log, section 7](../spikes/spike-b-row-sync.md)). The filter and sort view takes 8–15 ms warm unthrottled and 44 ms in the throttled worst case, well inside 200 ms, so the decision stands. First sync takes 186–517 ms, and 1.3 s in the worst case, but only on compacted storage; uncompacted, it took seconds, which makes condition 1 a requirement for first-sync time too. The web client's dependencies and the content security policy it needs are [decision 0017](0017-powersync-web-client.md).
