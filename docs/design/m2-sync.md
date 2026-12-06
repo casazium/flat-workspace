@@ -53,16 +53,18 @@ M2 builds the row-sync path that M3's databases then use. M3 adds tables to it; 
 ### Accounts and tokens
 
 - Better Auth's tables (`auth.user`, `auth.session`, `auth.account`, `auth.verification`) live in their own schema. Its SQL is generated once and committed as our migration, its runtime schema validation is off, and CI runs its schema check against our migrations. Its session cookie is the browser's session with `apps/server`.
-- **Better Auth is pinned to an exact version** chosen in decision 0017 after reading the patched ranges in its GitHub advisories (1.7.29 was current on 2026-11-28; the November release alone fixed 12). Its advisory feed is watched; expect a patch upgrade about once a month.
+- **Better Auth is pinned to an exact version** chosen in decision 0018 after reading the patched ranges in its GitHub advisories (1.7.29 was current on 2026-11-28; the November release alone fixed 12). Its advisory feed is watched; expect a patch upgrade about once a month.
 - **Hardening:**
   - Its cookie cache is off: one November advisory let revoked sessions stay valid through it.
-  - Its rate-limit state is kept in Postgres, not in memory, so it survives restarts and holds across instances.
+  - Its rate-limit state is kept in Postgres, not in memory, so it survives restarts and holds across instances. Rate limits are on in every environment, not only production.
+  - The client IP for rate limits comes only from a header Caddy and Coolify set from the connection, never from `X-Forwarded-For` as sent by the client.
+  - Telemetry is off explicitly, and a weekly CI job checks Better Auth's own advisory list, since the public advisory databases lag it by weeks (decision 0018).
   - Code *sends* are limited per address and per IP, not only code attempts.
   - Asking for a code gives the same response whether or not the address has an account. A code is mailed only to an address that has an account or is redeeming a valid invite, since sign-up is by invite only.
   - Request URLs come from the configured public origin, never `http://` plus the `Host` header as in the official Fastify recipe, so sign-in mail never links to a host an attacker chose.
 - **Its organization plugin is not used.** Its invitation rule (the signed-in email must match the invite) conflicts with shareable invite links, and its tables would duplicate ours. Several of its recent advisories were in that plugin.
 - **Sign-up happens only by redeeming an invite.** The invite secret is in the URL fragment, which doesn't survive the Google redirect, so redeeming one first records it server-side against a short-lived, httpOnly cookie bound to the OAuth `state`. Accounts are never linked automatically unless both sides have a verified email.
-- Sign-in codes: 6 to 8 digits, short expiry, limited attempts. PR 5 confirms the email-code plugin's defaults from its source and tightens them where needed. Codes rather than links, because corporate mail scanners open links and use up single-use tokens.
+- Sign-in codes: 8 digits, stored hashed, valid for 5 minutes, 3 attempts ([decision 0018](../decisions/0018-m2-dependencies-and-providers.md), from the plugin's source). Sends are limited per IP by Better Auth and per address by our hook. Codes rather than links, because corporate mail scanners open links and use up single-use tokens.
 - `app.workspace_member (workspace_id, user_id, role, created_at, removed_at)` replaces `app.member`, and `app.profile (user_id, name)` holds the display name others see, so synced member lists never carry emails.
 - **Owners.** A workspace always has at least one owner once it has members; the server refuses a change that would leave none. Only the admin CLI (`invite --role owner`) and existing owners can make someone an owner. Workspaces carried over from M1 have no owner until the operator's owner invite is redeemed.
 - `app.invite` keeps its hashed secret, expiry and use count, gains a `role`, and is redeemed by a signed-in account instead of creating a member.
