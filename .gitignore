@@ -9,3 +9,6 @@ coverage/
 .DS_Store
 test-results/
 playwright-report/
+# Deep-research scratch output; finished reports are copied into docs/research
+/reports/
+/research_notes/
