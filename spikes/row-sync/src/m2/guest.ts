@@ -60,6 +60,35 @@ export async function refreshGuestPages(tx: pg.ClientBase, workspaceId: string, 
   return rows[0]!;
 }
 
+export type Role = "owner" | "admin" | "member" | "guest";
+
+/**
+ * Change a user's role in a workspace, or remove them (null), and bring their guest_page rows up to date:
+ * a guest promoted to member loses them (they now read `page`), a member made a guest gains rows for the
+ * pages shared with them. Shares are kept, so a later change back restores the same access.
+ * Caller holds the workspace lock.
+ */
+export async function setRole(tx: pg.ClientBase, workspaceId: string, userId: string, role: Role | null): Promise<Refresh> {
+  if (role === null) await tx.query("DELETE FROM member WHERE workspace_id = $1 AND user_id = $2", [workspaceId, userId]);
+  else {
+    await tx.query(
+      "INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, $3) ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = EXCLUDED.role",
+      [workspaceId, userId, role],
+    );
+  }
+  const { rows } = await tx.query<{ page_id: string }>(
+    "SELECT DISTINCT s.page_id FROM page_share s JOIN page p ON p.id = s.page_id WHERE s.user_id = $1 AND p.workspace_id = $2 ORDER BY 1",
+    [userId, workspaceId],
+  );
+  const total: Refresh = { removed: 0, written: 0 };
+  for (const { page_id } of rows) {
+    const r = await refreshGuestPages(tx, workspaceId, page_id, { subtree: true });
+    total.removed += r.removed;
+    total.written += r.written;
+  }
+  return total;
+}
+
 /** Share a page with a user, or change the level; null removes the share. Caller holds the workspace lock. */
 export async function setShare(tx: pg.ClientBase, workspaceId: string, pageId: string, userId: string, level: "view" | "edit" | null): Promise<Refresh> {
   if (level === null) await tx.query("DELETE FROM page_share WHERE page_id = $1 AND user_id = $2", [pageId, userId]);
@@ -74,20 +103,11 @@ export async function setShare(tx: pg.ClientBase, workspaceId: string, pageId: s
 
 export type GuestRow = { id: string; user_id: string; page_id: string; level: string; title: string; parent_id: string | null; sort_key: string; trashed: boolean };
 
-/** The oracle: guest_page computed from scratch for a whole workspace, to check the incremental updates. */
-export async function expectedGuestPages(db: pg.ClientBase, workspaceId: string): Promise<GuestRow[]> {
-  const { rows } = await db.query<GuestRow>(
-    `SELECT id, user_id, page_id, level, title, parent_id, sort_key, trashed_at IS NOT NULL AS trashed
-       FROM (${desired("SELECT id FROM page WHERE workspace_id = $1 AND $2::text IS NULL")}) d ORDER BY id`,
-    [workspaceId, null],
-  );
-  return rows;
-}
-
+/** guest_page as stored, in the oracle's shape (oracle.ts), for comparison. */
 export async function actualGuestPages(db: pg.ClientBase, workspaceId: string): Promise<GuestRow[]> {
   const { rows } = await db.query<GuestRow>(
     `SELECT id, user_id, page_id, level, title, parent_id, sort_key, trashed_at IS NOT NULL AS trashed
-       FROM guest_page WHERE workspace_id = $1 ORDER BY id`,
+       FROM guest_page WHERE workspace_id = $1 ORDER BY id COLLATE "C"`,
     [workspaceId],
   );
   return rows;

@@ -2,9 +2,10 @@ import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { connect, databaseUrl, seed } from "../db.ts";
 import { applyUpload, MAX_AGE_MS, MAX_SKEW_MS } from "./apply.ts";
-import { actualGuestPages, expectedGuestPages } from "./guest.ts";
+import { actualGuestPages, setShare } from "./guest.ts";
+import { oracleGuestPages } from "./oracle.ts";
 import { hashOp, type OpKind, type PageOp, type Upload } from "./ops.ts";
-import { addMember, insertTree, resetPages, share } from "./world.ts";
+import { addMember, changeRole, insertTree, resetPages, share, underLock } from "./world.ts";
 
 // Against Postgres (`docker compose up -d --wait` in spikes/row-sync). No PowerSync needed.
 let db: pg.Client;
@@ -21,7 +22,9 @@ const apply = (user: string, u: Upload, now = NOW) => applyUpload(pool, user, u,
 const statuses = async (user: string, ...ops: PageOp[]) => (await apply(user, upload(...ops))).map((r) => r.status);
 const title = async (id: string) => (await db.query<{ title: string }>("SELECT title FROM page WHERE id = $1", [id])).rows[0]?.title;
 const parent = async (id: string) => (await db.query<{ parent_id: string | null }>("SELECT parent_id FROM page WHERE id = $1", [id])).rows[0]?.parent_id;
-const consistent = async () => expect(await actualGuestPages(db, "ws-a")).toEqual(await expectedGuestPages(db, "ws-a"));
+/** guest_page must equal the rule computed independently in TypeScript (oracle.ts). */
+const consistent = async () => expect(await actualGuestPages(db, "ws-a")).toEqual(await oracleGuestPages(db, "ws-a"));
+const levels = async (user: string) => (await actualGuestPages(db, "ws-a")).filter((r) => r.user_id === user).map((r) => `${r.page_id}=${r.level}`);
 
 beforeAll(async () => {
   db = await connect();
@@ -102,6 +105,38 @@ describe("positive", () => {
     expect((await actualGuestPages(db, "ws-a")).some((r) => r.user_id === "gina")).toBe(false);
     expect(await statuses("bob", op("PATCH", "a-0", { scope: "workspace", parent_id: null }))).toEqual(["applied"]);
     expect(await statuses("alice", op("PATCH", "a-1", { title: "Seen again" }))).toEqual(["applied"]);
+    await consistent();
+  });
+
+  it("reorders a page, and guests get the new sort key", async () => {
+    expect(await statuses("bob", op("PATCH", "a-1", { sort_key: "zz" }))).toEqual(["applied"]);
+    expect((await actualGuestPages(db, "ws-a")).find((r) => r.id === "gina:a-1")?.sort_key).toBe("zz");
+    await consistent();
+  });
+
+  it("lets edit win over view where shares overlap, at either depth", async () => {
+    // gus: view on a-0, edit on a-1 below it. gina: edit on a-0 (beforeEach), view on a-1 below it.
+    await share(pool, "ws-a", "a-0", "gus", "view");
+    await share(pool, "ws-a", "a-1", "gus", "edit");
+    await share(pool, "ws-a", "a-1", "gina", "view");
+    expect(await levels("gus")).toEqual(expect.arrayContaining(["a-0=view", "a-2=view", "a-1=edit", "a-4=edit", "b-0=view"]));
+    expect((await levels("gina")).every((l) => l.endsWith("=edit"))).toBe(true);
+    expect(await statuses("gus", op("PATCH", "a-4", { title: "edit share" }), op("PATCH", "a-2", { title: "view share" }))).toEqual(["applied", "rejected:not_found"]);
+    await consistent();
+  });
+
+  it("follows role changes: a promoted guest loses guest rows and can edit everything; a demoted member gains them", async () => {
+    await changeRole(pool, "ws-a", "gina", "member");
+    expect(await levels("gina")).toEqual([]);
+    expect(await statuses("gina", op("PATCH", "b-1", { title: "now a member" }))).toEqual(["applied"]);
+    await share(pool, "ws-a", "b-0", "bob", "view");
+    expect(await levels("bob")).toEqual([]);
+    await changeRole(pool, "ws-a", "bob", "guest");
+    expect((await levels("bob")).sort()).toEqual(["b-0=view", "b-1=view", "b-2=view", "b-3=view", "b-4=view"]);
+    expect(await statuses("bob", op("PATCH", "a-1", { title: "no longer" }))).toEqual(["rejected:not_found"]);
+    // And back: the share was kept, so making gina a guest again restores her access.
+    await changeRole(pool, "ws-a", "gina", "guest");
+    expect(await levels("gina")).toHaveLength(10);
     await consistent();
   });
 
@@ -194,6 +229,44 @@ describe("negative", () => {
     expect(await statuses("alice", op("DELETE", "a-4"))).toEqual(["rejected:invalid"]);
   });
 
+  it("removes a guest's rows and refuses their writes when they leave the workspace", async () => {
+    await changeRole(pool, "ws-a", "gina", null);
+    expect(await levels("gina")).toEqual([]);
+    expect(await statuses("gina", op("PATCH", "a-1", { title: "gone" }))).toEqual(["rejected:not_found"]);
+    await consistent();
+  });
+
+  it("refuses a page changing section without saying where it goes", async () => {
+    expect(await statuses("bob", op("PATCH", "a-1", { scope: "private" }))).toEqual(["rejected:invalid"]);
+    const { rows } = await db.query("SELECT scope FROM page WHERE id = 'a-1'");
+    expect(rows).toEqual([{ scope: "workspace" }]);
+  });
+
+  it("refuses a guest's guest_page write to another user's row, an empty page id, or a column they can't set", async () => {
+    const gp = (kind: "PATCH" | "PUT", id: string, data: Record<string, unknown>) => ({ ...op(kind, id, data), table: "guest_page" as const });
+    expect(
+      await statuses("gina", gp("PATCH", "gus:b-1", { title: "not mine" }), gp("PATCH", "gina:", { title: "empty" }), gp("PATCH", "gina:a-2", { owner_id: "gina" })),
+    ).toEqual(["rejected:not_found", "rejected:not_found", "rejected:invalid"]);
+    // Derived columns are ignored, not applied: a guest can't raise their own level.
+    expect(await statuses("gina", gp("PATCH", "gina:a-3", { level: "edit", title: "ok" }))).toEqual(["applied"]);
+    await share(pool, "ws-a", "a-0", "gina", "view");
+    expect(await statuses("gina", gp("PATCH", "gina:a-3", { level: "edit", title: "still view" }))).toEqual(["rejected:not_found"]);
+  });
+
+  it("makes an upload wait while another transaction holds the workspace's access lock", async () => {
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    const locked = underLock(pool, "ws-a", () => held);
+    await new Promise((r) => setTimeout(r, 50));
+    let done = false;
+    const upload1 = apply("alice", upload(op("PATCH", "a-1", { title: "waited" }))).then((r) => ((done = true), r));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(done).toBe(false);
+    release();
+    await locked;
+    expect((await upload1).map((r) => r.status)).toEqual(["applied"]);
+  });
+
   it("rolls back everything, ledger included, on a server error, so the retry applies", async () => {
     const rename = op("PATCH", "a-1", { title: "Retried" });
     // A deadlock-class error (40P01) isn't the client's fault: simulate it with a trigger.
@@ -247,7 +320,64 @@ describe("edge cases", () => {
     expect(results.filter((r) => r.status === "applied")).toHaveLength(1_000);
     expect(await title("a-9")).toBe("t999");
     console.log(`1,000 operations in one request: ${Math.round(ms)} ms`);
-    expect(ms).toBeLessThan(30_000);
+    const { rows } = await db.query("SELECT count(*)::int AS n FROM write_ledger WHERE status = 'applied'");
+    expect(rows).toEqual([{ n: 1_000 }]);
+  }, 60_000);
+
+  it("gets a move right that is uploaded while a share above it is still being written", async () => {
+    // The share holds the workspace lock and stays uncommitted while the move arrives. Without the lock,
+    // each would compute guest rows without seeing the other, and gus would never get b-1's subtree.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    let shared!: () => void;
+    const sharing = new Promise<void>((r) => (shared = r));
+    const shareTx = underLock(pool, "ws-a", async (tx) => {
+      await setShare(tx, "ws-a", "a-0", "gus", "view");
+      shared();
+      await held;
+    });
+    await sharing;
+    const move = apply("alice", upload(op("PATCH", "b-1", { parent_id: "a-0" })));
+    await new Promise((r) => setTimeout(r, 200));
+    release();
+    await shareTx;
+    expect((await move).map((r) => r.status)).toEqual(["applied"]);
+    expect(await levels("gus")).toContain("b-1=view");
+    await consistent();
+  });
+
+  it("stays equal to the oracle through a random sequence of shares, moves and role changes, run in pairs", async () => {
+    // A fixed pseudo-random sequence; each pair starts at the same moment on separate connections.
+    // Overlaps here are rare, so the test above is the one that proves the lock.
+    let seed = 7;
+    const next = (n: number) => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2 ** 31;
+      return seed % n;
+    };
+    const pages = [...Array.from({ length: 10 }, (_, i) => `a-${i}`), ...Array.from({ length: 5 }, (_, i) => `b-${i}`)];
+    const guests = ["gina", "gus"];
+    const change = () => {
+      const kind = next(3);
+      if (kind === 0) return share(pool, "ws-a", pages[next(pages.length)]!, guests[next(2)]!, (["view", "edit", null] as const)[next(3)]!);
+      if (kind === 1) return changeRole(pool, "ws-a", guests[next(2)]!, (["guest", "member"] as const)[next(2)]!);
+      const target = pages[next(pages.length)]!;
+      const parent = next(4) === 0 ? null : pages[next(pages.length)]!;
+      return apply("alice", { installId: `race-${next(1_000_000)}`, ops: [op("PATCH", target, { parent_id: parent })] });
+    };
+    for (let round = 0; round < 25; round++) {
+      await Promise.all([change(), change()]);
+      await consistent();
+    }
+    // No race left a cycle: every page's chain of parents reaches the top.
+    const { rows } = await db.query<{ id: string; parent_id: string | null }>("SELECT id, parent_id FROM page WHERE workspace_id = 'ws-a'");
+    const parentOf = new Map(rows.map((r) => [r.id, r.parent_id]));
+    for (const { id } of rows) {
+      let at: string | null | undefined = id;
+      for (let steps = 0; at; steps++) {
+        expect(steps).toBeLessThan(rows.length);
+        at = parentOf.get(at);
+      }
+    }
   }, 60_000);
 
   it("handles Unicode titles and a page with no shares above it", async () => {

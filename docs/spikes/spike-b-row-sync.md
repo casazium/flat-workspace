@@ -125,7 +125,7 @@ The plan's write path and guest model ([m2-sync.md](../design/m2-sync.md), "Writ
 - the plan's client connector (`connector.ts`) and a Node device using it (`client.ts`);
 - Sync Streams for members, guests and Private pages (`powersync/sync-config.yaml`).
 
-`guest_page` is kept up to date by recomputing it for the changed page, or its subtree, and writing only the rows that differ. Every test checks it against a from-scratch computation. The incremental update and the property tests belong to `packages/access` (PR 4).
+`guest_page` is kept up to date by recomputing it for the changed page, or its subtree, and writing only the rows that differ. It also follows role changes and members leaving. The tests check it against the visibility rule written a second time in TypeScript (`oracle.ts`), which shares no SQL with it. One test holds a share open while a move under the shared page is uploaded; with the workspace locks removed, that test fails. The production incremental update and its property tests belong to `packages/access` (PR 4).
 
 Run the tests with `pnpm test`, and the fan-out bench with `node src/bench/m2/bin.ts [guests] [pages]`. The schema and streams changed, so an existing stack needs `docker compose down -v` before `docker compose up -d --wait`.
 

@@ -1,12 +1,13 @@
 import type pg from "pg";
 import { WORLD } from "../seed.ts";
-import { setShare, type Refresh } from "./guest.ts";
+import { setRole, setShare, type Refresh, type Role } from "./guest.ts";
+
+export type { Role };
 
 /**
  * Test and benchmark data for M2's page model, written in-house. Builds on spike B's world (ws-a with
  * alice as owner and bob as member; ws-b with carol), seeded by db.ts.
  */
-export type Role = "owner" | "admin" | "member" | "guest";
 
 export async function resetPages(db: pg.ClientBase): Promise<void> {
   await db.query("TRUNCATE write_ledger, guest_page, page_share, page");
@@ -60,6 +61,9 @@ export async function underLock<T>(pool: pg.Pool, workspaceId: string, fn: (tx: 
     tx.release();
   }
 }
+
+export const changeRole = (pool: pg.Pool, workspaceId: string, userId: string, role: Role | null): Promise<Refresh> =>
+  underLock(pool, workspaceId, (tx) => setRole(tx, workspaceId, userId, role));
 
 export const share = (pool: pg.Pool, workspaceId: string, pageId: string, userId: string, level: "view" | "edit" | null): Promise<Refresh> =>
   underLock(pool, workspaceId, (tx) => setShare(tx, workspaceId, pageId, userId, level));
