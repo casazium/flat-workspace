@@ -2,7 +2,7 @@
 
 Companion to [formula-semantics.md](formula-semantics.md) and [formula-grammar.md](formula-grammar.md). This is how formula and property writes reach the server over PowerSync's upload queue. It amends [decision 0006](../decisions/0006-row-sync-powersync.md) for these writes.
 
-Status: **draft for M2. Not approved.** It incorporates two rounds of review, one of which ran it against the real PowerSync queue, connector and Postgres. **It must be proven by a spike before it is built:** extend `spikes/row-sync` with a definition table, a lost response, a concurrent retry, a batch with one rejected operation, and two offline clients racing on `rev`.
+Status: **draft for M2. Not approved.** It incorporates two rounds of review, one of which ran it against the real PowerSync queue, connector and Postgres. **It must be proven by a spike before it is built:** extend `spikes/row-sync` with a definition table, a lost response, a concurrent retry, a batch with one rejected operation, and two offline clients racing on `rev`. M2's PR 2 proved the parts shared with page writes ([spike log, section 8](../spikes/spike-b-row-sync.md)): `_deleted` deletes carrying metadata, the ledger, lost responses, concurrent retries, a rejected operation in a batch, and the connector. The definition table and the `rev` races remain, for M3.
 
 ## 1. One write endpoint
 
