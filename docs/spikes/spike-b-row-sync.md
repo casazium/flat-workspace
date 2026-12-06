@@ -54,7 +54,7 @@ All seven scenarios pass against the real service. These failure cases are teste
 
 - Client timings use `@powersync/node` with Node's built-in SQLite, which PowerSync calls test-only. The web client uses SQLite compiled to WebAssembly with different performance. Browser numbers, including a throttled phone-class CPU like Spike A, are in section 7.
 - One machine, localhost networking: latency figures exclude real network round trips.
-- The workspace and member tables are tiny; per-user bucket counts (PowerSync defaults to 1,000 buckets per connection) haven't been tested at scale.
+- The workspace and member tables are tiny; per-user bucket counts (PowerSync defaults to 1,000 buckets per connection) haven't been tested at scale. Section 8 tests them.
 
 ## 7. The browser client (M2, PR 1, 2026-12-06)
 
@@ -109,3 +109,69 @@ Run it with `docker compose up -d --wait`, `pnpm build`, `CSP_EXTRA="'wasm-unsaf
 6. **Running without a worker needs multi-tab sync off.** With `useWebWorker: false` and Chromium's default multi-tab mode, the shared sync worker asks for a worker-based connection and fails. This only matters for testing.
 
 **Limits.** One machine and localhost, so no network latency: first sync over a real connection adds the time to transfer 10,000 rows. Desktop browser engines, not phones: the throttled page column stands in for a phone CPU, and iOS Safari's storage is untested. One user with 10,000 rows in one workspace; M2's streams for several workspaces and guests are measured in PR 2.
+
+## 8. The write contract and the guest model (M2, PR 2, 2026-12-06)
+
+The plan's write path and guest model ([m2-sync.md](../design/m2-sync.md), "Writes" and "Who can see what"), built in `spikes/row-sync/src/m2` and run against Postgres and the PowerSync service:
+
+- `page`, `page_share`, the derived `guest_page` table and a `write_ledger` (`db/schema.sql`);
+- an upload endpoint, `POST /sync/upload` (`server.ts`, `apply.ts`), with:
+  - per-operation results;
+  - the ledger;
+  - a savepoint per operation;
+  - the workspace access lock;
+  - expiry;
+  - `skipped:dependency`;
+- the plan's client connector (`connector.ts`) and a Node device using it (`client.ts`);
+- Sync Streams for members, guests and Private pages (`powersync/sync-config.yaml`).
+
+`guest_page` is kept up to date by recomputing it for the changed page, or its subtree, and writing only the rows that differ. It also follows role changes and members leaving. The tests check it against the visibility rule written a second time in TypeScript (`oracle.ts`), which shares no SQL with it. One test holds a share open while a move under the shared page is uploaded; with the workspace locks removed, that test fails. The production incremental update and its property tests belong to `packages/access` (PR 4).
+
+Run the tests with `pnpm test`, and the fan-out bench with `node src/bench/m2/bin.ts [guests] [pages]`. The schema and streams changed, so an existing stack needs `docker compose down -v` before `docker compose up -d --wait`.
+
+**What the contract needed, proven**
+
+| Case | Result |
+| --- | --- |
+| A response lost after commit, once and three times | The retries return `duplicate` with `originalStatus: applied`. The change applies once and the queue drains |
+| The same `opId` sent twice at once (two tabs) | One applies and the other waits on the ledger key, then returns `duplicate`. The ledger has one row |
+| One local transaction of three writes, the middle one making a cycle | `applied`, `rejected:cycle`, `applied`. The transaction completes and the rejection goes to the "couldn't save" list. The server's state replaces the local move at the next checkpoint |
+| Two offline devices each move one page under the other | The later upload is `rejected:cycle`. Both devices converge on the server's tree |
+| A removed member reconnects with queued writes | Every write comes back `rejected:not_found` in a 200. The queue drains, and the workspace leaves the device |
+| A server error midway through a request | Everything rolls back, ledger included, so the retry applies |
+
+Rejections share one code for "not found", "forbidden" and "the id exists in another workspace". Tests try each thing a guest and a removed member must not do: write to a view-only share, create at the top level, move out of their share, use a Private page, or delete from the trash.
+
+**Findings**
+
+1. **A delete written as `UPDATE page SET _deleted = TRUE, _metadata = ?` reaches the queue as a DELETE that carries the metadata,** with `trackMetadata` on the table (`@powersync/node` 1.3.1 and common 2.5.1). A plain `DELETE` carries none. With `ignoreEmptyUpdates`, an update that changes only `_metadata` is dropped from the queue, so its opId never reaches the server. Nothing in the contract needs one.
+2. **Guests can't write through `page`.** A guest's device holds `guest_page` rows, not `page` rows, and PowerSync queues nothing for an update to a row the device doesn't hold. So guests write through their own `guest_page` rows (id `user:page`, with metadata tracked on that table too), and the server turns each into a write to the page. A guest's new page uses the id the server's `guest_page` row will have, so the local row is replaced in place. The plan's "Writes" section gains this.
+3. **The workspace access locks are taken up front, in sorted order,** for every workspace an upload touches. Taken as each operation applies, one request writing ws-a then ws-b and another writing ws-b then ws-a could deadlock. Taken up front, the test running exactly that pair applies both. The ledger key is claimed outside the operation's savepoint, so a rejection is recorded, and inside the request's transaction, so a server error leaves no ledger row.
+4. **Savepoints cost nothing measurable; round trips cost everything.** 1,000 operations in one request took 10.9 s, about 11 ms each. Inside Postgres, 1,000 updates with a ledger row each took 20 ms in subtransactions and 26 ms without them. The time is about 9 queries per operation, at about 0.9 ms a round trip to Postgres in Docker on macOS. PR 8 loads the pages, roles and guest levels an upload needs in a few queries, not per operation, and measures again on staging's network. Most uploads hold one transaction of a few operations.
+5. **A guest's pages sync through one bucket.** A guest with 1,001 shared pages synced them all through the `guest_page` stream and received nothing from `page` or `member`. Removing the share removed the 10 pages under it from the device.
+6. **A user's whole data stops at 1,000 parameter-query results** (`PSYNC_S2305`, "Too many parameter query results (limit of 1000)"). With one stream per table, each workspace cost three results, and a user in 500 workspaces received nothing at all. Identical subqueries within one stream count once, so the streams were restructured:
+   - one stream for members, whose four queries (workspace, members, database rows, pages) share one subquery;
+   - one for guests' workspaces;
+   - one for guests' pages;
+   - one for Private pages.
+
+   Each workspace now costs one result. 990 workspaces synced in 749 ms, and 1,001 failed. Since going over the limit loses everything, not just the extra workspaces, the server caps memberships per user well below it.
+7. **Losing a workspace removes its rows from the device,** whole buckets included. This holds even when the device reconnects with a queue of writes the server then refuses.
+8. **Guest fan-out is linear, and it delays everyone's sync.** The bench moves a subtree under a page shared with every guest, then back out. In each run, a member's unrelated edit was committed right after the move, and another member's device was watched for it:
+
+   | Measure | 50 guests, 1,000 pages | 200 guests, 2,000 pages |
+   | --- | --- | --- |
+   | `guest_page` rows written by the move | 50,000 | 400,000 |
+   | Move in: the transaction | 548 ms | 5,448 ms |
+   | Move in: every guest's device has every page | 2,980 ms | 24,756 ms |
+   | A member's unrelated edit reaches another member | 2,428 ms | 19,236 ms |
+   | Move out: the transaction | 42 ms | 585 ms |
+   | Move out: the pages leave a guest's device | 1,786 ms | 15,710 ms |
+   | Operations added to bucket storage (in, then out) | 50,002, then 50,001 | 400,002, then 400,001 |
+
+   That is about 11 µs per row in the transaction and about 60 µs per row to replicate. PowerSync replicates in commit order, so a large change stalls sync for every user of the service, not only the guests: an unrelated edit, normally about 70 ms (section 4), took 19 s. The plan's caps follow from this:
+   - one change may rewrite at most **20,000 `guest_page` rows** in M2, about 0.2 s in the transaction and 1 s of everyone's sync; a larger move or share is refused with a message;
+   - a guest may see at most **10,000 pages**, which spike B synced in one bucket in about 145 ms.
+9. **Compaction doesn't reclaim churn behind a long-lived row.** After the move in and out, compaction ran for 15.7 s and left all 804,422 operations: each guest's bucket kept 2,000 MOVEs and 2,000 REMOVEs behind the PUT of the shared page, which never changed. Compaction only folds a bucket's history into a CLEAR from the start of the bucket. Rewriting that one row per guest (`UPDATE guest_page SET trashed_at = trashed_at` for the shared page) moved its PUT to the end, and the next compaction took 6 s and left 4,622 operations. So production needs **defragmentation** as well as compaction: a job that rewrites the rows of buckets whose operations far outnumber their rows, then compacts. Clients re-download the rewritten rows. Spike B's finding 1 didn't show this, because reseeding rewrote every row.
+
+**Limits.** One machine, with Postgres and PowerSync in Docker on macOS, so the round-trip times are higher than on a server network. Shares and role changes are applied by server functions under the lock, not by uploads; PR 8 adds `page_share` and membership writes to the endpoint. The formula contract's revision checks, `afterOpId`, and dependencies across requests arrive with M3, and its spike with them. One run per fan-out size.

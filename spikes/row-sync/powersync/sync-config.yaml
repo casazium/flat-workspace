@@ -1,12 +1,31 @@
-# Sync Streams (edition 3): each user receives only the workspaces they are a member of.
-# auth.user_id() is the JWT "sub".
+# Sync Streams (edition 3). auth.user_id() is the JWT "sub".
+#
+# PowerSync allows 1,000 parameter-query results per user (PSYNC_S2305). Identical subqueries within one
+# stream count once per workspace, so every query a member needs per workspace uses the same subquery, and
+# a user costs one result per workspace (M2 PR 2, spike log section 8).
 config:
   edition: 3
 
 streams:
-  my_workspaces:
+  # Members and above: the workspace, its members, its database rows and its workspace pages.
+  member_workspaces:
     auto_subscribe: true
     queries:
-      - SELECT * FROM workspace WHERE id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id())
-      - SELECT * FROM member WHERE workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id())
-      - SELECT * FROM db_row WHERE workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id())
+      - SELECT * FROM workspace WHERE id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id() AND role != 'guest')
+      - SELECT * FROM member WHERE workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id() AND role != 'guest')
+      - SELECT * FROM db_row WHERE workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id() AND role != 'guest')
+      - SELECT * FROM page WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id() AND role != 'guest')
+
+  # Guests: the workspaces they are guests in, and one bucket of the pages shared with them.
+  guest_workspaces:
+    auto_subscribe: true
+    query: SELECT * FROM workspace WHERE id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id() AND role = 'guest')
+
+  guest_pages:
+    auto_subscribe: true
+    query: SELECT * FROM guest_page WHERE user_id = auth.user_id()
+
+  # Everyone: their own Private pages, one bucket.
+  private_pages:
+    auto_subscribe: true
+    query: SELECT * FROM page WHERE scope = 'private' AND owner_id = auth.user_id()

@@ -36,7 +36,7 @@ export type SeedCounts = { rowsA: number; rowsB: number };
 export async function seed(client: pg.Client, { rowsA = 10_000, rowsB = 2_000 }: Partial<SeedCounts> = {}): Promise<SeedCounts> {
   await client.query("BEGIN");
   try {
-    await client.query("TRUNCATE db_row, member, workspace");
+    await client.query("TRUNCATE write_ledger, guest_page, page_share, page, db_row, member, workspace");
     for (const w of WORLD.workspaces) await client.query("INSERT INTO workspace (id, name) VALUES ($1, $2)", [w.id, w.name]);
     for (const m of WORLD.members) {
       await client.query("INSERT INTO member (workspace_id, user_id, role) VALUES ($1, $2, $3)", [m.workspace_id, m.user_id, m.role]);

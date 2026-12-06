@@ -93,22 +93,36 @@ Sharing grants `view` or `edit` on a page and everything under it. A share to a 
 
 So the server keeps one derived table, `app.guest_page (user_id, page_id, workspace_id, level, title, icon, parent_id, sort_key, trashed_at)`: a row for each page a guest can see, with the columns their sidebar needs. The guest stream is keyed on `user_id`, so each guest has one bucket. It is written in the same transaction as any change that affects it: a share added or removed, a page created, moved, renamed, trashed or restored under a share, or a role changed. Members and above are scoped by `workspace_member` alone, so the table holds only guests' rows.
 
-**Fan-out.** A rename or move under a share writes one row per guest who can see the page, and a large move with many guests could write hundreds of thousands of rows in one transaction, all of which PowerSync must replicate and compact. The proposal allows unlimited guests, so "guests are few" can't be assumed. PR 2 measures the cost, and the plan sets caps from it: on pages per guest and on the rows one change may rewrite (a larger move is refused with a clear message, or applied in batches outside the request).
+**Fan-out.** A rename or move under a share writes one row per guest who can see the page, and a large move with many guests could write hundreds of thousands of rows in one transaction, all of which PowerSync must replicate and compact. The proposal allows unlimited guests, so "guests are few" can't be assumed. PR 2 measured it ([spike log, section 8](../spikes/spike-b-row-sync.md)): about 11 µs per row in the transaction and 60 µs per row to replicate. PowerSync replicates in commit order, so a large change stalls sync for every user of the service: 400,000 rows (200 guests, a 2,000-page subtree) took 5.4 s to commit and held up an unrelated edit for 19 s. So in M2:
 
-**Concurrency.** Two transactions that each change access can race: sharing page A while another moves page B under A, or removing a guest while that guest creates a subpage. At READ COMMITTED both could compute from stale state. Every transaction that reads or changes access in a workspace therefore takes `pg_advisory_xact_lock` on that workspace first, and the permission check and the `guest_page` update happen under it. Writes in different workspaces don't wait for each other.
+- one change may rewrite at most **20,000 `guest_page` rows**, about 0.2 s to commit and 1 s of everyone's sync; a larger move or share is refused with a message saying why;
+- a guest may see at most **10,000 pages**.
+
+Applying a larger change in batches outside the request is left for later, if partners hit the cap.
+
+**Concurrency.** Two transactions that each change access can race: sharing page A while another moves page B under A, or removing a guest while that guest creates a subpage. At READ COMMITTED both could compute from stale state. Every transaction that reads or changes access in a workspace therefore takes `pg_advisory_xact_lock` on that workspace first, and the permission check and the `guest_page` update happen under it. An upload that touches several workspaces takes all their locks up front, in sorted order, so two uploads can't deadlock. Writes in different workspaces don't wait for each other.
 
 `packages/access` has two implementations of the same rule: the incremental update the server runs, and a from-scratch computation used only as a test oracle. A property-based test runs random sequences of shares, moves, creates, trashes, Private moves and role changes, and checks that the table always equals the oracle. A second test runs random pairs of those changes concurrently against Postgres and checks the oracle afterwards. This is the proposal's "property-based sync tests" for permissions.
 
-**Sync Streams** (`powersync/sync-config.yaml`, versioned with the server), each a separate stream query rather than an `OR`, since each `OR` branch is its own bucket:
+**Sync Streams** (`powersync/sync-config.yaml`, versioned with the server), with separate queries rather than an `OR`, since each `OR` branch is its own bucket.
 
-- `workspace` for every workspace the user belongs to. One bucket per workspace.
-- For owners, admins and members: `workspace_member` and `profile` for everyone in the workspace, and `legacy_member`, so mentions resolve legacy names. For guests, a separate stream that leaves out other guests. One bucket per workspace.
-- `page` rows for owners, admins and members: the workspace's shared pages, keyed on the workspace. One bucket per workspace.
-- `page` rows in the user's Private section, keyed on `owner_id = auth.user_id()`. One bucket.
-- `guest_page` rows for a guest, keyed on the user. One bucket.
-- `page_share` rows for pages the user can share (members and above), keyed on the workspace.
+PowerSync allows a user 1,000 parameter-query results, and over the limit the user receives nothing at all (`PSYNC_S2305`). Identical subqueries within one stream count once per workspace (PR 2). So every query a user needs per workspace sits in one stream and uses the same subquery, and each workspace costs one result:
 
-PR 2 also counts parameter-query results for a user in many workspaces, the other limit.
+- **Owners, admins and members, one stream.** Its queries all filter on `workspace_id IN (SELECT workspace_id FROM workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)`:
+  - the `workspace`;
+  - `workspace_member` and `profile` for everyone in it;
+  - `legacy_member`, so mentions resolve legacy names;
+  - its shared `page` rows;
+  - its `page_share` rows.
+- **Guests, one stream with the same pattern for `role = 'guest'`:**
+  - the `workspace`;
+  - the members a guest may see, leaving out other guests.
+- **Keyed on the user, one bucket each:**
+  - `guest_page`;
+  - the user's own `workspace_member` and `profile` rows;
+  - `page` rows in their Private section (`owner_id = auth.user_id()`).
+
+In PR 2, 990 workspaces synced in 749 ms, and 1,001 failed. The server caps a user at **500 workspaces**: redeeming an invite past the cap is refused.
 
 Trashed pages sync as rows with `trashed_at`, so the trash works offline. When a guest loses a share, its pages are ordinary deletes inside their one bucket, which spike B showed reach the device (10,000 rows removed in about 100 ms). A user who loses a workspace loses whole buckets; PR 2 checks that their rows leave the device's SQLite too.
 
@@ -122,7 +136,7 @@ Every row write from the client goes through PowerSync's upload queue to one end
 - **Size:** this route has its own body limit (1,000,000 bytes, per the contract) and at most 1,000 operations; the rest of the API keeps its 64 KB limit.
 - Each operation carries a random `opId` in its metadata.
 - A ledger keyed by `(userId, installId, opId)`, with a hash of the payload, is committed in the same transaction as the operation's effect, so a retry returns the original result instead of applying twice. The ledger is partitioned by date.
-- Each operation applies in its own savepoint, and writes are applied before the endpoint returns 200. The open edition of PowerSync has no custom write checkpoints, so nothing may be applied later in the background.
+- Each operation applies in its own savepoint, and writes are applied before the endpoint returns 200. The ledger key is claimed outside the savepoint, so a rejection is recorded too. Savepoints cost nothing measurable (PR 2); round trips do, at about 9 queries per operation. So the endpoint loads the pages, roles and guest levels an upload needs in a few queries, not per operation. The open edition of PowerSync has no custom write checkpoints, so nothing may be applied later in the background.
 - **Every authenticated, well-formed request gets a 200** with one result per operation, even when everything is refused (a removed member's whole batch comes back as rejections). 400 is only for a malformed request and 401 only for a missing or expired session.
 - **M2 emits `applied`, `duplicate` (with the original result), `rejected:<code>`, `expired`, and `skipped:dependency` only for a later operation on the same row in the same request.** `conflict`, `baseRev`, `afterOpId` and dependencies across requests are reserved in the format and arrive with M3; clients treat a status they don't know as a rejection. "Not found", "forbidden" and an id that already exists in another workspace share one code, so a response never reveals that an id exists.
 - **Expiry:** an operation more than 30 days old is `expired`. Ledger entries are kept 90 days, which is only safe while nothing older than 30 days is applied. The age comes from the client's own timestamp, capped by when the server first saw the operation, so expiry protects honest clients from replaying old work, not the server from a hostile one; the ledger and permission checks do that.
@@ -142,7 +156,9 @@ This deliberately differs from `spikes/row-sync`, whose connector completes the 
 
 A rejected change isn't undone by a compensating local write, which would itself be queued. Server state replaces the local change at the next checkpoint after the upload.
 
-Page writes in M2: create, rename, set icon, move (parent and sort key), trash, restore, and delete from the trash (owners and admins). The server also refuses a move that makes a cycle or takes a page out of what the writer may edit, and a guest's create without an editable parent.
+Page writes in M2: create, rename, set icon, move (parent and sort key), trash, restore, and delete from the trash (owners and admins). A delete is written as `UPDATE ... SET _deleted = TRUE, _metadata = ?`, which PR 2 confirmed reaches the server as a DELETE carrying its `opId`.
+
+**Guests write through `guest_page`.** A guest's device holds no `page` rows, and PowerSync queues nothing for an update to a row the device doesn't hold. So a guest's client writes to their own `guest_page` row (id `user:page`, with metadata tracked on that table too), and the server turns it into the same write to the page, with the same checks. A guest's new page is created under the id its `guest_page` row will have, so the server's row replaces the local one in place. The server also refuses a move that makes a cycle or takes a page out of what the writer may edit, and a guest's create without an editable parent.
 
 Conflicts are last writer wins per field, in the order writes reach the server (decision 0006, condition 3). Two offline moves that would together make a cycle are resolved on the server: the second is rejected and the client's queue moves on. `FormulaDefinition`'s revision check arrives with M3.
 
@@ -182,6 +198,7 @@ A live, view-only link to a page and its subpages, for people without an account
 - **Routes:** the app's content security policy allows only same-origin connections, so PowerSync is served at `/powersync` on the app's origin, in the Caddyfile (which has only `/api` and `/sync` now), in Coolify and in the Vite development proxy.
 - **WebAssembly:** PowerSync's SQLite needs `script-src 'self' 'wasm-unsafe-eval'` (measured in PR 1, [decision 0017](../decisions/0017-powersync-web-client.md)). The policy is sent as a header by Caddy and Coolify, since a `<meta>` policy doesn't reach workers, and the `<meta>` policy in `apps/web/index.html` allows the same.
 - **Compaction** runs on a schedule (nightly to start), and a metric of operations per live row is logged and exposed on the server's health endpoint. A test churns rows, compacts and checks initial sync returns to normal (decision 0006, condition 1).
+- **Defragmentation.** Compaction folds a bucket's history only from its start, so churn behind a row that never changes stays. After a move into a share and back, 800,000 operations survived compaction until the one unchanged row in each guest's bucket was rewritten (PR 2). A scheduled job finds buckets whose operations far outnumber their rows, rewrites those rows with a no-op update, and compacts. Clients re-download the rewritten rows, so it runs off-peak and a bucket at a time.
 - **CI:** the end-to-end job's Postgres comes from GitHub's `services`, without logical replication, so it switches to the compose file. PowerSync already runs in the main test job on every push; CI minutes are watched as the end-to-end job grows.
 - The security page states the revocation limits: rows leave a device only after its pending uploads drain (bounded now by the connector's retry limit), a device that never reconnects keeps what it had (condition 4), and a link viewer keeps what is already on screen. It also says that every member sees every page outside Private sections.
 
@@ -205,8 +222,8 @@ Each leaves the repository buildable and tested, with positive, negative and edg
    - **6a.** Tokens without a workspace claim, and in the same PR `apps/sync`'s check of membership and role through `packages/access`: view and edit, read-only connections, the gate refusing view-only writes, and presence refused from connections without a user.
    - **6b.** Revocation through `NOTIFY` with the per-user generation, the 4430 downgrade and its client handling, and the trial of ways to keep presence from link viewers. Tests include a revocation that lands while a document is loading.
 7. **Google sign-in and the production mail provider,** with the invite carried across the redirect. Checked by hand on staging.
-8. **The write endpoint** in `apps/server`: `page_share`, `guest_page` and the `page` scope columns; the workspace access lock and the concurrent property test; the ledger, expiry, side effects as jobs and per-operation results, for page, share and membership writes. Tests cover every rule in the role table from the negative side: each thing a guest or a removed member must not do is attempted directly against the endpoint.
-9. **PowerSync in the stack:** Sync Streams, the explicit publication and replication role, the `/powersync` route in Caddy, Coolify and Vite, the service in `deploy/staging` and `deploy/coolify`, the end-to-end CI job on the compose file, and scheduled compaction with its metric. Integration tests run the real service, as spike B's did.
+8. **The write endpoint** in `apps/server`: `page_share`, `guest_page` and the `page` scope columns; the workspace access lock and the concurrent property test; the ledger, expiry, side effects as jobs and per-operation results, for page, share and membership writes. Tests cover every rule in the role table from the negative side: each thing a guest or a removed member must not do is attempted directly against the endpoint. Also guests' writes through `guest_page`, the caps on fan-out, guest pages and workspaces per user, and the upload's query count. It starts from `spikes/row-sync/src/m2`.
+9. **PowerSync in the stack:** Sync Streams, the explicit publication and replication role, the `/powersync` route in Caddy, Coolify and Vite, the service in `deploy/staging` and `deploy/coolify`, the end-to-end CI job on the compose file, and scheduled compaction and defragmentation with their metric. Integration tests run the real service, as spike B's did.
 10. **The client on synced rows,** in three parts:
     - **10a.** `@powersync/web` in `apps/web`, read-only: the sidebar, links, mentions and trash from the local database; purge by reconciliation; the snapshot keyed per user.
     - **10b.** Writes through the queue, the connector and its 401 handling, and the "couldn't save" list.
@@ -241,10 +258,10 @@ PRs 1 and 2 are spikes and can run in parallel; 3 and 4 don't depend on them. Th
 
 - **Browser performance of `@powersync/web`,** especially WebKit and throttled CPUs. PR 1 measures it before anything depends on it.
 - **The access table drifting from the rule,** sequentially or under concurrency. One module owns both the update and the oracle; property tests compare them, one of them concurrent, and access changes are serialized per workspace.
-- **Guest fan-out.** Large moves in workspaces with many guests write many rows. PR 2 measures it and the plan caps it.
+- **Guest fan-out.** Large moves in workspaces with many guests write many rows and stall everyone's sync while they replicate. PR 2 measured it, and the plan caps it at 20,000 rows per change.
 - **Revocation timing.** Pending uploads delay removal (spike B, finding 3). The connector bounds how long, and the limit is documented, not hidden.
 - **Better Auth's security record.** It has shipped many advisories in 2026, including 12 in one release. It is pinned exactly, its feed is watched, its cookie cache is off, and we avoid the plugin most of them were in.
-- **PowerSync's limits** aren't fully documented. The streams are designed to need a handful of buckets per user, and PR 2 tests the limits and the removal of rows from the device before anything relies on them.
+- **PowerSync's limits** aren't fully documented. PR 2 found the parameter-query limit loses a user's whole sync, not just the excess. The streams cost one result per workspace, and memberships are capped at 500. PR 2 also confirmed that losing a workspace removes its rows from the device.
 - **Presence leaking to link viewers.** Hocuspocus can't filter outgoing presence per connection. PR 6b tries two ways, with a non-live fallback.
 - **Mail deliverability.** Sign-in now depends on mail arriving. A reputable transactional provider with SPF, DKIM and DMARC, and Google as a second way in.
 - **Read-only links on our own domain** could be abused to host phishing. They are unlisted, view-only and can be turned off per workspace; a separate domain for public pages is revisited if abuse appears.

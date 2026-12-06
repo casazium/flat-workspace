@@ -43,3 +43,7 @@ Last-writer-wins per field does not apply to `FormulaDefinition`. A formula writ
 ## Amendment (2026-12-06): browser measurement
 
 Condition 6 is met. `@powersync/web` 2.7.1 was measured in Chromium and WebKit on 10,000 rows, including Chromium at 4× CPU throttle with SQLite on the throttled page ([spike log, section 7](../spikes/spike-b-row-sync.md)). The filter and sort view takes 8–15 ms warm unthrottled and 44 ms in the throttled worst case, well inside 200 ms, so the decision stands. First sync takes 186–517 ms, and 1.3 s in the worst case, but only on compacted storage; uncompacted, it took seconds, which makes condition 1 a requirement for first-sync time too. The web client's dependencies and the content security policy it needs are [decision 0017](0017-powersync-web-client.md).
+
+## Amendment (2026-12-06): defragmentation and stream limits
+
+M2's PR 2 ([spike log, section 8](../spikes/spike-b-row-sync.md)) adds to condition 1. Compaction folds a bucket's history only from its start, so churn behind a row that never changes survives it: 800,000 operations stayed until the unchanged rows were rewritten. Production schedules **defragmentation** (rewriting the rows of buckets whose operations far outnumber their rows) as well as compaction. The same spike found that a user over PowerSync's 1,000 parameter-query results receives nothing at all. M2's streams therefore cost one result per workspace, and memberships are capped below the limit ([m2-sync.md](../design/m2-sync.md)). The decision stands.
