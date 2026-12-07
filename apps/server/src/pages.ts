@@ -5,7 +5,8 @@ import { newId } from "./secrets.ts";
 
 /**
  * The page list for M1 (docs/design/m1-editor.md, PR 4). Every function takes the caller's workspace and touches only
- * rows in it, so a page of another workspace looks the same as one that doesn't exist. Creating a page writes only its
+ * its workspace pages, so a page of another workspace, or in someone's Private section (M2 PR 8a), looks the same as
+ * one that doesn't exist. Private pages are written only through the upload endpoint. Creating a page writes only its
  * row: `apps/sync` creates the body when the page is first opened.
  */
 export type Page = {
@@ -29,8 +30,8 @@ const BYTE_ORDER = `sort_key COLLATE "C"`;
 /** The workspace's pages, parents before children and siblings in order; or its trash, most recently trashed first. */
 export async function listPages(pool: pg.Pool, workspaceId: string, { trashed = false } = {}): Promise<Page[]> {
   const sql = trashed
-    ? `SELECT ${COLUMNS} FROM app.page WHERE workspace_id = $1 AND trashed_at IS NOT NULL ORDER BY trashed_at DESC, ${BYTE_ORDER}, id`
-    : `SELECT ${COLUMNS} FROM app.page WHERE workspace_id = $1 AND trashed_at IS NULL ORDER BY parent_id NULLS FIRST, ${BYTE_ORDER}, id`;
+    ? `SELECT ${COLUMNS} FROM app.page WHERE workspace_id = $1 AND scope = 'workspace' AND trashed_at IS NOT NULL ORDER BY trashed_at DESC, ${BYTE_ORDER}, id`
+    : `SELECT ${COLUMNS} FROM app.page WHERE workspace_id = $1 AND scope = 'workspace' AND trashed_at IS NULL ORDER BY parent_id NULLS FIRST, ${BYTE_ORDER}, id`;
   return (await pool.query<Page>(sql, [workspaceId])).rows;
 }
 
@@ -43,17 +44,19 @@ async function lastKey(db: pg.Pool | pg.PoolClient, workspaceId: string, parentI
 }
 
 export type NewPage = { title?: string; icon?: string | null; parentId?: string | null };
+/** The account that creates a page, recorded so it may later move the page into its Private section; M1's sessions have none. */
+export type Creator = string | null;
 
 /** Adds a page after its last sibling. A parent must be a page of this workspace that isn't trashed. */
-export async function createPage(pool: pg.Pool, workspaceId: string, { title = "", icon = null, parentId = null }: NewPage = {}): Promise<Page> {
+export async function createPage(pool: pg.Pool, workspaceId: string, { title = "", icon = null, parentId = null }: NewPage = {}, createdBy: Creator = null): Promise<Page> {
   if (parentId !== null) {
-    const parent = await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND trashed_at IS NULL", [parentId, workspaceId]);
+    const parent = await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'workspace' AND trashed_at IS NULL", [parentId, workspaceId]);
     if (parent.rowCount === 0) throw new PageNotFound("parent page not found");
   }
   const sortKey = keyAfter(await lastKey(pool, workspaceId, parentId));
   const created = await pool.query<Page>(
-    `INSERT INTO app.page (id, workspace_id, parent_id, title, icon, sort_key) VALUES ($1, $2, $3, $4, $5, $6) RETURNING ${COLUMNS}`,
-    [newId("p"), workspaceId, parentId, title, icon, sortKey],
+    `INSERT INTO app.page (id, workspace_id, parent_id, title, icon, sort_key, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${COLUMNS}`,
+    [newId("p"), workspaceId, parentId, title, icon, sortKey, createdBy],
   );
   return created.rows[0]!;
 }
@@ -64,7 +67,7 @@ export type PageChange = { title?: string; icon?: string | null };
 export async function updatePage(pool: pg.Pool, workspaceId: string, id: string, change: PageChange): Promise<Page> {
   const updated = await pool.query<Page>(
     `UPDATE app.page SET title = COALESCE($3, title), icon = CASE WHEN $4 THEN $5 ELSE icon END, updated_at = now()
-     WHERE id = $1 AND workspace_id = $2 AND trashed_at IS NULL RETURNING ${COLUMNS}`,
+     WHERE id = $1 AND workspace_id = $2 AND scope = 'workspace' AND trashed_at IS NULL RETURNING ${COLUMNS}`,
     [id, workspaceId, change.title ?? null, "icon" in change, change.icon ?? null],
   );
   if (updated.rowCount === 0) throw new PageNotFound("page not found");
@@ -82,7 +85,7 @@ export async function trashPage(pool: pg.Pool, workspaceId: string, id: string):
     await client.query("BEGIN");
     const trashed = await client.query<{ id: string }>(
       `WITH RECURSIVE tree AS (
-         SELECT id FROM app.page WHERE id = $1 AND workspace_id = $2 AND trashed_at IS NULL
+         SELECT id FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'workspace' AND trashed_at IS NULL
          UNION
          SELECT p.id FROM app.page p JOIN tree t ON p.parent_id = t.id WHERE p.trashed_at IS NULL
        )
@@ -113,7 +116,7 @@ export async function restorePage(pool: pg.Pool, workspaceId: string, id: string
     const found = await client.query<{ parent_trashed: boolean }>(
       `SELECT p.parent_id IS NOT NULL AND parent.trashed_at IS NOT NULL AS parent_trashed
        FROM app.page p LEFT JOIN app.page parent ON parent.id = p.parent_id
-       WHERE p.id = $1 AND p.workspace_id = $2 AND p.trashed_at IS NOT NULL FOR UPDATE OF p`,
+       WHERE p.id = $1 AND p.workspace_id = $2 AND p.scope = 'workspace' AND p.trashed_at IS NOT NULL FOR UPDATE OF p`,
       [id, workspaceId],
     );
     if (found.rowCount === 0) throw new PageNotFound("page not found in the trash");
