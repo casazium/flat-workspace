@@ -8,6 +8,8 @@ import { join } from "node:path";
  */
 /** `off` runs without sign-in mail: code requests are answered 503, the same for every address. Until PR 7 sets up Postmark. */
 export type MailConfig = { kind: "postmark"; token: string; from: string } | { kind: "file"; path: string } | { kind: "off" };
+/** Google sign-in's OAuth client (M2 PR 7), or null when it isn't set up: the app then offers emailed codes only. */
+export type GoogleConfig = { clientId: string; clientSecret: string };
 export type Config = {
   databaseUrl: string | undefined;
   host: string;
@@ -21,6 +23,7 @@ export type Config = {
   /** The header the proxy sets from the connection's address; the only one read as the client's IP. */
   ipHeader: string;
   mail: MailConfig;
+  google: GoogleConfig | null;
 };
 
 export const DEFAULT_PORT = 4323;
@@ -59,6 +62,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     authSecret,
     ipHeader,
     mail: readMail(env, production),
+    google: readGoogle(env),
     databaseUrl: env["DATABASE_URL"],
     host: env["SERVER_HOST"] ?? "127.0.0.1",
     port: Number(portText),
@@ -67,6 +71,16 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     migrate: env["SERVER_MIGRATE"] !== "false",
     publicUrl: parsed.origin,
   };
+}
+
+function readGoogle(env: Record<string, string | undefined>): GoogleConfig | null {
+  const clientId = env["GOOGLE_CLIENT_ID"] || undefined;
+  const clientSecret = env["GOOGLE_CLIENT_SECRET"] || undefined;
+  if (clientId === undefined && clientSecret === undefined) return null;
+  if (clientId === undefined || clientSecret === undefined) throw new RangeError("set both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET, or neither");
+  if (!/^\S{1,200}\.apps\.googleusercontent\.com$/.test(clientId)) throw new RangeError("GOOGLE_CLIENT_ID must be a Google OAuth client id, ending .apps.googleusercontent.com");
+  if (!/^\S{8,200}$/.test(clientSecret)) throw new RangeError("GOOGLE_CLIENT_SECRET must be the client's secret");
+  return { clientId, clientSecret };
 }
 
 function readMail(env: Record<string, string | undefined>, production: boolean): MailConfig {

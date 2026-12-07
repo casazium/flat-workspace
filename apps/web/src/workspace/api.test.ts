@@ -38,6 +38,8 @@ describe("positive", () => {
     await api.updatePage("p/1", { title: "x" });
     await api.trashPage("p_1");
     await api.restorePage("p_1");
+    await api.signInMethods();
+    await api.pendingInvite();
     expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")}`)).toEqual([
       "GET /api/account",
       "POST /api/auth/email-otp/send-verification-otp",
@@ -53,6 +55,8 @@ describe("positive", () => {
       "PATCH /api/pages/p%2F1",
       "POST /api/pages/p_1/trash",
       "POST /api/pages/p_1/restore",
+      "GET /api/sign-in-methods",
+      "GET /api/invites/pending",
     ]);
     expect(seen.map((s) => s.init.body)).toEqual([
       undefined,
@@ -67,6 +71,8 @@ describe("positive", () => {
       undefined,
       undefined,
       '{"title":"x"}',
+      undefined,
+      undefined,
       undefined,
       undefined,
     ]);
@@ -84,6 +90,16 @@ describe("positive", () => {
     await api.account();
     await api.signOut();
     expect(seen.map((s) => headers(s)[WORKSPACE_HEADER] ?? null)).toEqual(["w_2", "w_2", "w_2", null, null]);
+  });
+});
+
+describe("positive, Google", () => {
+  it("asks for Google's address with where to come back to, and returns it", async () => {
+    const seen: Seen[] = [];
+    const api = server(200, { url: "https://accounts.google.com/o/oauth2/v2/auth?state=s", redirect: false }, seen);
+    expect(await api.googleUrl("invite")).toBe("https://accounts.google.com/o/oauth2/v2/auth?state=s");
+    expect(seen[0]!.url).toBe("https://app.test/api/auth/sign-in/social");
+    expect(seen[0]!.init.body).toBe('{"provider":"google","next":"invite"}');
   });
 });
 

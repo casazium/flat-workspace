@@ -16,6 +16,9 @@ function server({ before = null as Account | null, signedIn = NEW, start = async
   let current = before;
   const api: InvitePageProps["api"] = {
     startInvite: async (secret) => (calls.push(`start ${secret}`), start()),
+    pendingInvite: async () => (calls.push("pending"), start()),
+    signInMethods: async () => ({ code: true, google: false }),
+    googleUrl: async () => "https://accounts.google.com/",
     account: async () => (current === null ? Promise.reject(new ApiError(401, "sign in first")) : current),
     requestCode: async (email) => void calls.push(`code ${email}`),
     signIn: async (email, code) => {

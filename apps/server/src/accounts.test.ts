@@ -210,9 +210,11 @@ describe("negative", () => {
 
   it("forwards only its own Better Auth routes: passwords, profile changes and linking are 404", async () => {
     const browser = new Browser();
-    for (const path of ["/sign-up/email", "/sign-in/email", "/email-otp/reset-password", "/email-otp/request-password-reset", "/forget-password/email-otp", "/update-user", "/change-email", "/link-social", "/delete-user", "/sign-in/social"]) {
+    for (const path of ["/sign-up/email", "/sign-in/email", "/email-otp/reset-password", "/email-otp/request-password-reset", "/forget-password/email-otp", "/update-user", "/change-email", "/link-social", "/delete-user", "/callback/google"]) {
       expect((await browser.call("POST", `/api/auth${path}`, {})).statusCode).toBe(404);
     }
+    // Google's callback is forwarded (PR 7), as a GET only, and no other provider's.
+    for (const path of ["/callback/github", "/callback/apple", "/error", "/list-accounts"]) expect((await browser.call("GET", `/api/auth${path}`)).statusCode).toBe(404);
   });
 
   it("refuses other code types, unknown fields, malformed codes and form bodies before Better Auth sees them", async () => {

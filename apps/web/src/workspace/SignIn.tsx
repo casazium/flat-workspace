@@ -1,12 +1,33 @@
-import { useState, type FormEvent, type ReactNode } from "react";
-import { ApiError, CODE_DIGITS, type Api } from "./api.ts";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { ApiError, CODE_DIGITS, type Api, type GoogleNext, type SignInMethods } from "./api.ts";
 
 /**
  * Sign-in by emailed code (M2 PR 5b; decision 0018): an address, then the code mailed to it. The server answers a code
  * request the same way whether or not the address has an account, so this screen can't tell either; a code only ever
- * arrives for an account or during an invite.
+ * arrives for an account or during an invite. Or with Google, when the server offers it (M2 PR 7): the page goes to
+ * Google and comes back to `next`, with `?error=<code>` if it didn't work, which arrives here as `returned`.
  */
-export type SignInProps = { api: Pick<Api, "requestCode" | "signIn">; title: string; intro?: ReactNode; onSignedIn: () => void };
+export type SignInProps = {
+  api: Pick<Api, "requestCode" | "signIn" | "signInMethods" | "googleUrl">;
+  title: string;
+  intro?: ReactNode;
+  onSignedIn: () => void;
+  /** Where Google sends the person back to. */
+  next: GoogleNext;
+  /** The error Google sign-in came back with, if it did. */
+  returned?: string | null;
+  /** Leaves for Google; tests replace it. */
+  go?: (url: string) => void;
+};
+
+/** The words for a Google sign-in that came back refused, by the code the server sent. */
+export function googleProblem(code: string): string {
+  if (code === "invite_required") return "There's no account for that Google address. Open the invite link you were sent, or sign in with the address you were invited with.";
+  if (code === "account_not_linked") return "Google hasn't verified that address, so it can't sign in to the account that has it. Sign in with an emailed code instead.";
+  if (code === "access_denied") return "Google sign-in was cancelled.";
+  if (code === "state_mismatch" || code === "state_not_found") return "Google sign-in took too long, or was finished in another tab. Try again.";
+  return "Google sign-in didn't work. Try again, or sign in with an emailed code.";
+}
 
 /** The words for a refused code or code request; the server's own message when it has a better one. */
 export function codeProblem(error: unknown): string {
@@ -21,13 +42,33 @@ export function codeProblem(error: unknown): string {
 /** Spaces and dashes are dropped, so a code pasted as "1234 5678" or "1234-5678" works. */
 export const cleanCode = (code: string): string => code.replace(/[\s-]/g, "");
 
-export function SignIn({ api, title, intro, onSignedIn }: SignInProps) {
+export function SignIn({ api, title, intro, onSignedIn, next, returned = null, go = (url) => location.assign(url) }: SignInProps) {
   const [step, setStep] = useState<"email" | "code">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(returned === null ? null : googleProblem(returned));
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Until the server says, offer codes only: they are always there in development, and a 503 explains itself.
+  const [methods, setMethods] = useState<SignInMethods>({ code: true, google: false });
+
+  useEffect(() => {
+    let live = true;
+    api.signInMethods().then(
+      (found) => live && setMethods(found),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+    // Asked once; `api` doesn't change while the screen is open.
+  }, []);
+
+  function withGoogle() {
+    void run(async () => {
+      go(await api.googleUrl(next));
+    });
+  }
 
   async function run(work: () => Promise<void>) {
     setBusy(true);
@@ -84,6 +125,15 @@ export function SignIn({ api, title, intro, onSignedIn }: SignInProps) {
       <main className="page narrow">
         <h1>{title}</h1>
         {intro}
+        {methods.google ? (
+          <p>
+            <button type="button" onClick={withGoogle} disabled={busy}>
+              Continue with Google
+            </button>
+          </p>
+        ) : null}
+        {methods.google && !methods.code ? problem : null}
+        {!methods.code && methods.google ? null : (
         <form onSubmit={sendCode} noValidate>
           <label>
             Email
@@ -94,6 +144,7 @@ export function SignIn({ api, title, intro, onSignedIn }: SignInProps) {
           </button>
           {problem}
         </form>
+        )}
       </main>
     );
   }
