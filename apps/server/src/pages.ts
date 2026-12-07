@@ -1,3 +1,4 @@
+import { notifyAccess } from "@workspace/db";
 import type pg from "pg";
 import { keyAfter } from "./order.ts";
 import { newId } from "./secrets.ts";
@@ -72,20 +73,33 @@ export async function updatePage(pool: pg.Pool, workspaceId: string, id: string,
 
 /**
  * Moves a page and every page under it to the trash, with one timestamp, and returns their ids. Pages under it that
- * were already trashed keep their own timestamp, so restoring this page doesn't bring them back.
+ * were already trashed keep their own timestamp, so restoring this page doesn't bring them back. A trashed page's body
+ * is closed to everyone, so the same transaction tells apps/sync to re-check the connections to these pages.
  */
 export async function trashPage(pool: pg.Pool, workspaceId: string, id: string): Promise<string[]> {
-  const trashed = await pool.query<{ id: string }>(
-    `WITH RECURSIVE tree AS (
-       SELECT id FROM app.page WHERE id = $1 AND workspace_id = $2 AND trashed_at IS NULL
-       UNION
-       SELECT p.id FROM app.page p JOIN tree t ON p.parent_id = t.id WHERE p.trashed_at IS NULL
-     )
-     UPDATE app.page SET trashed_at = now(), updated_at = now() WHERE id IN (SELECT id FROM tree) RETURNING id`,
-    [id, workspaceId],
-  );
-  if (trashed.rowCount === 0) throw new PageNotFound("page not found");
-  return trashed.rows.map((r) => r.id);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const trashed = await client.query<{ id: string }>(
+      `WITH RECURSIVE tree AS (
+         SELECT id FROM app.page WHERE id = $1 AND workspace_id = $2 AND trashed_at IS NULL
+         UNION
+         SELECT p.id FROM app.page p JOIN tree t ON p.parent_id = t.id WHERE p.trashed_at IS NULL
+       )
+       UPDATE app.page SET trashed_at = now(), updated_at = now() WHERE id IN (SELECT id FROM tree) RETURNING id`,
+      [id, workspaceId],
+    );
+    if (trashed.rowCount === 0) throw new PageNotFound("page not found");
+    const ids = trashed.rows.map((r) => r.id);
+    await notifyAccess(client, { pages: ids });
+    await client.query("COMMIT");
+    return ids;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
 }
 
 /**

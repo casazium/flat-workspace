@@ -8,7 +8,10 @@ import { copyDoc, GateRejection, REJECTED, RESYNC, UpdateGate, type GateOptions 
 import { TokenError, verifyToken } from "@workspace/tokens";
 import { CorruptPage, isValid, repair } from "./repair.ts";
 import { acquire, append, compact, createBody, Fenced, load, PageNotFound, recordRepair } from "./store.ts";
+import { listenForAccess, type NoticeListener } from "./notices.ts";
+import { keepPresenceFromUserless } from "./presence.ts";
 import { PageWriter } from "./writer.ts";
+import type { AccessNotice } from "@workspace/db";
 
 /**
  * Spike C's collaboration server (design sections 1.2 to 1.5): Hocuspocus with access checks, the update
@@ -21,6 +24,8 @@ export const EXPIRED = 4401;
 export const REVOKED = 4403;
 export const GONE = 4404;
 export const TOO_MANY = 4429;
+/** Access changed between view and edit: reopen, keeping unsent text for recovery (M2 PR 6b). */
+export const LEVEL_CHANGED = 4430;
 /** The stored page can't be read; retrying won't help. */
 export const UNREADABLE = 4500;
 
@@ -51,12 +56,23 @@ export type ServerOptions = {
   retryBaseMs?: number;
   now?: () => number;
   extensions?: Extension[];
+  /**
+   * Listen for access notices from apps/server and re-check the connections they name (M2 PR 6b). On by default;
+   * `false` only for tests that need no database listener.
+   */
+  listen?: boolean;
+  /** How long the listener waits before reconnecting. */
+  listenRetryMs?: number;
   /** For tests: replace the store's append. */
   appendRow?: typeof append;
 };
 
-/** `generation` is the user's revocation count for this page when access was checked. */
-type Context = { userId?: string; name?: string; exp?: number; generation?: number };
+/**
+ * `generation` is the user's forced-revocation count for this page (`revoke`); `stamp` is the access-notice count
+ * that applied to this user and page when access was last checked. A changed generation closes the connection; a
+ * changed stamp checks access again.
+ */
+type Context = { userId?: string; name?: string; exp?: number; generation?: number; stamp?: number };
 
 /** A brand-new body: an empty Yjs document, which reads as a page with one empty paragraph. */
 const EMPTY_BODY = Y.encodeStateAsUpdate(new Y.Doc());
@@ -103,6 +119,80 @@ export async function startPageServer(options: ServerOptions) {
   const key = (userId: string, pageId: string) => `${userId}\0${pageId}`;
   const generations = new Map<string, number>();
   const generation = (userId: string, pageId: string) => generations.get(key(userId, pageId)) ?? 0;
+  /**
+   * Access notices bump counters, each only ever upward, so their sum changes whenever any of them does: one for
+   * every connection (a workspace-wide notice, or the listener reconnecting after it may have missed some), one per
+   * user and one per page.
+   */
+  let everyone = 0;
+  const userNotices = new Map<string, number>();
+  const pageNotices = new Map<string, number>();
+  const stampOf = (userId: string, pageId: string) => everyone + (userNotices.get(userId) ?? 0) + (pageNotices.get(pageId) ?? 0);
+  const bump = (map: Map<string, number>, id: string) => map.set(id, (map.get(id) ?? 0) + 1);
+
+  type Close = { code: number; reason: string };
+  /** Checks in flight, which a connection's messages wait for: none is applied on access that may be gone. */
+  const checking = new WeakMap<Connection<Context>, Promise<Close | null>>();
+  /**
+   * Checks a connection's access again, and says how it must close, or null if it may stay. Access gone closes it
+   * with REVOKED; a change between view and edit with LEVEL_CHANGED, so the client reopens at the new level.
+   */
+  function recheck(connection: Connection<Context>, userId: string, pageId: string): Promise<Close | null> {
+    connection.context.stamp = stampOf(userId, pageId);
+    const check = (async () => {
+      const level = await access({ userId }, pageId);
+      if (level !== "edit" && level !== "view") return closing(REVOKED, "access revoked");
+      if ((level === "view") !== connection.readOnly) return closing(LEVEL_CHANGED, level === "view" ? "access changed to view only" : "access changed to edit");
+      return null;
+    })();
+    checking.set(connection, check);
+    const done = () => {
+      if (checking.get(connection) === check) checking.delete(connection);
+    };
+    check.then(done, done);
+    return check;
+  }
+
+  /** Re-checks an open connection and closes it if it must; a failed check leaves it open until its next message. */
+  function recheckOpen(connection: Connection<Context>, userId: string, pageId: string): void {
+    recheck(connection, userId, pageId).then(
+      (close) => {
+        if (close !== null) connection.close(close);
+      },
+      (error) => {
+        // The stamp is already current, so put it back: the next message checks again.
+        connection.context.stamp = -1;
+        console.error(`access re-check failed for ${pageId}`, (error as Error).message);
+      },
+    );
+  }
+
+  function forEachOpen(match: (userId: string, pageId: string) => boolean): void {
+    for (const [k, set] of connections) {
+      const [userId, pageId] = k.split("\0") as [string, string];
+      if (match(userId, pageId)) for (const connection of set) recheckOpen(connection, userId, pageId);
+    }
+  }
+
+  async function onNotice(notice: AccessNotice): Promise<void> {
+    if ("users" in notice) {
+      const users = new Set(notice.users);
+      for (const id of users) bump(userNotices, id);
+      forEachOpen((userId) => users.has(userId));
+    } else if ("pages" in notice) {
+      const pages = new Set(notice.pages);
+      for (const id of pages) bump(pageNotices, id);
+      forEachOpen((_, pageId) => pages.has(pageId));
+    } else {
+      // Pages still loading aren't in `connections` yet; the global count makes them check at their next step.
+      everyone++;
+      const open = [...new Set([...connections.keys()].map((k) => k.split("\0")[1]!))];
+      if (open.length === 0) return;
+      const inWorkspace = await pool.query<{ id: string }>("SELECT id FROM app.page WHERE workspace_id = $1 AND id = ANY($2)", [notice.workspace, open]);
+      const ids = new Set(inWorkspace.rows.map((r) => r.id));
+      forEachOpen((_, pageId) => ids.has(pageId));
+    }
+  }
 
   const isBlocked = (userId: string, pageId: string) => (rejections.get(key(userId, pageId))?.blockedUntil ?? 0) > now();
 
@@ -209,10 +299,11 @@ export async function startPageServer(options: ServerOptions) {
       if (isBlocked(claims.sub, documentName)) throw Object.assign(new TokenError("too many rejected updates"), { reason: `${TOO_MANY} too many rejected updates` });
       // Taken before the access check: a revocation from here on is seen in beforeSync, before any content is sent.
       const seen = generation(claims.sub, documentName);
+      const stamp = stampOf(claims.sub, documentName);
       const level = await access({ userId: claims.sub }, documentName);
       if (level !== "edit" && level !== "view") throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
       connectionConfig.readOnly = level === "view";
-      return { userId: claims.sub, name: claims.name, exp: claims.exp, generation: seen };
+      return { userId: claims.sub, name: claims.name, exp: claims.exp, generation: seen, stamp };
     },
 
     async onLoadDocument({ document, documentName }) {
@@ -306,6 +397,8 @@ export async function startPageServer(options: ServerOptions) {
         set.delete(connection);
         if (set.size === 0 && connections.get(k) === set) connections.delete(k);
       });
+      // Access changed while the page was loading: check again now that a notice can find this connection.
+      if (context.stamp !== stampOf(context.userId as string, documentName)) recheckOpen(connection, context.userId as string, documentName);
     },
 
     // Configuration-level hooks run after every extension's, so nothing can throw after the update is live.
@@ -313,6 +406,12 @@ export async function startPageServer(options: ServerOptions) {
       // Also for SyncStep1, whose reply carries the page: a revocation during load must not reach the client.
       if (context.userId !== undefined && generation(context.userId, documentName) !== context.generation) {
         throw closing(REVOKED, "access revoked");
+      }
+      // Access changed since it was last checked: check again before this message is answered or applied.
+      if (context.userId !== undefined) {
+        const pending = context.stamp !== stampOf(context.userId, documentName) ? recheck(connection, context.userId, documentName) : checking.get(connection);
+        const close = pending === undefined ? null : await pending;
+        if (close !== null) throw close;
       }
       if (type === 0) return;
       const state = states.get(document);
@@ -401,6 +500,26 @@ export async function startPageServer(options: ServerOptions) {
     },
   });
 
+  keepPresenceFromUserless();
+  let listener: NoticeListener | null = null;
+  if (options.listen !== false) {
+    listener = listenForAccess(
+      pool,
+      {
+        onNotice: (notice) => {
+          onNotice(notice).catch((error) => console.error("access notice failed", (error as Error).message));
+        },
+        // Notices may have been missed while the listener was down: every connection checks again.
+        onConnected: () => {
+          everyone++;
+          forEachOpen(() => true);
+        },
+      },
+      options.listenRetryMs === undefined ? {} : { retryMs: options.listenRetryMs },
+    );
+    await listener.ready;
+  }
+
   // Hocuspocus's destroy() closes each page but leaves upgraded sockets open, so track them for a clean stop.
   const sockets = new Set<Duplex>();
   server.httpServer.on("upgrade", (_request, socket: Duplex) => {
@@ -448,6 +567,7 @@ export async function startPageServer(options: ServerOptions) {
         }),
       ]);
       clearTimeout(timer);
+      await listener?.stop();
       for (const p of pages) p.writer.stop();
       await server.destroy();
       for (const socket of sockets) socket.destroy();

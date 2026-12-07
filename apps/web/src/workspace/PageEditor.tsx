@@ -13,13 +13,14 @@ type Editor = ReturnType<typeof mountEditor>;
  * then the editor, while apps/sync catches up; edits made offline wait in the copy. Without one, the editor mounts
  * once the server's body has synced. "Saved" always comes from the server's persisted acknowledgement.
  */
-export type EditorState = "connecting" | "offline" | "saving" | "saved" | "no-access" | "rejected" | "signed-out" | "invalid";
+export type EditorState = "connecting" | "offline" | "saving" | "saved" | "view-only" | "no-access" | "rejected" | "signed-out" | "invalid";
 
 export const STATE_LABEL: Record<EditorState, string> = {
   connecting: "Connecting…",
   offline: "Offline. Your edits are kept on this device and sync when you reconnect.",
   saving: "Saving…",
   saved: "Saved",
+  "view-only": "View only. You can read this page but not change it.",
   "no-access": "You don't have access to this page.",
   rejected: "The server refused an edit again. Reload the page to continue.",
   "signed-out": "Your session has ended. Sign in again to keep editing.",
@@ -31,9 +32,17 @@ export const MAX_REOPENS = 3;
 /** Recoveries allowed within this many milliseconds of the last one, before the page stops and asks for a reload. */
 export const RECOVERY_WINDOW_MS = 60_000;
 
+/** Why text from this device is being offered back. */
+export const RECOVERED_BECAUSE = {
+  refused: "Some edits on this device couldn't be saved, so the page was reloaded from the server.",
+  "access-changed": "Your access to this page changed before some edits on this device were saved, so the page was reloaded from the server.",
+} as const;
+type Recovery = { text: string; because: keyof typeof RECOVERED_BECAUSE };
+
 function stateOf(connection: PageConnection, online: boolean, local: boolean): EditorState {
   switch (connection.status) {
     case "open":
+      if (connection.readOnly) return "view-only";
       return connection.saved ? "saved" : "saving";
     case "denied":
     case "revoked":
@@ -66,7 +75,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
   const [editor, setEditor] = useState<Editor | null>(null);
   // Recovery (step 8b): text from this device that the server refused, kept for the person; and a counter that
   // remounts the page from the server's copy.
-  const [recovered, setRecovered] = useState<string | null>(null);
+  const [recovered, setRecovered] = useState<Recovery | null>(null);
   const [generation, setGeneration] = useState(0);
   const lastRecovery = useRef(0);
   const localName = local?.name;
@@ -114,11 +123,15 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         setState("connecting");
         return;
       }
-      if ((connection.status === "rejected" || connection.status === "too-large") && Date.now() - lastRecovery.current > RECOVERY_WINDOW_MS) {
-        // The server refused what this device holds. Keep its text for the person, drop the local copy, and start
-        // again from the server's body. A second refusal soon after stops here instead of looping.
-        lastRecovery.current = Date.now();
-        const text = recoverText(doc);
+      const refused = (connection.status === "rejected" || connection.status === "too-large") && Date.now() - lastRecovery.current > RECOVERY_WINDOW_MS;
+      // Access moved between view and edit (M2 PR 6b): reopen at the new level. Text only if some was unsent.
+      const changed = connection.status === "access-changed";
+      if (refused || changed) {
+        // The server refused what this device holds, or no longer takes it at this level. Keep its text for the person
+        // if any of it is at risk, drop the local copy, and start again from the server's body. A second refusal soon
+        // after stops here instead of looping.
+        if (refused) lastRecovery.current = Date.now();
+        const recovery: Recovery | null = refused ? { text: recoverText(doc), because: "refused" } : connection.unsent ? { text: recoverText(doc), because: "access-changed" } : null;
         disposed = true;
         off();
         connection.close();
@@ -126,7 +139,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         show(null);
         clearPreview();
         void (copy === null ? Promise.resolve() : copy.clear()).finally(() => {
-          setRecovered(text);
+          if (recovery !== null) setRecovered(recovery);
           setGeneration((g) => g + 1);
         });
         return;
@@ -143,7 +156,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         clearPreview();
         void copy?.clear();
       }
-      editor?.setEditable(next !== "rejected" && next !== "signed-out");
+      editor?.setEditable(next !== "rejected" && next !== "signed-out" && next !== "view-only");
       setState(next);
     };
     const onNetwork = () => update();
@@ -199,7 +212,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
       <p className={problem ? "save-state problem" : state === "offline" ? "save-state offline" : "save-state"} role="status" aria-live="polite" data-state={state}>
         {STATE_LABEL[state]}
       </p>
-      {recovered === null ? null : <Recovered text={recovered} pageId={pageId} onDismiss={() => setRecovered(null)} />}
+      {recovered === null ? null : <Recovered {...recovered} pageId={pageId} onDismiss={() => setRecovered(null)} />}
       <div ref={host} className="editor" hidden={state === "no-access" || state === "invalid"} />
       <div ref={preview} className="editor preview" aria-hidden="true" hidden={state === "no-access" || state === "invalid"} />
       {editor === null ? null : (
@@ -213,7 +226,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
 }
 
 /** What the server refused, kept for the person: they can download or copy it, then dismiss it. */
-function Recovered({ text, pageId, onDismiss }: { text: string; pageId: string; onDismiss: () => void }) {
+function Recovered({ text, because, pageId, onDismiss }: Recovery & { pageId: string; onDismiss: () => void }) {
   const [copied, setCopied] = useState(false);
   const download = () => {
     const url = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
@@ -231,10 +244,7 @@ function Recovered({ text, pageId, onDismiss }: { text: string; pageId: string; 
   };
   return (
     <div className="recovered" role="alert">
-      <p>
-        Some edits on this device couldn't be saved, so the page was reloaded from the server. The text this device had is
-        kept here until you dismiss it.
-      </p>
+      <p>{RECOVERED_BECAUSE[because]} The text this device had is kept here until you dismiss it.</p>
       <div className="actions">
         <button type="button" onClick={download}>
           Download the text

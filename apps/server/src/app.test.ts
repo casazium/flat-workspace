@@ -1,4 +1,6 @@
+import { ACCESS_CHANNEL, parseNotice } from "@workspace/db";
 import { testDatabase } from "@workspace/db/testing";
+import pg from "pg";
 import { DEV_SECRET, verifyToken } from "@workspace/tokens";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -38,6 +40,24 @@ const create = async (cookie: string, body: Record<string, unknown> = {}): Promi
 };
 const listed = async (cookie: string, trashed = false) =>
   (await call(cookie, "GET", `/api/pages${trashed ? "?trashed=true" : ""}`)).json<{ pages: Page[] }>().pages;
+
+/** The access notices sent while `work` runs, read from a listening connection. */
+async function noticesDuring(work: () => Promise<unknown>): Promise<unknown[]> {
+  const client = new pg.Client({ connectionString: db.url });
+  await client.connect();
+  const received: unknown[] = [];
+  client.on("notification", (n) => n.channel === ACCESS_CHANNEL && received.push(parseNotice(n.payload)));
+  await client.query(`LISTEN ${ACCESS_CHANNEL}`);
+  try {
+    await work();
+    // A notice arrives after its commit; a round trip on this connection lets anything sent before it through.
+    await client.query("SELECT 1");
+    await new Promise((r) => setTimeout(r, 50));
+    return received;
+  } finally {
+    await client.end();
+  }
+}
 
 describe("positive", () => {
   it("signs in with an invite and a name, and reports who and where you are", async () => {
@@ -91,8 +111,12 @@ describe("positive", () => {
     const cookie = await signIn();
     const parent = await create(cookie, { title: "Parent" });
     const child = await create(cookie, { title: "Child", parentId: parent.id });
-    const trashed = await call(cookie, "POST", `/api/pages/${parent.id}/trash`);
+    let trashed!: Awaited<ReturnType<typeof call>>;
+    const notices = await noticesDuring(async () => (trashed = await call(cookie, "POST", `/api/pages/${parent.id}/trash`)));
     expect(trashed.json<{ ids: string[] }>().ids.sort()).toEqual([child.id, parent.id].sort());
+    // apps/sync is told to re-check the connections to both pages.
+    expect(notices).toHaveLength(1);
+    expect((notices[0] as { pages: string[] }).pages.sort()).toEqual([child.id, parent.id].sort());
     expect((await listed(cookie)).map((p) => p.id)).not.toContain(child.id);
     expect((await listed(cookie, true)).map((p) => p.id)).toEqual(expect.arrayContaining([parent.id, child.id]));
     const restored = await call(cookie, "POST", `/api/pages/${parent.id}/restore`);
@@ -189,7 +213,8 @@ describe("negative", () => {
     const page = await create(cookie);
     expect((await call(cookie, "POST", `/api/pages/${page.id}/restore`)).statusCode).toBe(404);
     expect((await call(cookie, "POST", `/api/pages/${page.id}/trash`)).statusCode).toBe(200);
-    expect((await call(cookie, "POST", `/api/pages/${page.id}/trash`)).statusCode).toBe(404);
+    // A refused trash changes nothing, so it tells apps/sync nothing.
+    expect(await noticesDuring(async () => expect((await call(cookie, "POST", `/api/pages/${page.id}/trash`)).statusCode).toBe(404))).toEqual([]);
     expect((await call(cookie, "PATCH", `/api/pages/${page.id}`, { title: "x" })).statusCode).toBe(404);
     expect((await call(cookie, "POST", "/api/pages", { parentId: page.id })).statusCode).toBe(404);
   });
