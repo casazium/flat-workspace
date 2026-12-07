@@ -1,9 +1,11 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /**
- * Signed session tokens for M1 (docs/design/m1-editor.md, PRs 3 and 4): HS256 JWTs on Node's crypto, issued by
- * `apps/server`'s invite sign-in and verified by `apps/sync`. M2's accounts replace the sign-in, not necessarily this
- * format. The secret is always passed in, so nothing falls back to a development secret by accident.
+ * Signed session tokens (docs/design/m1-editor.md, PRs 3 and 4; docs/design/m2-sync.md, "Accounts and tokens"): HS256
+ * JWTs on Node's crypto, issued by `apps/server` from a signed-in session and verified by `apps/sync`. Since M2 PR 6a a
+ * token names a user and nothing they may reach: access is looked up per page, so one token covers every workspace and
+ * a revocation doesn't wait for a token to expire. The secret is always passed in, so nothing falls back to a
+ * development secret by accident.
  */
 
 /** For development and tests only. `checkSecret` refuses it in production. */
@@ -16,8 +18,8 @@ export const MAX_LIFETIME_S = 60 * 60;
 export const MIN_SECRET_LENGTH = 32;
 export const MAX_NAME_UNITS = 100;
 
-/** Who the token is for: a user, the workspace they signed in to, and the name others see in presence. */
-export type Identity = { sub: string; ws: string; name: string };
+/** Who the token is for: a user, and the name others see in presence. */
+export type Identity = { sub: string; name: string };
 export type Claims = Identity & { aud: string; iat: number; exp: number };
 
 export class TokenError extends Error {
@@ -46,19 +48,21 @@ export type IssueOptions = { secret: string; audience?: string; lifetimeS?: numb
 
 export function issueToken(identity: Identity, { secret, audience = AUDIENCE, lifetimeS = 15 * 60, now = Date.now() }: IssueOptions): string {
   if (!isId(identity.sub)) throw new RangeError("sub must be 1 to 200 characters with no whitespace");
-  if (!isId(identity.ws)) throw new RangeError("ws must be 1 to 200 characters with no whitespace");
   if (!isDisplayName(identity.name)) throw new RangeError(`name must be visible text of at most ${MAX_NAME_UNITS} UTF-16 units`);
   if (!Number.isInteger(lifetimeS) || lifetimeS < 1 || lifetimeS > MAX_LIFETIME_S) throw new RangeError(`lifetimeS must be 1 to ${MAX_LIFETIME_S}`);
   const iat = Math.floor(now / 1000);
   const header = b64(JSON.stringify({ alg: "HS256", typ: "JWT", kid: KID }));
-  const claims: Claims = { sub: identity.sub, ws: identity.ws, name: identity.name, aud: audience, iat, exp: iat + lifetimeS };
+  const claims: Claims = { sub: identity.sub, name: identity.name, aud: audience, iat, exp: iat + lifetimeS };
   const payload = b64(JSON.stringify(claims));
   return `${header}.${payload}.${sign(`${header}.${payload}`, secret)}`;
 }
 
 export type VerifyOptions = { secret: string; audience?: string; now?: number };
 
-/** Verifies the signature, algorithm, audience, expiry and claim shapes, and returns the claims. */
+/**
+ * Verifies the signature, algorithm, audience, expiry and claim shapes, and returns the claims. Other claims, such as
+ * the workspace M1's tokens carried, are ignored and not returned: nothing may decide access from them.
+ */
 export function verifyToken(token: string, { secret, audience = AUDIENCE, now = Date.now() }: VerifyOptions): Claims {
   if (typeof token !== "string") throw new TokenError("malformed token");
   const parts = token.split(".");
@@ -79,13 +83,12 @@ export function verifyToken(token: string, { secret, audience = AUDIENCE, now = 
   if (head.alg !== "HS256") throw new TokenError("unsupported algorithm");
   if (claims.aud !== audience) throw new TokenError("wrong audience");
   if (!isId(claims.sub)) throw new TokenError("missing subject");
-  if (!isId(claims.ws)) throw new TokenError("missing workspace");
   if (!isDisplayName(claims.name)) throw new TokenError("missing name");
   if (typeof claims.exp !== "number" || typeof claims.iat !== "number") throw new TokenError("missing iat or exp");
   const nowS = Math.floor(now / 1000);
   if (claims.exp <= nowS) throw new TokenError("expired");
   if (claims.iat > nowS + 60) throw new TokenError("issued in the future");
-  return { sub: claims.sub, ws: claims.ws, name: claims.name, aud: claims.aud, iat: claims.iat, exp: claims.exp };
+  return { sub: claims.sub, name: claims.name, aud: claims.aud, iat: claims.iat, exp: claims.exp };
 }
 
 /** "Bearer <token>" → token, or a TokenError. */

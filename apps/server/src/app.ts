@@ -154,7 +154,7 @@ export function buildApp({
   app.post("/api/session/token", async (request) => {
     const s = await session(request);
     const now = Date.now();
-    const token = issueToken({ sub: s.userId, ws: s.workspaceId, name: s.userName }, { secret: tokenSecret, lifetimeS: SYNC_TOKEN_S, now });
+    const token = issueToken({ sub: s.userId, name: s.userName }, { secret: tokenSecret, lifetimeS: SYNC_TOKEN_S, now });
     return { token, expiresAt: new Date(Math.floor(now / 1000) * 1000 + SYNC_TOKEN_S * 1000).toISOString() };
   });
 

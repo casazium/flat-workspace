@@ -1,12 +1,12 @@
 import { jsonToYDoc } from "@workspace/editor";
-import { issueToken } from "@workspace/tokens";
 import type pg from "pg";
 import * as Y from "yjs";
-import { BROWSER_BACKOFF, PageSocket, type PageHandle } from "../client.ts";
+import { fullCheck } from "../gate.ts";
 
 /**
- * Demo pages for staging (M1 plan, step 6). Page rows go straight into Postgres; each body is written as an ordinary
- * client of this service, so the update gate checks the seeded content like anyone else's.
+ * Demo pages for staging (M1 plan, step 6). Page rows and bodies go straight into Postgres, in one transaction. Each
+ * body passes the update gate's whole-document check first, so seeded content meets the rules anyone's edits must.
+ * (Until M2 PR 6a the bodies went through the sync service; a seed has no membership, so it now writes them itself.)
  */
 type Inline = { type: "text"; text: string; marks?: Array<{ type: string }> };
 type Block = { type: string; attrs?: Record<string, unknown>; content?: Array<Block | Inline> };
@@ -54,69 +54,56 @@ export const DEMO_PAGES: SeedPage[] = [
   { title: "Meeting notes", icon: "📝", body: [h(2, "Weekly sync"), p(text("Decisions", "bold"), text(": none yet.")), p()] },
 ];
 
-export type SeedOptions = { pool: pg.Pool; syncUrl: string; tokenSecret: string; workspaceId: string; pages?: SeedPage[]; timeoutMs?: number };
+export type SeedOptions = { pool: pg.Pool; workspaceId: string; pages?: SeedPage[] };
 
-/** Seeds a workspace that has no pages yet, and returns the new page ids in the order they were written. */
-export async function seedWorkspace({ pool, syncUrl, tokenSecret, workspaceId, pages = DEMO_PAGES, timeoutMs = 15_000 }: SeedOptions): Promise<string[]> {
-  const workspace = await pool.query("SELECT 1 FROM app.workspace WHERE id = $1", [workspaceId]);
-  if (workspace.rowCount === 0) throw new Error(`no workspace ${workspaceId}: create it first with the server's admin invite command`);
-  const existing = await pool.query("SELECT 1 FROM app.page WHERE workspace_id = $1 LIMIT 1", [workspaceId]);
-  if (existing.rowCount !== 0) throw new Error(`workspace ${workspaceId} already has pages; seeding only fills an empty workspace`);
-
-  const rows: Array<{ id: string; page: SeedPage }> = [];
-  const insert = async (list: SeedPage[], parentId: string | null) => {
-    for (const [i, page] of list.entries()) {
-      const pageId = `p_seed_${workspaceId}_${rows.length + 1}`;
-      await pool.query("INSERT INTO app.page (id, workspace_id, parent_id, title, icon, sort_key) VALUES ($1, $2, $3, $4, $5, $6)", [
-        pageId,
-        workspaceId,
-        parentId,
-        page.title,
-        page.icon ?? null,
-        `a${String(i).padStart(4, "0")}`,
-      ]);
-      rows.push({ id: pageId, page });
-      await insert(page.children ?? [], pageId);
-    }
-  };
-  await insert(pages, null);
-
-  const socket = new PageSocket(syncUrl, BROWSER_BACKOFF);
-  const token = async () => issueToken({ sub: "seed", ws: workspaceId, name: "Demo seed" }, { secret: tokenSecret, lifetimeS: 300 });
+/** A page's body as the server stores it, checked as the gate checks a whole document; throws if it breaks a rule. */
+export function seedBody(body: Block[]): Uint8Array {
+  const doc = jsonToYDoc({ type: "doc", content: body });
   try {
-    for (const { id: pageId, page } of rows) {
-      const handle = socket.open(pageId, token);
-      try {
-        await waitFor(handle, () => handle.status === "open", `page ${pageId} to open`, timeoutMs);
-        // An empty page keeps the empty body the server made when it was opened.
-        if (page.body.length === 0) continue;
-        Y.applyUpdate(handle.doc, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content: page.body })));
-        await waitFor(handle, () => handle.saved, `page ${pageId} to be saved`, timeoutMs);
-      } finally {
-        handle.close();
-      }
-    }
+    fullCheck(doc);
+    return Y.encodeStateAsUpdate(doc);
   } finally {
-    socket.destroy();
+    doc.destroy();
   }
-  return rows.map((row) => row.id);
 }
 
-/** Resolves when `done()` holds, re-checked on every change; rejects if the page stops or the time runs out. */
-function waitFor(handle: PageHandle, done: () => boolean, what: string, timeoutMs: number): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => finish(new Error(`timed out waiting for ${what}`)), timeoutMs);
-    const check = () => {
-      if (done()) finish(null);
-      else if (["rejected", "revoked", "expired", "denied", "closed"].includes(handle.status)) finish(new Error(`${what}: the page was ${handle.status}${handle.reason ? ` (${handle.reason})` : ""}`));
-    };
-    const off = handle.onChange(check);
-    function finish(error: Error | null) {
-      clearTimeout(timer);
-      off();
-      if (error === null) resolve();
-      else reject(error);
+/** Seeds a workspace that has no pages yet, and returns the new page ids in the order they were written. */
+export async function seedWorkspace({ pool, workspaceId, pages = DEMO_PAGES }: SeedOptions): Promise<string[]> {
+  const workspace = await pool.query("SELECT 1 FROM app.workspace WHERE id = $1", [workspaceId]);
+  if (workspace.rowCount === 0) throw new Error(`no workspace ${workspaceId}: create it first with the server's admin invite command`);
+  // Every body is built and checked before anything is written.
+  const rows: Array<{ id: string; parentId: string | null; page: SeedPage; sortKey: string; body: Uint8Array | null }> = [];
+  const plan = (list: SeedPage[], parentId: string | null) => {
+    for (const [i, page] of list.entries()) {
+      const id = `p_seed_${workspaceId}_${rows.length + 1}`;
+      // An empty page gets the empty body the server makes when it is first opened.
+      rows.push({ id, parentId, page, sortKey: `a${String(i).padStart(4, "0")}`, body: page.body.length === 0 ? null : seedBody(page.body) });
+      plan(page.children ?? [], id);
     }
-    check();
-  });
+  };
+  plan(pages, null);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const existing = await client.query("SELECT 1 FROM app.page WHERE workspace_id = $1 LIMIT 1", [workspaceId]);
+    if (existing.rowCount !== 0) throw new Error(`workspace ${workspaceId} already has pages; seeding only fills an empty workspace`);
+    for (const row of rows) {
+      await client.query("INSERT INTO app.page (id, workspace_id, parent_id, title, icon, sort_key) VALUES ($1, $2, $3, $4, $5, $6)", [
+        row.id,
+        workspaceId,
+        row.parentId,
+        row.page.title,
+        row.page.icon ?? null,
+        row.sortKey,
+      ]);
+      if (row.body !== null) await client.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2)", [row.id, row.body]);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+  return rows.map((row) => row.id);
 }

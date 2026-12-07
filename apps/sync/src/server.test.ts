@@ -244,13 +244,38 @@ describe("page server", () => {
       await until(() => bodyText(viewer.doc).includes("protected"), "viewer sync");
       viewer.doc.getXmlFragment(BODY).delete(0, 1);
       addParagraph(viewer.doc, "viewer-edit");
-      await sleep(100);
+      // The gate refuses it and closes the connection, besides Hocuspocus dropping it.
+      await until(() => viewer.status === "rejected", "the viewer's rejection");
+      expect(viewer.reason).toMatch(/^4\d{3} view only/);
+      expect(server.metrics.rejected).toBe(1);
       expect(await storedText(pool, id)).toContain("protected");
       expect(await storedText(pool, id)).not.toContain("viewer-edit");
       expect(server.page(id)!.gate.inSync()).toBe(true);
       // The id is still in use, so an editor can't reuse it.
       addParagraph(editor.doc, "protected");
       await until(() => editor.status === "rejected", "the duplicate-id rejection");
+    });
+
+    it("lets a viewer reconnect with a copy that holds nothing new, and refuses one that does", async () => {
+      const id = await newPage(pool);
+      const server = await start({ access: ({ userId: u }) => (u === "alice" ? "edit" : "view") });
+      const editor = await ready(server, id);
+      addParagraph(editor.doc, "shared");
+      await until(() => editor.saved, "save");
+      // A viewer's cached copy equal to the page: its handshake repeats what the page holds, so it stays open.
+      const cached = new Y.Doc();
+      Y.applyUpdate(cached, Y.encodeStateAsUpdate(server.page(id)!.document));
+      const same = await ready(server, id, "viewer", cached);
+      await sleep(100);
+      expect(same.status).toBe("open");
+      // A copy with an edit the page never saw is refused at the handshake.
+      const stale = new Y.Doc();
+      Y.applyUpdate(stale, Y.encodeStateAsUpdate(server.page(id)!.document));
+      addParagraph(stale, "offline-viewer-edit");
+      const refused = openPage(server, id, "viewer2", stale);
+      await until(() => refused.status === "rejected", "the stale copy's rejection");
+      expect(await storedText(pool, id)).not.toContain("offline-viewer-edit");
+      expect(bodyText(editor.doc)).not.toContain("offline-viewer-edit");
     });
 
     it("revoking access closes the connection, purges the local copy and refuses reconnects", async () => {

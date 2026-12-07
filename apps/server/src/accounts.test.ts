@@ -115,7 +115,8 @@ describe("positive", () => {
     expect((await browser.call("GET", "/api/me", undefined, ws("w_two"))).json()).toMatchObject({ user: { name: "Grace" }, workspace: { id: "w_two" } });
     const me = (await browser.call("GET", "/api/account")).json<{ user: { id: string } }>();
     const token = (await browser.call("POST", "/api/session/token", undefined, ws("w_two"))).json<{ token: string }>().token;
-    expect(verifyToken(token, { secret: DEV_SECRET })).toMatchObject({ sub: me.user.id, ws: "w_two", name: "Grace" });
+    expect(verifyToken(token, { secret: DEV_SECRET })).toEqual(expect.objectContaining({ sub: me.user.id, name: "Grace" }));
+    expect(verifyToken(token, { secret: DEV_SECRET })).not.toHaveProperty("ws");
     const members = (await browser.call("GET", "/api/members", undefined, ws("w_two"))).json<{ members: Array<{ id: string; name: string }> }>().members;
     expect(members).toContainEqual({ id: me.user.id, name: "Grace" });
   });
