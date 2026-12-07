@@ -16,14 +16,14 @@ Staging data is for trying the product. Don't put real data in it.
    - **Base Directory:** `/`
    - **Docker Compose Location:** `/deploy/coolify/docker-compose.yml`
 2. Under **Domains**, attach the domain to the **web** service with port 80, for example `https://staging.example.com:80`. The `:80` tells the proxy which container port to use; partners still open the plain https address.
-3. Under **Environment Variables**, set `PUBLIC_URL` to the same https address without a port, for example `https://staging.example.com`. Coolify generates `SERVICE_PASSWORD_POSTGRES`, `SERVICE_PASSWORD_64_TOKEN` and `SERVICE_PASSWORD_64_AUTH` itself; keep them. Set `POSTMARK_SERVER_TOKEN` and `MAIL_FROM` too: signing in takes a code mailed by Postmark, and with them empty, sign-in mail is off and nobody can sign in (M2 PR 7 adds the domain records and checks them).
+3. Under **Environment Variables**, set `PUBLIC_URL` to the same https address without a port, for example `https://staging.example.com`. Coolify generates `SERVICE_PASSWORD_POSTGRES`, `SERVICE_PASSWORD_64_TOKEN` and `SERVICE_PASSWORD_64_AUTH` itself; keep them. Set up sign-in too, as [sign-in.md](../sign-in.md) says: `POSTMARK_SERVER_TOKEN` and `MAIL_FROM` for codes by mail, and `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for Google. With neither, nobody can sign in.
 4. Deploy.
 
 Both services run the database migrations when they start; a lock keeps them from racing.
 
 ## Check it
 
-1. Open the domain. You should see "Sign in with your invite link".
+1. Open the domain. You should see **Sign in**, with **Continue with Google** if Google is set up.
 2. Make an invite (next section) and open its link.
 3. Open a page and type. The status should go to **Saved**. If it stays at "Connecting…", Coolify's proxy isn't passing the `/sync` WebSocket through: check the proxy logs in Coolify.
 

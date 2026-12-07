@@ -9,6 +9,7 @@ const pool = newPool(config.databaseUrl);
 if (config.migrate) await migrate(pool);
 const mail = config.mail.kind === "postmark" ? postmarkTransport(config.mail) : config.mail.kind === "file" ? fileTransport(config.mail.path) : null;
 if (config.mail.kind === "file") console.log(`server: sign-in codes are written to ${config.mail.path}`);
+if (config.google === null) console.log("server: Google sign-in is off (no GOOGLE_CLIENT_ID)");
 if (config.mail.kind === "off") console.warn("server: sign-in mail is off (no POSTMARK_SERVER_TOKEN); accounts can't sign in by code");
 const app = buildApp({
   pool,
@@ -19,6 +20,7 @@ const app = buildApp({
   authSecret: config.authSecret,
   ipHeader: config.ipHeader,
   mail,
+  google: config.google,
 });
 await app.listen({ host: config.host, port: config.port });
 console.log(`server: listening on http://${config.host}:${config.port}${config.production ? "" : " (development)"}`);

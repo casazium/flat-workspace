@@ -30,7 +30,7 @@ docker compose exec sync node apps/sync/src/seed/bin.ts w_acme
 
 The first command creates the workspace and prints an invite link. Send the link privately: anyone who has it can join that workspace until it expires. Use `--role admin` or `--role member` for invites after the first owner's.
 
-Joining signs in with a code mailed by Postmark, so `POSTMARK_SERVER_TOKEN` and `MAIL_FROM` must be set in `.env` first (M2 PR 7 adds the domain records and checks them). Without them, sign-in mail is off and nobody can sign in.
+Joining signs in with a code mailed by Postmark, or with Google. Set up at least one first, as [sign-in.md](../sign-in.md) says: Postmark's `POSTMARK_SERVER_TOKEN` and `MAIL_FROM`, Google's `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, all in `.env`. With neither, nobody can sign in.
 
 The second command fills the empty workspace with a few demo pages. It writes them straight into Postgres, after the update gate's whole-document check.
 

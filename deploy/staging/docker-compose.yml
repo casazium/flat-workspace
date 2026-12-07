@@ -44,6 +44,9 @@ services:
       # Empty turns sign-in mail off (M2 PR 5a); set both to send codes through Postmark.
       POSTMARK_SERVER_TOKEN: ${POSTMARK_SERVER_TOKEN:-}
       MAIL_FROM: ${MAIL_FROM:-}
+      # Empty turns Google sign-in off (M2 PR 7); set both from the Google client (deploy/sign-in.md).
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: "4323"
 

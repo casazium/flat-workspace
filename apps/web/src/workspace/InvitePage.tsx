@@ -7,11 +7,19 @@ import { SignIn } from "./SignIn.tsx";
  * in the fragment, which browsers never send to a server or put in a Referer, and is posted once, to start the
  * redemption. Then the person signs in with an emailed code (a new address gets an account only during a redemption),
  * chooses the name others see if they have none yet, and joins.
+ *
+ * Signing in with Google leaves the page; Google sends the person back to /invite?resume (M2 PR 7). The fragment is
+ * gone by then, but the redemption is held by the server against this browser, so `resume` picks it up from there.
  */
 export type InvitePageProps = {
-  api: Pick<Api, "startInvite" | "account" | "requestCode" | "signIn" | "signOut" | "redeemInvite">;
+  api: Pick<Api, "startInvite" | "pendingInvite" | "account" | "requestCode" | "signIn" | "signOut" | "redeemInvite" | "signInMethods" | "googleUrl">;
   secret: string;
   onJoined: (workspaceId: string) => void;
+  /** Back from Google: continue the redemption this browser started. */
+  resume?: boolean;
+  /** The code Google sign-in came back with, if it failed. */
+  returned?: string | null;
+  go?: (url: string) => void;
 };
 
 type Step =
@@ -30,7 +38,7 @@ export function inviteProblem(error: unknown): string {
   return (error as Error).message;
 }
 
-export function InvitePage({ api, secret, onJoined }: InvitePageProps) {
+export function InvitePage({ api, secret, onJoined, resume = false, returned = null, go }: InvitePageProps) {
   const [step, setStep] = useState<Step>({ kind: "starting" });
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -59,20 +67,20 @@ export function InvitePage({ api, secret, onJoined }: InvitePageProps) {
   }
 
   useEffect(() => {
-    if (secret === "") return;
+    if (secret === "" && !resume) return;
     let live = true;
-    api
-      .startInvite(secret)
-      .then((invite) => next(invite, false))
+    // Back from Google, the person has just signed in, unless Google sign-in failed.
+    (resume ? api.pendingInvite() : api.startInvite(secret))
+      .then((invite) => next(invite, resume && returned === null))
       .then((s) => live && s !== null && setStep(s))
       .catch((e: unknown) => live && setStep({ kind: "refused", message: inviteProblem(e) }));
     return () => {
       live = false;
     };
     // Started once per link; `api` doesn't change while the page is open.
-  }, [secret]);
+  }, [secret, resume]);
 
-  if (secret === "") {
+  if (secret === "" && !resume) {
     return (
       <main className="page narrow">
         <h1>Invite link incomplete</h1>
@@ -97,6 +105,9 @@ export function InvitePage({ api, secret, onJoined }: InvitePageProps) {
       <SignIn
         api={api}
         title={`Join ${invite.workspace.name}`}
+        next="invite"
+        returned={returned}
+        {...(go === undefined ? {} : { go })}
         intro={<p>Enter your email address, and we'll send you a code to sign in with. Your account is made when you join.</p>}
         onSignedIn={() => {
           next(invite, true)

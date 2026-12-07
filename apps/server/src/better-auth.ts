@@ -5,6 +5,7 @@ import { Kysely, PostgresDialect } from "kysely";
 import type pg from "pg";
 import { hasAccount, pendingRedemption } from "./accounts.ts";
 import { cookieValue } from "./cookies.ts";
+import type { GoogleConfig } from "./config.ts";
 import { signInCode, type Transport } from "./mail.ts";
 
 /**
@@ -18,6 +19,8 @@ export const INVITE_COOKIE = "fw_invite";
 export const CODE_DIGITS = 8;
 export const CODE_MINUTES = 5;
 export const SESSION_DAYS = 7;
+/** The code a refused sign-up carries, so the Google callback can say why (it redirects with `?error=<code>`). */
+export const INVITE_REQUIRED = "invite_required";
 
 export type AuthSettings = {
   pool: pg.Pool;
@@ -28,12 +31,17 @@ export type AuthSettings = {
   /** The one header, set by the proxy from the connection, that holds the client's address. */
   ipHeader: string;
   mail: Transport;
+  /** Google sign-in's client, or null without it (M2 PR 7). */
+  google?: GoogleConfig | null;
   /** Called when a code can't be mailed. The request still succeeds, so the answer reveals nothing about the address. */
   onMailError?: (error: unknown) => void;
 };
 
+const NO_TOKENS = { accessToken: null, refreshToken: null, idToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null };
+
 export function authOptions(settings: AuthSettings) {
   const { pool, secret, publicUrl, production, ipHeader, mail } = settings;
+  const google = settings.google ?? null;
   const onMailError = settings.onMailError ?? ((error) => console.error("server: couldn't mail a sign-in code", error));
   const pending = (ctx: { headers?: Headers | undefined; request?: Request | undefined } | null | undefined) =>
     pendingRedemption(pool, cookieValue((ctx?.headers ?? ctx?.request?.headers)?.get("cookie") ?? undefined, INVITE_COOKIE));
@@ -53,6 +61,17 @@ export function authOptions(settings: AuthSettings) {
     },
     // No passwords (the plan). The password routes are also never forwarded (app.ts).
     emailAndPassword: { enabled: false },
+    // Google (M2 PR 7). Its callback creates an account only through the user hook below, so sign-up stays invite-only.
+    // "select_account" lets someone with several Google accounts choose, instead of being signed in as the last one.
+    socialProviders: google === null ? {} : { google: { clientId: google.clientId, clientSecret: google.clientSecret, prompt: "select_account" } },
+    account: {
+      // Stated, though they are the defaults: a Google account joins an existing account only when both addresses are
+      // verified, and no provider is trusted to skip that (decision 0018, GHSA-g38m-r43w-p2q7).
+      accountLinking: { enabled: true, requireLocalEmailVerified: true, trustedProviders: [], updateUserInfoOnLink: false },
+    },
+    // Errors Better Auth can't send to the sign-in's own error address (a callback without valid state) go to the app,
+    // which reads `?error=`. Its default, /api/auth/error, isn't a route the API forwards.
+    onAPIError: { errorURL: `${publicUrl}/` },
     session: {
       expiresIn: SESSION_DAYS * 24 * 60 * 60,
       updateAge: 24 * 60 * 60,
@@ -76,10 +95,16 @@ export function authOptions(settings: AuthSettings) {
           // Sign-up is by invite only, by every route: an account is created only during a pending redemption.
           // The name others see lives in app.profile, chosen when the invite is redeemed; the client's is ignored.
           before: async (user, ctx) => {
-            if ((await pending(ctx)) === null) throw new APIError("FORBIDDEN", { message: "you need an invite to make an account" });
+            if ((await pending(ctx)) === null) throw new APIError("FORBIDDEN", { message: "you need an invite to make an account", code: INVITE_REQUIRED });
             return { data: { ...user, name: "", image: null } };
           },
         },
+      },
+      account: {
+        // Google's tokens are only needed to sign in, which reads the ID token once and never calls Google again, so
+        // none is kept: a database read can't act as anyone at Google.
+        create: { before: async (account) => ({ data: { ...account, ...NO_TOKENS } }) },
+        update: { before: async (account) => ({ data: { ...account, ...NO_TOKENS } }) },
       },
     },
     plugins: [

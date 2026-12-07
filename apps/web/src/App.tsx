@@ -11,7 +11,8 @@ export type Services = { api: Api; connect: Connect; local?: LocalServices };
 export type AppProps = { path: string; search: string; hash?: string; navigate?: (path: string, options?: { replace?: boolean }) => void; services?: () => Services };
 
 /**
- * Routes: the workspace at "/" and "/p/<id>", invite links at "/invite#<secret>", and the public pricing calculator
+ * Routes: the workspace at "/" and "/p/<id>", invite links at "/invite#<secret>" (and "/invite?resume" back from
+ * Google), and the public pricing calculator
  * at "/pricing" (docs/design/partner-demo.md). Services are made on first use, so the pricing page never opens a socket.
  */
 export function App({ path, search, hash = "", navigate = () => {}, services }: AppProps) {
@@ -24,11 +25,14 @@ export function App({ path, search, hash = "", navigate = () => {}, services }: 
         local?.rememberWorkspace(workspaceId);
         navigate("/", { replace: true });
       };
-      return <InvitePage api={api} secret={hash.replace(/^#/, "")} onJoined={onJoined} />;
+      const params = new URLSearchParams(search);
+      return <InvitePage api={api} secret={hash.replace(/^#/, "")} onJoined={onJoined} resume={params.has("resume")} returned={params.get("error")} />;
     }
     if (path === "/" || path.startsWith("/p/")) {
       const { api, connect, local } = services();
-      return <Workspace api={api} connect={connect} path={path} navigate={navigate} {...(local === undefined ? {} : { local })} />;
+      // Google sign-in that failed comes back to "/" with ?error=<code> (M2 PR 7).
+      const signInError = path === "/" ? new URLSearchParams(search).get("error") : null;
+      return <Workspace api={api} connect={connect} path={path} navigate={navigate} signInError={signInError} {...(local === undefined ? {} : { local })} />;
     }
   }
   return (

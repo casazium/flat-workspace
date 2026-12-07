@@ -44,6 +44,22 @@ describe("positive", () => {
     expect(options.trustedOrigins).toEqual(["https://app.example.test"]);
     expect(options.baseURL).toBe("https://app.example.test");
     expect(options.database.schemaName).toBe("auth");
+    // Account linking (decision 0018): verified addresses on both sides, no trusted provider, no profile copied over.
+    expect(options.account.accountLinking).toEqual({ enabled: true, requireLocalEmailVerified: true, trustedProviders: [], updateUserInfoOnLink: false });
+    expect(options.onAPIError).toEqual({ errorURL: "https://app.example.test/" });
+  });
+
+  it("offers Google only with a client, choosing the account each time", () => {
+    expect(options.socialProviders).toEqual({});
+    const withGoogle = authOptions({ ...settings, google: { clientId: "1-x.apps.googleusercontent.com", clientSecret: "secret-value" } });
+    expect(withGoogle.socialProviders).toEqual({ google: { clientId: "1-x.apps.googleusercontent.com", clientSecret: "secret-value", prompt: "select_account" } });
+  });
+
+  it("keeps no OAuth token on an account, made or updated", async () => {
+    const account = { id: "a1", userId: "u1", providerId: "google", accountId: "g1", accessToken: "at", refreshToken: "rt", idToken: "it", accessTokenExpiresAt: new Date(), scope: "email" };
+    const cleared = { accessToken: null, refreshToken: null, idToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null };
+    expect(await options.databaseHooks.account.create.before(account as never)).toEqual({ data: { ...account, ...cleared } });
+    expect(await options.databaseHooks.account.update.before({ accessToken: "new" } as never)).toEqual({ data: cleared });
   });
 
   it("makes an account during a pending redemption, with the client's name and picture dropped", async () => {

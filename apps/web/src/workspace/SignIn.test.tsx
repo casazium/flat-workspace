@@ -12,9 +12,11 @@ function setup(over: Partial<SignInProps["api"]> = {}) {
   const api: SignInProps["api"] = {
     requestCode: async (email) => void calls.push(`code ${email}`),
     signIn: async (email, code) => void calls.push(`sign in ${email} ${code}`),
+    signInMethods: async () => ({ code: true, google: false }),
+    googleUrl: async () => "https://accounts.google.com/",
     ...over,
   };
-  render(<SignIn api={api} title="Sign in" intro={<p>Hello</p>} onSignedIn={() => signedIn++} />);
+  render(<SignIn api={api} title="Sign in" intro={<p>Hello</p>} onSignedIn={() => signedIn++} next="workspace" />);
   return { calls, signedIn: () => signedIn };
 }
 const email = (value: string) => {

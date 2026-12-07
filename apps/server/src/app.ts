@@ -3,10 +3,10 @@ import { issueToken } from "@workspace/tokens";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { isIP } from "node:net";
 import type pg from "pg";
-import { account, AccountError, allowCodeRequest, memberSession, redeem, REDEMPTION_MINUTES, startRedemption } from "./accounts.ts";
+import { account, AccountError, allowCodeRequest, memberSession, pendingRedemption, redeem, REDEMPTION_MINUTES, startRedemption } from "./accounts.ts";
 import { acceptInvite, createInvite, InviteError, listMembers, MAX_INVITE_DAYS, SESSION_DAYS, sessionFor, signOut, type Session } from "./auth.ts";
 import { BASE_PATH, CODE_DIGITS, createAuth, INVITE_COOKIE } from "./better-auth.ts";
-import { DEFAULT_IP_HEADER, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET } from "./config.ts";
+import { DEFAULT_IP_HEADER, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET, type GoogleConfig } from "./config.ts";
 import { cookieValue as cookieOf } from "./cookies.ts";
 import { MailError, memoryTransport, type Transport } from "./mail.ts";
 import { createPage, listPages, PageNotFound, restorePage, trashPage, updatePage, type PageChange } from "./pages.ts";
@@ -31,6 +31,8 @@ export type AppOptions = {
   /** null runs without sign-in mail: code requests are answered 503. */
   mail?: Transport | null;
   onMailError?: (error: unknown) => void;
+  /** Google sign-in's client (M2 PR 7); without it, Google sign-in is answered 503. */
+  google?: GoogleConfig | null;
 };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
@@ -44,7 +46,13 @@ export const AUTH_ROUTES: ReadonlyArray<{ method: "GET" | "POST"; path: string; 
   { method: "POST", path: "/sign-in/email-otp", body: { type: "object", additionalProperties: false, required: ["email", "otp"], properties: { email, otp: { type: "string", pattern: `^[0-9]{${CODE_DIGITS}}$` } } } },
   { method: "GET", path: "/get-session" },
   { method: "POST", path: "/sign-out" },
+  // Google (M2 PR 7). The app names where to return to, from a fixed list; the server fills in the rest (below).
+  { method: "POST", path: "/sign-in/social", body: { type: "object", additionalProperties: false, required: ["provider", "next"], properties: { provider: { const: "google" }, next: { enum: ["workspace", "invite"] } } } },
+  { method: "GET", path: "/callback/google" },
 ];
+
+/** Where the app is sent back to after Google, by the `next` it asked for; errors come back to the same place. */
+export const GOOGLE_RETURN = { workspace: "/", invite: "/invite?resume" } as const;
 
 export const SESSION_COOKIE = "fw_session";
 /** Sync tokens live 15 minutes; the web app asks for a new one before that. */
@@ -80,9 +88,10 @@ export function buildApp({
   ipHeader = DEFAULT_IP_HEADER,
   mail = memoryTransport(),
   onMailError,
+  google = null,
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
-  const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, ...(onMailError ? { onMailError } : {}) });
+  const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
   // Unknown fields are refused rather than dropped, and nothing is coerced: "123" is not a title of 123.
   const app = Fastify({ logger, bodyLimit: 64 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   // text/plain is a type a cross-site form may send; only application/json is parsed.
@@ -198,6 +207,16 @@ export function buildApp({
     },
   );
 
+  /** The invite being redeemed in this browser, if any: the app asks after coming back from Google (M2 PR 7). */
+  app.get("/api/invites/pending", async (request) => {
+    const pending = await pendingRedemption(pool, cookieOf(request.headers.cookie, INVITE_COOKIE));
+    if (pending === null) throw new InviteError("this invite has expired or was already used");
+    return { workspace: pending.workspace, role: pending.role };
+  });
+
+  /** How this server lets people sign in, so the app offers only what works. */
+  app.get("/api/sign-in-methods", async () => ({ code: mail !== null, google: google !== null }));
+
   app.get("/api/account", async (request) => {
     const me = await accountOf(request);
     return account(pool, me.id, me.email);
@@ -270,6 +289,14 @@ export function buildApp({
         : {}),
       handler: async (request, reply) => {
         if (route.path === "/email-otp/send-verification-otp" && mail === null) throw new HttpError(503, "sign-in by code isn't set up on this server yet");
+        if (route.path === "/sign-in/social" || route.path === "/callback/google") {
+          if (google === null) throw new HttpError(503, "Google sign-in isn't set up on this server");
+        }
+        if (route.path === "/sign-in/social") {
+          // The return address is ours, never the client's, and the app follows the URL itself rather than a redirect.
+          const back = `${publicUrl}${GOOGLE_RETURN[(request.body as { next: keyof typeof GOOGLE_RETURN }).next]}`;
+          request.body = { provider: "google", callbackURL: back, errorCallbackURL: back, disableRedirect: true };
+        }
         if (route.path === "/email-otp/send-verification-otp" && !(await allowCodeRequest(pool, (request.body as { email: string }).email))) {
           throw new HttpError(429, "too many codes asked for this address; try again in an hour");
         }

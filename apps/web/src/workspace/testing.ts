@@ -84,6 +84,12 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
       current = null;
     },
     startInvite: async () => ({ workspace: { id: "w_1", name: "Studio" }, role: "member" as const }),
+    pendingInvite: async () => ({ workspace: { id: "w_1", name: "Studio" }, role: "member" as const }),
+    signInMethods: async () => ({ code: true, google: false }),
+    googleUrl: async (next: string) => {
+      calls.push(`google ${next}`);
+      return `https://accounts.google.com/o/oauth2/v2/auth?next=${next}`;
+    },
     redeemInvite: async () => ({ workspace: { id: "w_1", name: "Studio" }, role: "member" as const }),
     syncToken: () => scoped(() => "token"),
     members: () => scoped(() => [{ id: "u_1", name: "Ada" }]),
