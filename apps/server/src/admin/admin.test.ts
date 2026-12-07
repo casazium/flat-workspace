@@ -1,5 +1,6 @@
 import { testDatabase } from "@workspace/db/testing";
 import { afterAll, describe, expect, it } from "vitest";
+import { startRedemption } from "../accounts.ts";
 import { acceptInvite, createInvite, ensureWorkspace, revokeInvite } from "../auth.ts";
 import { runAdmin, USAGE } from "./admin.ts";
 
@@ -23,6 +24,17 @@ describe("positive", () => {
     expect(lines[2]).toMatch(/^link:\s+https:\/\/staging\.example\.test\/invite#[A-Za-z0-9_-]{43}$/);
     const signIn = await acceptInvite(pool, secretOf(lines), "Ada");
     expect(signIn.session).toMatchObject({ workspaceId: "w_acme", workspaceName: "Acme Studio", userName: "Ada" });
+  });
+
+  it("makes an account invite with --role, owner included, which only accounts can redeem", async () => {
+    const { code, lines } = await run("invite", "w_roles", "Roles", "--role", "owner", "--days", "2");
+    expect(code).toBe(0);
+    expect(lines[1]).toMatch(/^invite:\s+inv_\S+, role owner, expires /);
+    expect(await startRedemption(pool, secretOf(lines))).toMatchObject({ workspace: { id: "w_roles" }, role: "owner" });
+    await expect(acceptInvite(pool, secretOf(lines), "Ada")).rejects.toThrow("isn't valid");
+    const m1 = await run("invite", "w_roles", "Roles");
+    expect(m1.lines[1]).toMatch(/, M1 sign-in, /);
+    await expect(startRedemption(pool, secretOf(m1.lines))).rejects.toThrow("isn't valid");
   });
 
   it("revokes an invite", async () => {
@@ -49,6 +61,15 @@ describe("negative", () => {
     await expect(createInvite(pool, "w_acme", { days: 1.5 })).rejects.toThrow("days must be");
   });
 
+  it("refuses a missing or unknown role, and guest invites until sharing exists", async () => {
+    for (const argv of [["--role"], ["--role", "boss"], ["--role", "Owner"]]) {
+      expect(await run("invite", "w_x", "X", ...argv)).toEqual({ code: 2, lines: ["--role needs one of owner, admin, member, guest"] });
+    }
+    expect(await run("invite", "w_guest", "Guest", "--role", "guest")).toEqual({ code: 2, lines: ["guest invites arrive with sharing (M2 PR 8)"] });
+    expect((await pool.query("SELECT 1 FROM app.workspace WHERE id = 'w_guest'")).rowCount).toBe(0);
+    await expect(createInvite(pool, "w_acme", { role: "guest" })).rejects.toThrow("guest invites arrive");
+  });
+
   it("says when there is no active invite to revoke", async () => {
     expect(await run("revoke", "inv_missing")).toEqual({ code: 1, lines: ["no active invite inv_missing"] });
     const { lines } = await run("invite", "w_acme", "Acme");
@@ -67,6 +88,13 @@ describe("edge cases", () => {
     expect(Math.abs(expires - Date.now() - 86_400_000)).toBeLessThan(60_000);
     await acceptInvite(pool, secretOf(lines), "One");
     await expect(acceptInvite(pool, secretOf(lines), "Two")).rejects.toThrow("isn't valid");
+  });
+
+  it("takes options in any order, and the last --role given", async () => {
+    const { code, lines } = await run("invite", "--role", "member", "w_order", "--uses", "3", "Order", "--role", "admin");
+    expect(code).toBe(0);
+    expect(lines[0]).toBe("workspace: w_order (Order)");
+    expect(lines[1]).toMatch(/, role admin, .*, 3 uses$/);
   });
 
   it("doesn't revoke the same invite twice, and accepts the longest invite", async () => {

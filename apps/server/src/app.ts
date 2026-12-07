@@ -1,16 +1,50 @@
+import { canInvite, ROLES, type Role } from "@workspace/access";
 import { issueToken } from "@workspace/tokens";
-import Fastify, { type FastifyInstance, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import { isIP } from "node:net";
 import type pg from "pg";
-import { acceptInvite, InviteError, listMembers, SESSION_DAYS, sessionFor, signOut, type Session } from "./auth.ts";
+import { account, AccountError, allowCodeRequest, memberSession, redeem, REDEMPTION_MINUTES, startRedemption } from "./accounts.ts";
+import { acceptInvite, createInvite, InviteError, listMembers, MAX_INVITE_DAYS, SESSION_DAYS, sessionFor, signOut, type Session } from "./auth.ts";
+import { BASE_PATH, CODE_DIGITS, createAuth, INVITE_COOKIE } from "./better-auth.ts";
+import { DEFAULT_IP_HEADER, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET } from "./config.ts";
+import { cookieValue as cookieOf } from "./cookies.ts";
+import { MailError, memoryTransport, type Transport } from "./mail.ts";
 import { createPage, listPages, PageNotFound, restorePage, trashPage, updatePage, type PageChange } from "./pages.ts";
 
 /**
- * M1's API (docs/design/m1-editor.md, PR 4): the invite sign-in, sync tokens for `apps/sync`, and the page list.
+ * The API: M1's invite sign-in, sync tokens for `apps/sync`, and the page list (docs/design/m1-editor.md, PR 4), and
+ * M2's accounts beside them (docs/design/m2-sync.md, PR 5a) until the web app moves to accounts (5b).
  *
- * The session is an httpOnly, SameSite=Lax cookie, so another site can't send it with a POST, and only JSON bodies are
- * accepted, so a plain HTML form can't post to the API either. Every page route is scoped to the session's workspace.
+ * Sessions are httpOnly, SameSite=Lax cookies, so another site can't send them with a POST, and only JSON bodies are
+ * accepted, so a plain HTML form can't post to the API either. Every page route is scoped to one workspace: M1's
+ * session's, or for an account the one named by the `x-workspace-id` header, which must be one of its memberships.
+ * A custom header also means another site's script can't send the request without a CORS preflight, which is refused.
  */
-export type AppOptions = { pool: pg.Pool; tokenSecret: string; production: boolean; logger?: boolean };
+export type AppOptions = {
+  pool: pg.Pool;
+  tokenSecret: string;
+  production: boolean;
+  logger?: boolean;
+  publicUrl?: string;
+  authSecret?: string;
+  ipHeader?: string;
+  /** null runs without sign-in mail: code requests are answered 503. */
+  mail?: Transport | null;
+  onMailError?: (error: unknown) => void;
+};
+
+export const WORKSPACE_HEADER = "x-workspace-id";
+/**
+ * The only Better Auth routes the API forwards, each with a body schema that refuses unknown fields. Everything else
+ * under /api/auth, its password, account-linking and profile routes included, is a 404.
+ */
+const email = { type: "string", minLength: 3, maxLength: 254 };
+export const AUTH_ROUTES: ReadonlyArray<{ method: "GET" | "POST"; path: string; body?: object }> = [
+  { method: "POST", path: "/email-otp/send-verification-otp", body: { type: "object", additionalProperties: false, required: ["email", "type"], properties: { email, type: { const: "sign-in" } } } },
+  { method: "POST", path: "/sign-in/email-otp", body: { type: "object", additionalProperties: false, required: ["email", "otp"], properties: { email, otp: { type: "string", pattern: `^[0-9]{${CODE_DIGITS}}$` } } } },
+  { method: "GET", path: "/get-session" },
+  { method: "POST", path: "/sign-out" },
+];
 
 export const SESSION_COOKIE = "fw_session";
 /** Sync tokens live 15 minutes; the web app asks for a new one before that. */
@@ -26,14 +60,7 @@ class HttpError extends Error {
 }
 
 /** The session cookie's value, if the request has exactly one. */
-export function cookieValue(header: string | undefined, name = SESSION_COOKIE): string | undefined {
-  const values = (header ?? "")
-    .split(";")
-    .map((part) => part.trim())
-    .filter((part) => part.startsWith(`${name}=`))
-    .map((part) => part.slice(name.length + 1));
-  return values.length === 1 ? values[0] : undefined;
-}
+export const cookieValue = (header: string | undefined, name = SESSION_COOKIE): string | undefined => cookieOf(header, name);
 
 const text = (maxLength: number, minLength = 0) => ({ type: "string", minLength, maxLength });
 const icon = { anyOf: [text(64, 1), { type: "null" }] };
@@ -43,7 +70,19 @@ function checkText(value: string | undefined | null, field: string): void {
   if (typeof value === "string" && !value.isWellFormed()) throw new HttpError(400, `${field} has an unpaired surrogate`);
 }
 
-export function buildApp({ pool, tokenSecret, production, logger = false }: AppOptions): FastifyInstance {
+export function buildApp({
+  pool,
+  tokenSecret,
+  production,
+  logger = false,
+  publicUrl = DEFAULT_PUBLIC_URL,
+  authSecret = DEV_AUTH_SECRET,
+  ipHeader = DEFAULT_IP_HEADER,
+  mail = memoryTransport(),
+  onMailError,
+}: AppOptions): FastifyInstance {
+  const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
+  const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, ...(onMailError ? { onMailError } : {}) });
   // Unknown fields are refused rather than dropped, and nothing is coerced: "123" is not a title of 123.
   const app = Fastify({ logger, bodyLimit: 64 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   // text/plain is a type a cross-site form may send; only application/json is parsed.
@@ -52,6 +91,9 @@ export function buildApp({ pool, tokenSecret, production, logger = false }: AppO
   app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown }, request, reply) => {
     if (error instanceof PageNotFound) return reply.status(404).send({ error: error.message });
     if (error instanceof InviteError) return reply.status(403).send({ error: error.message });
+    if (error instanceof AccountError) return reply.status(error.status).send({ error: error.message });
+    // Our own refusals say what they mean, a 503 included; only unexpected errors become "internal error".
+    if (error instanceof HttpError) return reply.status(error.statusCode).send({ error: error.message });
     if (error instanceof RangeError) return reply.status(400).send({ error: error.message });
     const status = error.statusCode ?? 500;
     if (status >= 500) {
@@ -64,7 +106,29 @@ export function buildApp({ pool, tokenSecret, production, logger = false }: AppO
   const cookie = (secret: string, maxAgeS: number) =>
     `${SESSION_COOKIE}=${secret}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}${production ? "; Secure" : ""}`;
 
-  async function session(request: FastifyRequest): Promise<Session> {
+  const headersOf = (request: FastifyRequest): Headers => {
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(request.headers)) if (value !== undefined) headers.set(name, Array.isArray(value) ? value.join(", ") : value);
+    return headers;
+  };
+
+  /** The signed-in account, from Better Auth's session cookie. Our routes never refresh it; its own get-session does. */
+  async function accountOf(request: FastifyRequest): Promise<{ id: string; email: string }> {
+    const found = await auth.api.getSession({ headers: headersOf(request), query: { disableRefresh: true } });
+    if (found === null) throw new HttpError(401, "sign in first");
+    return { id: found.user.id, email: found.user.email };
+  }
+
+  async function session(request: FastifyRequest): Promise<Session & { role?: Role }> {
+    const workspace = request.headers[WORKSPACE_HEADER];
+    if (workspace !== undefined) {
+      if (typeof workspace !== "string" || !/^\S{1,200}$/.test(workspace)) throw new HttpError(400, `${WORKSPACE_HEADER} must name one workspace`);
+      const member = await memberSession(pool, (await accountOf(request)).id, workspace);
+      // The same answer for a workspace that doesn't exist and one you aren't in.
+      if (member === null) throw new HttpError(404, "no such workspace");
+      if (member.role === "guest") throw new HttpError(403, "guests get pages through sharing (M2 PR 8)");
+      return member;
+    }
     const secret = cookieValue(request.headers.cookie);
     const found = secret === undefined ? null : await sessionFor(pool, secret);
     if (found === null) throw new HttpError(401, "sign in first");
@@ -100,6 +164,119 @@ export function buildApp({ pool, tokenSecret, production, logger = false }: AppO
     reply.header("set-cookie", cookie("", 0));
     return { signedOut: true };
   });
+
+  // --- Accounts (M2 PR 5a) ---
+
+  const inviteCookie = (secret: string, maxAgeS: number) =>
+    `${INVITE_COOKIE}=${secret}; Path=/api; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}${production ? "; Secure" : ""}`;
+
+  /** Step 1 of joining: checks an account invite and sets the cookie that lets a new address get a code and an account. */
+  app.post<{ Body: { invite: string } }>(
+    "/api/invites/start",
+    { schema: { body: { type: "object", additionalProperties: false, required: ["invite"], properties: { invite: text(100, 1) } } } },
+    async (request, reply) => {
+      const started = await startRedemption(pool, request.body.invite);
+      reply.header("set-cookie", inviteCookie(started.secret, REDEMPTION_MINUTES * 60));
+      return { workspace: started.workspace, role: started.role };
+    },
+  );
+
+  /** Step 2: the signed-in account joins the workspace. The name others see is required the first time. */
+  app.post<{ Body: { name?: string } }>(
+    "/api/invites/redeem",
+    {
+      preValidation: async (request) => {
+        request.body ??= {};
+      },
+      schema: { body: { type: "object", additionalProperties: false, properties: { name: text(200, 1) } } },
+    },
+    async (request, reply) => {
+      const me = await accountOf(request);
+      const joined = await redeem(pool, cookieOf(request.headers.cookie, INVITE_COOKIE), me.id, request.body.name);
+      reply.header("set-cookie", inviteCookie("", 0));
+      return joined;
+    },
+  );
+
+  app.get("/api/account", async (request) => {
+    const me = await accountOf(request);
+    return account(pool, me.id, me.email);
+  });
+
+  /** A new invite to the workspace in the header, by an owner or admin; only owners may invite owners. */
+  app.post<{ Body: { role: Role; days?: number; uses?: number } }>(
+    "/api/invites",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["role"],
+          properties: { role: { enum: [...ROLES] }, days: { type: "integer", minimum: 1, maximum: MAX_INVITE_DAYS }, uses: { type: "integer", minimum: 1, maximum: 10_000 } },
+        },
+      },
+    },
+    async (request, reply) => {
+      if (request.headers[WORKSPACE_HEADER] === undefined) throw new HttpError(400, `name the workspace in ${WORKSPACE_HEADER}`);
+      const s = await session(request);
+      if (!canInvite(s.role, request.body.role)) throw new HttpError(403, request.body.role === "owner" ? "only owners can invite owners" : "only owners and admins can invite people");
+      const invite = await createInvite(pool, s.workspaceId, {
+        role: request.body.role,
+        createdBy: s.userId,
+        ...(request.body.days === undefined ? {} : { days: request.body.days }),
+        ...(request.body.uses === undefined ? {} : { maxUses: request.body.uses }),
+      });
+      reply.status(201);
+      return { invite: { id: invite.id, role: request.body.role, expiresAt: invite.expiresAt.toISOString() }, link: `${publicUrl}/invite#${invite.secret}` };
+    },
+  );
+
+  /**
+   * Better Auth, on the routes in AUTH_ROUTES only. Fastify has already parsed and checked the JSON body, so a form
+   * body never reaches it. The client's address must come from the proxy's header: without one, everyone would share
+   * one rate-limit bucket, so production refuses the request.
+   */
+  async function forward(request: FastifyRequest, reply: FastifyReply) {
+    const ip = request.headers[ipHeader];
+    if (ip !== undefined && (typeof ip !== "string" || isIP(ip.trim()) === 0)) throw new HttpError(400, "the client address header is malformed");
+    if (ip === undefined && production) throw new HttpError(400, "the client address header is missing; check the proxy's configuration");
+    const headers = headersOf(request);
+    headers.delete("content-length");
+    const init: RequestInit = { method: request.method, headers };
+    if (request.method === "POST") {
+      init.body = JSON.stringify(request.body ?? {});
+      headers.set("content-type", "application/json");
+    }
+    const response = await auth.handler(new Request(new URL(request.url, publicUrl), init));
+    reply.status(response.status);
+    for (const [name, value] of response.headers) if (name !== "set-cookie" && name !== "content-length") reply.header(name, value);
+    const cookies = response.headers.getSetCookie();
+    if (cookies.length > 0) reply.header("set-cookie", cookies);
+    return reply.send(await response.text());
+  }
+
+  for (const route of AUTH_ROUTES) {
+    app.route({
+      method: route.method,
+      url: `${BASE_PATH}${route.path}`,
+      ...(route.body ? { schema: { body: route.body } } : {}),
+      // Sign-out carries no body.
+      ...(route.method === "POST" && !route.body
+        ? {
+            preValidation: async (request: FastifyRequest) => {
+              request.body ??= {};
+            },
+          }
+        : {}),
+      handler: async (request, reply) => {
+        if (route.path === "/email-otp/send-verification-otp" && mail === null) throw new HttpError(503, "sign-in by code isn't set up on this server yet");
+        if (route.path === "/email-otp/send-verification-otp" && !(await allowCodeRequest(pool, (request.body as { email: string }).email))) {
+          throw new HttpError(429, "too many codes asked for this address; try again in an hour");
+        }
+        return forward(request, reply);
+      },
+    });
+  }
 
   app.get<{ Querystring: { trashed?: "true" | "false" } }>(
     "/api/pages",

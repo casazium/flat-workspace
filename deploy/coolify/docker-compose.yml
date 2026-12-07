@@ -44,6 +44,12 @@ services:
       TOKEN_SECRET: ${SERVICE_PASSWORD_64_TOKEN}
       # The site's https address, as partners open it (also used in invite links). Required.
       PUBLIC_URL: ${PUBLIC_URL:?}
+      AUTH_SECRET: ${SERVICE_PASSWORD_64_AUTH}
+      # Caddy sets it from the connection (Caddyfile); the API reads no other header as the client's address.
+      CLIENT_IP_HEADER: x-real-ip
+      # Empty turns sign-in mail off (M2 PR 5a); set both to send codes through Postmark.
+      POSTMARK_SERVER_TOKEN: ${POSTMARK_SERVER_TOKEN:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: "4323"
     healthcheck:

@@ -1,16 +1,40 @@
 import { checkSecret, DEV_SECRET } from "@workspace/tokens";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 /**
  * The API server's settings, from the environment. In production the database and a real token secret must be given:
  * the server refuses to start rather than run with development defaults (docs/design/m1-editor.md, PR 4).
  */
-export type Config = { databaseUrl: string | undefined; host: string; port: number; tokenSecret: string; production: boolean; migrate: boolean; publicUrl: string };
+/** `off` runs without sign-in mail: code requests are answered 503, the same for every address. Until PR 7 sets up Postmark. */
+export type MailConfig = { kind: "postmark"; token: string; from: string } | { kind: "file"; path: string } | { kind: "off" };
+export type Config = {
+  databaseUrl: string | undefined;
+  host: string;
+  port: number;
+  tokenSecret: string;
+  production: boolean;
+  migrate: boolean;
+  publicUrl: string;
+  /** Better Auth's secret, which signs its cookies. */
+  authSecret: string;
+  /** The header the proxy sets from the connection's address; the only one read as the client's IP. */
+  ipHeader: string;
+  mail: MailConfig;
+};
 
 export const DEFAULT_PORT = 4323;
 export const DEFAULT_PUBLIC_URL = "http://localhost:5173";
+/** Better Auth's development secret. Production refuses it, and any secret under 32 characters. */
+export const DEV_AUTH_SECRET = "development-only-auth-secret-never-in-production";
+export const DEFAULT_IP_HEADER = "x-real-ip";
+export const DEFAULT_MAIL_FILE = join(tmpdir(), "flat-workspace-mail.log");
 
 export function readConfig(env: Record<string, string | undefined>): Config {
   const production = env["NODE_ENV"] === "production";
+  // Better Auth reads these itself and would add to or override what is configured here (decision 0018's addendum).
+  const overrides = Object.keys(env).filter((key) => key.startsWith("BETTER_AUTH_") && env[key] !== undefined);
+  if (overrides.length > 0) throw new RangeError(`unset ${overrides.sort().join(", ")}: the server configures Better Auth itself`);
   const portText = env["SERVER_PORT"] ?? String(DEFAULT_PORT);
   if (!/^[0-9]{1,5}$/.test(portText) || Number(portText) < 1 || Number(portText) > 65535) throw new RangeError(`SERVER_PORT must be a port number, not ${JSON.stringify(portText)}`);
   if (production && env["DATABASE_URL"] === undefined) throw new RangeError("DATABASE_URL is required in production");
@@ -25,7 +49,16 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new RangeError("PUBLIC_URL must be http or https");
   if (production && parsed.protocol !== "https:") throw new RangeError("PUBLIC_URL must be https in production");
   const tokenSecret = checkSecret(env["TOKEN_SECRET"] ?? (production ? undefined : DEV_SECRET), production);
+  const authSecret = env["AUTH_SECRET"] ?? (production ? undefined : DEV_AUTH_SECRET);
+  if (authSecret === undefined) throw new RangeError("AUTH_SECRET is required in production");
+  if (production && (authSecret === DEV_AUTH_SECRET || authSecret.length < 32)) throw new RangeError("AUTH_SECRET must be a secret of at least 32 characters in production");
+  const ipHeader = (env["CLIENT_IP_HEADER"] ?? DEFAULT_IP_HEADER).toLowerCase();
+  if (!/^[a-z0-9-]{1,64}$/.test(ipHeader)) throw new RangeError(`CLIENT_IP_HEADER must be a header name, not ${JSON.stringify(ipHeader)}`);
+  if (ipHeader === "x-forwarded-for" || ipHeader === "forwarded") throw new RangeError("CLIENT_IP_HEADER must be a header the proxy sets itself, not one a client can append to");
   return {
+    authSecret,
+    ipHeader,
+    mail: readMail(env, production),
     databaseUrl: env["DATABASE_URL"],
     host: env["SERVER_HOST"] ?? "127.0.0.1",
     port: Number(portText),
@@ -34,4 +67,19 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     migrate: env["SERVER_MIGRATE"] !== "false",
     publicUrl: parsed.origin,
   };
+}
+
+function readMail(env: Record<string, string | undefined>, production: boolean): MailConfig {
+  const kind = env["MAIL_TRANSPORT"] ?? (production ? (env["POSTMARK_SERVER_TOKEN"] ? "postmark" : "off") : "file");
+  if (kind === "off") return { kind };
+  if (kind === "file") {
+    if (production) throw new RangeError("MAIL_TRANSPORT=file is for development; production sends through postmark");
+    return { kind, path: env["MAIL_FILE"] ?? DEFAULT_MAIL_FILE };
+  }
+  if (kind !== "postmark") throw new RangeError(`MAIL_TRANSPORT must be postmark, file or off, not ${JSON.stringify(kind)}`);
+  const token = env["POSTMARK_SERVER_TOKEN"];
+  const from = env["MAIL_FROM"];
+  if (token === undefined || token === "") throw new RangeError("POSTMARK_SERVER_TOKEN is required to send through postmark");
+  if (from === undefined || !/^[^\s@]+@[^\s@]+$|<[^\s@]+@[^\s@]+>$/.test(from)) throw new RangeError("MAIL_FROM must be a sender address");
+  return { kind, token, from };
 }

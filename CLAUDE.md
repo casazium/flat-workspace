@@ -34,7 +34,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 
 ```text
 /apps/web               React + Vite client: the workspace, invite sign-in, offline shell and pricing calculator
-/apps/server            Fastify API: M1's invite sign-in and page list; later MCP and import jobs
+/apps/server            Fastify API: accounts (Better Auth, sign-in codes, invites), M1's page list; later MCP and import jobs
 /apps/sync              Hocuspocus service for page bodies, with the update gate
 /apps/zero-cache        Relational sync service (Zero or PowerSync)     (not yet created)
 /packages/schema        Block, property and view types; Zod schemas
@@ -52,6 +52,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 /docs/research          Market research and competitor notes
 /tools/license-audit    pnpm licenses JSON + allowlist check
 /tools/clean-room       No Notion packages or API domains; no Notion names in apps or packages
+/tools/advisories       Better Auth's own advisories against the pinned versions (weekly in CI)
 /fixtures/open-formats  Golden-file workspaces written in-house
 ```
 
@@ -69,7 +70,7 @@ docker compose -f spikes/row-sync/docker-compose.yml up -d --wait   # local Post
 pnpm --filter @workspace/db migrate                                  # apply migrations to DATABASE_URL
 pnpm --filter @workspace/sync dev                                    # page-body service on :4322 (development secret)
 pnpm --filter @workspace/server dev                                  # API on :4323 (development secret)
-pnpm --filter @workspace/server admin invite w_demo Demo             # create a workspace and print an invite link
+pnpm --filter @workspace/server admin invite w_demo Demo             # create a workspace and print an invite link (--role owner for an account invite)
 pnpm --filter @workspace/web dev                                     # the app on :4320, proxying /api and /sync
 ```
 
