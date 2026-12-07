@@ -1,15 +1,21 @@
 {
   "$schema": "https://turborepo.com/schema.json",
+  "globalDependencies": ["vitest.shared.ts", "tsconfig.base.json", ".nvmrc", "spikes/row-sync/docker-compose.yml"],
   "tasks": {
+    "fingerprint": {
+      "dependsOn": ["^fingerprint"],
+      "outputs": []
+    },
     "test": {
+      "dependsOn": ["fingerprint"],
       "outputs": []
     },
     "@workspace/sync#test": {
-      "dependsOn": ["@workspace/import#test"],
+      "dependsOn": ["fingerprint", "@workspace/import#test"],
       "outputs": []
     },
     "@workspace/formula#test": {
-      "dependsOn": ["@workspace/sync#test"],
+      "dependsOn": ["fingerprint", "@workspace/sync#test"],
       "outputs": []
     },
     "typecheck": {
