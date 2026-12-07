@@ -5,7 +5,7 @@ import { member, page, priv } from "./fixture.ts";
 import { applyGuestUpdate, guestRowsFor, guestUpdate } from "./guest.ts";
 import { oracleGuestRows } from "./oracle.ts";
 import { ancestry, pageAccess } from "./pages.ts";
-import { visibleMembers } from "./roles.ts";
+import { may, visibleMembers } from "./roles.ts";
 import { guestRowId, type GuestRow } from "./types.ts";
 import { makeWorld, roleOf, viewOf, type AccessView, type World } from "./view.ts";
 
@@ -19,9 +19,17 @@ import { makeWorld, roleOf, viewOf, type AccessView, type World } from "./view.t
 const USERS = ["o", "a", "m", "n", "g", "h"] as const;
 const PAGE_IDS = ["p0", "p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"] as const;
 // A small tree to start from, so moves, shares and trashes have something to act on: p0 ─ p1 ─ p2 and p3
-// in w1, m's Private p4, and p5 in w2. p6 to p9 are free for creates.
+// in w1, m's Private p4, and p5 in w2. p6 to p9 are free for creates. Creators are mixed (m made p0, p1
+// and p3, n made p2), so moves into Private are both refused and accepted.
 const START: World = makeWorld({
-  pages: [page("p0", null), page("p1", "p0"), page("p2", "p1"), page("p3", null), priv("p4", null, "m"), page("p5", null, { workspaceId: "w2" })],
+  pages: [
+    page("p0", null, { createdBy: "m" }),
+    page("p1", "p0", { createdBy: "m" }),
+    page("p2", "p1", { createdBy: "n" }),
+    page("p3", null, { createdBy: "m" }),
+    priv("p4", null, "m"),
+    page("p5", null, { workspaceId: "w2", createdBy: "o" }),
+  ],
   members: [member("o", "owner"), member("a", "admin"), member("m", "member"), member("n", "member"), member("g", "guest"), member("h", "guest"), member("o", "owner", "w2"), member("g", "member", "w2"), member("h", "guest", "w2")],
 });
 
@@ -42,9 +50,26 @@ const change: fc.Arbitrary<Change> = fc.oneof(
   { arbitrary: fc.record({ kind: fc.constantFrom("restorePage" as const, "deletePage" as const), id: pageId }), weight: 3 },
   { arbitrary: fc.record({ kind: fc.constant("movePage" as const), id: pageId, parentId: parent }), weight: 3 },
   { arbitrary: fc.record({ kind: fc.constant("movePage" as const), id: pageId, parentId: parent, scope }), weight: 1 },
+  // A move to the top of the mover's Private section, the one move into Private that needs no Private parent.
+  { arbitrary: fc.record({ kind: fc.constant("movePage" as const), id: pageId, parentId: fc.constant(null), scope: fc.constant("private" as const) }), weight: 2 },
   { arbitrary: fc.record({ kind: fc.constant("setShare" as const), pageId, userId: user, level: fc.oneof(level, fc.constant(null)) }), weight: 4 },
-  { arbitrary: fc.record({ kind: fc.constant("setRole" as const), workspaceId: workspace, userId: user, role: fc.constantFrom("owner" as const, "admin" as const, "member" as const, "guest" as const, null) }), weight: 2 },
-  { arbitrary: fc.record({ kind: fc.constant("createLink" as const), id: linkId, pageId }), weight: 1 },
+  {
+    arbitrary: fc.record({
+      kind: fc.constant("setRole" as const),
+      workspaceId: workspace,
+      userId: user,
+      role: fc.constantFrom("owner" as const, "admin" as const, "member" as const, "guest" as const, null),
+      // ["theirs"] stands for all of the target's live links, filled in by run(): random ids rarely name them.
+      keepLinks: fc.oneof({ arbitrary: fc.constant([]), weight: 2 }, { arbitrary: fc.constant(["theirs"]), weight: 2 }, { arbitrary: fc.subarray(["L0", "L1", "L2"]), weight: 1 }),
+    }),
+    weight: 3,
+  },
+  { arbitrary: fc.record({ kind: fc.constant("createLink" as const), id: linkId, pageId }), weight: 2 },
+  // A member removed or made a guest, their links kept or not: cases the random role changes rarely reach.
+  {
+    arbitrary: fc.record({ kind: fc.constant("setRole" as const), workspaceId: fc.constant("w1"), userId: fc.constantFrom("m", "n"), role: fc.constantFrom(null, "guest" as const), keepLinks: fc.constantFrom(["theirs"], []) }),
+    weight: 1,
+  },
   { arbitrary: fc.record({ kind: fc.constant("revokeLink" as const), id: linkId }), weight: 1 },
   { arbitrary: fc.record({ kind: fc.constant("setLinks" as const), workspaceId: workspace, enabled: fc.boolean() }), weight: 1 },
 );
@@ -54,6 +79,15 @@ const steps = fc.array(fc.record({ actor, change }), { minLength: 10, maxLength:
 // The main property takes under a second here but 11 s on a shared CI runner under coverage, past
 // Vitest's 5 s default. The runs, not the clock, decide what is checked, so the limit only stops a hang.
 const PROPERTY_TIMEOUT_MS = 120_000;
+
+/** Tally the outcomes the new rules hinge on, so a generator that never reaches them can't pass silently. */
+function count(stats: Stats, before: World, after: World, c: Change): void {
+  const bump = (key: string) => stats.set(key, (stats.get(key) ?? 0) + 1);
+  if (c.kind === "movePage" && c.scope === "private" && before.pages.get(c.id)!.scope === "workspace") bump("moved into Private");
+  if (c.kind !== "setRole") return;
+  if ([...after.links.values()].some((l) => !l.revoked && before.links.get(l.id)!.createdBy !== l.createdBy)) bump("link kept by an admin");
+  if ([...after.links.values()].some((l) => l.revoked && !before.links.get(l.id)!.revoked)) bump("links revoked by a role change");
+}
 
 type Affected = (view: AccessView, change: Change) => string[];
 type Stats = Map<string, number>;
@@ -79,6 +113,12 @@ function problems(world: World, table: ReadonlyMap<string, GuestRow>): string[] 
       if (pageAccess(view, u, p.id) !== want) out.push(`${u} on ${p.id}: ${pageAccess(view, u, p.id)}, not ${want}`);
     }
   }
+  for (const l of world.links.values()) {
+    if (!l.revoked && !may(roleOf(view, l.workspaceId, l.createdBy), "createLink")) out.push(`live link ${l.id} belongs to ${l.createdBy}, who can't make links`);
+  }
+  for (const p of world.pages.values()) {
+    if (p.scope === "private" && p.createdBy !== p.ownerId) out.push(`private ${p.id} is ${p.ownerId}'s but ${p.createdBy} made it`);
+  }
   for (const w of ["w1", "w2"]) {
     if (!view.members(w).some((m) => m.role === "owner" && !m.removed)) out.push(`${w} lost its last owner`);
     for (const viewer of USERS) {
@@ -89,16 +129,29 @@ function problems(world: World, table: ReadonlyMap<string, GuestRow>): string[] 
   return out;
 }
 
+/** Fill in a role change's ["theirs"] with the target's live links in that workspace. */
+function theirs(world: World, c: Change): Change {
+  if (c.kind !== "setRole" || c.keepLinks?.[0] !== "theirs") return c;
+  const ids = [...world.links.values()].filter((l) => !l.revoked && l.workspaceId === c.workspaceId && l.createdBy === c.userId).map((l) => l.id);
+  return { ...c, keepLinks: ids };
+}
+
+/** The rules under test; a negative test swaps one for a broken version the property must catch. */
+type Rules = { affected?: Affected; authorize?: typeof authorize; apply?: typeof applyChange };
+
 /** Run one sequence; returns the first step's problems, or [] if every step kept the rules. */
-function run(sequence: readonly { actor: string; change: Change }[], affected: Affected = affectedPages, stats?: Stats): string[] {
+function run(sequence: readonly { actor: string; change: Change }[], rules: Rules = {}, stats?: Stats): string[] {
+  const { affected = affectedPages, authorize: allow = authorize, apply = applyChange } = rules;
   let world = START;
   const table = new Map<string, GuestRow>();
-  for (const [i, { actor: who, change: c }] of sequence.entries()) {
+  for (const [i, { actor: who, change: generated }] of sequence.entries()) {
     const before = viewOf(world);
-    if (!authorize(before, who, c).ok) continue;
+    const c = theirs(world, generated);
+    if (!allow(before, who, c).ok) continue;
     stats?.set(c.kind, (stats.get(c.kind) ?? 0) + 1);
     const ids = affected(before, c);
-    const next = applyChange(world, who, c, `t${i}`);
+    const next = apply(world, who, c, `t${i}`);
+    if (stats) count(stats, world, next, c);
     const pages = new Set(ids);
     const planned = guestUpdate(
       [...table.values()].filter((r) => pages.has(r.pageId)),
@@ -128,11 +181,11 @@ describe("positive", () => {
     const stats: Stats = new Map();
     fc.assert(
       fc.property(steps, (sequence) => {
-        run(sequence, affectedPages, stats);
+        run(sequence, {}, stats);
       }),
-      { numRuns: 200, seed: 20261206 },
+      { numRuns: 500, seed: 20261206 },
     );
-    for (const kind of ["createPage", "updatePage", "trashPage", "restorePage", "deletePage", "movePage", "setShare", "setRole", "createLink", "revokeLink", "setLinks", "guest rows"]) {
+    for (const kind of ["createPage", "updatePage", "trashPage", "restorePage", "deletePage", "movePage", "setShare", "setRole", "createLink", "revokeLink", "setLinks", "guest rows", "moved into Private", "link kept by an admin", "links revoked by a role change"]) {
       expect(stats.get(kind) ?? 0, kind).toBeGreaterThan(5);
     }
   }, PROPERTY_TIMEOUT_MS);
@@ -141,15 +194,20 @@ describe("positive", () => {
 describe("negative", () => {
   // The property test must be able to fail: each of these breaks the incremental update in one way the
   // server's SQL could, and the property must find a sequence that shows it.
-  const broken: Record<string, Affected> = {
-    "a share refreshing only the shared page, not its subpages": (v, c) => (c.kind === "setShare" ? [c.pageId] : affectedPages(v, c)),
-    "a role change refreshing nothing": (v, c) => (c.kind === "setRole" ? [] : affectedPages(v, c)),
-    "a move refreshing only the moved page": (v, c) => (c.kind === "movePage" ? [c.id] : affectedPages(v, c)),
-    "a trash refreshing only the trashed page": (v, c) => (c.kind === "trashPage" ? [c.id] : affectedPages(v, c)),
+  const broken: Record<string, Rules> = {
+    "a share refreshing only the shared page, not its subpages": { affected: (v, c) => (c.kind === "setShare" ? [c.pageId] : affectedPages(v, c)) },
+    "a role change refreshing nothing": { affected: (v, c) => (c.kind === "setRole" ? [] : affectedPages(v, c)) },
+    "a move refreshing only the moved page": { affected: (v, c) => (c.kind === "movePage" ? [c.id] : affectedPages(v, c)) },
+    "a trash refreshing only the trashed page": { affected: (v, c) => (c.kind === "trashPage" ? [c.id] : affectedPages(v, c)) },
+    "a removal that leaves the member's links live": { apply: (w, a, c, now) => (c.kind === "setRole" ? { ...applyChange(w, a, c, now), links: w.links } : applyChange(w, a, c, now)) },
+    // As if every page were the mover's: the creator check is skipped, nothing else is.
+    "a Private move that skips the creator check": {
+      authorize: (v, a, c) => authorize({ ...v, page: (id) => { const p = v.page(id); return p && { ...p, createdBy: a }; } }, a, c),
+    },
   };
-  for (const [what, affected] of Object.entries(broken)) {
+  for (const [what, rules] of Object.entries(broken)) {
     it(`catches ${what}`, () => {
-      const result = fc.check(fc.property(steps, (sequence) => run(sequence, affected).length === 0), { numRuns: 2000, seed: 7 });
+      const result = fc.check(fc.property(steps, (sequence) => run(sequence, rules).length === 0), { numRuns: 2000, seed: 7 });
       expect(result.failed).toBe(true);
     }, PROPERTY_TIMEOUT_MS);
   }
@@ -176,12 +234,12 @@ describe("edge cases", () => {
 
   it("reports the step where the table and the oracle part, with the change that did it", () => {
     const sequence = [
-      { actor: "o", change: { kind: "createPage", page: { id: "p0", workspaceId: "w1", parentId: null, scope: "workspace", title: "t", sortKey: "k" } } },
-      { actor: "o", change: { kind: "createPage", page: { id: "p1", workspaceId: "w1", parentId: "p0", scope: "workspace", title: "t", sortKey: "k" } } },
-      { actor: "o", change: { kind: "setShare", pageId: "p0", userId: "g", level: "view" } },
+      { actor: "o", change: { kind: "createPage", page: { id: "p6", workspaceId: "w1", parentId: null, scope: "workspace", title: "t", sortKey: "k" } } },
+      { actor: "o", change: { kind: "createPage", page: { id: "p7", workspaceId: "w1", parentId: "p6", scope: "workspace", title: "t", sortKey: "k" } } },
+      { actor: "o", change: { kind: "setShare", pageId: "p6", userId: "g", level: "view" } },
     ] satisfies { actor: string; change: Change }[];
     expect(run(sequence)).toEqual([]);
-    const found = run(sequence, (v, c) => (c.kind === "setShare" ? [c.pageId] : affectedPages(v, c)));
+    const found = run(sequence, { affected: (v, c) => (c.kind === "setShare" ? [c.pageId] : affectedPages(v, c)) });
     expect(found[0]).toMatch(/^step 2 \(o \{"kind":"setShare"/);
     expect(found).toContain("guest table differs from the oracle");
   });

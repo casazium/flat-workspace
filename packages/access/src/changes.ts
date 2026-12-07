@@ -29,7 +29,12 @@ export type Change =
   /** Delete a trashed page and everything under it for good. */
   | { readonly kind: "deletePage"; readonly id: string }
   | { readonly kind: "setShare"; readonly pageId: string; readonly userId: string; readonly level: Level | null }
-  | { readonly kind: "setRole"; readonly workspaceId: string; readonly userId: string; readonly role: Role | null }
+  /**
+   * Change someone's role, or remove them (null). A change that takes away their right to make links (removal,
+   * or becoming a guest) revokes their links, except those an owner or admin keeps in `keepLinks`, which
+   * then become that owner's or admin's.
+   */
+  | { readonly kind: "setRole"; readonly workspaceId: string; readonly userId: string; readonly role: Role | null; readonly keepLinks?: readonly string[] }
   | { readonly kind: "createLink"; readonly id: string; readonly pageId: string }
   | { readonly kind: "revokeLink"; readonly id: string }
   | { readonly kind: "setLinks"; readonly workspaceId: string; readonly enabled: boolean };
@@ -56,6 +61,40 @@ function needParent(view: AccessView, actor: string, workspaceId: string, scope:
   if (!edit.ok) return edit;
   if (parent.scope !== scope) return reject("invalid", "a page is in the same section as its parent");
   if (parent.trashedAt !== null) return reject("invalid", "the parent is in the trash");
+  return OK;
+}
+
+/**
+ * May `actor` move this workspace page, with everything under it, into their Private section? Only if they
+ * created every page in it and nothing in it is shared or linked. No role bypasses this: Private is
+ * invisible to owners and admins too, so no one person may take pages others made, or depend on, out of
+ * the workspace. Trashing stays open to editors, and everyone sees and can undo it.
+ */
+function intoPrivate(view: AccessView, actor: string, pageId: string): Verdict {
+  const ids = subtree(view, pageId);
+  if (ids.some((id) => view.page(id)!.createdBy !== actor)) {
+    return reject("forbidden", "only pages you made, with nothing under them made by others, move into your Private section");
+  }
+  if (ids.some((id) => view.sharesOn(id).length > 0 || view.linksOn(id).some((l) => !l.revoked))) {
+    return reject("invalid", "remove its shares and links before moving it into your Private section");
+  }
+  return OK;
+}
+
+/** Does this role take away the right to make links? */
+const losesLinks = (role: Role | null): boolean => !may(role ?? undefined, "createLink");
+
+/** May `actor` keep these of `change.userId`'s links? Only an owner or admin removing or demoting someone else. */
+function keeping(view: AccessView, actor: string, change: Extract<Change, { kind: "setRole" }>): Verdict {
+  const keep = change.keepLinks ?? [];
+  if (keep.length === 0) return OK;
+  if (!losesLinks(change.role) || actor === change.userId || !may(roleOf(view, change.workspaceId, actor), "switchLinks")) {
+    return reject("forbidden", "an owner or admin may keep links only of someone they remove or make a guest");
+  }
+  for (const id of keep) {
+    const link = view.link(id);
+    if (!link || link.revoked || link.workspaceId !== change.workspaceId || link.createdBy !== change.userId) return reject("invalid", `link ${id} isn't one of theirs to keep`);
+  }
   return OK;
 }
 
@@ -96,6 +135,10 @@ export function authorize(view: AccessView, actor: string, change: Change): Verd
       if (page.trashedAt !== null) return reject("invalid", "restore the page before moving it");
       const scope = change.scope ?? page.scope;
       if (scope !== page.scope && !may(roleOf(view, page.workspaceId, actor), "privateSection")) return reject("forbidden", "guests have no Private section");
+      if (scope === "private" && page.scope === "workspace") {
+        const into = intoPrivate(view, actor, page.id);
+        if (!into.ok) return into;
+      }
       const parent = needParent(view, actor, page.workspaceId, scope, change.parentId);
       if (!parent.ok) return parent;
       return change.parentId !== null && isWithin(view, change.parentId, page.id) ? reject("cycle", "a page can't move under itself") : OK;
@@ -124,7 +167,7 @@ export function authorize(view: AccessView, actor: string, change: Change): Verd
       if (joining && view.workspaceCount(change.userId) >= MAX_WORKSPACES_PER_USER) {
         return reject("too_large", `a person can be in at most ${MAX_WORKSPACES_PER_USER} workspaces`);
       }
-      return OK;
+      return keeping(view, actor, change);
     }
     case "createLink": {
       if (view.link(change.id)) return reject("invalid", `link ${change.id} already exists`);
@@ -165,14 +208,11 @@ export function applyChange(world: World, actor: string, change: Change, now: st
   const links = new Map(world.links);
   const linksOff = new Set(world.linksOff);
   const edit = (id: string, patch: Partial<Page>): void => void pages.set(id, { ...pages.get(id)!, ...patch });
-  const revokeUnder = (ids: ReadonlySet<string>): void => {
-    for (const l of links.values()) if (ids.has(l.pageId)) links.set(l.id, { ...l, revoked: true });
-  };
 
   switch (change.kind) {
     case "createPage": {
       const p = change.page;
-      pages.set(p.id, { id: p.id, workspaceId: p.workspaceId, scope: p.scope, ownerId: p.scope === "private" ? actor : null, parentId: p.parentId, title: p.title, icon: p.icon ?? null, sortKey: p.sortKey, trashedAt: null });
+      pages.set(p.id, { id: p.id, workspaceId: p.workspaceId, scope: p.scope, ownerId: p.scope === "private" ? actor : null, createdBy: actor, parentId: p.parentId, title: p.title, icon: p.icon ?? null, sortKey: p.sortKey, trashedAt: null });
       break;
     }
     case "updatePage": {
@@ -194,15 +234,8 @@ export function applyChange(world: World, actor: string, change: Change, now: st
     case "movePage": {
       edit(change.id, { parentId: change.parentId });
       const scope = change.scope ?? world.pages.get(change.id)!.scope;
-      if (scope !== world.pages.get(change.id)!.scope) {
-        const ids = new Set(subtree(view, change.id));
-        for (const id of ids) edit(id, { scope, ownerId: scope === "private" ? actor : null });
-        // Private pages can't be shared or linked: their shares go, and their links stop working for good.
-        if (scope === "private") {
-          shares = shares.filter((s) => !ids.has(s.pageId));
-          revokeUnder(ids);
-        }
-      }
+      // authorize has made sure a page moving into Private has no shares or live links to drop.
+      if (scope !== world.pages.get(change.id)!.scope) for (const id of subtree(view, change.id)) edit(id, { scope, ownerId: scope === "private" ? actor : null });
       break;
     }
     case "deletePage": {
@@ -222,6 +255,13 @@ export function applyChange(world: World, actor: string, change: Change, now: st
       const rest = members.filter((m) => m !== old);
       if (change.role === null) members = old ? [...rest, { ...old, removed: true }] : rest;
       else members = [...rest, { workspaceId: change.workspaceId, userId: change.userId, role: change.role, removed: false }];
+      // Their links end with their right to make them, for good: re-adding them doesn't bring the tokens back.
+      if (losesLinks(change.role)) {
+        for (const l of links.values()) {
+          if (l.revoked || l.workspaceId !== change.workspaceId || l.createdBy !== change.userId) continue;
+          links.set(l.id, change.keepLinks?.includes(l.id) ? { ...l, createdBy: actor } : { ...l, revoked: true });
+        }
+      }
       break;
     }
     case "createLink": {

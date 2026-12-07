@@ -14,6 +14,8 @@ export interface AccessView {
   /** Ids of the pages in `workspaceId` shared with `userId`. */
   sharedWith(userId: string, workspaceId: string): readonly string[];
   link(id: string): Link | undefined;
+  /** The links to `pageId`, revoked ones included. */
+  linksOn(pageId: string): readonly Link[];
   linksEnabled(workspaceId: string): boolean;
   /** How many workspaces `userId` is a current member of. */
   workspaceCount(userId: string): number;
@@ -66,6 +68,8 @@ export function viewOf(world: World): AccessView {
     const page = world.pages.get(s.pageId);
     if (page) push(byUser, `${s.userId}\u0000${page.workspaceId}`, s.pageId);
   }
+  const links = new Map<string, Link[]>();
+  for (const l of world.links.values()) push(links, l.pageId, l);
   return {
     page: (id) => world.pages.get(id),
     children: (id) => children.get(id) ?? [],
@@ -73,6 +77,7 @@ export function viewOf(world: World): AccessView {
     sharesOn: (pageId) => shares.get(pageId) ?? [],
     sharedWith: (userId, workspaceId) => byUser.get(`${userId}\u0000${workspaceId}`) ?? [],
     link: (id) => world.links.get(id),
+    linksOn: (pageId) => links.get(pageId) ?? [],
     linksEnabled: (workspaceId) => !world.linksOff.has(workspaceId),
     workspaceCount: (userId) => counts.get(userId) ?? 0,
   };

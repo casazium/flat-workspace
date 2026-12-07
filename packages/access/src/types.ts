@@ -15,6 +15,8 @@ export type Page = {
   readonly scope: Scope;
   /** The member whose Private section holds the page; null for workspace pages. */
   readonly ownerId: string | null;
+  /** Who created the page; null for pages carried over from M1, which record no creator. */
+  readonly createdBy: string | null;
   readonly parentId: string | null;
   readonly title: string;
   readonly icon: string | null;
@@ -29,7 +31,11 @@ export type Share = { readonly pageId: string; readonly userId: string; readonly
 /** A membership. Removed members keep their row, so their Private pages come back if they're re-added. */
 export type Member = { readonly workspaceId: string; readonly userId: string; readonly role: Role; readonly removed: boolean };
 
-/** A read-only link to a page and its subpages. The token's hash is the server's business, not this package's. */
+/**
+ * A read-only link to a page and its subpages. The token's hash is the server's business, not this package's.
+ * `createdBy` is the member accountable for it: whoever made it, or the owner or admin who kept it when its
+ * maker left. A link works only while that person is a member who could make it.
+ */
 export type Link = { readonly id: string; readonly pageId: string; readonly workspaceId: string; readonly createdBy: string; readonly revoked: boolean };
 
 /** A row of the derived guest table: one page one guest can see, with what their sidebar needs. */

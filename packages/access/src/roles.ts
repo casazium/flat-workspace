@@ -10,7 +10,7 @@ export type Capability =
   | "editWorkspacePages"
   /** Create a page with no parent in the workspace. */
   | "createTopLevel"
-  /** Have a Private section. */
+  /** Have a Private section, and move into it workspace pages they created that nothing else depends on (changes.ts). */
   | "privateSection"
   /** Share pages with people. */
   | "share"
