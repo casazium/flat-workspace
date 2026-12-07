@@ -47,6 +47,30 @@ async function freshPage(): Promise<{ ws: string; id: string }> {
 }
 
 describe("positive", () => {
+  it("lets a guest open a page shared with them and the pages under it, at the share's level (M2 PR 8a)", async () => {
+    const { ws, id: top } = await freshPage();
+    const child = newId();
+    await pool.query("INSERT INTO app.page (id, workspace_id, parent_id, sort_key) VALUES ($1, $2, $3, 'a')", [child, ws, top]);
+    const viewer = newId("u_viewer");
+    const editor = newId("u_editor");
+    await memberRow(pool, viewer, "guest", ws);
+    await memberRow(pool, editor, "guest", ws);
+    await pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ($1, $2, 'view'), ($1, $3, 'edit')", [top, viewer, editor]);
+    expect([await access({ userId: viewer }, top), await access({ userId: viewer }, child)]).toEqual(["view", "view"]);
+    expect([await access({ userId: editor }, top), await access({ userId: editor }, child)]).toEqual(["edit", "edit"]);
+  });
+
+  it("opens a Private page, and the pages under it, for its owner (M2 PR 8a)", async () => {
+    const ws = newId("w_access");
+    const owner = newId("u_owner");
+    await memberRow(pool, owner, "member", ws);
+    const top = newId();
+    const child = newId();
+    await pool.query("INSERT INTO app.page (id, workspace_id, scope, owner_id, created_by, sort_key) VALUES ($1, $2, 'private', $3, $3, 'a')", [top, ws, owner]);
+    await pool.query("INSERT INTO app.page (id, workspace_id, scope, owner_id, created_by, parent_id, sort_key) VALUES ($1, $2, 'private', $3, $3, $4, 'a')", [child, ws, owner, top]);
+    expect([await access({ userId: owner }, top), await access({ userId: owner }, child)]).toEqual(["edit", "edit"]);
+  });
+
   it("lets owners, admins and members edit a page of their workspace", async () => {
     const { ws, id } = await freshPage();
     for (const role of ["owner", "admin", "member"] as const) {
@@ -85,7 +109,36 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
-  it("refuses guests (until sharing arrives), removed members, strangers and members of another workspace", async () => {
+  it("keeps a Private page from everyone but its owner: an owner and admin of the workspace included (M2 PR 8a)", async () => {
+    const ws = newId("w_access");
+    const owner = newId("u_owner");
+    await memberRow(pool, owner, "member", ws);
+    const others = [newId("u_wsowner"), newId("u_admin"), newId("u_member"), newId("u_guest")];
+    await memberRow(pool, others[0]!, "owner", ws);
+    await memberRow(pool, others[1]!, "admin", ws);
+    await memberRow(pool, others[2]!, "member", ws);
+    await memberRow(pool, others[3]!, "guest", ws);
+    const id = newId();
+    await pool.query("INSERT INTO app.page (id, workspace_id, scope, owner_id, created_by, sort_key) VALUES ($1, $2, 'private', $3, $3, 'a')", [id, ws, owner]);
+    // A share the server would never write still doesn't open a Private page.
+    await pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ($1, $2, 'edit')", [id, others[3]]);
+    for (const user of others) expect(await access({ userId: user }, id), user).toBe("none");
+  });
+
+  it("doesn't let a share to one guest open the page for another, or reach a sibling", async () => {
+    const { ws, id: shared } = await freshPage();
+    const sibling = newId();
+    await pageRow(pool, sibling, ws);
+    const [a, b] = [newId("u_guest_a"), newId("u_guest_b")];
+    await memberRow(pool, a, "guest", ws);
+    await memberRow(pool, b, "guest", ws);
+    await pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ($1, $2, 'edit')", [shared, a]);
+    expect(await access({ userId: a }, shared)).toBe("edit");
+    expect(await access({ userId: a }, sibling)).toBe("none");
+    expect(await access({ userId: b }, shared)).toBe("none");
+  });
+
+  it("refuses guests without a share, removed members, strangers and members of another workspace", async () => {
     const { ws, id } = await freshPage();
     const other = newId("w_other");
     const guest = newId("u_guest");
@@ -125,6 +178,17 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("takes the higher level where a guest has shares at two depths", async () => {
+    const { ws, id: top } = await freshPage();
+    const child = newId();
+    await pool.query("INSERT INTO app.page (id, workspace_id, parent_id, sort_key) VALUES ($1, $2, $3, 'a')", [child, ws, top]);
+    const guest = newId("u_guest");
+    await memberRow(pool, guest, "guest", ws);
+    await pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ($1, $2, 'edit'), ($3, $2, 'view')", [top, guest, child]);
+    expect(await access({ userId: guest }, child)).toBe("edit");
+    expect(await access({ userId: guest }, top)).toBe("edit");
+  });
+
   it("opens an existing body without replacing it, and a second member's open doesn't create a second body", async () => {
     const { ws, id } = await freshPage();
     await memberRow(pool, "alice", "member", ws);

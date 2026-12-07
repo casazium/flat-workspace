@@ -9,6 +9,8 @@ import { BASE_PATH, CODE_DIGITS, createAuth, INVITE_COOKIE } from "./better-auth
 import { DEFAULT_IP_HEADER, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET, type GoogleConfig } from "./config.ts";
 import { cookieValue as cookieOf } from "./cookies.ts";
 import { MailError, memoryTransport, type Transport } from "./mail.ts";
+import { applyUpload } from "./upload/apply.ts";
+import { BadRequest, MAX_BODY_BYTES, parseUpload } from "./upload/parse.ts";
 import { createPage, listPages, PageNotFound, restorePage, trashPage, updatePage, type PageChange } from "./pages.ts";
 
 /**
@@ -99,11 +101,13 @@ export function buildApp({
 
   app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown }, request, reply) => {
     if (error instanceof PageNotFound) return reply.status(404).send({ error: error.message });
+    if (error instanceof BadRequest) return reply.status(400).send({ error: error.message });
     if (error instanceof InviteError) return reply.status(403).send({ error: error.message });
     if (error instanceof AccountError) return reply.status(error.status).send({ error: error.message });
     // Our own refusals say what they mean, a 503 included; only unexpected errors become "internal error".
     if (error instanceof HttpError) return reply.status(error.statusCode).send({ error: error.message });
-    if (error instanceof RangeError) return reply.status(400).send({ error: error.message });
+    // Our own RangeErrors are bad input; Fastify's (a body over the limit) carry their own status.
+    if (error instanceof RangeError && error.statusCode === undefined) return reply.status(400).send({ error: error.message });
     const status = error.statusCode ?? 500;
     if (status >= 500) {
       request.log.error(error);
@@ -305,6 +309,17 @@ export function buildApp({
     });
   }
 
+  /**
+   * The write endpoint (docs/design/m2-sync.md, "Writes"; M2 PR 8a): every row change from PowerSync's upload queue.
+   * Every signed-in, well-formed request gets a 200 with one result per operation, even when all are refused; 400 is
+   * for a malformed request and 401 for no session. Guests use it too: it names no workspace, each row does.
+   */
+  app.post("/api/sync/upload", { bodyLimit: MAX_BODY_BYTES }, async (request) => {
+    const me = await accountOf(request);
+    const { results } = await applyUpload(pool, me.id, parseUpload(request.body));
+    return { results };
+  });
+
   app.get<{ Querystring: { trashed?: "true" | "false" } }>(
     "/api/pages",
     { schema: { querystring: { type: "object", additionalProperties: false, properties: { trashed: { enum: ["true", "false"] } } } } },
@@ -331,7 +346,8 @@ export function buildApp({
       checkText(request.body.title, "title");
       checkText(request.body.icon, "icon");
       reply.status(201);
-      return { page: await createPage(pool, s.workspaceId, request.body) };
+      // Accounts' sessions carry a role; M1's ids aren't accounts, so their pages have no recorded creator.
+      return { page: await createPage(pool, s.workspaceId, request.body, s.role === undefined ? null : s.userId) };
     },
   );
 

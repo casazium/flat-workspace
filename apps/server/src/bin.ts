@@ -2,6 +2,7 @@ import { migrate, newPool } from "@workspace/db";
 import { buildApp } from "./app.ts";
 import { readConfig } from "./config.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
+import { pruneLedger } from "./upload/apply.ts";
 
 /** The API server. Settings come from the environment (see config.ts). */
 const config = readConfig(process.env);
@@ -25,11 +26,23 @@ const app = buildApp({
 await app.listen({ host: config.host, port: config.port });
 console.log(`server: listening on http://${config.host}:${config.port}${config.production ? "" : " (development)"}`);
 
+// The write ledger keeps entries LEDGER_DAYS; old ones are deleted at start and then daily. Several servers may do
+// this at once harmlessly: each deletes in small batches.
+const prune = () =>
+  pruneLedger(pool).then(
+    (n) => n > 0 && console.log(`server: pruned ${n} old ledger entries`),
+    (error: unknown) => console.error("server: pruning the ledger failed", error),
+  );
+void prune();
+const pruning = setInterval(() => void prune(), 24 * 60 * 60 * 1000);
+pruning.unref();
+
 let stopping = false;
 const shutdown = async (signal: string) => {
   if (stopping) return;
   stopping = true;
   console.log(`server: ${signal}, closing`);
+  clearInterval(pruning);
   await app.close();
   await pool.end();
   process.exit(0);
