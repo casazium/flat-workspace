@@ -30,6 +30,8 @@ A merged pull request cost about 28 billed minutes, plus 30 to 40 more when the 
    - reverting a change gives back the same hashes.
 
    The run summary lists each suite as "ran" or "replayed".
+
+   GitHub keeps a cache saved by a pull request's run for that pull request only. Other pull requests can use only caches saved on `main`, which now means the weekly run and runs started by hand. So a new pull request replays against `main` as it was at the last such run: suites whose inputs haven't changed since then are replayed, and the rest run. Later pushes to the same pull request replay against its own earlier runs.
 5. **PowerSync starts only when the row-sync spike's tests will run,** which turbo's dry run tells.
 6. **The editor spike's browser benchmarks run only when the editor, the schema or the spike changed,** or weekly. Firefox is installed only for them.
 7. **Playwright's browsers are cached** per lockfile.
@@ -41,6 +43,7 @@ The formula suite keeps its own rule (PR #18): it runs when its inputs change, w
 
 - A typical pull request should cost about 8 to 10 minutes instead of about 28. The free 2,000 then cover this repository at its current pace. The first runs after this change confirm the figure; if they don't, this record is revised.
 - A change that breaks `main` without breaking its pull request can't happen while pull requests merge one at a time onto an up-to-date `main`. If that changes, for example with a merge queue or with stale branches merged, put back a run on pushes to `main`.
+- The cache that new pull requests start from is up to a week old, so after a merge that changes widely used packages, the next pull requests re-run more than they would with a fresh cache. Starting the workflow by hand on `main` (Actions → CI → Run workflow) refreshes it, at the cost of one full run.
 - A test that reads something turbo doesn't hash could be replayed after that thing changed. Such inputs include environment variables, files outside its package and its dependencies, and the Postgres image. The weekly run ignores the cache and catches it within a week. Add such a file to `globalDependencies` when you find one.
 - **Not done here; the user's to decide:**
   - a spending budget on the org's Actions billing;
