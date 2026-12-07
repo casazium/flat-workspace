@@ -3,7 +3,8 @@ import { unified } from "unified";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { Alias } from "yaml";
 import { DocBuilder, safeHref, type LinkTarget } from "./build.ts";
 import { blockInlines, listBlocks, textOf } from "./ir.ts";
 const blockLines = (b: Block) => blockInlines(b).map(textOf);
@@ -210,6 +211,21 @@ describe("readers and builder", () => {
       }
       expect(front(lines.join("\n")).result.kind).toBe("invalid");
       expect(front(`d: ${"[".repeat(100)}1${"]".repeat(100)}`).result.kind).toBe("invalid");
+    });
+
+    it("resolves each alias once, however many times a bomb repeats it", () => {
+      // The yaml library walks the whole document per resolve, so resolving on every repeat made the guard itself slow.
+      const lines = ['a: &a ["x","x","x","x","x","x","x","x","x"]'];
+      for (let i = 0; i < 12; i++) lines.push(`${String.fromCharCode(98 + i)}: &${String.fromCharCode(98 + i)} [${Array(9).fill(`*${String.fromCharCode(97 + i)}`).join(",")}]`);
+      const resolve = vi.spyOn(Alias.prototype, "resolve");
+      try {
+        expect(front(lines.join("\n")).result.kind).toBe("invalid");
+        // 12 lines of 9 aliases each: 108 alias nodes in the source.
+        expect(resolve.mock.calls.length).toBeGreaterThan(0);
+        expect(resolve.mock.calls.length).toBeLessThanOrEqual(108);
+      } finally {
+        resolve.mockRestore();
+      }
     });
 
     it("never pollutes prototypes from front matter", () => {
