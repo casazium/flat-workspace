@@ -6,6 +6,8 @@ import { BODY, decodeDoc, docToYDoc, emptyDoc, encodeDoc, jsonToYDoc, measureYjs
 
 const para = (text: string, id: string) => ({ type: "paragraph", attrs: { id }, content: [{ type: "text", text }] });
 const simple = { type: "doc", content: [para("hello", "a"), para("world", "b")] };
+/** The 5,000-block round trip takes about 1 s locally and up to 7 s on CI's shared runners, past Vitest's 5 s default. */
+const LARGE_TIMEOUT_MS = 60_000;
 
 /** Append a paragraph straight into the Yjs body, as a remote client's binding would. */
 function appendParagraph(ydoc: Y.Doc, text: string, id: string): void {
@@ -27,7 +29,7 @@ describe("Yjs body", () => {
       const json = generateDocument({ blocks: 5000, seed: 3 });
       const original = parseDoc(json);
       expect(yDocToDoc(jsonToYDoc(json)).eq(original)).toBe(true);
-    });
+    }, LARGE_TIMEOUT_MS);
 
     it("round-trips through encoded bytes, as stored on the server", () => {
       const json = generateDocument({ blocks: 300, seed: 5 });
