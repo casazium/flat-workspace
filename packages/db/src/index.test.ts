@@ -2,7 +2,8 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import pg from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { databaseUrl, DEFAULT_DATABASE_URL, migrate, MigrationError, readMigrations, type Migration } from "./index.ts";
 import { testDatabase, type TestDatabase } from "./testing.ts";
 
@@ -116,5 +117,30 @@ describe("edge cases", () => {
     await b.drop();
     const left = await db.pool.query("SELECT 1 FROM pg_database WHERE datname = ANY($1)", [[a.name, b.name]]);
     expect(left.rowCount).toBe(0);
+  });
+
+  it("waits for a connection that is still closing before dropping, so it isn't killed with an error", async () => {
+    const fresh = await testDatabase(undefined, { migrated: false });
+    const late = new pg.Client({ connectionString: fresh.url });
+    const errors: unknown[] = [];
+    late.on("error", (error) => errors.push(error));
+    await late.connect();
+    const dropping = fresh.drop();
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    await late.end();
+    await dropping;
+    expect(errors).toEqual([]);
+    expect((await db.pool.query("SELECT 1 FROM pg_database WHERE datname = $1", [fresh.name])).rowCount).toBe(0);
+  });
+
+  it("still drops the database when a connection never closes, forcing it after the wait", async () => {
+    const fresh = await testDatabase(undefined, { migrated: false });
+    const stuck = new pg.Client({ connectionString: fresh.url });
+    const errors: Array<{ code?: string }> = [];
+    stuck.on("error", (error) => errors.push(error as { code?: string }));
+    await stuck.connect();
+    await fresh.drop({ waitMs: 100 });
+    expect((await db.pool.query("SELECT 1 FROM pg_database WHERE datname = $1", [fresh.name])).rowCount).toBe(0);
+    await vi.waitFor(() => expect(errors[0]).toMatchObject({ code: "57P01" }));
   });
 });
