@@ -1,0 +1,268 @@
+import { isWithin, pageAccess, subtree } from "./pages.ts";
+import { MAX_WORKSPACES_PER_USER, may, roleChange } from "./roles.ts";
+import type { Level, Link, Member, Page, Role, Scope, Share } from "./types.ts";
+import { OK, reject, type Verdict } from "./verdict.ts";
+import { roleOf, viewOf, type AccessView, type World } from "./view.ts";
+
+/**
+ * Every change that reads or alters access, as the write endpoint receives them. `authorize` decides,
+ * `applyChange` says what each does to the rows (the reference the server's SQL must match), and
+ * `affectedPages` says which pages' guest rows to recompute (guest.ts).
+ */
+export type NewPage = {
+  readonly id: string;
+  readonly workspaceId: string;
+  readonly parentId: string | null;
+  readonly scope: Scope;
+  readonly title: string;
+  readonly icon?: string | null;
+  readonly sortKey: string;
+};
+
+export type Change =
+  | { readonly kind: "createPage"; readonly page: NewPage }
+  | { readonly kind: "updatePage"; readonly id: string; readonly title?: string; readonly icon?: string | null; readonly sortKey?: string }
+  | { readonly kind: "trashPage"; readonly id: string }
+  | { readonly kind: "restorePage"; readonly id: string }
+  /** Move under another parent, or to the top; with `scope`, into or out of the mover's Private section. */
+  | { readonly kind: "movePage"; readonly id: string; readonly parentId: string | null; readonly scope?: Scope }
+  /** Delete a trashed page and everything under it for good. */
+  | { readonly kind: "deletePage"; readonly id: string }
+  | { readonly kind: "setShare"; readonly pageId: string; readonly userId: string; readonly level: Level | null }
+  | { readonly kind: "setRole"; readonly workspaceId: string; readonly userId: string; readonly role: Role | null }
+  | { readonly kind: "createLink"; readonly id: string; readonly pageId: string }
+  | { readonly kind: "revokeLink"; readonly id: string }
+  | { readonly kind: "setLinks"; readonly workspaceId: string; readonly enabled: boolean };
+
+const NOT_FOUND = (id: string): Verdict => reject("not_found", `page ${id} not found`);
+
+/** Can `actor` edit the page? A page they can't read doesn't exist for them. */
+function needEdit(view: AccessView, actor: string, pageId: string): Verdict {
+  const access = pageAccess(view, actor, pageId);
+  if (access === "none") return NOT_FOUND(pageId);
+  return access === "edit" ? OK : reject("forbidden", "you can view this page but not edit it");
+}
+
+/** Can `actor` put a page of `scope` in workspace `workspaceId` under `parentId` (null: at the top)? */
+function needParent(view: AccessView, actor: string, workspaceId: string, scope: Scope, parentId: string | null): Verdict {
+  const role = roleOf(view, workspaceId, actor);
+  if (parentId === null) {
+    if (scope === "workspace" && !may(role, "createTopLevel")) return reject("forbidden", "guests can't make top-level pages");
+    return OK;
+  }
+  const parent = view.page(parentId);
+  if (!parent || parent.workspaceId !== workspaceId) return NOT_FOUND(parentId);
+  const edit = needEdit(view, actor, parentId);
+  if (!edit.ok) return edit;
+  if (parent.scope !== scope) return reject("invalid", "a page is in the same section as its parent");
+  if (parent.trashedAt !== null) return reject("invalid", "the parent is in the trash");
+  return OK;
+}
+
+/** May `actor` make this change? Checked under the workspace's access lock, against current rows. */
+export function authorize(view: AccessView, actor: string, change: Change): Verdict {
+  switch (change.kind) {
+    case "createPage": {
+      const { page } = change;
+      if (view.page(page.id)) return reject("invalid", `page ${page.id} already exists`);
+      const role = roleOf(view, page.workspaceId, actor);
+      if (role === undefined) return reject("not_found", "workspace not found");
+      if (page.scope === "private" && !may(role, "privateSection")) return reject("forbidden", "guests have no Private section");
+      return needParent(view, actor, page.workspaceId, page.scope, page.parentId);
+    }
+    case "updatePage": {
+      const edit = needEdit(view, actor, change.id);
+      if (!edit.ok) return edit;
+      if (change.title === undefined && change.icon === undefined && change.sortKey === undefined) return reject("invalid", "nothing to change");
+      return view.page(change.id)!.trashedAt === null ? OK : reject("invalid", "restore the page before changing it");
+    }
+    case "trashPage": {
+      const edit = needEdit(view, actor, change.id);
+      if (!edit.ok) return edit;
+      return view.page(change.id)!.trashedAt === null ? OK : reject("invalid", "the page is already in the trash");
+    }
+    case "restorePage": {
+      const edit = needEdit(view, actor, change.id);
+      if (!edit.ok) return edit;
+      const page = view.page(change.id)!;
+      if (page.trashedAt === null) return reject("invalid", "the page isn't in the trash");
+      const parent = page.parentId === null ? undefined : view.page(page.parentId);
+      return parent?.trashedAt ? reject("invalid", "restore its parent first") : OK;
+    }
+    case "movePage": {
+      const edit = needEdit(view, actor, change.id);
+      if (!edit.ok) return edit;
+      const page = view.page(change.id)!;
+      if (page.trashedAt !== null) return reject("invalid", "restore the page before moving it");
+      const scope = change.scope ?? page.scope;
+      if (scope !== page.scope && !may(roleOf(view, page.workspaceId, actor), "privateSection")) return reject("forbidden", "guests have no Private section");
+      const parent = needParent(view, actor, page.workspaceId, scope, change.parentId);
+      if (!parent.ok) return parent;
+      return change.parentId !== null && isWithin(view, change.parentId, page.id) ? reject("cycle", "a page can't move under itself") : OK;
+    }
+    case "deletePage": {
+      const page = view.page(change.id);
+      // A Private page is readable by its owner alone, so passing this check makes the actor its owner.
+      if (!page || pageAccess(view, actor, change.id) === "none") return NOT_FOUND(change.id);
+      if (page.scope === "workspace" && !may(roleOf(view, page.workspaceId, actor), "deleteFromTrash")) return reject("forbidden", "only owners and admins delete pages for good");
+      return page.trashedAt === null ? reject("invalid", "only pages in the trash can be deleted") : OK;
+    }
+    case "setShare": {
+      const edit = needEdit(view, actor, change.pageId);
+      if (!edit.ok) return edit;
+      const page = view.page(change.pageId)!;
+      if (!may(roleOf(view, page.workspaceId, actor), "share")) return reject("forbidden", "guests can't share pages");
+      if (page.scope === "private") return reject("invalid", "move the page into the workspace before sharing it");
+      if (change.level !== null && roleOf(view, page.workspaceId, change.userId) === undefined) return reject("invalid", "share with members of this workspace; invite others first");
+      return OK;
+    }
+    case "setRole": {
+      const members = view.members(change.workspaceId);
+      const verdict = roleChange(members, actor, change.userId, change.role);
+      if (!verdict.ok) return verdict;
+      const joining = change.role !== null && roleOf(view, change.workspaceId, change.userId) === undefined;
+      if (joining && view.workspaceCount(change.userId) >= MAX_WORKSPACES_PER_USER) {
+        return reject("too_large", `a person can be in at most ${MAX_WORKSPACES_PER_USER} workspaces`);
+      }
+      return OK;
+    }
+    case "createLink": {
+      if (view.link(change.id)) return reject("invalid", `link ${change.id} already exists`);
+      const edit = needEdit(view, actor, change.pageId);
+      if (!edit.ok) return edit;
+      const page = view.page(change.pageId)!;
+      if (!may(roleOf(view, page.workspaceId, actor), "createLink")) return reject("forbidden", "guests can't make links");
+      if (page.scope === "private") return reject("invalid", "move the page into the workspace before linking it");
+      if (page.trashedAt !== null) return reject("invalid", "the page is in the trash");
+      return view.linksEnabled(page.workspaceId) ? OK : reject("forbidden", "links are turned off in this workspace");
+    }
+    case "revokeLink": {
+      const link = view.link(change.id);
+      if (!link) return reject("not_found", `link ${change.id} not found`);
+      const role = roleOf(view, link.workspaceId, actor);
+      if (may(role, "switchLinks")) return OK;
+      const access = pageAccess(view, actor, link.pageId);
+      if (access === "none") return reject("not_found", `link ${change.id} not found`);
+      return access === "edit" && may(role, "createLink") ? OK : reject("forbidden", "you can't revoke this link");
+    }
+    case "setLinks": {
+      const role = roleOf(view, change.workspaceId, actor);
+      if (role === undefined) return reject("not_found", "workspace not found");
+      return may(role, "switchLinks") ? OK : reject("forbidden", "only owners and admins switch links");
+    }
+  }
+}
+
+/**
+ * The world after an authorized change. `now` stamps the trash: trashing a page stamps it and every
+ * untrashed page under it alike, and restoring brings back the pages with the same stamp, as M1 does.
+ */
+export function applyChange(world: World, actor: string, change: Change, now: string): World {
+  const view = viewOf(world);
+  const pages = new Map(world.pages);
+  let shares: readonly Share[] = world.shares;
+  let members: readonly Member[] = world.members;
+  const links = new Map(world.links);
+  const linksOff = new Set(world.linksOff);
+  const edit = (id: string, patch: Partial<Page>): void => void pages.set(id, { ...pages.get(id)!, ...patch });
+  const revokeUnder = (ids: ReadonlySet<string>): void => {
+    for (const l of links.values()) if (ids.has(l.pageId)) links.set(l.id, { ...l, revoked: true });
+  };
+
+  switch (change.kind) {
+    case "createPage": {
+      const p = change.page;
+      pages.set(p.id, { id: p.id, workspaceId: p.workspaceId, scope: p.scope, ownerId: p.scope === "private" ? actor : null, parentId: p.parentId, title: p.title, icon: p.icon ?? null, sortKey: p.sortKey, trashedAt: null });
+      break;
+    }
+    case "updatePage": {
+      const patch: { -readonly [K in keyof Page]?: Page[K] } = {};
+      if (change.title !== undefined) patch.title = change.title;
+      if (change.icon !== undefined) patch.icon = change.icon;
+      if (change.sortKey !== undefined) patch.sortKey = change.sortKey;
+      edit(change.id, patch);
+      break;
+    }
+    case "trashPage":
+      for (const id of subtree(view, change.id)) if (pages.get(id)!.trashedAt === null) edit(id, { trashedAt: now });
+      break;
+    case "restorePage": {
+      const stamp = pages.get(change.id)!.trashedAt;
+      for (const id of subtree(view, change.id)) if (pages.get(id)!.trashedAt === stamp) edit(id, { trashedAt: null });
+      break;
+    }
+    case "movePage": {
+      edit(change.id, { parentId: change.parentId });
+      const scope = change.scope ?? world.pages.get(change.id)!.scope;
+      if (scope !== world.pages.get(change.id)!.scope) {
+        const ids = new Set(subtree(view, change.id));
+        for (const id of ids) edit(id, { scope, ownerId: scope === "private" ? actor : null });
+        // Private pages can't be shared or linked: their shares go, and their links stop working for good.
+        if (scope === "private") {
+          shares = shares.filter((s) => !ids.has(s.pageId));
+          revokeUnder(ids);
+        }
+      }
+      break;
+    }
+    case "deletePage": {
+      const ids = new Set(subtree(view, change.id));
+      for (const id of ids) pages.delete(id);
+      shares = shares.filter((s) => !ids.has(s.pageId));
+      for (const l of [...links.values()]) if (ids.has(l.pageId)) links.delete(l.id);
+      break;
+    }
+    case "setShare":
+      shares = shares.filter((s) => s.pageId !== change.pageId || s.userId !== change.userId);
+      if (change.level !== null) shares = [...shares, { pageId: change.pageId, userId: change.userId, level: change.level }];
+      break;
+    case "setRole": {
+      // Removed members keep their row and their shares, so re-adding them restores the same access.
+      const old = members.find((m) => m.workspaceId === change.workspaceId && m.userId === change.userId);
+      const rest = members.filter((m) => m !== old);
+      if (change.role === null) members = old ? [...rest, { ...old, removed: true }] : rest;
+      else members = [...rest, { workspaceId: change.workspaceId, userId: change.userId, role: change.role, removed: false }];
+      break;
+    }
+    case "createLink": {
+      const page = pages.get(change.pageId)!;
+      const link: Link = { id: change.id, pageId: page.id, workspaceId: page.workspaceId, createdBy: actor, revoked: false };
+      links.set(link.id, link);
+      break;
+    }
+    case "revokeLink":
+      links.set(change.id, { ...links.get(change.id)!, revoked: true });
+      break;
+    case "setLinks":
+      if (change.enabled) linksOff.delete(change.workspaceId);
+      else linksOff.add(change.workspaceId);
+      break;
+  }
+  return { pages, shares, members, links, linksOff };
+}
+
+/**
+ * The pages whose guest rows a change can alter, read from the world before it. Recomputing exactly
+ * these (guestRowsFor, guestUpdate) keeps the guest table equal to the oracle.
+ */
+export function affectedPages(view: AccessView, change: Change): string[] {
+  switch (change.kind) {
+    case "createPage":
+      return [change.page.id];
+    case "updatePage":
+      return [change.id];
+    case "trashPage":
+    case "restorePage":
+    case "movePage":
+    case "deletePage":
+      return subtree(view, change.id);
+    case "setShare":
+      return subtree(view, change.pageId);
+    case "setRole":
+      return [...new Set(view.sharedWith(change.userId, change.workspaceId).flatMap((id) => subtree(view, id)))];
+    case "createLink":
+    case "revokeLink":
+    case "setLinks":
+      return [];
+  }
+}

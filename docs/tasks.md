@@ -62,7 +62,8 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [x] PR 1: `@powersync/web` measured in Chromium and WebKit, including 4× CPU throttle ([spike log, section 7](spikes/spike-b-row-sync.md); [decision 0017](decisions/0017-powersync-web-client.md))
   - [x] PR 2: the write contract and the guest model, proven in `spikes/row-sync` ([spike log, section 8](spikes/spike-b-row-sync.md)). Caps from it: 20,000 `guest_page` rows per change, 10,000 pages per guest, 500 workspaces per user; streams cost one parameter result per workspace; bucket defragmentation joins compaction
   - [x] PR 3: [decision record 0018](decisions/0018-m2-dependencies-and-providers.md): Better Auth 1.7.29 and its configuration, the PowerSync image pinned by digest, fast-check, and Postmark for mail (compared with Resend)
-  - [ ] PR 4: `packages/access`, the role rules and guest visibility, with property tests
+  - [x] PR 4: `packages/access`: the role table, member visibility for guests, the Private section, read-only link access, every access change's authorization and effect, and the incremental guest-table update, checked against an independent oracle by a fast-check property test that is shown to catch four broken variants of the update
+  - [ ] PR 5: accounts with Better Auth, emailed codes and invites with roles
 - [ ] **Non-code week-0 items:** counsel on the clean-room policy and trademark search; 10 design-partner interviews.
 
 ## After the beta
