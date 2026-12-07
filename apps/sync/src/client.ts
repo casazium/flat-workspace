@@ -8,8 +8,15 @@ import type { ServerNote } from "./server.ts";
  * "saved" only when the server has confirmed the edits are in Postgres.
  */
 
-/** "too-large": this page tried to send an update over the server's limit; it stops rather than resend it forever. */
-export type PageStatus = "connecting" | "open" | "rejected" | "too-large" | "revoked" | "expired" | "denied" | "closed";
+/**
+ * "too-large": this page tried to send an update over the server's limit; it stops rather than resend it forever.
+ * "access-changed": the user's access moved between view and edit (4430, M2 PR 6b). The app reopens the page from
+ * the server at the new level, after recovering any text that was unsent (`unsent`).
+ */
+export type PageStatus = "connecting" | "open" | "rejected" | "too-large" | "revoked" | "expired" | "denied" | "access-changed" | "closed";
+
+/** The server's code for a change between view and edit. */
+export const ACCESS_CHANGED = 4430;
 
 /** The server's largest accepted update (apps/sync's gate default). A page never sends a message bigger than this. */
 export const MAX_UPDATE_BYTES = 8 * 1024 * 1024;
@@ -32,10 +39,16 @@ export class PageHandle {
   resyncs = 0;
   /** Access was revoked and the local copy has been destroyed. The app must also delete any cached copy. */
   purged = false;
+  /** The server opened this page view only: the app must not let the user edit it. */
+  readOnly = false;
+  /** When the page stopped, edits were waiting that the server hadn't acknowledged. */
+  unsent = false;
   private highest = 0;
   private persisted = 0;
   private handlingClose = false;
   private holdingUpdates = false;
+  /** Updates typed during a resync, not sent yet. */
+  private held = 0;
   private opened = false;
   private backoffMs = 0;
   private resyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -58,6 +71,10 @@ export class PageHandle {
         this.notify();
       },
       onUnsyncedChanges: () => this.notify(),
+      onAuthenticated: ({ scope }) => {
+        this.readOnly = scope === "readonly";
+        this.notify();
+      },
       onAuthenticationFailed: ({ reason }) => this.onDenied(reason),
       onStateless: ({ payload }) => this.onNote(payload),
       onClose: ({ event }) => this.onClosed(event.reason),
@@ -92,7 +109,7 @@ export class PageHandle {
   }
 
   private get isStopped(): boolean {
-    return ["rejected", "too-large", "revoked", "expired", "denied", "closed"].includes(this.status);
+    return ["rejected", "too-large", "revoked", "expired", "denied", "access-changed", "closed"].includes(this.status);
   }
 
   /**
@@ -140,6 +157,7 @@ export class PageHandle {
     if (code === 4422) this.stop("rejected", reason ?? null);
     else if (code === 4403 || code === 4404) this.purge(reason ?? null);
     else if (code === 4401) this.stop("expired", reason ?? null);
+    else if (code === ACCESS_CHANGED) this.stop("access-changed", reason ?? null);
     // A resync request, the socket dropping, or the server resetting this page while the socket stays up.
     else this.resync();
   }
@@ -179,13 +197,16 @@ export class PageHandle {
     const send = this.provider.boundDocumentUpdateHandler;
     const held: Uint8Array[] = [];
     const hold = (update: Uint8Array, origin: unknown) => {
-      if (origin !== this.provider) held.push(update);
+      if (origin === this.provider) return;
+      held.push(update);
+      this.held = held.length;
     };
     this.doc.off("update", send);
     this.doc.on("update", hold);
     const resume = () => {
       this.provider.off("synced", resume);
       this.holdingUpdates = false;
+      this.held = 0;
       this.doc.off("update", hold);
       if (this.doc.isDestroyed || this.isStopped) return;
       this.doc.on("update", send);
@@ -204,6 +225,7 @@ export class PageHandle {
   private stop(status: PageStatus, reason: string | null): void {
     if (this.isStopped) return;
     if (this.resyncTimer) clearTimeout(this.resyncTimer);
+    this.unsent = this.provider.hasUnsyncedChanges || this.held > 0;
     this.status = status;
     this.reason = reason;
     this.provider.destroy();

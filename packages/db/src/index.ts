@@ -79,3 +79,5 @@ export async function migrate(pool: pg.Pool, migrations: Migration[] = readMigra
     client.release();
   }
 }
+
+export { ACCESS_CHANNEL, MAX_NOTICE_BYTES, noticePayloads, notifyAccess, parseNotice, type AccessNotice } from "./notices.ts";

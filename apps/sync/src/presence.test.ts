@@ -4,7 +4,7 @@ import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { applyAwarenessUpdate, Awareness, encodeAwarenessUpdate } from "y-protocols/awareness";
 import * as Y from "yjs";
 import { PageSocket, type PageHandle } from "./client.ts";
-import { newPage, token, until } from "./harness.ts";
+import { addParagraph, newPage, token, until } from "./harness.ts";
 import { startPageServer, type PageServer } from "./server.ts";
 
 /**
@@ -134,6 +134,23 @@ describe("negative, connections without a user", () => {
     viewer.provider.awareness!.setLocalState(null);
     await until(() => received.some((ids) => ids.includes(-viewer.doc.clientID)), "the server receives the viewer's removal");
     expect(stateOf(bob, alice)).toBeDefined();
+  });
+
+  it("sends a connection without a user nobody's presence, while it still gets the page's edits", async () => {
+    await start(["viewer"]);
+    const id = await newPage(pool);
+    const alice = open(id, "alice");
+    const viewer = open(id, "viewer");
+    const bob = open(id, "bob");
+    await until(() => [viewer, alice, bob].every((h) => h.status === "open"), "all open");
+    alice.provider.setAwarenessField("cursor", { anchor: 7, head: 7 });
+    bob.provider.setAwarenessField("cursor", { anchor: 8, head: 8 });
+    await until(() => stateOf(bob, alice) !== undefined && stateOf(alice, bob) !== undefined, "members see each other");
+    addParagraph(alice.doc, "b_for_viewer");
+    // The edit was sent after the presence, over the same socket: once it arrives, the presence would have too.
+    await until(() => viewer.doc.getXmlFragment("body").length === alice.doc.getXmlFragment("body").length, "the viewer gets the edit");
+    expect(stateOf(viewer, alice)).toBeUndefined();
+    expect(stateOf(viewer, bob)).toBeUndefined();
   });
 });
 

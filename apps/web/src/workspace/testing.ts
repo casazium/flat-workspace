@@ -7,6 +7,8 @@ import type { Connect, PageConnection } from "./connection.ts";
 export class FakeConnection implements PageConnection {
   status: PageStatus = "connecting";
   saved = false;
+  readOnly = false;
+  unsent = false;
   closed = false;
   readonly listeners = new Set<() => void>();
   readonly pageId: string;

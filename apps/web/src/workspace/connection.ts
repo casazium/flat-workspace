@@ -5,6 +5,10 @@ import type * as Y from "yjs";
 export type PageConnection = {
   readonly status: PageStatus;
   readonly saved: boolean;
+  /** The server opened the page view only (M2 PR 6b). */
+  readonly readOnly: boolean;
+  /** When the connection stopped, edits were waiting that the server hadn't acknowledged. */
+  readonly unsent: boolean;
   onChange(listener: () => void): () => void;
   close(): void;
 };
