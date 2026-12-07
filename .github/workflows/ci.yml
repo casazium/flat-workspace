@@ -32,6 +32,23 @@ jobs:
       # The formula package runs in its own job below: its fuel-table benchmarks take most of ten minutes.
       - run: pnpm exec turbo run test --filter='!@workspace/formula'
 
+  # Better Auth's own advisory list, checked against the versions pinned in pnpm-lock.yaml (decision 0018): the public
+  # advisory databases lag it by weeks, so `pnpm audit` would miss them. Weekly on the schedule, and on every push and
+  # pull request, since it needs no install and takes seconds. A failure means: read the advisory, then upgrade.
+  advisories:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: node tools/advisories/src/bin.ts
+        env:
+          GH_TOKEN: ${{ github.token }}
+
   formula:
     runs-on: ubuntu-latest
     # The suite itself takes about 19 minutes on a hosted runner, most of it in the fuel-table benchmarks, so it runs

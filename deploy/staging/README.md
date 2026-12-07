@@ -15,7 +15,7 @@ Staging data is for trying the product. It is not backed up for keeps, so don't 
 
 ```bash
 cd deploy/staging
-cp .env.example .env    # set SITE_ADDRESS and PUBLIC_URL to the name; fill both secrets with: openssl rand -hex 32
+cp .env.example .env    # set SITE_ADDRESS and PUBLIC_URL to the name; fill the three secrets with: openssl rand -hex 32
 docker compose up -d --build --wait
 ```
 

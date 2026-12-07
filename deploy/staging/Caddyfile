@@ -1,3 +1,13 @@
+# The client's address, for the API's rate limits (M2 PR 5a): {client_ip} is the connection's address, or, behind a
+# proxy on a private network (Coolify's), the address that proxy reports, read from the right so a client can't add
+# its own. The API reads only X-Real-IP, which is always set here, so a value a client sent never reaches it.
+{
+	servers {
+		trusted_proxies static private_ranges
+		trusted_proxies_strict
+	}
+}
+
 # One origin for everything, so the web app keeps connect-src 'self' and the session cookie stays first-party.
 {$SITE_ADDRESS} {
 	encode zstd gzip
@@ -11,7 +21,9 @@
 	}
 
 	handle /api/* {
-		reverse_proxy server:4323
+		reverse_proxy server:4323 {
+			header_up X-Real-IP {client_ip}
+		}
 	}
 
 	# The page-body websocket. Caddy passes the upgrade through.

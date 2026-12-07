@@ -1,0 +1,471 @@
+import { MAX_WORKSPACES_PER_USER } from "@workspace/access";
+import { testDatabase } from "@workspace/db/testing";
+import { DEV_SECRET, verifyToken } from "@workspace/tokens";
+import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { CODES_PER_HOUR, redeem } from "./accounts.ts";
+import { buildApp, WORKSPACE_HEADER } from "./app.ts";
+import { createInvite, ensureWorkspace, revokeInvite } from "./auth.ts";
+import { INVITE_COOKIE } from "./better-auth.ts";
+import { memoryTransport, type Message } from "./mail.ts";
+
+/**
+ * M2 accounts through the API (docs/design/m2-sync.md, PR 5a): invites with roles, codes by mail, Better Auth's
+ * session, memberships, and the hardening from decision 0018 and its addendum. Against a fresh Postgres database.
+ */
+
+const db = await testDatabase();
+const pool = db.pool;
+const ORIGIN = "http://localhost:5173";
+const mail = memoryTransport();
+let app: FastifyInstance;
+beforeAll(async () => {
+  app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail });
+  for (const [id, name] of [["w_one", "One"], ["w_two", "Two"], ["w_three", "Three"]] as const) await ensureWorkspace(pool, id, name);
+});
+afterAll(async () => {
+  await app.close();
+  await db.drop();
+});
+
+// Better Auth limits code requests per address and sign-ins per IP, so each flow comes from its own address.
+let ipCount = 0;
+const nextIp = () => `10.0.${Math.floor(++ipCount / 250)}.${ipCount % 250}`;
+let emailCount = 0;
+const nextEmail = (prefix = "person") => `${prefix}${++emailCount}@example.test`;
+
+/** A cookie jar for one browser. */
+class Browser {
+  readonly ip = nextIp();
+  readonly jar = new Map<string, string>();
+  readonly target: FastifyInstance;
+  constructor(target: FastifyInstance = app) {
+    this.target = target;
+  }
+  get cookie(): string {
+    return [...this.jar].map(([name, value]) => `${name}=${value}`).join("; ");
+  }
+  keep(res: LightMyRequestResponse): LightMyRequestResponse {
+    const set = res.headers["set-cookie"];
+    for (const line of set === undefined ? [] : Array.isArray(set) ? set : [set]) {
+      const [pair, ...attributes] = line.split(";");
+      const [name, value] = [pair!.slice(0, pair!.indexOf("=")), pair!.slice(pair!.indexOf("=") + 1)];
+      if (attributes.some((a) => /max-age=0$/i.test(a.trim())) || value === "") this.jar.delete(name);
+      else this.jar.set(name, value);
+    }
+    return res;
+  }
+  async call(method: "GET" | "POST", url: string, payload?: unknown, headers: Record<string, string> = {}): Promise<LightMyRequestResponse> {
+    const all: Record<string, string> = { "x-real-ip": this.ip, origin: ORIGIN, ...headers };
+    if (this.jar.size > 0) all["cookie"] = this.cookie;
+    return this.keep(await this.target.inject({ method, url, headers: all, ...(payload === undefined ? {} : { payload: payload as object }) }));
+  }
+}
+
+const codesFor = (email: string): Message[] => mail.sent.filter((m) => m.to === email.toLowerCase());
+const lastCode = (email: string): string => /is (\d{8})/.exec(codesFor(email).at(-1)?.text ?? "")?.[1] ?? "";
+
+async function inviteSecret(workspace = "w_one", role: "owner" | "admin" | "member" = "member", options: { maxUses?: number } = {}): Promise<{ id: string; secret: string }> {
+  return createInvite(pool, workspace, { role, ...options });
+}
+
+/** Opens an invite, gets a code, signs in and joins: what the 5b screens will do. */
+/** `name: null` redeems without one, as an account that already has a profile does. */
+async function join(browser: Browser, email: string, invite: string, name: string | null = "Ada"): Promise<LightMyRequestResponse> {
+  expect((await browser.call("POST", "/api/invites/start", { invite })).statusCode).toBe(200);
+  await signIn(browser, email);
+  return browser.call("POST", "/api/invites/redeem", name === null ? {} : { name });
+}
+
+async function signIn(browser: Browser, email: string): Promise<LightMyRequestResponse> {
+  const sent = await browser.call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" });
+  expect(sent.statusCode).toBe(200);
+  const res = await browser.call("POST", "/api/auth/sign-in/email-otp", { email, otp: lastCode(email) });
+  expect(res.statusCode).toBe(200);
+  return res;
+}
+
+const ws = (workspace: string) => ({ [WORKSPACE_HEADER]: workspace });
+
+describe("positive", () => {
+  it("joins a workspace by invite: code by mail, an account, the role, and the name others see", async () => {
+    const browser = new Browser();
+    const email = nextEmail();
+    const { secret } = await inviteSecret("w_one", "owner");
+    const started = await browser.call("POST", "/api/invites/start", { invite: secret });
+    expect(started.json()).toEqual({ workspace: { id: "w_one", name: "One" }, role: "owner" });
+    expect(browser.jar.has(INVITE_COOKIE)).toBe(true);
+    await signIn(browser, email);
+    expect(codesFor(email)).toHaveLength(1);
+    expect(codesFor(email)[0]!.subject).toMatch(/^Your sign-in code: \d{8}$/);
+    const joined = await browser.call("POST", "/api/invites/redeem", { name: "  Ada Lovelace " });
+    expect(joined.json()).toEqual({ workspace: { id: "w_one", name: "One" }, role: "owner" });
+    expect(browser.jar.has(INVITE_COOKIE)).toBe(false);
+    const me = (await browser.call("GET", "/api/account")).json<{ user: { id: string; email: string; name: string }; workspaces: unknown[] }>();
+    expect(me).toMatchObject({ user: { email, name: "Ada Lovelace" }, workspaces: [{ id: "w_one", name: "One", role: "owner" }] });
+  });
+
+  it("uses M1's page routes in the workspace named by the header, and issues sync tokens for it", async () => {
+    const browser = new Browser();
+    await join(browser, nextEmail(), (await inviteSecret("w_two")).secret, "Grace");
+    const created = await browser.call("POST", "/api/pages", { title: "Plan" }, ws("w_two"));
+    expect(created.statusCode).toBe(201);
+    const pages = (await browser.call("GET", "/api/pages", undefined, ws("w_two"))).json<{ pages: Array<{ title: string }> }>().pages;
+    expect(pages.map((p) => p.title)).toContain("Plan");
+    expect((await browser.call("GET", "/api/me", undefined, ws("w_two"))).json()).toMatchObject({ user: { name: "Grace" }, workspace: { id: "w_two" } });
+    const me = (await browser.call("GET", "/api/account")).json<{ user: { id: string } }>();
+    const token = (await browser.call("POST", "/api/session/token", undefined, ws("w_two"))).json<{ token: string }>().token;
+    expect(verifyToken(token, { secret: DEV_SECRET })).toMatchObject({ sub: me.user.id, ws: "w_two", name: "Grace" });
+    const members = (await browser.call("GET", "/api/members", undefined, ws("w_two"))).json<{ members: Array<{ id: string; name: string }> }>().members;
+    expect(members).toContainEqual({ id: me.user.id, name: "Grace" });
+  });
+
+  it("lets an existing account sign in again and join a second workspace, with one account", async () => {
+    const email = nextEmail();
+    await join(new Browser(), email, (await inviteSecret("w_one")).secret);
+    const later = new Browser();
+    await signIn(later, email);
+    expect((await later.call("GET", "/api/account")).json<{ workspaces: unknown[] }>().workspaces).toHaveLength(1);
+    expect((await join(later, email, (await inviteSecret("w_three", "admin")).secret, null)).statusCode).toBe(200);
+    const me = (await later.call("GET", "/api/account")).json<{ workspaces: Array<{ id: string; role: string }> }>();
+    expect(me.workspaces.map((w) => [w.id, w.role])).toEqual([["w_one", "member"], ["w_three", "admin"]]);
+    expect((await pool.query('SELECT count(*)::int AS n FROM auth."user" WHERE email = $1', [email])).rows[0].n).toBe(1);
+  });
+
+  it("lets owners invite anyone but guests, and admins invite admins and members", async () => {
+    const owner = new Browser();
+    await join(owner, nextEmail(), (await inviteSecret("w_three", "owner")).secret);
+    for (const role of ["owner", "admin", "member"]) {
+      const res = await owner.call("POST", "/api/invites", { role, days: 3, uses: 2 }, ws("w_three"));
+      expect(res.statusCode).toBe(201);
+      expect(res.json()).toMatchObject({ invite: { role }, link: expect.stringMatching(new RegExp(`^${ORIGIN}/invite#[A-Za-z0-9_-]{43}$`)) });
+    }
+    const admin = new Browser();
+    await join(admin, nextEmail(), (await inviteSecret("w_three", "admin")).secret);
+    const made = (await admin.call("POST", "/api/invites", { role: "member" }, ws("w_three"))).json<{ link: string }>();
+    const joiner = new Browser();
+    expect((await join(joiner, nextEmail(), made.link.split("#")[1]!)).json()).toMatchObject({ role: "member" });
+  });
+
+  it("signs out through Better Auth, after which the account routes refuse the browser", async () => {
+    const browser = new Browser();
+    await join(browser, nextEmail(), (await inviteSecret()).secret);
+    expect((await browser.call("POST", "/api/auth/sign-out")).statusCode).toBe(200);
+    expect((await browser.call("GET", "/api/account")).statusCode).toBe(401);
+  });
+
+  it("answers get-session for the web app, and keeps codes and addresses hashed in the database", async () => {
+    const browser = new Browser();
+    const email = nextEmail("hashed");
+    await join(browser, email, (await inviteSecret()).secret);
+    expect((await browser.call("GET", "/api/auth/get-session")).json()).toMatchObject({ user: { email } });
+    await browser.call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" });
+    const rows = (await pool.query<{ identifier: string; value: string }>("SELECT identifier, value FROM auth.verification")).rows;
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(row.identifier).not.toContain("@");
+      expect(row.value).not.toContain(lastCode(email));
+    }
+    expect((await pool.query("SELECT count(*)::int AS n FROM auth.rate_limit")).rows[0].n).toBeGreaterThan(0);
+  });
+});
+
+describe("negative", () => {
+  it("mails nothing to an address with no account and no invite, and answers exactly as for one with an account", async () => {
+    const known = nextEmail();
+    await join(new Browser(), known, (await inviteSecret()).secret);
+    const browser = new Browser();
+    const stranger = nextEmail("stranger");
+    const before = mail.sent.length;
+    const a = await browser.call("POST", "/api/auth/email-otp/send-verification-otp", { email: stranger, type: "sign-in" });
+    const b = await browser.call("POST", "/api/auth/email-otp/send-verification-otp", { email: known, type: "sign-in" });
+    expect([a.statusCode, a.body]).toEqual([b.statusCode, b.body]);
+    expect(mail.sent.slice(before).map((m) => m.to)).toEqual([known]);
+  });
+
+  it("refuses to make an account without a pending invite, even with a valid code", async () => {
+    const browser = new Browser();
+    const email = nextEmail("nocookie");
+    await browser.call("POST", "/api/invites/start", { invite: (await inviteSecret()).secret });
+    await browser.call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" });
+    browser.jar.delete(INVITE_COOKIE);
+    const res = await browser.call("POST", "/api/auth/sign-in/email-otp", { email, otp: lastCode(email) });
+    expect(res.statusCode).toBe(403);
+    expect((await pool.query('SELECT 1 FROM auth."user" WHERE email = $1', [email])).rowCount).toBe(0);
+  });
+
+  it("refuses a wrong code, and the right one after three wrong tries", async () => {
+    const browser = new Browser();
+    const email = nextEmail();
+    await join(browser, email, (await inviteSecret()).secret);
+    const again = new Browser();
+    await again.call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" });
+    const code = lastCode(email);
+    const wrong = code === "00000000" ? "11111111" : "00000000";
+    // Sign-ins are limited to 3 per 10 s per address, so the tries come from three browsers.
+    for (const tryer of [again, new Browser(), new Browser()]) expect((await tryer.call("POST", "/api/auth/sign-in/email-otp", { email, otp: wrong })).statusCode).toBe(400);
+    expect((await new Browser().call("POST", "/api/auth/sign-in/email-otp", { email, otp: code })).statusCode).toBe(403);
+  });
+
+  it("forwards only its own Better Auth routes: passwords, profile changes and linking are 404", async () => {
+    const browser = new Browser();
+    for (const path of ["/sign-up/email", "/sign-in/email", "/email-otp/reset-password", "/email-otp/request-password-reset", "/forget-password/email-otp", "/update-user", "/change-email", "/link-social", "/delete-user", "/sign-in/social"]) {
+      expect((await browser.call("POST", `/api/auth${path}`, {})).statusCode).toBe(404);
+    }
+  });
+
+  it("refuses other code types, unknown fields, malformed codes and form bodies before Better Auth sees them", async () => {
+    const browser = new Browser();
+    const email = nextEmail();
+    for (const body of [
+      { email, type: "forget-password" },
+      { email, type: "email-verification" },
+      { email, type: "sign-in", extra: 1 },
+      { email },
+    ]) {
+      expect((await browser.call("POST", "/api/auth/email-otp/send-verification-otp", body)).statusCode).toBe(400);
+    }
+    for (const otp of ["1234567", "123456789", "abcdefgh"]) expect((await browser.call("POST", "/api/auth/sign-in/email-otp", { email, otp })).statusCode).toBe(400);
+    expect((await browser.call("POST", "/api/auth/sign-in/email-otp", { email, otp: "12345678", name: "Mallory", image: "x" })).statusCode).toBe(400);
+    const form = await app.inject({ method: "POST", url: "/api/auth/sign-in/email-otp", headers: { "content-type": "application/x-www-form-urlencoded", "x-real-ip": nextIp() }, payload: `email=${email}&otp=12345678` });
+    expect(form.statusCode).toBe(415);
+  });
+
+  it("runs Better Auth's origin check: a cookie-carrying request from another origin is refused", async () => {
+    const browser = new Browser();
+    await join(browser, nextEmail(), (await inviteSecret()).secret);
+    expect((await browser.call("POST", "/api/auth/sign-out", undefined, { origin: "https://evil.example" })).statusCode).toBe(403);
+    expect((await browser.call("GET", "/api/account")).statusCode).toBe(200);
+  });
+
+  it("refuses the account routes without a session, and workspaces the account isn't in", async () => {
+    const stranger = new Browser();
+    expect((await stranger.call("GET", "/api/account")).statusCode).toBe(401);
+    expect((await stranger.call("GET", "/api/pages", undefined, ws("w_one"))).statusCode).toBe(401);
+    expect((await stranger.call("POST", "/api/invites/redeem", { name: "X" })).statusCode).toBe(401);
+    const browser = new Browser();
+    await join(browser, nextEmail(), (await inviteSecret("w_one")).secret);
+    for (const workspace of ["w_two", "w_missing"]) {
+      expect((await browser.call("GET", "/api/pages", undefined, ws(workspace))).json()).toEqual({ error: "no such workspace" });
+    }
+    expect((await browser.call("GET", "/api/pages", undefined, ws("has space"))).statusCode).toBe(400);
+    expect((await browser.call("POST", "/api/invites", { role: "member" })).statusCode).toBe(400);
+  });
+
+  it("keeps invite rights to owners and admins, owner invites to owners, and guest invites for PR 8", async () => {
+    const member = new Browser();
+    await join(member, nextEmail(), (await inviteSecret("w_two", "member")).secret);
+    expect((await member.call("POST", "/api/invites", { role: "member" }, ws("w_two"))).statusCode).toBe(403);
+    const admin = new Browser();
+    await join(admin, nextEmail(), (await inviteSecret("w_two", "admin")).secret);
+    expect((await admin.call("POST", "/api/invites", { role: "owner" }, ws("w_two"))).json()).toEqual({ error: "only owners can invite owners" });
+    expect((await admin.call("POST", "/api/invites", { role: "guest" }, ws("w_two"))).json()).toEqual({ error: "guest invites arrive with sharing (M2 PR 8)" });
+    expect((await admin.call("POST", "/api/invites", { role: "member", days: 0 }, ws("w_two"))).statusCode).toBe(400);
+    expect((await admin.call("POST", "/api/invites", { role: "member", note: "x" }, ws("w_two"))).statusCode).toBe(400);
+  });
+
+  it("keeps M1's invites and account invites apart", async () => {
+    const browser = new Browser();
+    const m1 = await createInvite(pool, "w_one");
+    expect((await browser.call("POST", "/api/invites/start", { invite: m1.secret })).statusCode).toBe(403);
+    expect((await browser.call("POST", "/api/invites/start", { invite: "not-a-secret" })).statusCode).toBe(403);
+    const account = await inviteSecret();
+    expect((await browser.call("POST", "/api/invites/accept", { invite: account.secret, name: "Ada" })).statusCode).toBe(403);
+  });
+
+  it("refuses to redeem without a pending invite, or once the invite was revoked", async () => {
+    const browser = new Browser();
+    const email = nextEmail();
+    await join(browser, email, (await inviteSecret()).secret);
+    expect((await browser.call("POST", "/api/invites/redeem", {})).statusCode).toBe(403);
+    const invite = await inviteSecret("w_two");
+    await browser.call("POST", "/api/invites/start", { invite: invite.secret });
+    await revokeInvite(pool, invite.id);
+    expect((await browser.call("POST", "/api/invites/redeem", {})).json()).toEqual({ error: "this invite has expired or was already used; open the invite link again" });
+  });
+
+  it("asks for a name the first time, and refuses one that isn't visible text", async () => {
+    const browser = new Browser();
+    const invite = (await inviteSecret()).secret;
+    expect((await join(browser, nextEmail(), invite, null)).json()).toEqual({ error: "choose the name others will see" });
+    for (const name of ["   ", "Ada\u0007"]) expect((await browser.call("POST", "/api/invites/redeem", { name })).statusCode).toBe(400);
+    expect((await browser.call("POST", "/api/invites/redeem", { name: "Ada" })).statusCode).toBe(200);
+  });
+
+  it(`limits code requests to ${CODES_PER_HOUR} an hour per address, whether or not it has an account`, async () => {
+    const email = nextEmail("limited");
+    const answers: number[] = [];
+    for (let i = 0; i <= CODES_PER_HOUR; i++) answers.push((await new Browser().call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })).statusCode);
+    expect(answers).toEqual([...Array(CODES_PER_HOUR).fill(200), 429]);
+    expect((await new Browser().call("POST", "/api/auth/email-otp/send-verification-otp", { email: email.toUpperCase(), type: "sign-in" })).statusCode).toBe(429);
+    expect((await new Browser().call("POST", "/api/auth/email-otp/send-verification-otp", { email: nextEmail("other"), type: "sign-in" })).statusCode).toBe(200);
+  });
+
+  it("refuses a malformed client address everywhere, and a missing one in production", async () => {
+    const browser = new Browser();
+    for (const ip of ["not-an-ip", "10.0.0.1, 10.0.0.2"]) {
+      expect((await browser.call("GET", "/api/auth/get-session", undefined, { "x-real-ip": ip })).statusCode).toBe(400);
+    }
+    const prod = buildApp({ pool, tokenSecret: DEV_SECRET, production: true, publicUrl: "https://app.example.test", authSecret: "p".repeat(40), mail: memoryTransport() });
+    try {
+      const res = await prod.inject({ method: "GET", url: "/api/auth/get-session" });
+      expect(res.json()).toEqual({ error: "the client address header is missing; check the proxy's configuration" });
+    } finally {
+      await prod.close();
+    }
+  });
+});
+
+describe("edge cases", () => {
+  it("still answers when mail can't be sent, and reports the failure", async () => {
+    const failures: unknown[] = [];
+    const broken = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail: { send: () => Promise.reject(new Error("down")) }, onMailError: (e) => failures.push(e) });
+    try {
+      const browser = new Browser(broken);
+      await browser.call("POST", "/api/invites/start", { invite: (await inviteSecret()).secret });
+      const res = await browser.call("POST", "/api/auth/email-otp/send-verification-otp", { email: nextEmail(), type: "sign-in" });
+      expect(res.statusCode).toBe(200);
+      await vi.waitFor(() => expect(failures).toHaveLength(1));
+    } finally {
+      await broken.close();
+    }
+  });
+
+  it("answers every code request 503 when sign-in mail is off, and still serves sessions", async () => {
+    const off = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail: null });
+    try {
+      const browser = new Browser(off);
+      for (const email of [nextEmail(), nextEmail()]) {
+        expect((await browser.call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })).json()).toEqual({ error: "sign-in by code isn't set up on this server yet" });
+      }
+      expect((await browser.call("GET", "/api/auth/get-session")).statusCode).toBe(200);
+    } finally {
+      await off.close();
+    }
+  });
+
+  it("sets Better Auth's session cookie httpOnly and Lax, with the __Secure- prefix in production", async () => {
+    const browser = new Browser();
+    const res = await join(browser, nextEmail(), (await inviteSecret()).secret);
+    expect(res.statusCode).toBe(200);
+    expect([...browser.jar.keys()]).toEqual(["better-auth.session_token"]);
+    const prod = buildApp({ pool, tokenSecret: DEV_SECRET, production: true, publicUrl: "https://app.example.test", authSecret: "p".repeat(40), mail });
+    try {
+      const secure = new Browser(prod);
+      const email = nextEmail();
+      await secure.call("POST", "/api/invites/start", { invite: (await inviteSecret()).secret }, { origin: "https://app.example.test" });
+      expect(secure.jar.has(INVITE_COOKIE)).toBe(true);
+      await secure.call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" }, { origin: "https://app.example.test" });
+      const signedIn = await secure.call("POST", "/api/auth/sign-in/email-otp", { email, otp: lastCode(email) }, { origin: "https://app.example.test" });
+      const cookie = ([] as string[]).concat(signedIn.headers["set-cookie"] ?? []).find((c) => c.includes("session_token"))!;
+      expect(cookie).toMatch(/^__Secure-better-auth\.session_token=.+; Max-Age=604800; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
+    } finally {
+      await prod.close();
+    }
+  });
+
+  it("uses nothing when a current member redeems again, and can't redeem the same pending invite twice", async () => {
+    const browser = new Browser();
+    const email = nextEmail();
+    const first = await inviteSecret("w_one", "admin", { maxUses: 5 });
+    await join(browser, email, first.secret);
+    const again = await inviteSecret("w_one", "member", { maxUses: 1 });
+    await browser.call("POST", "/api/invites/start", { invite: again.secret });
+    const cookie = browser.jar.get(INVITE_COOKIE);
+    expect((await browser.call("POST", "/api/invites/redeem", {})).json()).toMatchObject({ role: "admin" });
+    expect((await pool.query("SELECT uses FROM app.invite WHERE id = $1", [again.id])).rows[0].uses).toBe(0);
+    browser.jar.set(INVITE_COOKIE, cookie!);
+    expect((await browser.call("POST", "/api/invites/redeem", {})).statusCode).toBe(403);
+  });
+
+  it("lets only as many redeem as an invite has uses, even when more started", async () => {
+    const invite = await inviteSecret("w_two", "member", { maxUses: 1 });
+    const [a, b] = [new Browser(), new Browser()];
+    for (const [browser, email] of [[a, nextEmail()], [b, nextEmail()]] as const) {
+      await browser.call("POST", "/api/invites/start", { invite: invite.secret });
+      await signIn(browser, email);
+    }
+    const results = await Promise.all([a.call("POST", "/api/invites/redeem", { name: "A" }), b.call("POST", "/api/invites/redeem", { name: "B" })]);
+    expect(results.map((r) => r.statusCode).sort()).toEqual([200, 403]);
+  });
+
+  it("counts uses correctly when two redemptions read the invite before either writes", async () => {
+    const invite = await inviteSecret("w_three", "member", { maxUses: 1 });
+    const joiners: Array<{ cookie: string; id: string }> = [];
+    for (const email of [nextEmail(), nextEmail()]) {
+      const browser = new Browser();
+      await browser.call("POST", "/api/invites/start", { invite: invite.secret });
+      await signIn(browser, email);
+      joiners.push({ cookie: browser.jar.get(INVITE_COOKIE)!, id: (await browser.call("GET", "/api/account")).json<{ user: { id: string } }>().user.id });
+    }
+    // Another connection holds the invite's row, so both redemptions get as far as they can and wait.
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT 1 FROM app.invite WHERE id = $1 FOR UPDATE", [invite.id]);
+      const results = joiners.map((j, i) => redeem(pool, j.cookie, j.id, `Racer ${i}`).then(() => "joined", (e: Error) => e.name));
+      await vi.waitFor(async () => {
+        const waiting = await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+        expect(waiting.rows[0]!.n).toBe(2);
+      });
+      await holder.query("COMMIT");
+      expect((await Promise.all(results)).sort()).toEqual(["InviteError", "joined"]);
+    } finally {
+      holder.release();
+    }
+    expect((await pool.query("SELECT uses FROM app.invite WHERE id = $1", [invite.id])).rows[0].uses).toBe(1);
+  });
+
+  it("brings a removed member back with the new invite's role", async () => {
+    const browser = new Browser();
+    await join(browser, nextEmail(), (await inviteSecret("w_three", "admin")).secret);
+    const id = (await browser.call("GET", "/api/account")).json<{ user: { id: string } }>().user.id;
+    await pool.query("UPDATE app.workspace_member SET removed_at = now() WHERE user_id = $1", [id]);
+    expect((await browser.call("GET", "/api/pages", undefined, ws("w_three"))).statusCode).toBe(404);
+    // Still signed in: open the new invite, then redeem.
+    await browser.call("POST", "/api/invites/start", { invite: (await inviteSecret("w_three", "member")).secret });
+    expect((await browser.call("POST", "/api/invites/redeem", {})).json()).toMatchObject({ role: "member" });
+    expect((await browser.call("GET", "/api/pages", undefined, ws("w_three"))).statusCode).toBe(200);
+  });
+
+  it(`stops at ${MAX_WORKSPACES_PER_USER} workspaces per account`, async () => {
+    const browser = new Browser();
+    await join(browser, nextEmail(), (await inviteSecret("w_one")).secret);
+    const id = (await browser.call("GET", "/api/account")).json<{ user: { id: string } }>().user.id;
+    await pool.query(
+      `WITH ws AS (INSERT INTO app.workspace (id, name) SELECT 'w_cap_' || g, 'Cap ' || g FROM generate_series(2, $1) g RETURNING id)
+       INSERT INTO app.workspace_member (workspace_id, user_id, role) SELECT id, $2, 'member' FROM ws`,
+      [MAX_WORKSPACES_PER_USER, id],
+    );
+    await browser.call("POST", "/api/invites/start", { invite: (await inviteSecret("w_two")).secret });
+    expect((await browser.call("POST", "/api/invites/redeem", {})).statusCode).toBe(409);
+    await pool.query("DELETE FROM app.workspace WHERE id LIKE 'w_cap_%'");
+  });
+
+  it("treats addresses case-insensitively, and accepts a Unicode name", async () => {
+    const email = nextEmail("Mixed").replace("mixed", "MiXeD");
+    const browser = new Browser();
+    expect((await join(browser, email, (await inviteSecret()).secret, "Zoë 李")).statusCode).toBe(200);
+    expect((await browser.call("GET", "/api/account")).json()).toMatchObject({ user: { email: email.toLowerCase(), name: "Zoë 李" } });
+  });
+
+  it("forgets code requests after an hour", async () => {
+    const email = nextEmail("hour");
+    for (let i = 0; i < CODES_PER_HOUR; i++) await new Browser().call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" });
+    expect((await new Browser().call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })).statusCode).toBe(429);
+    await pool.query("UPDATE app.code_request SET requested_at = requested_at - interval '61 minutes'");
+    expect((await new Browser().call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })).statusCode).toBe(200);
+  });
+
+  it("rolls back a failed redemption and leaves the pending invite usable", async () => {
+    const browser = new Browser();
+    const invite = await inviteSecret("w_one", "member", { maxUses: 1 });
+    await browser.call("POST", "/api/invites/start", { invite: invite.secret });
+    await signIn(browser, nextEmail());
+    const id = (await browser.call("GET", "/api/account")).json<{ user: { id: string } }>().user.id;
+    await expect(redeem(pool, browser.jar.get(INVITE_COOKIE), id, "x".repeat(101))).rejects.toThrow(RangeError);
+    await expect(redeem(pool, browser.jar.get(INVITE_COOKIE), id)).rejects.toThrow("choose the name");
+    expect((await pool.query("SELECT uses FROM app.invite WHERE id = $1", [invite.id])).rows[0].uses).toBe(0);
+    expect((await browser.call("POST", "/api/invites/redeem", { name: "Ada" })).statusCode).toBe(200);
+  });
+});

@@ -1,9 +1,18 @@
 import { DEV_SECRET } from "@workspace/tokens";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_PORT, DEFAULT_PUBLIC_URL, readConfig } from "./config.ts";
+import { DEFAULT_IP_HEADER, DEFAULT_MAIL_FILE, DEFAULT_PORT, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET, readConfig } from "./config.ts";
 
 const SECRET = "s".repeat(40);
-const prod = { NODE_ENV: "production", DATABASE_URL: "postgres://x@y/z", TOKEN_SECRET: SECRET, PUBLIC_URL: "https://staging.example.test" };
+const AUTH = "a".repeat(40);
+const prod = {
+  NODE_ENV: "production",
+  DATABASE_URL: "postgres://x@y/z",
+  TOKEN_SECRET: SECRET,
+  PUBLIC_URL: "https://staging.example.test",
+  AUTH_SECRET: AUTH,
+  POSTMARK_SERVER_TOKEN: "pm-token",
+  MAIL_FROM: "Sign-in <signin@mail.example.test>",
+};
 
 describe("positive", () => {
   it("uses development defaults outside production", () => {
@@ -15,12 +24,21 @@ describe("positive", () => {
       production: false,
       migrate: true,
       publicUrl: DEFAULT_PUBLIC_URL,
+      authSecret: DEV_AUTH_SECRET,
+      ipHeader: DEFAULT_IP_HEADER,
+      mail: { kind: "file", path: DEFAULT_MAIL_FILE },
     });
   });
 
   it("reads every setting in production", () => {
     const config = readConfig({ ...prod, SERVER_PORT: "8080", SERVER_HOST: "0.0.0.0", SERVER_MIGRATE: "false" });
     expect(config).toMatchObject({ port: 8080, host: "0.0.0.0", tokenSecret: SECRET, production: true, migrate: false, publicUrl: "https://staging.example.test" });
+    expect(config).toMatchObject({ authSecret: AUTH, ipHeader: "x-real-ip", mail: { kind: "postmark", token: "pm-token", from: "Sign-in <signin@mail.example.test>" } });
+  });
+
+  it("reads the client address header and a development mail file", () => {
+    expect(readConfig({ CLIENT_IP_HEADER: "CF-Connecting-IP", MAIL_FILE: "/tmp/codes.log" })).toMatchObject({ ipHeader: "cf-connecting-ip", mail: { kind: "file", path: "/tmp/codes.log" } });
+    expect(readConfig({ MAIL_TRANSPORT: "postmark", POSTMARK_SERVER_TOKEN: "t", MAIL_FROM: "a@b.test" }).mail).toEqual({ kind: "postmark", token: "t", from: "a@b.test" });
   });
 });
 
@@ -39,9 +57,40 @@ describe("negative", () => {
     expect(() => readConfig({ PUBLIC_URL: "ftp://example.test" })).toThrow("http or https");
     expect(() => readConfig({ ...prod, PUBLIC_URL: "http://staging.example.test" })).toThrow("https in production");
   });
+
+  it("refuses Better Auth's own environment variables, which would override this configuration", () => {
+    for (const name of ["BETTER_AUTH_SECRET", "BETTER_AUTH_SECRETS", "BETTER_AUTH_TRUSTED_ORIGINS", "BETTER_AUTH_TELEMETRY", "BETTER_AUTH_URL"]) {
+      expect(() => readConfig({ [name]: "x" })).toThrow(`unset ${name}`);
+    }
+    expect(() => readConfig({ BETTER_AUTH_URL: "x", BETTER_AUTH_SECRET: "y" })).toThrow("unset BETTER_AUTH_SECRET, BETTER_AUTH_URL:");
+  });
+
+  it("refuses production without a real auth secret or mail, and a client address header a client can forge", () => {
+    expect(() => readConfig({ ...prod, AUTH_SECRET: undefined })).toThrow("AUTH_SECRET is required");
+    expect(() => readConfig({ ...prod, AUTH_SECRET: DEV_AUTH_SECRET })).toThrow("at least 32");
+    expect(() => readConfig({ ...prod, AUTH_SECRET: "x".repeat(31) })).toThrow("at least 32");
+    expect(() => readConfig({ ...prod, MAIL_TRANSPORT: "postmark", POSTMARK_SERVER_TOKEN: undefined })).toThrow("POSTMARK_SERVER_TOKEN");
+    expect(() => readConfig({ ...prod, MAIL_TRANSPORT: "postmark", POSTMARK_SERVER_TOKEN: "" })).toThrow("POSTMARK_SERVER_TOKEN");
+    for (const from of [undefined, "", "nobody", "a b@c.test"]) expect(() => readConfig({ ...prod, MAIL_FROM: from })).toThrow("MAIL_FROM");
+    expect(() => readConfig({ ...prod, MAIL_TRANSPORT: "file" })).toThrow("production sends through postmark");
+    expect(() => readConfig({ MAIL_TRANSPORT: "smtp" })).toThrow("postmark, file or off");
+    for (const header of ["X-Forwarded-For", "forwarded"]) expect(() => readConfig({ CLIENT_IP_HEADER: header })).toThrow("one a client can append to");
+    for (const header of ["", "x real ip", "x".repeat(65), "x_ip"]) expect(() => readConfig({ CLIENT_IP_HEADER: header })).toThrow("CLIENT_IP_HEADER must be a header name");
+  });
 });
 
 describe("edge cases", () => {
+  it("accepts a 32-character auth secret in production, and ignores an unset Better Auth variable", () => {
+    expect(readConfig({ ...prod, AUTH_SECRET: "x".repeat(32) }).authSecret).toBe("x".repeat(32));
+    expect(readConfig({ BETTER_AUTH_SECRET: undefined }).production).toBe(false);
+  });
+
+  it("runs production without sign-in mail until a Postmark token is set, and turns mail off on request", () => {
+    expect(readConfig({ ...prod, POSTMARK_SERVER_TOKEN: undefined, MAIL_FROM: undefined }).mail).toEqual({ kind: "off" });
+    expect(readConfig({ ...prod, POSTMARK_SERVER_TOKEN: "" }).mail).toEqual({ kind: "off" });
+    expect(readConfig({ MAIL_TRANSPORT: "off" }).mail).toEqual({ kind: "off" });
+  });
+
   it("keeps only the origin of the public URL, and accepts the port bounds", () => {
     expect(readConfig({ PUBLIC_URL: "http://localhost:5173/some/path?x=1#y" }).publicUrl).toBe("http://localhost:5173");
     expect(readConfig({ SERVER_PORT: "1" }).port).toBe(1);

@@ -19,7 +19,11 @@ const MAX_NODES = 100_000;
 const MAX_DEPTH = 64;
 
 class TooLarge extends Error {}
-type Budget = { left: number; chars: number };
+/**
+ * What a document may still produce. `aliases` caches each alias's target: the yaml library's `Alias.resolve(doc)`
+ * walks the whole document on every call, so an alias bomb would otherwise cost its budget times the document's size.
+ */
+type Budget = { left: number; chars: number; aliases: Map<unknown, unknown> };
 
 const CORE_TAGS = new Set(["tag:yaml.org,2002:str", "tag:yaml.org,2002:int", "tag:yaml.org,2002:float", "tag:yaml.org,2002:bool", "tag:yaml.org,2002:null", "tag:yaml.org,2002:map", "tag:yaml.org,2002:seq"]);
 
@@ -43,7 +47,10 @@ function scalarValue(node: Scalar, report: Reporter): JsonValue {
 function convert(node: unknown, doc: Document, report: Reporter, budget: Budget, depth: number): JsonValue {
   if (--budget.left < 0 || depth > MAX_DEPTH) throw new TooLarge();
   if (node === null || node === undefined) return null;
-  if (isAlias(node)) return convert(node.resolve(doc), doc, report, budget, depth + 1);
+  if (isAlias(node)) {
+    if (!budget.aliases.has(node)) budget.aliases.set(node, node.resolve(doc));
+    return convert(budget.aliases.get(node), doc, report, budget, depth + 1);
+  }
   if (isScalar(node)) {
     const value = scalarValue(node, report);
     // Aliases repeat strings without repeating their bytes, so count what comes out.
@@ -105,7 +112,7 @@ export function readFrontMatter(raw: string, report: Reporter): FrontMatter {
   if (!isMap(contents)) return { kind: "body", text: raw };
   reportComments(doc, report);
   const properties = Object.create(null) as Record<string, FrontMatterValue>;
-  const budget: Budget = { left: MAX_NODES, chars: LIMITS.expandedChars };
+  const budget: Budget = { left: MAX_NODES, chars: LIMITS.expandedChars, aliases: new Map() };
   try {
     for (const pair of contents.items) {
       const key = keyOf(pair.key);

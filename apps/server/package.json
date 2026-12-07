@@ -9,9 +9,12 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@workspace/access": "workspace:*",
     "@workspace/db": "workspace:*",
     "@workspace/tokens": "workspace:*",
+    "better-auth": "1.7.29",
     "fastify": "5.12.8",
+    "kysely": "0.29.9",
     "pg": "^8.23.1"
   },
   "devDependencies": {

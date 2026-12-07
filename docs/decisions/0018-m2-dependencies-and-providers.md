@@ -155,3 +155,29 @@ The transport interface is small enough that switching is a new adapter, not a m
 - PR 9 pins the PowerSync image by digest.
 - PR 5 adds the weekly advisory check to CI.
 - Revisit Better Auth if an advisory lands in a plugin we use and a fix is slow, or if 1.8 changes a default we rely on. Revisit Postmark under the conditions above.
+
+## Addendum: PR 5's read-through (2026-12-07)
+
+PR 5 read Better Auth 1.7.29's published source before wiring it in (the plan's step 5). The record above holds. Eight findings changed the configuration or added code:
+
+| Finding | Where in 1.7.29 | What we do |
+| --- | --- | --- |
+| A `user.create.before` hook that returns `false` makes email-code sign-up fail with a 500, after the code is used up | `plugins/email-otp/routes.mjs`, `createSession(newUser.id)` on a null user | The hook throws a 403 instead. Both sign-up routes, email code and the Google callback, go through it, so the plan's fallback (sign-up off, the invite route creates users) isn't needed |
+| The password routes stay live with passwords off: the code plugin can reset a password and so create a password account | `email-otp/reset-password`, `utils/password.mjs` | `apps/server` forwards only four routes to Better Auth (send a code, sign in with it, get the session, sign out); every other path under `/api/auth` is a 404. The mail callback sends `sign-in` codes only |
+| The origin check is skipped when it detects a test runner | `context/create-context.mjs`, `skipOriginCheck` | `advanced.disableOriginCheck: false` is set explicitly, so the tests run the check and can fail |
+| A request without a usable client address shares one rate-limit bucket with every other such request; a header holding several addresses is ignored | `api/rate-limiter/index.mjs`, `no-trusted-ip` | Production refuses an auth request without the proxy's header, and every environment refuses a malformed one. Caddy always sets `X-Real-IP` from `{client_ip}`, trusting only proxies on private ranges, read from the right |
+| `BETTER_AUTH_SECRET(S)`, `BETTER_AUTH_TRUSTED_ORIGINS`, `BETTER_AUTH_TELEMETRY` and `BETTER_AUTH_URL` override or add to the configuration, and a built-in secret is used outside production | `context/helpers.mjs`, `create-context.mjs` | The server refuses to start while any `BETTER_AUTH_*` variable is set, and passes its own secret (`AUTH_SECRET`, at least 32 characters in production) |
+| Three routes accept form-encoded bodies, and unknown fields are dropped rather than refused; the code sign-in takes a client-chosen name and picture | `api/routes/sign-in.mjs`, `email-otp/routes.mjs` | Fastify parses only JSON before forwarding, each forwarded route has a schema that refuses unknown fields, and the hook replaces the name and picture: the name others see is chosen when the invite is redeemed (`app.profile`) |
+| Pending codes are stored under the plain address | `verification.storeIdentifier`, default `plain` | `storeIdentifier: "hashed"` |
+| The CLI check named in the plan has a programmatic form | `getMigrations` in `better-auth/db/migration` | A test asserts it would create, add and index nothing against our migrations, in place of a CLI step in CI. The tables were generated with its `compileMigrations` and committed as migration 0004 |
+
+Also confirmed:
+- Its dependencies are all MIT.
+- Telemetry sends nothing in this version; its only outside calls are to Google.
+- Account linking needs verified email on both sides, and Google's `email_verified` is honored.
+- `getSession` costs two queries per request with the cookie cache off; our own routes call it without refreshing the session, and the web app's `get-session` refreshes it.
+- The session cookie is `better-auth.session_token`, `__Secure-` prefixed in production, HttpOnly, SameSite=Lax, 7 days.
+
+**Changes to the plan's split.** PR 5 lands as two PRs. 5a is the server; M1's invite sign-in keeps running the web app until 5b's screens move it to accounts. The Postmark adapter moved from PR 7 into 5a, since it is a single `fetch` call and staging needs it once 5b lands. Until a token is set, `MAIL_TRANSPORT` is `off` in production, and code requests get the same 503 for every address. Guest invites are refused until PR 8: M1's page routes would show a guest every page.
+
+**Per-address limit.** It counts code requests, not sends, for every address alike: 5 an hour per SHA-256 of the lower-cased address, kept for an hour. A sixth request gets a 429 whether or not the address has an account, so the limit reveals nothing. Mail is sent without waiting for it, so the time to answer doesn't reveal it either.

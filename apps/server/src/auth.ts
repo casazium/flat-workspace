@@ -1,3 +1,4 @@
+import type { Role } from "@workspace/access";
 import { isDisplayName } from "@workspace/tokens";
 import type pg from "pg";
 import { hashSecret, isSecret, newId, newSecret } from "./secrets.ts";
@@ -29,18 +30,26 @@ export async function ensureWorkspace(pool: pg.Pool, id: string, name: string): 
   return (await pool.query<{ name: string }>("SELECT name FROM app.workspace WHERE id = $1", [id])).rows[0]!.name;
 }
 
-export type InviteOptions = { days?: number; maxUses?: number | null };
+/**
+ * `role` makes an account invite (M2), redeemed by a signed-in account with that role. Without one it is M1's invite,
+ * which creates a member without an account, until M2 PR 5b moves the web app to accounts.
+ */
+export type InviteOptions = { days?: number; maxUses?: number | null; role?: Role | null; createdBy?: string | null };
 export type Invite = { id: string; secret: string; expiresAt: Date };
 
+/** Guests see only pages shared with them, and sharing arrives in M2 PR 8. Until then M1's page routes would show them every page. */
+export const GUEST_INVITES_FROM = "guest invites arrive with sharing (M2 PR 8)";
+
 /** A new invite to an existing workspace. The secret is returned once and never stored. */
-export async function createInvite(pool: pg.Pool, workspaceId: string, { days = INVITE_DAYS, maxUses = null }: InviteOptions = {}): Promise<Invite> {
+export async function createInvite(pool: pg.Pool, workspaceId: string, { days = INVITE_DAYS, maxUses = null, role = null, createdBy = null }: InviteOptions = {}): Promise<Invite> {
   if (!Number.isInteger(days) || days < 1 || days > MAX_INVITE_DAYS) throw new RangeError(`days must be a whole number from 1 to ${MAX_INVITE_DAYS}`);
   if (maxUses !== null && (!Number.isInteger(maxUses) || maxUses < 1)) throw new RangeError("maxUses must be a positive whole number");
+  if (role === "guest") throw new RangeError(GUEST_INVITES_FROM);
   const secret = newSecret();
   const id = newId("inv");
   const created = await pool.query<{ expires_at: Date }>(
-    "INSERT INTO app.invite (id, workspace_id, secret_hash, max_uses, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(days => $5)) RETURNING expires_at",
-    [id, workspaceId, hashSecret(secret), maxUses, days],
+    "INSERT INTO app.invite (id, workspace_id, secret_hash, max_uses, expires_at, role, created_by) VALUES ($1, $2, $3, $4, now() + make_interval(days => $5), $6, $7) RETURNING expires_at",
+    [id, workspaceId, hashSecret(secret), maxUses, days, role, createdBy],
   );
   return { id, secret, expiresAt: created.rows[0]!.expires_at };
 }
@@ -63,7 +72,7 @@ export async function acceptInvite(pool: pg.Pool, inviteSecret: string, displayN
     await client.query("BEGIN");
     const used = await client.query<{ workspace_id: string; workspace_name: string }>(
       `UPDATE app.invite i SET uses = uses + 1 FROM app.workspace w
-       WHERE i.secret_hash = $1 AND w.id = i.workspace_id AND i.revoked_at IS NULL AND i.expires_at > now() AND (i.max_uses IS NULL OR i.uses < i.max_uses)
+       WHERE i.secret_hash = $1 AND w.id = i.workspace_id AND i.revoked_at IS NULL AND i.expires_at > now() AND (i.max_uses IS NULL OR i.uses < i.max_uses) AND i.role IS NULL
        RETURNING i.workspace_id, w.name AS workspace_name`,
       [hashSecret(inviteSecret)],
     );
@@ -98,9 +107,17 @@ export async function sessionFor(pool: pg.Pool, secret: string): Promise<Session
   return found.rows[0] ?? null;
 }
 
-/** The workspace's members, by name, for mentions. */
+/** The workspace's members, by name, for mentions: M1's members and current account members, together until PR 13. */
 export async function listMembers(pool: pg.Pool, workspaceId: string): Promise<Array<{ id: string; name: string }>> {
-  return (await pool.query<{ id: string; name: string }>("SELECT id, name FROM app.member WHERE workspace_id = $1 ORDER BY name, id", [workspaceId])).rows;
+  return (
+    await pool.query<{ id: string; name: string }>(
+      `SELECT id, name FROM app.member WHERE workspace_id = $1
+       UNION ALL
+       SELECT m.user_id, p.name FROM app.workspace_member m JOIN app.profile p ON p.user_id = m.user_id WHERE m.workspace_id = $1 AND m.removed_at IS NULL
+       ORDER BY name, id`,
+      [workspaceId],
+    )
+  ).rows;
 }
 
 export async function signOut(pool: pg.Pool, secret: string): Promise<void> {

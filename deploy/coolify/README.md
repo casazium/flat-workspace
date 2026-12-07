@@ -16,7 +16,7 @@ Staging data is for trying the product. Don't put real data in it.
    - **Base Directory:** `/`
    - **Docker Compose Location:** `/deploy/coolify/docker-compose.yml`
 2. Under **Domains**, attach the domain to the **web** service with port 80, for example `https://staging.example.com:80`. The `:80` tells the proxy which container port to use; partners still open the plain https address.
-3. Under **Environment Variables**, set `PUBLIC_URL` to the same https address without a port, for example `https://staging.example.com`. Coolify generates `SERVICE_PASSWORD_POSTGRES` and `SERVICE_PASSWORD_64_TOKEN` itself; keep them.
+3. Under **Environment Variables**, set `PUBLIC_URL` to the same https address without a port, for example `https://staging.example.com`. Coolify generates `SERVICE_PASSWORD_POSTGRES`, `SERVICE_PASSWORD_64_TOKEN` and `SERVICE_PASSWORD_64_AUTH` itself; keep them. `POSTMARK_SERVER_TOKEN` and `MAIL_FROM` can stay empty until sign-in by code is set up (M2 PR 7): sign-in mail is then off.
 4. Deploy.
 
 Both services run the database migrations when they start; a lock keeps them from racing.
