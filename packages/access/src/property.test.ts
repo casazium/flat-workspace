@@ -51,6 +51,10 @@ const change: fc.Arbitrary<Change> = fc.oneof(
 // size "max": without it fast-check keeps arrays to about ten items, too few for trees to grow.
 const steps = fc.array(fc.record({ actor, change }), { minLength: 10, maxLength: 80, size: "max" });
 
+// The main property takes under a second here but 11 s on a shared CI runner under coverage, past
+// Vitest's 5 s default. The runs, not the clock, decide what is checked, so the limit only stops a hang.
+const PROPERTY_TIMEOUT_MS = 120_000;
+
 type Affected = (view: AccessView, change: Change) => string[];
 type Stats = Map<string, number>;
 
@@ -118,7 +122,7 @@ describe("positive", () => {
       }),
       { numRuns: 1000 },
     );
-  });
+  }, PROPERTY_TIMEOUT_MS);
 
   it("generates sequences that exercise every kind of change and fill the guest table", () => {
     const stats: Stats = new Map();
@@ -131,7 +135,7 @@ describe("positive", () => {
     for (const kind of ["createPage", "updatePage", "trashPage", "restorePage", "deletePage", "movePage", "setShare", "setRole", "createLink", "revokeLink", "setLinks", "guest rows"]) {
       expect(stats.get(kind) ?? 0, kind).toBeGreaterThan(5);
     }
-  });
+  }, PROPERTY_TIMEOUT_MS);
 });
 
 describe("negative", () => {
@@ -147,7 +151,7 @@ describe("negative", () => {
     it(`catches ${what}`, () => {
       const result = fc.check(fc.property(steps, (sequence) => run(sequence, affected).length === 0), { numRuns: 2000, seed: 7 });
       expect(result.failed).toBe(true);
-    });
+    }, PROPERTY_TIMEOUT_MS);
   }
 });
 
@@ -159,7 +163,7 @@ describe("edge cases", () => {
       }),
       { numRuns: 300 },
     );
-  });
+  }, PROPERTY_TIMEOUT_MS);
 
   it("holds for long sequences in a small id space, where ids are reused after deletes", () => {
     fc.assert(
@@ -168,7 +172,7 @@ describe("edge cases", () => {
       }),
       { numRuns: 40 },
     );
-  });
+  }, PROPERTY_TIMEOUT_MS);
 
   it("reports the step where the table and the oracle part, with the change that did it", () => {
     const sequence = [
