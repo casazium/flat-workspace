@@ -40,6 +40,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 /packages/schema        Block, property and view types; Zod schemas
 /packages/db            Postgres migrations shared by the services; per-test databases
 /packages/tokens        Signed session tokens (HS256), issued by apps/server, verified by apps/sync
+/packages/access        Who can see and change what: roles, guest visibility, Private pages, links, the guest table
 /packages/editor        Our document schema and Yjs encoding; the TipTap wrapper at @workspace/editor/tiptap
 /packages/import        Open-format readers, intermediate form, fidelity score
 /packages/export        Markdown + YAML exporter and re-importer        (not yet created)
