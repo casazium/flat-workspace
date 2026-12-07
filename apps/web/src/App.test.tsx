@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, describe, expect, it } from "vitest";
 import { App, type Services } from "./App.tsx";
 import { lazyServices, mount, registerShell, Root } from "./main.tsx";
+import { memoryLocal } from "./offline/testing.ts";
 import { fakeApi, fakeConnector, page } from "./workspace/testing.ts";
 
 afterEach(() => {
@@ -20,7 +21,7 @@ describe("positive", () => {
     const view = render(<App path="/" search="" services={s} />);
     expect(await screen.findByText("Studio")).toBeTruthy();
     view.rerender(<App path="/invite" search="" hash="#SECRET" services={s} />);
-    expect(screen.getByRole("heading").textContent).toBe("Join the workspace");
+    expect((await screen.findByRole("heading")).textContent).toBe("Join Studio");
     view.rerender(<App path="/pricing" search="" />);
     expect(screen.getAllByRole("heading")[0]!.textContent).toBeTruthy();
     expect(screen.queryByText("Studio")).toBeNull();
@@ -73,18 +74,20 @@ describe("edge cases", () => {
     act(() => root.unmount());
   });
 
-  it("replaces the invite's entry in history after signing in, so the secret isn't kept", async () => {
+  it("replaces the invite's entry in history after joining, so the secret isn't kept, and opens the workspace joined", async () => {
     const calls: string[] = [];
     const where = { pathname: "/invite", search: "", hash: "#SECRET" } as Location;
     const h = {
       pushState: (_: unknown, __: string, path: string) => calls.push(`push ${path}`),
       replaceState: (_: unknown, __: string, path: string) => (calls.push(`replace ${path}`), ((where as { pathname: string }).pathname = path)),
     } as unknown as History;
-    render(<Root where={where} history={h} services={services()} />);
-    fireEvent.change(screen.getByLabelText("Your name"), { target: { value: "Ada" } });
-    fireEvent.click(screen.getByRole("button", { name: "Join" }));
-    expect(await screen.findByText("Studio")).toBeTruthy();
+    const local = memoryLocal();
+    const api = fakeApi([page({ id: "p_1", title: "One" })]);
+    render(<Root where={where} history={h} services={() => ({ api, connect: fakeConnector().connect, local })} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Join" }));
+    expect(await screen.findByRole("link", { name: "One" })).toBeTruthy();
     expect(calls).toEqual(["replace /"]);
+    expect(local.lastWorkspace()).toBe("w_1");
   });
 
   it("registers the offline shell only in a built app with service workers", async () => {

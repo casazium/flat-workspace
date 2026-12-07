@@ -17,7 +17,15 @@ export type AppProps = { path: string; search: string; hash?: string; navigate?:
 export function App({ path, search, hash = "", navigate = () => {}, services }: AppProps) {
   if (path === "/pricing") return <PricingPage search={search} />;
   if (services !== undefined) {
-    if (path === "/invite") return <InvitePage api={services().api} secret={hash.replace(/^#/, "")} onSignedIn={() => navigate("/", { replace: true })} />;
+    if (path === "/invite") {
+      const { api, local } = services();
+      const onJoined = (workspaceId: string) => {
+        // The workspace just joined is the one to open.
+        local?.rememberWorkspace(workspaceId);
+        navigate("/", { replace: true });
+      };
+      return <InvitePage api={api} secret={hash.replace(/^#/, "")} onJoined={onJoined} />;
+    }
     if (path === "/" || path.startsWith("/p/")) {
       const { api, connect, local } = services();
       return <Workspace api={api} connect={connect} path={path} navigate={navigate} {...(local === undefined ? {} : { local })} />;

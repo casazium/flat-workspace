@@ -1,6 +1,6 @@
 # M1 demo: the editor app
 
-The first M1 demo (plan step 5): an invite link signs you in to a workspace. You create pages and write in them with Markdown shortcuts, and "Saved" appears once Postgres has the edit. Everything runs locally.
+The first M1 demo (plan step 5), updated for M2's accounts: an invite link and an emailed code sign you in to a workspace. You create pages and write in them with Markdown shortcuts, and "Saved" appears once Postgres has the edit. Everything runs locally.
 
 ## Set up
 
@@ -9,16 +9,17 @@ docker compose -f spikes/row-sync/docker-compose.yml up -d --wait
 pnpm --filter @workspace/sync dev       # page bodies on :4322
 pnpm --filter @workspace/server dev     # API on :4323
 pnpm --filter @workspace/web dev        # the app on :4320; /api and /sync are proxied
-PUBLIC_URL=http://localhost:4320 pnpm --filter @workspace/server admin invite w_demo Demo Studio
+pnpm --filter @workspace/server admin invite w_demo Demo Studio --role owner
+tail -f "$(node -p 'require("os").tmpdir()')/flat-workspace-mail.log"   # sign-in codes, in development
 ```
 
-Run each service in its own terminal. The last command prints an invite link.
+Run each service in its own terminal. The `admin invite` command prints an invite link; in development, sign-in codes are written to a file instead of mailed, and the last command shows them as they arrive.
 
 A development database made before migrations existed already has a `page_bodies` schema. Drop it once, or point `DATABASE_URL` at a fresh database.
 
 ## Script
 
-1. Open the invite link, enter a name, and choose **Join**. The workspace opens, and the link's secret is removed from the tab's history.
+1. Open the invite link and enter any email address. Copy the 8-digit code from the mail file, then enter a name and choose **Join**. The workspace opens, and the link's secret is removed from the tab's history. **Sign out** and sign back in with a new code: the same workspace opens.
 2. Choose **+ New page**, then type a title.
 3. In the body, type `# ` and a heading, press Enter, then `- ` and a list item. Try `1. `, `[] `, `> `, ```` ``` ```` and `---`.
 4. Watch the status under the title go from **Saving…** to **Saved**.

@@ -24,7 +24,7 @@ export type Config = {
 };
 
 export const DEFAULT_PORT = 4323;
-export const DEFAULT_PUBLIC_URL = "http://localhost:5173";
+export const DEFAULT_PUBLIC_URL = "http://localhost:4320";
 /** Better Auth's development secret. Production refuses it, and any secret under 32 characters. */
 export const DEV_AUTH_SECRET = "development-only-auth-secret-never-in-production";
 export const DEFAULT_IP_HEADER = "x-real-ip";

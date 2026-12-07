@@ -3,7 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it } from "vitest";
 import { ApiError } from "./api.ts";
 import { memoryLocal } from "../offline/testing.ts";
-import { fakeApi, fakeConnector, page } from "./testing.ts";
+import { ACCOUNT, fakeApi, fakeConnector, page } from "./testing.ts";
 import { pageIdOf, pagePath, Workspace } from "./Workspace.tsx";
 
 afterEach(cleanup);
@@ -116,7 +116,7 @@ describe("positive, local copies", () => {
     await waitFor(() => expect(local.log.some((l) => /^open fw1:u_1:[0-9a-z]+:p_a$/.test(l))).toBe(true));
     local.stored.set("fw1:u_2:s:p_a", new Uint8Array());
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-    await screen.findByRole("heading", { name: "Sign in with your invite link" });
+    await screen.findByRole("heading", { name: "Sign in" });
     expect([...local.stored.keys()]).toEqual(["fw1:u_2:s:p_a"]);
   });
 });
@@ -130,44 +130,110 @@ describe("positive, offline", () => {
     await waitFor(() => expect(local.recall()?.pages.map((p) => p.title)).toEqual(["Alpha"]));
     first.unmount();
     const offline = fakeApi();
-    offline.me = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    offline.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
     render(<Workspace api={offline} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
     expect(await screen.findByText("Alpha")).toBeTruthy();
     expect(screen.getByRole("note").textContent).toBe("Offline: showing the pages saved on this device.");
+    // Requests made once the network is back name the workspace that opened.
+    expect(offline.workspace()).toBe("w_1");
   });
 
   it("forgets the snapshot when the server says the session has ended", async () => {
     const local = memoryLocal();
     local.remember({ me: { user: { id: "u_1", name: "Ada" }, workspace: { id: "w", name: "W" } }, pages: [] });
     render(<Workspace api={fakeApi([], null)} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
-    await screen.findByRole("heading", { name: "Sign in with your invite link" });
+    await screen.findByRole("heading", { name: "Sign in" });
     expect(local.recall()).toBeNull();
   });
 
   it("still fails plainly offline with nothing saved, or on a server error", async () => {
     const local = memoryLocal();
     const offline = fakeApi();
-    offline.me = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    offline.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
     const view = render(<Workspace api={offline} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
     expect(await screen.findByText("can't reach the server")).toBeTruthy();
     view.unmount();
     local.remember({ me: { user: { id: "u_1", name: "Ada" }, workspace: { id: "w", name: "W" } }, pages: [] });
     const broken = fakeApi();
-    broken.me = async () => Promise.reject(new ApiError(500, "internal error"));
+    broken.account = async () => Promise.reject(new ApiError(500, "internal error"));
     render(<Workspace api={broken} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
     expect(await screen.findByText("internal error")).toBeTruthy();
   });
 });
 
+describe("positive, accounts", () => {
+  it("signs in with an emailed code from the signed-out view, then opens the workspace", async () => {
+    const api = fakeApi([page({ id: "p_a", title: "Alpha" })], null);
+    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "ada@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    fireEvent.change(await screen.findByLabelText("Sign-in code"), { target: { value: "1234 5678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("link", { name: "Alpha" })).toBeTruthy();
+    expect(api.calls).toEqual(["code ada@example.test", "sign in ada@example.test 12345678"]);
+    expect(api.workspace()).toBe("w_1");
+  });
+
+  it("opens the workspace this device opened last, and remembers the one it opens", async () => {
+    const two = { ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_2", name: "Lab", role: "admin" as const }] };
+    const local = memoryLocal();
+    local.rememberWorkspace("w_2");
+    const api = fakeApi([], two);
+    const view = render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    expect(await screen.findByText("Lab")).toBeTruthy();
+    expect(api.workspace()).toBe("w_2");
+    view.unmount();
+    const first = memoryLocal();
+    render(<Workspace api={fakeApi([], two)} connect={fakeConnector().connect} path="/" navigate={() => {}} local={first} />);
+    expect(await screen.findByText("Studio")).toBeTruthy();
+    expect(first.lastWorkspace()).toBe("w_1");
+  });
+});
+
 describe("negative", () => {
-  it("asks for an invite link when there is no session", async () => {
-    render(<Workspace api={fakeApi([], null)} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
-    expect((await screen.findByRole("heading")).textContent).toBe("Sign in with your invite link");
+  it("asks for an email address when there is no session, and checks it before asking for a code", async () => {
+    const api = fakeApi([], null);
+    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: "not an address" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Enter your email address.");
+    expect(api.calls).toEqual([]);
+  });
+
+  it("explains an account that is in no workspace, and lets it sign out", async () => {
+    const api = fakeApi([], { ...ACCOUNT, workspaces: [] });
+    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    expect((await screen.findByRole("heading")).textContent).toBe("No workspace yet");
+    expect(screen.getByText("ada@example.test")).toBeTruthy();
+    expect(api.workspace()).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(api.calls).toEqual(["signOut"]);
+  });
+
+  it("shows a sign-out that fails from the no-workspace view, and stays there", async () => {
+    const api = fakeApi([], { ...ACCOUNT, workspaces: [] });
+    api.signOut = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("can't reach the server");
+    expect(screen.getByRole("heading").textContent).toBe("No workspace yet");
+  });
+
+  it("doesn't reopen a remembered workspace the account has left", async () => {
+    const local = memoryLocal();
+    local.rememberWorkspace("w_gone");
+    const api = fakeApi([], ACCOUNT);
+    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    expect(await screen.findByText("Studio")).toBeTruthy();
+    expect(api.workspace()).toBe("w_1");
+    expect(local.lastWorkspace()).toBe("w_1");
   });
 
   it("says when the workspace can't load, and when an action fails", async () => {
     const broken = fakeApi();
-    broken.me = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    broken.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
     const view = render(<Workspace api={broken} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
     expect((await screen.findByText("can't reach the server")).className).toBe("problem");
     view.unmount();
@@ -183,11 +249,11 @@ describe("negative", () => {
     api.createPage = async () => Promise.reject(new ApiError(401, "sign in first"));
     render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
-    expect((await screen.findByRole("heading")).textContent).toBe("Sign in with your invite link");
+    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
     cleanup();
     const { api: other } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-    expect((await screen.findByRole("heading")).textContent).toBe("Sign in with your invite link");
+    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
     expect(other.calls).toEqual(["signOut"]);
   });
 
@@ -237,14 +303,14 @@ describe("edge cases", () => {
   it("ignores the first load if it finishes after unmounting", async () => {
     const api = fakeApi();
     let finish = () => {};
-    api.me = () => new Promise((r) => (finish = () => r({ user: { id: "u", name: "A" }, workspace: { id: "w", name: "W" } })));
+    api.account = () => new Promise((r) => (finish = () => r(ACCOUNT)));
     const view = render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
     view.unmount();
     finish();
     await new Promise((r) => setTimeout(r, 0));
     const failing = fakeApi();
     let fail = () => {};
-    failing.me = () => new Promise((_, reject) => (fail = () => reject(new ApiError(401, "x"))));
+    failing.account = () => new Promise((_, reject) => (fail = () => reject(new ApiError(401, "x"))));
     render(<Workspace api={failing} connect={fakeConnector().connect} path="/" navigate={() => {}} />).unmount();
     fail();
     await new Promise((r) => setTimeout(r, 0));

@@ -3,6 +3,7 @@ import { RefStore } from "@workspace/editor/tiptap";
 import { localName, notSchema, ofUser, type LocalServices } from "../offline/local.ts";
 import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
 import { ApiError, type Api, type Me, type Page } from "./api.ts";
+import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
@@ -17,8 +18,16 @@ export type WorkspaceProps = { api: Api; connect: Connect; path: string; navigat
 /** Local copies are keyed by this, so a copy made under an older schema is never mounted. */
 export const SCHEMA = schemaFingerprint();
 
-/** `offline`: the server couldn't be reached, so the workspace opened from what this device saved last time. */
-type Load = { state: "loading" } | { state: "signed-out" } | { state: "failed"; message: string } | { state: "ready"; me: Me; offline?: boolean };
+/**
+ * `offline`: the server couldn't be reached, so the workspace opened from what this device saved last time.
+ * `no-workspace`: signed in, but a member of no workspace yet.
+ */
+type Load =
+  | { state: "loading" }
+  | { state: "signed-out" }
+  | { state: "no-workspace"; email: string }
+  | { state: "failed"; message: string }
+  | { state: "ready"; me: Me; offline?: boolean };
 
 export const pagePath = (id: string) => `/p/${encodeURIComponent(id)}`;
 export function pageIdOf(path: string): string | null {
@@ -79,29 +88,36 @@ export function Workspace({ api, connect, path, navigate, local }: WorkspaceProp
     setPages(await api.listPages());
   }, [api]);
 
+  // Bumped to load again, after signing in.
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
-    api
-      .me()
-      .then(async (me) => {
-        const list = await api.listPages();
-        if (!live) return;
-        setPages(list);
-        setLoad({ state: "ready", me });
-      })
-      .catch((e: unknown) => {
-        if (!live) return;
-        if (e instanceof ApiError && e.status === 401) return signedOut();
-        const saved = e instanceof ApiError && e.status === 0 ? local?.recall() : null;
-        if (saved) {
-          setPages(saved.pages);
-          setLoad({ state: "ready", me: saved.me, offline: true });
-        } else setLoad({ state: "failed", message: (e as Error).message });
-      });
+    (async () => {
+      const account = await api.account();
+      // The workspace opened last on this device, if the account is still in it; otherwise the first.
+      const last = local?.lastWorkspace();
+      const chosen = account.workspaces.find((w) => w.id === last) ?? account.workspaces[0];
+      if (chosen === undefined) return live && setLoad({ state: "no-workspace", email: account.user.email });
+      api.useWorkspace(chosen.id);
+      local?.rememberWorkspace(chosen.id);
+      const list = await api.listPages();
+      if (!live) return;
+      setPages(list);
+      setLoad({ state: "ready", me: { user: { id: account.user.id, name: account.user.name ?? account.user.email }, workspace: { id: chosen.id, name: chosen.name } } });
+    })().catch((e: unknown) => {
+      if (!live) return;
+      if (e instanceof ApiError && e.status === 401) return signedOut();
+      const saved = e instanceof ApiError && e.status === 0 ? local?.recall() : null;
+      if (saved) {
+        api.useWorkspace(saved.me.workspace.id);
+        setPages(saved.pages);
+        setLoad({ state: "ready", me: saved.me, offline: true });
+      } else setLoad({ state: "failed", message: (e as Error).message });
+    });
     return () => {
       live = false;
     };
-  }, [api, local, signedOut]);
+  }, [api, local, signedOut, attempt]);
 
   const act = (work: () => Promise<void>) => () => {
     setError(null);
@@ -124,6 +140,7 @@ export function Workspace({ api, connect, path, navigate, local }: WorkspaceProp
     await api.signOut();
     // Nothing of this person's pages stays on the device after they sign out.
     if (load.state === "ready") await local?.purge(ofUser(load.me.user.id));
+    api.useWorkspace(null);
     signedOut();
   });
 
@@ -138,9 +155,32 @@ export function Workspace({ api, connect, path, navigate, local }: WorkspaceProp
   }
   if (load.state === "signed-out") {
     return (
+      <SignIn
+        api={api}
+        title="Sign in"
+        intro={<p>Enter your email address, and we'll send you a code to sign in with. New here? Open the invite link you were sent.</p>}
+        onSignedIn={() => {
+          setLoad({ state: "loading" });
+          setAttempt((n) => n + 1);
+        }}
+      />
+    );
+  }
+  if (load.state === "no-workspace") {
+    return (
       <main className="page narrow">
-        <h1>Sign in with your invite link</h1>
-        <p>This workspace is invite-only for now. Open the invite link you were sent to sign in.</p>
+        <h1>No workspace yet</h1>
+        <p>
+          You're signed in as <strong>{load.email}</strong>, but you aren't in a workspace. Open an invite link to join one.
+        </p>
+        <button type="button" className="link" onClick={signOut}>
+          Sign out
+        </button>
+        {error === null ? null : (
+          <p className="problem" role="alert">
+            {error}
+          </p>
+        )}
       </main>
     );
   }

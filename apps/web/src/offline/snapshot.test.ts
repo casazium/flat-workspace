@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SNAPSHOT_KEY, storageSnapshots, type Snapshot } from "./local.ts";
+import { SNAPSHOT_KEY, storageSnapshots, WORKSPACE_KEY, type Snapshot } from "./local.ts";
 
 const SNAP: Snapshot = { me: { user: { id: "u_1", name: "Ada" }, workspace: { id: "w", name: "W" } }, pages: [{ id: "p", parentId: null, title: "P", icon: null, sortKey: "a0000", trashedAt: null }] };
 function memory() {
@@ -16,6 +16,16 @@ describe("positive", () => {
     expect(s.recall()).toEqual(SNAP);
     s.forget();
     expect(s.recall()).toBeNull();
+  });
+
+  it("remembers the workspace opened last, apart from the snapshot", () => {
+    const { map, storage } = memory();
+    const s = storageSnapshots(storage);
+    expect(s.lastWorkspace()).toBeNull();
+    s.rememberWorkspace("w_2");
+    expect(map.get(WORKSPACE_KEY)).toBe("w_2");
+    s.forget();
+    expect(s.lastWorkspace()).toBe("w_2");
   });
 });
 
@@ -48,6 +58,10 @@ describe("negative", () => {
     expect(() => throwing.remember(SNAP)).not.toThrow();
     expect(throwing.recall()).toBeNull();
     expect(() => throwing.forget()).not.toThrow();
+    expect(() => throwing.rememberWorkspace("w")).not.toThrow();
+    expect(throwing.lastWorkspace()).toBeNull();
+    none.rememberWorkspace("w");
+    expect(none.lastWorkspace()).toBeNull();
   });
 });
 
@@ -58,5 +72,13 @@ describe("edge cases", () => {
     s.remember(SNAP);
     s.remember({ ...SNAP, pages: [] });
     expect(s.recall()!.pages).toEqual([]);
+  });
+
+  it("keeps only the latest workspace, whatever its id looks like", () => {
+    const { storage } = memory();
+    const s = storageSnapshots(storage);
+    s.rememberWorkspace("w_1");
+    s.rememberWorkspace("w é/2");
+    expect(s.lastWorkspace()).toBe("w é/2");
   });
 });

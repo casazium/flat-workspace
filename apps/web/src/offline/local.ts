@@ -22,6 +22,9 @@ export type LocalServices = {
   remember: (snapshot: Snapshot) => void;
   recall: () => Snapshot | null;
   forget: () => void;
+  /** The workspace this device opened last, so the next visit opens it again (switching arrives in M2 PR 10c). */
+  lastWorkspace: () => string | null;
+  rememberWorkspace: (id: string) => void;
 };
 
 export const LOAD_TIMEOUT_MS = 3_000;
@@ -79,10 +82,27 @@ export const ofUser = (userId: string) => (name: string) => name.startsWith(`${L
 export const notSchema = (fingerprint: string) => (name: string) => name.slice(LOCAL_PREFIX.length).split(":")[1] !== fingerprint;
 
 export const SNAPSHOT_KEY = `${LOCAL_PREFIX}snapshot`;
+export const WORKSPACE_KEY = `${LOCAL_PREFIX}workspace`;
 
 /** The snapshot kept in localStorage. Storage may be missing or full; then the workspace just needs the network. */
-export function storageSnapshots(storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined): Pick<LocalServices, "remember" | "recall" | "forget"> {
+export function storageSnapshots(
+  storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined,
+): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace"> {
   return {
+    lastWorkspace: () => {
+      try {
+        return storage?.getItem(WORKSPACE_KEY) ?? null;
+      } catch {
+        return null;
+      }
+    },
+    rememberWorkspace: (id) => {
+      try {
+        storage?.setItem(WORKSPACE_KEY, id);
+      } catch {
+        // The first workspace opens next time instead.
+      }
+    },
     remember: (snapshot) => {
       try {
         storage?.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
