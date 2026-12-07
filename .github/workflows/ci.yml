@@ -1,19 +1,30 @@
 name: CI
 
+# Minutes on this private repo are billed past the org's free 2,000 a month (docs/decisions/0019-ci-minutes.md), so:
+# - pull requests are tested, and main isn't again after a merge: PRs merge one at a time onto an up-to-date main, so
+#   the PR's run already tested the same tree. The weekly run tests main in full, from a clean cache;
+# - a newer push to a pull request cancels its older run;
+# - changes to docs alone run nothing;
+# - turbo replays the tests of packages whose inputs, and their dependencies', haven't changed (turbo.json);
+# - the formula suite and the editor spike's browser benchmarks run only when something they depend on changed.
 on:
-  push:
-    branches: [main]
   pull_request:
-  # Weekly, the formula suite runs whatever changed (see the formula job), so nothing it depends on drifts unnoticed.
+    paths-ignore: ["docs/**", "**/*.md"]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
 jobs:
   check:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -27,33 +38,42 @@ jobs:
       - run: pnpm test-policy
       - run: pnpm boundaries
       - run: pnpm typecheck
-      - name: Start Spike B's Postgres (logical replication) and PowerSync service
-        run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait
-      # The formula package runs in its own job below: its fuel-table benchmarks take most of ten minutes.
-      - run: pnpm exec turbo run test --filter='!@workspace/formula'
-
-  # Better Auth's own advisory list, checked against the versions pinned in pnpm-lock.yaml (decision 0018): the public
-  # advisory databases lag it by weeks, so `pnpm audit` would miss them. Weekly on the schedule, and on every push and
-  # pull request, since it needs no install and takes seconds. A failure means: read the advisory, then upgrade.
-  advisories:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .nvmrc
+      # Better Auth's own advisory list against the versions in pnpm-lock.yaml (decision 0018): the public databases lag
+      # it by weeks. Here rather than in a job of its own, which would cost a minute's rounding on every run.
       - run: node tools/advisories/src/bin.ts
         env:
           GH_TOKEN: ${{ github.token }}
+      - name: Restore turbo's test results
+        uses: actions/cache@v6
+        with:
+          path: .turbo/cache
+          key: turbo-${{ github.sha }}
+          restore-keys: turbo-
+      # The weekly run ignores the cache, so every suite runs at least once a week whatever turbo thinks.
+      - name: Decide which suites run
+        id: plan
+        env:
+          FORCE: ${{ github.event_name == 'schedule' && '--force' || '' }}
+        run: |
+          echo "force=$FORCE" >> "$GITHUB_OUTPUT"
+          status=$(pnpm exec turbo run test --filter='!@workspace/formula' $FORCE --dry=json | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{const t=JSON.parse(s).tasks.find((t)=>t.taskId==="@spikes/row-sync#test");console.log(t?.cache.status??"MISS")})')
+          echo "Row-sync spike: $status" >> "$GITHUB_STEP_SUMMARY"
+          # The PowerSync service is only for the row-sync spike's tests; everything else needs only Postgres.
+          if [ "$status" = HIT ]; then echo "services=postgres" >> "$GITHUB_OUTPUT"; else echo "services=postgres powersync" >> "$GITHUB_OUTPUT"; fi
+      - name: Start Postgres (logical replication), and PowerSync if the row-sync spike's tests run
+        run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait ${{ steps.plan.outputs.services }}
+      # The formula package runs in its own job below.
+      - run: pnpm exec turbo run test --filter='!@workspace/formula' ${{ steps.plan.outputs.force }} --summarize
+      - name: Report what ran
+        if: always()
+        run: |
+          [ -d .turbo/runs ] || exit 0
+          node -e 'const fs=require("fs");const dir=".turbo/runs";const f=fs.readdirSync(dir).map((n)=>dir+"/"+n).sort((a,b)=>fs.statSync(b).mtimeMs-fs.statSync(a).mtimeMs)[0];const t=JSON.parse(fs.readFileSync(f,"utf8")).tasks.filter((t)=>t.task==="test");console.log("| Suite | Result |\n| --- | --- |\n"+t.map((t)=>`| ${t.package} | ${t.cache.status==="HIT"?"replayed (unchanged)":"ran"} |`).join("\n"))' >> "$GITHUB_STEP_SUMMARY"
 
   formula:
     runs-on: ubuntu-latest
-    # The suite itself takes about 19 minutes on a hosted runner, most of it in the fuel-table benchmarks, so it runs
-    # only when something it depends on changed, on the weekly schedule, or when started by hand. The job always
-    # reports, so a required check is never left waiting; its typecheck runs in the check job either way.
+    # The suite takes about 19 minutes on a hosted runner, most of it in the fuel-table benchmarks, so it runs only when
+    # something it depends on changed, weekly, or by hand. Its typecheck runs in the check job either way.
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
@@ -63,20 +83,12 @@ jobs:
         id: scope
         env:
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.sha }}
         run: |
-          if [ "$EVENT" = schedule ] || [ "$EVENT" = workflow_dispatch ]; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          # A new branch pushed to main has no "before" commit: run, to be safe.
-          if [ -z "$BASE" ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then echo "run=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          changed=$(git diff --name-only "$(git merge-base "$BASE" "$HEAD")" "$HEAD")
-          echo "$changed"
-          if echo "$changed" | grep -qE '^(packages/(formula|schema)/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.nvmrc$|tsconfig\.base\.json$|vitest\.shared\.ts$|turbo\.json$|\.github/workflows/ci\.yml$)'; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "Nothing the formula package depends on changed; skipping its suite." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          run=$(tools/ci/changed.sh '^(packages/(formula|schema)/|package\.json$|pnpm-lock\.yaml$|pnpm-workspace\.yaml$|\.nvmrc$|tsconfig\.base\.json$|vitest\.shared\.ts$|turbo\.json$|\.github/workflows/ci\.yml$)')
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ "$run" = false ]; then echo "Nothing the formula package depends on changed; skipping its suite." >> "$GITHUB_STEP_SUMMARY"; fi
       - if: steps.scope.outputs.run == 'true'
         uses: pnpm/action-setup@v6
       - if: steps.scope.outputs.run == 'true'
@@ -90,7 +102,6 @@ jobs:
         run: pnpm --filter @workspace/formula test
 
   e2e:
-    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # The web app's end-to-end tests run all three services against this Postgres (apps/web/e2e/stack.ts).
@@ -105,12 +116,34 @@ jobs:
         options: --health-cmd "pg_isready -U spike -d app" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # The editor spike's browser benchmarks (in three browsers) only when the editor or the spike changed, or weekly.
+      - name: Decide whether the editor spike's benchmarks run
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.sha }}
+        run: |
+          bench=$(tools/ci/changed.sh '^(spikes/editor-bench/|packages/(editor|schema)/|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)')
+          echo "bench=$bench" >> "$GITHUB_OUTPUT"
+          if [ "$bench" = true ]; then echo "browsers=chromium webkit firefox" >> "$GITHUB_OUTPUT"; else echo "browsers=chromium webkit" >> "$GITHUB_OUTPUT"; fi
+          if [ "$bench" = false ]; then echo "The editor and its spike didn't change; skipping the spike's benchmarks." >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm --filter @spikes/editor-bench exec playwright install --with-deps chromium webkit firefox
-      - run: pnpm --filter @spikes/editor-bench e2e
+      # Browsers are downloaded once per Playwright version; their system libraries are still installed each run.
+      - name: Restore Playwright's browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ steps.scope.outputs.browsers }}
+          restore-keys: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+      - run: pnpm --filter @workspace/web exec playwright install --with-deps ${{ steps.scope.outputs.browsers }}
+      - if: steps.scope.outputs.bench == 'true'
+        run: pnpm --filter @spikes/editor-bench e2e
       - run: pnpm --filter @workspace/web e2e
