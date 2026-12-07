@@ -13,7 +13,7 @@ export function newWorkspace(seed = false, name = "E2E Studio"): { workspaceId: 
   const out = execFileSync("node", ["src/admin/bin.ts", "invite", workspaceId, ...name.split(" "), "--uses", "10", "--role", "member"], { cwd: `${root}apps/server`, env, encoding: "utf8" });
   const link = /link:\s+(\S+)/.exec(out)?.[1];
   if (link === undefined) throw new Error(`no invite link in: ${out}`);
-  if (seed) execFileSync("node", ["src/seed/bin.ts", workspaceId], { cwd: `${root}apps/sync`, env: { ...env, SEED_SYNC_URL: "ws://127.0.0.1:4322" }, encoding: "utf8" });
+  if (seed) execFileSync("node", ["src/seed/bin.ts", workspaceId], { cwd: `${root}apps/sync`, env, encoding: "utf8" });
   return { workspaceId, invite: new URL(link).pathname + new URL(link).hash };
 }
 

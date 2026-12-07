@@ -58,14 +58,15 @@ describe("positive", () => {
     await prod.close();
   });
 
-  it("issues a sync token for the user, workspace and name, which apps/sync's check accepts", async () => {
+  it("issues a sync token for the user and name, naming no workspace, which apps/sync's check accepts", async () => {
     const cookie = await signIn("w_studio", "Grace");
     const me = (await call(cookie, "GET", "/api/me")).json<{ user: { id: string } }>();
     const res = await call(cookie, "POST", "/api/session/token");
     expect(res.statusCode).toBe(200);
     const { token, expiresAt } = res.json<{ token: string; expiresAt: string }>();
     const claims = verifyToken(token, { secret: DEV_SECRET });
-    expect(claims).toMatchObject({ sub: me.user.id, ws: "w_studio", name: "Grace" });
+    expect(claims).toMatchObject({ sub: me.user.id, name: "Grace" });
+    expect(JSON.parse(Buffer.from(token.split(".")[1]!, "base64url").toString("utf8"))).not.toHaveProperty("ws");
     expect(claims.exp - claims.iat).toBe(SYNC_TOKEN_S);
     expect(Date.parse(expiresAt)).toBe(claims.exp * 1000);
   });

@@ -4,7 +4,7 @@ import { AUDIENCE, bearer, checkSecret, DEV_SECRET, issueToken, MAX_LIFETIME_S, 
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 const secret = DEV_SECRET;
-const alice = { sub: "u_alice", ws: "w_studio", name: "Alice" };
+const alice = { sub: "u_alice", name: "Alice" };
 const issue = (identity = alice, extra: { lifetimeS?: number; now?: number; audience?: string; secret?: string } = {}) => issueToken(identity, { secret, now: NOW, ...extra });
 const verify = (token: string, extra: { now?: number; audience?: string; secret?: string } = {}) => verifyToken(token, { secret, now: NOW, ...extra });
 const decode = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>;
@@ -17,8 +17,9 @@ const forge = (payload: object, header: object = { alg: "HS256", typ: "JWT" }) =
 const valid = { ...alice, aud: AUDIENCE, iat: NOW / 1000, exp: NOW / 1000 + 900 };
 
 describe("positive", () => {
-  it("round-trips the user, workspace, name, audience and times", () => {
+  it("round-trips the user, name, audience and times, and names no workspace", () => {
     expect(verify(issue())).toEqual(valid);
+    expect(decode(issue().split(".")[1]!)).not.toHaveProperty("ws");
   });
 
   it("puts the algorithm and key id in the header", () => {
@@ -39,7 +40,7 @@ describe("negative", () => {
   it("rejects another secret, a tampered payload, another audience and an expired token", () => {
     expect(() => verify(issue(alice, { secret: "y".repeat(40) }))).toThrow("bad signature");
     const [h, , s] = issue().split(".");
-    expect(() => verify(`${h}.${Buffer.from(JSON.stringify({ ...valid, ws: "w_other" })).toString("base64url")}.${s}`)).toThrow("bad signature");
+    expect(() => verify(`${h}.${Buffer.from(JSON.stringify({ ...valid, sub: "u_mallory" })).toString("base64url")}.${s}`)).toThrow("bad signature");
     expect(() => verify(issue(alice, { audience: "other" }))).toThrow("wrong audience");
     expect(() => verify(issue(alice, { lifetimeS: 60 }), { now: NOW + 61_000 })).toThrow("expired");
   });
@@ -51,7 +52,6 @@ describe("negative", () => {
 
   it("rejects signed tokens whose claims are missing or malformed", () => {
     expect(() => verify(forge({ ...valid, sub: "" }))).toThrow("missing subject");
-    expect(() => verify(forge({ ...valid, ws: "two words" }))).toThrow("missing workspace");
     expect(() => verify(forge({ ...valid, name: " " }))).toThrow("missing name");
     expect(() => verify(forge({ ...valid, exp: "later" }))).toThrow("missing iat or exp");
     expect(() => verify(forge({ ...valid, iat: NOW / 1000 + 120 }))).toThrow("issued in the future");
@@ -65,7 +65,7 @@ describe("negative", () => {
 
   it("refuses to issue for bad identities and lifetimes", () => {
     expect(() => issue({ ...alice, sub: "a b" })).toThrow(RangeError);
-    expect(() => issue({ ...alice, ws: "" })).toThrow(RangeError);
+    expect(() => issue({ ...alice, sub: "" })).toThrow(RangeError);
     expect(() => issue({ ...alice, name: "" })).toThrow(RangeError);
     expect(() => issue({ ...alice, name: "line\nbreak" })).toThrow(RangeError);
     expect(() => issue(alice, { lifetimeS: 0 })).toThrow(RangeError);
@@ -109,6 +109,12 @@ describe("edge cases", () => {
 
   it("returns only the known claims, dropping anything extra a signer added", () => {
     expect(verify(forge({ ...valid, admin: true }))).toEqual(valid);
+  });
+
+  it("accepts a token from before M2 PR 6a, and drops the workspace it names", () => {
+    // M1's tokens carried a workspace; one still live after a deploy verifies, and the claim can't reach a caller.
+    expect(verify(forge({ ...valid, ws: "w_studio" }))).toEqual(valid);
+    expect(verify(forge({ ...valid, ws: "two words" }))).toEqual(valid);
   });
 
   it("accepts a secret of exactly the minimum length", () => {

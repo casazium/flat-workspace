@@ -16,7 +16,7 @@ Staging data is for trying the product. Don't put real data in it.
    - **Base Directory:** `/`
    - **Docker Compose Location:** `/deploy/coolify/docker-compose.yml`
 2. Under **Domains**, attach the domain to the **web** service with port 80, for example `https://staging.example.com:80`. The `:80` tells the proxy which container port to use; partners still open the plain https address.
-3. Under **Environment Variables**, set `PUBLIC_URL` to the same https address without a port, for example `https://staging.example.com`. Coolify generates `SERVICE_PASSWORD_POSTGRES`, `SERVICE_PASSWORD_64_TOKEN` and `SERVICE_PASSWORD_64_AUTH` itself; keep them. `POSTMARK_SERVER_TOKEN` and `MAIL_FROM` can stay empty until sign-in by code is set up (M2 PR 7): sign-in mail is then off.
+3. Under **Environment Variables**, set `PUBLIC_URL` to the same https address without a port, for example `https://staging.example.com`. Coolify generates `SERVICE_PASSWORD_POSTGRES`, `SERVICE_PASSWORD_64_TOKEN` and `SERVICE_PASSWORD_64_AUTH` itself; keep them. Set `POSTMARK_SERVER_TOKEN` and `MAIL_FROM` too: signing in takes a code mailed by Postmark, and with them empty, sign-in mail is off and nobody can sign in (M2 PR 7 adds the domain records and checks them).
 4. Deploy.
 
 Both services run the database migrations when they start; a lock keeps them from racing.
@@ -32,11 +32,11 @@ Both services run the database migrations when they start; a lock keeps them fro
 Run these in the containers, from Coolify's terminal for the resource if your version has one, or over SSH on the server with `docker exec` (find the container names with `docker ps`):
 
 ```bash
-node apps/server/src/admin/bin.ts invite w_acme "Acme Studio" --days 30   # in the server container
+node apps/server/src/admin/bin.ts invite w_acme "Acme Studio" --days 30 --role owner   # in the server container
 node apps/sync/src/seed/bin.ts w_acme                                     # in the sync container
 ```
 
-The first command creates the workspace and prints an invite link; send it privately. The second fills the empty workspace with demo pages.
+The first command creates the workspace and prints an invite link for its first owner; send it privately. Later invites can use `--role admin` or `--role member`. The second fills the empty workspace with demo pages.
 
 To revoke a link, run this in the server container:
 

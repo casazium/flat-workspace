@@ -18,9 +18,20 @@ export async function until(condition: () => boolean | Promise<boolean>, label: 
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const WORKSPACE = "w_test";
-/** A token for a user of the test workspace, signed with the development secret the test servers use. */
-export const token = (user = "alice", lifetimeS = 600, extra: { ws?: string; now?: number; secret?: string } = {}) =>
-  issueToken({ sub: user, ws: extra.ws ?? WORKSPACE, name: `User ${user}` }, { secret: extra.secret ?? DEV_SECRET, lifetimeS, ...(extra.now === undefined ? {} : { now: extra.now }) });
+/** A token for a user, signed with the development secret the test servers use. It names no workspace. */
+export const token = (user = "alice", lifetimeS = 600, extra: { now?: number; secret?: string } = {}) =>
+  issueToken({ sub: user, name: `User ${user}` }, { secret: extra.secret ?? DEV_SECRET, lifetimeS, ...(extra.now === undefined ? {} : { now: extra.now }) });
+
+/** An account and its membership in a workspace (both created if needed); `removed` marks a member who left. */
+export async function memberRow(pool: pg.Pool, userId: string, role: "owner" | "admin" | "member" | "guest", workspace = WORKSPACE, removed = false): Promise<void> {
+  await pool.query("INSERT INTO app.workspace (id, name) VALUES ($1, $1) ON CONFLICT DO NOTHING", [workspace]);
+  await pool.query(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ($1, '', $1 || '@example.test', true) ON CONFLICT DO NOTHING`, [userId]);
+  await pool.query(
+    `INSERT INTO app.workspace_member (workspace_id, user_id, role, removed_at) VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END)
+     ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, removed_at = excluded.removed_at`,
+    [workspace, userId, role, removed],
+  );
+}
 
 /** The page row a body belongs to, in a workspace (created if needed). */
 export async function pageRow(pool: pg.Pool, id: string, workspace = WORKSPACE, trashed = false): Promise<void> {

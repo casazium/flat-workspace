@@ -26,13 +26,21 @@ afterEach(async () => {
   await server.stop();
 });
 
-async function start(): Promise<void> {
+/** `userless`: users whose connections lose their user once connected, as a read-only link's will have none (PR 12). */
+async function start(userless: string[] = []): Promise<void> {
   received = [];
   server = await startPageServer({
     pool,
     tokenSecret: DEV_SECRET,
     access: () => "edit",
-    extensions: [{ beforeHandleAwareness: async ({ states, removedClients }) => void received.push([...states.keys(), ...[...removedClients].map((c) => -c)]) }],
+    extensions: [
+      {
+        connected: async ({ context }) => {
+          if (userless.includes(context.userId)) delete context.userId;
+        },
+        beforeHandleAwareness: async ({ states, removedClients }) => void received.push([...states.keys(), ...[...removedClients].map((c) => -c)]),
+      },
+    ],
   });
 }
 function open(id: string, user: string): PageHandle {
@@ -102,6 +110,29 @@ describe("negative", () => {
     await until(() => received.some((ids) => ids.includes(-alice.doc.clientID)), "the server receives the forged removal");
     mallory.provider.setAwarenessField("cursor", { anchor: 4, head: 4 });
     await until(() => (stateOf(bob, mallory)?.["cursor"] as { anchor?: number } | undefined)?.anchor === 4, "a later update from mallory arrives");
+    expect(stateOf(bob, alice)).toBeDefined();
+  });
+});
+
+describe("negative, connections without a user", () => {
+  it("refuses presence from a connection without a user, and its removals too", async () => {
+    await start(["viewer"]);
+    const id = await newPage(pool);
+    const viewer = open(id, "viewer");
+    const alice = open(id, "alice");
+    const bob = open(id, "bob");
+    await until(() => [viewer, alice, bob].every((h) => h.status === "open"), "all open");
+    alice.provider.setAwarenessField("cursor", { anchor: 1, head: 1 });
+    await until(() => stateOf(bob, alice) !== undefined, "bob sees alice");
+    viewer.provider.setAwarenessField("cursor", { anchor: 5, head: 5 });
+    // The viewer's state did reach the server, so the check below can fail.
+    await until(() => received.some((ids) => ids.includes(viewer.doc.clientID)), "the server receives the viewer's presence");
+    alice.provider.setAwarenessField("cursor", { anchor: 2, head: 2 });
+    await until(() => (stateOf(bob, alice)?.["cursor"] as { anchor?: number } | undefined)?.anchor === 2, "a later update from alice arrives");
+    expect(stateOf(bob, viewer)).toBeUndefined();
+    // Nor can it remove anyone's presence, its own included.
+    viewer.provider.awareness!.setLocalState(null);
+    await until(() => received.some((ids) => ids.includes(-viewer.doc.clientID)), "the server receives the viewer's removal");
     expect(stateOf(bob, alice)).toBeDefined();
   });
 });

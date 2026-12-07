@@ -1,14 +1,60 @@
+import { bodyAccess, makeWorld, viewOf, type Member, type Page, type Role } from "@workspace/access";
 import type pg from "pg";
 import type { Access, Identity } from "./server.ts";
 
 /**
- * M1's access rule (docs/design/m1-editor.md, PR 4): a member of a workspace may edit any page in it that isn't in the
- * trash. M2 replaces this with roles, page sharing and guests; the server still decides, never the client.
+ * Who may open a page's body (docs/design/m2-sync.md, "Page bodies"; M2 PR 6a): `packages/access` decides, from the
+ * user's membership and role in the page's workspace, never from the token, which names only the user. Owners, admins
+ * and members edit; guests see what is shared with them; removed members and strangers get nothing; a trashed page's
+ * body is closed to everyone.
+ *
+ * It loads only what the decision reads: the page and its ancestors (a share on any of them reaches the page) and the
+ * user's own membership row. Shares, Private pages and page creators arrive with their columns in PR 8; until then
+ * every page is a workspace page with no shares, so a guest gets nothing.
  */
-export function workspaceAccess(pool: pg.Pool): (identity: Identity, pageId: string) => Promise<Access> {
-  return async ({ workspaceId }, pageId) => {
-    const res = await pool.query<{ workspace_id: string; trashed: boolean }>("SELECT workspace_id, trashed_at IS NOT NULL AS trashed FROM app.page WHERE id = $1", [pageId]);
-    const page = res.rows[0];
-    return page !== undefined && page.workspace_id === workspaceId && !page.trashed ? "edit" : "none";
-  };
+
+/** Deeper than any real tree; a longer chain means a cycle the server failed to prevent, and stops the walk. */
+export const MAX_DEPTH = 1_000;
+
+type PageRow = { id: string; workspace_id: string; parent_id: string | null; title: string; icon: string | null; sort_key: string; trashed_at: Date | null };
+
+export async function loadPageAccess(pool: pg.Pool, userId: string, pageId: string): Promise<Access> {
+  const chain = await pool.query<PageRow>(
+    `WITH RECURSIVE up (id, workspace_id, parent_id, title, icon, sort_key, trashed_at, depth) AS (
+       SELECT id, workspace_id, parent_id, title, icon, sort_key, trashed_at, 1 FROM app.page WHERE id = $1
+       UNION ALL
+       SELECT p.id, p.workspace_id, p.parent_id, p.title, p.icon, p.sort_key, p.trashed_at, up.depth + 1
+       FROM app.page p JOIN up ON p.id = up.parent_id WHERE up.depth < $2
+     )
+     SELECT id, workspace_id, parent_id, title, icon, sort_key, trashed_at FROM up`,
+    [pageId, MAX_DEPTH],
+  );
+  const page = chain.rows[0];
+  if (page === undefined) return "none";
+  const membership = await pool.query<{ role: Role; removed: boolean }>(
+    "SELECT role, removed_at IS NOT NULL AS removed FROM app.workspace_member WHERE workspace_id = $1 AND user_id = $2",
+    [page.workspace_id, userId],
+  );
+  const pages: Page[] = chain.rows
+    // A parent in another workspace would be corrupt data; it can't lend access across workspaces.
+    .filter((row) => row.workspace_id === page.workspace_id)
+    .map((row) => ({
+      id: row.id,
+      workspaceId: row.workspace_id,
+      scope: "workspace",
+      ownerId: null,
+      createdBy: null,
+      parentId: row.parent_id,
+      title: row.title,
+      icon: row.icon,
+      sortKey: row.sort_key,
+      trashedAt: row.trashed_at === null ? null : row.trashed_at.toISOString(),
+    }));
+  const members: Member[] = membership.rows.map((m) => ({ workspaceId: page.workspace_id, userId, role: m.role, removed: m.removed }));
+  return bodyAccess(viewOf(makeWorld({ pages, members })), userId, pageId);
+}
+
+/** The access check `startPageServer` takes, over Postgres. */
+export function memberAccess(pool: pg.Pool): (identity: Identity, pageId: string) => Promise<Access> {
+  return ({ userId }, pageId) => loadPageAccess(pool, userId, pageId);
 }

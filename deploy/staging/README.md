@@ -24,13 +24,15 @@ Caddy gets a Let's Encrypt certificate for the name on first start. Both service
 ## Invite a partner and seed demo pages
 
 ```bash
-docker compose exec server node apps/server/src/admin/bin.ts invite w_acme "Acme Studio" --days 30
+docker compose exec server node apps/server/src/admin/bin.ts invite w_acme "Acme Studio" --days 30 --role owner
 docker compose exec sync node apps/sync/src/seed/bin.ts w_acme
 ```
 
-The first command creates the workspace and prints an invite link. Send the link privately: anyone who has it can join that workspace until it expires.
+The first command creates the workspace and prints an invite link. Send the link privately: anyone who has it can join that workspace until it expires. Use `--role admin` or `--role member` for invites after the first owner's.
 
-The second command fills the empty workspace with a few demo pages. It writes them through the sync service, so the update gate checks them.
+Joining signs in with a code mailed by Postmark, so `POSTMARK_SERVER_TOKEN` and `MAIL_FROM` must be set in `.env` first (M2 PR 7 adds the domain records and checks them). Without them, sign-in mail is off and nobody can sign in.
+
+The second command fills the empty workspace with a few demo pages. It writes them straight into Postgres, after the update gate's whole-document check.
 
 To revoke a link:
 

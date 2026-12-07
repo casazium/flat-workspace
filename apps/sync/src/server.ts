@@ -26,8 +26,8 @@ export const UNREADABLE = 4500;
 
 export type Access = "edit" | "view" | "none";
 
-/** Who is asking, from the verified token. */
-export type Identity = { userId: string; workspaceId: string };
+/** Who is asking, from the verified token: a user, and nothing about what they may reach (M2 PR 6a). */
+export type Identity = { userId: string };
 
 export type ServerOptions = {
   pool: pg.Pool;
@@ -56,7 +56,7 @@ export type ServerOptions = {
 };
 
 /** `generation` is the user's revocation count for this page when access was checked. */
-type Context = { userId?: string; workspaceId?: string; name?: string; exp?: number; generation?: number };
+type Context = { userId?: string; name?: string; exp?: number; generation?: number };
 
 /** A brand-new body: an empty Yjs document, which reads as a page with one empty paragraph. */
 const EMPTY_BODY = Y.encodeStateAsUpdate(new Y.Doc());
@@ -209,10 +209,10 @@ export async function startPageServer(options: ServerOptions) {
       if (isBlocked(claims.sub, documentName)) throw Object.assign(new TokenError("too many rejected updates"), { reason: `${TOO_MANY} too many rejected updates` });
       // Taken before the access check: a revocation from here on is seen in beforeSync, before any content is sent.
       const seen = generation(claims.sub, documentName);
-      const level = await access({ userId: claims.sub, workspaceId: claims.ws }, documentName);
+      const level = await access({ userId: claims.sub }, documentName);
       if (level !== "edit" && level !== "view") throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
       connectionConfig.readOnly = level === "view";
-      return { userId: claims.sub, workspaceId: claims.ws, name: claims.name, exp: claims.exp, generation: seen };
+      return { userId: claims.sub, name: claims.name, exp: claims.exp, generation: seen };
     },
 
     async onLoadDocument({ document, documentName }) {
@@ -317,7 +317,14 @@ export async function startPageServer(options: ServerOptions) {
       if (type === 0) return;
       const state = states.get(document);
       if (!state) throw closing(REJECTED, "page isn't ready");
-      if (connection.readOnly) return;
+      if (connection.readOnly) {
+        // Hocuspocus drops a view-only connection's changes; the gate refuses them too, so a modified client can't
+        // write even if that changes. A handshake that only repeats what the page already holds is fine.
+        if (Y.snapshotContainsUpdate(Y.snapshot(document), payload)) return;
+        metrics.rejected++;
+        noteRejection(context.userId as string, documentName);
+        throw closing(REJECTED, "view only: this connection can't change the page");
+      }
       // A client that reached this copy between fencing and unload must move to the new holder.
       if (state.writer.fenced) throw closing(RESYNC, "page moved to another server");
       if (!document.hasConnection(connection)) throw closing(REVOKED, "connection closed");
@@ -343,9 +350,15 @@ export async function startPageServer(options: ServerOptions) {
     /**
      * Presence carries the identity from the token, never what the client claims (decision 0007 follow-up). Each
      * connection may publish and remove only its own Yjs client's state: the first client id it publishes is its own.
+     * A connection without a user (a read-only link, from PR 12) publishes nothing (M2 PR 6a).
      */
     async beforeHandleAwareness({ states, removedClients, connection, context }) {
-      if (connection === undefined || context?.userId === undefined) return;
+      if (connection === undefined) return;
+      if (typeof context?.userId !== "string") {
+        states.clear();
+        removedClients.clear();
+        return;
+      }
       for (const [clientId, state] of states) {
         const own = presenceOwner.get(connection) ?? clientId;
         presenceOwner.set(connection, own);
