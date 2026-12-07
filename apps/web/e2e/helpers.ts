@@ -1,30 +1,75 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
-import { E2E_DATABASE_URL } from "./stack.ts";
+import { E2E_DATABASE_URL, E2E_MAIL_FILE } from "./stack.ts";
 
 const root = new URL("../../../", import.meta.url).pathname;
 const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321" };
 
-/** A new workspace and an invite to it, made with the server's admin command. Returns the invite's path. */
-export function newWorkspace(seed = false): { workspaceId: string; invite: string } {
+/** A new workspace and an account invite to it, made with the server's admin command. Returns the invite's path. */
+export function newWorkspace(seed = false, name = "E2E Studio"): { workspaceId: string; invite: string } {
   const workspaceId = `w_e2e_${randomBytes(4).toString("hex")}`;
-  const out = execFileSync("node", ["src/admin/bin.ts", "invite", workspaceId, "E2E", "Studio", "--uses", "10"], { cwd: `${root}apps/server`, env, encoding: "utf8" });
+  const out = execFileSync("node", ["src/admin/bin.ts", "invite", workspaceId, ...name.split(" "), "--uses", "10", "--role", "member"], { cwd: `${root}apps/server`, env, encoding: "utf8" });
   const link = /link:\s+(\S+)/.exec(out)?.[1];
   if (link === undefined) throw new Error(`no invite link in: ${out}`);
   if (seed) execFileSync("node", ["src/seed/bin.ts", workspaceId], { cwd: `${root}apps/sync`, env: { ...env, SEED_SYNC_URL: "ws://127.0.0.1:4322" }, encoding: "utf8" });
   return { workspaceId, invite: new URL(link).pathname + new URL(link).hash };
 }
 
-/** Signs a new browser context in through the invite, as `name`. */
-export async function signIn(browser: Browser, invite: string, name: string): Promise<{ context: BrowserContext; page: Page }> {
-  const context = await browser.newContext();
+/** A new address for one person in one test. */
+export const newEmail = (name: string) => `${name.toLowerCase()}-${randomBytes(4).toString("hex")}@e2e.test`;
+
+/**
+ * A browser context with its own client address. apps/server rate-limits sign-in per address, as the proxy reports it
+ * in X-Real-IP; without one, every test would share a single bucket.
+ */
+export async function newContext(browser: Browser): Promise<BrowserContext> {
+  const ip = `10.${randomBytes(3).join(".")}`;
+  return browser.newContext({ extraHTTPHeaders: { "x-real-ip": ip } });
+}
+
+/** The newest sign-in code mailed to `email` after `after` codes had been sent to it, from the development mail file. */
+export async function codeFor(email: string, after = 0, timeoutMs = 10_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const codes = readFileSync(E2E_MAIL_FILE, "utf8")
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as { to: string; subject: string })
+      .filter((m) => m.to === email)
+      .map((m) => /(\d{8})$/.exec(m.subject)?.[1]);
+    if (codes.length > after && codes.at(-1) !== undefined) return codes.at(-1)!;
+    if (Date.now() > deadline) throw new Error(`no sign-in code for ${email}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+/** How many codes have been mailed to `email` so far. */
+export const codesSent = (email: string): number =>
+  readFileSync(E2E_MAIL_FILE, "utf8")
+    .split("\n")
+    .filter((line) => line !== "" && (JSON.parse(line) as { to: string }).to === email).length;
+
+/** Asks for a code on the page's sign-in form and signs in with it. */
+export async function signInWithCode(page: Page, email: string): Promise<void> {
+  const before = codesSent(email);
+  await page.getByLabel("Email").fill(email);
+  await page.getByRole("button", { name: "Send code" }).click();
+  await page.getByLabel("Sign-in code").fill(await codeFor(email, before));
+  await page.getByRole("button", { name: "Sign in" }).click();
+}
+
+/** Signs a new browser context in through the invite with a new address, as `name`. */
+export async function signIn(browser: Browser, invite: string, name: string, email = newEmail(name)): Promise<{ context: BrowserContext; page: Page; email: string }> {
+  const context = await newContext(browser);
   const page = await context.newPage();
   await page.goto(invite);
+  await signInWithCode(page, email);
   await page.getByLabel("Your name").fill(name);
   await page.getByRole("button", { name: "Join" }).click();
   await page.getByRole("navigation", { name: "Pages" }).waitFor();
-  return { context, page };
+  return { context, page, email };
 }
 
 export const editor = (page: Page) => page.locator(".editor .ProseMirror");

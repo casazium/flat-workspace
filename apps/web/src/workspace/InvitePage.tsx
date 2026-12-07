@@ -1,14 +1,76 @@
-import { useState, type FormEvent } from "react";
-import { ApiError, type Api } from "./api.ts";
+import { useEffect, useState, type FormEvent } from "react";
+import { ApiError, type Account, type Api, type Joined } from "./api.ts";
+import { SignIn } from "./SignIn.tsx";
 
 /**
- * Accepting an invite link: /invite#<secret>. The secret stays in the fragment, which browsers never send to a server
- * or put in a Referer, and is only posted once, with the name the person wants others to see.
+ * Joining by invite link: /invite#<secret> (M2 PR 5b; docs/design/m2-sync.md, "Accounts and tokens"). The secret stays
+ * in the fragment, which browsers never send to a server or put in a Referer, and is posted once, to start the
+ * redemption. Then the person signs in with an emailed code (a new address gets an account only during a redemption),
+ * chooses the name others see if they have none yet, and joins.
  */
-export function InvitePage({ api, secret, onSignedIn }: { api: Pick<Api, "acceptInvite">; secret: string; onSignedIn: () => void }) {
+export type InvitePageProps = {
+  api: Pick<Api, "startInvite" | "account" | "requestCode" | "signIn" | "signOut" | "redeemInvite">;
+  secret: string;
+  onJoined: (workspaceId: string) => void;
+};
+
+type Step =
+  | { kind: "starting" }
+  | { kind: "refused"; message: string }
+  | { kind: "sign-in"; invite: Joined }
+  /** `switchable`: they were signed in before opening the link, so they may want another address. */
+  | { kind: "confirm"; invite: Joined; account: Account; switchable: boolean };
+
+const EXPIRED = "This invite link has expired or was already used. Ask for a new one.";
+
+/** The words for a refused start or redemption. */
+export function inviteProblem(error: unknown): string {
+  if (error instanceof ApiError && error.status === 403) return EXPIRED;
+  if (error instanceof ApiError && error.status === 0) return "Can't reach the server. Check your connection and open the link again.";
+  return (error as Error).message;
+}
+
+export function InvitePage({ api, secret, onJoined }: InvitePageProps) {
+  const [step, setStep] = useState<Step>({ kind: "starting" });
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  // The signed-in account, if any, decides what comes next.
+  async function next(invite: Joined, justSignedIn: boolean): Promise<Step | null> {
+    let account: Account;
+    try {
+      account = await api.account();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) return { kind: "sign-in", invite };
+      throw e;
+    }
+    // Someone who has just proved their address and already has a name has nothing left to choose.
+    if (justSignedIn && account.user.name !== null) {
+      await join(undefined);
+      return null;
+    }
+    return { kind: "confirm", invite, account, switchable: !justSignedIn };
+  }
+
+  async function join(chosen: string | undefined) {
+    const joined = await api.redeemInvite(chosen);
+    onJoined(joined.workspace.id);
+  }
+
+  useEffect(() => {
+    if (secret === "") return;
+    let live = true;
+    api
+      .startInvite(secret)
+      .then((invite) => next(invite, false))
+      .then((s) => live && s !== null && setStep(s))
+      .catch((e: unknown) => live && setStep({ kind: "refused", message: inviteProblem(e) }));
+    return () => {
+      live = false;
+    };
+    // Started once per link; `api` doesn't change while the page is open.
+  }, [secret]);
 
   if (secret === "") {
     return (
@@ -18,32 +80,70 @@ export function InvitePage({ api, secret, onSignedIn }: { api: Pick<Api, "accept
       </main>
     );
   }
+  if (step.kind === "starting") return <main className="page narrow">Checking the invite…</main>;
+  if (step.kind === "refused") {
+    return (
+      <main className="page narrow">
+        <h1>Can't use this invite</h1>
+        <p className="problem" role="alert">
+          {step.message}
+        </p>
+      </main>
+    );
+  }
+  if (step.kind === "sign-in") {
+    const { invite } = step;
+    return (
+      <SignIn
+        api={api}
+        title={`Join ${invite.workspace.name}`}
+        intro={<p>Enter your email address, and we'll send you a code to sign in with. Your account is made when you join.</p>}
+        onSignedIn={() => {
+          next(invite, true)
+            .then((s) => s !== null && setStep(s))
+            .catch((e: unknown) => setStep({ kind: "refused", message: inviteProblem(e) }));
+        }}
+      />
+    );
+  }
 
+  const { invite, account, switchable } = step;
+  const needsName = account.user.name === null;
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (name.trim() === "") {
-      setError("Enter the name others will see.");
-      return;
-    }
+    if (needsName && name.trim() === "") return setError("Enter the name others will see.");
     setBusy(true);
     setError(null);
     try {
-      await api.acceptInvite(secret, name.trim());
-      onSignedIn();
+      await join(needsName ? name.trim() : undefined);
     } catch (e) {
-      setError(e instanceof ApiError && e.status === 403 ? "This invite link has expired or was already used. Ask for a new one." : (e as Error).message);
+      setError(inviteProblem(e));
       setBusy(false);
+    }
+  }
+  async function switchAccount() {
+    setError(null);
+    try {
+      await api.signOut();
+      setStep({ kind: "sign-in", invite });
+    } catch (e) {
+      setError(inviteProblem(e));
     }
   }
 
   return (
     <main className="page narrow">
-      <h1>Join the workspace</h1>
+      <h1>Join {invite.workspace.name}</h1>
+      <p>
+        Joining as <strong>{account.user.email}</strong>.
+      </p>
       <form onSubmit={submit}>
-        <label>
-          Your name
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus autoComplete="name" />
-        </label>
+        {needsName ? (
+          <label>
+            Your name
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus autoComplete="name" />
+          </label>
+        ) : null}
         <button type="submit" disabled={busy}>
           {busy ? "Joining…" : "Join"}
         </button>
@@ -53,6 +153,13 @@ export function InvitePage({ api, secret, onSignedIn }: { api: Pick<Api, "accept
           </p>
         )}
       </form>
+      {switchable ? (
+        <p>
+          <button type="button" className="link" onClick={switchAccount} disabled={busy}>
+            Use a different address
+          </button>
+        </p>
+      ) : null}
     </main>
   );
 }

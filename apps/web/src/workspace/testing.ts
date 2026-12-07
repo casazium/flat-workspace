@@ -1,6 +1,6 @@
 import type { PageStatus } from "@workspace/sync/client";
 import type * as Y from "yjs";
-import type { Api, Me, Page } from "./api.ts";
+import { ApiError, type Account, type Api, type Me, type Page } from "./api.ts";
 import type { Connect, PageConnection } from "./connection.ts";
 
 /** A page connection a test drives by hand: set its status and saved flag, and listeners hear about it. */
@@ -46,49 +46,72 @@ export function fakeConnector(): { connect: Connect; made: FakeConnection[] } {
 let n = 0;
 export const page = (over: Partial<Page> = {}): Page => ({ id: `p_${++n}`, parentId: null, title: `Page ${n}`, icon: null, sortKey: `a${String(n).padStart(4, "0")}`, trashedAt: null, ...over });
 export const ME: Me = { user: { id: "u_1", name: "Ada" }, workspace: { id: "w_1", name: "Studio" } };
+export const ACCOUNT: Account = { user: { id: "u_1", email: "ada@example.test", name: "Ada" }, workspaces: [{ id: "w_1", name: "Studio", role: "member" }] };
 
-/** An in-memory apps/server with the same rules the real one keeps for M1's page list. */
-export function fakeApi(start: Page[] = [], me: Me | null = ME): Api & { pages: Page[]; calls: string[] } {
+/**
+ * An in-memory apps/server with the same rules the real one keeps for the page list. `account` null means signed out;
+ * `signIn` signs in as ACCOUNT. Page requests made without a workspace chosen are refused, as the server refuses them.
+ */
+export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): Api & { pages: Page[]; calls: string[]; account: () => Promise<Account> } {
   const pages = [...start];
   const calls: string[] = [];
-  const unauthorized = async () => {
-    const { ApiError } = await import("./api.ts");
-    throw new ApiError(401, "sign in first");
+  let current = account;
+  let workspace: string | null = null;
+  const refuse = (status: number, message: string) => Promise.reject(new ApiError(status, message));
+  const scoped = <T>(work: () => T): Promise<T> => {
+    if (current === null) return refuse(401, "sign in first");
+    if (workspace === null) return refuse(401, "sign in first");
+    if (!current.workspaces.some((w) => w.id === workspace)) return refuse(404, "no such workspace");
+    return Promise.resolve(work());
   };
   const api = {
     pages,
     calls,
-    me: async () => (me === null ? unauthorized() : me),
-    acceptInvite: async () => ME,
-    syncToken: async () => "token",
-    members: async () => [{ id: "u_1", name: "Ada" }],
+    useWorkspace: (id: string | null) => {
+      workspace = id;
+    },
+    workspace: () => workspace,
+    account: async () => (current === null ? refuse(401, "sign in first") : current),
+    requestCode: async (email: string) => void calls.push(`code ${email}`),
+    signIn: async (email: string, code: string) => {
+      calls.push(`sign in ${email} ${code}`);
+      current = ACCOUNT;
+    },
     signOut: async () => {
       calls.push("signOut");
-      return { signedOut: true as const };
+      current = null;
     },
-    listPages: async (trashed = false) => pages.filter((p) => (p.trashedAt !== null) === trashed),
-    createPage: async (body: { parentId?: string | null } = {}) => {
-      calls.push(`create ${body.parentId ?? "top"}`);
-      const created = page({ parentId: body.parentId ?? null, title: "" });
-      pages.push(created);
-      return created;
-    },
-    updatePage: async (id: string, change: { title?: string }) => {
-      calls.push(`update ${id} ${change.title}`);
-      const found = pages.find((p) => p.id === id)!;
-      Object.assign(found, change);
-      return found;
-    },
-    trashPage: async (id: string) => {
-      calls.push(`trash ${id}`);
-      pages.find((p) => p.id === id)!.trashedAt = "2026-11-26T00:00:00Z";
-      return [id];
-    },
-    restorePage: async (id: string) => {
-      calls.push(`restore ${id}`);
-      pages.find((p) => p.id === id)!.trashedAt = null;
-      return [id];
-    },
+    startInvite: async () => ({ workspace: { id: "w_1", name: "Studio" }, role: "member" as const }),
+    redeemInvite: async () => ({ workspace: { id: "w_1", name: "Studio" }, role: "member" as const }),
+    syncToken: () => scoped(() => "token"),
+    members: () => scoped(() => [{ id: "u_1", name: "Ada" }]),
+    listPages: (trashed = false) => scoped(() => pages.filter((p) => (p.trashedAt !== null) === trashed)),
+    createPage: (body: { parentId?: string | null } = {}) =>
+      scoped(() => {
+        calls.push(`create ${body.parentId ?? "top"}`);
+        const created = page({ parentId: body.parentId ?? null, title: "" });
+        pages.push(created);
+        return created;
+      }),
+    updatePage: (id: string, change: { title?: string }) =>
+      scoped(() => {
+        calls.push(`update ${id} ${change.title}`);
+        const found = pages.find((p) => p.id === id)!;
+        Object.assign(found, change);
+        return found;
+      }),
+    trashPage: (id: string) =>
+      scoped(() => {
+        calls.push(`trash ${id}`);
+        pages.find((p) => p.id === id)!.trashedAt = "2026-11-26T00:00:00Z";
+        return [id];
+      }),
+    restorePage: (id: string) =>
+      scoped(() => {
+        calls.push(`restore ${id}`);
+        pages.find((p) => p.id === id)!.trashedAt = null;
+        return [id];
+      }),
   };
-  return api as unknown as Api & { pages: Page[]; calls: string[] };
+  return api as unknown as Api & { pages: Page[]; calls: string[]; account: () => Promise<Account> };
 }

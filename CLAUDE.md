@@ -70,7 +70,7 @@ docker compose -f spikes/row-sync/docker-compose.yml up -d --wait   # local Post
 pnpm --filter @workspace/db migrate                                  # apply migrations to DATABASE_URL
 pnpm --filter @workspace/sync dev                                    # page-body service on :4322 (development secret)
 pnpm --filter @workspace/server dev                                  # API on :4323 (development secret)
-pnpm --filter @workspace/server admin invite w_demo Demo             # create a workspace and print an invite link (--role owner for an account invite)
+pnpm --filter @workspace/server admin invite w_demo Demo --role owner  # create a workspace and print an invite link; sign-in codes go to a mail file in development
 pnpm --filter @workspace/web dev                                     # the app on :4320, proxying /api and /sync
 ```
 
