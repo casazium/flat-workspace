@@ -13,7 +13,8 @@ import { pageTitle, pageTree, type PageNode } from "./tree.ts";
  * come from apps/server; bodies come from apps/sync through `connect`.
  */
 /** `local` keeps a copy of each page on this device (step 8); without it, pages load from the server only. */
-export type WorkspaceProps = { api: Api; connect: Connect; path: string; navigate: (path: string) => void; local?: LocalServices };
+/** `signInError`: the code Google sign-in came back with, if it failed (M2 PR 7). */
+export type WorkspaceProps = { api: Api; connect: Connect; path: string; navigate: (path: string) => void; local?: LocalServices; signInError?: string | null };
 
 /** Local copies are keyed by this, so a copy made under an older schema is never mounted. */
 export const SCHEMA = schemaFingerprint();
@@ -40,7 +41,7 @@ export function pageIdOf(path: string): string | null {
   }
 }
 
-export function Workspace({ api, connect, path, navigate, local }: WorkspaceProps) {
+export function Workspace({ api, connect, path, navigate, local, signInError = null }: WorkspaceProps) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [pages, setPages] = useState<Page[]>([]);
   const [trash, setTrash] = useState<Page[] | null>(null);
@@ -158,6 +159,8 @@ export function Workspace({ api, connect, path, navigate, local }: WorkspaceProp
       <SignIn
         api={api}
         title="Sign in"
+        next="workspace"
+        returned={signInError}
         intro={<p>Enter your email address, and we'll send you a code to sign in with. New here? Open the invite link you were sent.</p>}
         onSignedIn={() => {
           setLoad({ state: "loading" });

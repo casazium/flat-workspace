@@ -181,3 +181,21 @@ Also confirmed:
 **Changes to the plan's split.** PR 5 lands as two PRs. 5a is the server; M1's invite sign-in keeps running the web app until 5b's screens move it to accounts. The Postmark adapter moved from PR 7 into 5a, since it is a single `fetch` call and staging needs it once 5b lands. Until a token is set, `MAIL_TRANSPORT` is `off` in production, and code requests get the same 503 for every address. Guest invites are refused until PR 8: M1's page routes would show a guest every page.
 
 **Per-address limit.** It counts code requests, not sends, for every address alike: 5 an hour per SHA-256 of the lower-cased address, kept for an hour. A sixth request gets a 429 whether or not the address has an account, so the limit reveals nothing. Mail is sent without waiting for it, so the time to answer doesn't reveal it either.
+
+## Addendum: PR 7, Google sign-in (2026-12-07)
+
+PR 7 read Better Auth 1.7.29's social sign-in, its callback, its state handling and its Google provider before turning Google on. The record holds. What PR 7 found and does:
+
+| Finding | Where in 1.7.29 | What we do |
+| --- | --- | --- |
+| The social sign-in route also signs in with an ID token posted by the client, and takes client-chosen return addresses, scopes and extra parameters | `api/routes/sign-in.mjs`, `socialSignInBodySchema` | The app sends only `{ provider: "google", next }`, with `next` one of two names. The server swaps in its own body: return addresses on the public origin, no ID token, no scopes, and `disableRedirect`, so the app follows Google's address itself |
+| OAuth state is kept in the database, with a signed state cookie the callback must match, and is used once | `state.mjs`, `storeStateStrategy: "database"` | Nothing to add. A callback in another browser, or a replayed one, comes back with `state_mismatch` (tested) |
+| A failed callback redirects to the sign-in's error address, or else to `/api/auth/error`, which the API doesn't forward | `api/routes/callback.mjs`, `onAPIError.errorURL` | Errors go back to the page that started, and `onAPIError.errorURL` is the app's root. The app reads `?error=` and says what happened |
+| A refused sign-up only reaches the error address if the thrown error carries a code | `callback.mjs`, `e.body?.code` | The invite-only hook throws with the code `invite_required` |
+| The code flow reads Google's ID token from the token endpoint's answer without verifying its signature | `@better-auth/core` `social-providers/google.mjs`, `getUserInfo` | Accepted: it comes straight from Google over TLS in exchange for a code and our client secret, with PKCE, which is what OpenID Connect allows for a confidential client |
+| Google's access, refresh and ID tokens are stored on the account, and updated at each sign-in | `oauth2/link-account.mjs` | `account.create.before` and `account.update.before` hooks set them to null. Nothing calls Google after sign-in, so a database read can't act as anyone at Google |
+| Linking copies the provider's name and picture onto the user only if `updateUserInfoOnLink` is set | `applyUpdateUserInfoOnLink` | It is stated as false, with the linking defaults (`requireLocalEmailVerified`, no trusted providers) pinned by a test. The name others see stays the one chosen when joining |
+
+**The invite across the redirect.** The plan said to record the invite against a cookie bound to the OAuth `state`. The pending redemption is already held server-side against `fw_invite`: an httpOnly, SameSite=Lax cookie scoped to `/api`, set by the JSON-only `/api/invites/start`, which another site can't call. Google's redirect back is a top-level GET, so the cookie comes with it, and the user hook finds the redemption there. Binding it to the state as well would add nothing: Better Auth's own state cookie already ties the callback to the browser that started it. After the round trip, `GET /api/invites/pending` tells the app which invite it is finishing.
+
+**Google client.** `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, both or neither. `prompt=select_account` lets someone with several Google accounts choose one each time. Setting up the client and Postmark's records on staging is in `deploy/sign-in.md`, and the plan checks Google there by hand. The tests run the whole flow against a fake Google token endpoint.

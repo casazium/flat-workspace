@@ -27,7 +27,13 @@ describe("positive", () => {
       authSecret: DEV_AUTH_SECRET,
       ipHeader: DEFAULT_IP_HEADER,
       mail: { kind: "file", path: DEFAULT_MAIL_FILE },
+      google: null,
     });
+  });
+
+  it("reads Google sign-in's client", () => {
+    const google = { GOOGLE_CLIENT_ID: "1234-abc.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "GOCSPX-secret" };
+    expect(readConfig({ ...prod, ...google }).google).toEqual({ clientId: "1234-abc.apps.googleusercontent.com", clientSecret: "GOCSPX-secret" });
   });
 
   it("reads every setting in production", () => {
@@ -79,7 +85,22 @@ describe("negative", () => {
   });
 });
 
+describe("negative, Google", () => {
+  it("refuses half a Google client, and values that aren't one", () => {
+    const id = "1234-abc.apps.googleusercontent.com";
+    expect(() => readConfig({ GOOGLE_CLIENT_ID: id })).toThrow("both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET");
+    expect(() => readConfig({ GOOGLE_CLIENT_SECRET: "GOCSPX-secret" })).toThrow("both GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET");
+    expect(() => readConfig({ GOOGLE_CLIENT_ID: "my-app", GOOGLE_CLIENT_SECRET: "GOCSPX-secret" })).toThrow("must be a Google OAuth client id");
+    expect(() => readConfig({ GOOGLE_CLIENT_ID: "a b.apps.googleusercontent.com", GOOGLE_CLIENT_SECRET: "GOCSPX-secret" })).toThrow("must be a Google OAuth client id");
+    expect(() => readConfig({ GOOGLE_CLIENT_ID: id, GOOGLE_CLIENT_SECRET: "short" })).toThrow("must be the client's secret");
+  });
+});
+
 describe("edge cases", () => {
+  it("treats empty Google settings as unset", () => {
+    expect(readConfig({ GOOGLE_CLIENT_ID: "", GOOGLE_CLIENT_SECRET: "" }).google).toBeNull();
+  });
+
   it("accepts a 32-character auth secret in production, and ignores an unset Better Auth variable", () => {
     expect(readConfig({ ...prod, AUTH_SECRET: "x".repeat(32) }).authSecret).toBe("x".repeat(32));
     expect(readConfig({ BETTER_AUTH_SECRET: undefined }).production).toBe(false);

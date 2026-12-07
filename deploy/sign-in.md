@@ -1,0 +1,58 @@
+# Sign-in on staging: Postmark and Google
+
+People sign in with a code mailed by Postmark, or with Google (docs/design/m2-sync.md, "Accounts and tokens"; decision 0018). This page sets up both for a staging environment, on either host:
+- [deploy/staging](staging/README.md): the settings go in `.env`;
+- [deploy/coolify](coolify/README.md): the settings go under the resource's **Environment Variables**.
+
+Below, `staging.example.com` stands for your site's address, and `example.com` for the domain mail is sent from.
+
+## Postmark: sign-in codes
+
+Without Postmark, sign-in mail is off. Code requests are answered "sign-in by code isn't set up", and only Google sign-in works.
+
+1. **Create a server.** In Postmark, create a server for this environment, with transactional mail only. Under **Settings**, set message retention to 7 days (decision 0018). Copy its **Server API token**.
+2. **Verify the sending domain.** Under **Sender Signatures**, add the domain, for example `example.com`. Postmark shows two DNS records; add both at your DNS host:
+   - a `TXT` record for DKIM, named like `20261207._domainkey`;
+   - a `CNAME` for the Return-Path, `pm-bounces` → `pm.mtasv.net`. This is what makes SPF pass and align, so no `include:` is needed in the domain's SPF record.
+
+   Wait until Postmark shows both as verified.
+3. **Add a DMARC record**, if the domain has none: a `TXT` record named `_dmarc` with the value `v=DMARC1; p=none; rua=mailto:dmarc@example.com`. Start with `p=none`, and tighten it to `quarantine` once reports show only Postmark and your other senders passing.
+4. **Set the settings, then redeploy:**
+   - `POSTMARK_SERVER_TOKEN`: the server API token;
+   - `MAIL_FROM`: an address on the verified domain, for example `Flat Workspace <signin@example.com>`.
+
+**Check it:**
+1. Ask for a sign-in code with an address that has an account, or while joining by invite. The code should arrive within a few seconds.
+2. Send codes to a Gmail inbox and a Microsoft 365 one (decision 0018). Neither should land in spam.
+   - In Gmail, open the message's menu and choose **Show original**. SPF, DKIM and DMARC should all say `PASS`.
+   - In Outlook, open the message's headers. `Authentication-Results` should show `spf=pass`, `dkim=pass` and `dmarc=pass`.
+3. Ask for a code for an address with no account and no invite. The screen should look the same, and no mail should arrive. Postmark's **Activity** should show no message to that address.
+
+## Google sign-in
+
+Without Google settings, the sign-in screens show only the code form.
+
+1. **Set up the consent screen.** In the Google Cloud console, create a project for this environment, then open **Google Auth Platform**:
+   - **Branding:** the app's name, a support email and the site's address.
+   - **Audience:** External. While the app is in **Testing**, only the test users you list can sign in. Publish it to let anyone in. The app asks only for `openid`, `email` and `profile`, which need no review by Google.
+   - **Data access:** add nothing. The defaults are those three scopes.
+2. **Create a client.** Under **Clients**, create one of type **Web application**, with:
+   - **Authorized redirect URIs:** `https://staging.example.com/api/auth/callback/google`, exactly. The address must match `PUBLIC_URL`.
+   - **Authorized JavaScript origins:** none. The browser never talks to Google's APIs itself.
+
+   Copy the client ID and the client secret.
+3. **Set the settings, then redeploy:**
+   - `GOOGLE_CLIENT_ID`: ends in `.apps.googleusercontent.com`;
+   - `GOOGLE_CLIENT_SECRET`.
+
+   Set both or neither: the server refuses to start with one alone.
+
+**Check it by hand** (the plan checks Google only on staging). Use a private window for each step:
+1. Open the site signed out. **Continue with Google** should show above the email form.
+2. **An existing account:** someone who already signs in by code chooses Google with the same Gmail or Google Workspace address. They should land in their workspace, under the name they chose when joining, not their Google name.
+3. **A new person joining:** open a fresh invite link and choose Continue with Google with a new address. Google should send you back to the invite, which asks for your name and then joins.
+4. **No invite:** choose Continue with Google on the sign-in screen with an address that has no account. You should come back to sign-in with "There's no account for that Google address", and no account should be made.
+5. **Cancelled:** start Google sign-in and choose **Cancel** at Google. You should come back with "Google sign-in was cancelled."
+6. In Postgres, `SELECT "accessToken", "refreshToken", "idToken" FROM auth.account WHERE "providerId" = 'google'` should show only nulls. The server keeps no Google token.
+
+If Google shows `redirect_uri_mismatch`, the redirect URI in the client doesn't match `PUBLIC_URL` plus `/api/auth/callback/google`.
