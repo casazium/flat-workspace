@@ -25,13 +25,16 @@ describe("generateRows", () => {
     });
 
     it("produces values the schema's CHECK constraints accept", () => {
-      for (const r of generateRows(opts)) {
-        expect(STATUSES).toContain(r.status);
-        expect(r.priority).toBeGreaterThanOrEqual(0);
-        expect(r.priority).toBeLessThanOrEqual(3);
-        if (r.due_date !== null) expect(r.due_date).toMatch(/^2026-\d{2}-\d{2}$/);
-        if (r.assignee !== null) expect(opts.assignees).toContain(r.assignee);
-      }
+      // One check over the rows that break a rule, not four per row: 40,000 calls to expect took over 5 s on a busy
+      // CI runner with coverage on.
+      const broken = generateRows(opts).filter(
+        (r) =>
+          !STATUSES.includes(r.status) ||
+          !(r.priority >= 0 && r.priority <= 3) ||
+          (r.due_date !== null && !/^2026-\d{2}-\d{2}$/.test(r.due_date)) ||
+          (r.assignee !== null && !opts.assignees.includes(r.assignee)),
+      );
+      expect(broken).toEqual([]);
     });
 
     it("mixes every status and priority, with some missing due dates and assignees", () => {
