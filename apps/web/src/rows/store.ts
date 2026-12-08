@@ -1,0 +1,127 @@
+import type { AbstractPowerSyncDatabase, PowerSyncBackendConnector, SyncStatus } from "@powersync/common";
+import { ApiError } from "../workspace/api.ts";
+import { readRows, type GetAll, type RowReads } from "./queries.ts";
+import { SYNCED_TABLES } from "./schema.ts";
+
+/**
+ * The device's synced rows for one signed-in user (M2 PR 10a; docs/design/m2-sync.md, "The client"). Read-only in
+ * this PR: pages are still created, renamed and trashed through apps/server's routes, and come back here through
+ * PowerSync. Writes through the upload queue are 10b.
+ */
+export type Rows = RowReads & {
+  /** Whether a full sync has completed on this device, ever. Until then an empty list means "not here yet". */
+  synced: () => boolean;
+  /** Called after any synced table changes. Returns the unsubscribe. */
+  onChange: (listener: () => void) => () => void;
+  /** Called each time a full sync completes. Returns the unsubscribe. */
+  onSynced: (listener: () => void) => () => void;
+  /** Disconnects and deletes this user's local database: for signing out. */
+  clear: () => Promise<void>;
+  /** Disconnects and closes, keeping the data: for leaving the workspace screen. */
+  close: () => Promise<void>;
+};
+
+/** Opens the rows of one user. `onSignedOut` is called when apps/server says the account is signed out. */
+export type OpenRows = (userId: string, onSignedOut: () => void) => Rows;
+
+/**
+ * The rows service: `open` a user's rows, and `sweep` away every user's rows database but `keep`'s (all of them for
+ * null). Deleting can wait on a database another tab or PowerSync's shared worker still has open; the request then
+ * waits, and the next sweep asks again.
+ */
+export type RowService = { open: OpenRows; sweep: (keep: string | null) => Promise<string[]> };
+
+/** The user a rows database belongs to, from its name; null for a name that isn't one. */
+export function rowsOwner(name: string): string | null {
+  if (!name.startsWith(ROWS_PREFIX)) return null;
+  const parts = name.slice(ROWS_PREFIX.length).split(":");
+  if (parts.length !== 2) return null;
+  try {
+    return decodeURIComponent(parts[0]!);
+  } catch {
+    return null;
+  }
+}
+
+/** The slice of PowerSync's database these rows use, so tests can drive a fake. */
+export type RowDb = Pick<AbstractPowerSyncDatabase, "connect" | "disconnect" | "disconnectAndClear" | "close" | "onChangeWithCallback" | "registerListener" | "currentStatus"> & {
+  getAll: GetAll;
+};
+
+/** PowerSync's device database is named per user and per install of the app (decision 0006, condition 5). */
+export const ROWS_PREFIX = "fw-rows:";
+export const rowsDatabaseName = (userId: string, install: string): string => `${ROWS_PREFIX}${encodeURIComponent(userId)}:${encodeURIComponent(install)}.sqlite`;
+
+/** A PowerSync token from apps/server; null when the account is signed out (401), so the connector stops asking. */
+export type TokenSource = () => Promise<{ token: string; expiresAt: string }>;
+
+/** Talks to PowerSync on the app's own origin. Uploads are 10b: nothing is written locally yet, so none are queued. */
+export function rowsConnector(origin: string, token: TokenSource, onSignedOut: () => void): PowerSyncBackendConnector {
+  return {
+    async fetchCredentials() {
+      try {
+        const { token: value, expiresAt } = await token();
+        const expires = new Date(expiresAt);
+        // Without a usable expiry PowerSync asks again when the token is refused, rather than on a schedule.
+        return { endpoint: `${origin}/powersync`, token: value, ...(Number.isNaN(expires.getTime()) ? {} : { expiresAt: expires }) };
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) onSignedOut();
+        // PowerSync retries; with no credentials it stays offline and the device's rows still show.
+        return null;
+      }
+    },
+    async uploadData() {},
+  };
+}
+
+/** Wraps a PowerSync database: reads, change and sync notices, and how it is put away. Connects at once. */
+export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
+  const changed = new Set<() => void>();
+  const synced = new Set<() => void>();
+  let lastSync = db.currentStatus.lastSyncedAt?.getTime() ?? null;
+  const notify = (set: Set<() => void>) => {
+    for (const listener of [...set]) listener();
+  };
+  const stopChanges = db.onChangeWithCallback({ onChange: () => notify(changed) }, { tables: [...SYNCED_TABLES], throttleMs: 30 });
+  const stopStatus = db.registerListener({
+    statusChanged: (status: SyncStatus) => {
+      // A sync is complete when its checkpoint has been applied: PowerSync then moves lastSyncedAt on.
+      const at = status.lastSyncedAt?.getTime() ?? null;
+      if (at !== null && at !== lastSync && status.hasSynced === true && status.dataFlowStatus.downloading !== true) {
+        lastSync = at;
+        notify(synced);
+      }
+    },
+  });
+  void db.connect(connector, { crudUploadThrottleMs: 0, retryDelayMs: 1_000 }).catch(() => {
+    // Connecting retries by itself; a failure here leaves the device's rows readable.
+  });
+  const subscribe = (set: Set<() => void>) => (listener: () => void) => {
+    set.add(listener);
+    return () => void set.delete(listener);
+  };
+  const putAway = async (work: () => Promise<void>) => {
+    stopChanges();
+    stopStatus();
+    changed.clear();
+    synced.clear();
+    await work();
+  };
+  return {
+    // Called on the database: PowerSync's methods need it as `this`.
+    ...readRows((sql, params) => db.getAll(sql, params)),
+    synced: () => db.currentStatus.hasSynced === true,
+    onChange: subscribe(changed),
+    onSynced: subscribe(synced),
+    clear: () =>
+      putAway(async () => {
+        await db.disconnectAndClear();
+        await db.close();
+      }),
+    close: () =>
+      putAway(async () => {
+        await db.disconnect();
+        await db.close();
+      }),
+  };
+}

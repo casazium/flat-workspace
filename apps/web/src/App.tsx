@@ -1,12 +1,13 @@
 import { PricingPage } from "./pricing/PricingPage.tsx";
 import type { Api } from "./workspace/api.ts";
 import type { LocalServices } from "./offline/local.ts";
+import type { RowService } from "./rows/store.ts";
 import type { Connect } from "./workspace/connection.ts";
 import { InvitePage } from "./workspace/InvitePage.tsx";
 import { Workspace } from "./workspace/Workspace.tsx";
 
-/** What the workspace routes talk to: apps/server through `api`, apps/sync through `connect`. */
-export type Services = { api: Api; connect: Connect; local?: LocalServices };
+/** What the workspace routes talk to: apps/server through `api`, apps/sync through `connect`, PowerSync through `rows`. */
+export type Services = { api: Api; connect: Connect; rows: RowService; local?: LocalServices };
 
 export type AppProps = { path: string; search: string; hash?: string; navigate?: (path: string, options?: { replace?: boolean }) => void; services?: () => Services };
 
@@ -22,17 +23,17 @@ export function App({ path, search, hash = "", navigate = () => {}, services }: 
       const { api, local } = services();
       const onJoined = (workspaceId: string) => {
         // The workspace just joined is the one to open.
-        local?.rememberWorkspace(workspaceId);
+        local?.rememberWorkspace(null, workspaceId);
         navigate("/", { replace: true });
       };
       const params = new URLSearchParams(search);
       return <InvitePage api={api} secret={hash.replace(/^#/, "")} onJoined={onJoined} resume={params.has("resume")} returned={params.get("error")} />;
     }
     if (path === "/" || path.startsWith("/p/")) {
-      const { api, connect, local } = services();
+      const { api, connect, rows, local } = services();
       // Google sign-in that failed comes back to "/" with ?error=<code> (M2 PR 7).
       const signInError = path === "/" ? new URLSearchParams(search).get("error") : null;
-      return <Workspace api={api} connect={connect} path={path} navigate={navigate} signInError={signInError} {...(local === undefined ? {} : { local })} />;
+      return <Workspace api={api} connect={connect} rows={rows} path={path} navigate={navigate} signInError={signInError} {...(local === undefined ? {} : { local })} />;
     }
   }
   return (

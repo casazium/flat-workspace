@@ -1,0 +1,156 @@
+import { describe, expect, it } from "vitest";
+import { sqliteRows, type FakeRows } from "./testing.ts";
+
+/** The app's queries on real SQLite (node:sqlite), over tables shaped as PowerSync's views. */
+type PageRow = { id: string; workspace_id?: string; parent_id?: string | null; scope?: string; title?: string | null; icon?: string | null; sort_key?: string | null; trashed_at?: string | null };
+const addPage = (rows: FakeRows, p: PageRow) =>
+  rows.put("page", { workspace_id: "w_1", parent_id: null, scope: "workspace", title: "T", icon: null, sort_key: "a", trashed_at: null, created_by: "u_1", ...p });
+const addGuestPage = (rows: FakeRows, p: PageRow & { page_id: string }) =>
+  rows.put("guest_page", { user_id: "u_g", workspace_id: "w_1", level: "view", parent_id: null, title: "G", icon: null, sort_key: "a", trashed_at: null, ...p });
+const member = (rows: FakeRows, workspace: string, user: string, role: string, name: string | null = null) => {
+  rows.put("workspace_member", { id: `m_${workspace}_${user}`, workspace_id: workspace, user_id: user, role });
+  if (name !== null) rows.put("profile", { id: user, name });
+};
+
+describe("positive", () => {
+  it("lists the user's workspaces with their role, by name", async () => {
+    const rows = sqliteRows();
+    rows.put("workspace", { id: "w_1", name: "Studio", links_enabled: 1 });
+    rows.put("workspace", { id: "w_2", name: "Atelier", links_enabled: 0 });
+    member(rows, "w_1", "u_1", "owner");
+    member(rows, "w_2", "u_1", "guest");
+    member(rows, "w_1", "u_2", "member");
+    expect(await rows.workspaces("u_1")).toEqual([
+      { id: "w_2", name: "Atelier", role: "guest" },
+      { id: "w_1", name: "Studio", role: "owner" },
+    ]);
+    expect(await rows.workspaces("u_2")).toEqual([{ id: "w_1", name: "Studio", role: "member" }]);
+  });
+
+  it("lists a workspace's live pages for the sidebar, in order, as the app's Page", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_b", title: "Beta", sort_key: "b", parent_id: "p_a", icon: "🧪" });
+    addPage(rows, { id: "p_a", title: "Alpha", sort_key: "a" });
+    expect(await rows.pages("w_1")).toEqual([
+      { id: "p_a", parentId: null, title: "Alpha", icon: null, sortKey: "a", trashedAt: null },
+      { id: "p_b", parentId: "p_a", title: "Beta", icon: "🧪", sortKey: "b", trashedAt: null },
+    ]);
+  });
+
+  it("lists a guest's shared pages from guest_page, by the page's id", async () => {
+    const rows = sqliteRows();
+    addGuestPage(rows, { id: "g_1", page_id: "p_shared", title: "Shared", sort_key: "m" });
+    expect(await rows.pages("w_1")).toEqual([{ id: "p_shared", parentId: null, title: "Shared", icon: null, sortKey: "m", trashedAt: null }]);
+  });
+
+  it("lists the trash most recently trashed first", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_old", trashed_at: "2026-12-01T00:00:00Z" });
+    addPage(rows, { id: "p_new", trashed_at: "2026-12-07T00:00:00Z" });
+    addPage(rows, { id: "p_live" });
+    addGuestPage(rows, { id: "g", page_id: "p_g", trashed_at: "2026-12-04T00:00:00Z" });
+    expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["p_new", "p_g", "p_old"]);
+  });
+
+  it("names the workspace's people and M1's members for mentions", async () => {
+    const rows = sqliteRows();
+    member(rows, "w_1", "u_1", "owner", "Ada");
+    member(rows, "w_1", "u_2", "member", "Bo");
+    rows.put("legacy_member", { id: "m_old", workspace_id: "w_1", name: "Cy" });
+    expect(await rows.people("w_1")).toEqual([
+      { id: "u_1", name: "Ada" },
+      { id: "u_2", name: "Bo" },
+      { id: "m_old", name: "Cy" },
+    ]);
+  });
+
+  it("gives every page id on the device, members' and guests', in any workspace, trashed or not", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_1" });
+    addPage(rows, { id: "p_2", workspace_id: "w_9", trashed_at: "2026-12-01T00:00:00Z" });
+    addPage(rows, { id: "p_private", scope: "private" });
+    addGuestPage(rows, { id: "g_1", page_id: "p_3" });
+    expect([...(await rows.pageIds())].sort()).toEqual(["p_1", "p_2", "p_3", "p_private"]);
+  });
+});
+
+describe("negative", () => {
+  it("leaves out other workspaces' pages, Private pages, and trashed pages from the sidebar", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_keep" });
+    addPage(rows, { id: "p_other", workspace_id: "w_2" });
+    addPage(rows, { id: "p_private", scope: "private" });
+    addPage(rows, { id: "p_trashed", trashed_at: "2026-12-01T00:00:00Z" });
+    addGuestPage(rows, { id: "g_other", page_id: "p_g_other", workspace_id: "w_2" });
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_keep"]);
+    expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["p_trashed"]);
+  });
+
+  it("doesn't list a workspace without the user's own membership, or with a role it doesn't know", async () => {
+    const rows = sqliteRows();
+    rows.put("workspace", { id: "w_1", name: "Studio", links_enabled: 1 });
+    rows.put("workspace", { id: "w_2", name: "Lab", links_enabled: 1 });
+    member(rows, "w_1", "u_2", "owner");
+    member(rows, "w_2", "u_1", "superuser");
+    expect(await rows.workspaces("u_1")).toEqual([]);
+  });
+
+  it("names nobody from another workspace, and leaves out a person whose name hasn't arrived", async () => {
+    const rows = sqliteRows();
+    member(rows, "w_2", "u_3", "member", "Elsewhere");
+    member(rows, "w_1", "u_4", "member");
+    rows.put("legacy_member", { id: "m_x", workspace_id: "w_2", name: "Other" });
+    expect(await rows.people("w_1")).toEqual([]);
+  });
+});
+
+describe("edge cases", () => {
+  it("reads an empty device as empty", async () => {
+    const rows = sqliteRows();
+    expect(await rows.workspaces("u_1")).toEqual([]);
+    expect(await rows.pages("w_1")).toEqual([]);
+    expect(await rows.trash("w_1")).toEqual([]);
+    expect(await rows.people("w_1")).toEqual([]);
+    expect((await rows.pageIds()).size).toBe(0);
+  });
+
+  it("fills missing values rather than passing nulls on, and keeps Unicode and long titles as they are", async () => {
+    const rows = sqliteRows();
+    rows.put("workspace", { id: "w_1", name: null, links_enabled: 1 });
+    member(rows, "w_1", "u_1", "member");
+    addPage(rows, { id: "p_null", title: null, sort_key: null });
+    const long = "ß🎉 ".repeat(700);
+    addPage(rows, { id: "p_long", title: long, sort_key: "z" });
+    expect(await rows.workspaces("u_1")).toEqual([{ id: "w_1", name: "", role: "member" }]);
+    expect(await rows.pages("w_1")).toEqual([
+      { id: "p_null", parentId: null, title: "", icon: null, sortKey: "", trashedAt: null },
+      { id: "p_long", parentId: null, title: long, icon: null, sortKey: "z", trashedAt: null },
+    ]);
+  });
+
+  it("shows a page once when it arrives both as a member's page and as a guest's share", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_1", title: "From page" });
+    addGuestPage(rows, { id: "g_1", page_id: "p_1", title: "From share" });
+    expect(await rows.pages("w_1")).toEqual([{ id: "p_1", parentId: null, title: "From page", icon: null, sortKey: "a", trashedAt: null }]);
+    expect((await rows.pageIds()).size).toBe(1);
+  });
+
+  it("orders siblings with equal sort keys by id, and a thousand pages in one read", async () => {
+    const rows = sqliteRows();
+    rows.batch(() => {
+      for (let i = 999; i >= 0; i--) addPage(rows, { id: `p_${String(i).padStart(4, "0")}`, sort_key: "same" });
+    });
+    const ids = (await rows.pages("w_1")).map((p) => p.id);
+    expect(ids).toHaveLength(1_000);
+    expect(ids[0]).toBe("p_0000");
+    expect(ids.at(-1)).toBe("p_0999");
+  });
+
+  it("names a person who is in the workspace and also an M1 member with the same id once", async () => {
+    const rows = sqliteRows();
+    member(rows, "w_1", "u_1", "owner", "Ada");
+    rows.put("legacy_member", { id: "u_1", workspace_id: "w_1", name: "Ada" });
+    expect(await rows.people("w_1")).toEqual([{ id: "u_1", name: "Ada" }]);
+  });
+});

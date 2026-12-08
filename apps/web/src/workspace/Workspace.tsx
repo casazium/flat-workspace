@@ -1,26 +1,29 @@
 import { schemaFingerprint } from "@workspace/editor";
 import { RefStore } from "@workspace/editor/tiptap";
-import { localName, notSchema, ofUser, type LocalServices } from "../offline/local.ts";
-import { useCallback, useEffect, useMemo, useState, type KeyboardEvent } from "react";
-import { ApiError, type Api, type Me, type Page } from "./api.ts";
+import { localName, notSchema, ofUser, ofUserNotIn, type LocalServices } from "../offline/local.ts";
+import type { RowService, Rows } from "../rows/store.ts";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { ApiError, type Api, type Me, type Page, type Role } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 
 /**
- * The workspace (M1 plan, PR 5): a sidebar of pages and the open page. Paths are "/" and "/p/<page id>". Page rows
- * come from apps/server; bodies come from apps/sync through `connect`.
+ * The workspace (M1 plan, PR 5): a sidebar of pages and the open page. Paths are "/" and "/p/<page id>". Page rows,
+ * the trash and the people mentions can name come from the device's synced rows (M2 PR 10a), which PowerSync keeps
+ * current; changes still go through apps/server's routes and come back through PowerSync. Bodies come from apps/sync
+ * through `connect`.
  */
 /** `local` keeps a copy of each page on this device (step 8); without it, pages load from the server only. */
 /** `signInError`: the code Google sign-in came back with, if it failed (M2 PR 7). */
-export type WorkspaceProps = { api: Api; connect: Connect; path: string; navigate: (path: string) => void; local?: LocalServices; signInError?: string | null };
+export type WorkspaceProps = { api: Api; connect: Connect; rows: RowService; path: string; navigate: (path: string) => void; local?: LocalServices; signInError?: string | null };
 
 /** Local copies are keyed by this, so a copy made under an older schema is never mounted. */
 export const SCHEMA = schemaFingerprint();
 
 /**
- * `offline`: the server couldn't be reached, so the workspace opened from what this device saved last time.
+ * `offline`: the server couldn't be reached, so the workspace opened from what this device synced last time.
  * `no-workspace`: signed in, but a member of no workspace yet.
  */
 type Load =
@@ -28,7 +31,7 @@ type Load =
   | { state: "signed-out" }
   | { state: "no-workspace"; email: string }
   | { state: "failed"; message: string }
-  | { state: "ready"; me: Me; offline?: boolean };
+  | { state: "ready"; me: Me; role: Role; offline?: boolean };
 
 export const pagePath = (id: string) => `/p/${encodeURIComponent(id)}`;
 export function pageIdOf(path: string): string | null {
@@ -41,38 +44,47 @@ export function pageIdOf(path: string): string | null {
   }
 }
 
-export function Workspace({ api, connect, path, navigate, local, signInError = null }: WorkspaceProps) {
+/**
+ * Deletes this user's page copies whose page is no longer anywhere in their synced rows (M2 PR 10a). Only after a full
+ * sync: before one, an empty database would mean deleting everything.
+ */
+export async function reconcile(rows: Rows, local: LocalServices | undefined, userId: string): Promise<string[]> {
+  if (local === undefined || !rows.synced()) return [];
+  return local.purge(ofUserNotIn(userId, await rows.pageIds()));
+}
+
+export function Workspace({ api, connect, rows: rowService, path, navigate, local, signInError = null }: WorkspaceProps) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
+  const [rows, setRows] = useState<Rows | null>(null);
   const [pages, setPages] = useState<Page[]>([]);
   const [trash, setTrash] = useState<Page[] | null>(null);
+  const [synced, setSynced] = useState(false);
+  // Still in the workspace, as the device's rows tell after each full sync.
+  const [member, setMember] = useState(true);
+  // Pages made here and not yet back through PowerSync: opening one waits for it rather than saying it's gone.
+  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const selected = pageIdOf(path);
-  // Titles and names for page links and mentions; kept current as pages change and members load.
+  // Titles and names for page links and mentions; kept current as pages and people change.
   const refs = useMemo(() => new RefStore(), []);
   useEffect(() => refs.setPages(pages.map(({ id, title, icon }) => ({ id, title, icon }))), [refs, pages]);
   const ready = load.state === "ready";
+  const userId = ready ? load.me.user.id : null;
+  const workspaceId = ready ? load.me.workspace.id : null;
+  const showingTrash = trash !== null;
   // Copies made under another schema can't be mounted; delete them once, when the workspace opens.
   useEffect(() => {
     if (ready) void local?.purge(notSchema(SCHEMA)).catch(() => {});
   }, [local, ready]);
-  useEffect(() => {
-    if (!ready) return;
-    let live = true;
-    api
-      .members()
-      .then((members) => live && refs.setMembers(members))
-      .catch(() => {
-        // Mentions of people show "Someone" until the list loads; nothing else depends on it.
-      });
-    return () => {
-      live = false;
-    };
-  }, [api, refs, ready]);
 
+  // Each load keeps only the rows of the person it opens for: whatever a sign-out or removal couldn't delete at the
+  // time (another tab, or PowerSync's shared worker, still had it open) goes now.
+  const sweep = useCallback((keep: string | null) => void rowService.sweep(keep).catch(() => {}), [rowService]);
   const signedOut = useCallback(() => {
     local?.forget();
+    sweep(null);
     setLoad({ state: "signed-out" });
-  }, [local]);
+  }, [local, sweep]);
   const fail = useCallback(
     (e: unknown) => {
       if (e instanceof ApiError && e.status === 401) signedOut();
@@ -80,45 +92,95 @@ export function Workspace({ api, connect, path, navigate, local, signInError = n
     },
     [signedOut],
   );
-  // Keep the snapshot current, so the workspace can open offline with the latest page list.
-  useEffect(() => {
-    if (load.state === "ready" && load.offline !== true) local?.remember({ me: load.me, pages });
-  }, [local, load, pages]);
-
-  const refresh = useCallback(async () => {
-    setPages(await api.listPages());
-  }, [api]);
 
   // Bumped to load again, after signing in.
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
+    let opened: Rows | null = null;
+    const open = (id: string) => {
+      sweep(id);
+      opened = rowService.open(id, () => live && signedOut());
+      setRows(opened);
+      return opened;
+    };
+    // The workspace opened last on this device, if the account is still in it; otherwise the first.
+    const choose = <W extends { id: string }>(id: string, workspaces: W[]): W | undefined => {
+      const last = local?.lastWorkspace(id);
+      return workspaces.find((w) => w.id === last) ?? workspaces[0];
+    };
     (async () => {
       const account = await api.account();
-      // The workspace opened last on this device, if the account is still in it; otherwise the first.
-      const last = local?.lastWorkspace();
-      const chosen = account.workspaces.find((w) => w.id === last) ?? account.workspaces[0];
-      if (chosen === undefined) return live && setLoad({ state: "no-workspace", email: account.user.email });
-      api.useWorkspace(chosen.id);
-      local?.rememberWorkspace(chosen.id);
-      const list = await api.listPages();
+      const chosen = choose(account.user.id, account.workspaces);
       if (!live) return;
-      setPages(list);
-      setLoad({ state: "ready", me: { user: { id: account.user.id, name: account.user.name ?? account.user.email }, workspace: { id: chosen.id, name: chosen.name } } });
-    })().catch((e: unknown) => {
+      if (chosen === undefined) {
+        // In no workspace, so nothing of this person's should stay on the device: removed while the app was closed.
+        sweep(null);
+        void local?.purge(ofUser(account.user.id)).catch(() => {});
+        return setLoad({ state: "no-workspace", email: account.user.email });
+      }
+      const me = { user: { id: account.user.id, name: account.user.name ?? account.user.email }, workspace: { id: chosen.id, name: chosen.name } };
+      api.useWorkspace(chosen.id);
+      local?.rememberWorkspace(me.user.id, chosen.id);
+      local?.remember({ user: me.user });
+      open(me.user.id);
+      setLoad({ state: "ready", me, role: chosen.role });
+    })().catch(async (e: unknown) => {
       if (!live) return;
       if (e instanceof ApiError && e.status === 401) return signedOut();
+      // Offline: open what this device synced for whoever was signed in last.
       const saved = e instanceof ApiError && e.status === 0 ? local?.recall() : null;
-      if (saved) {
-        api.useWorkspace(saved.me.workspace.id);
-        setPages(saved.pages);
-        setLoad({ state: "ready", me: saved.me, offline: true });
-      } else setLoad({ state: "failed", message: (e as Error).message });
+      if (saved === null || saved === undefined) return setLoad({ state: "failed", message: (e as Error).message });
+      const chosen = choose(saved.user.id, await open(saved.user.id).workspaces(saved.user.id));
+      if (!live) return;
+      if (chosen === undefined) return setLoad({ state: "failed", message: (e as Error).message });
+      api.useWorkspace(chosen.id);
+      setLoad({ state: "ready", me: { user: saved.user, workspace: { id: chosen.id, name: chosen.name } }, role: chosen.role, offline: true });
     });
     return () => {
       live = false;
+      void opened?.close().catch(() => {});
     };
-  }, [api, local, signedOut, attempt]);
+  }, [api, local, rowService, sweep, signedOut, attempt]);
+
+  // Reads the workspace's rows again whenever PowerSync changes them, and reconciles after each full sync.
+  useEffect(() => {
+    if (rows === null || userId === null || workspaceId === null) return;
+    let live = true;
+    const read = async () => {
+      const [list, people, gone, inWorkspace] = await Promise.all([
+        rows.pages(workspaceId),
+        rows.people(workspaceId),
+        showingTrash ? rows.trash(workspaceId) : Promise.resolve(null),
+        rows.workspaces(userId).then((ws) => ws.some((w) => w.id === workspaceId)),
+      ]);
+      if (!live) return;
+      setPages(list);
+      refs.setMembers(people);
+      if (gone !== null) setTrash(gone);
+      const done = rows.synced();
+      setSynced(done);
+      // Before the first full sync an absent workspace only means it hasn't arrived yet.
+      setMember(!done || inWorkspace);
+      setPending((p) => (p.size === 0 ? p : new Set([...p].filter((id) => !list.some((page) => page.id === id)))));
+    };
+    const reread = () =>
+      void read().catch(() => {
+        if (live) setError("Can't read this device's copy of the workspace. Reload the page to try again.");
+      });
+    reread();
+    const offChange = rows.onChange(reread);
+    const offSynced = rows.onSynced(() => {
+      reread();
+      void reconcile(rows, local, userId).catch(() => {});
+    });
+    void reconcile(rows, local, userId).catch(() => {});
+    return () => {
+      live = false;
+      offChange();
+      offSynced();
+    };
+  }, [rows, userId, workspaceId, showingTrash, refs, local]);
 
   const act = (work: () => Promise<void>) => () => {
     setError(null);
@@ -127,20 +189,22 @@ export function Workspace({ api, connect, path, navigate, local, signInError = n
   const newPage = (parentId: string | null) =>
     act(async () => {
       const page = await api.createPage(parentId === null ? {} : { parentId });
-      await refresh();
+      setPending((p) => new Set([...p, page.id]));
       navigate(pagePath(page.id));
     });
-  const showTrash = act(async () => setTrash(trash === null ? await api.listPages(true) : null));
-  const restore = (id: string) =>
-    act(async () => {
-      await api.restorePage(id);
-      setTrash(await api.listPages(true));
-      await refresh();
-    });
+  const showTrash = () => {
+    setError(null);
+    setTrash(trash === null ? [] : null);
+  };
+  const restore = (id: string) => act(async () => void (await api.restorePage(id)));
   const signOut = act(async () => {
     await api.signOut();
-    // Nothing of this person's pages stays on the device after they sign out.
-    if (load.state === "ready") await local?.purge(ofUser(load.me.user.id));
+    // Nothing of this person's rows or pages stays on the device after they sign out.
+    if (load.state === "ready") {
+      await rows?.clear();
+      setRows(null);
+      await local?.purge(ofUser(load.me.user.id));
+    }
     api.useWorkspace(null);
     signedOut();
   });
@@ -187,8 +251,22 @@ export function Workspace({ api, connect, path, navigate, local, signInError = n
       </main>
     );
   }
+  if (!member) {
+    return (
+      <main className="page narrow">
+        <h1>No longer in {load.me.workspace.name}</h1>
+        <p>You aren't a member of this workspace any more, so its pages have been removed from this device.</p>
+        <button type="button" className="link" onClick={signOut}>
+          Sign out
+        </button>
+      </main>
+    );
+  }
 
+  // Guests read here; what they may change arrives with writes through the upload queue (10b).
+  const writer = load.role !== "guest";
   const open = selected === null ? undefined : pages.find((p) => p.id === selected);
+  const waiting = selected !== null && open === undefined && (!synced || pending.has(selected));
   return (
     <div className="workspace">
       <nav className="sidebar" aria-label="Pages">
@@ -201,14 +279,18 @@ export function Workspace({ api, connect, path, navigate, local, signInError = n
             </span>
           ) : null}
         </header>
-        <button type="button" onClick={newPage(null)}>
-          + New page
-        </button>
-        <PageList nodes={pageTree(pages)} selected={selected} navigate={navigate} onAdd={newPage} />
-        <footer>
-          <button type="button" className="link" onClick={showTrash} aria-expanded={trash !== null}>
-            Trash
+        {writer ? (
+          <button type="button" onClick={newPage(null)}>
+            + New page
           </button>
+        ) : null}
+        <PageList nodes={pageTree(pages)} selected={selected} navigate={navigate} {...(writer ? { onAdd: newPage } : {})} />
+        <footer>
+          {writer ? (
+            <button type="button" className="link" onClick={showTrash} aria-expanded={trash !== null}>
+              Trash
+            </button>
+          ) : null}
           <button type="button" className="link" onClick={signOut}>
             Sign out
           </button>
@@ -234,7 +316,9 @@ export function Workspace({ api, connect, path, navigate, local, signInError = n
           </p>
         )}
         {selected === null ? (
-          <p className="empty">{pages.length === 0 ? "No pages yet. Create one to start writing." : "Pick a page, or create a new one."}</p>
+          <p className="empty">{pages.length === 0 ? (synced || load.offline === true ? "No pages yet. Create one to start writing." : "Loading pages…") : "Pick a page, or create a new one."}</p>
+        ) : waiting ? (
+          <p className="empty">Opening…</p>
         ) : open === undefined ? (
           <p className="empty">This page isn't in the workspace. It may be in the trash.</p>
         ) : (
@@ -243,17 +327,15 @@ export function Workspace({ api, connect, path, navigate, local, signInError = n
             page={open}
             connect={connect}
             refs={refs}
+            writer={writer}
             openPage={(id) => navigate(pagePath(id))}
+            onNoAccess={() => {
+              if (rows !== null) void reconcile(rows, local, load.me.user.id).catch(() => {});
+            }}
             {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open } })}
-            onRename={(title) =>
-              act(async () => {
-                await api.updatePage(open.id, { title });
-                await refresh();
-              })()
-            }
+            onRename={(title) => act(async () => void (await api.updatePage(open.id, { title })))()}
             onTrash={act(async () => {
               await api.trashPage(open.id);
-              await refresh();
               navigate("/");
             })}
           />
@@ -263,7 +345,7 @@ export function Workspace({ api, connect, path, navigate, local, signInError = n
   );
 }
 
-function PageList({ nodes, selected, navigate, onAdd }: { nodes: PageNode[]; selected: string | null; navigate: (path: string) => void; onAdd: (parentId: string) => () => void }) {
+function PageList({ nodes, selected, navigate, onAdd }: { nodes: PageNode[]; selected: string | null; navigate: (path: string) => void; onAdd?: (parentId: string) => () => void }) {
   if (nodes.length === 0) return null;
   return (
     <ul>
@@ -281,22 +363,30 @@ function PageList({ nodes, selected, navigate, onAdd }: { nodes: PageNode[]; sel
               {page.icon === null ? null : <span className="icon">{page.icon}</span>}
               {pageTitle(page)}
             </a>
-            <button type="button" className="add" aria-label={`New page inside ${pageTitle(page)}`} onClick={onAdd(page.id)}>
-              +
-            </button>
+            {onAdd === undefined ? null : (
+              <button type="button" className="add" aria-label={`New page inside ${pageTitle(page)}`} onClick={onAdd(page.id)}>
+                +
+              </button>
+            )}
           </span>
-          <PageList nodes={children} selected={selected} navigate={navigate} onAdd={onAdd} />
+          <PageList nodes={children} selected={selected} navigate={navigate} {...(onAdd === undefined ? {} : { onAdd })} />
         </li>
       ))}
     </ul>
   );
 }
 
-type PageViewProps = { page: Page; connect: Connect; refs: RefStore; openPage: (id: string) => void; local?: LocalOption; onRename: (title: string) => void; onTrash: () => void };
-function PageView({ page, connect, refs, openPage, local, onRename, onTrash }: PageViewProps) {
+type PageViewProps = { page: Page; connect: Connect; refs: RefStore; writer: boolean; openPage: (id: string) => void; onNoAccess: () => void; local?: LocalOption; onRename: (title: string) => void; onTrash: () => void };
+function PageView({ page, connect, refs, writer, openPage, onNoAccess, local, onRename, onTrash }: PageViewProps) {
   const [title, setTitle] = useState(page.title);
+  // A rename from elsewhere arrives through PowerSync; show it unless this field holds an edit of its own.
+  const shown = useRef(page.title);
+  useEffect(() => {
+    setTitle((t) => (t === shown.current ? page.title : t));
+    shown.current = page.title;
+  }, [page.title]);
   const commit = () => {
-    if (title !== page.title) onRename(title);
+    if (writer && title !== page.title) onRename(title);
   };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") (e.target as HTMLInputElement).blur();
@@ -305,12 +395,14 @@ function PageView({ page, connect, refs, openPage, local, onRename, onTrash }: P
   return (
     <article className="page-view">
       <header>
-        <input className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
-        <button type="button" className="link" onClick={onTrash}>
-          Move to trash
-        </button>
+        <input className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} readOnly={!writer} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
+        {writer ? (
+          <button type="button" className="link" onClick={onTrash}>
+            Move to trash
+          </button>
+        ) : null}
       </header>
-      <PageEditor pageId={page.id} connect={connect} refs={refs} openPage={openPage} {...(local === undefined ? {} : { local })} />
+      <PageEditor pageId={page.id} connect={connect} refs={refs} openPage={openPage} onNoAccess={onNoAccess} {...(local === undefined ? {} : { local })} />
     </article>
   );
 }

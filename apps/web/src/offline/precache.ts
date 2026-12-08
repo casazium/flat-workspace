@@ -3,12 +3,15 @@ import type { Plugin } from "vite";
 
 /**
  * Builds the service worker at /sw.js and gives it the list of files to precache (M1 plan, step 8; decision 0016).
- * The list is every other file in the build, so the worker's cache name changes whenever any of them does.
+ * The list is every other file in the build, so the worker's cache name changes whenever any of them does. SQLite's
+ * builds with encryption (`mc-` files, about 3.8 MB) are left out: PowerSync loads them only with an encryption key,
+ * which the app never sets (M2 PR 10a).
  */
+const UNUSED = /^assets\/mc-wa-sqlite/;
 
 export function manifestFor(fileNames: readonly string[]): { version: string; files: string[] } {
   const files = fileNames
-    .filter((f) => f !== "sw.js" && !f.endsWith(".map") && f !== "index.html")
+    .filter((f) => f !== "sw.js" && !f.endsWith(".map") && f !== "index.html" && !UNUSED.test(f))
     .map((f) => `/${f}`)
     .sort();
   const version = createHash("sha256").update(files.join("\n")).digest("hex").slice(0, 12);

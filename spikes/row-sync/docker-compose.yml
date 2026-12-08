@@ -52,3 +52,26 @@ services:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/probes/liveness').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 1s
       retries: 60
+  # The end-to-end tests' own PowerSync (M2 PR 10a): it replicates their database, flat_e2e, which apps/web/e2e/stack.ts
+  # drops and makes again on every run, so it never touches the development database. The stack starts and stops it.
+  powersync-e2e:
+    image: journeyapps/powersync-service:1.29.1
+    command: ["start", "-r", "unified"]
+    profiles: ["e2e"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/service.yaml
+      PS_DATA_SOURCE_URI: postgresql://powersync_role:ps-repl-local-only@postgres:5432/flat_e2e
+      PS_DATA_SOURCE_SSLMODE: disable
+      PS_STORAGE_SOURCE_URI: postgresql://powersync_storage_user:ps-storage-local-only@postgres:5432/powersync_e2e_storage
+      PS_STORAGE_SSLMODE: disable
+      # base64url of packages/tokens' DEV_SECRET: development only, like the secret itself.
+      PS_JWT_KEY: ZmxhdC13b3Jrc3BhY2UtZGV2LW9ubHktaHMyNTYtc2VjcmV0LTAwMDE
+      PS_API_TOKEN: powersync-app-admin-local-only
+    volumes: ["../../powersync:/config:ro"]
+    ports: ["127.0.0.1:8091:8080"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/probes/liveness').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 1s
+      retries: 60

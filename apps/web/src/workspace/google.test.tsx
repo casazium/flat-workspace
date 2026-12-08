@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { fakeOpenRows } from "../rows/testing.ts";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../App.tsx";
@@ -133,7 +134,7 @@ describe("edge cases", () => {
 
   it("routes /invite?resume and a refused return to /, and leaves the other routes as they were", async () => {
     const api = fakeApi([], null);
-    const services = () => ({ api, connect: fakeConnector().connect });
+    const services = () => ({ api, connect: fakeConnector().connect, rows: fakeOpenRows() });
     render(<App path="/" search="?error=invite_required" services={services} />);
     expect((await screen.findByRole("alert")).textContent).toBe(googleProblem("invite_required"));
     cleanup();

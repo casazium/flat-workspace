@@ -14,17 +14,21 @@ export const localName = (userId: string, schema: string, pageId: string): strin
 export type LocalCopy = { clear: () => Promise<void>; destroy: () => Promise<void> };
 /** Opens (or creates) the local copy named `name` and loads it into `doc`; null when IndexedDB isn't usable. */
 export type OpenLocal = (name: string, doc: Y.Doc) => Promise<LocalCopy | null>;
-/** Who was signed in and their page list, so the workspace can open offline. One per browser profile. */
-export type Snapshot = { me: { user: { id: string; name: string }; workspace: { id: string; name: string } }; pages: Array<{ id: string; parentId: string | null; title: string; icon: string | null; sortKey: string; trashedAt: string | null }> };
+/**
+ * Who was signed in last on this device, so the workspace can open offline (M2 PR 10a). Their pages and workspaces are
+ * in their own synced-rows database, not here.
+ */
+export type Snapshot = { user: { id: string; name: string } };
 export type LocalServices = {
   open: OpenLocal;
   purge: (match: (name: string) => boolean) => Promise<string[]>;
   remember: (snapshot: Snapshot) => void;
   recall: () => Snapshot | null;
   forget: () => void;
-  /** The workspace this device opened last, so the next visit opens it again (switching arrives in M2 PR 10c). */
-  lastWorkspace: () => string | null;
-  rememberWorkspace: (id: string) => void;
+  /** The workspace this user opened last on this device, or the one an invite just joined (switching is PR 10c). */
+  lastWorkspace: (userId: string) => string | null;
+  /** Remembers the workspace for this user; with no user (an invite just joined), for whoever opens the app next. */
+  rememberWorkspace: (userId: string | null, id: string) => void;
 };
 
 export const LOAD_TIMEOUT_MS = 3_000;
@@ -79,53 +83,79 @@ export async function purgeLocal(match: (name: string) => boolean, idb: IDBFacto
 }
 
 export const ofUser = (userId: string) => (name: string) => name.startsWith(`${LOCAL_PREFIX}${encodeURIComponent(userId)}:`);
+/** The page a local copy's name is for, or null if the name isn't one of ours. */
+export function pageOfName(name: string): string | null {
+  if (!name.startsWith(LOCAL_PREFIX)) return null;
+  const parts = name.slice(LOCAL_PREFIX.length).split(":");
+  if (parts.length !== 3 || parts[2] === "") return null;
+  try {
+    return decodeURIComponent(parts[2]!);
+  } catch {
+    return null;
+  }
+}
+/** This user's copies of pages not in `keep`: what reconciliation deletes (M2 PR 10a). */
+export const ofUserNotIn = (userId: string, keep: ReadonlySet<string>) => {
+  const mine = ofUser(userId);
+  return (name: string) => {
+    if (!mine(name)) return false;
+    const page = pageOfName(name);
+    return page === null || !keep.has(page);
+  };
+};
 export const notSchema = (fingerprint: string) => (name: string) => name.slice(LOCAL_PREFIX.length).split(":")[1] !== fingerprint;
 
-export const SNAPSHOT_KEY = `${LOCAL_PREFIX}snapshot`;
+export const SNAPSHOT_KEY = `${LOCAL_PREFIX}user`;
+/** M1's snapshot held one workspace's page list; it is deleted on sight. */
+export const OLD_SNAPSHOT_KEY = `${LOCAL_PREFIX}snapshot`;
 export const WORKSPACE_KEY = `${LOCAL_PREFIX}workspace`;
+export const workspaceKey = (userId: string) => `${WORKSPACE_KEY}:${encodeURIComponent(userId)}`;
 
 /** The snapshot kept in localStorage. Storage may be missing or full; then the workspace just needs the network. */
 export function storageSnapshots(
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined,
 ): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace"> {
+  const get = (key: string): string | null => {
+    try {
+      return storage?.getItem(key) ?? null;
+    } catch {
+      return null;
+    }
+  };
+  const set = (key: string, value: string | null) => {
+    try {
+      if (value === null) storage?.removeItem(key);
+      else storage?.setItem(key, value);
+    } catch {
+      // Full or blocked storage: opening offline, or opening the same workspace again, won't work; nothing else changes.
+    }
+  };
   return {
-    lastWorkspace: () => {
-      try {
-        return storage?.getItem(WORKSPACE_KEY) ?? null;
-      } catch {
-        return null;
-      }
-    },
-    rememberWorkspace: (id) => {
-      try {
-        storage?.setItem(WORKSPACE_KEY, id);
-      } catch {
-        // The first workspace opens next time instead.
-      }
+    // A workspace an invite just joined opens first, once; then the one this user opened last.
+    lastWorkspace: (userId) => get(WORKSPACE_KEY) ?? get(workspaceKey(userId)),
+    rememberWorkspace: (userId, id) => {
+      if (userId === null) return set(WORKSPACE_KEY, id);
+      set(workspaceKey(userId), id);
+      // An invite's choice is used once, by the first person to open the app after it.
+      set(WORKSPACE_KEY, null);
     },
     remember: (snapshot) => {
-      try {
-        storage?.setItem(SNAPSHOT_KEY, JSON.stringify(snapshot));
-      } catch {
-        // Full or blocked storage: opening offline won't work, nothing else changes.
-      }
+      set(OLD_SNAPSHOT_KEY, null);
+      set(SNAPSHOT_KEY, JSON.stringify({ user: { id: snapshot.user.id, name: snapshot.user.name } }));
     },
     recall: () => {
+      const raw = get(SNAPSHOT_KEY);
+      if (raw === null) return null;
       try {
-        const raw = storage?.getItem(SNAPSHOT_KEY);
-        if (raw === null || raw === undefined) return null;
         const value = JSON.parse(raw) as Snapshot;
-        return typeof value?.me?.user?.id === "string" && Array.isArray(value.pages) ? value : null;
+        return typeof value?.user?.id === "string" && value.user.id !== "" && typeof value.user.name === "string" ? { user: { id: value.user.id, name: value.user.name } } : null;
       } catch {
         return null;
       }
     },
     forget: () => {
-      try {
-        storage?.removeItem(SNAPSHOT_KEY);
-      } catch {
-        // Nothing to remove.
-      }
+      set(OLD_SNAPSHOT_KEY, null);
+      set(SNAPSHOT_KEY, null);
     },
   };
 }

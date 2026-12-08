@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { codeFor, codesSent, newContext, newEmail, newPage, newWorkspace, signIn, signInWithCode } from "./helpers.ts";
+import { codeFor, codesSent, needsAnotherLoad, newContext, newEmail, newPage, newWorkspace, signIn, signInWithCode } from "./helpers.ts";
 
 /**
  * Accounts in real browsers (M2 PR 5b): joining by invite with an emailed code, signing out and back in, a wrong code,
@@ -8,6 +8,7 @@ import { codeFor, codesSent, newContext, newEmail, newPage, newWorkspace, signIn
 
 test.describe("positive", () => {
   test("signs out and back in with a new code, and finds the same workspace and pages", async ({ browser }) => {
+    needsAnotherLoad();
     const { invite } = newWorkspace();
     const { page, email } = await signIn(browser, invite, "Ada");
     const path = await newPage(page);

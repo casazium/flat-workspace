@@ -1,12 +1,13 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
 
 /**
- * The stack for end-to-end tests (M1 plan, step 10): a fresh database, apps/sync, apps/server and the built web
- * app, as one process Playwright starts and stops. Ports: web 4321 (with /api and /sync proxied), sync 4322, API 4323.
+ * The stack for end-to-end tests (M1 plan, step 10): a fresh database, its own PowerSync (M2 PR 10a), apps/sync,
+ * apps/server and the built web app, as one process Playwright starts and stops. Ports: web 4321 (with /api, /sync
+ * and /powersync/ proxied), sync 4322, API 4323, PowerSync 8091 (`powersync-e2e` in spikes/row-sync's compose file).
  */
 export const E2E_DATABASE = "flat_e2e";
 const base = process.env["E2E_BASE_DATABASE_URL"] ?? "postgres://spike:spike-local-only@127.0.0.1:54329/app";
@@ -16,12 +17,30 @@ export const E2E_DATABASE_URL = url.toString();
 /** apps/server's development mail transport writes sign-in codes here, one JSON line each; tests read them back. */
 export const E2E_MAIL_FILE = join(tmpdir(), "flat-workspace-e2e-mail.jsonl");
 
-async function freshDatabase(): Promise<void> {
+/** PowerSync's bucket storage for the e2e database, made again with it so no state survives a run. */
+export const E2E_STORAGE = "powersync_e2e_storage";
+const root = new URL("../../../", import.meta.url).pathname;
+const COMPOSE = ["compose", "-f", `${root}spikes/row-sync/docker-compose.yml`, "--profile", "e2e"];
+
+function run(command: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv } = {}): void {
+  const result = spawnSync(command, args, { stdio: "inherit", ...options });
+  if (result.status !== 0) throw new Error(`e2e stack: ${command} ${args.join(" ")} failed (${result.status ?? result.signal})`);
+}
+
+/**
+ * Stops the e2e PowerSync, then makes its database and storage again. Its replication slot lives in flat_e2e and would
+ * stop the drop, so it goes first; PowerSync makes a new one when it starts.
+ */
+async function freshDatabases(): Promise<void> {
+  run("docker", [...COMPOSE, "rm", "--stop", "--force", "powersync-e2e"]);
   const admin = new pg.Client({ connectionString: base });
   await admin.connect();
   try {
+    await admin.query("SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE database = $1 AND NOT active", [E2E_DATABASE]);
     await admin.query(`DROP DATABASE IF EXISTS ${E2E_DATABASE} WITH (FORCE)`);
     await admin.query(`CREATE DATABASE ${E2E_DATABASE}`);
+    await admin.query(`DROP DATABASE IF EXISTS ${E2E_STORAGE} WITH (FORCE)`);
+    await admin.query(`CREATE DATABASE ${E2E_STORAGE} OWNER powersync_storage_user`);
   } finally {
     await admin.end();
   }
@@ -29,7 +48,7 @@ async function freshDatabase(): Promise<void> {
 
 const children: ChildProcess[] = [];
 function start(name: string, command: string, args: string[], cwd: string): void {
-  const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321", MAIL_TRANSPORT: "file", MAIL_FILE: E2E_MAIL_FILE };
+  const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321", MAIL_TRANSPORT: "file", MAIL_FILE: E2E_MAIL_FILE, POWERSYNC_PORT: "8091" };
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"] });
   child.on("exit", (code) => {
     if (code !== 0 && code !== null) console.error(`e2e stack: ${name} exited with ${code}`);
@@ -38,6 +57,7 @@ function start(name: string, command: string, args: string[], cwd: string): void
 }
 const stop = () => {
   for (const child of children) child.kill("SIGTERM");
+  spawnSync("docker", [...COMPOSE, "stop", "powersync-e2e"], { stdio: "ignore" });
   process.exit(0);
 };
 
@@ -45,12 +65,12 @@ const stop = () => {
 if (import.meta.url === `file://${process.argv[1]}`) {
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
-  await freshDatabase();
+  await freshDatabases();
   writeFileSync(E2E_MAIL_FILE, "");
-  const root = new URL("../../../", import.meta.url).pathname;
+  // PowerSync replicates from the publication the migrations make, so they run before it starts.
+  run("node", ["src/bin.ts"], { cwd: `${root}packages/db`, env: { ...process.env, DATABASE_URL: E2E_DATABASE_URL } });
+  run("docker", [...COMPOSE, "up", "--detach", "--wait", "powersync-e2e"]);
   start("sync", "node", ["src/bin.ts"], `${root}apps/sync`);
-  // The sync service runs the migrations; give it a moment so the server's run finds them done.
-  await new Promise((r) => setTimeout(r, 1_500));
   start("server", "node", ["src/bin.ts"], `${root}apps/server`);
   start("web", "pnpm", ["exec", "vite", "preview"], `${root}apps/web`);
 }

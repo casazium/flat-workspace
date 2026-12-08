@@ -8,10 +8,15 @@ export default defineConfig({
   testDir: "e2e",
   timeout: 60_000,
   workers: 2,
-  use: { baseURL: "http://localhost:4321" },
-  webServer: { command: "pnpm exec vite build && node e2e/stack.ts", url: "http://localhost:4321/pricing", reuseExistingServer: false, timeout: 180_000 },
+  // Traces are kept for failed tests only; CI uploads them (.github/workflows/ci.yml).
+  use: { baseURL: "http://localhost:4321", trace: "retain-on-failure" },
+  // SIGTERM rather than Playwright's default SIGKILL, so the stack stops its PowerSync container on the way out.
+  webServer: { command: "pnpm exec vite build && node e2e/stack.ts", url: "http://localhost:4321/pricing", reuseExistingServer: false, timeout: 180_000, gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 } },
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
-    { name: "webkit", use: { browserName: "webkit" } },
+    // On CI's Linux WebKit, every page load after the first in a context spends about 13 s instantiating SQLite's
+    // WebAssembly for PowerSync (0.2-0.4 s the first time; well under a second in WebKit on macOS). Pages wait for their
+    // rows, so its steps get time for that, twice over for a sign-out and sign-in followed by a load (decision 0026).
+    { name: "webkit", use: { browserName: "webkit" }, timeout: 180_000, expect: { timeout: 45_000 } },
   ],
 });

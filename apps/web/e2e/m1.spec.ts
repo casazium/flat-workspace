@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { editor, networkSwitch, newPage, newWorkspace, saved, signIn, type } from "./helpers.ts";
+import { editor, needsAnotherLoad, networkSwitch, newPage, newWorkspace, saved, signIn, type } from "./helpers.ts";
 
 /**
  * M1 acceptance in real browsers against all three services and Postgres (M1 plan, step 10): sign-in, every block type
@@ -15,6 +15,7 @@ async function slash(page: import("@playwright/test").Page, query: string): Prom
 
 test.describe("positive", () => {
   test("signs in with an invite, makes every kind of block, and reads them all back after a reload", async ({ browser }) => {
+    needsAnotherLoad();
     const { invite } = newWorkspace();
     const { page } = await signIn(browser, invite, "Ada");
     await newPage(page);
@@ -85,6 +86,7 @@ test.describe("positive", () => {
 
 test.describe("negative", () => {
   test("an edit made offline is kept and merges with an edit made meanwhile", async ({ browser }) => {
+    needsAnotherLoad();
     const { invite } = newWorkspace();
     const a = await signIn(browser, invite, "Ada");
     const network = await networkSwitch(a.context);

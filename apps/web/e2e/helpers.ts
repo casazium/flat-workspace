@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import type { Browser, BrowserContext, Page } from "@playwright/test";
+import { test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { E2E_DATABASE_URL, E2E_MAIL_FILE } from "./stack.ts";
 
 const root = new URL("../../../", import.meta.url).pathname;
@@ -73,7 +73,20 @@ export async function signIn(browser: Browser, invite: string, name: string, ema
 }
 
 export const editor = (page: Page) => page.locator(".editor .ProseMirror");
-export const saved = (page: Page) => page.getByRole("status").filter({ hasText: /^Saved$/ }).waitFor({ timeout: 20_000 });
+/** Waits for "Saved": 20 s, or 45 s in WebKit, whose page loads wait longer on CI (see playwright.config.ts). */
+export const saved = (page: Page) =>
+  page.getByRole("status").filter({ hasText: /^Saved$/ }).waitFor({ timeout: test.info().project.name === "webkit" ? 45_000 : 20_000 });
+
+/**
+ * Marks the calling test fixme in WebKit on Linux CI only. There, a page load after another in the same browser context
+ * can stall instantiating PowerSync's SQLite for good (decision 0026), and these tests depend on such a load. They still
+ * run in Chromium everywhere and in WebKit off CI. Call it first in the test.
+ */
+export const needsAnotherLoad = () =>
+  test.fixme(
+    test.info().project.name === "webkit" && process.platform === "linux" && process.env.CI !== undefined && process.env.CI !== "",
+    "Linux WebKit on CI stalls opening PowerSync's database on a later page load (decision 0026)",
+  );
 
 /** Creates a page and returns its path once the editor is ready. */
 export async function newPage(page: Page): Promise<string> {

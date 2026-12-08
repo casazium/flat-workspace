@@ -1,0 +1,69 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { AppSchema, SYNCED_TABLES, TABLES } from "./schema.ts";
+
+/**
+ * The local tables must be exactly what powersync/sync-config.yaml sends: a column synced but not declared would be
+ * dropped on the device, and one declared but never synced would always read as null.
+ */
+const config = readFileSync(new URL("../../../../powersync/sync-config.yaml", import.meta.url), "utf8");
+
+/** Each query's local table and the columns it sends, from `SELECT a, t.b AS c FROM app.t [AS alias] ...` lines. */
+function synced(text: string): Map<string, Set<string>> {
+  const tables = new Map<string, Set<string>>();
+  for (const line of text.split("\n")) {
+    const query = /^\s*- SELECT (.+?) FROM app\.(\w+)(?: AS (\w+))?\b/.exec(line);
+    if (query === null) continue;
+    const name = query[3] ?? query[2]!;
+    const columns = query[1]!.split(",").map((c) => {
+      const part = c.trim();
+      const alias = / AS (\w+)$/.exec(part);
+      return alias === null ? part.replace(/^\w+\./, "") : alias[1]!;
+    });
+    const set = tables.get(name) ?? new Set<string>();
+    for (const c of columns) set.add(c);
+    tables.set(name, set);
+  }
+  return tables;
+}
+
+describe("positive", () => {
+  it("declares every synced table with exactly the columns the streams send, besides id", () => {
+    const fromConfig = synced(config);
+    expect([...fromConfig.keys()].sort()).toEqual([...SYNCED_TABLES].sort());
+    for (const [table, columns] of fromConfig) {
+      expect(columns.has("id"), table).toBe(true);
+      expect([...columns].filter((c) => c !== "id").sort(), table).toEqual(Object.keys(TABLES[table as keyof typeof TABLES]).sort());
+    }
+  });
+
+  it("builds PowerSync's schema from the same tables", () => {
+    expect(AppSchema.tables.map((t) => t.name).sort()).toEqual([...SYNCED_TABLES].sort());
+    for (const t of AppSchema.tables) expect(t.columns.map((c) => c.name).sort(), t.name).toEqual(Object.keys(TABLES[t.name as keyof typeof TABLES]).sort());
+  });
+});
+
+describe("negative", () => {
+  it("would notice a column added to a stream, or a table renamed", () => {
+    const added = synced(config.replace("SELECT id, name, links_enabled FROM app.workspace", "SELECT id, name, links_enabled, plan FROM app.workspace"));
+    expect([...added.get("workspace")!]).toContain("plan");
+    expect(Object.keys(TABLES.workspace)).not.toContain("plan");
+    const renamed = synced("      - SELECT id, name FROM app.member AS old_member WHERE true");
+    expect([...renamed.keys()]).toEqual(["old_member"]);
+  });
+});
+
+describe("edge cases", () => {
+  it("reads qualified and renamed columns as the device names them", () => {
+    const parsed = synced("      - SELECT profile.user_id AS id, profile.name FROM app.profile JOIN app.workspace_member m ON true");
+    expect([...parsed.get("profile")!]).toEqual(["id", "name"]);
+    expect(synced("not a query\n  - DELETE FROM app.page").size).toBe(0);
+  });
+
+  it("indexes only columns its table has", () => {
+    for (const t of AppSchema.tables) {
+      const names = new Set(t.columns.map((c) => c.name));
+      for (const index of t.indexes) for (const c of index.columns) expect(names.has(c.name), `${t.name}.${c.name}`).toBe(true);
+    }
+  });
+});
