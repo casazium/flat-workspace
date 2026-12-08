@@ -46,6 +46,18 @@ describe("positive", () => {
     expect(await db.getAll("SELECT created_by AS createdBy FROM page WHERE id = ?", [id])).toEqual([{ createdBy: null }]);
   });
 
+  it("puts a new top-level page in the Private section when asked, and a subpage of a Private page there too (M2 PR 10c)", async () => {
+    const w = writes();
+    const top = await w.create("w_1", null, "private");
+    await q.drain();
+    const sub = await w.create("w_1", top);
+    expect(await db.getAll("SELECT id, scope FROM page ORDER BY id")).toEqual([
+      { id: top, scope: "private" },
+      { id: sub, scope: "private" },
+    ]);
+    expect((await queued()).map((c) => c.data)).toEqual([{ workspace_id: "w_1", parent_id: top, scope: "private", title: "", sort_key: FIRST_KEY }]);
+  });
+
   it("puts a page inside another after its last child, trashed ones included, as the server would", async () => {
     await serverPage("p_a");
     await serverPage("p_child", { parent_id: "p_a", sort_key: "a0003", trashed_at: "2026-12-01T00:00:00Z" });
@@ -96,6 +108,15 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("keeps a subpage in its parent's section whatever is asked, as the server requires (M2 PR 10c)", async () => {
+    await serverPage("p_w");
+    await serverPage("p_mine", { scope: "private" });
+    const w = writes();
+    await w.create("w_1", "p_w", "private");
+    await w.create("w_1", "p_mine", "workspace");
+    expect((await queued()).map((c) => (c.data as { scope: string }).scope)).toEqual(["workspace", "private"]);
+  });
+
   it("queues nothing for a change to a page the device doesn't hold, or a rename to the same title", async () => {
     await serverPage("p_a", { title: "Same" });
     const w = writes();
@@ -119,6 +140,20 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("puts a subpage whose parent the device doesn't hold in the section asked for, and orders both sections' top-level pages as one", async () => {
+    await serverPage("p_w", { sort_key: "a0003" });
+    await serverPage("p_mine", { scope: "private", sort_key: "a0007" });
+    const w = writes();
+    await w.create("w_1", "p_elsewhere", "private");
+    await w.create("w_1", null, "workspace");
+    await w.create("w_1", null, "private");
+    expect((await queued()).map((c) => c.data)).toEqual([
+      { workspace_id: "w_1", parent_id: "p_elsewhere", scope: "private", title: "", sort_key: FIRST_KEY },
+      { workspace_id: "w_1", scope: "workspace", title: "", sort_key: "a0008" },
+      { workspace_id: "w_1", scope: "private", title: "", sort_key: "a0009" },
+    ]);
+  });
+
   it("starts a parent's first child at the first key, and keeps workspaces' and parents' keys apart", async () => {
     await serverPage("p_a", { sort_key: "a0009" });
     await serverPage("p_other", { workspace_id: "w_2", sort_key: "zzzz" });

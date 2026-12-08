@@ -282,7 +282,7 @@ describe("positive, accounts", () => {
 describe("negative", () => {
   it("asks for an email address when there is no session, and checks it before asking for a code", async () => {
     const { api } = setup([], { account: null });
-    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "not an address" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Enter your email address.");
@@ -353,18 +353,18 @@ describe("negative", () => {
     api.signOut = async () => Promise.reject(new ApiError(401, "sign in first"));
     render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(rows.latest().state.cleared).toBe(true);
     cleanup();
     const { api: other } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
-    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(other.calls).toEqual(["signOut"]);
     cleanup();
     const third = setup();
     await screen.findByText("Studio");
     act(() => third.rows.made[0]!.signOut());
-    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
   });
 
   it("says when the device's rows can't be read, rather than showing an empty workspace as if it were real", async () => {

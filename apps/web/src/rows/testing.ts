@@ -82,8 +82,8 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
     creating: async () => new Set(queue.filter((q) => q.op === "PUT").map((q) => q.id)),
     unsent: async () => queue.length,
     writes: {
-      create: async (workspaceId, parentId) => {
-        const id = await real.create(workspaceId, parentId);
+      create: async (workspaceId, parentId, section) => {
+        const id = await real.create(workspaceId, parentId, section);
         queued("PUT", id);
         return id;
       },

@@ -79,7 +79,7 @@ describe("positive", () => {
     const ask = await screen.findByRole("alertdialog");
     expect(ask.textContent).toContain("2 changes on this device haven't reached the server yet. Signing out deletes them.");
     fireEvent.click(within(ask).getByRole("button", { name: "Sign out anyway" }));
-    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(api.calls).toEqual(["signOut"]);
     expect(rows.latest().state.cleared).toBe(true);
     // Chosen, so nothing is kept for later: the next load deletes every rows database.
@@ -93,7 +93,7 @@ describe("positive", () => {
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
     // PowerSync's connector hears 401 and apps/server confirms the session is gone.
     await act(async () => rows.made[0]!.signOut());
-    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(local.keptRows()).toBe("u_1");
     expect(rows.swept.at(-1)).toBe("u_1");
     expect(rows.made[0]!.rows.state.cleared).toBe(false);
@@ -116,7 +116,7 @@ describe("negative", () => {
     const { api } = setup();
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
-    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(api.calls).toEqual(["signOut"]);
   });
@@ -149,7 +149,7 @@ describe("edge cases", () => {
     const local = memoryLocal();
     local.keepRows("u_1");
     const first = setup(undefined, { account: null, local });
-    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(first.rows.swept).toEqual(["u_1"]);
     expect(local.keptRows()).toBe("u_1");
     cleanup();

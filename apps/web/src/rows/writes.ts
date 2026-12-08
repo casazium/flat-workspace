@@ -30,9 +30,15 @@ export function randomId(prefix: string, random: (bytes: Uint8Array) => Uint8Arr
 
 export const metadata = (opId: string, createdAt: number): string => JSON.stringify({ opId, createdAt });
 
+/** Where a page lives: the workspace, or its creator's Private section (M2 PR 10c). */
+export type Section = "workspace" | "private";
+
 export type PageWrites = {
-  /** A new, untitled workspace page, last among its siblings. Returns its id. */
-  create: (workspaceId: string, parentId: string | null) => Promise<string>;
+  /**
+   * A new, untitled page, last among its siblings. Returns its id. A subpage is in its parent's section, as the server
+   * requires; `section` places a top-level page, and a subpage whose parent the device doesn't hold.
+   */
+  create: (workspaceId: string, parentId: string | null, section?: Section) => Promise<string>;
   rename: (id: string, title: string) => Promise<void>;
   trash: (id: string) => Promise<void>;
   restore: (id: string) => Promise<void>;
@@ -44,15 +50,19 @@ export function pageWrites(db: WriteDb, { now = Date.now, newId = randomId }: Wr
   const update = (id: string, set: string, values: unknown[]) =>
     db.writeTransaction(async (tx) => void (await tx.execute(`UPDATE page SET ${set}, _metadata = ? WHERE id = ?`, [...values, stamp(), id])));
   return {
-    create: (workspaceId, parentId) =>
+    create: (workspaceId, parentId, section = "workspace") =>
       db.writeTransaction(async (tx) => {
-        // Trashed siblings keep their keys, as on the server, so a restored page doesn't share one.
+        // Trashed siblings keep their keys, as on the server, so a restored page doesn't share one. Top-level pages of
+        // both sections share one order, so a page moved between them later keeps a key no other page has.
         const [last] = await tx.getAll<{ key: string }>("SELECT sort_key AS key FROM page WHERE workspace_id = ? AND parent_id IS ? ORDER BY sort_key DESC LIMIT 1", [workspaceId, parentId]);
+        const [parent] = parentId === null ? [] : await tx.getAll<{ scope: string }>("SELECT scope FROM page WHERE id = ?", [parentId]);
+        const scope: Section = parent === undefined ? section : parent.scope === "private" ? "private" : "workspace";
         const id = newId("p");
-        await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, title, sort_key, _metadata) VALUES (?, ?, ?, 'workspace', '', ?, ?)", [
+        await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, title, sort_key, _metadata) VALUES (?, ?, ?, ?, '', ?, ?)", [
           id,
           workspaceId,
           parentId,
+          scope,
           keyAfter(last?.key ?? null),
           stamp(),
         ]);

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../App.tsx";
 import { mount } from "../main.tsx";
@@ -50,20 +50,20 @@ describe("the pricing page", () => {
       expect(screen.getByRole("img").getAttribute("aria-label")).toBe("Monthly cost from 1 to 120 members: per seat against flat");
     });
 
-    it("routes /pricing to the calculator, and mounts into #root", () => {
+    it("routes /pricing to the calculator, and mounts into #root", async () => {
       render(<App path="/pricing" search="?members=3&seat=5" />);
       expect(amount("ours")).toBe("$0");
       cleanup();
       document.body.innerHTML = '<div id="root"></div>';
       const root = mount(document, { pathname: "/pricing", search: "?members=4&seat=5", hash: "" } as Location);
-      return new Promise<void>((resolve) =>
-        setTimeout(() => {
-          expect(document.querySelector('[data-testid="ours"]')!.textContent).toBe("$39");
-          root.unmount();
-          document.body.innerHTML = "";
-          resolve();
-        }, 0),
-      );
+      // React renders a root when it next gets the chance, which on a busy machine can be later than one timer; and the
+      // root is unmounted whatever happens, so a failure here leaves nothing behind for the next test.
+      try {
+        await waitFor(() => expect(document.querySelector('[data-testid="ours"]')?.textContent).toBe("$39"));
+      } finally {
+        act(() => root.unmount());
+        document.body.innerHTML = "";
+      }
     });
   });
 

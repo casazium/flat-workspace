@@ -9,11 +9,11 @@ import { E2E_DATABASE_URL } from "./stack.ts";
  * signing out with changes still waiting asks first.
  */
 
-async function sql(text: string, values: unknown[]): Promise<void> {
+async function sql<T = unknown>(text: string, values: unknown[]): Promise<T[]> {
   const client = new pg.Client({ connectionString: E2E_DATABASE_URL });
   await client.connect();
   try {
-    await client.query(text, values);
+    return (await client.query(text, values)).rows as T[];
   } finally {
     await client.end();
   }
@@ -61,6 +61,8 @@ test.describe("negative", () => {
     const id = pageIdOf(a.page);
     await rename(a.page, "Roadmap");
     await expect(sidebar(a.page).getByRole("link", { name: "Roadmap" })).toBeVisible();
+    // On the server before the network goes, so only the rename made offline is refused.
+    await expect.poll(async () => (await sql<{ title: string }>("SELECT title FROM app.page WHERE id = $1", [id]))[0]?.title, { timeout: 30_000 }).toBe("Roadmap");
     await network.off();
     await rename(a.page, "Lost rename");
     // Meanwhile the page is deleted on the server, so the rename has nothing to change.
