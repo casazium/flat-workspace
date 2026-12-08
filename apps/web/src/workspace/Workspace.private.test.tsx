@@ -1,0 +1,283 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { memoryLocal } from "../offline/testing.ts";
+import type { FakeRows } from "../rows/testing.ts";
+import { ApiError, type Account, type Page } from "./api.ts";
+import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
+import { Workspace } from "./Workspace.tsx";
+
+/**
+ * The Private section and switching workspaces (M2 PR 10c). Private pages reach the device only for their owner
+ * (powersync/sync-config.yaml, `own_rows`); these tests put them in the rows as that bucket would.
+ */
+afterEach(cleanup);
+
+const TWO: Account = {
+  user: ACCOUNT.user,
+  workspaces: [
+    { id: "w_1", name: "Studio", role: "member" },
+    { id: "w_2", name: "Lab", role: "owner" },
+  ],
+};
+type Options = { path?: string; account?: Account; local?: ReturnType<typeof memoryLocal> };
+function setup(pages: Page[] = [page({ id: "p_a", title: "Alpha" })], { path = "/", account = ACCOUNT, local }: Options = {}) {
+  const { api, rows } = fakeWorld(pages, account);
+  const { connect, made } = fakeConnector();
+  const visited: string[] = [];
+  const view = (at: string) => <Workspace api={api} connect={connect} rows={rows} path={at} navigate={(p) => visited.push(p)} {...(local === undefined ? {} : { local })} />;
+  const rendered = render(view(path));
+  return { api, rows, made, visited, rendered, go: (at: string) => rendered.rerender(view(at)) };
+}
+/** A page as the server's sync would put it on the device. */
+const put = (rows: FakeRows, id: string, over: Record<string, string | null> = {}) =>
+  act(() => rows.put("page", { id, workspace_id: "w_1", parent_id: null, scope: "workspace", title: id, icon: null, sort_key: "a5", trashed_at: null, created_by: "u_1", ...over }));
+const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
+const privateSection = () => within(sidebar()).getByRole("region", { name: "Private" });
+const privateLinks = () => within(privateSection()).queryAllByRole("link").map((a) => a.textContent);
+const workspaceLinks = () =>
+  within(sidebar())
+    .queryAllByRole("link")
+    .filter((a) => !privateSection().contains(a))
+    .map((a) => a.textContent);
+const switcher = () => screen.queryByRole("combobox", { name: "Workspace" }) as HTMLSelectElement | null;
+
+describe("positive", () => {
+  it("shows the member's Private pages in their own section, apart from the workspace's, with a note on each one opened", async () => {
+    const { rows, go } = setup();
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Alpha"]));
+    expect(privateSection().textContent).toContain("Pages here are yours alone: nobody else in the workspace sees them.");
+    put(rows.latest(), "p_draft", { scope: "private", title: "Draft" });
+    put(rows.latest(), "p_notes", { scope: "private", title: "Notes", parent_id: "p_draft" });
+    await waitFor(() => expect(privateLinks()).toEqual(["Draft", "Notes"]));
+    expect(workspaceLinks()).toEqual(["Alpha"]);
+    expect(privateSection().textContent).not.toContain("Pages here are yours alone");
+    go("/p/p_notes");
+    expect((await screen.findByRole("note")).textContent).toBe("Private: only you can see this page.");
+    expect((screen.getByLabelText("Page title") as HTMLInputElement).value).toBe("Notes");
+    go("/p/p_a");
+    await waitFor(() => expect((screen.getByLabelText("Page title") as HTMLInputElement).value).toBe("Alpha"));
+    expect(screen.queryByRole("note")).toBeNull();
+  });
+
+  it("makes a new Private page, and a page inside a Private page, in the Private section", async () => {
+    const { rows, visited } = setup();
+    fireEvent.click(await screen.findByRole("button", { name: "New private page" }));
+    await waitFor(() => expect(visited).toHaveLength(1));
+    const top = decodeURIComponent(visited[0]!.slice(3));
+    await waitFor(() => expect(privateLinks()).toEqual(["Untitled"]));
+    fireEvent.click(within(privateSection()).getByRole("button", { name: "New page inside Untitled" }));
+    await waitFor(() => expect(visited).toHaveLength(2));
+    const db = rows.latest().db;
+    expect(db.prepare("SELECT id, parent_id AS parentId, scope FROM page WHERE scope = 'private' ORDER BY parent_id IS NOT NULL").all()).toEqual([
+      { id: top, parentId: null, scope: "private" },
+      { id: decodeURIComponent(visited[1]!.slice(3)), parentId: top, scope: "private" },
+    ]);
+    expect(workspaceLinks()).toEqual(["Alpha"]);
+    expect(rows.latest().queue.map((q) => q.op)).toEqual(["PUT", "PUT"]);
+  });
+
+  it("switches to another of the account's workspaces, its pages and Private section, and opens it next time", async () => {
+    const local = memoryLocal();
+    const { api, rows, visited } = setup(undefined, { account: TWO, local });
+    await waitFor(() => expect(switcher()).not.toBeNull());
+    expect([...switcher()!.options].map((o) => [o.value, o.textContent])).toEqual([
+      ["w_2", "Lab"],
+      ["w_1", "Studio"],
+    ]);
+    expect(switcher()!.value).toBe("w_1");
+    put(rows.latest(), "p_lab", { workspace_id: "w_2", title: "Lab notes" });
+    put(rows.latest(), "p_lab_mine", { workspace_id: "w_2", scope: "private", title: "Lab draft" });
+    put(rows.latest(), "p_studio_mine", { scope: "private", title: "Studio draft" });
+    await waitFor(() => expect(privateLinks()).toEqual(["Studio draft"]));
+    fireEvent.change(switcher()!, { target: { value: "w_2" } });
+    // Nothing of Studio shows while Lab's rows are read.
+    expect(workspaceLinks()).toEqual([]);
+    expect(privateLinks()).toEqual([]);
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Lab notes"]));
+    expect(privateLinks()).toEqual(["Lab draft"]);
+    expect(switcher()!.value).toBe("w_2");
+    expect(api.workspace()).toBe("w_2");
+    expect(local.lastWorkspace("u_1")).toBe("w_2");
+    expect(visited).toEqual(["/"]);
+    // Still the one rows database: a switch reads another workspace from it, nothing more.
+    expect(rows.made).toHaveLength(1);
+    expect(rows.latest().state.closed).toBe(false);
+  });
+
+  it("lists a trashed Private page as Private, and puts it back in the Private section on restore", async () => {
+    const { rows } = setup();
+    fireEvent.click(await screen.findByRole("button", { name: "Trash" }));
+    put(rows.latest(), "p_draft", { scope: "private", title: "Draft", trashed_at: "2026-12-08T00:00:00Z" });
+    const trash = await screen.findByRole("list", { name: "Trash" });
+    await waitFor(() => expect(within(trash).getByRole("listitem").textContent).toBe("DraftPrivateRestore"));
+    fireEvent.click(within(trash).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(privateLinks()).toEqual(["Draft"]));
+  });
+});
+
+describe("positive, names", () => {
+  it("names a Private page in a page link and in the \"couldn't save\" list", async () => {
+    const { rows, made, go } = setup(undefined, { path: "/p/p_a" });
+    await screen.findByLabelText("Page title");
+    put(rows.latest(), "p_draft", { scope: "private", title: "Draft" });
+    await waitFor(() => expect(privateLinks()).toEqual(["Draft"]));
+    const { jsonToYDoc } = await import("@workspace/editor");
+    Y.applyUpdate(made[0]!.doc, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content: [{ type: "pageLink", attrs: { id: "b_l", pageId: "p_draft" } }] })));
+    act(() => made[0]!.set("open", true));
+    await waitFor(() => expect(document.querySelector('[data-type="page-link"] a')?.textContent).toContain("Draft"));
+    go("/");
+    await act(() =>
+      rows.latest().refuse([{ id: "o_1", table: "page", rowId: "p_draft", op: "PATCH", data: { title: "Plan" }, status: "rejected:forbidden", reason: null, at: "2026-12-08T00:00:00Z" }]),
+    );
+    const list = await screen.findByRole("region", { name: "Couldn't save" });
+    expect(within(list).getByRole("listitem").textContent).toContain("Renaming “Draft” to “Plan”");
+  });
+});
+
+describe("negative", () => {
+  it("gives a guest no Private section, and a one-workspace account no switcher", async () => {
+    setup([page({ id: "p_s", title: "Shared" })], { account: { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role: "guest" }] } });
+    await waitFor(() => expect(within(sidebar()).getAllByRole("link").map((a) => a.textContent)).toEqual(["Shared"]));
+    expect(within(sidebar()).queryByRole("region", { name: "Private" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New private page" })).toBeNull();
+    expect(switcher()).toBeNull();
+    expect(within(sidebar()).getByText("Studio").tagName).toBe("STRONG");
+  });
+
+  it("keeps another workspace's Private pages out of this one's section, and doesn't open them here", async () => {
+    const { rows, go } = setup(undefined, { account: TWO });
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Alpha"]));
+    put(rows.latest(), "p_far", { workspace_id: "w_2", scope: "private", title: "Far" });
+    expect(privateLinks()).toEqual([]);
+    go("/p/p_far");
+    expect(await screen.findByText("This page isn't in the workspace. It may be in the trash.")).toBeTruthy();
+  });
+
+  it("opens the first workspace when the one remembered is no longer the account's, and the rows' role, not the old one, after a switch", async () => {
+    const local = memoryLocal();
+    local.rememberWorkspace("u_1", "w_gone");
+    const { api, rows } = setup(undefined, { account: TWO, local });
+    await waitFor(() => expect(switcher()?.value).toBe("w_1"));
+    expect(api.workspace()).toBe("w_1");
+    // Made a guest in Lab since the account was read: the rows say so, and a guest has no Private section there.
+    await act(async () => rows.latest().put("workspace_member", { id: "m_w_2_u_1", workspace_id: "w_2", user_id: "u_1", role: "guest" }));
+    fireEvent.change(switcher()!, { target: { value: "w_2" } });
+    await waitFor(() => expect(switcher()!.value).toBe("w_2"));
+    expect(within(sidebar()).queryByRole("region", { name: "Private" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "+ New page" })).toBeNull();
+  });
+
+  it("offers the account's other workspaces once removed from this one, and opens one when asked", async () => {
+    const local = memoryLocal();
+    const { rows, visited } = setup(undefined, { account: TWO, local });
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Alpha"]));
+    act(() => rows.latest().remove("workspace_member", "m_w_1_u_1"));
+    act(() => rows.latest().finishSync());
+    const others = await screen.findByRole("list", { name: "Your other workspaces" });
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("No longer in Studio");
+    fireEvent.click(within(others).getByRole("button", { name: "Open Lab" }));
+    // At once, not after the next read of the rows: Lab is a workspace the account is in.
+    expect(screen.queryByRole("heading", { name: /No longer in/ })).toBeNull();
+    await waitFor(() => expect(within(sidebar()).getByText("Lab")).toBeTruthy());
+    expect(local.lastWorkspace("u_1")).toBe("w_2");
+    expect(visited).toEqual(["/"]);
+  });
+
+  it("ignores a choice that isn't one of the account's workspaces", async () => {
+    const local = memoryLocal();
+    const { api, visited } = setup(undefined, { account: TWO, local });
+    await waitFor(() => expect(switcher()?.value).toBe("w_1"));
+    const option = document.createElement("option");
+    option.value = "w_other";
+    switcher()!.append(option);
+    fireEvent.change(switcher()!, { target: { value: "w_other" } });
+    expect(api.workspace()).toBe("w_1");
+    expect(local.lastWorkspace("u_1")).toBe("w_1");
+    expect(visited).toEqual([]);
+    expect(workspaceLinks()).toEqual(["Alpha"]);
+  });
+
+  it("offers no other workspace when removed from the only one", async () => {
+    const { rows } = setup();
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Alpha"]));
+    act(() => rows.latest().remove("workspace_member", "m_w_1_u_1"));
+    act(() => rows.latest().finishSync());
+    await screen.findByRole("heading", { name: "No longer in Studio" });
+    expect(screen.queryByRole("list", { name: "Your other workspaces" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+  });
+});
+
+describe("edge cases", () => {
+  it("closes the trash, clears an error and leaves the open page when switching, and choosing the open workspace again does nothing", async () => {
+    const { rows, visited } = setup(undefined, { account: TWO, path: "/p/p_a" });
+    await screen.findByLabelText("Page title");
+    fireEvent.click(screen.getByRole("button", { name: "Trash" }));
+    await screen.findByRole("list", { name: "Trash" });
+    rows.latest().failNextWrite();
+    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    await screen.findByRole("alert");
+    fireEvent.change(switcher()!, { target: { value: "w_1" } });
+    expect(visited).toEqual([]);
+    expect(screen.getByRole("alert")).toBeTruthy();
+    fireEvent.change(switcher()!, { target: { value: "w_2" } });
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Trash" })).toBeNull());
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(visited).toEqual(["/"]);
+  });
+
+  it("shows the switcher once a second workspace arrives, and names a workspace without a name", async () => {
+    const { rows } = setup();
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Alpha"]));
+    expect(switcher()).toBeNull();
+    act(() =>
+      rows.latest().batch(() => {
+        rows.latest().put("workspace", { id: "w_3", name: "  ", links_enabled: 1 });
+        rows.latest().put("workspace_member", { id: "m_w_3_u_1", workspace_id: "w_3", user_id: "u_1", role: "member" });
+      }),
+    );
+    await waitFor(() => expect(switcher()).not.toBeNull());
+    expect([...switcher()!.options].map((o) => o.textContent)).toEqual(["Untitled workspace", "Studio"]);
+  });
+
+  it("switches offline, from the device's rows alone", async () => {
+    const local = memoryLocal();
+    local.remember({ user: { id: "u_1", name: "Ada" } });
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })], TWO);
+    api.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} local={local} />);
+    // Offline, with nothing remembered, the first of the device's workspaces by name opens: Lab.
+    await waitFor(() => expect(switcher()?.value).toBe("w_2"));
+    expect(workspaceLinks()).toEqual([]);
+    fireEvent.change(switcher()!, { target: { value: "w_1" } });
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Alpha"]));
+    expect(screen.getByText("Offline: showing the pages saved on this device.")).toBeTruthy();
+    expect(api.workspace()).toBe("w_1");
+    expect(local.lastWorkspace("u_1")).toBe("w_1");
+  });
+
+  it("shows a Private page made offline as saving, with its Private note, until the server has it", async () => {
+    const { rows, go, visited, made } = setup();
+    fireEvent.click(await screen.findByRole("button", { name: "New private page" }));
+    await waitFor(() => expect(visited).toHaveLength(1));
+    go(visited[0]!);
+    expect((await screen.findByRole("status")).textContent).toContain("Saving the new page.");
+    expect(screen.getByRole("note").textContent).toBe("Private: only you can see this page.");
+    expect(made).toHaveLength(0);
+    act(() => rows.latest().deliver());
+    await waitFor(() => expect(made).toHaveLength(1));
+  });
+
+  it("keeps a Unicode Private title whole, and hides a Private subpage whose parent is trashed", async () => {
+    const { rows } = setup();
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Alpha"]));
+    put(rows.latest(), "p_top", { scope: "private", title: "日本語 🧪", sort_key: "a1" });
+    put(rows.latest(), "p_under", { scope: "private", title: "Under", parent_id: "p_top", sort_key: "a2" });
+    await waitFor(() => expect(privateLinks()).toEqual(["日本語 🧪", "Under"]));
+    await act(() => rows.latest().writes.trash("p_top"));
+    await waitFor(() => expect(privateLinks()).toEqual([]));
+    expect(privateSection().textContent).toContain("Pages here are yours alone");
+  });
+});

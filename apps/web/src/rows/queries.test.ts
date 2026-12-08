@@ -64,6 +64,26 @@ describe("positive", () => {
     expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["p_new", "p_g", "p_old"]);
   });
 
+  it("lists the reader's live Private pages apart from the workspace's, and marks Private pages in the trash (M2 PR 10c)", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_w", title: "Shared", sort_key: "a" });
+    addPage(rows, { id: "p_mine", scope: "private", title: "Draft", sort_key: "c" });
+    addPage(rows, { id: "p_sub", scope: "private", parent_id: "p_mine", title: "Notes", sort_key: "b" });
+    addPage(rows, { id: "p_gone", scope: "private", trashed_at: "2026-12-08T00:00:00Z" });
+    addPage(rows, { id: "p_wgone", trashed_at: "2026-12-07T00:00:00Z" });
+    addGuestPage(rows, { id: "g", page_id: "p_g", trashed_at: "2026-12-06T00:00:00Z" });
+    expect(await rows.privatePages("w_1")).toEqual([
+      { id: "p_sub", parentId: "p_mine", title: "Notes", icon: null, sortKey: "b", trashedAt: null },
+      { id: "p_mine", parentId: null, title: "Draft", icon: null, sortKey: "c", trashedAt: null },
+    ]);
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_w"]);
+    expect((await rows.trash("w_1")).map((p) => [p.id, p.private])).toEqual([
+      ["p_gone", true],
+      ["p_wgone", false],
+      ["p_g", false],
+    ]);
+  });
+
   it("names the workspace's people and M1's members for mentions", async () => {
     const rows = sqliteRows();
     member(rows, "w_1", "u_1", "owner", "Ada");
@@ -123,9 +143,36 @@ describe("negative", () => {
     rows.put("legacy_member", { id: "m_x", workspace_id: "w_2", name: "Other" });
     expect(await rows.people("w_1")).toEqual([]);
   });
+
+  it("keeps workspace pages, guests' shares, another workspace's and trashed pages out of the Private section, and a section it doesn't know out of both lists and the trash", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_w" });
+    addGuestPage(rows, { id: "g", page_id: "p_g" });
+    addPage(rows, { id: "p_far", scope: "private", workspace_id: "w_2" });
+    addPage(rows, { id: "p_binned", scope: "private", trashed_at: "2026-12-08T00:00:00Z" });
+    addPage(rows, { id: "p_team", scope: "teamspace" });
+    addPage(rows, { id: "p_team_gone", scope: "teamspace", trashed_at: "2026-12-08T00:00:00Z" });
+    expect(await rows.privatePages("w_1")).toEqual([]);
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_g", "p_w"].sort());
+    expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["p_binned"]);
+  });
 });
 
 describe("edge cases", () => {
+  it("hides a Private subtree under a trashed Private page until it is restored, and reads an empty Private section as empty", async () => {
+    const rows = sqliteRows();
+    expect(await rows.privatePages("w_1")).toEqual([]);
+    addPage(rows, { id: "p_a", scope: "private", sort_key: "a" });
+    addPage(rows, { id: "p_b", scope: "private", parent_id: "p_a", sort_key: "b" });
+    addPage(rows, { id: "p_c", scope: "private", parent_id: "p_b", sort_key: "c" });
+    addPage(rows, { id: "p_d", scope: "private", sort_key: "d" });
+    await rows.writes.trash("p_b");
+    expect((await rows.privatePages("w_1")).map((p) => p.id)).toEqual(["p_a", "p_d"]);
+    expect((await rows.trash("w_1")).map((p) => [p.id, p.private])).toEqual([["p_b", true]]);
+    await rows.writes.restore("p_b");
+    expect((await rows.privatePages("w_1")).map((p) => p.id)).toEqual(["p_a", "p_b", "p_c", "p_d"]);
+  });
+
   it("reads an empty device as empty", async () => {
     const rows = sqliteRows();
     expect(await rows.workspaces("u_1")).toEqual([]);

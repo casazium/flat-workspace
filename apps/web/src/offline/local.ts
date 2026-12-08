@@ -25,7 +25,7 @@ export type LocalServices = {
   remember: (snapshot: Snapshot) => void;
   recall: () => Snapshot | null;
   forget: () => void;
-  /** The workspace this user opened last on this device, or the one an invite just joined (switching is PR 10c). */
+  /** The workspace this user opened last on this device, or the one an invite just joined. */
   lastWorkspace: (userId: string) => string | null;
   /** Remembers the workspace for this user; with no user (an invite just joined), for whoever opens the app next. */
   rememberWorkspace: (userId: string | null, id: string) => void;
