@@ -13,6 +13,8 @@ export default defineConfig({
   webServer: { command: "pnpm exec vite build && node e2e/stack.ts", url: "http://localhost:4321/pricing", reuseExistingServer: false, timeout: 180_000, gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 } },
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
-    { name: "webkit", use: { browserName: "webkit" } },
+    // Linux WebKit, which CI runs, opens PowerSync's SQLite (in IndexedDB) slowly under load: 10 to 30 s, against well
+    // under a second in Chromium or WebKit on macOS. Pages wait for their rows, so its steps get the time (decision 0026).
+    { name: "webkit", use: { browserName: "webkit" }, timeout: 180_000, expect: { timeout: 30_000 } },
   ],
 });

@@ -107,6 +107,8 @@ describe("edge cases", () => {
     openAs(made[0]!, false);
     changeAccess(made[0]!, true);
     await waitFor(() => expect(screen.getByRole("alert")).toBeTruthy());
+    // The page reconnects from the server's copy, which can come a moment after the alert.
+    await waitFor(() => expect(made).toHaveLength(2));
     expect(made[1]!.doc).not.toBe(made[0]!.doc);
   });
 });
