@@ -42,6 +42,17 @@ function fakeDb({ hasSynced = false, lastSyncedAt }: { hasSynced?: boolean; last
       };
     },
     ready: true,
+    async execute(this: { ready: boolean }, sql: string, params: unknown[] = []) {
+      if (this?.ready !== true) throw new TypeError("execute called without its database");
+      calls.push(`execute ${sql.split(/\s+/).slice(0, 3).join(" ")} ${JSON.stringify(params)}`);
+    },
+    async writeTransaction<T>(this: { ready: boolean }, work: (tx: { execute: (sql: string, params?: unknown[]) => Promise<void>; getAll: () => Promise<unknown[]> }) => Promise<T>) {
+      if (this?.ready !== true) throw new TypeError("writeTransaction called without its database");
+      calls.push("begin");
+      const result = await work({ execute: async (sql) => void calls.push(`tx ${sql.split(/\s+/).slice(0, 2).join(" ")}`), getAll: async () => [] });
+      calls.push("commit");
+      return result;
+    },
     // Uses `this`, as PowerSync's own does, so a read that loses the database fails here too.
     async getAll<T>(this: { ready: boolean }, sql: string) {
       if (this?.ready !== true) throw new TypeError("getAll called without its database");
@@ -65,6 +76,7 @@ function fakeDb({ hasSynced = false, lastSyncedAt }: { hasSynced?: boolean; last
   };
 }
 const connector = {} as PowerSyncBackendConnector;
+const noUpload = async () => {};
 const at = (s: number) => new Date(Date.UTC(2026, 11, 8, 0, 0, s));
 
 describe("positive", () => {
@@ -73,7 +85,32 @@ describe("positive", () => {
     const rows = rowsOf(f.db, connector);
     expect(f.calls[0]).toBe('connect {"crudUploadThrottleMs":0,"retryDelayMs":1000}');
     expect(await rows.pages("w_1")).toEqual([]);
-    expect(f.calls.at(-1)).toBe("getAll SELECT id, parent_id");
+    expect(f.calls.at(-1)).toBe("getAll WITH RECURSIVE gone(id)");
+  });
+
+  it("writes pages in one transaction each, and reads the queue and the couldn't-save list through the database", async () => {
+    const f = fakeDb();
+    const rows = rowsOf(f.db, connector);
+    f.calls.length = 0;
+    const id = await rows.writes.create("w_1", null);
+    expect(id).toMatch(/^p_[A-Za-z0-9_-]{16}$/);
+    await rows.writes.rename(id, "Plan");
+    await rows.dismiss("o_1");
+    expect(await rows.creating()).toEqual(new Set());
+    expect(await rows.unsent()).toBe(0);
+    expect(await rows.unsaved()).toEqual([]);
+    expect(f.calls).toEqual([
+      "begin",
+      "tx INSERT INTO",
+      "commit",
+      "begin",
+      "tx UPDATE page",
+      "commit",
+      'execute DELETE FROM unsaved ["o_1"]',
+      "getAll SELECT json_extract(data, '$.id')",
+      "getAll SELECT count(*) AS",
+      "getAll SELECT id, row_table,",
+    ]);
   });
 
   it("tells listeners when any synced table changes", () => {
@@ -84,7 +121,7 @@ describe("positive", () => {
     f.fireChange();
     f.fireChange();
     expect(heard).toBe(2);
-    expect(f.changeOptions()).toEqual({ tables: [...SYNCED_TABLES], throttleMs: 30 });
+    expect(f.changeOptions()).toEqual({ tables: [...SYNCED_TABLES, "unsaved", "ps_crud"], throttleMs: 30 });
   });
 
   it("tells listeners each time a full sync completes, and reports having synced", () => {
@@ -109,9 +146,10 @@ describe("positive", () => {
   });
 
   it("gives PowerSync its address on the app's origin and apps/server's token, with its expiry", async () => {
-    const c = rowsConnector("https://app.example.test", async () => ({ token: "t.k.n", expiresAt: "2026-12-08T01:00:00Z" }), () => {});
+    const c = rowsConnector("https://app.example.test", async () => ({ token: "t.k.n", expiresAt: "2026-12-08T01:00:00Z" }), () => {}, noUpload);
     expect(await c.fetchCredentials()).toEqual({ endpoint: "https://app.example.test/powersync", token: "t.k.n", expiresAt: new Date("2026-12-08T01:00:00Z") });
-    await expect(c.uploadData({} as never)).resolves.toBeUndefined();
+    // Uploads are upload.ts's: the connector hands them over as they are.
+    expect(c.uploadData).toBe(noUpload);
   });
 
   it("reads the owner back from a database's name", () => {
@@ -129,7 +167,7 @@ describe("positive", () => {
 describe("negative", () => {
   it("says the account is signed out when apps/server refuses the token with 401, and gives PowerSync no credentials", async () => {
     let signedOut = 0;
-    const c = rowsConnector("https://app.example.test", async () => Promise.reject(new ApiError(401, "sign in first")), () => signedOut++);
+    const c = rowsConnector("https://app.example.test", async () => Promise.reject(new ApiError(401, "sign in first")), () => signedOut++, noUpload);
     expect(await c.fetchCredentials()).toBeNull();
     expect(signedOut).toBe(1);
   });
@@ -137,7 +175,7 @@ describe("negative", () => {
   it("stays signed in when the token can't be had for another reason", async () => {
     let signedOut = 0;
     for (const error of [new ApiError(0, "can't reach the server"), new ApiError(409, "join a workspace first"), new ApiError(500, "x"), new TypeError("boom")]) {
-      const c = rowsConnector("https://app.example.test", async () => Promise.reject(error), () => signedOut++);
+      const c = rowsConnector("https://app.example.test", async () => Promise.reject(error), () => signedOut++, noUpload);
       expect(await c.fetchCredentials()).toBeNull();
     }
     expect(signedOut).toBe(0);
@@ -218,7 +256,7 @@ describe("edge cases", () => {
   });
 
   it("leaves out an expiry it can't read, and keeps an origin's port", async () => {
-    const c = rowsConnector("http://localhost:4321", async () => ({ token: "t", expiresAt: "not a date" }), () => {});
+    const c = rowsConnector("http://localhost:4321", async () => ({ token: "t", expiresAt: "not a date" }), () => {}, noUpload);
     expect(await c.fetchCredentials()).toEqual({ endpoint: "http://localhost:4321/powersync", token: "t" });
   });
 });

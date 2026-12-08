@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { E2E_DATABASE_URL, E2E_MAIL_FILE } from "./stack.ts";
 
 const root = new URL("../../../", import.meta.url).pathname;
@@ -15,6 +15,15 @@ export function newWorkspace(seed = false, name = "E2E Studio"): { workspaceId: 
   if (link === undefined) throw new Error(`no invite link in: ${out}`);
   if (seed) execFileSync("node", ["src/seed/bin.ts", workspaceId], { cwd: `${root}apps/sync`, env, encoding: "utf8" });
   return { workspaceId, invite: new URL(link).pathname + new URL(link).hash };
+}
+
+/**
+ * Closes every browser context a test opened, for `test.afterEach`. Tests open their own contexts (`signIn`), and one
+ * left open keeps its pages syncing rows and uploading in the background, slowing every later test in the worker:
+ * most of all in WebKit, whose tests run one at a time.
+ */
+export async function closeContexts({ browser }: { browser: Browser }): Promise<void> {
+  await Promise.all(browser.contexts().map((c) => c.close()));
 }
 
 /** A new address for one person in one test. */
@@ -54,8 +63,13 @@ export const codesSent = (email: string): number =>
 /** Asks for a code on the page's sign-in form and signs in with it. */
 export async function signInWithCode(page: Page, email: string): Promise<void> {
   const before = codesSent(email);
-  await page.getByLabel("Email").fill(email);
-  await page.getByRole("button", { name: "Send code" }).click();
+  // Under load, WebKit can take the click before React has the typed address, and the form then asks for one. So the
+  // step is retried until the code field shows; a second code does no harm, since the newest is the one read.
+  await expect(async () => {
+    await page.getByLabel("Email").fill(email, { timeout: 2_000 });
+    await page.getByRole("button", { name: "Send code" }).click({ timeout: 2_000 });
+    await expect(page.getByLabel("Sign-in code")).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
   await page.getByLabel("Sign-in code").fill(await codeFor(email, before));
   await page.getByRole("button", { name: "Sign in" }).click();
 }

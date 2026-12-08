@@ -32,6 +32,9 @@ importers:
       '@workspace/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@workspace/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       '@workspace/tokens':
         specifier: workspace:*
         version: link:../../packages/tokens
@@ -115,6 +118,9 @@ importers:
       '@workspace/editor':
         specifier: workspace:*
         version: link:../../packages/editor
+      '@workspace/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       '@workspace/sync':
         specifier: workspace:*
         version: link:../sync
@@ -137,6 +143,9 @@ importers:
       '@playwright/test':
         specifier: 1.65.1
         version: 1.65.1
+      '@powersync/node':
+        specifier: 1.3.1
+        version: 1.3.1(@powersync/common@2.5.1)
       '@testing-library/dom':
         specifier: 10.4.2
         version: 10.4.2

@@ -49,19 +49,28 @@ describe("positive", () => {
     expect(screen.getByRole("status").textContent).toBe("Saved");
   });
 
-  it("creates a page, and a page inside another, through the server, and they arrive through the rows", async () => {
-    const { api, visited } = setup();
+  it("creates a page, and a page inside another, on the device, queues each for the server, and lists them at once", async () => {
+    const { api, rows, visited } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
     await waitFor(() => expect(visited).toHaveLength(1));
     fireEvent.click(await screen.findByRole("button", { name: "New page inside Alpha" }));
     await waitFor(() => expect(visited).toHaveLength(2));
-    expect(api.calls).toEqual(["create top", "create p_a"]);
-    expect(visited.every((v) => v.startsWith("/p/"))).toBe(true);
-    await waitFor(() => expect(links()).toHaveLength(4));
+    const device = rows.latest();
+    expect(device.queue.map((q) => q.op)).toEqual(["PUT", "PUT"]);
+    expect(visited).toEqual(device.queue.map((q) => pagePath(q.id)));
+    const made = device.db.prepare("SELECT id, parent_id AS parentId, scope, title, sort_key AS sortKey, created_by AS createdBy FROM page WHERE id = ? OR id = ?").all(device.queue[0]!.id, device.queue[1]!.id) as Array<Record<string, string | null>>;
+    const top = made.find((m) => m["parentId"] === null)!;
+    const inside = made.find((m) => m["parentId"] === "p_a")!;
+    // Last among the top-level pages, first inside Alpha; the server says who made it.
+    expect(top["sortKey"]! > api.pages[1]!.sortKey).toBe(true);
+    expect(inside).toMatchObject({ scope: "workspace", title: "", sortKey: "a0000", createdBy: null });
+    await waitFor(() => expect(links()).toEqual(["Alpha", "Untitled", "Beta", "Untitled"]));
+    // Nothing went through M1's routes.
+    expect(api.calls).toEqual([]);
   });
 
-  it("renames a page on Enter, moves it to the trash, and restores it", async () => {
-    const { api, visited, go } = setup(undefined, { path: "/p/p_a" });
+  it("renames a page on Enter, moves it to the trash, and restores it, on the device", async () => {
+    const { api, rows, visited, go } = setup(undefined, { path: "/p/p_a" });
     const title = (await screen.findByLabelText("Page title")) as HTMLInputElement;
     fireEvent.change(title, { target: { value: "Alpha plan" } });
     fireEvent.keyDown(title, { key: "Enter" });
@@ -75,7 +84,13 @@ describe("positive", () => {
     const trash = await screen.findByRole("list", { name: "Trash" });
     fireEvent.click(await within(trash).findByRole("button", { name: "Restore" }));
     await waitFor(() => expect(within(sidebar()).queryByRole("link", { name: "Alpha plan" })).not.toBeNull());
-    expect(api.calls).toEqual(["update p_a Alpha plan", "trash p_a", "restore p_a"]);
+    expect(rows.latest().queue).toEqual([
+      { op: "PATCH", id: "p_a" },
+      { op: "PATCH", id: "p_a" },
+      { op: "PATCH", id: "p_a" },
+    ]);
+    expect(rows.latest().db.prepare("SELECT title, trashed_at AS trashedAt FROM page WHERE id = 'p_a'").get()).toEqual({ title: "Alpha plan", trashedAt: null });
+    expect(api.calls).toEqual([]);
   });
 
   it("shows changes made elsewhere as PowerSync brings them, the open page's title included", async () => {
@@ -319,19 +334,27 @@ describe("negative", () => {
     const view = render(<Workspace api={broken.api} connect={fakeConnector().connect} rows={broken.rows} path="/" navigate={() => {}} />);
     expect((await screen.findByText("can't reach the server")).className).toBe("problem");
     view.unmount();
-    const { api, rows } = fakeWorld();
-    api.createPage = async () => Promise.reject(new ApiError(500, "internal error"));
-    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} />);
+    const { api, rows } = fakeWorld(ALPHA_BETA());
+    const visited: string[] = [];
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={(p) => visited.push(p)} />);
+    await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
+    rows.latest().failNextWrite();
     fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("internal error");
+    expect((await screen.findByRole("alert")).textContent).toBe("the database is closed");
+    // Nothing half-made: no page, nothing queued, nowhere to go.
+    expect(rows.latest().queue).toEqual([]);
+    expect(visited).toEqual([]);
+    expect(links()).toEqual(["Alpha", "Beta"]);
   });
 
   it("returns to the sign-in message when the session ends mid-use, after signing out, and when PowerSync's token is refused", async () => {
     const { api, rows } = fakeWorld();
-    api.createPage = async () => Promise.reject(new ApiError(401, "sign in first"));
+    // The server already ended the session: signing out still clears the device.
+    api.signOut = async () => Promise.reject(new ApiError(401, "sign in first"));
     render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
+    expect(rows.latest().state.cleared).toBe(true);
     cleanup();
     const { api: other } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
@@ -411,28 +434,36 @@ describe("edge cases", () => {
     expect(await screen.findByText("Loading pages…")).toBeTruthy();
   });
 
-  it("waits for a page just created to come back through the rows before opening it", async () => {
-    const { api, rows, visited, go } = setup();
-    const follow = api.onWrite;
-    api.onWrite = () => {};
+  it("shows a page just created at once, with its title editable, and opens its text only once the server has it", async () => {
+    const { rows, made, visited, go } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
     await waitFor(() => expect(visited).toHaveLength(1));
     go(visited[0]!);
-    expect(await screen.findByText("Opening…")).toBeTruthy();
-    act(() => follow());
-    expect(await screen.findByLabelText("Page title")).toBeTruthy();
+    const title = (await screen.findByLabelText("Page title")) as HTMLInputElement;
+    expect((await screen.findByText(/Saving the new page/)).getAttribute("role")).toBe("status");
+    // apps/sync doesn't know the page yet, so no connection is made for its text.
+    expect(made).toEqual([]);
+    fireEvent.change(title, { target: { value: "Offline notes" } });
+    fireEvent.blur(title);
+    await waitFor(() => expect(links()).toContain("Offline notes"));
+    act(() => rows.latest().deliver());
+    await waitFor(() => expect(made.map((c) => c.pageId)).toEqual([pageIdOf(visited[0]!)]));
+    expect(screen.queryByText(/Saving the new page/)).toBeNull();
     expect(rows.made).toHaveLength(1);
   });
 
   it("doesn't rename when the title is unchanged, and Escape restores it", async () => {
-    const { api } = setup(undefined, { path: "/p/p_a" });
+    const { rows } = setup(undefined, { path: "/p/p_a" });
     const title = (await screen.findByLabelText("Page title")) as HTMLInputElement;
     fireEvent.blur(title);
     fireEvent.change(title, { target: { value: "Changed" } });
     fireEvent.keyDown(title, { key: "Escape" });
     expect(title.value).toBe("Alpha");
     fireEvent.blur(title);
-    expect(api.calls).toEqual([]);
+    // A rename that did go through would be queued, so an empty queue shows none did.
+    fireEvent.change(title, { target: { value: "Changed" } });
+    fireEvent.blur(title);
+    await waitFor(() => expect(rows.latest().queue).toEqual([{ op: "PATCH", id: "p_a" }]));
   });
 
   it("keeps a title being edited when a rename arrives from elsewhere", async () => {

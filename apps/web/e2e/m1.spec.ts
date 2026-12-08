@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { editor, needsAnotherLoad, networkSwitch, newPage, newWorkspace, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, needsAnotherLoad, networkSwitch, newPage, newWorkspace, saved, signIn, type } from "./helpers.ts";
 
 /**
  * M1 acceptance in real browsers against all three services and Postgres (M1 plan, step 10): sign-in, every block type
@@ -12,6 +12,8 @@ async function slash(page: import("@playwright/test").Page, query: string): Prom
   await page.getByRole("listbox", { name: "Turn into" }).waitFor();
   await page.keyboard.press("Enter");
 }
+
+test.afterEach(closeContexts);
 
 test.describe("positive", () => {
   test("signs in with an invite, makes every kind of block, and reads them all back after a reload", async ({ browser }) => {

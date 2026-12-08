@@ -1,6 +1,9 @@
 import { PowerSyncDatabase, WASQLiteVFS } from "@powersync/web";
 import { AppSchema } from "./schema.ts";
+import { ApiError } from "../workspace/api.ts";
 import { rowsConnector, rowsDatabaseName, rowsOf, rowsOwner, ROWS_PREFIX, type RowDb, type RowService, type TokenSource } from "./store.ts";
+import { uploader } from "./upload.ts";
+import { recordUnsaved } from "./writes.ts";
 
 /**
  * PowerSync's database in the browser (M2 PR 10a). SQLite runs in a worker on IndexedDB storage
@@ -38,6 +41,9 @@ export type BrowserRowsOptions = {
   token: TokenSource;
   storage: Store | undefined;
   idb?: IDBFactory | undefined;
+  /** Whether the session is still good, asked after an upload is refused with 401 (`sessionCheck`). */
+  signedIn: () => Promise<boolean>;
+  fetcher?: typeof fetch;
   /** Makes the database; tests pass a fake, since SQLite's WebAssembly doesn't run outside a browser. */
   make?: (dbFilename: string) => RowDb;
 };
@@ -55,11 +61,28 @@ export async function sweepRows(idb: IDBFactory | undefined, keep: string | null
   return names;
 }
 
-export function browserRows({ origin, token, storage, idb = globalThis.indexedDB, make = makePowerSync }: BrowserRowsOptions): RowService {
+/** Asks apps/server whether the session is still good: false only for a 401, since anything else may pass. */
+export const sessionCheck = (account: () => Promise<unknown>) => (): Promise<boolean> =>
+  account().then(
+    () => true,
+    (error: unknown) => !(error instanceof ApiError && error.status === 401),
+  );
+
+export function browserRows({ origin, token, storage, idb = globalThis.indexedDB, signedIn, fetcher, make = makePowerSync }: BrowserRowsOptions): RowService {
   return {
     open: (userId, onSignedOut) => {
-      const name = rowsDatabaseName(userId, installId(storage));
-      const rows = rowsOf(make(name), rowsConnector(origin, token, onSignedOut));
+      const install = installId(storage);
+      const name = rowsDatabaseName(userId, install);
+      const db = make(name);
+      const upload = uploader({
+        origin,
+        installId: install,
+        signedIn,
+        onSignedOut,
+        record: (entries) => recordUnsaved((sql, params) => db.execute(sql, params), entries),
+        ...(fetcher === undefined ? {} : { fetcher }),
+      });
+      const rows = rowsOf(db, rowsConnector(origin, token, onSignedOut, upload));
       return {
         ...rows,
         // Clearing empties the tables at once; deleting the file follows when nothing holds it open.

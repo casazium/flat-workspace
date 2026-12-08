@@ -14,11 +14,10 @@ const headers = (s: Seen) => s.init.headers as Record<string, string>;
 describe("positive", () => {
   it("sends JSON with the session cookie and returns the payload", async () => {
     const seen: Seen[] = [];
-    const api = server(200, { page: { id: "p_1" } }, seen);
-    api.useWorkspace("w_1");
-    expect(await api.createPage({ title: "Hi" })).toEqual({ id: "p_1" });
-    expect(seen[0]!.url).toBe("https://app.test/api/pages");
-    expect(seen[0]!.init).toMatchObject({ method: "POST", credentials: "same-origin", body: '{"title":"Hi"}', headers: { "content-type": "application/json", [WORKSPACE_HEADER]: "w_1" } });
+    const api = server(200, { workspace: { id: "w_1", name: "Studio" }, role: "member" }, seen);
+    expect(await api.startInvite("SECRET")).toEqual({ workspace: { id: "w_1", name: "Studio" }, role: "member" });
+    expect(seen[0]!.url).toBe("https://app.test/api/invites/start");
+    expect(seen[0]!.init).toMatchObject({ method: "POST", credentials: "same-origin", body: '{"invite":"SECRET"}', headers: { "content-type": "application/json" } });
   });
 
   it("calls each endpoint with the right method, path and body", async () => {
@@ -32,12 +31,6 @@ describe("positive", () => {
     await api.redeemInvite();
     await api.signOut();
     expect(await api.syncToken()).toBe("t");
-    await api.members();
-    await api.listPages();
-    await api.listPages(true);
-    await api.updatePage("p/1", { title: "x" });
-    await api.trashPage("p_1");
-    await api.restorePage("p_1");
     await api.signInMethods();
     await api.pendingInvite();
     expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")}`)).toEqual([
@@ -49,12 +42,6 @@ describe("positive", () => {
       "POST /api/invites/redeem",
       "POST /api/auth/sign-out",
       "POST /api/session/token",
-      "GET /api/members",
-      "GET /api/pages",
-      "GET /api/pages?trashed=true",
-      "PATCH /api/pages/p%2F1",
-      "POST /api/pages/p_1/trash",
-      "POST /api/pages/p_1/restore",
       "GET /api/sign-in-methods",
       "GET /api/invites/pending",
     ]);
@@ -69,29 +56,21 @@ describe("positive", () => {
       undefined,
       undefined,
       undefined,
-      undefined,
-      '{"title":"x"}',
-      undefined,
-      undefined,
-      undefined,
-      undefined,
     ]);
   });
 
-  it("names the chosen workspace on page, member and token requests only", async () => {
+  it("names the chosen workspace on sync token requests only", async () => {
     const seen: Seen[] = [];
     const api = server(200, { pages: [], token: "t", expiresAt: "x", members: [], user: {}, workspaces: [] }, seen);
     expect(api.workspace()).toBeNull();
     api.useWorkspace("w_2");
     expect(api.workspace()).toBe("w_2");
-    await api.listPages();
-    await api.members();
     await api.syncToken();
     await api.account();
     await api.signOut();
     // PowerSync's token names only the account (M2 PR 9a), so it goes without the workspace.
     expect(await api.powersyncToken()).toMatchObject({ token: "t", expiresAt: "x" });
-    expect(seen.map((s) => headers(s)[WORKSPACE_HEADER] ?? null)).toEqual(["w_2", "w_2", "w_2", null, null, null]);
+    expect(seen.map((s) => headers(s)[WORKSPACE_HEADER] ?? null)).toEqual(["w_2", null, null, null]);
     expect(seen.at(-1)).toMatchObject({ url: "https://app.test/api/powersync/token", init: { method: "POST" } });
   });
 });
@@ -128,11 +107,11 @@ describe("negative", () => {
 
   it("sends no workspace before one is chosen, or after it is cleared", async () => {
     const seen: Seen[] = [];
-    const api = server(200, { pages: [] }, seen);
-    await api.listPages();
+    const api = server(200, { token: "t" }, seen);
+    await api.syncToken();
     api.useWorkspace("w_1");
     api.useWorkspace(null);
-    await api.listPages();
+    await api.syncToken();
     expect(seen.map((s) => WORKSPACE_HEADER in headers(s))).toEqual([false, false]);
   });
 });

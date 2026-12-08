@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import pg from "pg";
-import { editor, newPage, newWorkspace, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, newPage, newWorkspace, saved, signIn, type } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -19,6 +19,8 @@ async function sql<T extends pg.QueryResultRow>(text: string, values: unknown[])
     await client.end();
   }
 }
+
+test.afterEach(closeContexts);
 
 test.describe("positive", () => {
   test("a page trashed in one browser closes in another that has it open", async ({ browser }) => {

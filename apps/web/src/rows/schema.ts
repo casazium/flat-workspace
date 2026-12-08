@@ -37,12 +37,41 @@ export const TABLES = {
 
 export const SYNCED_TABLES = Object.keys(TABLES) as Array<keyof typeof TABLES>;
 
-export const AppSchema = new Schema({
-  workspace: new Table(TABLES.workspace),
-  workspace_member: new Table(TABLES.workspace_member, { indexes: { by_user: ["user_id"], by_workspace: ["workspace_id"] } }),
-  profile: new Table(TABLES.profile),
-  legacy_member: new Table(TABLES.legacy_member, { indexes: { by_workspace: ["workspace_id"] } }),
-  page: new Table(TABLES.page, { indexes: { by_workspace: ["workspace_id", "scope", "trashed_at"] } }),
-  page_share: new Table(TABLES.page_share, { indexes: { by_page: ["page_id"] } }),
-  guest_page: new Table(TABLES.guest_page, { indexes: { by_workspace: ["workspace_id", "trashed_at"] } }),
-});
+/**
+ * Tables only this device has (M2 PR 10b), never synced: `unsaved` is the "couldn't save" list, one row per change the
+ * server refused, keyed by the change's opId so a retried upload records it once.
+ */
+export const LOCAL_TABLES = {
+  unsaved: { row_table: column.text, row_id: column.text, op: column.text, data: column.text, status: column.text, reason: column.text, at: column.text },
+} as const;
+
+/**
+ * Each table's options. Pages are written on the device (10b), so `page` tracks metadata: every write sets `_metadata`
+ * to `{ opId, createdAt }`, which reaches the upload with the change. An update that changes nothing but the metadata
+ * isn't queued.
+ */
+const OPTIONS = {
+  workspace: {},
+  workspace_member: { indexes: { by_user: ["user_id"], by_workspace: ["workspace_id"] } },
+  profile: {},
+  legacy_member: { indexes: { by_workspace: ["workspace_id"] } },
+  page: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "scope", "trashed_at"], by_parent: ["workspace_id", "parent_id", "sort_key"] } },
+  page_share: { indexes: { by_page: ["page_id"] } },
+  guest_page: { indexes: { by_workspace: ["workspace_id", "trashed_at"] } },
+  unsaved: { localOnly: true },
+} as const;
+
+/** PowerSync's schema classes: @powersync/web's in the app, @powersync/node's in tests that run a real queue. */
+export type SchemaLib<S> = {
+  Schema: new (tables: Record<string, never>) => S;
+  Table: new (columns: Record<string, unknown>, options?: Record<string, unknown>) => unknown;
+};
+
+/** The device's schema, built with either library's classes, so the tests' database is the app's. */
+export function appSchema<S>({ Schema: S, Table: T }: SchemaLib<S>): S {
+  const all = { ...TABLES, ...LOCAL_TABLES };
+  const tables = Object.fromEntries(Object.entries(all).map(([name, columns]) => [name, new T(columns, OPTIONS[name as keyof typeof OPTIONS])]));
+  return new S(tables as Record<string, never>);
+}
+
+export const AppSchema = appSchema({ Schema, Table } as unknown as SchemaLib<Schema>);

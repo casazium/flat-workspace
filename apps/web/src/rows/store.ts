@@ -1,12 +1,12 @@
 import type { AbstractPowerSyncDatabase, PowerSyncBackendConnector, SyncStatus } from "@powersync/common";
 import { ApiError } from "../workspace/api.ts";
 import { readRows, type GetAll, type RowReads } from "./queries.ts";
-import { SYNCED_TABLES } from "./schema.ts";
+import { LOCAL_TABLES, SYNCED_TABLES } from "./schema.ts";
+import { dismissUnsaved, pageWrites, readQueue, type PageWrites, type Unsaved, type WriteDb } from "./writes.ts";
 
 /**
- * The device's synced rows for one signed-in user (M2 PR 10a; docs/design/m2-sync.md, "The client"). Read-only in
- * this PR: pages are still created, renamed and trashed through apps/server's routes, and come back here through
- * PowerSync. Writes through the upload queue are 10b.
+ * The device's synced rows for one signed-in user (M2 PR 10a; docs/design/m2-sync.md, "The client"). Pages are
+ * written here and reach apps/server through PowerSync's upload queue (10b; writes.ts and upload.ts).
  */
 export type Rows = RowReads & {
   /** Whether a full sync has completed on this device, ever. Until then an empty list means "not here yet". */
@@ -15,6 +15,16 @@ export type Rows = RowReads & {
   onChange: (listener: () => void) => () => void;
   /** Called each time a full sync completes. Returns the unsubscribe. */
   onSynced: (listener: () => void) => () => void;
+  /** Creates, renames, trashes and restores pages on the device; each change is queued for the server. */
+  writes: PageWrites;
+  /** Pages created here whose creation hasn't reached the server yet. */
+  creating: () => Promise<Set<string>>;
+  /** How many changes are waiting to upload. */
+  unsent: () => Promise<number>;
+  /** Changes the server refused: the "couldn't save" list. */
+  unsaved: () => Promise<Unsaved[]>;
+  /** Takes one entry off the "couldn't save" list. */
+  dismiss: (id: string) => Promise<void>;
   /** Disconnects and deletes this user's local database: for signing out. */
   clear: () => Promise<void>;
   /** Disconnects and closes, keeping the data: for leaving the workspace screen. */
@@ -44,9 +54,13 @@ export function rowsOwner(name: string): string | null {
 }
 
 /** The slice of PowerSync's database these rows use, so tests can drive a fake. */
-export type RowDb = Pick<AbstractPowerSyncDatabase, "connect" | "disconnect" | "disconnectAndClear" | "close" | "onChangeWithCallback" | "registerListener" | "currentStatus"> & {
-  getAll: GetAll;
-};
+export type RowDb = Pick<AbstractPowerSyncDatabase, "connect" | "disconnect" | "disconnectAndClear" | "close" | "onChangeWithCallback" | "registerListener" | "currentStatus" | "execute"> &
+  WriteDb & {
+    getAll: GetAll;
+  };
+
+/** What a change notice covers: the synced tables, the "couldn't save" list, and the upload queue. */
+export const WATCHED_TABLES: readonly string[] = [...SYNCED_TABLES, ...Object.keys(LOCAL_TABLES), "ps_crud"];
 
 /** PowerSync's device database is named per user and per install of the app (decision 0006, condition 5). */
 export const ROWS_PREFIX = "fw-rows:";
@@ -55,8 +69,8 @@ export const rowsDatabaseName = (userId: string, install: string): string => `${
 /** A PowerSync token from apps/server; null when the account is signed out (401), so the connector stops asking. */
 export type TokenSource = () => Promise<{ token: string; expiresAt: string }>;
 
-/** Talks to PowerSync on the app's own origin. Uploads are 10b: nothing is written locally yet, so none are queued. */
-export function rowsConnector(origin: string, token: TokenSource, onSignedOut: () => void): PowerSyncBackendConnector {
+/** Talks to PowerSync on the app's own origin; `upload` sends the queue to apps/server (upload.ts). */
+export function rowsConnector(origin: string, token: TokenSource, onSignedOut: () => void, upload: PowerSyncBackendConnector["uploadData"]): PowerSyncBackendConnector {
   return {
     async fetchCredentials() {
       try {
@@ -70,7 +84,7 @@ export function rowsConnector(origin: string, token: TokenSource, onSignedOut: (
         return null;
       }
     },
-    async uploadData() {},
+    uploadData: upload,
   };
 }
 
@@ -82,7 +96,7 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
   const notify = (set: Set<() => void>) => {
     for (const listener of [...set]) listener();
   };
-  const stopChanges = db.onChangeWithCallback({ onChange: () => notify(changed) }, { tables: [...SYNCED_TABLES], throttleMs: 30 });
+  const stopChanges = db.onChangeWithCallback({ onChange: () => notify(changed) }, { tables: [...WATCHED_TABLES], throttleMs: 30 });
   const stopStatus = db.registerListener({
     statusChanged: (status: SyncStatus) => {
       // A sync is complete when its checkpoint has been applied: PowerSync then moves lastSyncedAt on.
@@ -107,9 +121,13 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
     synced.clear();
     await work();
   };
+  // Called on the database: PowerSync's methods need it as `this`.
+  const getAll: GetAll = (sql, params) => db.getAll(sql, params);
   return {
-    // Called on the database: PowerSync's methods need it as `this`.
-    ...readRows((sql, params) => db.getAll(sql, params)),
+    ...readRows(getAll),
+    ...readQueue(getAll),
+    writes: pageWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
+    dismiss: (id) => dismissUnsaved((sql, params) => db.execute(sql, params), id),
     synced: () => db.currentStatus.hasSynced === true,
     onChange: subscribe(changed),
     onSynced: subscribe(synced),

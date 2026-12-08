@@ -29,6 +29,12 @@ export type LocalServices = {
   lastWorkspace: (userId: string) => string | null;
   /** Remembers the workspace for this user; with no user (an invite just joined), for whoever opens the app next. */
   rememberWorkspace: (userId: string | null, id: string) => void;
+  /**
+   * Whose rows database stays while nobody is signed in (M2 PR 10b): set when a session ends without the person
+   * signing out, so changes still waiting to upload survive until they sign in again. Null forgets it.
+   */
+  keepRows: (userId: string | null) => void;
+  keptRows: () => string | null;
 };
 
 export const LOAD_TIMEOUT_MS = 3_000;
@@ -110,11 +116,12 @@ export const SNAPSHOT_KEY = `${LOCAL_PREFIX}user`;
 export const OLD_SNAPSHOT_KEY = `${LOCAL_PREFIX}snapshot`;
 export const WORKSPACE_KEY = `${LOCAL_PREFIX}workspace`;
 export const workspaceKey = (userId: string) => `${WORKSPACE_KEY}:${encodeURIComponent(userId)}`;
+export const KEEP_ROWS_KEY = `${LOCAL_PREFIX}keep-rows`;
 
 /** The snapshot kept in localStorage. Storage may be missing or full; then the workspace just needs the network. */
 export function storageSnapshots(
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined,
-): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace"> {
+): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace" | "keepRows" | "keptRows"> {
   const get = (key: string): string | null => {
     try {
       return storage?.getItem(key) ?? null;
@@ -131,6 +138,11 @@ export function storageSnapshots(
     }
   };
   return {
+    keepRows: (userId) => set(KEEP_ROWS_KEY, userId === "" ? null : userId),
+    keptRows: () => {
+      const kept = get(KEEP_ROWS_KEY);
+      return kept === "" ? null : kept;
+    },
     // A workspace an invite just joined opens first, once; then the one this user opened last.
     lastWorkspace: (userId) => get(WORKSPACE_KEY) ?? get(workspaceKey(userId)),
     rememberWorkspace: (userId, id) => {

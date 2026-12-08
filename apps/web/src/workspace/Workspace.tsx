@@ -2,18 +2,20 @@ import { schemaFingerprint } from "@workspace/editor";
 import { RefStore } from "@workspace/editor/tiptap";
 import { localName, notSchema, ofUser, ofUserNotIn, type LocalServices } from "../offline/local.ts";
 import type { RowService, Rows } from "../rows/store.ts";
+import type { Unsaved } from "../rows/writes.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, type Api, type Me, type Page, type Role } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
+import { describeUnsaved, unsavedReason } from "./unsaved.ts";
 
 /**
  * The workspace (M1 plan, PR 5): a sidebar of pages and the open page. Paths are "/" and "/p/<page id>". Page rows,
  * the trash and the people mentions can name come from the device's synced rows (M2 PR 10a), which PowerSync keeps
- * current; changes still go through apps/server's routes and come back through PowerSync. Bodies come from apps/sync
- * through `connect`.
+ * current. Changes are written there too and reach apps/server through PowerSync's upload queue (10b), so they work
+ * offline; what the server refuses is listed under "Couldn't save". Bodies come from apps/sync through `connect`.
  */
 /** `local` keeps a copy of each page on this device (step 8); without it, pages load from the server only. */
 /** `signInError`: the code Google sign-in came back with, if it failed (M2 PR 7). */
@@ -61,8 +63,11 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const [synced, setSynced] = useState(false);
   // Still in the workspace, as the device's rows tell after each full sync.
   const [member, setMember] = useState(true);
-  // Pages made here and not yet back through PowerSync: opening one waits for it rather than saying it's gone.
-  const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
+  // Pages made here whose creation hasn't reached the server: apps/sync can't open their bodies yet.
+  const [creating, setCreating] = useState<ReadonlySet<string>>(new Set());
+  const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
+  // Signing out would delete this many changes that haven't reached the server; null when not asked.
+  const [unsent, setUnsent] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const selected = pageIdOf(path);
   // Titles and names for page links and mentions; kept current as pages and people change.
@@ -80,18 +85,19 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   // Each load keeps only the rows of the person it opens for: whatever a sign-out or removal couldn't delete at the
   // time (another tab, or PowerSync's shared worker, still had it open) goes now.
   const sweep = useCallback((keep: string | null) => void rowService.sweep(keep).catch(() => {}), [rowService]);
-  const signedOut = useCallback(() => {
-    local?.forget();
-    sweep(null);
-    setLoad({ state: "signed-out" });
-  }, [local, sweep]);
-  const fail = useCallback(
-    (e: unknown) => {
-      if (e instanceof ApiError && e.status === 401) signedOut();
-      else setError((e as Error).message);
+  // The session ended without the person signing out: their rows stay, so changes waiting to upload are sent once
+  // they sign in again. Signing in as someone else deletes them. `who` is null when the app doesn't know who it was.
+  const signedOut = useCallback(
+    (who: string | null) => {
+      local?.forget();
+      const keep = who ?? local?.keptRows() ?? null;
+      local?.keepRows(keep);
+      sweep(keep);
+      setLoad({ state: "signed-out" });
     },
-    [signedOut],
+    [local, sweep],
   );
+  const fail = useCallback((e: unknown) => setError((e as Error).message), []);
 
   // Bumped to load again, after signing in.
   const [attempt, setAttempt] = useState(0);
@@ -100,7 +106,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     let opened: Rows | null = null;
     const open = (id: string) => {
       sweep(id);
-      opened = rowService.open(id, () => live && signedOut());
+      opened = rowService.open(id, () => live && signedOut(id));
       setRows(opened);
       return opened;
     };
@@ -113,6 +119,8 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       const account = await api.account();
       const chosen = choose(account.user.id, account.workspaces);
       if (!live) return;
+      // Whoever's rows were kept are deleted by the sweep below unless this is them, whose queue then drains.
+      local?.keepRows(null);
       if (chosen === undefined) {
         // In no workspace, so nothing of this person's should stay on the device: removed while the app was closed.
         sweep(null);
@@ -127,7 +135,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       setLoad({ state: "ready", me, role: chosen.role });
     })().catch(async (e: unknown) => {
       if (!live) return;
-      if (e instanceof ApiError && e.status === 401) return signedOut();
+      if (e instanceof ApiError && e.status === 401) return signedOut(null);
       // Offline: open what this device synced for whoever was signed in last.
       const saved = e instanceof ApiError && e.status === 0 ? local?.recall() : null;
       if (saved === null || saved === undefined) return setLoad({ state: "failed", message: (e as Error).message });
@@ -148,21 +156,24 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     if (rows === null || userId === null || workspaceId === null) return;
     let live = true;
     const read = async () => {
-      const [list, people, gone, inWorkspace] = await Promise.all([
+      const [list, people, gone, inWorkspace, made, refused] = await Promise.all([
         rows.pages(workspaceId),
         rows.people(workspaceId),
         showingTrash ? rows.trash(workspaceId) : Promise.resolve(null),
         rows.workspaces(userId).then((ws) => ws.some((w) => w.id === workspaceId)),
+        rows.creating(),
+        rows.unsaved(),
       ]);
       if (!live) return;
       setPages(list);
+      setCreating(made);
+      setUnsaved(refused);
       refs.setMembers(people);
       if (gone !== null) setTrash(gone);
       const done = rows.synced();
       setSynced(done);
       // Before the first full sync an absent workspace only means it hasn't arrived yet.
       setMember(!done || inWorkspace);
-      setPending((p) => (p.size === 0 ? p : new Set([...p].filter((id) => !list.some((page) => page.id === id)))));
     };
     const reread = () =>
       void read().catch(() => {
@@ -186,19 +197,35 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     setError(null);
     work().catch(fail);
   };
+  // Writes go to the device and queue for the server; they work offline.
   const newPage = (parentId: string | null) =>
     act(async () => {
-      const page = await api.createPage(parentId === null ? {} : { parentId });
-      setPending((p) => new Set([...p, page.id]));
-      navigate(pagePath(page.id));
+      if (rows === null || workspaceId === null) return;
+      navigate(pagePath(await rows.writes.create(workspaceId, parentId)));
     });
   const showTrash = () => {
     setError(null);
     setTrash(trash === null ? [] : null);
   };
-  const restore = (id: string) => act(async () => void (await api.restorePage(id)));
+  const restore = (id: string) => act(async () => void (await rows?.writes.restore(id)));
+  const dismiss = (id: string) => act(async () => void (await rows?.dismiss(id)));
+  // Changes still waiting to upload would go with the device's rows, so signing out asks first.
   const signOut = act(async () => {
-    await api.signOut();
+    const waiting = load.state === "ready" ? ((await rows?.unsent()) ?? 0) : 0;
+    if (waiting > 0) return setUnsent(waiting);
+    await finishSignOut();
+  });
+  const signOutAnyway = act(async () => {
+    setUnsent(null);
+    await finishSignOut();
+  });
+  const finishSignOut = async () => {
+    try {
+      await api.signOut();
+    } catch (e) {
+      // Already signed out on the server: carry on and clear the device.
+      if (!(e instanceof ApiError && e.status === 401)) throw e;
+    }
     // Nothing of this person's rows or pages stays on the device after they sign out.
     if (load.state === "ready") {
       await rows?.clear();
@@ -206,8 +233,10 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       await local?.purge(ofUser(load.me.user.id));
     }
     api.useWorkspace(null);
-    signedOut();
-  });
+    // Chosen, so nothing is kept for later.
+    local?.keepRows(null);
+    signedOut(null);
+  };
 
   if (load.state === "loading") return <main className="page">Loading…</main>;
   if (load.state === "failed") {
@@ -263,10 +292,11 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     );
   }
 
-  // Guests read here; what they may change arrives with writes through the upload queue (10b).
+  // Guests read here; their writes go through their own guest_page rows, with their view of the sidebar (PR 11).
   const writer = load.role !== "guest";
   const open = selected === null ? undefined : pages.find((p) => p.id === selected);
-  const waiting = selected !== null && open === undefined && (!synced || pending.has(selected));
+  const waiting = selected !== null && open === undefined && !synced;
+  const titleOf = (id: string) => (pages.find((p) => p.id === id) ?? trash?.find((p) => p.id === id))?.title;
   return (
     <div className="workspace">
       <nav className="sidebar" aria-label="Pages">
@@ -295,6 +325,36 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             Sign out
           </button>
         </footer>
+        {unsent === null ? null : (
+          <div className="confirm" role="alertdialog" aria-label="Sign out with unsaved changes">
+            <p>
+              {unsent === 1 ? "1 change on this device hasn't" : `${unsent} changes on this device haven't`} reached the server yet. Signing out deletes{" "}
+              {unsent === 1 ? "it" : "them"}.
+            </p>
+            <button type="button" onClick={() => setUnsent(null)}>
+              Stay signed in
+            </button>
+            <button type="button" className="link" onClick={signOutAnyway}>
+              Sign out anyway
+            </button>
+          </div>
+        )}
+        {unsaved.length === 0 ? null : (
+          <section className="unsaved" aria-label="Couldn't save">
+            <h2>Couldn't save</h2>
+            <ul>
+              {unsaved.map((u) => (
+                <li key={u.id}>
+                  <span>{describeUnsaved(u, titleOf)}</span>
+                  <span className="reason">{unsavedReason(u)}</span>
+                  <button type="button" className="link" onClick={dismiss(u.id)} aria-label={`Dismiss: ${describeUnsaved(u, titleOf)}`}>
+                    Dismiss
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         {trash === null ? null : (
           <ul className="trash" aria-label="Trash">
             {trash.length === 0 ? <li>The trash is empty.</li> : null}
@@ -328,14 +388,15 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             connect={connect}
             refs={refs}
             writer={writer}
+            creating={creating.has(open.id)}
             openPage={(id) => navigate(pagePath(id))}
             onNoAccess={() => {
               if (rows !== null) void reconcile(rows, local, load.me.user.id).catch(() => {});
             }}
             {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open } })}
-            onRename={(title) => act(async () => void (await api.updatePage(open.id, { title })))()}
+            onRename={(title) => act(async () => void (await rows?.writes.rename(open.id, title)))()}
             onTrash={act(async () => {
-              await api.trashPage(open.id);
+              await rows?.writes.trash(open.id);
               navigate("/");
             })}
           />
@@ -376,8 +437,20 @@ function PageList({ nodes, selected, navigate, onAdd }: { nodes: PageNode[]; sel
   );
 }
 
-type PageViewProps = { page: Page; connect: Connect; refs: RefStore; writer: boolean; openPage: (id: string) => void; onNoAccess: () => void; local?: LocalOption; onRename: (title: string) => void; onTrash: () => void };
-function PageView({ page, connect, refs, writer, openPage, onNoAccess, local, onRename, onTrash }: PageViewProps) {
+/** `creating`: the page was made on this device and the server doesn't have it yet, so its body can't open. */
+type PageViewProps = {
+  page: Page;
+  connect: Connect;
+  refs: RefStore;
+  writer: boolean;
+  creating: boolean;
+  openPage: (id: string) => void;
+  onNoAccess: () => void;
+  local?: LocalOption;
+  onRename: (title: string) => void;
+  onTrash: () => void;
+};
+function PageView({ page, connect, refs, writer, creating, openPage, onNoAccess, local, onRename, onTrash }: PageViewProps) {
   const [title, setTitle] = useState(page.title);
   // A rename from elsewhere arrives through PowerSync; show it unless this field holds an edit of its own.
   const shown = useRef(page.title);
@@ -402,7 +475,13 @@ function PageView({ page, connect, refs, writer, openPage, onNoAccess, local, on
           </button>
         ) : null}
       </header>
-      <PageEditor pageId={page.id} connect={connect} refs={refs} openPage={openPage} onNoAccess={onNoAccess} {...(local === undefined ? {} : { local })} />
+      {creating ? (
+        <p className="empty" role="status">
+          Saving the new page. Its text opens once the server has it, which needs a connection.
+        </p>
+      ) : (
+        <PageEditor pageId={page.id} connect={connect} refs={refs} openPage={openPage} onNoAccess={onNoAccess} {...(local === undefined ? {} : { local })} />
+      )}
     </article>
   );
 }
