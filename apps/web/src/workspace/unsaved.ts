@@ -6,6 +6,7 @@ import type { Unsaved } from "../rows/writes.ts";
  * person learns that their change didn't stick.
  */
 
+const sentence = (text: string) => `${text[0]!.toUpperCase()}${text.slice(1)}${/[.!?]$/.test(text) ? "" : "."}`;
 const quoted = (text: string) => `“${text.trim() === "" ? "Untitled" : text}”`;
 
 const ROLE_WORDS: Record<string, string> = { owner: "an owner", admin: "an admin", member: "a member", guest: "a guest" };
@@ -40,6 +41,9 @@ export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | un
   if (u.op === "PUT") return `New page ${quoted(typeof u.data["title"] === "string" ? u.data["title"] : "")}`;
   if (u.op === "DELETE") return `Deleting ${name}`;
   if (typeof u.data["title"] === "string") return `Renaming ${name} to ${quoted(u.data["title"])}`;
+  if (u.data["scope"] === "private") return `Moving ${name} into Private`;
+  if (u.data["scope"] === "workspace") return `Moving ${name} out of Private`;
+  if (isMove(u)) return `Moving ${name}`;
   if ("trashed_at" in u.data) return u.data["trashed_at"] === null ? `Restoring ${name}` : `Moving ${name} to the trash`;
   return `A change to ${name}`;
 }
@@ -69,10 +73,15 @@ const SHARE_REASONS: Record<string, string> = {
   "skipped:dependency": "An earlier change to the same share wasn't saved.",
 };
 
+/** A page change that moved it (M2 PR 11c): PowerSync sends only the columns a move changed. */
+const isMove = (u: Unsaved): boolean => u.table === "page" && u.op === "PATCH" && ("parent_id" in u.data || "scope" in u.data || "sort_key" in u.data);
+
 /** Why the server refused it, in words; a status this app doesn't know says so. */
 export function unsavedReason(u: Unsaved): string {
   if (u.table === "workspace_member" && Object.hasOwn(MEMBER_REASONS, u.status)) return MEMBER_REASONS[u.status]!;
   if (u.table === "page_share" && Object.hasOwn(SHARE_REASONS, u.status)) return SHARE_REASONS[u.status]!;
-  if (u.status === "rejected:request") return u.reason === null || u.reason.trim() === "" ? "The server refused the request." : `${u.reason[0]!.toUpperCase()}${u.reason.slice(1)}.`;
+  // A refused move has many possible reasons, and the server's own words say which (M2 PR 11c).
+  if (isMove(u) && u.status.startsWith("rejected:") && u.reason !== null && u.reason.trim() !== "") return sentence(u.reason);
+  if (u.status === "rejected:request") return u.reason === null || u.reason.trim() === "" ? "The server refused the request." : sentence(u.reason);
   return Object.hasOwn(REASONS, u.status) ? REASONS[u.status]! : `The server refused it (${u.status}).`;
 }

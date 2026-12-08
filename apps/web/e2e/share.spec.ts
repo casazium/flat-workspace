@@ -33,6 +33,8 @@ const visit = (page: Page, path: string) =>
 /** The owner makes a page called `title`, saved on the server, and returns its id. */
 async function titledPage(owner: Page, title: string): Promise<string> {
   await newPage(owner);
+  // The URL changes before the last page's title field goes.
+  await expect(owner.getByLabel("Page title")).toHaveValue("");
   await owner.getByLabel("Page title").fill(title);
   await owner.getByLabel("Page title").press("Enter");
   await expect(sidebar(owner).getByRole("link", { name: title })).toBeVisible();

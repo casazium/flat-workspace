@@ -42,7 +42,38 @@ export type PageWrites = {
   rename: (id: string, title: string) => Promise<void>;
   trash: (id: string) => Promise<void>;
   restore: (id: string) => Promise<void>;
+  /**
+   * Moves a page, with everything under it, last among the pages of `parentId` (M2 PR 11c). Under a parent it goes
+   * to that parent's section; at the top, to `section`. Moving it to where it already is changes nothing. Into
+   * Private, every share in it is stopped first, in the same transaction, since the server moves only an unshared
+   * page there. Whether it may move is the server's to say.
+   */
+  move: (id: string, parentId: string | null, section?: Section) => Promise<void>;
 };
+
+/**
+ * The section a page is in on the device: its top page's (see queries.ts). A page whose parents loop keeps its own:
+ * a top page is at a depth of 0 or more, and a page in a loop counts as minus its depth, so the page itself wins.
+ * Undefined when the device doesn't hold it.
+ */
+async function sectionOf(tx: WriteTx, id: string): Promise<Section | undefined> {
+  const [top] = await tx.getAll<{ scope: string }>(
+    `WITH RECURSIVE up(id, parent_id, scope, depth) AS (
+      SELECT id, parent_id, scope, 0 FROM page WHERE id = ?
+      UNION SELECT p.id, p.parent_id, p.scope, up.depth + 1 FROM page p JOIN up ON p.id = up.parent_id WHERE up.depth < 1000
+    )
+    SELECT scope, (parent_id IS NULL OR parent_id NOT IN (SELECT id FROM page)) AS top FROM up
+    ORDER BY CASE WHEN top THEN depth ELSE -depth END DESC LIMIT 1`,
+    [id],
+  );
+  return top === undefined ? undefined : top.scope === "private" ? "private" : "workspace";
+}
+
+/** The sort key after a parent's last page, trashed ones included: a restored page doesn't share a key. */
+async function lastKey(tx: WriteTx, workspaceId: string, parentId: string | null): Promise<string> {
+  const [last] = await tx.getAll<{ key: string }>("SELECT sort_key AS key FROM page WHERE workspace_id = ? AND parent_id IS ? ORDER BY sort_key DESC LIMIT 1", [workspaceId, parentId]);
+  return keyAfter(last?.key ?? null);
+}
 
 export function pageWrites(db: WriteDb, { now = Date.now, newId = randomId }: WriteOptions = {}): PageWrites {
   const stamp = () => metadata(newId("o"), now());
@@ -54,19 +85,35 @@ export function pageWrites(db: WriteDb, { now = Date.now, newId = randomId }: Wr
       db.writeTransaction(async (tx) => {
         // Trashed siblings keep their keys, as on the server, so a restored page doesn't share one. Top-level pages of
         // both sections share one order, so a page moved between them later keeps a key no other page has.
-        const [last] = await tx.getAll<{ key: string }>("SELECT sort_key AS key FROM page WHERE workspace_id = ? AND parent_id IS ? ORDER BY sort_key DESC LIMIT 1", [workspaceId, parentId]);
-        const [parent] = parentId === null ? [] : await tx.getAll<{ scope: string }>("SELECT scope FROM page WHERE id = ?", [parentId]);
-        const scope: Section = parent === undefined ? section : parent.scope === "private" ? "private" : "workspace";
+        const scope: Section = (parentId === null ? undefined : await sectionOf(tx, parentId)) ?? section;
         const id = newId("p");
         await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, title, sort_key, _metadata) VALUES (?, ?, ?, ?, '', ?, ?)", [
           id,
           workspaceId,
           parentId,
           scope,
-          keyAfter(last?.key ?? null),
+          await lastKey(tx, workspaceId, parentId),
           stamp(),
         ]);
         return id;
+      }),
+    move: (id, parentId, section = "workspace") =>
+      db.writeTransaction(async (tx) => {
+        const [page] = await tx.getAll<{ workspaceId: string; parentId: string | null }>("SELECT workspace_id AS workspaceId, parent_id AS parentId FROM page WHERE id = ?", [id]);
+        if (page === undefined) return;
+        const from = await sectionOf(tx, id);
+        const to = (parentId === null ? undefined : await sectionOf(tx, parentId)) ?? section;
+        if (parentId === page.parentId && to === from) return;
+        const below = (await tx.getAll<{ id: string }>("WITH RECURSIVE down(id) AS (SELECT ? UNION SELECT p.id FROM page p JOIN down ON p.parent_id = down.id) SELECT id FROM down", [id])).map((r) => r.id);
+        if (parentId !== null && below.includes(parentId)) throw new Error("A page can't move inside itself.");
+        if (to === "private" && from !== "private") {
+          const shares = await tx.getAll<{ id: string }>(`SELECT id FROM page_share WHERE page_id IN (${below.map(() => "?").join(", ")}) ORDER BY id`, below);
+          for (const share of shares) await tx.execute("UPDATE page_share SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), share.id]);
+        }
+        const key = await lastKey(tx, page.workspaceId, parentId);
+        // PowerSync sends only the columns whose values change, so the scope goes only when it does; the server then
+        // rewrites the pages under it.
+        await tx.execute("UPDATE page SET parent_id = ?, sort_key = ?, scope = ?, _metadata = ? WHERE id = ?", [parentId, key, to, stamp(), id]);
       }),
     rename: (id, title) => update(id, "title = ?", [title]),
     trash: (id) => update(id, "trashed_at = ?", [new Date(now()).toISOString()]),
