@@ -1,0 +1,217 @@
+import { column, PowerSyncDatabase, Schema, Table, type AbstractPowerSyncDatabase } from "@powersync/node";
+import { databaseUrl, migrate, newPool } from "@workspace/db";
+import { AUDIENCE, DEV_SECRET, issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { applyUpload } from "./upload/apply.ts";
+import { parseUpload } from "./upload/parse.ts";
+
+/**
+ * The streams (powersync/sync-config.yaml) against the real PowerSync service, with real clients (M2 PR 9a): who
+ * receives which rows, and that rows leave a device when access goes. It needs `powersync-app` from
+ * spikes/row-sync/docker-compose.yml, started after migrating, and writes to the database it replicates
+ * (DATABASE_URL), under ids unique to this run, so it can't use a fresh database per file as other tests do.
+ *
+ * Every check that a row is absent first waits for a row the same person should have that arrived later, so it can't
+ * pass just because sync hadn't happened yet.
+ */
+
+const SERVICE = process.env["POWERSYNC_URL"] ?? "http://127.0.0.1:8090";
+const WAIT_MS = 15_000;
+const pool = newPool(databaseUrl(), 4);
+const run = randomBytes(4).toString("hex");
+const id = (name: string) => `${name}_${run}`;
+
+const schema = new Schema({
+  workspace: new Table({ name: column.text, links_enabled: column.integer }),
+  workspace_member: new Table({ workspace_id: column.text, user_id: column.text, role: column.text }),
+  profile: new Table({ name: column.text }),
+  legacy_member: new Table({ workspace_id: column.text, name: column.text }),
+  page: new Table({ workspace_id: column.text, parent_id: column.text, scope: column.text, title: column.text, icon: column.text, sort_key: column.text, trashed_at: column.text, created_by: column.text }),
+  page_share: new Table({ page_id: column.text, user_id: column.text, level: column.text }),
+  guest_page: new Table({ user_id: column.text, page_id: column.text, workspace_id: column.text, level: column.text, title: column.text, icon: column.text, parent_id: column.text, sort_key: column.text, trashed_at: column.text }),
+});
+
+const clients: Array<{ db: PowerSyncDatabase; dir: string }> = [];
+
+/** A device signed in as `userId`. It only reads: these tests write through the server's own functions. */
+async function device(userId: string, { audience = POWERSYNC_AUDIENCE } = {}): Promise<AbstractPowerSyncDatabase> {
+  const dir = mkdtempSync(join(tmpdir(), "fw-powersync-"));
+  const db = new PowerSyncDatabase({ schema, database: { dbFilename: `${randomUUID()}.db`, dbLocation: dir, implementation: { type: "node:sqlite" } } });
+  clients.push({ db, dir });
+  await db.init();
+  await db.connect(
+    {
+      fetchCredentials: async () => ({ endpoint: SERVICE, token: issueToken({ sub: userId, name: userId }, { secret: DEV_SECRET, audience }) }),
+      uploadData: async () => {},
+    },
+    { retryDelayMs: 200 },
+  );
+  return db;
+}
+
+/** Waits until `query` returns what `ready` accepts, and answers it. */
+async function until<T>(db: AbstractPowerSyncDatabase, sql: string, ready: (rows: T[]) => boolean, params: unknown[] = []): Promise<T[]> {
+  const deadline = Date.now() + WAIT_MS;
+  for (;;) {
+    const rows = await db.getAll<T>(sql, params);
+    if (ready(rows)) return rows;
+    if (Date.now() > deadline) throw new Error(`timed out waiting on ${sql}: last saw ${JSON.stringify(rows)}`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+const ids = async (db: AbstractPowerSyncDatabase, table: string) => (await db.getAll<{ id: string }>(`SELECT id FROM ${table} ORDER BY id`)).map((r) => r.id);
+const has = (want: string) => (rows: Array<{ id: string }>) => rows.some((r) => r.id === want);
+
+async function account(name: string): Promise<string> {
+  const user = id(name);
+  await pool.query(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ($1, $1, $1 || '@example.test', true)`, [user]);
+  await pool.query("INSERT INTO app.profile (user_id, name) VALUES ($1, $2)", [user, name]);
+  return user;
+}
+let opCount = 0;
+async function upload(actor: string, op: "PUT" | "PATCH" | "DELETE", table: string, rowId: string, data?: Record<string, unknown>): Promise<string> {
+  const metadata = JSON.stringify({ opId: `ps_${run}_${++opCount}`, createdAt: Date.now() });
+  const parsed = parseUpload({ installId: `ps_${run}`, ops: [{ op, table, id: rowId, ...(data === undefined ? {} : { data }), metadata }] });
+  return (await applyUpload(pool, actor, parsed)).results[0]!.status;
+}
+
+// One workspace: an owner, a member, two guests, an M1 member, pages A ─ A1 and B, each person's Private page, and a
+// stranger in no workspace. Gina's share of A gives her A and A1.
+const W = id("w");
+const [A, A1, B] = [id("pA"), id("pA1"), id("pB")];
+let owner: string, member: string, gina: string, gus: string, stranger: string;
+
+beforeAll(async () => {
+  const live = await fetch(`${SERVICE}/probes/liveness`).then(
+    (r) => r.ok,
+    () => false,
+  );
+  if (!live) throw new Error(`PowerSync isn't reachable at ${SERVICE}: migrate, then start powersync-app (CLAUDE.md, "Commands")`);
+  await migrate(pool);
+  [owner, member, gina, gus, stranger] = [await account("olive"), await account("max"), await account("gina"), await account("gus"), await account("stan")];
+  await pool.query("INSERT INTO app.workspace (id, name) VALUES ($1, 'Streams')", [W]);
+  await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'member'), ($1, $4, 'guest'), ($1, $5, 'guest')", [
+    W,
+    owner,
+    member,
+    gina,
+    gus,
+  ]);
+  await pool.query("INSERT INTO app.member (id, workspace_id, name) VALUES ($1, $2, 'Legacy Lou')", [id("legacy"), W]);
+  await pool.query(
+    `INSERT INTO app.page (id, workspace_id, parent_id, title, sort_key, created_by) VALUES ($1, $4, NULL, 'A', 'a', $5), ($2, $4, $1, 'A1 ünï 📄', 'a', $5), ($3, $4, NULL, 'B', 'b', $5)`,
+    [A, A1, B, W, owner],
+  );
+  for (const who of [owner, member]) {
+    await pool.query("INSERT INTO app.page (id, workspace_id, title, sort_key, scope, owner_id, created_by) VALUES ($1, $2, 'mine', 'a', 'private', $3, $3)", [`${who}_private`, W, who]);
+  }
+  expect(await upload(owner, "PUT", "page_share", `${gina}:${A}`, { level: "view" })).toBe("applied");
+});
+
+afterAll(async () => {
+  for (const { db, dir } of clients) {
+    await db.disconnectAndClear().catch(() => {});
+    await db.close().catch(() => {});
+    rmSync(dir, { recursive: true, force: true });
+  }
+  await pool.query("DELETE FROM app.workspace WHERE id = $1", [W]);
+  await pool.query(`DELETE FROM auth."user" WHERE id LIKE $1`, [`%_${run}`]);
+  await pool.end();
+});
+
+describe("positive", () => {
+  it("gives a member the workspace, everyone in it, its pages and shares, and their own Private page, not others'", async () => {
+    const db = await device(member);
+    await until(db, "SELECT id FROM page", has(`${member}_private`));
+    expect(await ids(db, "workspace")).toEqual([W]);
+    expect(await ids(db, "page")).toEqual([A, A1, B, `${member}_private`].sort());
+    expect(await ids(db, "workspace_member")).toEqual([owner, member, gina, gus].map((u) => `${u}:${W}`).sort());
+    expect(await ids(db, "profile")).toEqual([owner, member, gina, gus].sort());
+    expect(await ids(db, "legacy_member")).toEqual([id("legacy")]);
+    expect(await db.getAll("SELECT id, page_id, user_id, level FROM page_share")).toEqual([{ id: `${gina}:${A}`, page_id: A, user_id: gina, level: "view" }]);
+    expect(await ids(db, "guest_page")).toEqual([]);
+    expect((await db.get<{ title: string; scope: string }>("SELECT title, scope FROM page WHERE id = ?", [A1]))).toEqual({ title: "A1 ünï 📄", scope: "workspace" });
+  });
+
+  it("gives a guest their shared pages as guest rows, and the people they may see, never other guests", async () => {
+    const db = await device(gina);
+    const rows = await until<{ id: string; title: string; level: string }>(db, "SELECT id, title, level FROM guest_page ORDER BY title", (r) => r.length === 2);
+    expect(rows).toEqual([
+      { id: `${gina}:${A}`, title: "A", level: "view" },
+      { id: `${gina}:${A1}`, title: "A1 ünï 📄", level: "view" },
+    ]);
+    expect(await ids(db, "workspace")).toEqual([W]);
+    expect(await ids(db, "workspace_member")).toEqual([owner, member, gina].map((u) => `${u}:${W}`).sort());
+    expect(await ids(db, "profile")).toEqual([owner, member, gina].sort());
+    expect(await ids(db, "legacy_member")).toEqual([id("legacy")]);
+    expect(await ids(db, "page")).toEqual([]);
+    expect(await ids(db, "page_share")).toEqual([]);
+  });
+});
+
+describe("negative", () => {
+  it("gives a person in no workspace only their own profile, and a guest with no shares no pages", async () => {
+    const stan = await device(stranger);
+    await until(stan, "SELECT id FROM profile", has(stranger));
+    for (const table of ["workspace", "workspace_member", "page", "page_share", "guest_page", "legacy_member"]) expect(await ids(stan, table)).toEqual([]);
+    const gusDb = await device(gus);
+    await until(gusDb, "SELECT id FROM workspace_member", has(`${owner}:${W}`));
+    expect(await ids(gusDb, "guest_page")).toEqual([]);
+    expect(await ids(gusDb, "page")).toEqual([]);
+    expect(await ids(gusDb, "workspace_member")).not.toContain(`${gina}:${W}`);
+  });
+
+  it("refuses a token made for page bodies, and no token at all", async () => {
+    const stream = (token?: string) =>
+      fetch(`${SERVICE}/sync/stream`, {
+        method: "POST",
+        headers: { "content-type": "application/json", ...(token === undefined ? {} : { authorization: `Bearer ${token}` }) },
+        body: JSON.stringify({ raw_data: true }),
+      });
+    const wrong = await stream(issueToken({ sub: member, name: "max" }, { secret: DEV_SECRET, audience: AUDIENCE }));
+    expect(wrong.status).toBe(401);
+    await wrong.body?.cancel();
+    const none = await stream();
+    expect(none.status).toBe(401);
+    await none.body?.cancel();
+    const forged = await stream(issueToken({ sub: member, name: "max" }, { secret: `${DEV_SECRET}-not-the-key`, audience: POWERSYNC_AUDIENCE }));
+    expect(forged.status).toBe(401);
+    await forged.body?.cancel();
+  });
+});
+
+describe("edge cases", () => {
+  it("takes rows off a guest's device when their share goes, and brings them back with a new one", async () => {
+    const db = await device(gina);
+    await until(db, "SELECT id FROM guest_page", (r) => r.length === 2);
+    expect(await upload(owner, "DELETE", "page_share", `${gina}:${A}`)).toBe("applied");
+    await until(db, "SELECT id FROM guest_page", (r) => r.length === 0);
+    expect(await upload(owner, "PUT", "page_share", `${gina}:${B}`, { level: "edit" })).toBe("applied");
+    expect(await until<{ id: string; level: string }>(db, "SELECT id, level FROM guest_page", (r) => r.length === 1)).toEqual([{ id: `${gina}:${B}`, level: "edit" }]);
+  });
+
+  it("takes a removed member's workspace, its pages and their Private page off their device, and returns them on rejoining", async () => {
+    const db = await device(member);
+    await until(db, "SELECT id FROM page", has(`${member}_private`));
+    expect(await upload(owner, "DELETE", "workspace_member", `${member}:${W}`)).toBe("applied");
+    await until(db, "SELECT id FROM page", (r) => r.length === 0);
+    for (const table of ["workspace", "workspace_member", "page_share", "legacy_member"]) expect(await ids(db, table)).toEqual([]);
+    expect(await ids(db, "profile")).toEqual([member]);
+    // The Private page is kept on the server, unseen (decision 6), and comes back with the membership.
+    expect((await pool.query("SELECT owner_removed FROM app.page WHERE id = $1", [`${member}_private`])).rows).toEqual([{ owner_removed: true }]);
+    await pool.query("UPDATE app.workspace_member SET removed_at = NULL WHERE workspace_id = $1 AND user_id = $2", [W, member]);
+    await until(db, "SELECT id FROM page", has(`${member}_private`));
+  });
+
+  it("syncs a trashed page with when it was trashed, so the trash works offline", async () => {
+    const db = await device(owner);
+    await until(db, "SELECT id FROM page", has(B));
+    expect(await upload(owner, "PATCH", "page", B, { trashed_at: new Date().toISOString() })).toBe("applied");
+    const [row] = await until<{ trashed_at: string | null }>(db, "SELECT trashed_at FROM page WHERE id = ?", (r) => r[0]?.trashed_at != null, [B]);
+    expect(Number.isNaN(Date.parse(row!.trashed_at!))).toBe(false);
+  });
+});

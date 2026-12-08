@@ -1,0 +1,48 @@
+# What each person's device holds (docs/design/m2-sync.md, "Rows"; M2 PR 9a). Sync Streams, edition 3.
+# auth.user_id() is the token's "sub": apps/server issues the token, audience flat-workspace-powersync.
+#
+# Limits that shape this file (measured in M2 PR 2, spike log section 8):
+#   - A user may have 1,000 buckets and 1,000 parameter-query results. Over either, they receive nothing at all
+#     (PSYNC_S2305). Identical subqueries within one stream count once per workspace, so every query a person needs
+#     per workspace uses the same subquery, and a workspace costs one result. apps/server caps a person at 500.
+#   - A query returns columns from one table. A join only filters (PowerSync 1.29), so profiles and shares, which
+#     name no workspace, reach a workspace's bucket through a join on its memberships or pages.
+#   - Each OR branch would be its own bucket, so alternatives are separate queries.
+# Columns are named, never *, so a column added later isn't synced until someone decides it should be. Nothing from
+# the auth schema is synced or published (it holds sessions and OAuth tokens).
+config:
+  edition: 3
+
+streams:
+  # Owners, admins and members: everything in their workspaces outside Private sections.
+  member_workspaces:
+    auto_subscribe: true
+    queries:
+      - SELECT id, name, links_enabled FROM app.workspace WHERE id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      - SELECT id, workspace_id, user_id, role FROM app.workspace_member WHERE removed_at IS NULL AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      - SELECT profile.user_id AS id, profile.name FROM app.profile JOIN app.workspace_member m ON m.user_id = profile.user_id WHERE m.removed_at IS NULL AND m.workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      # M1's members, who aren't accounts, kept so mentions of them still resolve (until PR 13).
+      - SELECT id, workspace_id, name FROM app.member AS legacy_member WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      - SELECT id, workspace_id, parent_id, scope, title, icon, sort_key, trashed_at, created_by FROM app.page WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      - SELECT page_share.id, page_share.page_id, page_share.user_id, page_share.level FROM app.page_share JOIN app.page p ON p.id = page_share.page_id WHERE p.workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+
+  # Guests: their workspaces and the people in them they may see, which leaves out other guests (decision 7). Their
+  # pages come from guest_page, below, never from page.
+  guest_workspaces:
+    auto_subscribe: true
+    queries:
+      - SELECT id, name, links_enabled FROM app.workspace WHERE id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
+      - SELECT id, workspace_id, user_id, role FROM app.workspace_member WHERE removed_at IS NULL AND role != 'guest' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
+      - SELECT profile.user_id AS id, profile.name FROM app.profile JOIN app.workspace_member m ON m.user_id = profile.user_id WHERE m.removed_at IS NULL AND m.role != 'guest' AND m.workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
+      - SELECT id, workspace_id, name FROM app.member AS legacy_member WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
+
+  # Everyone, keyed on the user alone, one bucket each: the pages shared with them as a guest (one bucket however many
+  # pages, so a guest isn't stopped at 1,000), their own memberships and profile, and their Private pages in workspaces
+  # they haven't been removed from.
+  own_rows:
+    auto_subscribe: true
+    queries:
+      - SELECT id, user_id, page_id, workspace_id, level, title, icon, parent_id, sort_key, trashed_at FROM app.guest_page WHERE user_id = auth.user_id()
+      - SELECT id, workspace_id, user_id, role FROM app.workspace_member WHERE user_id = auth.user_id() AND removed_at IS NULL
+      - SELECT user_id AS id, name FROM app.profile WHERE user_id = auth.user_id()
+      - SELECT id, workspace_id, parent_id, scope, title, icon, sort_key, trashed_at, created_by FROM app.page WHERE scope = 'private' AND owner_removed = false AND owner_id = auth.user_id()

@@ -11,6 +11,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 /** For development and tests only. `checkSecret` refuses it in production. */
 export const DEV_SECRET = "flat-workspace-dev-only-hs256-secret-0001";
 export const AUDIENCE = "flat-workspace-sync";
+/** The PowerSync service's audience (powersync/service.yaml): a token for page bodies can't be used for rows, or back. */
+export const POWERSYNC_AUDIENCE = "flat-workspace-powersync";
 export const KID = "m1";
 /** Tokens live at most 60 minutes; clients renew them. */
 export const MAX_LIFETIME_S = 60 * 60;

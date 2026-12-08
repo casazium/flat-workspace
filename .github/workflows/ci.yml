@@ -56,12 +56,23 @@ jobs:
           FORCE: ${{ github.event_name == 'schedule' && '--force' || '' }}
         run: |
           echo "force=$FORCE" >> "$GITHUB_OUTPUT"
-          status=$(pnpm exec turbo run test --filter='!@workspace/formula' $FORCE --dry=json | node -e 'let s="";process.stdin.on("data",(d)=>(s+=d)).on("end",()=>{const t=JSON.parse(s).tasks.find((t)=>t.taskId==="@spikes/row-sync#test");console.log(t?.cache.status??"MISS")})')
-          echo "Row-sync spike: $status" >> "$GITHUB_STEP_SUMMARY"
-          # The PowerSync service is only for the row-sync spike's tests; everything else needs only Postgres.
-          if [ "$status" = HIT ]; then echo "services=postgres" >> "$GITHUB_OUTPUT"; else echo "services=postgres powersync" >> "$GITHUB_OUTPUT"; fi
-      - name: Start Postgres (logical replication), and PowerSync if the row-sync spike's tests run
-        run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait ${{ steps.plan.outputs.services }}
+          pnpm exec turbo run test --filter='!@workspace/formula' $FORCE --dry=json > "$RUNNER_TEMP/plan.json"
+          status() { node -e 'const t=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).tasks.find((t)=>t.taskId===process.argv[2]);console.log(t?.cache.status??"MISS")' "$RUNNER_TEMP/plan.json" "$1"; }
+          spike=$(status @spikes/row-sync#test)
+          server=$(status @workspace/server#test)
+          echo "Row-sync spike: $spike; server: $server" >> "$GITHUB_STEP_SUMMARY"
+          # Each PowerSync service is started only when tests that need it run: the spike's for the spike's tests, the
+          # product's (powersync-app) for apps/server's streams test. Everything else needs only Postgres.
+          if [ "$spike" = HIT ]; then echo "spike=" >> "$GITHUB_OUTPUT"; else echo "spike=powersync" >> "$GITHUB_OUTPUT"; fi
+          if [ "$server" = HIT ]; then echo "app=" >> "$GITHUB_OUTPUT"; else echo "app=powersync-app" >> "$GITHUB_OUTPUT"; fi
+      - name: Start Postgres (logical replication), and the spike's PowerSync if its tests run
+        run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres ${{ steps.plan.outputs.spike }}
+      # The product's PowerSync copies tables only when it first starts, so the database is migrated before it starts.
+      - name: Migrate, then start the product's PowerSync if the server's tests run
+        if: steps.plan.outputs.app != ''
+        run: |
+          pnpm --filter @workspace/db migrate
+          docker compose -f spikes/row-sync/docker-compose.yml up -d --wait powersync-app
       # The formula package runs in its own job below.
       - run: pnpm exec turbo run test --filter='!@workspace/formula' ${{ steps.plan.outputs.force }} --summarize
       - name: Report what ran

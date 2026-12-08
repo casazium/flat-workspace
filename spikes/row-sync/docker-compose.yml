@@ -1,4 +1,7 @@
-# Spike B: one Postgres 17 with logical replication, used by both sync engines.
+# Spike B: one Postgres 17 with logical replication, used by both sync engines. It is also the development and CI
+# database for the product, and `powersync-app` is the product's own PowerSync service (M2 PR 9a), on the database's
+# `app` schema, with powersync/ at the repository's root. Start it after migrating (CLAUDE.md, "Commands"): PowerSync
+# copies tables only when it first starts or when its streams change.
 # Port 54329 avoids clashing with any Postgres already on 5432.
 services:
   postgres:
@@ -9,7 +12,7 @@ services:
       POSTGRES_PASSWORD: spike-local-only
       POSTGRES_DB: app
     ports: ["127.0.0.1:54329:5432"]
-    volumes: ["./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro"]
+    volumes: ["./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro", "./db/02-app-storage.sql:/docker-entrypoint-initdb.d/02-app-storage.sql:ro"]
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "spike", "-d", "app"]
       interval: 1s
@@ -26,3 +29,24 @@ services:
       PS_STORAGE_SOURCE_URI: postgresql://powersync_storage_user:ps-storage-local-only@postgres:5432/powersync_storage
     volumes: ["./powersync:/config:ro"]
     ports: ["127.0.0.1:8089:8080"]
+
+  powersync-app:
+    image: journeyapps/powersync-service:1.29.1
+    command: ["start", "-r", "unified"]
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      POWERSYNC_CONFIG_PATH: /config/service.yaml
+      PS_DATA_SOURCE_URI: postgresql://powersync_role:ps-repl-local-only@postgres:5432/app
+      PS_DATA_SOURCE_SSLMODE: disable
+      PS_STORAGE_SOURCE_URI: postgresql://powersync_storage_user:ps-storage-local-only@postgres:5432/powersync_app_storage
+      PS_STORAGE_SSLMODE: disable
+      # base64url of packages/tokens' DEV_SECRET: development only, like the secret itself.
+      PS_JWT_KEY: ZmxhdC13b3Jrc3BhY2UtZGV2LW9ubHktaHMyNTYtc2VjcmV0LTAwMDE
+      PS_API_TOKEN: powersync-app-admin-local-only
+    volumes: ["../../powersync:/config:ro"]
+    ports: ["127.0.0.1:8090:8080"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/probes/liveness').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 1s
+      retries: 60
