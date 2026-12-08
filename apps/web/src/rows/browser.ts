@@ -40,7 +40,16 @@ export type BrowserRowsOptions = {
   idb?: IDBFactory | undefined;
   /** Makes the database; tests pass a fake, since SQLite's WebAssembly doesn't run outside a browser. */
   make?: (dbFilename: string) => RowDb;
+  /** The page, told when it goes and when it comes back from the back-forward cache; `reload` loads it afresh. */
+  page?: PageEvents | undefined;
+  reload?: () => void;
 };
+
+type PageEvents = {
+  addEventListener(type: "pagehide" | "pageshow", listener: (event: { persisted?: boolean }) => void): void;
+  removeEventListener(type: "pagehide" | "pageshow", listener: (event: { persisted?: boolean }) => void): void;
+};
+const windowPage = (): PageEvents | undefined => (typeof window === "undefined" ? undefined : window);
 
 const makePowerSync = (dbFilename: string): RowDb =>
   new PowerSyncDatabase({ schema: AppSchema, database: { dbFilename, vfs: WASQLiteVFS.IDBBatchAtomicVFS } }) as unknown as RowDb;
@@ -55,17 +64,37 @@ export async function sweepRows(idb: IDBFactory | undefined, keep: string | null
   return names;
 }
 
-export function browserRows({ origin, token, storage, idb = globalThis.indexedDB, make = makePowerSync }: BrowserRowsOptions): RowService {
+export function browserRows({ origin, token, storage, idb = globalThis.indexedDB, make = makePowerSync, page = windowPage(), reload = () => location.reload() }: BrowserRowsOptions): RowService {
   return {
     open: (userId, onSignedOut) => {
       const name = rowsDatabaseName(userId, installId(storage));
       const rows = rowsOf(make(name), rowsConnector(origin, token, onSignedOut));
+      // The database closes as the page goes. A page reloaded or left in the same tab otherwise keeps its worker's hold
+      // on the file for a while (WebKit on Linux, as CI runs it), and the next page's database waits on it without end.
+      // A page brought back from the back-forward cache then has no database, so it loads afresh.
+      let closing: Promise<void> | null = null;
+      const shut = () => (closing ??= rows.close());
+      const hide = () => void shut().catch(() => {});
+      const show = (event: { persisted?: boolean }) => {
+        if (event.persisted === true && closing !== null) reload();
+      };
+      page?.addEventListener("pagehide", hide);
+      page?.addEventListener("pageshow", show);
+      const release = () => {
+        page?.removeEventListener("pagehide", hide);
+        page?.removeEventListener("pageshow", show);
+      };
       return {
         ...rows,
         // Clearing empties the tables at once; deleting the file follows when nothing holds it open.
         clear: async () => {
+          release();
           await rows.clear();
           await deleteIndexedDb(idb, name);
+        },
+        close: async () => {
+          release();
+          await shut();
         },
       };
     },

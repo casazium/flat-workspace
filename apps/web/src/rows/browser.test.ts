@@ -48,6 +48,26 @@ async function createIdb(name: string): Promise<void> {
   });
 }
 
+/** A page that records its listeners and can fire `pagehide` and `pageshow`. */
+function fakePage() {
+  const listeners = new Map<string, Set<(event: { persisted?: boolean }) => void>>();
+  return {
+    listeners,
+    addEventListener: (type: string, f: (event: { persisted?: boolean }) => void) => void listeners.set(type, (listeners.get(type) ?? new Set()).add(f)),
+    removeEventListener: (type: string, f: (event: { persisted?: boolean }) => void) => void listeners.get(type)?.delete(f),
+    fire: (type: "pagehide" | "pageshow", persisted = false) => {
+      for (const f of [...(listeners.get(type) ?? [])]) f({ persisted });
+    },
+    count: () => [...listeners.values()].reduce((n, set) => n + set.size, 0),
+  };
+}
+const options = (extra: Partial<Parameters<typeof browserRows>[0]>) => ({
+  origin: "https://app.example.test",
+  token: async () => ({ token: "t", expiresAt: "x" }),
+  storage: memory().storage,
+  ...extra,
+});
+
 // Each test starts with no databases, so one test's leftovers can't pass or fail another.
 beforeEach(async () => {
   for (const d of await indexedDB.databases()) if (d.name !== undefined) await deleteIndexedDb(indexedDB, d.name);
@@ -89,6 +109,25 @@ describe("positive", () => {
     const names = await idbNames();
     expect(names).not.toContain(made[0]!.name);
     expect(names).toContain(made[1]!.name);
+  });
+});
+
+describe("positive, leaving the page", () => {
+  it("closes the database as the page goes, once, and loads afresh if the page comes back from the back-forward cache", async () => {
+    const page = fakePage();
+    const { made, make } = fakeMake();
+    let reloads = 0;
+    const rows = browserRows(options({ make, page, reload: () => reloads++ })).open("u_1", () => {});
+    page.fire("pagehide", true);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(made[0]!.calls).toEqual(["disconnect", "close"]);
+    page.fire("pageshow", true);
+    expect(reloads).toBe(1);
+    // The workspace closing it afterwards doesn't close it again, and leaves no listener behind.
+    await rows.close();
+    page.fire("pagehide");
+    expect(made[0]!.calls).toEqual(["disconnect", "close"]);
+    expect(page.count()).toBe(0);
   });
 });
 
@@ -139,6 +178,44 @@ describe("negative", () => {
   });
 });
 
+describe("negative, leaving the page", () => {
+  it("doesn't reload a page shown without having gone, or shown fresh rather than from the cache", async () => {
+    const page = fakePage();
+    const { made, make } = fakeMake();
+    let reloads = 0;
+    browserRows(options({ make, page, reload: () => reloads++ })).open("u_1", () => {});
+    page.fire("pageshow", true);
+    expect(reloads).toBe(0);
+    expect(made[0]!.calls).toEqual([]);
+    page.fire("pagehide");
+    page.fire("pageshow", false);
+    expect(reloads).toBe(0);
+  });
+
+  it("stops listening once the rows are closed or cleared, so a later page change touches nothing", async () => {
+    const page = fakePage();
+    const { made, make } = fakeMake();
+    let reloads = 0;
+    const service = browserRows(options({ make, page, reload: () => reloads++, idb: indexedDB }));
+    await service.open("u_1", () => {}).close();
+    await service.open("u_2", () => {}).clear();
+    expect(page.count()).toBe(0);
+    page.fire("pagehide", true);
+    page.fire("pageshow", true);
+    expect(reloads).toBe(0);
+    expect(made.map((m) => m.calls)).toEqual([["disconnect", "close"], ["disconnectAndClear", "close"]]);
+  });
+
+  it("swallows a close that fails as the page goes", async () => {
+    const page = fakePage();
+    const { make } = fakeMake();
+    const failing = (name: string) => ({ ...make(name), close: async () => Promise.reject(new Error("worker gone")) }) as RowDb;
+    browserRows(options({ make: failing, page })).open("u_1", () => {});
+    page.fire("pagehide");
+    await new Promise((r) => setTimeout(r, 0));
+  });
+});
+
 describe("edge cases", () => {
   it("sweeps a damaged rows name, since it belongs to nobody it could keep", async () => {
     await createIdb(`${ROWS_PREFIX}%E0%A4%A:i.sqlite`);
@@ -156,6 +233,25 @@ describe("edge cases", () => {
     open("u_1", () => {});
     open("u_1", () => {});
     expect(made[0]!.name).toBe(made[1]!.name);
+  });
+
+  it("opens without a page to listen to, as outside a window", async () => {
+    const { made, make } = fakeMake();
+    const rows = browserRows(options({ make, page: undefined })).open("u_1", () => {});
+    await rows.close();
+    expect(made[0]!.calls).toEqual(["disconnect", "close"]);
+  });
+
+  it("holds one close for each opening: two users' rows on one page close apart", async () => {
+    const page = fakePage();
+    const { made, make } = fakeMake();
+    const service = browserRows(options({ make, page }));
+    service.open("u_1", () => {});
+    service.open("u_2", () => {});
+    page.fire("pagehide");
+    page.fire("pagehide");
+    await new Promise((r) => setTimeout(r, 0));
+    expect(made.map((m) => m.calls)).toEqual([["disconnect", "close"], ["disconnect", "close"]]);
   });
 
   it("uses a random id by default", () => {
