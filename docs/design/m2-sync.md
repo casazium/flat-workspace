@@ -262,7 +262,9 @@ Each leaves the repository buildable and tested, with positive, negative and edg
      - A one-shot `powersync-setup` service runs `node packages/db/src/bin.ts powersync` before PowerSync starts. It migrates, gives the role its login, and makes PowerSync's storage role and database, on every start.
      - PowerSync's configuration is baked into an image, and its entrypoint encodes `TOKEN_SECRET` as PowerSync's key.
      - Caddy sends the content security policy as a header, so it reaches workers. The policy allows `'wasm-unsafe-eval'` and still blocks eval.
-   - **9c, compaction.** Scheduled compaction and defragmentation, with their metric on the health endpoint, and the churn test.
+   - **9c, compaction.** Scheduled compaction and defragmentation, with their metric on the health endpoint, and the churn test. Built (2026-12-08), with [decision 0025](../decisions/0025-compaction.md):
+     - Compaction alone leaves ordinary editing in place: a workspace's bucket starts with the workspace's row, which rarely changes, and compaction folds history only up to a bucket's oldest live row. So defragmentation does most of the work. apps/server rewrites the live rows of buckets with over 1,000 stuck operations at 02:30 UTC, and PowerSync's own `compact` command runs at 03:00 UTC in a `powersync-compact` service.
+     - The metric is measured from PowerSync's storage tables at start and at 04:00 UTC. It is logged and served, as totals only, at a new `GET /api/health`.
 10. **The client on synced rows,** in three parts:
     - **10a.** `@powersync/web` in `apps/web`, read-only: the sidebar, links, mentions and trash from the local database; purge by reconciliation; the snapshot keyed per user.
     - **10b.** Writes through the queue, the connector and its 401 handling, and the "couldn't save" list.

@@ -24,6 +24,8 @@ export type Config = {
   ipHeader: string;
   mail: MailConfig;
   google: GoogleConfig | null;
+  /** PowerSync's bucket storage, read to measure and defragment it (M2 PR 9c); null turns that off. */
+  powersyncStorageUrl: string | null;
 };
 
 export const DEFAULT_PORT = 4323;
@@ -58,7 +60,10 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   const ipHeader = (env["CLIENT_IP_HEADER"] ?? DEFAULT_IP_HEADER).toLowerCase();
   if (!/^[a-z0-9-]{1,64}$/.test(ipHeader)) throw new RangeError(`CLIENT_IP_HEADER must be a header name, not ${JSON.stringify(ipHeader)}`);
   if (ipHeader === "x-forwarded-for" || ipHeader === "forwarded") throw new RangeError("CLIENT_IP_HEADER must be a header the proxy sets itself, not one a client can append to");
+  const storage = env["POWERSYNC_STORAGE_URL"] || null;
+  if (storage !== null && !/^postgres(ql)?:\/\/\S+$/.test(storage)) throw new RangeError("POWERSYNC_STORAGE_URL must be a postgres:// address");
   return {
+    powersyncStorageUrl: storage,
     authSecret,
     ipHeader,
     mail: readMail(env, production),

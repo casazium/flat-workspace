@@ -1,5 +1,6 @@
 import { migrate, newPool } from "@workspace/db";
 import { buildApp } from "./app.ts";
+import { startStorageJobs } from "./compaction.ts";
 import { readConfig } from "./config.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
 import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
@@ -12,6 +13,10 @@ if (config.migrate) await migrate(pool);
 const mail = config.mail.kind === "postmark" ? postmarkTransport(config.mail) : config.mail.kind === "file" ? fileTransport(config.mail.path) : null;
 if (config.mail.kind === "file") console.log(`server: sign-in codes are written to ${config.mail.path}`);
 if (config.google === null) console.log("server: Google sign-in is off (no GOOGLE_CLIENT_ID)");
+// PowerSync's storage, measured and defragmented around its nightly compaction (compaction.ts), when it's given.
+const storagePool = config.powersyncStorageUrl === null ? null : newPool(config.powersyncStorageUrl, 2);
+const storageJobs = storagePool === null ? null : startStorageJobs(pool, storagePool);
+if (storageJobs === null) console.log("server: PowerSync's storage isn't measured (no POWERSYNC_STORAGE_URL)");
 if (config.mail.kind === "off") console.warn("server: sign-in mail is off (no POSTMARK_SERVER_TOKEN); accounts can't sign in by code");
 const app = buildApp({
   pool,
@@ -23,6 +28,7 @@ const app = buildApp({
   ipHeader: config.ipHeader,
   mail,
   google: config.google,
+  storageHealth: () => storageJobs?.latest() ?? null,
 });
 await app.listen({ host: config.host, port: config.port });
 console.log(`server: listening on http://${config.host}:${config.port}${config.production ? "" : " (development)"}`);
@@ -51,8 +57,10 @@ const shutdown = async (signal: string) => {
   stopping = true;
   console.log(`server: ${signal}, closing`);
   clearInterval(pruning);
+  storageJobs?.stop();
   await app.close();
   await pool.end();
+  await storagePool?.end();
   process.exit(0);
 };
 process.on("SIGINT", () => void shutdown("SIGINT"));

@@ -3,7 +3,7 @@
 M1's staging copy runs on one Linux host ([decision 0015](../../docs/decisions/0015-staging-host.md)). It holds:
 - Postgres;
 - `apps/sync` and `apps/server`, from one Node image;
-- PowerSync, for row sync, with a one-shot `powersync-setup` that readies the database for it first ([decision 0024](../../docs/decisions/0024-powersync-deployed.md));
+- PowerSync, for row sync, with a one-shot `powersync-setup` that readies the database for it first ([decision 0024](../../docs/decisions/0024-powersync-deployed.md)), and `powersync-compact`, which compacts its storage nightly at 03:00 UTC ([decision 0025](../../docs/decisions/0025-compaction.md));
 - Caddy, which serves the web app and proxies `/api`, `/sync` and `/powersync/` on one HTTPS origin.
 
 Staging data is for trying the product. It is not backed up for keeps, so don't put real data in it.
@@ -23,6 +23,14 @@ docker compose up -d --build --wait
 Caddy gets a Let's Encrypt certificate for the name on first start. Both services run the migrations on start; the runner takes a lock, so they don't race. `powersync-setup` runs them too, then gives PowerSync's replication role its login and makes PowerSync's storage database. PowerSync starts only once that has finished. To change a PowerSync password, change it in `.env` and run `docker compose up -d --wait` again.
 
 Postgres runs with logical replication on. The first update to this version restarts it.
+
+## Check PowerSync's storage
+
+`https://<site>/api/health` answers with PowerSync's storage as last measured, after the night's compaction. The figure to watch is `opsPerRow`, which should stay near 1. The server also logs each measure, and its 02:30 UTC defragmentation; `powersync-compact` logs each compaction. To compact now rather than wait for the night:
+
+```bash
+docker compose exec powersync-compact /usr/local/bin/powersync.sh compact
+```
 
 ## Invite a partner and seed demo pages
 

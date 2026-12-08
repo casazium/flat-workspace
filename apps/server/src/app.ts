@@ -13,6 +13,7 @@ import { applyUpload } from "./upload/apply.ts";
 import { Refusal } from "./upload/changes.ts";
 import { BadRequest, MAX_BODY_BYTES, parseUpload } from "./upload/parse.ts";
 import { createPage, listPages, PageNotFound, restorePage, trashPage, updatePage, type PageChange } from "./pages.ts";
+import type { StorageSummary } from "./compaction.ts";
 
 /**
  * The API: M1's invite sign-in, sync tokens for `apps/sync`, and the page list (docs/design/m1-editor.md, PR 4), and
@@ -39,6 +40,8 @@ export type AppOptions = {
   onMailError?: (error: unknown) => void;
   /** Google sign-in's client (M2 PR 7); without it, Google sign-in is answered 503. */
   google?: GoogleConfig | null;
+  /** The latest measure of PowerSync's storage (compaction.ts, M2 PR 9c), or null when it isn't measured. */
+  storageHealth?: () => StorageSummary | null;
 };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
@@ -95,6 +98,7 @@ export function buildApp({
   mail = memoryTransport(),
   onMailError,
   google = null,
+  storageHealth = () => null,
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
@@ -170,6 +174,18 @@ export function buildApp({
       return me(signIn.session);
     },
   );
+
+  /**
+   * For the deployment's health checks and the operator (M2 PR 9c): whether the database answers, and PowerSync's
+   * storage as last measured. Totals only, never a bucket's name, which would name a workspace or a person.
+   */
+  app.get("/api/health", async (_request, reply) => {
+    const database = await pool.query("SELECT 1").then(
+      () => true,
+      () => false,
+    );
+    return reply.status(database ? 200 : 503).send({ ok: database, database: database ? "up" : "down", powersync: storageHealth() });
+  });
 
   app.get("/api/me", async (request) => me(await session(request, { guests: true })));
 
