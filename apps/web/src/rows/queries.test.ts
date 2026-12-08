@@ -37,6 +37,18 @@ describe("positive", () => {
     ]);
   });
 
+  it("leaves out every page under a trashed page, before the server's trash of them arrives, and brings them back on restore", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_a", sort_key: "a" });
+    addPage(rows, { id: "p_b", parent_id: "p_a", sort_key: "b" });
+    addPage(rows, { id: "p_c", parent_id: "p_b", sort_key: "c" });
+    addPage(rows, { id: "p_d", sort_key: "d" });
+    await rows.writes.trash("p_a");
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_d"]);
+    await rows.writes.restore("p_a");
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_a", "p_b", "p_c", "p_d"]);
+  });
+
   it("lists a guest's shared pages from guest_page, by the page's id", async () => {
     const rows = sqliteRows();
     addGuestPage(rows, { id: "g_1", page_id: "p_shared", title: "Shared", sort_key: "m" });
@@ -84,6 +96,15 @@ describe("negative", () => {
     addGuestPage(rows, { id: "g_other", page_id: "p_g_other", workspace_id: "w_2" });
     expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_keep"]);
     expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["p_trashed"]);
+  });
+
+  it("hides nothing for a trashed page in another workspace, or under a live page whose own parent is trashed elsewhere", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_x", workspace_id: "w_2", trashed_at: "2026-12-08T00:00:00Z" });
+    addPage(rows, { id: "p_a", parent_id: "p_x", sort_key: "a" });
+    addPage(rows, { id: "p_b", parent_id: "p_a", sort_key: "b" });
+    // A page's parent in another workspace is bad data; the sidebar still shows it rather than losing it.
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_a", "p_b"]);
   });
 
   it("doesn't list a workspace without the user's own membership, or with a role it doesn't know", async () => {
@@ -134,6 +155,15 @@ describe("edge cases", () => {
     addGuestPage(rows, { id: "g_1", page_id: "p_1", title: "From share" });
     expect(await rows.pages("w_1")).toEqual([{ id: "p_1", parentId: null, title: "From page", icon: null, sortKey: "a", trashedAt: null }]);
     expect((await rows.pageIds()).size).toBe(1);
+  });
+
+  it("ends on a cycle of trashed pages, and hides a deep chain under one trashed page", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_1", parent_id: "p_2", trashed_at: "2026-12-08T00:00:00Z" });
+    addPage(rows, { id: "p_2", parent_id: "p_1" });
+    for (let i = 0; i < 300; i++) addPage(rows, { id: `p_chain_${i}`, parent_id: i === 0 ? "p_2" : `p_chain_${i - 1}`, sort_key: "c" });
+    addPage(rows, { id: "p_free", sort_key: "z" });
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_free"]);
   });
 
   it("orders siblings with equal sort keys by id, and a thousand pages in one read", async () => {

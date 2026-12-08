@@ -2,16 +2,15 @@
  * The web app's client for apps/server (M1 plan, PR 4; accounts in M2 PR 5b). Same-origin requests with the session
  * cookie; errors become an ApiError carrying the status, so the app can tell "sign in first" (401) from the rest.
  *
- * Accounts sign in with an emailed code. Page, member and token requests name one workspace in the `x-workspace-id`
- * header: `useWorkspace` sets it once the app has chosen which workspace to open.
+ * Accounts sign in with an emailed code. Sync token requests name one workspace in the `x-workspace-id` header:
+ * `useWorkspace` sets it once the app has chosen which workspace to open. Pages are read and written through PowerSync
+ * (M2 PR 10a and 10b), so M1's page and member routes have no client here; they go from apps/server in PR 13.
  */
 export type Role = "owner" | "admin" | "member" | "guest";
 export type Me = { user: { id: string; name: string }; workspace: { id: string; name: string } };
 export type Account = { user: { id: string; email: string; name: string | null }; workspaces: Array<{ id: string; name: string; role: Role }> };
 export type Joined = { workspace: { id: string; name: string }; role: Role };
 export type Page = { id: string; parentId: string | null; title: string; icon: string | null; sortKey: string; trashedAt: string | null };
-export type NewPage = { title?: string; icon?: string | null; parentId?: string | null };
-export type PageChange = { title?: string; icon?: string | null };
 /** How this server lets people sign in. */
 export type SignInMethods = { code: boolean; google: boolean };
 /** Where Google sends the person back to: the workspace, or the invite they were joining (M2 PR 7). */
@@ -61,7 +60,7 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
   }
   const scoped = <T>(method: string, path: string, body?: unknown) => call<T>(method, path, body, true);
   return {
-    /** The workspace that page, member and token requests are about; null until one is chosen. */
+    /** The workspace that sync token requests are about; null until one is chosen. */
     useWorkspace: (id: string | null) => {
       workspace = id;
     },
@@ -80,11 +79,5 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     syncToken: async () => (await scoped<{ token: string; expiresAt: string }>("POST", "/api/session/token")).token,
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */
     powersyncToken: () => call<{ token: string; expiresAt: string }>("POST", "/api/powersync/token"),
-    members: async () => (await scoped<{ members: Array<{ id: string; name: string }> }>("GET", "/api/members")).members,
-    listPages: async (trashed = false) => (await scoped<{ pages: Page[] }>("GET", `/api/pages${trashed ? "?trashed=true" : ""}`)).pages,
-    createPage: async (page: NewPage = {}) => (await scoped<{ page: Page }>("POST", "/api/pages", page)).page,
-    updatePage: async (id: string, change: PageChange) => (await scoped<{ page: Page }>("PATCH", `/api/pages/${encodeURIComponent(id)}`, change)).page,
-    trashPage: async (id: string) => (await scoped<{ ids: string[] }>("POST", `/api/pages/${encodeURIComponent(id)}/trash`)).ids,
-    restorePage: async (id: string) => (await scoped<{ ids: string[] }>("POST", `/api/pages/${encodeURIComponent(id)}/restore`)).ids,
   };
 }

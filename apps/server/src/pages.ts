@@ -1,6 +1,6 @@
 import { notifyAccess } from "@workspace/db";
 import type pg from "pg";
-import { keyAfter } from "./order.ts";
+import { keyAfter } from "@workspace/schema/order";
 import { newId } from "./secrets.ts";
 import { refreshGuestRows } from "./upload/guests.ts";
 import { lockWorkspaces } from "./upload/store.ts";

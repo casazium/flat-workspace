@@ -21,8 +21,16 @@ export const WORKSPACES_SQL = `SELECT w.id AS id, w.name AS name, m.role AS role
 const PAGE_COLUMNS = `id, parent_id AS parentId, title, icon, sort_key AS sortKey, trashed_at AS trashedAt`;
 const GUEST_COLUMNS = `page_id AS id, parent_id AS parentId, title, icon, sort_key AS sortKey, trashed_at AS trashedAt`;
 
-/** A workspace's live pages, members' and guests' alike. The sidebar orders them; parents first keeps it simple to read. */
-export const PAGES_SQL = `SELECT ${PAGE_COLUMNS} FROM page WHERE workspace_id = ?1 AND scope = 'workspace' AND trashed_at IS NULL
+/**
+ * A workspace's live pages, members' and guests' alike. The sidebar orders them; parents first keeps it simple to read.
+ * A page under a trashed page is left out too: trashing on the device marks only the page itself (M2 PR 10b), and the
+ * server's trash of its subpages arrives later. UNION, not UNION ALL, so a cycle in bad data still ends.
+ */
+export const PAGES_SQL = `WITH RECURSIVE gone(id) AS (
+    SELECT id FROM page WHERE workspace_id = ?1 AND trashed_at IS NOT NULL
+    UNION SELECT p.id FROM page p JOIN gone g ON p.parent_id = g.id
+  )
+  SELECT ${PAGE_COLUMNS} FROM page WHERE workspace_id = ?1 AND scope = 'workspace' AND trashed_at IS NULL AND id NOT IN (SELECT id FROM gone)
   UNION ALL
   SELECT ${GUEST_COLUMNS} FROM guest_page WHERE workspace_id = ?1 AND trashed_at IS NULL
     AND page_id NOT IN (SELECT id FROM page)

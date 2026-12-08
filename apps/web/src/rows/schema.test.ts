@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { AppSchema, SYNCED_TABLES, TABLES } from "./schema.ts";
+import { appSchema, AppSchema, LOCAL_TABLES, SYNCED_TABLES, TABLES, type SchemaLib } from "./schema.ts";
+import { Schema as NodeSchema, Table as NodeTable } from "@powersync/node";
 
 /**
  * The local tables must be exactly what powersync/sync-config.yaml sends: a column synced but not declared would be
@@ -37,9 +38,26 @@ describe("positive", () => {
     }
   });
 
-  it("builds PowerSync's schema from the same tables", () => {
-    expect(AppSchema.tables.map((t) => t.name).sort()).toEqual([...SYNCED_TABLES].sort());
-    for (const t of AppSchema.tables) expect(t.columns.map((c) => c.name).sort(), t.name).toEqual(Object.keys(TABLES[t.name as keyof typeof TABLES]).sort());
+  it("builds PowerSync's schema from the same tables, and the device's own", () => {
+    const all = { ...TABLES, ...LOCAL_TABLES };
+    expect(AppSchema.tables.map((t) => t.name).sort()).toEqual([...SYNCED_TABLES, ...Object.keys(LOCAL_TABLES)].sort());
+    for (const t of AppSchema.tables) expect(t.columns.map((c) => c.name).sort(), t.name).toEqual(Object.keys(all[t.name as keyof typeof all]).sort());
+  });
+
+  it("tracks metadata on pages, which the device writes (10b), and keeps the couldn't-save list on the device", () => {
+    const table = (name: string) => AppSchema.tables.find((t) => t.name === name)!;
+    expect(table("page").trackMetadata).toBe(true);
+    expect(table("page").ignoreEmptyUpdates).toBe(true);
+    expect(table("unsaved").localOnly).toBe(true);
+    for (const name of SYNCED_TABLES.filter((n) => n !== "page")) {
+      expect(table(name).trackMetadata, name).toBe(false);
+      expect(table(name).localOnly, name).toBe(false);
+    }
+  });
+
+  it("builds the same schema with @powersync/node's classes, for tests that run a real queue", () => {
+    const node = appSchema({ Schema: NodeSchema, Table: NodeTable } as unknown as SchemaLib<NodeSchema>);
+    expect(JSON.stringify(node.toJSON())).toBe(JSON.stringify(AppSchema.toJSON()));
   });
 });
 

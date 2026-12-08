@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OLD_SNAPSHOT_KEY, SNAPSHOT_KEY, storageSnapshots, WORKSPACE_KEY, workspaceKey, type Snapshot } from "./local.ts";
+import { KEEP_ROWS_KEY, OLD_SNAPSHOT_KEY, SNAPSHOT_KEY, storageSnapshots, WORKSPACE_KEY, workspaceKey, type Snapshot } from "./local.ts";
 
 const SNAP: Snapshot = { user: { id: "u_1", name: "Ada" } };
 function memory() {
@@ -46,7 +46,41 @@ describe("positive", () => {
   });
 });
 
+describe("positive, kept rows", () => {
+  it("keeps whose rows stay while nobody is signed in, apart from who signed in last, and forgets it with null", () => {
+    const { map, storage } = memory();
+    const s = storageSnapshots(storage);
+    expect(s.keptRows()).toBeNull();
+    s.remember(SNAP);
+    s.keepRows("u_1");
+    s.forget();
+    expect(s.keptRows()).toBe("u_1");
+    expect(map.get(KEEP_ROWS_KEY)).toBe("u_1");
+    s.keepRows(null);
+    expect(s.keptRows()).toBeNull();
+    expect(map.has(KEEP_ROWS_KEY)).toBe(false);
+  });
+});
+
 describe("negative", () => {
+  it("keeps no rows without storage, when storage throws, or for an empty id", () => {
+    const none = storageSnapshots(undefined);
+    none.keepRows("u_1");
+    expect(none.keptRows()).toBeNull();
+    const boom = () => {
+      throw new Error("blocked");
+    };
+    const blocked = storageSnapshots({ getItem: boom, setItem: boom, removeItem: boom });
+    expect(() => blocked.keepRows("u_1")).not.toThrow();
+    expect(blocked.keptRows()).toBeNull();
+    const { map, storage } = memory();
+    const s = storageSnapshots(storage);
+    s.keepRows("");
+    expect(map.has(KEEP_ROWS_KEY)).toBe(false);
+    map.set(KEEP_ROWS_KEY, "");
+    expect(s.keptRows()).toBeNull();
+  });
+
   it("recalls nothing from damaged or foreign data", () => {
     const { map, storage } = memory();
     const s = storageSnapshots(storage);
@@ -77,6 +111,13 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("keeps the latest person's rows when two sessions end in turn, and keeps ids with any characters", () => {
+    const s = storageSnapshots(memory().storage);
+    s.keepRows("u_1");
+    s.keepRows("u:2/é 🧪");
+    expect(s.keptRows()).toBe("u:2/é 🧪");
+  });
+
   it("deletes M1's snapshot, which held a page list, when remembering or forgetting", () => {
     const { map, storage } = memory();
     const s = storageSnapshots(storage);

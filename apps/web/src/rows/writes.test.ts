@@ -1,0 +1,165 @@
+import type { PowerSyncDatabase } from "@powersync/node";
+import { FIRST_KEY } from "@workspace/schema/order";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { queueDb } from "./queue-testing.ts";
+import { dismissUnsaved, metadata, pageWrites, randomId, readQueue, recordUnsaved, type Unsaved } from "./writes.ts";
+
+/** Page writes on PowerSync's real queue (M2 PR 10b): what each write queues, with what metadata, and nothing else. */
+let q: Awaited<ReturnType<typeof queueDb>>;
+let db: PowerSyncDatabase;
+beforeEach(async () => {
+  q = await queueDb();
+  db = q.db;
+});
+afterEach(async () => q.close());
+
+/** Every queued change, oldest first, as the upload will read them; and empties the queue. */
+async function queued() {
+  const out: Array<{ op: string; table: string; id: string; data: unknown; metadata: unknown }> = [];
+  for (let tx = await db.getNextCrudTransaction(); tx !== null; tx = await db.getNextCrudTransaction()) {
+    for (const c of tx.crud) out.push({ op: c.op, table: c.table, id: c.id, data: c.opData, metadata: c.metadata === undefined ? undefined : JSON.parse(c.metadata) });
+    await tx.complete();
+  }
+  return out;
+}
+let ids = 0;
+const options = { now: () => 1_765_000_000_000, newId: (prefix: string) => `${prefix}_${++ids}` };
+const writes = () => pageWrites(db, options);
+const queue = () => readQueue((sql, params) => db.getAll(sql, params));
+/** A page as the server sent it: written, then taken off the queue. */
+async function serverPage(id: string, over: Record<string, string | null> = {}) {
+  const row = { workspace_id: "w_1", parent_id: null, scope: "workspace", title: "T", sort_key: "a0000", trashed_at: null, ...over };
+  await db.execute(`INSERT INTO page (id, ${Object.keys(row).join(", ")}) VALUES (?, ${Object.keys(row).map(() => "?").join(", ")})`, [id, ...Object.values(row)]);
+  await q.drain();
+}
+const refusal = (over: Partial<Unsaved> = {}): Unsaved => ({ id: "o_9", table: "page", rowId: "p_1", op: "PATCH", data: { title: "x" }, status: "rejected:forbidden", reason: "no", at: "2026-12-08T00:00:00.000Z", ...over });
+
+describe("positive", () => {
+  it("queues a new page with its workspace, scope, empty title and next sort key, and an opId and time in its metadata", async () => {
+    await serverPage("p_a", { sort_key: "a0005" });
+    await serverPage("p_b", { sort_key: "a0002" });
+    const id = await writes().create("w_1", null);
+    expect(await queued()).toEqual([
+      { op: "PUT", table: "page", id, data: { workspace_id: "w_1", scope: "workspace", title: "", sort_key: "a0006" }, metadata: { opId: expect.stringMatching(/^o_/), createdAt: 1_765_000_000_000 } },
+    ]);
+    // The server decides who made it; the device leaves it empty and doesn't send it.
+    expect(await db.getAll("SELECT created_by AS createdBy FROM page WHERE id = ?", [id])).toEqual([{ createdBy: null }]);
+  });
+
+  it("puts a page inside another after its last child, trashed ones included, as the server would", async () => {
+    await serverPage("p_a");
+    await serverPage("p_child", { parent_id: "p_a", sort_key: "a0003", trashed_at: "2026-12-01T00:00:00Z" });
+    const id = await writes().create("w_1", "p_a");
+    const [change] = await queued();
+    expect(change).toMatchObject({ op: "PUT", id, data: { parent_id: "p_a", sort_key: "a0004" } });
+  });
+
+  it("queues a rename, a trash and a restore as PATCHes of only the changed column, each with its own opId", async () => {
+    await serverPage("p_a");
+    const w = writes();
+    await w.rename("p_a", "Plan");
+    await w.trash("p_a");
+    await w.restore("p_a");
+    const changes = await queued();
+    expect(changes.map(({ op, id, data }) => ({ op, id, data }))).toEqual([
+      { op: "PATCH", id: "p_a", data: { title: "Plan" } },
+      { op: "PATCH", id: "p_a", data: { trashed_at: "2025-12-06T05:46:40.000Z" } },
+      { op: "PATCH", id: "p_a", data: { trashed_at: null } },
+    ]);
+    expect(new Set(changes.map((c) => (c.metadata as { opId: string }).opId)).size).toBe(3);
+  });
+
+  it("knows which new pages haven't reached the server, and how many changes wait", async () => {
+    await serverPage("p_a");
+    const w = writes();
+    const made = await w.create("w_1", null);
+    await w.rename("p_a", "Renamed");
+    expect(await queue().creating()).toEqual(new Set([made]));
+    expect(await queue().unsent()).toBe(2);
+    await queued();
+    expect(await queue().creating()).toEqual(new Set());
+    expect(await queue().unsent()).toBe(0);
+  });
+
+  it("keeps refused changes on the device only, lists them oldest first, and dismisses one", async () => {
+    const execute = (sql: string, params?: unknown[]) => db.execute(sql, params);
+    await recordUnsaved(execute, [refusal({ id: "o_2", at: "2026-12-08T02:00:00.000Z" }), refusal({ id: "o_1", at: "2026-12-08T01:00:00.000Z", data: { title: "é 🧪" } })]);
+    expect((await queue().unsaved()).map((u) => [u.id, u.data])).toEqual([
+      ["o_1", { title: "é 🧪" }],
+      ["o_2", { title: "x" }],
+    ]);
+    // The list is the device's own: recording it queues nothing for the server.
+    expect(await queue().unsent()).toBe(0);
+    await dismissUnsaved(execute, "o_1");
+    expect((await queue().unsaved()).map((u) => u.id)).toEqual(["o_2"]);
+  });
+});
+
+describe("negative", () => {
+  it("queues nothing for a change to a page the device doesn't hold, or a rename to the same title", async () => {
+    await serverPage("p_a", { title: "Same" });
+    const w = writes();
+    await w.rename("p_missing", "x");
+    await w.trash("p_missing");
+    await w.rename("p_a", "Same");
+    expect(await queued()).toEqual([]);
+  });
+
+  it("makes no page, and queues nothing, when the last sibling's sort key isn't one", async () => {
+    await serverPage("p_bad", { sort_key: "not a key!" });
+    await expect(writes().create("w_1", null)).rejects.toThrow(RangeError);
+    expect(await db.getAll("SELECT id FROM page")).toEqual([{ id: "p_bad" }]);
+    expect(await queued()).toEqual([]);
+  });
+
+  it("reads a damaged list entry's data as empty rather than failing the list", async () => {
+    await db.execute("INSERT INTO unsaved (id, row_table, row_id, op, data, status, reason, at) VALUES ('o_1', 'page', 'p_1', 'PATCH', 'not json', 'expired', NULL, 'a'), ('o_2', 'page', 'p_1', 'PATCH', '[1]', 'expired', NULL, 'b'), ('o_3', 'page', 'p_1', 'PATCH', NULL, 'expired', NULL, 'c')");
+    expect((await queue().unsaved()).map((u) => u.data)).toEqual([{}, {}, {}]);
+  });
+});
+
+describe("edge cases", () => {
+  it("starts a parent's first child at the first key, and keeps workspaces' and parents' keys apart", async () => {
+    await serverPage("p_a", { sort_key: "a0009" });
+    await serverPage("p_other", { workspace_id: "w_2", sort_key: "zzzz" });
+    const w = writes();
+    await w.create("w_1", "p_a");
+    await w.create("w_2", null);
+    const [inside, other] = await queued();
+    expect(inside!.data).toMatchObject({ parent_id: "p_a", sort_key: FIRST_KEY });
+    expect(other!.data).toMatchObject({ workspace_id: "w_2", sort_key: "zzzz1" });
+  });
+
+  it("gives back-to-back creates increasing keys, and keeps Unicode, empty and 2,000-character titles as they are", async () => {
+    const w = writes();
+    const a = await w.create("w_1", null);
+    const b = await w.create("w_1", null);
+    await w.rename(a, "  ");
+    await w.rename(b, "日本語 🧪".repeat(250));
+    const changes = await queued();
+    const keys = changes.filter((c) => c.op === "PUT").map((c) => (c.data as { sort_key: string }).sort_key);
+    expect(keys).toEqual([FIRST_KEY, "a0001"]);
+    expect(changes.filter((c) => c.op === "PATCH").map((c) => (c.data as { title: string }).title)).toEqual(["  ", "日本語 🧪".repeat(250)]);
+  });
+
+  it("records a change refused twice (its upload retried) once, as the latest", async () => {
+    const execute = (sql: string, params?: unknown[]) => db.execute(sql, params);
+    await recordUnsaved(execute, [refusal({ status: "rejected:forbidden" })]);
+    await recordUnsaved(execute, [refusal({ status: "skipped:dependency" })]);
+    await recordUnsaved(execute, []);
+    expect((await queue().unsaved()).map((u) => u.status)).toEqual(["skipped:dependency"]);
+    await dismissUnsaved(execute, "o_missing");
+    expect(await queue().unsaved()).toHaveLength(1);
+  });
+
+  it("makes ids the server takes: a prefix and 16 base64url characters, from all of the random bytes", () => {
+    // Base64's "+" and "/" become "-" and "_": twelve 0xff bytes are sixteen "/", and 0xfbfbfb is "+/v7".
+    expect(randomId("p", () => new Uint8Array(12).fill(255))).toBe("p_________________");
+    expect(randomId("o", () => new Uint8Array(12).fill(0xfb))).toBe("o_-_v7-_v7-_v7-_v7");
+    expect(randomId("o", () => new Uint8Array(12))).toBe("o_AAAAAAAAAAAAAAAA");
+    const made = new Set(Array.from({ length: 1_000 }, () => randomId("p")));
+    expect(made.size).toBe(1_000);
+    for (const id of made) expect(id).toMatch(/^p_[A-Za-z0-9_-]{16}$/);
+    expect(metadata("o_1", 0)).toBe('{"opId":"o_1","createdAt":0}');
+  });
+});

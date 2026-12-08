@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { editor, needsAnotherLoad, newPage, newWorkspace, saved, signIn, signInWithCode } from "./helpers.ts";
+import { closeContexts, editor, needsAnotherLoad, newPage, newWorkspace, saved, signIn, signInWithCode } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -23,6 +23,8 @@ const userId = async (email: string) => (await sql<{ id: string }>(`SELECT id FR
 /** IndexedDB's databases on this page's origin: page copies (fw1:) and synced rows (fw-rows:). */
 const databases = (page: Page) => page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name ?? "").sort());
 const sidebar = (page: Page) => page.getByRole("navigation", { name: "Pages" });
+
+test.afterEach(closeContexts);
 
 test.describe("positive", () => {
   test("a page made and renamed in one browser shows in another's sidebar without a reload", async ({ browser }) => {

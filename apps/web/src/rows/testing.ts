@@ -1,12 +1,15 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Account, Page } from "../workspace/api.ts";
 import { readRows } from "./queries.ts";
-import { SYNCED_TABLES, TABLES } from "./schema.ts";
+import { LOCAL_TABLES, SYNCED_TABLES, TABLES } from "./schema.ts";
 import type { OpenRows, Rows, RowService } from "./store.ts";
+import { dismissUnsaved, pageWrites, readQueue, recordUnsaved, type Unsaved, type WriteTx } from "./writes.ts";
 
 /**
  * Synced rows for tests (M2 PR 10a): the app's real queries on node:sqlite, in tables shaped as PowerSync's views are
  * (an `id` and the schema's columns). Tests put and remove rows as PowerSync would, and say when a full sync completes.
+ * Writes (10b) run the app's real SQL and queue a stand-in for PowerSync's upload queue, which tests `deliver` or
+ * have `refuse`d; the real queue is tested on PowerSync itself (writes.test.ts).
  */
 export type FakeRows = Rows & {
   db: DatabaseSync;
@@ -17,11 +20,22 @@ export type FakeRows = Rows & {
   batch: (work: () => void) => void;
   /** A full sync completes: `synced()` turns true and sync listeners hear of it. */
   finishSync: () => void;
+  /** The changes made on the device and not yet uploaded, oldest first. */
+  queue: Array<{ op: "PUT" | "PATCH"; id: string }>;
+  /** The server takes every queued change. */
+  deliver: () => void;
+  /** The server refuses changes: they go to the "couldn't save" list, and leave the queue. */
+  refuse: (entries: Unsaved[]) => Promise<void>;
+  /** Makes the next write fail, as a full disk or a closed database would. */
+  failNextWrite: () => void;
 };
 
 export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRows {
   const db = new DatabaseSync(":memory:");
-  for (const table of SYNCED_TABLES) db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, ${Object.keys(TABLES[table]).join(", ")})`);
+  for (const table of SYNCED_TABLES) db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, ${Object.keys(TABLES[table]).join(", ")}${table === "page" ? ", _metadata" : ""})`);
+  db.exec(`CREATE TABLE unsaved (id TEXT PRIMARY KEY, ${Object.keys(LOCAL_TABLES.unsaved).join(", ")})`);
+  // No upload queue here: `creating` and `unsent` read `queue`, below, rather than PowerSync's ps_crud.
+  db.exec("CREATE TABLE ps_crud (id INTEGER PRIMARY KEY, data TEXT)");
   const changed = new Set<() => void>();
   const syncs = new Set<() => void>();
   const state = { cleared: false, closed: false, synced, quiet: 0 };
@@ -35,9 +49,75 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
     set.add(listener);
     return () => void set.delete(listener);
   };
-  const reads = readRows(async <T,>(sql: string, params: unknown[] = []) => db.prepare(sql).all(...(params as string[])) as T[]);
+  const getAll = async <T,>(sql: string, params: unknown[] = []) => db.prepare(sql).all(...(params as string[])) as T[];
+  const execute = async (sql: string, params: unknown[] = []) => db.prepare(sql).run(...(params as string[]));
+  const reads = readRows(getAll);
+  const queue: Array<{ op: "PUT" | "PATCH"; id: string }> = [];
+  let failNext = false;
+  // Each write is one SQLite transaction, as PowerSync's writeTransaction is.
+  const writeTransaction = async <T,>(work: (tx: WriteTx) => Promise<T>): Promise<T> => {
+    if (failNext) {
+      failNext = false;
+      throw new Error("the database is closed");
+    }
+    db.exec("BEGIN");
+    try {
+      const result = await work({ execute, getAll });
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  };
+  const real = pageWrites({ writeTransaction });
+  const queued = (op: "PUT" | "PATCH", id: string) => {
+    if (op === "PUT" || db.prepare("SELECT 1 FROM page WHERE id = ?").get(id) !== undefined) queue.push({ op, id });
+    emit();
+  };
+  const queueReads = readQueue(getAll);
   return {
     ...reads,
+    unsaved: queueReads.unsaved,
+    creating: async () => new Set(queue.filter((q) => q.op === "PUT").map((q) => q.id)),
+    unsent: async () => queue.length,
+    writes: {
+      create: async (workspaceId, parentId) => {
+        const id = await real.create(workspaceId, parentId);
+        queued("PUT", id);
+        return id;
+      },
+      rename: async (id, title) => {
+        await real.rename(id, title);
+        queued("PATCH", id);
+      },
+      trash: async (id) => {
+        await real.trash(id);
+        queued("PATCH", id);
+      },
+      restore: async (id) => {
+        await real.restore(id);
+        queued("PATCH", id);
+      },
+    },
+    dismiss: async (id) => {
+      await dismissUnsaved(execute, id);
+      emit();
+    },
+    queue,
+    deliver: () => {
+      queue.length = 0;
+      emit();
+    },
+    refuse: async (entries) => {
+      await recordUnsaved(execute, entries);
+      const ids = new Set(entries.map((e) => e.rowId));
+      queue.splice(0, queue.length, ...queue.filter((q) => !ids.has(q.id)));
+      emit();
+    },
+    failNextWrite: () => {
+      failNext = true;
+    },
     db,
     state,
     synced: () => state.synced,
@@ -67,7 +147,8 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
     },
     clear: async () => {
       state.cleared = true;
-      for (const table of SYNCED_TABLES) db.exec(`DELETE FROM ${table}`);
+      for (const table of [...SYNCED_TABLES, "unsaved"]) db.exec(`DELETE FROM ${table}`);
+      queue.length = 0;
       changed.clear();
       syncs.clear();
     },

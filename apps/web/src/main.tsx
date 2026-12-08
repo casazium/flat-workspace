@@ -4,7 +4,7 @@ import { App, type Services } from "./App.tsx";
 import "./styles.css";
 import { createApi } from "./workspace/api.ts";
 import { indexedDbServices } from "./offline/local.ts";
-import { browserRows } from "./rows/browser.ts";
+import { browserRows, sessionCheck } from "./rows/browser.ts";
 import { syncConnector, syncUrl } from "./workspace/connection.ts";
 
 function safeLocalStorage(): Storage | undefined {
@@ -25,7 +25,7 @@ const services = lazyServices(() => {
   const api = createApi();
   // Written out as import.meta.env so Vite replaces it at build time.
   const env = { VITE_SYNC_URL: import.meta.env.VITE_SYNC_URL as string | undefined };
-  const rows = browserRows({ origin: location.origin, token: api.powersyncToken, storage: safeLocalStorage() });
+  const rows = browserRows({ origin: location.origin, token: api.powersyncToken, storage: safeLocalStorage(), signedIn: sessionCheck(api.account) });
   return { api, connect: syncConnector(syncUrl(env, location), api.syncToken).connect, rows, local: indexedDbServices };
 });
 

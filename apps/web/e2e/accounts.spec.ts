@@ -1,10 +1,12 @@
 import { expect, test } from "@playwright/test";
-import { codeFor, codesSent, needsAnotherLoad, newContext, newEmail, newPage, newWorkspace, signIn, signInWithCode } from "./helpers.ts";
+import { closeContexts, codeFor, codesSent, needsAnotherLoad, newContext, newEmail, newPage, newWorkspace, signIn, signInWithCode } from "./helpers.ts";
 
 /**
  * Accounts in real browsers (M2 PR 5b): joining by invite with an emailed code, signing out and back in, a wrong code,
  * a used-up invite, and joining a second workspace while signed in. Codes come from apps/server's development mail file.
  */
+
+test.afterEach(closeContexts);
 
 test.describe("positive", () => {
   test("signs out and back in with a new code, and finds the same workspace and pages", async ({ browser }) => {

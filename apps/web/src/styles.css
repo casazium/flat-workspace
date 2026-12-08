@@ -66,6 +66,15 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .sidebar .row:hover .add, .sidebar .add:focus-visible { visibility: visible; }
 .sidebar footer { margin-top: auto; display: flex; gap: 12px; }
 .sidebar .trash li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
+/* M2 PR 10b: the sign-out question, and changes the server refused. */
+.sidebar .confirm { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sidebar .confirm p { margin: 0; flex-basis: 100%; }
+.sidebar .unsaved { margin-top: 12px; font-size: 13px; }
+.sidebar .unsaved h2 { font-size: 13px; margin: 0 0 4px; color: var(--warn); }
+.sidebar .unsaved ul { list-style: none; padding: 0; margin: 0; }
+.sidebar .unsaved li { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; padding: 4px 0; }
+.sidebar .unsaved .reason { grid-column: 1; color: var(--muted); }
+.sidebar .unsaved button { grid-column: 2; grid-row: 1; }
 .main { padding: 32px 48px 96px; min-width: 0; }
 .empty { color: var(--muted); }
 .page-view { max-width: 760px; margin: 0 auto; }

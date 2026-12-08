@@ -1,5 +1,5 @@
 /**
- * Sibling order: each page has a string key, and siblings sort by key (byte order, `COLLATE "C"` in Postgres).
+ * Sibling order (moved from apps/server in M2 PR 10b, so the web app makes keys for pages it creates on the device): each page has a string key, and siblings sort by key (byte order, `COLLATE "C"` in Postgres).
  * M1 only appends, so a new key is the last sibling's key plus one, with carry. M2's moves add a key between two
  * neighbours without changing the keys already stored.
  */
