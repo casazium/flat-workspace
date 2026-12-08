@@ -73,21 +73,29 @@ jobs:
           # product's (powersync-app) for apps/server's streams test. Everything else needs only Postgres.
           if [ "$spike" = HIT ]; then echo "spike=" >> "$GITHUB_OUTPUT"; else echo "spike=powersync" >> "$GITHUB_OUTPUT"; fi
           if [ "$server" = HIT ]; then echo "app=" >> "$GITHUB_OUTPUT"; else echo "app=powersync-app" >> "$GITHUB_OUTPUT"; fi
-      - name: Start Postgres (logical replication), and the spike's PowerSync if its tests run
-        run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres ${{ steps.plan.outputs.spike }}
+      - name: Start Postgres (logical replication)
+        run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres
       # The product's PowerSync copies tables only when it first starts, so the database is migrated before it starts.
       - name: Migrate, then start the product's PowerSync if the server's tests run
         if: steps.plan.outputs.app != ''
         run: |
           pnpm --filter @workspace/db migrate
           docker compose -f spikes/row-sync/docker-compose.yml up -d --wait powersync-app
-      # The formula package runs in its own job below.
-      - run: pnpm exec turbo run test --filter='!@workspace/formula' ${{ steps.plan.outputs.force }} --summarize
+      # The formula package runs in its own job below. The row-sync spike runs after the rest, with only its own
+      # PowerSync: every PowerSync service decodes all of the database's WAL, and two of them beside the spike's suite
+      # slowed apps/server's timed upload test from about 4 s to over its 10 s limit on a hosted runner (PR #35).
+      - run: pnpm exec turbo run test --filter='!@workspace/formula' --filter='!@spikes/row-sync' ${{ steps.plan.outputs.force }} --summarize
+      - name: Run the row-sync spike's tests with its PowerSync, if they run
+        if: steps.plan.outputs.spike != ''
+        run: |
+          docker compose -f spikes/row-sync/docker-compose.yml stop powersync-app
+          docker compose -f spikes/row-sync/docker-compose.yml up -d --wait powersync
+          pnpm exec turbo run test --filter=@spikes/row-sync ${{ steps.plan.outputs.force }} --summarize
       - name: Report what ran
         if: always()
         run: |
           [ -d .turbo/runs ] || exit 0
-          node -e 'const fs=require("fs");const dir=".turbo/runs";const f=fs.readdirSync(dir).map((n)=>dir+"/"+n).sort((a,b)=>fs.statSync(b).mtimeMs-fs.statSync(a).mtimeMs)[0];const t=JSON.parse(fs.readFileSync(f,"utf8")).tasks.filter((t)=>t.task==="test");console.log("| Suite | Result |\n| --- | --- |\n"+t.map((t)=>`| ${t.package} | ${t.cache.status==="HIT"?"replayed (unchanged)":"ran"} |`).join("\n"))' >> "$GITHUB_STEP_SUMMARY"
+          node -e 'const fs=require("fs");const dir=".turbo/runs";const t=fs.readdirSync(dir).flatMap((n)=>JSON.parse(fs.readFileSync(dir+"/"+n,"utf8")).tasks).filter((t)=>t.task==="test");console.log("| Suite | Result |\n| --- | --- |\n"+t.map((t)=>`| ${t.package} | ${t.cache.status==="HIT"?"replayed (unchanged)":"ran"} |`).join("\n"))' >> "$GITHUB_STEP_SUMMARY"
 
   formula:
     runs-on: ubuntu-latest
