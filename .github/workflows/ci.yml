@@ -161,3 +161,11 @@ jobs:
       - if: steps.scope.outputs.bench == 'true'
         run: pnpm --filter @spikes/editor-bench e2e
       - run: pnpm --filter @workspace/web e2e
+      # A failed run keeps its Playwright traces for a few days, so a failure on CI can be read rather than guessed.
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-traces
+          path: apps/web/test-results/
+          retention-days: 5
+          if-no-files-found: ignore
