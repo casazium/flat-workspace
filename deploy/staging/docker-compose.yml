@@ -51,6 +51,8 @@ services:
       # Empty turns Google sign-in off (M2 PR 7); set both from the Google client (deploy/sign-in.md).
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # PowerSync's storage, measured on /api/health and defragmented nightly (decision 0025).
+      POWERSYNC_STORAGE_URL: postgresql://powersync_storage:${POWERSYNC_STORAGE_PASSWORD}@postgres:5432/powersync_storage
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: "4323"
 
@@ -71,7 +73,7 @@ services:
     restart: unless-stopped
     depends_on:
       powersync-setup: { condition: service_completed_successfully }
-    environment:
+    environment: &powersync-env
       PS_DATA_SOURCE_URI: postgresql://powersync_role:${POWERSYNC_ROLE_PASSWORD}@postgres:5432/app
       PS_DATA_SOURCE_SSLMODE: disable
       PS_STORAGE_SOURCE_URI: postgresql://powersync_storage:${POWERSYNC_STORAGE_PASSWORD}@postgres:5432/powersync_storage
@@ -83,6 +85,17 @@ services:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/probes/liveness').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 5s
       retries: 30
+
+  # PowerSync's own compaction, nightly at 03:00 UTC, half an hour after the server defragments (decision 0025).
+  powersync-compact:
+    build: { context: ../.., dockerfile: deploy/staging/Dockerfile, target: powersync }
+    restart: unless-stopped
+    command: ["nightly-compact"]
+    depends_on:
+      powersync: { condition: service_healthy }
+    environment:
+      <<: *powersync-env
+      COMPACT_HOUR_UTC: "3"
 
   proxy:
     build: { context: ../.., dockerfile: deploy/staging/Dockerfile, target: proxy }

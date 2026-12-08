@@ -3,7 +3,7 @@
 The staging stack can also run on a Coolify server ([decision 0015](../../docs/decisions/0015-staging-host.md)), using this folder's `docker-compose.yml`. It has the same images as [deploy/staging](../staging/README.md):
 - Postgres;
 - one Node image running `apps/sync` and `apps/server`;
-- PowerSync, for row sync, after a one-shot `powersync-setup` that readies the database for it ([decision 0024](../../docs/decisions/0024-powersync-deployed.md));
+- PowerSync, for row sync, after a one-shot `powersync-setup` that readies the database for it ([decision 0024](../../docs/decisions/0024-powersync-deployed.md)), and `powersync-compact`, which compacts its storage nightly at 03:00 UTC ([decision 0025](../../docs/decisions/0025-compaction.md));
 - Caddy serving the web app, with `/api`, `/sync` and `/powersync/` proxied on one origin.
 
 The difference: Coolify's proxy serves the domain over HTTPS, so Caddy listens on plain HTTP inside, and no host ports are published.
@@ -28,6 +28,7 @@ Both services run the database migrations when they start; a lock keeps them fro
 2. Make an invite (next section) and open its link.
 3. Open a page and type. The status should go to **Saved**. If it stays at "Connecting…", Coolify's proxy isn't passing the `/sync` WebSocket through: check the proxy logs in Coolify.
 4. Open `/powersync/probes/liveness` on the domain. It should answer with JSON. A sign-in page instead means Caddy isn't routing `/powersync/` (check the **web** service's logs); a 502 means PowerSync isn't up (check the **powersync-setup** and **powersync** logs).
+5. Open `/api/health`. It should answer `"ok": true` with a `powersync` figure; `opsPerRow` should stay near 1 from day to day. To compact now, run `/usr/local/bin/powersync.sh compact` in the **powersync-compact** container.
 
 ## Invite a partner and seed demo pages
 

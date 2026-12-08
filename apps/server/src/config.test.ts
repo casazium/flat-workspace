@@ -28,6 +28,7 @@ describe("positive", () => {
       ipHeader: DEFAULT_IP_HEADER,
       mail: { kind: "file", path: DEFAULT_MAIL_FILE },
       google: null,
+      powersyncStorageUrl: null,
     });
   });
 
