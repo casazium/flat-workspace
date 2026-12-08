@@ -77,6 +77,17 @@ export const editor = (page: Page) => page.locator(".editor .ProseMirror");
 export const saved = (page: Page) =>
   page.getByRole("status").filter({ hasText: /^Saved$/ }).waitFor({ timeout: test.info().project.name === "webkit" ? 45_000 : 20_000 });
 
+/**
+ * Marks the calling test fixme in WebKit on Linux CI only. There, a page load after another in the same browser context
+ * can stall instantiating PowerSync's SQLite for good (decision 0026), and these tests depend on such a load. They still
+ * run in Chromium everywhere and in WebKit off CI. Call it first in the test.
+ */
+export const needsAnotherLoad = () =>
+  test.fixme(
+    test.info().project.name === "webkit" && process.platform === "linux" && process.env.CI !== undefined && process.env.CI !== "",
+    "Linux WebKit on CI stalls opening PowerSync's database on a later page load (decision 0026)",
+  );
+
 /** Creates a page and returns its path once the editor is ready. */
 export async function newPage(page: Page): Promise<string> {
   await page.getByRole("button", { name: "+ New page" }).click();

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { editor, newPage, newWorkspace, saved, signIn, signInWithCode } from "./helpers.ts";
+import { editor, needsAnotherLoad, newPage, newWorkspace, saved, signIn, signInWithCode } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -61,6 +61,7 @@ test.describe("negative", () => {
 
 test.describe("edge cases", () => {
   test("two people on one browser keep their rows apart, and signing out leaves nothing of the first's after the next load", async ({ browser }) => {
+    needsAnotherLoad();
     const first = newWorkspace(false, "First Studio");
     const second = newWorkspace(false, "Second Lab");
     const a = await signIn(browser, first.invite, "Ada");
