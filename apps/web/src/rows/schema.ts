@@ -52,7 +52,7 @@ export const LOCAL_TABLES = {
  */
 const OPTIONS = {
   workspace: {},
-  workspace_member: { indexes: { by_user: ["user_id"], by_workspace: ["workspace_id"] } },
+  workspace_member: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_user: ["user_id"], by_workspace: ["workspace_id"] } },
   profile: {},
   legacy_member: { indexes: { by_workspace: ["workspace_id"] } },
   page: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "scope", "trashed_at"], by_parent: ["workspace_id", "parent_id", "sort_key"] } },

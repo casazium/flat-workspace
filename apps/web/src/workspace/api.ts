@@ -11,6 +11,8 @@ export type Me = { user: { id: string; name: string }; workspace: { id: string; 
 export type Account = { user: { id: string; email: string; name: string | null }; workspaces: Array<{ id: string; name: string; role: Role }> };
 export type Joined = { workspace: { id: string; name: string }; role: Role };
 export type Page = { id: string; parentId: string | null; title: string; icon: string | null; sortKey: string; trashedAt: string | null };
+/** An invite link just made, and when it stops working. */
+export type Invite = { invite: { id: string; role: Role; expiresAt: string }; link: string };
 /** How this server lets people sign in. */
 export type SignInMethods = { code: boolean; google: boolean };
 /** Where Google sends the person back to: the workspace, or the invite they were joining (M2 PR 7). */
@@ -77,6 +79,11 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     startInvite: (invite: string) => call<Joined>("POST", "/api/invites/start", { invite }),
     redeemInvite: (name?: string) => call<Joined>("POST", "/api/invites/redeem", name === undefined ? {} : { name }),
     syncToken: async () => (await scoped<{ token: string; expiresAt: string }>("POST", "/api/session/token")).token,
+    /**
+     * A new invite link to the workspace in use, for owners and admins (M2 PR 11a). It lets one person in, so a link
+     * passed on can't let in more. Needs the network.
+     */
+    createInvite: (role: Role) => scoped<Invite>("POST", "/api/invites", { role, uses: 1 }),
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */
     powersyncToken: () => call<{ token: string; expiresAt: string }>("POST", "/api/powersync/token"),
   };

@@ -74,6 +74,28 @@ export function pageWrites(db: WriteDb, { now = Date.now, newId = randomId }: Wr
   };
 }
 
+/** A role a person can have in a workspace. */
+export type MemberRole = "owner" | "admin" | "member" | "guest";
+
+/**
+ * Changes to who is in a workspace (M2 PR 11a), on the membership rows the device holds, `user_id:workspace_id` on the
+ * server. People join only by invite, so there is no create. Whether the writer may make the change is the server's
+ * to say; a refusal goes to the "couldn't save" list.
+ */
+export type MemberWrites = {
+  setRole: (id: string, role: MemberRole) => Promise<void>;
+  /** Removes the person from the workspace: a DELETE carrying its opId, as PowerSync writes one for a tracked table. */
+  remove: (id: string) => Promise<void>;
+};
+
+export function memberWrites(db: WriteDb, { now = Date.now, newId = randomId }: WriteOptions = {}): MemberWrites {
+  const stamp = () => metadata(newId("o"), now());
+  return {
+    setRole: (id, role) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE workspace_member SET role = ?, _metadata = ? WHERE id = ?", [role, stamp(), id]))),
+    remove: (id) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE workspace_member SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), id]))),
+  };
+}
+
 /** A change the server refused, as the "couldn't save" list shows it. */
 export type Unsaved = { id: string; table: string; rowId: string; op: string; data: Record<string, unknown>; status: string; reason: string | null; at: string };
 

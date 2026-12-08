@@ -2,8 +2,11 @@ import { DatabaseSync } from "node:sqlite";
 import type { Account, Page } from "../workspace/api.ts";
 import { readRows } from "./queries.ts";
 import { LOCAL_TABLES, SYNCED_TABLES, TABLES } from "./schema.ts";
+
+/** Tables whose changes carry metadata, as the app's schema tracks it. */
+const TRACKED = new Set(["page", "workspace_member"]);
 import type { OpenRows, Rows, RowService } from "./store.ts";
-import { dismissUnsaved, pageWrites, readQueue, recordUnsaved, type Unsaved, type WriteTx } from "./writes.ts";
+import { dismissUnsaved, memberWrites, pageWrites, readQueue, recordUnsaved, type Unsaved, type WriteTx } from "./writes.ts";
 
 /**
  * Synced rows for tests (M2 PR 10a): the app's real queries on node:sqlite, in tables shaped as PowerSync's views are
@@ -21,7 +24,7 @@ export type FakeRows = Rows & {
   /** A full sync completes: `synced()` turns true and sync listeners hear of it. */
   finishSync: () => void;
   /** The changes made on the device and not yet uploaded, oldest first. */
-  queue: Array<{ op: "PUT" | "PATCH"; id: string }>;
+  queue: Array<{ op: "PUT" | "PATCH" | "DELETE"; id: string }>;
   /** The server takes every queued change. */
   deliver: () => void;
   /** The server refuses changes: they go to the "couldn't save" list, and leave the queue. */
@@ -32,7 +35,7 @@ export type FakeRows = Rows & {
 
 export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRows {
   const db = new DatabaseSync(":memory:");
-  for (const table of SYNCED_TABLES) db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, ${Object.keys(TABLES[table]).join(", ")}${table === "page" ? ", _metadata" : ""})`);
+  for (const table of SYNCED_TABLES) db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, ${Object.keys(TABLES[table]).join(", ")}${TRACKED.has(table) ? ", _metadata" : ""})`);
   db.exec(`CREATE TABLE unsaved (id TEXT PRIMARY KEY, ${Object.keys(LOCAL_TABLES.unsaved).join(", ")})`);
   // No upload queue here: `creating` and `unsent` read `queue`, below, rather than PowerSync's ps_crud.
   db.exec("CREATE TABLE ps_crud (id INTEGER PRIMARY KEY, data TEXT)");
@@ -52,7 +55,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   const getAll = async <T,>(sql: string, params: unknown[] = []) => db.prepare(sql).all(...(params as string[])) as T[];
   const execute = async (sql: string, params: unknown[] = []) => db.prepare(sql).run(...(params as string[]));
   const reads = readRows(getAll);
-  const queue: Array<{ op: "PUT" | "PATCH"; id: string }> = [];
+  const queue: Array<{ op: "PUT" | "PATCH" | "DELETE"; id: string }> = [];
   let failNext = false;
   // Each write is one SQLite transaction, as PowerSync's writeTransaction is.
   const writeTransaction = async <T,>(work: (tx: WriteTx) => Promise<T>): Promise<T> => {
@@ -75,6 +78,14 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
     if (op === "PUT" || db.prepare("SELECT 1 FROM page WHERE id = ?").get(id) !== undefined) queue.push({ op, id });
     emit();
   };
+  // PowerSync deletes a row whose `_deleted` is set; these plain tables have no such column, so the stand-in deletes it.
+  const members = memberWrites({
+    writeTransaction: (work) =>
+      writeTransaction((tx) =>
+        work({ ...tx, execute: (sql, params = []) => (sql.includes("_deleted = TRUE") ? tx.execute("DELETE FROM workspace_member WHERE id = ?", [params[1]]) : tx.execute(sql, params)) }),
+      ),
+  });
+  const memberRow = (id: string) => db.prepare("SELECT role FROM workspace_member WHERE id = ?").get(id) as { role: string } | undefined;
   const queueReads = readQueue(getAll);
   return {
     ...reads,
@@ -98,6 +109,20 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
       restore: async (id) => {
         await real.restore(id);
         queued("PATCH", id);
+      },
+    },
+    memberWrites: {
+      setRole: async (id, role) => {
+        const before = memberRow(id)?.role;
+        await members.setRole(id, role);
+        if (before !== undefined && before !== role) queue.push({ op: "PATCH", id });
+        emit();
+      },
+      remove: async (id) => {
+        const held = memberRow(id) !== undefined;
+        await members.remove(id);
+        if (held) queue.push({ op: "DELETE", id });
+        emit();
       },
     },
     dismiss: async (id) => {

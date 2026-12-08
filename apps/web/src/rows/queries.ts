@@ -62,6 +62,17 @@ export const PEOPLE_SQL = `SELECT p.id AS id, p.name AS name FROM profile p
   SELECT id, name FROM legacy_member WHERE workspace_id = ?1
   ORDER BY name, id`;
 
+/**
+ * A workspace's members for the members screen (M2 PR 11a): their membership row's id, which the server keys
+ * `user_id:workspace_id`, their name (empty until their profile arrives), and their role. Owners first, then admins,
+ * members and guests, each by name.
+ */
+export type MemberRow = { id: string; userId: string; name: string; role: Role };
+export const MEMBERS_SQL = `SELECT m.id AS id, m.user_id AS userId, p.name AS name, m.role AS role
+  FROM workspace_member m LEFT JOIN profile p ON p.id = m.user_id
+  WHERE m.workspace_id = ?1
+  ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'member' THEN 2 ELSE 3 END, p.name IS NULL, p.name, m.user_id`;
+
 /** Every page this device may hold anything of, in any workspace, trashed or not: what reconciliation keeps. */
 export const PAGE_IDS_SQL = `SELECT id FROM page UNION SELECT page_id AS id FROM guest_page`;
 
@@ -80,6 +91,8 @@ export function readRows(getAll: GetAll) {
       (await getAll<Page & { private: number | boolean | null }>(TRASH_SQL, [workspaceId])).map((p) => ({ ...page(p), private: p.private === 1 || p.private === true })),
     people: async (workspaceId: string): Promise<Person[]> =>
       (await getAll<Person>(PEOPLE_SQL, [workspaceId])).filter((p) => typeof p.name === "string").map((p) => ({ id: p.id, name: p.name })),
+    members: async (workspaceId: string): Promise<MemberRow[]> =>
+      (await getAll<MemberRow>(MEMBERS_SQL, [workspaceId])).filter((m) => ROLES.includes(m.role)).map((m) => ({ id: m.id, userId: m.userId, name: m.name ?? "", role: m.role })),
     pageIds: async (): Promise<Set<string>> => new Set((await getAll<{ id: string }>(PAGE_IDS_SQL)).map((r) => r.id)),
   };
 }

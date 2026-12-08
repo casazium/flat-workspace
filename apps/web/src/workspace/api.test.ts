@@ -75,6 +75,18 @@ describe("positive", () => {
   });
 });
 
+describe("positive, invites", () => {
+  it("makes a one-use invite link for the workspace in use, with the role asked for (M2 PR 11a)", async () => {
+    const seen: Seen[] = [];
+    const made = { invite: { id: "inv_1", role: "guest", expiresAt: "2026-12-15T00:00:00.000Z" }, link: "https://app.test/invite#s" };
+    const api = server(201, made, seen);
+    api.useWorkspace("w_3");
+    expect(await api.createInvite("guest")).toEqual(made);
+    expect(seen[0]).toMatchObject({ url: "https://app.test/api/invites", init: { method: "POST", body: '{"role":"guest","uses":1}' } });
+    expect(headers(seen[0]!)[WORKSPACE_HEADER]).toBe("w_3");
+  });
+});
+
 describe("positive, Google", () => {
   it("asks for Google's address with where to come back to, and returns it", async () => {
     const seen: Seen[] = [];
@@ -103,6 +115,12 @@ describe("negative", () => {
       throw new TypeError("network down");
     }) as unknown as typeof fetch);
     await expect(api.account()).rejects.toMatchObject({ status: 0, message: "can't reach the server" });
+  });
+
+  it("passes on the server's refusal of an invite: an admin may not invite an owner", async () => {
+    const api = server(403, { error: "only owners can invite owners" });
+    api.useWorkspace("w_1");
+    await expect(api.createInvite("owner")).rejects.toMatchObject({ status: 403, message: "only owners can invite owners" });
   });
 
   it("sends no workspace before one is chosen, or after it is cleared", async () => {

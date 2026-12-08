@@ -149,3 +149,19 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .recovered .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 /* Dormant blocks on long pages (step 9): plain text the browser can skip laying out until it is near the screen. */
 .editor .dormant { white-space: pre-wrap; content-visibility: auto; contain-intrinsic-size: auto 1.6em; margin: 1em 0; color: inherit; }
+
+/* The members screen (M2 PR 11a). */
+.members { max-width: 640px; }
+.members ul { list-style: none; padding: 0; margin: 0 0 16px; }
+.members li { display: flex; align-items: center; gap: 12px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.members .name { flex: 1; }
+.members .you, .members .role { color: var(--muted); }
+.members select { font: inherit; }
+.members h2 { font-size: 15px; margin: 20px 0 8px; }
+.members .invite { display: flex; gap: 8px; align-items: center; }
+.members .invite-link { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
+.members .invite-link input { flex: 1; min-width: 240px; font: inherit; padding: 4px 6px; }
+.members .invite-link .hint { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--muted); }
+.members .confirm { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.members .confirm p { margin: 0; flex-basis: 100%; }
+.sidebar footer a.link { flex: initial; padding: 0; color: var(--muted); }
