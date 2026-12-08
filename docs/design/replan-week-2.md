@@ -1,6 +1,6 @@
 # Re-plan at week 2
 
-Status: **accepted (2026-12-07): the new order and M1b.** Who runs partner recruiting, and the cut order, are still open ("Decisions for you", 2 and 3). The proposal says to re-plan after the week-2 spikes ([proposal v3](../research/proposal-v3.md), "Build plan"). This re-plan keeps the proposal's dates and changes the order of the work. Week 0 started on 22 November 2026, when the repository was created.
+Status: **accepted (2026-12-07): the new order and M1b.** The product owner runs partner recruiting, from week 3. The cut order is still open ("Decisions for you", 3). The proposal says to re-plan after the week-2 spikes ([proposal v3](../research/proposal-v3.md), "Build plan"). This re-plan keeps the proposal's dates and changes the order of the work. Week 0 started on 22 November 2026, when the repository was created.
 
 ## Where we are
 
@@ -85,5 +85,5 @@ Building isn't what limits the beta. These things don't get faster with more cod
 ## Decisions for you
 
 1. ~~Accept the new order and the M1b milestone?~~ Accepted, 2026-12-07.
-2. Who runs partner recruiting, starting this week? The beta date depends on it more than on the building.
+2. ~~Who runs partner recruiting, starting this week?~~ The product owner, from week 3 (decided 2026-12-07).
 3. Cut order if late: is the list above right?
