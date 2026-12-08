@@ -56,7 +56,7 @@ const OPTIONS = {
   profile: {},
   legacy_member: { indexes: { by_workspace: ["workspace_id"] } },
   page: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "scope", "trashed_at"], by_parent: ["workspace_id", "parent_id", "sort_key"] } },
-  page_share: { indexes: { by_page: ["page_id"] } },
+  page_share: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_page: ["page_id"] } },
   guest_page: { indexes: { by_workspace: ["workspace_id", "trashed_at"] } },
   unsaved: { localOnly: true },
 } as const;

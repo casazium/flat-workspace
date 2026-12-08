@@ -44,14 +44,15 @@ describe("positive", () => {
     for (const t of AppSchema.tables) expect(t.columns.map((c) => c.name).sort(), t.name).toEqual(Object.keys(all[t.name as keyof typeof all]).sort());
   });
 
-  it("tracks metadata on the tables the device writes, pages (10b) and memberships (11a), and keeps the couldn't-save list on the device", () => {
+  it("tracks metadata on the tables the device writes, pages (10b), memberships (11a) and shares (11b), and keeps the couldn't-save list on the device", () => {
     const table = (name: string) => AppSchema.tables.find((t) => t.name === name)!;
-    for (const name of ["page", "workspace_member"]) {
+    const written = ["page", "workspace_member", "page_share"];
+    for (const name of written) {
       expect(table(name).trackMetadata, name).toBe(true);
       expect(table(name).ignoreEmptyUpdates, name).toBe(true);
     }
     expect(table("unsaved").localOnly).toBe(true);
-    for (const name of SYNCED_TABLES.filter((n) => n !== "page" && n !== "workspace_member")) {
+    for (const name of SYNCED_TABLES.filter((n) => !written.includes(n))) {
       expect(table(name).trackMetadata, name).toBe(false);
       expect(table(name).localOnly, name).toBe(false);
     }

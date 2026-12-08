@@ -268,3 +268,110 @@ describe("edge cases", () => {
     expect(await rows.people("w_1")).toEqual([{ id: "u_1", name: "Ada" }]);
   });
 });
+
+/** The share dialog's read (M2 PR 11b): the page's shares and its ancestors', nearest first. */
+const share = (rows: FakeRows, page: string, user: string, level: string) => rows.put("page_share", { id: `${user}:${page}`, page_id: page, user_id: user, level });
+const tree = (rows: FakeRows) => {
+  addPage(rows, { id: "p_top", title: "Top" });
+  addPage(rows, { id: "p_mid", parent_id: "p_top", title: "Mid" });
+  addPage(rows, { id: "p_leaf", parent_id: "p_mid", title: "Leaf" });
+};
+
+describe("positive, shares", () => {
+  it("gives the page's own shares first, then each ancestor's, with the person's name and role and the page they're on", async () => {
+    const rows = sqliteRows();
+    tree(rows);
+    member(rows, "w_1", "u_g1", "guest", "Gus");
+    member(rows, "w_1", "u_g2", "guest", "Ann");
+    share(rows, "p_top", "u_g1", "view");
+    share(rows, "p_leaf", "u_g1", "edit");
+    share(rows, "p_leaf", "u_g2", "view");
+    share(rows, "p_mid", "u_g2", "edit");
+    expect(await rows.shares("p_leaf")).toEqual([
+      { id: "u_g2:p_leaf", userId: "u_g2", name: "Ann", role: "guest", level: "view", fromId: "p_leaf", fromTitle: "Leaf", depth: 0 },
+      { id: "u_g1:p_leaf", userId: "u_g1", name: "Gus", role: "guest", level: "edit", fromId: "p_leaf", fromTitle: "Leaf", depth: 0 },
+      { id: "u_g2:p_mid", userId: "u_g2", name: "Ann", role: "guest", level: "edit", fromId: "p_mid", fromTitle: "Mid", depth: 1 },
+      { id: "u_g1:p_top", userId: "u_g1", name: "Gus", role: "guest", level: "view", fromId: "p_top", fromTitle: "Top", depth: 2 },
+    ]);
+  });
+
+  it("gives a top-level page only its own shares, and none from the pages below it", async () => {
+    const rows = sqliteRows();
+    tree(rows);
+    member(rows, "w_1", "u_g1", "guest", "Gus");
+    share(rows, "p_leaf", "u_g1", "edit");
+    expect(await rows.shares("p_top")).toEqual([]);
+    share(rows, "p_top", "u_g1", "view");
+    expect((await rows.shares("p_top")).map((s) => s.id)).toEqual(["u_g1:p_top"]);
+  });
+});
+
+describe("negative, shares", () => {
+  it("leaves out a share with a level the app doesn't know, and a sibling's or another page's shares", async () => {
+    const rows = sqliteRows();
+    tree(rows);
+    addPage(rows, { id: "p_sib", parent_id: "p_top", title: "Sibling" });
+    member(rows, "w_1", "u_g1", "guest", "Gus");
+    share(rows, "p_leaf", "u_g1", "admin");
+    share(rows, "p_sib", "u_g1", "edit");
+    expect(await rows.shares("p_leaf")).toEqual([]);
+    expect(await rows.shares("p_missing")).toEqual([]);
+  });
+
+  it("gives the role only from this workspace's membership, and null for a person outside it or with a role it doesn't know", async () => {
+    const rows = sqliteRows();
+    tree(rows);
+    member(rows, "w_2", "u_x", "guest", "Elsewhere");
+    member(rows, "w_1", "u_y", "superuser", "Odd");
+    share(rows, "p_leaf", "u_x", "view");
+    share(rows, "p_leaf", "u_y", "view");
+    expect((await rows.shares("p_leaf")).map((s) => [s.userId, s.role])).toEqual([
+      ["u_x", null],
+      ["u_y", null],
+    ]);
+  });
+});
+
+describe("edge cases, shares", () => {
+  it("gives a person whose name hasn't arrived an empty name, after the named ones, and an untitled page an empty title", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_top", title: null });
+    addPage(rows, { id: "p_leaf", parent_id: "p_top", title: "Leaf" });
+    member(rows, "w_1", "u_b", "guest");
+    member(rows, "w_1", "u_a", "guest");
+    member(rows, "w_1", "u_n", "member", "日本語 🧪");
+    share(rows, "p_leaf", "u_b", "view");
+    share(rows, "p_leaf", "u_a", "view");
+    share(rows, "p_leaf", "u_n", "view");
+    share(rows, "p_top", "u_a", "edit");
+    expect((await rows.shares("p_leaf")).map((s) => [s.userId, s.name, s.role, s.fromTitle])).toEqual([
+      ["u_n", "日本語 🧪", "member", "Leaf"],
+      ["u_a", "", "guest", "Leaf"],
+      ["u_b", "", "guest", "Leaf"],
+      ["u_a", "", "guest", ""],
+    ]);
+  });
+
+  it("stops at a cycle in the parents rather than looping, and reads shares through a trashed ancestor", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_a", parent_id: "p_b", title: "A" });
+    addPage(rows, { id: "p_b", parent_id: "p_a", title: "B", trashed_at: "2026-12-08T00:00:00Z" });
+    member(rows, "w_1", "u_g", "guest", "Gus");
+    share(rows, "p_b", "u_g", "view");
+    expect((await rows.shares("p_a")).map((s) => [s.fromId, s.depth])).toEqual([["p_b", 1]]);
+  });
+
+  it("reads a page a thousand levels deep, and stops climbing past that", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "d_0", title: "Root" });
+    for (let i = 1; i <= 1002; i++) addPage(rows, { id: `d_${i}`, parent_id: `d_${i - 1}` });
+    member(rows, "w_1", "u_g", "guest", "Gus");
+    share(rows, "d_0", "u_g", "view");
+    share(rows, "d_1", "u_g", "edit");
+    expect((await rows.shares("d_1001")).map((s) => [s.fromId, s.depth])).toEqual([["d_1", 1000]]);
+    expect((await rows.shares("d_1000")).map((s) => [s.fromId, s.depth])).toEqual([
+      ["d_1", 999],
+      ["d_0", 1000],
+    ]);
+  });
+});

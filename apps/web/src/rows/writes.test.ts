@@ -2,7 +2,7 @@ import type { PowerSyncDatabase } from "@powersync/node";
 import { FIRST_KEY } from "@workspace/schema/order";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { queueDb } from "./queue-testing.ts";
-import { dismissUnsaved, memberWrites, metadata, pageWrites, randomId, readQueue, recordUnsaved, type Unsaved } from "./writes.ts";
+import { dismissUnsaved, memberWrites, metadata, pageWrites, randomId, readQueue, recordUnsaved, shareId, shareWrites, type Unsaved } from "./writes.ts";
 
 /** Page writes on PowerSync's real queue (M2 PR 10b): what each write queues, with what metadata, and nothing else. */
 let q: Awaited<ReturnType<typeof queueDb>>;
@@ -240,5 +240,72 @@ describe("edge cases", () => {
     expect(made.size).toBe(1_000);
     for (const id of made) expect(id).toMatch(/^p_[A-Za-z0-9_-]{16}$/);
     expect(metadata("o_1", 0)).toBe('{"opId":"o_1","createdAt":0}');
+  });
+});
+
+/** Share writes (M2 PR 11b): a new share is a PUT, a level change a PATCH of the level alone, and stopping a DELETE. */
+const shares = () => shareWrites(db, options);
+const held = () => db.getAll("SELECT id, page_id, user_id, level FROM page_share ORDER BY id");
+async function serverShare(pageId: string, userId: string, level = "view") {
+  await db.execute("INSERT INTO page_share (id, page_id, user_id, level) VALUES (?, ?, ?, ?)", [shareId(pageId, userId), pageId, userId, level]);
+  await q.drain();
+}
+const meta = () => ({ opId: expect.stringMatching(/^o_/), createdAt: 1_765_000_000_000 });
+
+describe("positive, shares (M2 PR 11b)", () => {
+  it("queues a new share as a PUT of the page, person and level, under the id the server keys it by", async () => {
+    await shares().set("p_1", "u_g", "view");
+    expect(await queued()).toEqual([{ op: "PUT", table: "page_share", id: "u_g:p_1", data: { page_id: "p_1", user_id: "u_g", level: "view" }, metadata: meta() }]);
+    expect(await held()).toEqual([{ id: "u_g:p_1", page_id: "p_1", user_id: "u_g", level: "view" }]);
+  });
+
+  it("queues a level change as a PATCH of the level alone, and stopping as a DELETE that takes the row off the device", async () => {
+    await serverShare("p_1", "u_g");
+    await serverShare("p_2", "u_g", "edit");
+    await shares().set("p_1", "u_g", "edit");
+    await shares().remove("p_2", "u_g");
+    expect(await queued()).toEqual([
+      { op: "PATCH", table: "page_share", id: "u_g:p_1", data: { level: "edit" }, metadata: meta() },
+      { op: "DELETE", table: "page_share", id: "u_g:p_2", data: undefined, metadata: meta() },
+    ]);
+    expect(await held()).toEqual([{ id: "u_g:p_1", page_id: "p_1", user_id: "u_g", level: "edit" }]);
+  });
+});
+
+describe("negative, shares", () => {
+  it("queues nothing for stopping a share the device doesn't hold, or for the level a share already has", async () => {
+    await serverShare("p_1", "u_g", "edit");
+    await shares().remove("p_9", "u_g");
+    await shares().set("p_1", "u_g", "edit");
+    expect(await queued()).toEqual([]);
+    expect(await held()).toEqual([{ id: "u_g:p_1", page_id: "p_1", user_id: "u_g", level: "edit" }]);
+  });
+});
+
+describe("edge cases, shares", () => {
+  it("gives every write its own opId, and a share made, changed and stopped offline queues all three in order", async () => {
+    const s = shares();
+    await s.set("p_1", "u_g", "view");
+    await s.set("p_1", "u_g", "edit");
+    await s.remove("p_1", "u_g");
+    const out = await queued();
+    expect(out.map((c) => [c.op, c.id])).toEqual([
+      ["PUT", "u_g:p_1"],
+      ["PATCH", "u_g:p_1"],
+      ["DELETE", "u_g:p_1"],
+    ]);
+    expect(new Set(out.map((c) => (c.metadata as { opId: string }).opId)).size).toBe(3);
+    expect(await held()).toEqual([]);
+  });
+
+  it("shares again after stopping, as a new PUT, and keys ids with colons by the first one", async () => {
+    await serverShare("p_1", "u_g");
+    await shares().remove("p_1", "u_g");
+    await shares().set("p_1", "u_g", "edit");
+    expect((await queued()).map((c) => [c.op, c.data])).toEqual([
+      ["DELETE", undefined],
+      ["PUT", { page_id: "p_1", user_id: "u_g", level: "edit" }],
+    ]);
+    expect(shareId("p:x", "u_g")).toBe("u_g:p:x");
   });
 });

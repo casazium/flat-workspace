@@ -96,6 +96,36 @@ export function memberWrites(db: WriteDb, { now = Date.now, newId = randomId }: 
   };
 }
 
+/** What a share lets someone do with a page and everything under it. */
+export type ShareLevel = "view" | "edit";
+
+/**
+ * Shares (M2 PR 11b): a page shared with one person, the row `user_id:page_id`, as the server keys it. Setting a level
+ * creates the share or changes it; whether the writer may is the server's to say.
+ */
+export type ShareWrites = {
+  set: (pageId: string, userId: string, level: ShareLevel) => Promise<void>;
+  /** Stops sharing: a DELETE carrying its opId. */
+  remove: (pageId: string, userId: string) => Promise<void>;
+};
+
+export const shareId = (pageId: string, userId: string): string => `${userId}:${pageId}`;
+
+export function shareWrites(db: WriteDb, { now = Date.now, newId = randomId }: WriteOptions = {}): ShareWrites {
+  const stamp = () => metadata(newId("o"), now());
+  return {
+    set: (pageId, userId, level) =>
+      db.writeTransaction(async (tx) => {
+        const id = shareId(pageId, userId);
+        const [held] = await tx.getAll<{ id: string }>("SELECT id FROM page_share WHERE id = ?", [id]);
+        if (held === undefined) await tx.execute("INSERT INTO page_share (id, page_id, user_id, level, _metadata) VALUES (?, ?, ?, ?, ?)", [id, pageId, userId, level, stamp()]);
+        else await tx.execute("UPDATE page_share SET level = ?, _metadata = ? WHERE id = ?", [level, stamp(), id]);
+      }),
+    remove: (pageId, userId) =>
+      db.writeTransaction(async (tx) => void (await tx.execute("UPDATE page_share SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), shareId(pageId, userId)]))),
+  };
+}
+
 /** A change the server refused, as the "couldn't save" list shows it. */
 export type Unsaved = { id: string; table: string; rowId: string; op: string; data: Record<string, unknown>; status: string; reason: string | null; at: string };
 

@@ -4,9 +4,9 @@ import { readRows } from "./queries.ts";
 import { LOCAL_TABLES, SYNCED_TABLES, TABLES } from "./schema.ts";
 
 /** Tables whose changes carry metadata, as the app's schema tracks it. */
-const TRACKED = new Set(["page", "workspace_member"]);
+const TRACKED = new Set(["page", "workspace_member", "page_share"]);
 import type { OpenRows, Rows, RowService } from "./store.ts";
-import { dismissUnsaved, memberWrites, pageWrites, readQueue, recordUnsaved, type Unsaved, type WriteTx } from "./writes.ts";
+import { dismissUnsaved, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, type Unsaved, type WriteTx } from "./writes.ts";
 
 /**
  * Synced rows for tests (M2 PR 10a): the app's real queries on node:sqlite, in tables shaped as PowerSync's views are
@@ -79,18 +79,29 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
     emit();
   };
   // PowerSync deletes a row whose `_deleted` is set; these plain tables have no such column, so the stand-in deletes it.
-  const members = memberWrites({
-    writeTransaction: (work) =>
+  const deleting = /^UPDATE (\w+) SET _deleted = TRUE, _metadata = \? WHERE id = \?$/;
+  const withDeletes = {
+    writeTransaction: <T,>(work: (tx: WriteTx) => Promise<T>) =>
       writeTransaction((tx) =>
-        work({ ...tx, execute: (sql, params = []) => (sql.includes("_deleted = TRUE") ? tx.execute("DELETE FROM workspace_member WHERE id = ?", [params[1]]) : tx.execute(sql, params)) }),
+        work({
+          ...tx,
+          execute: (sql, params = []) => {
+            const table = deleting.exec(sql)?.[1];
+            return table === undefined ? tx.execute(sql, params) : tx.execute(`DELETE FROM ${table} WHERE id = ?`, [params[1]]);
+          },
+        }),
       ),
-  });
+  };
+  const members = memberWrites(withDeletes);
+  const shares = shareWrites(withDeletes);
   const memberRow = (id: string) => db.prepare("SELECT role FROM workspace_member WHERE id = ?").get(id) as { role: string } | undefined;
+  const shareRow = (id: string) => db.prepare("SELECT level FROM page_share WHERE id = ?").get(id) as { level: string } | undefined;
   const queueReads = readQueue(getAll);
   return {
     ...reads,
     unsaved: queueReads.unsaved,
-    creating: async () => new Set(queue.filter((q) => q.op === "PUT").map((q) => q.id)),
+    // New pages only: a share's PUT is queued here too, under its own `user:page` id.
+    creating: async () => new Set(queue.filter((q) => q.op === "PUT" && db.prepare("SELECT 1 FROM page WHERE id = ?").get(q.id) !== undefined).map((q) => q.id)),
     unsent: async () => queue.length,
     writes: {
       create: async (workspaceId, parentId, section) => {
@@ -122,6 +133,21 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
         const held = memberRow(id) !== undefined;
         await members.remove(id);
         if (held) queue.push({ op: "DELETE", id });
+        emit();
+      },
+    },
+    shareWrites: {
+      set: async (pageId, userId, level) => {
+        const before = shareRow(shareId(pageId, userId))?.level;
+        await shares.set(pageId, userId, level);
+        if (before === undefined) queue.push({ op: "PUT", id: shareId(pageId, userId) });
+        else if (before !== level) queue.push({ op: "PATCH", id: shareId(pageId, userId) });
+        emit();
+      },
+      remove: async (pageId, userId) => {
+        const held = shareRow(shareId(pageId, userId)) !== undefined;
+        await shares.remove(pageId, userId);
+        if (held) queue.push({ op: "DELETE", id: shareId(pageId, userId) });
         emit();
       },
     },

@@ -73,6 +73,25 @@ export const MEMBERS_SQL = `SELECT m.id AS id, m.user_id AS userId, p.name AS na
   WHERE m.workspace_id = ?1
   ORDER BY CASE m.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 WHEN 'member' THEN 2 ELSE 3 END, p.name IS NULL, p.name, m.user_id`;
 
+/**
+ * Who a page is shared with (M2 PR 11b): its own shares, and those on the pages above it, which reach it too. Each
+ * names the page the share is on (`fromId`, `fromTitle`), so the dialog can tell a share it can change from one it
+ * can only point to. Nearest page first, then by name. UNION, not UNION ALL, so a cycle in bad data still ends.
+ */
+export type ShareRow = { id: string; userId: string; name: string; role: Role | null; level: "view" | "edit"; fromId: string; fromTitle: string; depth: number };
+export const SHARES_SQL = `WITH RECURSIVE up(id, parent_id, title, depth) AS (
+    SELECT id, parent_id, title, 0 FROM page WHERE id = ?1
+    UNION SELECT p.id, p.parent_id, p.title, up.depth + 1 FROM page p JOIN up ON p.id = up.parent_id WHERE up.depth < 1000
+  ),
+  -- Parents that loop (which the server refuses, but a device can hold mid-sync) would repeat each page at every depth.
+  near(id, title, depth) AS (SELECT id, title, MIN(depth) FROM up GROUP BY id)
+  SELECT s.id AS id, s.user_id AS userId, pr.name AS name, m.role AS role, s.level AS level, near.id AS fromId, near.title AS fromTitle, near.depth AS depth
+  FROM page_share s JOIN near ON s.page_id = near.id
+  JOIN page tp ON tp.id = ?1
+  LEFT JOIN profile pr ON pr.id = s.user_id
+  LEFT JOIN workspace_member m ON m.user_id = s.user_id AND m.workspace_id = tp.workspace_id
+  ORDER BY near.depth, pr.name IS NULL, pr.name, s.user_id`;
+
 /** Every page this device may hold anything of, in any workspace, trashed or not: what reconciliation keeps. */
 export const PAGE_IDS_SQL = `SELECT id FROM page UNION SELECT page_id AS id FROM guest_page`;
 
@@ -93,6 +112,10 @@ export function readRows(getAll: GetAll) {
       (await getAll<Person>(PEOPLE_SQL, [workspaceId])).filter((p) => typeof p.name === "string").map((p) => ({ id: p.id, name: p.name })),
     members: async (workspaceId: string): Promise<MemberRow[]> =>
       (await getAll<MemberRow>(MEMBERS_SQL, [workspaceId])).filter((m) => ROLES.includes(m.role)).map((m) => ({ id: m.id, userId: m.userId, name: m.name ?? "", role: m.role })),
+    shares: async (pageId: string): Promise<ShareRow[]> =>
+      (await getAll<ShareRow>(SHARES_SQL, [pageId]))
+        .filter((s) => s.level === "view" || s.level === "edit")
+        .map((s) => ({ ...s, name: s.name ?? "", role: ROLES.includes(s.role as Role) ? s.role : null, fromTitle: s.fromTitle ?? "" })),
     pageIds: async (): Promise<Set<string>> => new Set((await getAll<{ id: string }>(PAGE_IDS_SQL)).map((r) => r.id)),
   };
 }

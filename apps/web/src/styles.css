@@ -165,3 +165,14 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .members .confirm { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .members .confirm p { margin: 0; flex-basis: 100%; }
 .sidebar footer a.link { flex: initial; padding: 0; color: var(--muted); }
+
+/* The share dialog (M2 PR 11b). */
+.share-dialog { max-width: 640px; margin: 16px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.share-dialog h2 { font-size: 15px; margin: 0 0 6px; }
+.share-dialog h3 { font-size: 13px; margin: 14px 0 4px; color: var(--muted); }
+.share-dialog .hint, .share-dialog .empty { font-size: 13px; color: var(--muted); }
+.share-dialog ul { list-style: none; padding: 0; margin: 0 0 10px; }
+.share-dialog li { display: flex; align-items: center; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--line); }
+.share-dialog li .name { flex: 1; }
+.share-dialog select { font: inherit; }
+.share-dialog .share-add { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }

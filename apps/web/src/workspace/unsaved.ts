@@ -10,14 +10,26 @@ const quoted = (text: string) => `â€œ${text.trim() === "" ? "Untitled" : text}â€
 
 const ROLE_WORDS: Record<string, string> = { owner: "an owner", admin: "an admin", member: "a member", guest: "a guest" };
 
+/** A membership's or share's row id is `user_id:rest`; the person is before the first colon. */
+const personOf = (rowId: string): string => rowId.slice(0, Math.max(rowId.indexOf(":"), 0));
+const pageOfShare = (rowId: string): string => rowId.slice(rowId.indexOf(":") + 1);
+
 /**
- * What the change was. `titleOf` names a page the device still holds, and `nameOf` a person by their membership row
- * (M2 PR 11a); one the device no longer holds is "a page" or "someone".
+ * What the change was. `titleOf` names a page the device still holds, and `nameOf` a person by their user id (M2 PR
+ * 11a); one the device no longer holds is "a page" or "someone".
  */
-export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | undefined, nameOf: (id: string) => string | undefined = () => undefined): string {
+export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | undefined, nameOf: (userId: string) => string | undefined = () => undefined): string {
+  const who = u.table === "workspace_member" || u.table === "page_share" ? nameOf(personOf(u.rowId)) : undefined;
+  const person = who === undefined || who.trim() === "" ? "someone" : who;
+  if (u.table === "page_share") {
+    const known = titleOf(pageOfShare(u.rowId));
+    const page = known === undefined ? "a page" : quoted(known);
+    if (u.op === "DELETE") return `Stopping sharing ${page} with ${person}`;
+    const level = u.data["level"] === "edit" ? "edit" : u.data["level"] === "view" ? "view" : null;
+    if (level === null) return `A change to sharing ${page}`;
+    return u.op === "PUT" ? `Sharing ${page} with ${person} (can ${level})` : `Letting ${person} ${level === "edit" ? "edit" : "only view"} ${page}`;
+  }
   if (u.table === "workspace_member") {
-    const who = nameOf(u.rowId);
-    const person = who === undefined || who.trim() === "" ? "someone" : who;
     if (u.op === "DELETE") return `Removing ${person} from the workspace`;
     const role = u.data["role"];
     return typeof role === "string" && Object.hasOwn(ROLE_WORDS, role) ? `Making ${person} ${ROLE_WORDS[role]}` : `A change to ${person}'s membership`;
@@ -51,9 +63,16 @@ const MEMBER_REASONS: Record<string, string> = {
   "skipped:dependency": "An earlier change to the same person wasn't saved.",
 };
 
+/** Where a change to a share needs other words (M2 PR 11b): the server refuses sharing a Private page, or with someone outside the workspace, as invalid. */
+const SHARE_REASONS: Record<string, string> = {
+  "rejected:invalid": "The page is Private, or they aren't in the workspace any more.",
+  "skipped:dependency": "An earlier change to the same share wasn't saved.",
+};
+
 /** Why the server refused it, in words; a status this app doesn't know says so. */
 export function unsavedReason(u: Unsaved): string {
   if (u.table === "workspace_member" && Object.hasOwn(MEMBER_REASONS, u.status)) return MEMBER_REASONS[u.status]!;
+  if (u.table === "page_share" && Object.hasOwn(SHARE_REASONS, u.status)) return SHARE_REASONS[u.status]!;
   if (u.status === "rejected:request") return u.reason === null || u.reason.trim() === "" ? "The server refused the request." : `${u.reason[0]!.toUpperCase()}${u.reason.slice(1)}.`;
   return Object.hasOwn(REASONS, u.status) ? REASONS[u.status]! : `The server refused it (${u.status}).`;
 }
