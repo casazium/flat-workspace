@@ -247,7 +247,11 @@ Each leaves the repository buildable and tested, with positive, negative and edg
      - People whose role, membership or shares changed get a notice to `apps/sync`.
      - No jobs table yet: every side effect so far is a `NOTIFY` in the transaction, which the ledger already keeps from repeating.
      - M1's REST page writes run under the access lock and recompute the guest rows of the pages they change; one that would break a cap is a 409.
-   - **8c, guests in.** Guest invites and guests' sync tokens; the workspace cap on joining; deleting a removed member's Private pages after 30 days (decision 6); and the concurrent property test against Postgres, which is also what checks the access lock on M1's REST writes. It starts from `spikes/row-sync/src/m2`.
+   - **8c, guests in.** Guest invites and guests' sync tokens; the workspace cap on joining; deleting a removed member's Private pages after 30 days (decision 6); and the concurrent property test against Postgres, which is also what checks the access lock on M1's REST writes. It starts from `spikes/row-sync/src/m2`. Built (2026-12-07), with [decision 0022](../decisions/0022-guests-in.md):
+     - Owners and admins invite guests. A guest gets their profile, a sync token, the members list without other guests, and the upload endpoint. M1's page routes still refuse guests until 10a reads pages from synced rows.
+     - Redeeming an invite takes the workspace's access lock after the account's, and a returning guest's kept shares rebuild their guest rows in the same transaction. The 500-workspace cap was already enforced in 5a.
+     - The server deletes removed members' Private pages daily, one workspace at a time under its access lock.
+     - The concurrent test runs random pairs from every writer, released together from behind a held lock, and checks the oracle and the tree after each. Removing the lock from any writer fails a test.
 9. **PowerSync in the stack:** Sync Streams, the explicit publication and replication role, the `/powersync` route in Caddy, Coolify and Vite, the service in `deploy/staging` and `deploy/coolify`, the end-to-end CI job on the compose file, and scheduled compaction and defragmentation with their metric. Integration tests run the real service, as spike B's did.
 10. **The client on synced rows,** in three parts:
     - **10a.** `@powersync/web` in `apps/web`, read-only: the sidebar, links, mentions and trash from the local database; purge by reconciliation; the snapshot keyed per user.

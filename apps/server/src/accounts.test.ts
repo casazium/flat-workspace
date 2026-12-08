@@ -4,7 +4,7 @@ import { DEV_SECRET, verifyToken } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CODES_PER_HOUR, redeem } from "./accounts.ts";
-import { buildApp, WORKSPACE_HEADER } from "./app.ts";
+import { buildApp, GUEST_PAGES, WORKSPACE_HEADER } from "./app.ts";
 import { createInvite, ensureWorkspace, revokeInvite } from "./auth.ts";
 import { INVITE_COOKIE } from "./better-auth.ts";
 import { memoryTransport, type Message } from "./mail.ts";
@@ -65,7 +65,7 @@ class Browser {
 const codesFor = (email: string): Message[] => mail.sent.filter((m) => m.to === email.toLowerCase());
 const lastCode = (email: string): string => /is (\d{8})/.exec(codesFor(email).at(-1)?.text ?? "")?.[1] ?? "";
 
-async function inviteSecret(workspace = "w_one", role: "owner" | "admin" | "member" = "member", options: { maxUses?: number } = {}): Promise<{ id: string; secret: string }> {
+async function inviteSecret(workspace = "w_one", role: "owner" | "admin" | "member" | "guest" = "member", options: { maxUses?: number } = {}): Promise<{ id: string; secret: string }> {
   return createInvite(pool, workspace, { role, ...options });
 }
 
@@ -87,6 +87,30 @@ async function signIn(browser: Browser, email: string): Promise<LightMyRequestRe
 
 const ws = (workspace: string) => ({ [WORKSPACE_HEADER]: workspace });
 
+let opCount = 0;
+/** One row write through the upload endpoint, as PowerSync's queue sends it; answers its status. */
+async function upload(browser: Browser, op: "PUT" | "PATCH" | "DELETE", table: string, id: string, data?: Record<string, unknown>): Promise<string> {
+  const res = await browser.call("POST", "/api/sync/upload", {
+    installId: "accounts-test",
+    ops: [{ op, table, id, ...(data === undefined ? {} : { data }), metadata: JSON.stringify({ opId: `op_${++opCount}`, createdAt: Date.now() }) }],
+  });
+  return res.json<{ results: Array<{ status: string }> }>().results[0]!.status;
+}
+const userId = async (browser: Browser) => (await browser.call("GET", "/api/account")).json<{ user: { id: string } }>().user.id;
+const guestPages = async (user: string) =>
+  (await pool.query<{ title: string }>("SELECT title FROM app.guest_page WHERE user_id = $1 ORDER BY title", [user])).rows.map((r) => r.title);
+
+/** A workspace with an owner, a page "Shared" with a child "Inside", and "Unshared": what guest tests start from. */
+async function guestWorkspace(id: string): Promise<{ owner: Browser; shared: string }> {
+  await ensureWorkspace(pool, id, id);
+  const owner = new Browser();
+  await join(owner, nextEmail("owner"), (await inviteSecret(id, "owner")).secret, "Olive");
+  const shared = (await owner.call("POST", "/api/pages", { title: "Shared" }, ws(id))).json<{ page: { id: string } }>().page.id;
+  await owner.call("POST", "/api/pages", { title: "Inside", parentId: shared }, ws(id));
+  await owner.call("POST", "/api/pages", { title: "Unshared" }, ws(id));
+  return { owner, shared };
+}
+
 describe("positive", () => {
   it("joins a workspace by invite: code by mail, an account, the role, and the name others see", async () => {
     const browser = new Browser();
@@ -103,6 +127,25 @@ describe("positive", () => {
     expect(browser.jar.has(INVITE_COOKIE)).toBe(false);
     const me = (await browser.call("GET", "/api/account")).json<{ user: { id: string; email: string; name: string }; workspaces: unknown[] }>();
     expect(me).toMatchObject({ user: { email, name: "Ada Lovelace" }, workspaces: [{ id: "w_one", name: "One", role: "owner" }] });
+  });
+
+  it("joins a guest by invite: their profile, a sync token, the members they may see, and the pages shared with them", async () => {
+    const { owner, shared } = await guestWorkspace("w_guests");
+    const [gina, gus] = [new Browser(), new Browser()];
+    expect((await join(gina, nextEmail("gina"), (await inviteSecret("w_guests", "guest")).secret, "Gina")).json()).toMatchObject({ role: "guest" });
+    await join(gus, nextEmail("gus"), (await inviteSecret("w_guests", "guest")).secret, "Gus");
+    const [ginaId, gusId] = [await userId(gina), await userId(gus)];
+    expect(await upload(owner, "PUT", "page_share", `${ginaId}:${shared}`, { level: "view" })).toBe("applied");
+    expect(await guestPages(ginaId)).toEqual(["Inside", "Shared"]);
+    expect(await guestPages(gusId)).toEqual([]);
+    expect((await gina.call("GET", "/api/me", undefined, ws("w_guests"))).json()).toMatchObject({ user: { id: ginaId, name: "Gina" }, workspace: { id: "w_guests" } });
+    const token = (await gina.call("POST", "/api/session/token", undefined, ws("w_guests"))).json<{ token: string }>().token;
+    expect(verifyToken(token, { secret: DEV_SECRET })).toEqual(expect.objectContaining({ sub: ginaId, name: "Gina" }));
+    // A guest sees the owner and themselves, never another guest; the owner sees everyone.
+    const names = async (b: Browser) => (await b.call("GET", "/api/members", undefined, ws("w_guests"))).json<{ members: Array<{ name: string }> }>().members.map((m) => m.name);
+    expect(await names(gina)).toEqual(["Gina", "Olive"]);
+    expect(await names(gus)).toEqual(["Gus", "Olive"]);
+    expect(await names(owner)).toEqual(["Gina", "Gus", "Olive"]);
   });
 
   it("uses M1's page routes in the workspace named by the header, and issues sync tokens for it", async () => {
@@ -133,10 +176,10 @@ describe("positive", () => {
     expect((await pool.query('SELECT count(*)::int AS n FROM auth."user" WHERE email = $1', [email])).rows[0].n).toBe(1);
   });
 
-  it("lets owners invite anyone but guests, and admins invite admins and members", async () => {
+  it("lets owners invite anyone, and admins invite admins, members and guests", async () => {
     const owner = new Browser();
     await join(owner, nextEmail(), (await inviteSecret("w_three", "owner")).secret);
-    for (const role of ["owner", "admin", "member"]) {
+    for (const role of ["owner", "admin", "member", "guest"]) {
       const res = await owner.call("POST", "/api/invites", { role, days: 3, uses: 2 }, ws("w_three"));
       expect(res.statusCode).toBe(201);
       expect(res.json()).toMatchObject({ invite: { role }, link: expect.stringMatching(new RegExp(`^${ORIGIN}/invite#[A-Za-z0-9_-]{43}$`)) });
@@ -234,6 +277,24 @@ describe("negative", () => {
     expect(form.statusCode).toBe(415);
   });
 
+  it("keeps M1's page routes and invites closed to guests, who read pages from synced rows instead", async () => {
+    await guestWorkspace("w_closed");
+    const guest = new Browser();
+    await join(guest, nextEmail("guest"), (await inviteSecret("w_closed", "guest")).secret, "Gil");
+    const before = (await pool.query("SELECT count(*)::int AS n FROM app.page WHERE workspace_id = 'w_closed'")).rows[0].n;
+    for (const [method, url, body] of [
+      ["GET", "/api/pages", undefined],
+      ["POST", "/api/pages", { title: "mine" }],
+      ["POST", "/api/invites", { role: "guest" }],
+    ] as const) {
+      const res = await guest.call(method, url, body, ws("w_closed"));
+      expect(res.statusCode).toBe(403);
+      expect(res.json()).toEqual({ error: GUEST_PAGES });
+    }
+    expect((await pool.query("SELECT count(*)::int AS n FROM app.page WHERE workspace_id = 'w_closed'")).rows[0].n).toBe(before);
+    expect((await pool.query("SELECT count(*)::int AS n FROM app.invite WHERE workspace_id = 'w_closed' AND role = 'guest'")).rows[0].n).toBe(1);
+  });
+
   it("runs Better Auth's origin check: a cookie-carrying request from another origin is refused", async () => {
     const browser = new Browser();
     await join(browser, nextEmail(), (await inviteSecret()).secret);
@@ -255,14 +316,14 @@ describe("negative", () => {
     expect((await browser.call("POST", "/api/invites", { role: "member" })).statusCode).toBe(400);
   });
 
-  it("keeps invite rights to owners and admins, owner invites to owners, and guest invites for PR 8", async () => {
+  it("keeps invite rights to owners and admins, and owner invites to owners", async () => {
     const member = new Browser();
     await join(member, nextEmail(), (await inviteSecret("w_two", "member")).secret);
     expect((await member.call("POST", "/api/invites", { role: "member" }, ws("w_two"))).statusCode).toBe(403);
     const admin = new Browser();
     await join(admin, nextEmail(), (await inviteSecret("w_two", "admin")).secret);
     expect((await admin.call("POST", "/api/invites", { role: "owner" }, ws("w_two"))).json()).toEqual({ error: "only owners can invite owners" });
-    expect((await admin.call("POST", "/api/invites", { role: "guest" }, ws("w_two"))).json()).toEqual({ error: "guest invites arrive with sharing (M2 PR 8)" });
+    expect((await admin.call("POST", "/api/invites", { role: "guest" }, ws("w_two"))).statusCode).toBe(201);
     expect((await admin.call("POST", "/api/invites", { role: "member", days: 0 }, ws("w_two"))).statusCode).toBe(400);
     expect((await admin.call("POST", "/api/invites", { role: "member", note: "x" }, ws("w_two"))).statusCode).toBe(400);
   });
@@ -429,6 +490,28 @@ describe("edge cases", () => {
     await browser.call("POST", "/api/invites/start", { invite: (await inviteSecret("w_three", "member")).secret });
     expect((await browser.call("POST", "/api/invites/redeem", {})).json()).toMatchObject({ role: "member" });
     expect((await browser.call("GET", "/api/pages", undefined, ws("w_three"))).statusCode).toBe(200);
+  });
+
+  it("gives a returning guest their kept shares' pages back, and a guest who returns as a member none", async () => {
+    const { owner, shared } = await guestWorkspace("w_return");
+    const guest = new Browser();
+    await join(guest, nextEmail("back"), (await inviteSecret("w_return", "guest")).secret, "Bea");
+    const id = await userId(guest);
+    expect(await upload(owner, "PUT", "page_share", `${id}:${shared}`, { level: "edit" })).toBe("applied");
+    expect(await upload(owner, "DELETE", "workspace_member", `${id}:w_return`)).toBe("applied");
+    expect(await guestPages(id)).toEqual([]);
+    expect((await pool.query("SELECT level FROM app.page_share WHERE user_id = $1", [id])).rows).toEqual([{ level: "edit" }]);
+    // Invited back as a guest: the share was kept, so its pages come back, at its level, in the same transaction.
+    await guest.call("POST", "/api/invites/start", { invite: (await inviteSecret("w_return", "guest")).secret });
+    expect((await guest.call("POST", "/api/invites/redeem", {})).statusCode).toBe(200);
+    expect(await guestPages(id)).toEqual(["Inside", "Shared"]);
+    expect((await pool.query("SELECT DISTINCT level FROM app.guest_page WHERE user_id = $1", [id])).rows).toEqual([{ level: "edit" }]);
+    // Removed again and invited back as a member: members see pages through their role, so no guest rows.
+    expect(await upload(owner, "DELETE", "workspace_member", `${id}:w_return`)).toBe("applied");
+    await guest.call("POST", "/api/invites/start", { invite: (await inviteSecret("w_return", "member")).secret });
+    expect((await guest.call("POST", "/api/invites/redeem", {})).json()).toMatchObject({ role: "member" });
+    expect(await guestPages(id)).toEqual([]);
+    expect((await guest.call("GET", "/api/pages", undefined, ws("w_return"))).statusCode).toBe(200);
   });
 
   it(`stops at ${MAX_WORKSPACES_PER_USER} workspaces per account`, async () => {

@@ -35,6 +35,9 @@ describe("positive", () => {
     const m1 = await run("invite", "w_roles", "Roles");
     expect(m1.lines[1]).toMatch(/, M1 sign-in, /);
     await expect(startRedemption(pool, secretOf(m1.lines))).rejects.toThrow("isn't valid");
+    const guest = await run("invite", "w_roles", "Roles", "--role", "guest");
+    expect(guest.lines[1]).toMatch(/, role guest, /);
+    expect(await startRedemption(pool, secretOf(guest.lines))).toMatchObject({ role: "guest" });
   });
 
   it("revokes an invite", async () => {
@@ -61,13 +64,11 @@ describe("negative", () => {
     await expect(createInvite(pool, "w_acme", { days: 1.5 })).rejects.toThrow("days must be");
   });
 
-  it("refuses a missing or unknown role, and guest invites until sharing exists", async () => {
-    for (const argv of [["--role"], ["--role", "boss"], ["--role", "Owner"]]) {
-      expect(await run("invite", "w_x", "X", ...argv)).toEqual({ code: 2, lines: ["--role needs one of owner, admin, member, guest"] });
+  it("refuses a missing or unknown role, and makes nothing when it does", async () => {
+    for (const argv of [["--role"], ["--role", "boss"], ["--role", "Owner"], ["--role", "guests"]]) {
+      expect(await run("invite", "w_bad_role", "X", ...argv)).toEqual({ code: 2, lines: ["--role needs one of owner, admin, member, guest"] });
     }
-    expect(await run("invite", "w_guest", "Guest", "--role", "guest")).toEqual({ code: 2, lines: ["guest invites arrive with sharing (M2 PR 8)"] });
-    expect((await pool.query("SELECT 1 FROM app.workspace WHERE id = 'w_guest'")).rowCount).toBe(0);
-    await expect(createInvite(pool, "w_acme", { role: "guest" })).rejects.toThrow("guest invites arrive");
+    expect((await pool.query("SELECT 1 FROM app.workspace WHERE id = 'w_bad_role'")).rowCount).toBe(0);
   });
 
   it("says when there is no active invite to revoke", async () => {
