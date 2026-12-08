@@ -3,7 +3,8 @@
 M1's staging copy runs on one Linux host ([decision 0015](../../docs/decisions/0015-staging-host.md)). It holds:
 - Postgres;
 - `apps/sync` and `apps/server`, from one Node image;
-- Caddy, which serves the web app and proxies `/api` and `/sync` on one HTTPS origin.
+- PowerSync, for row sync, with a one-shot `powersync-setup` that readies the database for it first ([decision 0024](../../docs/decisions/0024-powersync-deployed.md));
+- Caddy, which serves the web app and proxies `/api`, `/sync` and `/powersync/` on one HTTPS origin.
 
 Staging data is for trying the product. It is not backed up for keeps, so don't put real data in it.
 
@@ -15,11 +16,13 @@ Staging data is for trying the product. It is not backed up for keeps, so don't 
 
 ```bash
 cd deploy/staging
-cp .env.example .env    # set SITE_ADDRESS and PUBLIC_URL to the name; fill the three secrets with: openssl rand -hex 32
+cp .env.example .env    # set SITE_ADDRESS and PUBLIC_URL to the name; fill the six secrets with: openssl rand -hex 32
 docker compose up -d --build --wait
 ```
 
-Caddy gets a Let's Encrypt certificate for the name on first start. Both services run the migrations on start; the runner takes a lock, so they don't race.
+Caddy gets a Let's Encrypt certificate for the name on first start. Both services run the migrations on start; the runner takes a lock, so they don't race. `powersync-setup` runs them too, then gives PowerSync's replication role its login and makes PowerSync's storage database. PowerSync starts only once that has finished. To change a PowerSync password, change it in `.env` and run `docker compose up -d --wait` again.
+
+Postgres runs with logical replication on. The first update to this version restarts it.
 
 ## Invite a partner and seed demo pages
 
@@ -61,3 +64,8 @@ Use `SITE_ADDRESS=localhost`, `PUBLIC_URL=https://localhost:8443`, `HTTP_PORT=80
 - the invite sign-in with a `Secure` cookie;
 - the seeded page list;
 - a seeded body read over `wss://localhost:8443/sync`.
+
+PowerSync was checked locally with the stack's own Postgres, setup and PowerSync images:
+- the setup ran;
+- PowerSync came up healthy;
+- a token signed with `TOKEN_SECRET` opened a sync stream, and a token signed with another secret was refused.

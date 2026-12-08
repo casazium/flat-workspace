@@ -38,6 +38,14 @@ jobs:
       - run: pnpm test-policy
       - run: pnpm boundaries
       - run: pnpm typecheck
+      # The deployments' files (decision 0024): both compose files parse with every variable set, and Caddy accepts the
+      # Caddyfile. Nothing is built or started.
+      - name: Check the deployment files
+        run: |
+          grep -o '^[A-Z_]*=' deploy/staging/.env.example | sed 's/=$/=x/' > "$RUNNER_TEMP/staging.env"
+          docker compose -f deploy/staging/docker-compose.yml --env-file "$RUNNER_TEMP/staging.env" config -q
+          PUBLIC_URL=https://staging.example.com docker compose -f deploy/coolify/docker-compose.yml config -q
+          docker run --rm -e SITE_ADDRESS=:80 -v "$PWD/deploy/staging/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       # Better Auth's own advisory list against the versions in pnpm-lock.yaml (decision 0018): the public databases lag
       # it by weeks. Here rather than in a job of its own, which would cost a minute's rounding on every run.
       - run: node tools/advisories/src/bin.ts
@@ -115,16 +123,6 @@ jobs:
   e2e:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    # The web app's end-to-end tests run all three services against this Postgres (apps/web/e2e/stack.ts).
-    services:
-      postgres:
-        image: postgres:17.6
-        env:
-          POSTGRES_USER: spike
-          POSTGRES_PASSWORD: spike-local-only
-          POSTGRES_DB: app
-        ports: ["54329:5432"]
-        options: --health-cmd "pg_isready -U spike -d app" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@v7
         with:
@@ -155,6 +153,14 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ steps.scope.outputs.browsers }}
           restore-keys: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - run: pnpm --filter @workspace/web exec playwright install --with-deps ${{ steps.scope.outputs.browsers }}
+      # The end-to-end tests run all three services against the development compose file's Postgres (apps/web/e2e/stack.ts),
+      # and reach the product's PowerSync through the web app's /powersync/ proxy. It starts after migrating, as in the
+      # check job: PowerSync copies tables only when it first starts.
+      - name: Start Postgres, migrate, then start the product's PowerSync
+        run: |
+          docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres
+          pnpm --filter @workspace/db migrate
+          docker compose -f spikes/row-sync/docker-compose.yml up -d --wait powersync-app
       - if: steps.scope.outputs.bench == 'true'
         run: pnpm --filter @spikes/editor-bench e2e
       - run: pnpm --filter @workspace/web e2e

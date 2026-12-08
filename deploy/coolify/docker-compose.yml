@@ -13,13 +13,17 @@ services:
   postgres:
     image: postgres:17.6
     restart: unless-stopped
+    # PowerSync reads changes through logical replication (decision 0023).
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10"]
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: ${SERVICE_PASSWORD_POSTGRES}
       POSTGRES_DB: app
     volumes: [pgdata:/var/lib/postgresql/data]
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U app -d app"]
+      # Over TCP: while the image runs its first-start scripts, Postgres listens on its socket only and then restarts,
+      # so a socket check would call it ready before it is.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U app -d app"]
       interval: 5s
       retries: 30
 
@@ -61,10 +65,40 @@ services:
       interval: 10s
       retries: 6
 
+  # Readies the database for PowerSync, once per start: migrates, gives powersync_role its login and makes PowerSync's
+  # storage role and database (packages/db/src/powersync.ts). Every step can run again.
+  powersync-setup:
+    <<: *app
+    restart: "no"
+    command: ["node", "packages/db/src/bin.ts", "powersync"]
+    environment:
+      DATABASE_URL: postgres://app:${SERVICE_PASSWORD_POSTGRES}@postgres:5432/app
+      POWERSYNC_ROLE_PASSWORD: ${SERVICE_PASSWORD_64_POWERSYNCROLE}
+      POWERSYNC_STORAGE_PASSWORD: ${SERVICE_PASSWORD_64_POWERSYNCSTORAGE}
+
+  # Row sync (M2 PR 9b; decision 0024): PowerSync with powersync/ baked in, behind Caddy at /powersync/.
+  powersync:
+    build: { context: ., dockerfile: deploy/staging/Dockerfile, target: powersync }
+    restart: unless-stopped
+    depends_on:
+      powersync-setup: { condition: service_completed_successfully }
+    environment:
+      PS_DATA_SOURCE_URI: postgresql://powersync_role:${SERVICE_PASSWORD_64_POWERSYNCROLE}@postgres:5432/app
+      PS_DATA_SOURCE_SSLMODE: disable
+      PS_STORAGE_SOURCE_URI: postgresql://powersync_storage:${SERVICE_PASSWORD_64_POWERSYNCSTORAGE}@postgres:5432/powersync_storage
+      PS_STORAGE_SSLMODE: disable
+      # The same secret apps/server signs PowerSync's tokens with; the image encodes it as PowerSync's key.
+      TOKEN_SECRET: ${SERVICE_PASSWORD_64_TOKEN}
+      PS_API_TOKEN: ${SERVICE_PASSWORD_64_POWERSYNCAPI}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/probes/liveness').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      retries: 30
+
   web:
     build: { context: ., dockerfile: deploy/staging/Dockerfile, target: proxy }
     restart: unless-stopped
-    depends_on: [sync, server]
+    depends_on: [sync, server, powersync]
     environment:
       # Plain HTTP inside: Coolify's proxy serves the domain over HTTPS and forwards here.
       SITE_ADDRESS: ":80"

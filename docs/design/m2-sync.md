@@ -258,7 +258,10 @@ Each leaves the repository buildable and tested, with positive, negative and edg
      - A removed member's Private pages leave their devices through a flag on the page, `owner_removed`, kept by triggers, so `own_rows` stays one bucket per user.
      - PowerSync's publication is always named `powersync`, and it copies tables only when it first starts or when its streams change. So it starts after migrating, and a migration that publishes a table ships with a change to the streams.
      - `POST /api/powersync/token` names only the account, with its own audience.
-   - **9b, routes and deployments.** The `/powersync` route in Caddy, Coolify and Vite, with the content security policy for its WebAssembly; the service and the replication role's login in `deploy/staging` and `deploy/coolify`; and the end-to-end CI job on the compose file.
+   - **9b, routes and deployments.** The `/powersync` route in Caddy, Coolify and Vite, with the content security policy for its WebAssembly; the service and the replication role's login in `deploy/staging` and `deploy/coolify`; and the end-to-end CI job on the compose file. Built (2026-12-07), with [decision 0024](../decisions/0024-powersync-deployed.md):
+     - A one-shot `powersync-setup` service runs `node packages/db/src/bin.ts powersync` before PowerSync starts. It migrates, gives the role its login, and makes PowerSync's storage role and database, on every start.
+     - PowerSync's configuration is baked into an image, and its entrypoint encodes `TOKEN_SECRET` as PowerSync's key.
+     - Caddy sends the content security policy as a header, so it reaches workers. The policy allows `'wasm-unsafe-eval'` and still blocks eval.
    - **9c, compaction.** Scheduled compaction and defragmentation, with their metric on the health endpoint, and the churn test.
 10. **The client on synced rows,** in three parts:
     - **10a.** `@powersync/web` in `apps/web`, read-only: the sidebar, links, mentions and trash from the local database; purge by reconciliation; the snapshot keyed per user.

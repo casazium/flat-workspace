@@ -14,7 +14,9 @@ services:
     ports: ["127.0.0.1:54329:5432"]
     volumes: ["./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro", "./db/02-app-storage.sql:/docker-entrypoint-initdb.d/02-app-storage.sql:ro"]
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "spike", "-d", "app"]
+      # Over TCP: while the image runs its first-start scripts, Postgres listens on its socket only and then restarts,
+      # so a socket check would call it ready before it is.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "spike", "-d", "app"]
       interval: 1s
       retries: 30
 

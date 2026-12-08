@@ -648,7 +648,9 @@ describe("edge cases", () => {
     expect(statuses(await upload(owner, [{ op: "PATCH", id: child, data: { parent_id: null } }]))).toEqual(["applied"]);
   }, 60_000);
 
-  it("applies 1,000 operations in one request on a 10,000-page workspace in a few seconds at most", async () => {
+  // About 1 s locally and 4-5 s on a hosted runner. With both PowerSync services up beside the row-sync spike's suite,
+  // each decoding all of the database's WAL, CI measured 9.9 s (#33) and 11.1 s (#35); the limit is about twice that.
+  it("applies 1,000 operations in one request on a 10,000-page workspace in 20 seconds at most", async () => {
     const ws = await workspace();
     const me = await person(ws);
     await pool.query("INSERT INTO app.page (id, workspace_id, sort_key) SELECT 'big_' || g, $1, 'a' FROM generate_series(1, 10000) AS g", [ws]);
@@ -656,7 +658,7 @@ describe("edge cases", () => {
     const started = performance.now();
     const results = await upload(me, ops);
     expect(results.every((r) => r.status === "applied")).toBe(true);
-    expect(performance.now() - started).toBeLessThan(10_000);
+    expect(performance.now() - started).toBeLessThan(20_000);
     expect(await pageOf("big_1000")).toMatchObject({ title: "t999" });
   }, 60_000);
 

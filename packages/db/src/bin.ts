@@ -1,10 +1,25 @@
 import { databaseUrl, migrate, newPool } from "./index.ts";
+import { setupFromEnv, setUpPowerSync } from "./powersync.ts";
 
-/** Applies pending migrations to DATABASE_URL (default: the local development database). */
+/**
+ * `node src/bin.ts` applies pending migrations to DATABASE_URL (default: the local development database).
+ * `node src/bin.ts powersync` also readies the database for PowerSync: its login and its storage (powersync.ts), from
+ * POWERSYNC_ROLE_PASSWORD and POWERSYNC_STORAGE_PASSWORD. Deployments run it once before PowerSync starts.
+ */
+const command = process.argv[2] ?? "migrate";
+if (command !== "migrate" && command !== "powersync") {
+  console.error("usage: bin.ts [migrate | powersync]");
+  process.exit(2);
+}
 const pool = newPool(databaseUrl(), 1);
 try {
-  const ran = await migrate(pool);
-  console.log(ran.length === 0 ? "migrations: up to date" : `migrations: applied ${ran.join(", ")}`);
+  if (command === "powersync") {
+    const done = await setUpPowerSync(pool, setupFromEnv());
+    console.log(`powersync: ready (${done.migrations.length} migrations applied${done.createdDatabase ? ", storage database created" : ""})`);
+  } else {
+    const ran = await migrate(pool);
+    console.log(ran.length === 0 ? "migrations: up to date" : `migrations: applied ${ran.join(", ")}`);
+  }
 } finally {
   await pool.end();
 }
