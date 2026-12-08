@@ -12,6 +12,8 @@ services:
   postgres:
     image: postgres:17.6
     restart: unless-stopped
+    # PowerSync reads changes through logical replication (decision 0023).
+    command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10"]
     environment:
       POSTGRES_USER: app
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -50,10 +52,40 @@ services:
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: "4323"
 
+  # Readies the database for PowerSync, once per start: migrates, gives powersync_role its login and makes PowerSync's
+  # storage role and database (packages/db/src/powersync.ts). Every step can run again.
+  powersync-setup:
+    <<: *app
+    restart: "no"
+    command: ["node", "packages/db/src/bin.ts", "powersync"]
+    environment:
+      DATABASE_URL: postgres://app:${POSTGRES_PASSWORD}@postgres:5432/app
+      POWERSYNC_ROLE_PASSWORD: ${POWERSYNC_ROLE_PASSWORD:?set POWERSYNC_ROLE_PASSWORD in .env}
+      POWERSYNC_STORAGE_PASSWORD: ${POWERSYNC_STORAGE_PASSWORD:?set POWERSYNC_STORAGE_PASSWORD in .env}
+
+  # Row sync (M2 PR 9b; decision 0024): PowerSync with powersync/ baked in, behind Caddy at /powersync/.
+  powersync:
+    build: { context: ../.., dockerfile: deploy/staging/Dockerfile, target: powersync }
+    restart: unless-stopped
+    depends_on:
+      powersync-setup: { condition: service_completed_successfully }
+    environment:
+      PS_DATA_SOURCE_URI: postgresql://powersync_role:${POWERSYNC_ROLE_PASSWORD}@postgres:5432/app
+      PS_DATA_SOURCE_SSLMODE: disable
+      PS_STORAGE_SOURCE_URI: postgresql://powersync_storage:${POWERSYNC_STORAGE_PASSWORD}@postgres:5432/powersync_storage
+      PS_STORAGE_SSLMODE: disable
+      # The same secret apps/server signs PowerSync's tokens with; the image encodes it as PowerSync's key.
+      TOKEN_SECRET: ${TOKEN_SECRET}
+      PS_API_TOKEN: ${POWERSYNC_API_TOKEN:?set POWERSYNC_API_TOKEN in .env}
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/probes/liveness').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+      interval: 5s
+      retries: 30
+
   proxy:
     build: { context: ../.., dockerfile: deploy/staging/Dockerfile, target: proxy }
     restart: unless-stopped
-    depends_on: [sync, server]
+    depends_on: [sync, server, powersync]
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
     ports:
