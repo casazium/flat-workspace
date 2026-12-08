@@ -1,7 +1,7 @@
 import { schemaFingerprint } from "@workspace/editor";
 import { RefStore } from "@workspace/editor/tiptap";
 import { localName, notSchema, ofUser, ofUserNotIn, type LocalServices } from "../offline/local.ts";
-import type { MemberRow, TrashedPage, WorkspaceRow } from "../rows/queries.ts";
+import type { MemberRow, ShareRow, TrashedPage, WorkspaceRow } from "../rows/queries.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -9,6 +9,7 @@ import { ApiError, type Api, type Me, type Page, type Role } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { Members } from "./Members.tsx";
+import { ShareDialog } from "./ShareDialog.tsx";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 import { describeUnsaved, unsavedReason } from "./unsaved.ts";
@@ -22,7 +23,8 @@ import { describeUnsaved, unsavedReason } from "./unsaved.ts";
  * Members also have a Private section, pages only they can see (10c), and an account in more than one workspace
  * switches between them from the sidebar. Every workspace's rows are in the one database of the signed-in person, so a
  * switch changes only which workspace is read, and works offline. Owners and admins manage members at "/members" (11a),
- * and the app follows the person's own role as their membership row changes.
+ * and the app follows the person's own role as their membership row changes. Members and above share workspace pages
+ * with guests from the page's share dialog (11b).
  */
 /** `local` keeps a copy of each page on this device (step 8); without it, pages load from the server only. */
 /** `signInError`: the code Google sign-in came back with, if it failed (M2 PR 7). */
@@ -75,6 +77,9 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   // Everyone in this workspace, for the members screen and for naming people in the "couldn't save" list.
   const [members, setMembers] = useState<MemberRow[]>([]);
   const [trash, setTrash] = useState<TrashedPage[] | null>(null);
+  // The page whose share dialog is open, and its shares (M2 PR 11b).
+  const [sharing, setSharing] = useState<string | null>(null);
+  const [shares, setShares] = useState<ShareRow[]>([]);
   const [synced, setSynced] = useState(false);
   // Still in the workspace, as the device's rows tell after each full sync.
   const [member, setMember] = useState(true);
@@ -92,6 +97,8 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const userId = ready ? load.me.user.id : null;
   const workspaceId = ready ? load.me.workspace.id : null;
   const showingTrash = trash !== null;
+  // The share dialog belongs to the page it was opened on.
+  useEffect(() => setSharing(null), [selected, workspaceId]);
   // Copies made under another schema can't be mounted; delete them once, when the workspace opens.
   useEffect(() => {
     if (ready) void local?.purge(notSchema(SCHEMA)).catch(() => {});
@@ -216,6 +223,28 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       offSynced();
     };
   }, [rows, userId, workspaceId, showingTrash, refs, local]);
+
+  // The open share dialog's shares, read again whenever PowerSync changes the rows.
+  useEffect(() => {
+    setShares([]);
+    if (rows === null || sharing === null) return;
+    let live = true;
+    const read = () =>
+      void rows.shares(sharing).then(
+        (found) => {
+          if (live) setShares(found);
+        },
+        () => {
+          if (live) setError("Can't read who this page is shared with. Reload the page to try again.");
+        },
+      );
+    read();
+    const off = rows.onChange(read);
+    return () => {
+      live = false;
+      off();
+    };
+  }, [rows, sharing]);
 
   const act = (work: () => Promise<void>) => () => {
     setError(null);
@@ -353,7 +382,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const waiting = selected !== null && open === undefined && !synced;
   const manager = load.role === "owner" || load.role === "admin";
   const showingMembers = path === MEMBERS_PATH;
-  const nameOf = (id: string) => members.find((m) => m.id === id)?.name;
+  const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name;
   const titleOf = (id: string) => (pages.find((p) => p.id === id) ?? privatePages.find((p) => p.id === id) ?? trash?.find((p) => p.id === id))?.title;
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
   const switcher = workspaces.length > 1 && workspaces.some((w) => w.id === load.me.workspace.id);
@@ -505,6 +534,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
               if (rows !== null) void reconcile(rows, local, load.me.user.id).catch(() => {});
             }}
             {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open } })}
+            {...(writer && open !== openPrivate ? { onShare: () => setSharing(open.id) } : {})}
             onRename={(title) => act(async () => void (await rows?.writes.rename(open.id, title)))()}
             onTrash={act(async () => {
               await rows?.writes.trash(open.id);
@@ -512,6 +542,18 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             })}
           />
         )}
+        {open !== undefined && sharing === open.id && open !== openPrivate && writer ? (
+          <ShareDialog
+            pageTitle={open.title}
+            workspaceName={load.me.workspace.name}
+            shares={shares}
+            members={members}
+            manager={manager}
+            onSet={(user, level) => act(async () => void (await rows?.shareWrites.set(open.id, user, level)))()}
+            onRemove={(user) => act(async () => void (await rows?.shareWrites.remove(open.id, user)))()}
+            onClose={() => setSharing(null)}
+          />
+        ) : null}
       </main>
     </div>
   );
@@ -562,10 +604,12 @@ type PageViewProps = {
   openPage: (id: string) => void;
   onNoAccess: () => void;
   local?: LocalOption;
+  /** Opens the share dialog; absent where this person can't share the page. */
+  onShare?: () => void;
   onRename: (title: string) => void;
   onTrash: () => void;
 };
-function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onRename, onTrash }: PageViewProps) {
+function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onRename, onTrash }: PageViewProps) {
   const [title, setTitle] = useState(page.title);
   // A rename from elsewhere arrives through PowerSync; show it unless this field holds an edit of its own.
   const shown = useRef(page.title);
@@ -584,6 +628,11 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
     <article className="page-view">
       <header>
         <input className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} readOnly={!writer} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
+        {onShare === undefined ? null : (
+          <button type="button" className="link" onClick={onShare}>
+            Share
+          </button>
+        )}
         {writer ? (
           <button type="button" className="link" onClick={onTrash}>
             Move to trash

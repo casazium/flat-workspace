@@ -38,7 +38,7 @@ describe("positive", () => {
 });
 
 describe("positive, members (M2 PR 11a)", () => {
-  const people: Record<string, string> = { "u_2:w_1": "Bo" };
+  const people: Record<string, string> = { u_2: "Bo" };
   const nameOf = (id: string) => people[id];
   const m = (over: Partial<Unsaved> = {}) => u({ table: "workspace_member", rowId: "u_2:w_1", data: { role: "admin" }, ...over });
 
@@ -61,6 +61,43 @@ describe("positive, members (M2 PR 11a)", () => {
   });
 });
 
+describe("positive, shares (M2 PR 11b)", () => {
+  const nameOf = (id: string) => ({ u_2: "Gus" })[id];
+  const sh = (over: Partial<Unsaved> = {}) => u({ table: "page_share", rowId: "u_2:p_a", op: "PUT", data: { level: "view" }, ...over });
+
+  it("says what each share change was, by the page's title and the person's name", () => {
+    expect(describeUnsaved(sh(), titleOf, nameOf)).toBe("Sharing “Alpha” with Gus (can view)");
+    expect(describeUnsaved(sh({ data: { level: "edit" } }), titleOf, nameOf)).toBe("Sharing “Alpha” with Gus (can edit)");
+    expect(describeUnsaved(sh({ op: "PATCH", data: { level: "edit" } }), titleOf, nameOf)).toBe("Letting Gus edit “Alpha”");
+    expect(describeUnsaved(sh({ op: "PATCH", data: { level: "view" } }), titleOf, nameOf)).toBe("Letting Gus only view “Alpha”");
+    expect(describeUnsaved(sh({ op: "DELETE", data: {} }), titleOf, nameOf)).toBe("Stopping sharing “Alpha” with Gus");
+  });
+
+  it("says why in words about sharing where the server's refusal means something else for a share", () => {
+    expect(unsavedReason(sh({ status: "rejected:invalid" }))).toBe("The page is Private, or they aren't in the workspace any more.");
+    expect(unsavedReason(sh({ status: "skipped:dependency" }))).toBe("An earlier change to the same share wasn't saved.");
+    expect(unsavedReason(sh({ status: "rejected:forbidden" }))).toBe("You can't make this change.");
+    expect(unsavedReason(sh({ status: "rejected:not_found" }))).toBe("The page isn't in the workspace any more.");
+    // A page's invalid keeps its own words.
+    expect(unsavedReason(u({ status: "rejected:invalid" }))).toBe("The server couldn't accept the change.");
+  });
+});
+
+describe("negative, shares", () => {
+  const sh = (over: Partial<Unsaved> = {}) => u({ table: "page_share", rowId: "u_9:p_gone", op: "PUT", data: { level: "view" }, ...over });
+
+  it("calls a page or person the device no longer holds \"a page\" and \"someone\", and a level it doesn't know a change to sharing", () => {
+    expect(describeUnsaved(sh(), titleOf)).toBe("Sharing a page with someone (can view)");
+    expect(describeUnsaved(sh({ op: "DELETE" }), titleOf, () => " ")).toBe("Stopping sharing a page with someone");
+    expect(describeUnsaved(sh({ rowId: "u_9:p_a", data: { level: "admin" } }), titleOf, () => "Gus")).toBe("A change to sharing “Alpha”");
+    expect(describeUnsaved(sh({ op: "PATCH", rowId: "u_9:p_a", data: {} }), titleOf, () => "Gus")).toBe("A change to sharing “Alpha”");
+    expect(unsavedReason(sh({ status: "constructor" }))).toBe("The server refused it (constructor).");
+    // Only a share's invalid means a Private page or someone outside the workspace.
+    expect(unsavedReason(u({ table: "workspace_member", rowId: "u_9:w_1", status: "rejected:invalid" }))).toBe("The server couldn't accept the change.");
+    expect(unsavedReason(u({ table: "comment", rowId: "c_1", status: "rejected:invalid" }))).toBe("The server couldn't accept the change.");
+  });
+});
+
 describe("negative", () => {
   it("says a status it doesn't know is a refusal, rather than reading words off the object's prototype", () => {
     expect(unsavedReason(u({ status: "conflict" }))).toBe("The server refused it (conflict).");
@@ -70,7 +107,7 @@ describe("negative", () => {
 
   it("calls a page the device no longer holds \"a page\", and a change to another table a change", () => {
     expect(describeUnsaved(u({ rowId: "p_gone", data: { title: "x" } }), titleOf)).toBe("Renaming a page to “x”");
-    expect(describeUnsaved(u({ table: "page_share", rowId: "u_2:p_a" }), titleOf)).toBe("A change to a page");
+    expect(describeUnsaved(u({ table: "comment", rowId: "c_1" }), titleOf)).toBe("A change to a page");
     expect(describeUnsaved(u({ data: { icon: "🧪" } }), titleOf)).toBe("A change to “Alpha”");
   });
 });
@@ -88,6 +125,18 @@ describe("negative, members", () => {
 });
 
 describe("edge cases", () => {
+  it("reads the person from before a row id's first colon and the page from after it, and a row id without one names no one", () => {
+    const seen: string[] = [];
+    const nameOf = (id: string) => (seen.push(id), id === "u_2" ? "Gus" : undefined);
+    const titles2: Record<string, string> = { "p:a": "Colon" };
+    expect(describeUnsaved(u({ table: "page_share", rowId: "u_2:p:a", op: "DELETE" }), (id) => titles2[id], nameOf)).toBe("Stopping sharing “Colon” with Gus");
+    expect(describeUnsaved(u({ table: "page_share", rowId: "nocolon", op: "DELETE" }), titleOf, nameOf)).toBe("Stopping sharing a page with someone");
+    expect(seen).toEqual(["u_2", ""]);
+    // A page change never asks for a person.
+    describeUnsaved(u({ data: { title: "x" } }), titleOf, nameOf);
+    expect(seen).toHaveLength(2);
+  });
+
   it("names untitled pages as the sidebar does, and a new page whose title isn't text as untitled", () => {
     expect(describeUnsaved(u({ rowId: "p_blank", data: { trashed_at: "x" } }), titleOf)).toBe("Moving “Untitled” to the trash");
     expect(describeUnsaved(u({ op: "PUT", data: {} }), titleOf)).toBe("New page “Untitled”");
