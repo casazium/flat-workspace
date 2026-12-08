@@ -8,8 +8,12 @@ import { createHash } from "node:crypto";
  * upload queue, where `metadata` is the JSON string the client wrote to `_metadata`, `{ opId, createdAt }`.
  */
 export type OpKind = "PUT" | "PATCH" | "DELETE";
-/** Members write `page` rows; guests, whose devices hold no page rows, write their own `guest_page` rows (apply.ts). */
-export type Table = "page" | "guest_page";
+/**
+ * Members write `page` rows; guests, whose devices hold no page rows, write their own `guest_page` rows (apply.ts).
+ * Shares and memberships (M2 PR 8b) are rows too, named `user_id:page_id` and `user_id:workspace_id`.
+ */
+export type Table = "page" | "guest_page" | "page_share" | "workspace_member";
+export const TABLES: readonly Table[] = ["page", "guest_page", "page_share", "workspace_member"];
 export type Op = {
   op: OpKind;
   table: Table;
@@ -18,7 +22,12 @@ export type Op = {
   opId: string;
   /** When the client made the change, in ms since the epoch: the client's own clock. */
   createdAt: number;
-  /** sha-256 of the operation's canonical JSON without its metadata: a retry must send the same operation. */
+  /**
+   * On a removal or a change to guest: the person's read-only links an owner or admin keeps (decision 8). A DELETE
+   * carries no columns, so this rides in the metadata, and counts in the hash.
+   */
+  keepLinks?: string[];
+  /** sha-256 of the operation's canonical JSON without its metadata, but with keepLinks: a retry must send the same operation. */
   hash: string;
 };
 export type Upload = { installId: string; ops: Op[] };
@@ -45,10 +54,15 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-export const hashOp = (op: { op: string; table: string; id: string; data: unknown }): string =>
-  createHash("sha256").update(canonical({ op: op.op, table: op.table, id: op.id, data: op.data })).digest("hex");
+export const hashOp = (op: { op: string; table: string; id: string; data: unknown; keepLinks?: readonly string[] }): string =>
+  createHash("sha256")
+    .update(canonical({ op: op.op, table: op.table, id: op.id, data: op.data, ...(op.keepLinks === undefined ? {} : { keepLinks: op.keepLinks }) }))
+    .digest("hex");
 
-function metadata(raw: unknown, at: string): { opId: string; createdAt: number } {
+/** At most this many links kept in one removal: more than a person would choose one by one. */
+export const MAX_KEEP_LINKS = 1_000;
+
+function metadata(raw: unknown, at: string): { opId: string; createdAt: number; keepLinks?: string[] } {
   if (typeof raw !== "string") throw new BadRequest(`${at}: metadata is required`);
   let parsed: unknown;
   try {
@@ -56,10 +70,14 @@ function metadata(raw: unknown, at: string): { opId: string; createdAt: number }
   } catch {
     throw new BadRequest(`${at}: metadata must be JSON`);
   }
-  const { opId, createdAt } = (parsed ?? {}) as { opId?: unknown; createdAt?: unknown };
+  const { opId, createdAt, keepLinks } = (parsed ?? {}) as { opId?: unknown; createdAt?: unknown; keepLinks?: unknown };
   if (typeof opId !== "string" || !ID.test(opId)) throw new BadRequest(`${at}: metadata.opId is required`);
   if (typeof createdAt !== "number" || !Number.isSafeInteger(createdAt) || createdAt < 0) throw new BadRequest(`${at}: metadata.createdAt must be a time in ms`);
-  return { opId, createdAt };
+  if (keepLinks === undefined) return { opId, createdAt };
+  if (!Array.isArray(keepLinks) || keepLinks.length > MAX_KEEP_LINKS || !keepLinks.every((id) => typeof id === "string" && ID.test(id)) || new Set(keepLinks).size !== keepLinks.length) {
+    throw new BadRequest(`${at}: metadata.keepLinks must be at most ${MAX_KEEP_LINKS} different link ids`);
+  }
+  return { opId, createdAt, keepLinks: keepLinks as string[] };
 }
 
 /** Parses a request body. Throws BadRequest for anything malformed. */
@@ -78,14 +96,14 @@ export function parseUpload(body: unknown): Upload {
     const kind = o.op;
     if (kind !== "PUT" && kind !== "PATCH" && kind !== "DELETE") throw new BadRequest(`${at}: op must be PUT, PATCH or DELETE`);
     const table = o.table;
-    if (table !== "page" && table !== "guest_page") throw new BadRequest(`${at}: unknown table`);
+    if (!TABLES.includes(table as Table)) throw new BadRequest(`${at}: unknown table`);
     if (typeof o.id !== "string" || !ID.test(o.id)) throw new BadRequest(`${at}: id is malformed`);
     const data = o.data ?? {};
     if (typeof data !== "object" || data === null || Array.isArray(data)) throw new BadRequest(`${at}: data must be an object`);
-    const { opId, createdAt } = metadata(o.metadata, at);
+    const { opId, createdAt, keepLinks } = metadata(o.metadata, at);
     if (seen.has(opId)) throw new BadRequest(`${at}: opId ${opId} appears twice`);
     seen.add(opId);
-    const op = { op: kind, table, id: o.id, data: data as Record<string, unknown> } as const;
+    const op = { op: kind as OpKind, table: table as Table, id: o.id, data: data as Record<string, unknown>, ...(keepLinks === undefined ? {} : { keepLinks }) };
     return { ...op, opId, createdAt, hash: hashOp(op) };
   });
   return { installId, ops: parsed };

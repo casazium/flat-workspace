@@ -5,6 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp, WORKSPACE_HEADER } from "../app.ts";
 import { createInvite, ensureWorkspace } from "../auth.ts";
 import { memoryTransport } from "../mail.ts";
+import { MAX_PAGES_PER_GUEST } from "@workspace/access";
 import { MAX_BODY_BYTES, MAX_OPS } from "./parse.ts";
 
 /**
@@ -123,6 +124,21 @@ describe("negative", () => {
     }
     expect((await pool.query("SELECT title, trashed_at FROM app.page WHERE id = 'r_private'")).rows[0]).toEqual({ title: "r_private", trashed_at: null });
   });
+
+  it("answers 409 with the reason when a REST write would show a guest too many pages, and writes nothing", async () => {
+    const owner = await signedIn("owner");
+    const guest = await signedIn("member");
+    await pool.query("UPDATE app.workspace_member SET role = 'guest' WHERE user_id = $1", [guest.userId]);
+    await owner.call("POST", "/api/sync/upload", { installId: "d1", ops: [newPage("r_cap")] });
+    await pool.query("INSERT INTO app.page (id, workspace_id, parent_id, sort_key) SELECT 'r_cap_' || i, $1, 'r_cap', 'a' FROM generate_series(1, $2) AS i", [WS, MAX_PAGES_PER_GUEST - 2]);
+    const shared = await owner.call("POST", "/api/sync/upload", { installId: "d1", ops: [op({ table: "page_share", op: "PUT", id: `${guest.userId}:r_cap`, data: { level: "view" } })] });
+    expect(shared.json().results[0].status).toBe("applied");
+    expect((await owner.call("POST", "/api/pages", { parentId: "r_cap" }, { [WORKSPACE_HEADER]: WS })).statusCode).toBe(201);
+    const res = await owner.call("POST", "/api/pages", { parentId: "r_cap", title: "over" }, { [WORKSPACE_HEADER]: WS });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error).toMatch(/at most/);
+    expect((await pool.query("SELECT 1 FROM app.page WHERE title = 'over'")).rowCount).toBe(0);
+  }, 60_000);
 });
 
 describe("edge cases", () => {

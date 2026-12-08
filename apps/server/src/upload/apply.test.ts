@@ -274,7 +274,7 @@ describe("positive", () => {
     };
     const one = await count(1);
     expect(await count(200)).toBe(one);
-    expect(one).toBeLessThanOrEqual(12);
+    expect(one).toBeLessThanOrEqual(13);
   });
 });
 

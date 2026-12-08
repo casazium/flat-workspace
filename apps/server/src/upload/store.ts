@@ -1,4 +1,4 @@
-import { makeWorld, type GuestRow, type Member, type Page, type Share, type World } from "@workspace/access";
+import { makeWorld, type GuestRow, type Link, type Member, type Page, type Share, type World } from "@workspace/access";
 import { notifyAccess } from "@workspace/db";
 import type pg from "pg";
 
@@ -18,15 +18,15 @@ const GUEST_COLUMNS = `user_id AS "userId", page_id AS "pageId", workspace_id AS
   sort_key AS "sortKey", ${ISO("trashed_at")} AS "trashedAt"`;
 
 /**
- * The workspaces an upload may touch, sorted: those of the pages it names, and of the pages it creates, where the
- * writer is a current member. Pages elsewhere stay unloaded and so don't exist for the upload. Also returns which of
+ * The workspaces an upload may touch, sorted: those of the pages it names, and of the pages it creates or the
+ * memberships it changes, where the writer is a current member. Pages elsewhere stay unloaded and so don't exist for the upload. Also returns which of
  * the named ids exist anywhere, so a new page can't take an id that is in use where its writer can't see it.
  */
-export async function scopeOf(db: pg.ClientBase, actor: string, pageIds: readonly string[], created: readonly string[]): Promise<{ workspaces: string[]; taken: Set<string> }> {
+export async function scopeOf(db: pg.ClientBase, actor: string, pageIds: readonly string[], workspaceIds: readonly string[]): Promise<{ workspaces: string[]; taken: Set<string> }> {
   const { rows } = await db.query<{ id: string | null; workspace_id: string }>(
     `SELECT p.id, p.workspace_id FROM app.page p WHERE p.id = ANY($1)
      UNION ALL SELECT NULL, w FROM unnest($2::text[]) AS w`,
-    [pageIds, created],
+    [pageIds, workspaceIds],
   );
   const taken = new Set(rows.flatMap((r) => (r.id === null ? [] : [r.id])));
   const candidates = [...new Set(rows.map((r) => r.workspace_id))];
@@ -44,10 +44,10 @@ export async function lockWorkspaces(db: pg.ClientBase, workspaces: readonly str
   for (const id of workspaces) await db.query("SELECT pg_advisory_xact_lock(hashtextextended('fw_access:' || $1, 0))", [id]);
 }
 
-/** Every row access is decided from in these workspaces. Links arrive with their table in PR 8b. */
+/** Every row access is decided from in these workspaces. */
 export async function loadWorld(db: pg.ClientBase, workspaces: readonly string[]): Promise<World> {
   if (workspaces.length === 0) return makeWorld();
-  const [pages, members, shares] = await Promise.all([
+  const [pages, members, shares, links, linksOff] = await Promise.all([
     db.query<Page>(`SELECT ${PAGE_COLUMNS} FROM app.page WHERE workspace_id = ANY($1)`, [workspaces]),
     db.query<Member>(
       `SELECT workspace_id AS "workspaceId", user_id AS "userId", role, removed_at IS NOT NULL AS removed FROM app.workspace_member WHERE workspace_id = ANY($1)`,
@@ -56,8 +56,13 @@ export async function loadWorld(db: pg.ClientBase, workspaces: readonly string[]
     db.query<Share>(`SELECT s.page_id AS "pageId", s.user_id AS "userId", s.level FROM app.page_share s JOIN app.page p ON p.id = s.page_id WHERE p.workspace_id = ANY($1)`, [
       workspaces,
     ]),
+    db.query<Link>(
+      `SELECT id, page_id AS "pageId", workspace_id AS "workspaceId", created_by AS "createdBy", revoked_at IS NOT NULL AS revoked FROM app.page_link WHERE workspace_id = ANY($1)`,
+      [workspaces],
+    ),
+    db.query<{ id: string }>("SELECT id FROM app.workspace WHERE id = ANY($1) AND NOT links_enabled", [workspaces]),
   ]);
-  return makeWorld({ pages: pages.rows, members: members.rows, shares: shares.rows });
+  return makeWorld({ pages: pages.rows, members: members.rows, shares: shares.rows, links: links.rows, linksOff: linksOff.rows.map((r) => r.id) });
 }
 
 /** How many guest rows each of these guests has, in every workspace: a guest may see at most so many pages in all. */
@@ -142,6 +147,53 @@ export async function flush(db: pg.ClientBase, f: Flush): Promise<{ statements: 
     );
   }
 
+  // Memberships: role changes and removals. Nobody joins through an upload, so there is nothing to insert.
+  const users = new Set<string>();
+  const memberKey = (m: Member) => `${m.userId}:${m.workspaceId}`;
+  const oldMembers = new Map(f.before.members.map((m) => [memberKey(m), m]));
+  const members = f.after.members.filter((m) => {
+    const old = oldMembers.get(memberKey(m));
+    return old !== undefined && (old.role !== m.role || old.removed !== m.removed);
+  });
+  for (const m of members) users.add(m.userId);
+  if (members.length > 0) {
+    await run(
+      `UPDATE app.workspace_member m SET role = r.role, removed_at = CASE WHEN r.removed THEN COALESCE(m.removed_at, now()) END
+       FROM jsonb_to_recordset($1) AS r(user_id text, workspace_id text, role text, removed boolean)
+       WHERE m.user_id = r.user_id AND m.workspace_id = r.workspace_id`,
+      [JSON.stringify(members.map((m) => ({ user_id: m.userId, workspace_id: m.workspaceId, role: m.role, removed: m.removed })))],
+    );
+  }
+
+  // Shares. Those of deleted pages went with them by cascade.
+  const shareKey = (s: Share) => `${s.userId}:${s.pageId}`;
+  const oldShares = new Map(f.before.shares.map((s) => [shareKey(s), s]));
+  const newShares = new Map(f.after.shares.map((s) => [shareKey(s), s]));
+  const unshared = [...oldShares.values()].filter((s) => !newShares.has(shareKey(s)) && !cascaded.has(s.pageId));
+  const shared = [...newShares.values()].filter((s) => oldShares.get(shareKey(s))?.level !== s.level || f.deleted.has(s.pageId));
+  for (const s of [...unshared, ...shared]) users.add(s.userId);
+  if (unshared.length > 0) await run("DELETE FROM app.page_share WHERE id = ANY($1)", [unshared.map(shareKey)]);
+  if (shared.length > 0) {
+    await run(
+      `INSERT INTO app.page_share (page_id, user_id, level) SELECT r.page_id, r.user_id, r.level FROM jsonb_to_recordset($1) AS r(page_id text, user_id text, level text)
+       ON CONFLICT (page_id, user_id) DO UPDATE SET level = EXCLUDED.level`,
+      [JSON.stringify(shared.map((s) => ({ page_id: s.pageId, user_id: s.userId, level: s.level })))],
+    );
+  }
+
+  // Links a removal revoked, or handed to the owner or admin who kept them. Links of deleted pages went with them.
+  const links = [...f.after.links.values()].filter((l) => {
+    const old = f.before.links.get(l.id);
+    return old !== undefined && (old.revoked !== l.revoked || old.createdBy !== l.createdBy);
+  });
+  if (links.length > 0) {
+    await run(
+      `UPDATE app.page_link l SET created_by = r.created_by, revoked_at = CASE WHEN r.revoked THEN COALESCE(l.revoked_at, now()) END
+       FROM jsonb_to_recordset($1) AS r(id text, created_by text, revoked boolean) WHERE l.id = r.id`,
+      [JSON.stringify(links.map((l) => ({ id: l.id, created_by: l.createdBy, revoked: l.revoked })))],
+    );
+  }
+
   const gone: string[] = [];
   const put: GuestRow[] = [];
   for (const [key, row] of f.guestBefore) if (!f.guestAfter.has(key) && !cascaded.has(row.pageId)) gone.push(key);
@@ -167,6 +219,11 @@ export async function flush(db: pg.ClientBase, f: Flush): Promise<{ statements: 
   if (f.recheck.size > 0) {
     statements++;
     await notifyAccess(db, { pages: [...f.recheck] });
+  }
+  // People whose role, membership or shares changed: apps/sync checks their open pages again.
+  if (users.size > 0) {
+    statements++;
+    await notifyAccess(db, { users: [...users] });
   }
   return { statements };
 }

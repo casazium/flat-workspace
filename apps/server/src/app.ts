@@ -10,6 +10,7 @@ import { DEFAULT_IP_HEADER, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET, type GoogleConf
 import { cookieValue as cookieOf } from "./cookies.ts";
 import { MailError, memoryTransport, type Transport } from "./mail.ts";
 import { applyUpload } from "./upload/apply.ts";
+import { Refusal } from "./upload/changes.ts";
 import { BadRequest, MAX_BODY_BYTES, parseUpload } from "./upload/parse.ts";
 import { createPage, listPages, PageNotFound, restorePage, trashPage, updatePage, type PageChange } from "./pages.ts";
 
@@ -102,6 +103,8 @@ export function buildApp({
   app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown }, request, reply) => {
     if (error instanceof PageNotFound) return reply.status(404).send({ error: error.message });
     if (error instanceof BadRequest) return reply.status(400).send({ error: error.message });
+    // A REST page write that would break a guest-table cap (upload/guests.ts); the upload endpoint answers per operation instead.
+    if (error instanceof Refusal) return reply.status(409).send({ error: error.message });
     if (error instanceof InviteError) return reply.status(403).send({ error: error.message });
     if (error instanceof AccountError) return reply.status(error.status).send({ error: error.message });
     // Our own refusals say what they mean, a 503 included; only unexpected errors become "internal error".
