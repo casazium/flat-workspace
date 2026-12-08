@@ -14,6 +14,9 @@ export default defineConfig({
   webServer: { command: "pnpm exec vite build && node e2e/stack.ts", url: "http://localhost:4321/pricing", reuseExistingServer: false, timeout: 180_000, gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 } },
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
-    { name: "webkit", use: { browserName: "webkit" } },
+    // On CI's Linux WebKit, every page load after the first in a context spends about 13 s instantiating SQLite's
+    // WebAssembly for PowerSync (0.2-0.4 s the first time; well under a second in WebKit on macOS). Pages wait for their
+    // rows, so its steps get time for that, twice over for a sign-out and sign-in followed by a load (decision 0026).
+    { name: "webkit", use: { browserName: "webkit" }, timeout: 180_000, expect: { timeout: 45_000 } },
   ],
 });
