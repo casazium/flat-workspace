@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { BadRequest, canonical, hashOp, MAX_OPS, parseUpload } from "./parse.ts";
+import { BadRequest, canonical, hashOp, MAX_KEEP_LINKS, MAX_OPS, parseUpload } from "./parse.ts";
 
-/** The upload's request format, without a database (M2 PR 8a). */
+/** The upload's request format, without a database (M2 PRs 8a and 8b). */
 
 const meta = (opId: string, createdAt = 1_000) => JSON.stringify({ opId, createdAt });
 const op = (extra: Record<string, unknown> = {}) => ({ op: "PATCH", table: "page", id: "p1", data: { title: "x" }, metadata: meta("o1"), ...extra });
@@ -24,6 +24,16 @@ describe("positive", () => {
     expect(hashOp({ op: "PATCH", table: "page", id: "p1", data: { title: "z" } })).not.toBe(a.hash);
   });
 
+  it("takes shares and memberships, and the links a removal keeps, which count in the hash", () => {
+    const removal = (keepLinks?: string[]) =>
+      parseUpload({ installId: "i", ops: [{ op: "DELETE", table: "workspace_member", id: "u1:w1", metadata: JSON.stringify({ opId: "o1", createdAt: 1, ...(keepLinks ? { keepLinks } : {}) }) }] }).ops[0]!;
+    expect(removal(["l1", "l2"])).toMatchObject({ table: "workspace_member", keepLinks: ["l1", "l2"] });
+    expect(removal(["l1"]).hash).not.toBe(removal(["l1", "l2"]).hash);
+    expect(removal().hash).not.toBe(removal([]).hash);
+    expect(removal()).not.toHaveProperty("keepLinks");
+    expect(parseUpload({ installId: "i", ops: [op({ table: "page_share", id: "u1:p1" })] }).ops[0]!.table).toBe("page_share");
+  });
+
   it("accepts guests' rows and a DELETE without data", () => {
     const upload = parseUpload({ installId: "i", ops: [{ op: "DELETE", table: "guest_page", id: "u1:p1", metadata: meta("o1") }] });
     expect(upload.ops[0]).toMatchObject({ table: "guest_page", data: {} });
@@ -40,7 +50,7 @@ describe("negative", () => {
     ["operations that aren't a list", { installId: "i", ops: {} }],
     ["an operation that isn't an object", { installId: "i", ops: [null] }],
     ["an unknown op", { installId: "i", ops: [op({ op: "UPSERT" })] }],
-    ["an unknown table", { installId: "i", ops: [op({ table: "workspace_member" })] }],
+    ["an unknown table", { installId: "i", ops: [op({ table: "profile" })] }],
     ["a malformed id", { installId: "i", ops: [op({ id: "has space" })] }],
     ["data that isn't an object", { installId: "i", ops: [op({ data: [1] })] }],
     ["no metadata", { installId: "i", ops: [op({ metadata: undefined })] }],
@@ -51,6 +61,9 @@ describe("negative", () => {
     ["a negative time", { installId: "i", ops: [op({ metadata: meta("o", -1) })] }],
     ["a fractional time", { installId: "i", ops: [op({ metadata: meta("o", 1.5) })] }],
     ["the same op id twice", { installId: "i", ops: [op(), op()] }],
+    ["kept links that aren't a list", { installId: "i", ops: [op({ metadata: JSON.stringify({ opId: "o", createdAt: 1, keepLinks: "l1" }) })] }],
+    ["a kept link twice", { installId: "i", ops: [op({ metadata: JSON.stringify({ opId: "o", createdAt: 1, keepLinks: ["l1", "l1"] }) })] }],
+    ["a kept link that isn't an id", { installId: "i", ops: [op({ metadata: JSON.stringify({ opId: "o", createdAt: 1, keepLinks: ["a b"] }) })] }],
   ])("refuses %s", (_, body) => {
     expect(() => parseUpload(body)).toThrow(BadRequest);
   });
@@ -66,6 +79,12 @@ describe("edge cases", () => {
   it("takes ids of one and 200 characters, and refuses 201", () => {
     for (const id of ["x", "y".repeat(200)]) expect(parseUpload({ installId: "i", ops: [op({ id })] }).ops[0]!.id).toBe(id);
     expect(() => parseUpload({ installId: "i", ops: [op({ id: "z".repeat(201) })] })).toThrow(BadRequest);
+  });
+
+  it("takes exactly the most kept links, and refuses one more", () => {
+    const keep = (k: number) => op({ metadata: JSON.stringify({ opId: "o", createdAt: 1, keepLinks: Array.from({ length: k }, (_, i) => `l${i}`) }) });
+    expect(parseUpload({ installId: "i", ops: [keep(MAX_KEEP_LINKS)] }).ops[0]!.keepLinks).toHaveLength(MAX_KEEP_LINKS);
+    expect(() => parseUpload({ installId: "i", ops: [keep(MAX_KEEP_LINKS + 1)] })).toThrow(/keepLinks/);
   });
 
   it("writes canonical JSON for nested values, Unicode and undefined", () => {

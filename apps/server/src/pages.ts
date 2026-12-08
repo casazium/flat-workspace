@@ -2,12 +2,17 @@ import { notifyAccess } from "@workspace/db";
 import type pg from "pg";
 import { keyAfter } from "./order.ts";
 import { newId } from "./secrets.ts";
+import { refreshGuestRows } from "./upload/guests.ts";
+import { lockWorkspaces } from "./upload/store.ts";
 
 /**
  * The page list for M1 (docs/design/m1-editor.md, PR 4). Every function takes the caller's workspace and touches only
  * its workspace pages, so a page of another workspace, or in someone's Private section (M2 PR 8a), looks the same as
  * one that doesn't exist. Private pages are written only through the upload endpoint. Creating a page writes only its
  * row: `apps/sync` creates the body when the page is first opened.
+ *
+ * Every write runs under the workspace's access lock and brings the guest rows of the pages it changed up to date in
+ * the same transaction (M2 PR 8b), as the upload endpoint does, so a guest's view never goes stale.
  */
 export type Page = {
   id: string;
@@ -35,6 +40,24 @@ export async function listPages(pool: pg.Pool, workspaceId: string, { trashed = 
   return (await pool.query<Page>(sql, [workspaceId])).rows;
 }
 
+/** Runs `write` in a transaction under the workspace's access lock, then refreshes the guest rows of the pages it names. */
+async function withAccess<T>(pool: pg.Pool, workspaceId: string, write: (db: pg.PoolClient) => Promise<{ result: T; pages: readonly string[] }>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await lockWorkspaces(client, [workspaceId]);
+    const { result, pages } = await write(client);
+    await refreshGuestRows(client, workspaceId, pages);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function lastKey(db: pg.Pool | pg.PoolClient, workspaceId: string, parentId: string | null): Promise<string | null> {
   const found = await db.query<{ sort_key: string }>(
     `SELECT sort_key FROM app.page WHERE workspace_id = $1 AND parent_id IS NOT DISTINCT FROM $2 ORDER BY ${BYTE_ORDER} DESC LIMIT 1`,
@@ -49,29 +72,34 @@ export type Creator = string | null;
 
 /** Adds a page after its last sibling. A parent must be a page of this workspace that isn't trashed. */
 export async function createPage(pool: pg.Pool, workspaceId: string, { title = "", icon = null, parentId = null }: NewPage = {}, createdBy: Creator = null): Promise<Page> {
-  if (parentId !== null) {
-    const parent = await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'workspace' AND trashed_at IS NULL", [parentId, workspaceId]);
-    if (parent.rowCount === 0) throw new PageNotFound("parent page not found");
-  }
-  const sortKey = keyAfter(await lastKey(pool, workspaceId, parentId));
-  const created = await pool.query<Page>(
-    `INSERT INTO app.page (id, workspace_id, parent_id, title, icon, sort_key, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${COLUMNS}`,
-    [newId("p"), workspaceId, parentId, title, icon, sortKey, createdBy],
-  );
-  return created.rows[0]!;
+  return withAccess(pool, workspaceId, async (db) => {
+    if (parentId !== null) {
+      const parent = await db.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'workspace' AND trashed_at IS NULL", [parentId, workspaceId]);
+      if (parent.rowCount === 0) throw new PageNotFound("parent page not found");
+    }
+    const sortKey = keyAfter(await lastKey(db, workspaceId, parentId));
+    const created = await db.query<Page>(
+      `INSERT INTO app.page (id, workspace_id, parent_id, title, icon, sort_key, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING ${COLUMNS}`,
+      [newId("p"), workspaceId, parentId, title, icon, sortKey, createdBy],
+    );
+    const page = created.rows[0]!;
+    return { result: page, pages: [page.id] };
+  });
 }
 
 export type PageChange = { title?: string; icon?: string | null };
 
 /** Renames a page or changes its icon. Trashed pages are read-only until restored. */
 export async function updatePage(pool: pg.Pool, workspaceId: string, id: string, change: PageChange): Promise<Page> {
-  const updated = await pool.query<Page>(
-    `UPDATE app.page SET title = COALESCE($3, title), icon = CASE WHEN $4 THEN $5 ELSE icon END, updated_at = now()
-     WHERE id = $1 AND workspace_id = $2 AND scope = 'workspace' AND trashed_at IS NULL RETURNING ${COLUMNS}`,
-    [id, workspaceId, change.title ?? null, "icon" in change, change.icon ?? null],
-  );
-  if (updated.rowCount === 0) throw new PageNotFound("page not found");
-  return updated.rows[0]!;
+  return withAccess(pool, workspaceId, async (db) => {
+    const updated = await db.query<Page>(
+      `UPDATE app.page SET title = COALESCE($3, title), icon = CASE WHEN $4 THEN $5 ELSE icon END, updated_at = now()
+       WHERE id = $1 AND workspace_id = $2 AND scope = 'workspace' AND trashed_at IS NULL RETURNING ${COLUMNS}`,
+      [id, workspaceId, change.title ?? null, "icon" in change, change.icon ?? null],
+    );
+    if (updated.rowCount === 0) throw new PageNotFound("page not found");
+    return { result: updated.rows[0]!, pages: [id] };
+  });
 }
 
 /**
@@ -80,9 +108,7 @@ export async function updatePage(pool: pg.Pool, workspaceId: string, id: string,
  * is closed to everyone, so the same transaction tells apps/sync to re-check the connections to these pages.
  */
 export async function trashPage(pool: pg.Pool, workspaceId: string, id: string): Promise<string[]> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  return withAccess(pool, workspaceId, async (client) => {
     const trashed = await client.query<{ id: string }>(
       `WITH RECURSIVE tree AS (
          SELECT id FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'workspace' AND trashed_at IS NULL
@@ -95,14 +121,8 @@ export async function trashPage(pool: pg.Pool, workspaceId: string, id: string):
     if (trashed.rowCount === 0) throw new PageNotFound("page not found");
     const ids = trashed.rows.map((r) => r.id);
     await notifyAccess(client, { pages: ids });
-    await client.query("COMMIT");
-    return ids;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+    return { result: ids, pages: ids };
+  });
 }
 
 /**
@@ -110,9 +130,7 @@ export async function trashPage(pool: pg.Pool, workspaceId: string, id: string):
  * the page comes back at the top level, after the last top-level page.
  */
 export async function restorePage(pool: pg.Pool, workspaceId: string, id: string): Promise<string[]> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  return withAccess(pool, workspaceId, async (client) => {
     const found = await client.query<{ parent_trashed: boolean }>(
       `SELECT p.parent_id IS NOT NULL AND parent.trashed_at IS NOT NULL AS parent_trashed
        FROM app.page p LEFT JOIN app.page parent ON parent.id = p.parent_id
@@ -134,12 +152,7 @@ export async function restorePage(pool: pg.Pool, workspaceId: string, id: string
       const sortKey = keyAfter(await lastKey(client, workspaceId, null));
       await client.query("UPDATE app.page SET parent_id = NULL, sort_key = $2 WHERE id = $1", [id, sortKey]);
     }
-    await client.query("COMMIT");
-    return restored.rows.map((r) => r.id);
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
+    const ids = restored.rows.map((r) => r.id);
+    return { result: ids, pages: ids };
+  });
 }

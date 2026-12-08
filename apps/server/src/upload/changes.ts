@@ -1,4 +1,4 @@
-import type { Change, Code, Page } from "@workspace/access";
+import { ROLES, type Change, type Code, type Level, type Page, type Role } from "@workspace/access";
 import type { Op } from "./parse.ts";
 
 /**
@@ -56,8 +56,26 @@ function scope(value: unknown): "workspace" | "private" {
   return value;
 }
 
+/** A share's or membership's row id, `user_id:rest`, split at the first colon; user ids never hold one. */
+export function splitRowId(id: string): { userId: string; rest: string } | undefined {
+  const at = id.indexOf(":");
+  if (at <= 0 || at === id.length - 1) return undefined;
+  return { userId: id.slice(0, at), rest: id.slice(at + 1) };
+}
+
+/** The page a page or guest-row operation is about, for the upload's scope; undefined for other tables. */
+export function namedPage(op: Op): string | undefined {
+  if (op.table === "page") return op.id;
+  if (op.table === "guest_page" || op.table === "page_share") return splitRowId(op.id)?.rest;
+  return undefined;
+}
+
+/** The workspace a membership operation is about, for the upload's scope. */
+export const namedWorkspace = (op: Op): string | undefined => (op.table === "workspace_member" ? splitRowId(op.id)?.rest : undefined);
+
 /** The page an operation is about, and its columns, with a guest's row mapped to its page. */
 export function target(actor: string, op: Op): { pageId: string; data: Record<string, unknown> } {
+  if (op.keepLinks !== undefined) throw invalid("only a removal or a change of role keeps links");
   const data: Record<string, unknown> = {};
   for (const [column, value] of Object.entries(op.data)) {
     if (op.table === "guest_page" && DERIVED.has(column)) continue;
@@ -116,4 +134,60 @@ export function toChanges(actor: string, op: Op, current: Page | undefined): Cha
   if (Object.keys(update).length > 0) changes.push({ kind: "updatePage", id: pageId, ...update } as Change);
   if (trash === true && current.trashedAt === null) changes.push({ kind: "trashPage", id: pageId });
   return changes;
+}
+
+/** Columns of a row that only restate its id; a device sends them back unchanged, so they must agree and are ignored. */
+function restated(op: Op, columns: Record<string, string>, allowed: ReadonlySet<string>): Record<string, unknown> {
+  const data: Record<string, unknown> = {};
+  for (const [column, value] of Object.entries(op.data)) {
+    if (column in columns) {
+      if (value !== columns[column]) throw invalid(`${column} doesn't match the row's id`);
+      continue;
+    }
+    if (!allowed.has(column)) throw invalid(`column ${column} can't be written`);
+    data[column] = value;
+  }
+  return data;
+}
+
+function level(value: unknown): Level {
+  if (value !== "view" && value !== "edit") throw invalid("a share is view or edit");
+  return value;
+}
+
+/**
+ * A share, `user_id:page_id` (M2 PR 8b). PUT and PATCH set its level; DELETE removes it, and removing one that isn't
+ * there changes nothing. A page the writer can't see becomes a change `authorize` answers "not found", whatever else
+ * is wrong with the operation, so a refusal never says that the page exists.
+ */
+export function shareChanges(op: Op, pageVisible: boolean): Change[] {
+  if (op.keepLinks !== undefined) throw invalid("only a removal or a change of role keeps links");
+  const key = splitRowId(op.id);
+  if (key === undefined) throw new Refusal("not_found", `share ${op.id} not found`);
+  const unseen: Change = { kind: "setShare", pageId: key.rest, userId: key.userId, level: null };
+  if (!pageVisible) return [unseen];
+  if (op.op === "DELETE") return [unseen];
+  const data = restated(op, { user_id: key.userId, page_id: key.rest }, new Set(["level"]));
+  return [{ kind: "setShare", pageId: key.rest, userId: key.userId, level: level(data["level"]) }];
+}
+
+function role(value: unknown): Role {
+  if (!ROLES.includes(value as Role)) throw invalid("a role is owner, admin, member or guest");
+  return value as Role;
+}
+
+/**
+ * A membership, `user_id:workspace_id` (M2 PR 8b). PATCH changes the role; DELETE removes the person, keeping their
+ * row so re-adding them brings back their Private pages. People join only by invite, so there is no PUT. Whether the
+ * writer may see the membership at all is apply.ts's to check, against who they see in the workspace.
+ */
+export function memberChange(op: Op): Change {
+  const key = splitRowId(op.id);
+  if (key === undefined) throw new Refusal("not_found", `member ${op.id} not found`);
+  if (op.op === "PUT") throw invalid("people join a workspace by invite");
+  const keepLinks = op.keepLinks === undefined ? {} : { keepLinks: op.keepLinks };
+  if (op.op === "DELETE") return { kind: "setRole", workspaceId: key.rest, userId: key.userId, role: null, ...keepLinks };
+  const data = restated(op, { user_id: key.userId, workspace_id: key.rest }, new Set(["role"]));
+  if (!("role" in data)) throw invalid("nothing to change");
+  return { kind: "setRole", workspaceId: key.rest, userId: key.userId, role: role(data["role"]), ...keepLinks };
 }

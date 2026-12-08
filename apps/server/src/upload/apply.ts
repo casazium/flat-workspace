@@ -8,6 +8,7 @@ import {
   MAX_GUEST_ROWS_PER_CHANGE,
   pageAccess,
   viewOf,
+  visibleMembers,
   type AccessView,
   type Change,
   type Code,
@@ -15,12 +16,12 @@ import {
   type World,
 } from "@workspace/access";
 import type pg from "pg";
-import { Refusal, target, toChanges } from "./changes.ts";
+import { memberChange, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, target, toChanges } from "./changes.ts";
 import type { Op, Upload } from "./parse.ts";
 import { flush, guestRowsOf, guestTotals, loadWorld, lockWorkspaces, scopeOf } from "./store.ts";
 
 /**
- * The write endpoint's core (docs/design/m2-sync.md, "Writes"; M2 PR 8a), for page writes. One transaction per
+ * The write endpoint's core (docs/design/m2-sync.md, "Writes"; M2 PRs 8a and 8b), for pages, shares and memberships. One transaction per
  * request. Under the access locks of the workspaces the upload touches, each operation is checked and applied in
  * memory by `packages/access`, the same rules apps/sync uses, and the result is written back at the end (store.ts).
  * An operation that is refused leaves nothing behind, so it needs no savepoint: only what passed is written.
@@ -153,17 +154,35 @@ async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Ch
   w.view = nextView;
 }
 
-/** The page an operation names, if the writer can see it: a page they can't see must look like one that doesn't exist. */
-function visible(w: Working, actor: string, op: Op) {
-  const { pageId } = target(actor, op);
+/** The page, if the writer can see it: a page they can't see must look like one that doesn't exist. */
+function visiblePage(w: Working, actor: string, pageId: string) {
   const page = w.view.page(pageId);
   return page !== undefined && pageAccess(w.view, actor, pageId) !== "none" ? page : undefined;
+}
+
+/** The changes an operation makes, from whichever table it writes. */
+function changesOf(w: Working, actor: string, op: Op): Change[] {
+  switch (op.table) {
+    case "page":
+    case "guest_page":
+      return toChanges(actor, op, visiblePage(w, actor, target(actor, op).pageId));
+    case "page_share":
+      return shareChanges(op, visiblePage(w, actor, splitRowId(op.id)?.rest ?? "") !== undefined);
+    case "workspace_member": {
+      // A membership the writer doesn't see (a guest looking at another guest, or anyone outside the workspace) is
+      // as unknown to them as one that doesn't exist, whatever the operation says.
+      const key = splitRowId(op.id);
+      const seen = key !== undefined && visibleMembers(w.view.members(key.rest), actor).some((m) => m.userId === key.userId);
+      if (!seen) throw new Refusal("not_found", `member ${op.id} not found`);
+      return [memberChange(op)];
+    }
+  }
 }
 
 async function applyOp(db: pg.ClientBase, w: Working, actor: string, op: Op, taken: ReadonlySet<string>, stamp: string): Promise<Result> {
   const saved = mark(w);
   try {
-    const changes = toChanges(actor, op, visible(w, actor, op));
+    const changes = changesOf(w, actor, op);
     for (const change of changes) {
       // An id in use where the writer can't see it, in a workspace this upload didn't load, is "not found" too.
       if (change.kind === "createPage" && taken.has(change.page.id) && !w.view.page(change.page.id) && !w.deleted.has(change.page.id)) {
@@ -193,8 +212,11 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
   const { db, count } = counting(client);
   try {
     await db.query("BEGIN");
-    const named = upload.ops.map((op) => (op.table === "page" ? op.id : op.id.slice(op.id.indexOf(":") + 1)));
-    const created = upload.ops.flatMap((op) => (op.op === "PUT" && typeof op.data["workspace_id"] === "string" ? [op.data["workspace_id"]] : []));
+    const named = upload.ops.flatMap((op) => namedPage(op) ?? []);
+    const created = upload.ops.flatMap((op) => {
+      const workspace = namedWorkspace(op) ?? (op.op === "PUT" ? op.data["workspace_id"] : undefined);
+      return typeof workspace === "string" ? [workspace] : [];
+    });
     const { workspaces, taken } = await scopeOf(db, actor, named, created);
     await lockWorkspaces(db, workspaces);
 
