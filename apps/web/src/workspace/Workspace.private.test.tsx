@@ -39,7 +39,7 @@ const privateLinks = () => within(privateSection()).queryAllByRole("link").map((
 const workspaceLinks = () =>
   within(sidebar())
     .queryAllByRole("link")
-    .filter((a) => !privateSection().contains(a))
+    .filter((a) => a.getAttribute("href")?.startsWith("/p/") === true && !privateSection().contains(a))
     .map((a) => a.textContent);
 const switcher = () => screen.queryByRole("combobox", { name: "Workspace" }) as HTMLSelectElement | null;
 

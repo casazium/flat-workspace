@@ -37,6 +37,30 @@ describe("positive", () => {
   });
 });
 
+describe("positive, members (M2 PR 11a)", () => {
+  const people: Record<string, string> = { "u_2:w_1": "Bo" };
+  const nameOf = (id: string) => people[id];
+  const m = (over: Partial<Unsaved> = {}) => u({ table: "workspace_member", rowId: "u_2:w_1", data: { role: "admin" }, ...over });
+
+  it("says what each membership change was, by the person's name and the role's words", () => {
+    expect(describeUnsaved(m(), titleOf, nameOf)).toBe("Making Bo an admin");
+    expect(describeUnsaved(m({ data: { role: "owner" } }), titleOf, nameOf)).toBe("Making Bo an owner");
+    expect(describeUnsaved(m({ data: { role: "member" } }), titleOf, nameOf)).toBe("Making Bo a member");
+    expect(describeUnsaved(m({ data: { role: "guest" } }), titleOf, nameOf)).toBe("Making Bo a guest");
+    expect(describeUnsaved(m({ op: "DELETE", data: {} }), titleOf, nameOf)).toBe("Removing Bo from the workspace");
+  });
+
+  it("says why, in words about a person where a page's words would be wrong", () => {
+    expect(unsavedReason(m({ status: "rejected:not_found" }))).toBe("They aren't in the workspace any more.");
+    expect(unsavedReason(m({ status: "skipped:dependency" }))).toBe("An earlier change to the same person wasn't saved.");
+    expect(unsavedReason(m({ status: "rejected:last_owner" }))).toBe("A workspace needs an owner.");
+    expect(unsavedReason(m({ status: "rejected:forbidden" }))).toBe("You can't make this change.");
+    expect(unsavedReason(m({ status: "rejected:too_large" }))).toBe("The change is too large.");
+    // A page's not_found keeps its own words.
+    expect(unsavedReason(u({ status: "rejected:not_found" }))).toBe("The page isn't in the workspace any more.");
+  });
+});
+
 describe("negative", () => {
   it("says a status it doesn't know is a refusal, rather than reading words off the object's prototype", () => {
     expect(unsavedReason(u({ status: "conflict" }))).toBe("The server refused it (conflict).");
@@ -48,6 +72,18 @@ describe("negative", () => {
     expect(describeUnsaved(u({ rowId: "p_gone", data: { title: "x" } }), titleOf)).toBe("Renaming a page to “x”");
     expect(describeUnsaved(u({ table: "page_share", rowId: "u_2:p_a" }), titleOf)).toBe("A change to a page");
     expect(describeUnsaved(u({ data: { icon: "🧪" } }), titleOf)).toBe("A change to “Alpha”");
+  });
+});
+
+describe("negative, members", () => {
+  it("calls a person the device no longer holds, or one without a name, \"someone\", and a role it doesn't know a change to their membership", () => {
+    const m = (over: Partial<Unsaved> = {}) => u({ table: "workspace_member", rowId: "u_9:w_1", data: { role: "admin" }, ...over });
+    expect(describeUnsaved(m(), titleOf)).toBe("Making someone an admin");
+    expect(describeUnsaved(m({ op: "DELETE" }), titleOf, () => "  ")).toBe("Removing someone from the workspace");
+    expect(describeUnsaved(m({ data: { role: "superuser" } }), titleOf, () => "Bo")).toBe("A change to Bo's membership");
+    expect(describeUnsaved(m({ data: { role: "constructor" } }), titleOf, () => "Bo")).toBe("A change to Bo's membership");
+    expect(describeUnsaved(m({ data: {} }), titleOf, () => "Bo")).toBe("A change to Bo's membership");
+    expect(unsavedReason(m({ status: "constructor" }))).toBe("The server refused it (constructor).");
   });
 });
 

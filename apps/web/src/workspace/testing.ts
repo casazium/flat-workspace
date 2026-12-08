@@ -96,6 +96,11 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     },
     redeemInvite: async () => ({ workspace: { id: "w_1", name: "Studio" }, role: "member" as const }),
     syncToken: () => scoped(() => "token"),
+    createInvite: (role: string) =>
+      scoped(() => {
+        calls.push(`invite ${workspace} ${role}`);
+        return { invite: { id: `i_${calls.length}`, role, expiresAt: "2026-12-15T00:00:00.000Z" }, link: `http://localhost:4320/invite#secret-${calls.length}` };
+      }),
     powersyncToken: async () => (current === null ? refuse(401, "sign in first") : { token: "ps-token", expiresAt: "2026-12-09T00:00:00Z" }),
   };
   return api as unknown as FakeApi;

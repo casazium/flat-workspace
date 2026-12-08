@@ -7,10 +7,13 @@ import { E2E_DATABASE_URL, E2E_MAIL_FILE } from "./stack.ts";
 const root = new URL("../../../", import.meta.url).pathname;
 const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321" };
 
-/** A new workspace and an account invite to it, made with the server's admin command. Returns the invite's path. */
-export function newWorkspace(seed = false, name = "E2E Studio"): { workspaceId: string; invite: string } {
+/**
+ * A new workspace and an account invite to it, made with the server's admin command. Returns the invite's path. The
+ * invite's role is member unless `role` says otherwise (an owner, for the members screen).
+ */
+export function newWorkspace(seed = false, name = "E2E Studio", role: "owner" | "member" = "member"): { workspaceId: string; invite: string } {
   const workspaceId = `w_e2e_${randomBytes(4).toString("hex")}`;
-  const out = execFileSync("node", ["src/admin/bin.ts", "invite", workspaceId, ...name.split(" "), "--uses", "10", "--role", "member"], { cwd: `${root}apps/server`, env, encoding: "utf8" });
+  const out = execFileSync("node", ["src/admin/bin.ts", "invite", workspaceId, ...name.split(" "), "--uses", "10", "--role", role], { cwd: `${root}apps/server`, env, encoding: "utf8" });
   const link = /link:\s+(\S+)/.exec(out)?.[1];
   if (link === undefined) throw new Error(`no invite link in: ${out}`);
   if (seed) execFileSync("node", ["src/seed/bin.ts", workspaceId], { cwd: `${root}apps/sync`, env, encoding: "utf8" });

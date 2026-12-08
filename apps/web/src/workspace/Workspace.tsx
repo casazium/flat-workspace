@@ -1,13 +1,14 @@
 import { schemaFingerprint } from "@workspace/editor";
 import { RefStore } from "@workspace/editor/tiptap";
 import { localName, notSchema, ofUser, ofUserNotIn, type LocalServices } from "../offline/local.ts";
-import type { TrashedPage, WorkspaceRow } from "../rows/queries.ts";
+import type { MemberRow, TrashedPage, WorkspaceRow } from "../rows/queries.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ApiError, type Api, type Me, type Page, type Role } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
+import { Members } from "./Members.tsx";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 import { describeUnsaved, unsavedReason } from "./unsaved.ts";
@@ -20,7 +21,8 @@ import { describeUnsaved, unsavedReason } from "./unsaved.ts";
  *
  * Members also have a Private section, pages only they can see (10c), and an account in more than one workspace
  * switches between them from the sidebar. Every workspace's rows are in the one database of the signed-in person, so a
- * switch changes only which workspace is read, and works offline.
+ * switch changes only which workspace is read, and works offline. Owners and admins manage members at "/members" (11a),
+ * and the app follows the person's own role as their membership row changes.
  */
 /** `local` keeps a copy of each page on this device (step 8); without it, pages load from the server only. */
 /** `signInError`: the code Google sign-in came back with, if it failed (M2 PR 7). */
@@ -41,6 +43,8 @@ type Load =
   | { state: "ready"; me: Me; role: Role; offline?: boolean };
 
 export const pagePath = (id: string) => `/p/${encodeURIComponent(id)}`;
+/** The members screen, for owners and admins (M2 PR 11a). */
+export const MEMBERS_PATH = "/members";
 export function pageIdOf(path: string): string | null {
   if (!path.startsWith("/p/")) return null;
   try {
@@ -68,6 +72,8 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const [privatePages, setPrivatePages] = useState<Page[]>([]);
   // Every workspace this account is in, as the device's rows have them, for switching.
   const [workspaces, setWorkspaces] = useState<WorkspaceRow[]>([]);
+  // Everyone in this workspace, for the members screen and for naming people in the "couldn't save" list.
+  const [members, setMembers] = useState<MemberRow[]>([]);
   const [trash, setTrash] = useState<TrashedPage[] | null>(null);
   const [synced, setSynced] = useState(false);
   // Still in the workspace, as the device's rows tell after each full sync.
@@ -165,7 +171,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     if (rows === null || userId === null || workspaceId === null) return;
     let live = true;
     const read = async () => {
-      const [list, mine, people, gone, all, made, refused] = await Promise.all([
+      const [list, mine, people, gone, all, made, refused, everyone] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
         rows.people(workspaceId),
@@ -173,9 +179,14 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
         rows.workspaces(userId),
         rows.creating(),
         rows.unsaved(),
+        rows.members(workspaceId),
       ]);
       if (!live) return;
-      const inWorkspace = all.some((w) => w.id === workspaceId);
+      const current = all.find((w) => w.id === workspaceId);
+      const inWorkspace = current !== undefined;
+      // A role changed elsewhere (or by this person, refused or not) reaches the device as their membership row.
+      if (current !== undefined) setLoad((l) => (l.state === "ready" && l.me.workspace.id === workspaceId && l.role !== current.role ? { ...l, role: current.role } : l));
+      setMembers(everyone);
       setPages(list);
       setPrivatePages(mine);
       setWorkspaces(all);
@@ -225,6 +236,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     // Nothing of the last workspace shows while this one's rows are read.
     setPages([]);
     setPrivatePages([]);
+    setMembers([]);
     setTrash(null);
     setMember(true);
     api.useWorkspace(to.id);
@@ -339,6 +351,9 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const openPrivate = selected === null ? undefined : privatePages.find((p) => p.id === selected);
   const open = selected === null ? undefined : (pages.find((p) => p.id === selected) ?? openPrivate);
   const waiting = selected !== null && open === undefined && !synced;
+  const manager = load.role === "owner" || load.role === "admin";
+  const showingMembers = path === MEMBERS_PATH;
+  const nameOf = (id: string) => members.find((m) => m.id === id)?.name;
   const titleOf = (id: string) => (pages.find((p) => p.id === id) ?? privatePages.find((p) => p.id === id) ?? trash?.find((p) => p.id === id))?.title;
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
   const switcher = workspaces.length > 1 && workspaces.some((w) => w.id === load.me.workspace.id);
@@ -388,6 +403,19 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
               Trash
             </button>
           ) : null}
+          {manager ? (
+            <a
+              href={MEMBERS_PATH}
+              className="link"
+              aria-current={showingMembers ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(MEMBERS_PATH);
+              }}
+            >
+              Members
+            </a>
+          ) : null}
           <button type="button" className="link" onClick={signOut}>
             Sign out
           </button>
@@ -412,9 +440,9 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             <ul>
               {unsaved.map((u) => (
                 <li key={u.id}>
-                  <span>{describeUnsaved(u, titleOf)}</span>
+                  <span>{describeUnsaved(u, titleOf, nameOf)}</span>
                   <span className="reason">{unsavedReason(u)}</span>
-                  <button type="button" className="link" onClick={dismiss(u.id)} aria-label={`Dismiss: ${describeUnsaved(u, titleOf)}`}>
+                  <button type="button" className="link" onClick={dismiss(u.id)} aria-label={`Dismiss: ${describeUnsaved(u, titleOf, nameOf)}`}>
                     Dismiss
                   </button>
                 </li>
@@ -443,7 +471,21 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             {error}
           </p>
         )}
-        {selected === null ? (
+        {showingMembers ? (
+          manager ? (
+            <Members
+              workspaceName={load.me.workspace.name}
+              members={members}
+              me={{ id: load.me.user.id, role: load.role }}
+              onSetRole={(id, role) => act(async () => void (await rows?.memberWrites.setRole(id, role)))()}
+              onRemove={(id) => act(async () => void (await rows?.memberWrites.remove(id)))()}
+              createInvite={(role) => api.createInvite(role)}
+              {...(typeof navigator !== "undefined" && navigator.clipboard !== undefined ? { copy: (text: string) => navigator.clipboard.writeText(text) } : {})}
+            />
+          ) : (
+            <p className="empty">Only the workspace's owners and admins manage its members.</p>
+          )
+        ) : selected === null ? (
           <p className="empty">{pages.length === 0 ? (synced || load.offline === true ? "No pages yet. Create one to start writing." : "Loading pages…") : "Pick a page, or create a new one."}</p>
         ) : waiting ? (
           <p className="empty">Opening…</p>

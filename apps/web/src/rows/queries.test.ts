@@ -84,6 +84,22 @@ describe("positive", () => {
     ]);
   });
 
+  it("lists a workspace's members for the members screen: owners, admins, members, then guests, each by name (M2 PR 11a)", async () => {
+    const rows = sqliteRows();
+    member(rows, "w_1", "u_g", "guest", "Zed");
+    member(rows, "w_1", "u_m2", "member", "Bo");
+    member(rows, "w_1", "u_m1", "member", "Al");
+    member(rows, "w_1", "u_a", "admin", "Cy");
+    member(rows, "w_1", "u_o", "owner", "Dee");
+    expect(await rows.members("w_1")).toEqual([
+      { id: "m_w_1_u_o", userId: "u_o", name: "Dee", role: "owner" },
+      { id: "m_w_1_u_a", userId: "u_a", name: "Cy", role: "admin" },
+      { id: "m_w_1_u_m1", userId: "u_m1", name: "Al", role: "member" },
+      { id: "m_w_1_u_m2", userId: "u_m2", name: "Bo", role: "member" },
+      { id: "m_w_1_u_g", userId: "u_g", name: "Zed", role: "guest" },
+    ]);
+  });
+
   it("names the workspace's people and M1's members for mentions", async () => {
     const rows = sqliteRows();
     member(rows, "w_1", "u_1", "owner", "Ada");
@@ -136,6 +152,14 @@ describe("negative", () => {
     expect(await rows.workspaces("u_1")).toEqual([]);
   });
 
+  it("lists nobody from another workspace, and leaves out a membership with a role it doesn't know", async () => {
+    const rows = sqliteRows();
+    member(rows, "w_2", "u_x", "owner", "Elsewhere");
+    member(rows, "w_1", "u_y", "superuser", "Odd");
+    member(rows, "w_1", "u_z", "member", "Kept");
+    expect((await rows.members("w_1")).map((m) => m.userId)).toEqual(["u_z"]);
+  });
+
   it("names nobody from another workspace, and leaves out a person whose name hasn't arrived", async () => {
     const rows = sqliteRows();
     member(rows, "w_2", "u_3", "member", "Elsewhere");
@@ -159,6 +183,19 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("lists a member whose name hasn't arrived with an empty name, after the named ones of their role, and an empty workspace as empty", async () => {
+    const rows = sqliteRows();
+    expect(await rows.members("w_1")).toEqual([]);
+    member(rows, "w_1", "u_b", "member");
+    member(rows, "w_1", "u_a", "member");
+    member(rows, "w_1", "u_n", "member", "日本語 🧪");
+    expect(await rows.members("w_1")).toEqual([
+      { id: "m_w_1_u_n", userId: "u_n", name: "日本語 🧪", role: "member" },
+      { id: "m_w_1_u_a", userId: "u_a", name: "", role: "member" },
+      { id: "m_w_1_u_b", userId: "u_b", name: "", role: "member" },
+    ]);
+  });
+
   it("hides a Private subtree under a trashed Private page until it is restored, and reads an empty Private section as empty", async () => {
     const rows = sqliteRows();
     expect(await rows.privatePages("w_1")).toEqual([]);

@@ -2,7 +2,7 @@ import type { PowerSyncDatabase } from "@powersync/node";
 import { FIRST_KEY } from "@workspace/schema/order";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { queueDb } from "./queue-testing.ts";
-import { dismissUnsaved, metadata, pageWrites, randomId, readQueue, recordUnsaved, type Unsaved } from "./writes.ts";
+import { dismissUnsaved, memberWrites, metadata, pageWrites, randomId, readQueue, recordUnsaved, type Unsaved } from "./writes.ts";
 
 /** Page writes on PowerSync's real queue (M2 PR 10b): what each write queues, with what metadata, and nothing else. */
 let q: Awaited<ReturnType<typeof queueDb>>;
@@ -32,6 +32,12 @@ async function serverPage(id: string, over: Record<string, string | null> = {}) 
   await db.execute(`INSERT INTO page (id, ${Object.keys(row).join(", ")}) VALUES (?, ${Object.keys(row).map(() => "?").join(", ")})`, [id, ...Object.values(row)]);
   await q.drain();
 }
+/** A membership as the server sent it, keyed `user:workspace`. */
+async function serverMember(userId: string, role = "member", workspaceId = "w_1") {
+  await db.execute("INSERT INTO workspace_member (id, workspace_id, user_id, role) VALUES (?, ?, ?, ?)", [`${userId}:${workspaceId}`, workspaceId, userId, role]);
+  await q.drain();
+}
+const members = () => memberWrites(db, options);
 const refusal = (over: Partial<Unsaved> = {}): Unsaved => ({ id: "o_9", table: "page", rowId: "p_1", op: "PATCH", data: { title: "x" }, status: "rejected:forbidden", reason: "no", at: "2026-12-08T00:00:00.000Z", ...over });
 
 describe("positive", () => {
@@ -107,7 +113,33 @@ describe("positive", () => {
   });
 });
 
+describe("positive, members (M2 PR 11a)", () => {
+  it("queues a role change as a PATCH of the role alone, and a removal as a DELETE, each with its own opId", async () => {
+    await serverMember("u_2");
+    await serverMember("u_3", "guest");
+    await members().setRole("u_2:w_1", "admin");
+    await members().remove("u_3:w_1");
+    const meta = { opId: expect.stringMatching(/^o_/), createdAt: 1_765_000_000_000 };
+    const out = await queued();
+    expect(out).toEqual([
+      { op: "PATCH", table: "workspace_member", id: "u_2:w_1", data: { role: "admin" }, metadata: meta },
+      { op: "DELETE", table: "workspace_member", id: "u_3:w_1", data: undefined, metadata: meta },
+    ]);
+    expect((out[0]!.metadata as { opId: string }).opId).not.toBe((out[1]!.metadata as { opId: string }).opId);
+    // The device shows each change at once; the server's answer replaces it at the next sync.
+    expect(await db.getAll("SELECT id, role FROM workspace_member ORDER BY id")).toEqual([{ id: "u_2:w_1", role: "admin" }]);
+  });
+});
+
 describe("negative", () => {
+  it("queues nothing for a membership the device doesn't hold, or a role someone already has", async () => {
+    await serverMember("u_2", "admin");
+    await members().setRole("u_9:w_1", "owner");
+    await members().remove("u_9:w_1");
+    await members().setRole("u_2:w_1", "admin");
+    expect(await queued()).toEqual([]);
+  });
+
   it("keeps a subpage in its parent's section whatever is asked, as the server requires (M2 PR 10c)", async () => {
     await serverPage("p_w");
     await serverPage("p_mine", { scope: "private" });
@@ -140,6 +172,18 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("queues a role change then a removal of the same person in order, and a second removal not at all", async () => {
+    await serverMember("u_2");
+    const m = members();
+    await m.setRole("u_2:w_1", "guest");
+    await m.remove("u_2:w_1");
+    await m.remove("u_2:w_1");
+    expect((await queued()).map((c) => [c.op, c.data])).toEqual([
+      ["PATCH", { role: "guest" }],
+      ["DELETE", undefined],
+    ]);
+  });
+
   it("puts a subpage whose parent the device doesn't hold in the section asked for, and orders both sections' top-level pages as one", async () => {
     await serverPage("p_w", { sort_key: "a0003" });
     await serverPage("p_mine", { scope: "private", sort_key: "a0007" });

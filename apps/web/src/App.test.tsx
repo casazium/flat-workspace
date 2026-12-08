@@ -22,6 +22,9 @@ describe("positive", () => {
     expect(await screen.findByText("Studio")).toBeTruthy();
     view.rerender(<App path="/invite" search="" hash="#SECRET" services={s} />);
     expect((await screen.findByRole("heading")).textContent).toBe("Join Studio");
+    // The members screen is the workspace's too (M2 PR 11a); this account is a member, so it says who manages members.
+    view.rerender(<App path="/members" search="" services={s} />);
+    expect(await screen.findByText("Only the workspace's owners and admins manage its members.")).toBeTruthy();
     view.rerender(<App path="/pricing" search="" />);
     expect(screen.getAllByRole("heading")[0]!.textContent).toBeTruthy();
     expect(screen.queryByText("Studio")).toBeNull();
@@ -41,6 +44,9 @@ describe("positive", () => {
 describe("negative", () => {
   it("shows not found for unknown paths, and for workspace paths without services", () => {
     render(<App path="/nope" search="" />);
+    expect(screen.getByRole("heading").textContent).toBe("Page not found");
+    cleanup();
+    render(<App path="/members/x" search="" services={services()} />);
     expect(screen.getByRole("heading").textContent).toBe("Page not found");
     cleanup();
     render(<App path="/" search="" />);
