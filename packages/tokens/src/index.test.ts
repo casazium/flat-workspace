@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { AUDIENCE, bearer, checkSecret, DEV_SECRET, issueToken, MAX_LIFETIME_S, MAX_NAME_UNITS, TokenError, verifyToken } from "./index.ts";
+import { AUDIENCE, bearer, checkSecret, DEV_SECRET, issueToken, MAX_LIFETIME_S, MAX_NAME_UNITS, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "./index.ts";
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 const secret = DEV_SECRET;
@@ -42,6 +42,11 @@ describe("negative", () => {
     const [h, , s] = issue().split(".");
     expect(() => verify(`${h}.${Buffer.from(JSON.stringify({ ...valid, sub: "u_mallory" })).toString("base64url")}.${s}`)).toThrow("bad signature");
     expect(() => verify(issue(alice, { audience: "other" }))).toThrow("wrong audience");
+    // A token for PowerSync's rows can't open page bodies, and one for page bodies can't sync rows.
+    expect(POWERSYNC_AUDIENCE).not.toBe(AUDIENCE);
+    expect(() => verify(issue(alice, { audience: POWERSYNC_AUDIENCE }))).toThrow("wrong audience");
+    expect(() => verify(issue(), { audience: POWERSYNC_AUDIENCE })).toThrow("wrong audience");
+    expect(verify(issue(alice, { audience: POWERSYNC_AUDIENCE }), { audience: POWERSYNC_AUDIENCE }).aud).toBe(POWERSYNC_AUDIENCE);
     expect(() => verify(issue(alice, { lifetimeS: 60 }), { now: NOW + 61_000 })).toThrow("expired");
   });
 

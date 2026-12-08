@@ -66,8 +66,9 @@ pnpm boundaries      # only packages/editor, apps/web and spikes/ import the edi
 pnpm typecheck       # tsc --noEmit in every package
 pnpm license-audit   # fails on licenses outside the allowlist and on @tiptap-pro packages
 pnpm clean-room      # fails on Notion technology
-docker compose -f spikes/row-sync/docker-compose.yml up -d --wait   # local Postgres for db and sync tests
+docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres powersync   # local Postgres (and the spike's PowerSync)
 pnpm --filter @workspace/db migrate                                  # apply migrations to DATABASE_URL
+docker compose -f spikes/row-sync/docker-compose.yml up -d --wait powersync-app   # the product's PowerSync on :8090, after migrating
 pnpm --filter @workspace/sync dev                                    # page-body service on :4322 (development secret)
 pnpm --filter @workspace/server dev                                  # API on :4323 (development secret)
 pnpm --filter @workspace/server admin invite w_demo Demo --role owner  # create a workspace and print an invite link; sign-in codes go to a mail file in development

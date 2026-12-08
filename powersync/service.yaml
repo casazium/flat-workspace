@@ -1,0 +1,34 @@
+# The PowerSync service for flat-workspace (docs/design/m2-sync.md, "Rows"; M2 PR 9a). Settings that differ between
+# development, CI and deployments come from the environment; nothing secret is in this file.
+replication:
+  connections:
+    - type: postgresql
+      uri: !env PS_DATA_SOURCE_URI
+      sslmode: !env PS_DATA_SOURCE_SSLMODE
+
+storage:
+  type: postgresql
+  uri: !env PS_STORAGE_SOURCE_URI
+  sslmode: !env PS_STORAGE_SSLMODE
+
+port: 8080
+
+sync_config:
+  path: sync-config.yaml
+
+# Clients present the HS256 token apps/server issues for PowerSync (packages/tokens, audience flat-workspace-powersync),
+# signed with TOKEN_SECRET. PS_JWT_KEY is that secret, base64url-encoded.
+client_auth:
+  jwks:
+    keys:
+      - kty: oct
+        alg: HS256
+        kid: m1
+        k: !env PS_JWT_KEY
+  audience: ["flat-workspace-powersync"]
+
+api:
+  tokens: [!env PS_API_TOKEN]
+
+telemetry:
+  disable_telemetry_sharing: true

@@ -1,6 +1,6 @@
 {
   "$schema": "https://turborepo.com/schema.json",
-  "globalDependencies": ["vitest.shared.ts", "tsconfig.base.json", ".nvmrc", "spikes/row-sync/docker-compose.yml"],
+  "globalDependencies": ["vitest.shared.ts", "tsconfig.base.json", ".nvmrc", "spikes/row-sync/docker-compose.yml", "spikes/row-sync/db/**", "powersync/**"],
   "tasks": {
     "fingerprint": {
       "dependsOn": ["^fingerprint"],

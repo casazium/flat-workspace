@@ -122,7 +122,7 @@ PowerSync allows a user 1,000 parameter-query results, and over the limit the us
 - **Keyed on the user, one bucket each:**
   - `guest_page`;
   - the user's own `workspace_member` and `profile` rows;
-  - `page` rows in their Private section (`owner_id = auth.user_id()`).
+  - `page` rows in their Private section (`owner_id = auth.user_id()`), in workspaces they haven't been removed from (`owner_removed`, kept by a trigger; [decision 0023](../decisions/0023-powersync-streams.md)).
 
 In PR 2, 990 workspaces synced in 749 ms, and 1,001 failed. The server caps a user at **500 workspaces**: redeeming an invite past the cap is refused.
 
@@ -252,7 +252,14 @@ Each leaves the repository buildable and tested, with positive, negative and edg
      - Redeeming an invite takes the workspace's access lock after the account's, and a returning guest's kept shares rebuild their guest rows in the same transaction. The 500-workspace cap was already enforced in 5a.
      - The server deletes removed members' Private pages daily, one workspace at a time under its access lock.
      - The concurrent test runs random pairs from every writer, released together from behind a held lock, and checks the oracle and the tree after each. Removing the lock from any writer fails a test.
-9. **PowerSync in the stack:** Sync Streams, the explicit publication and replication role, the `/powersync` route in Caddy, Coolify and Vite, the service in `deploy/staging` and `deploy/coolify`, the end-to-end CI job on the compose file, and scheduled compaction and defragmentation with their metric. Integration tests run the real service, as spike B's did.
+9. **PowerSync in the stack,** in three parts:
+   - **9a, streams.** Sync Streams, the explicit publication and replication role, the PowerSync token, and the product's PowerSync service in the compose file for development and CI. Integration tests run the real service, as spike B's did. Built (2026-12-07), with [decision 0023](../decisions/0023-powersync-streams.md):
+     - The streams are in `powersync/`. `profile` and `page_share` reach a workspace's bucket through a join, because PowerSync 1.29 lets a query return one table's columns and lets joins only filter.
+     - A removed member's Private pages leave their devices through a flag on the page, `owner_removed`, kept by triggers, so `own_rows` stays one bucket per user.
+     - PowerSync's publication is always named `powersync`, and it copies tables only when it first starts or when its streams change. So it starts after migrating, and a migration that publishes a table ships with a change to the streams.
+     - `POST /api/powersync/token` names only the account, with its own audience.
+   - **9b, routes and deployments.** The `/powersync` route in Caddy, Coolify and Vite, with the content security policy for its WebAssembly; the service and the replication role's login in `deploy/staging` and `deploy/coolify`; and the end-to-end CI job on the compose file.
+   - **9c, compaction.** Scheduled compaction and defragmentation, with their metric on the health endpoint, and the churn test.
 10. **The client on synced rows,** in three parts:
     - **10a.** `@powersync/web` in `apps/web`, read-only: the sidebar, links, mentions and trash from the local database; purge by reconciliation; the snapshot keyed per user.
     - **10b.** Writes through the queue, the connector and its 401 handling, and the "couldn't save" list.

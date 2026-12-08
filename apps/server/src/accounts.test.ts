@@ -1,6 +1,6 @@
 import { MAX_WORKSPACES_PER_USER } from "@workspace/access";
 import { testDatabase } from "@workspace/db/testing";
-import { DEV_SECRET, verifyToken } from "@workspace/tokens";
+import { AUDIENCE, DEV_SECRET, POWERSYNC_AUDIENCE, verifyToken } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CODES_PER_HOUR, redeem } from "./accounts.ts";
@@ -148,6 +148,22 @@ describe("positive", () => {
     expect(await names(owner)).toEqual(["Gina", "Gus", "Olive"]);
   });
 
+  it("issues a PowerSync token naming only the account, with its own audience, to members and guests alike", async () => {
+    await guestWorkspace("w_tokens");
+    for (const role of ["member", "guest"] as const) {
+      const browser = new Browser();
+      await join(browser, nextEmail(role), (await inviteSecret("w_tokens", role)).secret, `Pat ${role}`);
+      const res = await browser.call("POST", "/api/powersync/token");
+      expect(res.statusCode).toBe(200);
+      const { token, expiresAt } = res.json<{ token: string; expiresAt: string }>();
+      const claims = verifyToken(token, { secret: DEV_SECRET, audience: POWERSYNC_AUDIENCE });
+      expect(claims).toEqual(expect.objectContaining({ sub: await userId(browser), name: `Pat ${role}` }));
+      expect(claims).not.toHaveProperty("ws");
+      expect(Date.parse(expiresAt)).toBe(claims.exp * 1000);
+      expect(() => verifyToken(token, { secret: DEV_SECRET, audience: AUDIENCE })).toThrow("wrong audience");
+    }
+  });
+
   it("uses M1's page routes in the workspace named by the header, and issues sync tokens for it", async () => {
     const browser = new Browser();
     await join(browser, nextEmail(), (await inviteSecret("w_two")).secret, "Grace");
@@ -275,6 +291,17 @@ describe("negative", () => {
     expect((await browser.call("POST", "/api/auth/sign-in/email-otp", { email, otp: "12345678", name: "Mallory", image: "x" })).statusCode).toBe(400);
     const form = await app.inject({ method: "POST", url: "/api/auth/sign-in/email-otp", headers: { "content-type": "application/x-www-form-urlencoded", "x-real-ip": nextIp() }, payload: `email=${email}&otp=12345678` });
     expect(form.statusCode).toBe(415);
+  });
+
+  it("refuses a PowerSync token without a session, and to an account that hasn't joined a workspace", async () => {
+    expect((await new Browser().call("POST", "/api/powersync/token")).statusCode).toBe(401);
+    const browser = new Browser();
+    const email = nextEmail("nameless");
+    await browser.call("POST", "/api/invites/start", { invite: (await inviteSecret("w_one")).secret });
+    await signIn(browser, email);
+    const res = await browser.call("POST", "/api/powersync/token");
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({ error: "join a workspace first" });
   });
 
   it("keeps M1's page routes and invites closed to guests, who read pages from synced rows instead", async () => {
@@ -512,6 +539,15 @@ describe("edge cases", () => {
     expect((await guest.call("POST", "/api/invites/redeem", {})).json()).toMatchObject({ role: "member" });
     expect(await guestPages(id)).toEqual([]);
     expect((await guest.call("GET", "/api/pages", undefined, ws("w_return"))).statusCode).toBe(200);
+  });
+
+  it("still issues a PowerSync token after the account is removed from every workspace, for the device to empty itself", async () => {
+    const browser = new Browser();
+    await join(browser, nextEmail("leaver"), (await inviteSecret("w_two")).secret, "Lee");
+    await pool.query("UPDATE app.workspace_member SET removed_at = now() WHERE user_id = $1", [await userId(browser)]);
+    const res = await browser.call("POST", "/api/powersync/token");
+    expect(res.statusCode).toBe(200);
+    expect(verifyToken(res.json<{ token: string }>().token, { secret: DEV_SECRET, audience: POWERSYNC_AUDIENCE }).name).toBe("Lee");
   });
 
   it(`stops at ${MAX_WORKSPACES_PER_USER} workspaces per account`, async () => {

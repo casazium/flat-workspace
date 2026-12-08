@@ -1,5 +1,5 @@
 import { canInvite, ROLES, type Role } from "@workspace/access";
-import { issueToken } from "@workspace/tokens";
+import { issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { isIP } from "node:net";
 import type pg from "pg";
@@ -185,6 +185,20 @@ export function buildApp({
     const s = await session(request, { guests: true });
     const now = Date.now();
     const token = issueToken({ sub: s.userId, name: s.userName }, { secret: tokenSecret, lifetimeS: SYNC_TOKEN_S, now });
+    return { token, expiresAt: new Date(Math.floor(now / 1000) * 1000 + SYNC_TOKEN_S * 1000).toISOString() };
+  });
+
+  /**
+   * A token for the PowerSync service (M2 PR 9a). It names only the account: what the account's device receives is
+   * decided by the streams (powersync/sync-config.yaml) from its memberships, so it needs no workspace. An account
+   * gets one once it has a name, which joining a workspace gives it; before that there is nothing for it to sync.
+   */
+  app.post("/api/powersync/token", async (request) => {
+    const me = await accountOf(request);
+    const name = (await account(pool, me.id, me.email)).user.name;
+    if (name === null) throw new HttpError(409, "join a workspace first");
+    const now = Date.now();
+    const token = issueToken({ sub: me.id, name }, { secret: tokenSecret, audience: POWERSYNC_AUDIENCE, lifetimeS: SYNC_TOKEN_S, now });
     return { token, expiresAt: new Date(Math.floor(now / 1000) * 1000 + SYNC_TOKEN_S * 1000).toISOString() };
   });
 
