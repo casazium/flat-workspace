@@ -2,6 +2,7 @@ import { migrate, newPool } from "@workspace/db";
 import { buildApp } from "./app.ts";
 import { readConfig } from "./config.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
+import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
 import { pruneLedger } from "./upload/apply.ts";
 
 /** The API server. Settings come from the environment (see config.ts). */
@@ -26,13 +27,20 @@ const app = buildApp({
 await app.listen({ host: config.host, port: config.port });
 console.log(`server: listening on http://${config.host}:${config.port}${config.production ? "" : " (development)"}`);
 
-// The write ledger keeps entries LEDGER_DAYS; old ones are deleted at start and then daily. Several servers may do
-// this at once harmlessly: each deletes in small batches.
+// The write ledger keeps entries LEDGER_DAYS, and a removed member's Private pages are kept PRIVATE_KEEP_DAYS; older
+// ones are deleted at start and then daily. Several servers may do this at once harmlessly: the ledger is deleted in
+// small batches, and Private pages a workspace at a time under its access lock.
 const prune = () =>
-  pruneLedger(pool).then(
-    (n) => n > 0 && console.log(`server: pruned ${n} old ledger entries`),
-    (error: unknown) => console.error("server: pruning the ledger failed", error),
-  );
+  Promise.all([
+    pruneLedger(pool).then(
+      (n) => n > 0 && console.log(`server: pruned ${n} old ledger entries`),
+      (error: unknown) => console.error("server: pruning the ledger failed", error),
+    ),
+    purgeRemovedPrivate(pool).then(
+      (n) => n > 0 && console.log(`server: deleted ${n} Private pages of members removed over ${PRIVATE_KEEP_DAYS} days ago`),
+      (error: unknown) => console.error("server: deleting removed members' Private pages failed", error),
+    ),
+  ]);
 void prune();
 const pruning = setInterval(() => void prune(), 24 * 60 * 60 * 1000);
 pruning.unref();

@@ -1,4 +1,4 @@
-import type { Role } from "@workspace/access";
+import { visibleMembers, type Role } from "@workspace/access";
 import { isDisplayName } from "@workspace/tokens";
 import type pg from "pg";
 import { hashSecret, isSecret, newId, newSecret } from "./secrets.ts";
@@ -37,14 +37,10 @@ export async function ensureWorkspace(pool: pg.Pool, id: string, name: string): 
 export type InviteOptions = { days?: number; maxUses?: number | null; role?: Role | null; createdBy?: string | null };
 export type Invite = { id: string; secret: string; expiresAt: Date };
 
-/** Guests see only pages shared with them, and sharing arrives in M2 PR 8. Until then M1's page routes would show them every page. */
-export const GUEST_INVITES_FROM = "guest invites arrive with sharing (M2 PR 8)";
-
 /** A new invite to an existing workspace. The secret is returned once and never stored. */
 export async function createInvite(pool: pg.Pool, workspaceId: string, { days = INVITE_DAYS, maxUses = null, role = null, createdBy = null }: InviteOptions = {}): Promise<Invite> {
   if (!Number.isInteger(days) || days < 1 || days > MAX_INVITE_DAYS) throw new RangeError(`days must be a whole number from 1 to ${MAX_INVITE_DAYS}`);
   if (maxUses !== null && (!Number.isInteger(maxUses) || maxUses < 1)) throw new RangeError("maxUses must be a positive whole number");
-  if (role === "guest") throw new RangeError(GUEST_INVITES_FROM);
   const secret = newSecret();
   const id = newId("inv");
   const created = await pool.query<{ expires_at: Date }>(
@@ -107,17 +103,21 @@ export async function sessionFor(pool: pg.Pool, secret: string): Promise<Session
   return found.rows[0] ?? null;
 }
 
-/** The workspace's members, by name, for mentions: M1's members and current account members, together until PR 13. */
-export async function listMembers(pool: pg.Pool, workspaceId: string): Promise<Array<{ id: string; name: string }>> {
-  return (
-    await pool.query<{ id: string; name: string }>(
-      `SELECT id, name FROM app.member WHERE workspace_id = $1
-       UNION ALL
-       SELECT m.user_id, p.name FROM app.workspace_member m JOIN app.profile p ON p.user_id = m.user_id WHERE m.workspace_id = $1 AND m.removed_at IS NULL
-       ORDER BY name, id`,
-      [workspaceId],
-    )
-  ).rows;
+/**
+ * The workspace's members, by name, for mentions: M1's members and current account members, together until PR 13.
+ * Given the account asking, it leaves out whom they may not see (`visibleMembers`: a guest never sees other guests).
+ */
+export async function listMembers(pool: pg.Pool, workspaceId: string, viewerId?: string): Promise<Array<{ id: string; name: string }>> {
+  const found = await pool.query<{ id: string; name: string; role: Role | null }>(
+    `SELECT id, name, NULL AS role FROM app.member WHERE workspace_id = $1
+     UNION ALL
+     SELECT m.user_id, p.name, m.role FROM app.workspace_member m JOIN app.profile p ON p.user_id = m.user_id WHERE m.workspace_id = $1 AND m.removed_at IS NULL
+     ORDER BY name, id`,
+    [workspaceId],
+  );
+  const accounts = found.rows.flatMap((r) => (r.role === null ? [] : [{ workspaceId, userId: r.id, role: r.role, removed: false }]));
+  const visible = viewerId === undefined ? null : new Set(visibleMembers(accounts, viewerId).map((m) => m.userId));
+  return found.rows.filter((r) => r.role === null || visible === null || visible.has(r.id)).map(({ id, name }) => ({ id, name }));
 }
 
 export async function signOut(pool: pg.Pool, secret: string): Promise<void> {

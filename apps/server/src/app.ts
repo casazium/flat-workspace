@@ -23,6 +23,9 @@ import { createPage, listPages, PageNotFound, restorePage, trashPage, updatePage
  * session's, or for an account the one named by the `x-workspace-id` header, which must be one of its memberships.
  * A custom header also means another site's script can't send the request without a CORS preflight, which is refused.
  */
+/** Why M1's page routes refuse guests, who get their pages as synced rows instead. */
+export const GUEST_PAGES = "guests see the pages shared with them once the app reads synced rows (M2 PR 10a)";
+
 export type AppOptions = {
   pool: pg.Pool;
   tokenSecret: string;
@@ -135,14 +138,19 @@ export function buildApp({
     return { id: found.user.id, email: found.user.email };
   }
 
-  async function session(request: FastifyRequest): Promise<Session & { role?: Role }> {
+  /**
+   * The session for a request: an account's in the workspace the header names, or M1's. Guests are let through only
+   * where `guests` says so: M1's page routes list and write every workspace page, so they stay closed to guests, who
+   * read their pages from synced rows (`guest_page`) once the app does (M2 PR 10a).
+   */
+  async function session(request: FastifyRequest, { guests = false } = {}): Promise<Session & { role?: Role }> {
     const workspace = request.headers[WORKSPACE_HEADER];
     if (workspace !== undefined) {
       if (typeof workspace !== "string" || !/^\S{1,200}$/.test(workspace)) throw new HttpError(400, `${WORKSPACE_HEADER} must name one workspace`);
       const member = await memberSession(pool, (await accountOf(request)).id, workspace);
       // The same answer for a workspace that doesn't exist and one you aren't in.
       if (member === null) throw new HttpError(404, "no such workspace");
-      if (member.role === "guest") throw new HttpError(403, "guests get pages through sharing (M2 PR 8)");
+      if (member.role === "guest" && !guests) throw new HttpError(403, GUEST_PAGES);
       return member;
     }
     const secret = cookieValue(request.headers.cookie);
@@ -163,12 +171,18 @@ export function buildApp({
     },
   );
 
-  app.get("/api/me", async (request) => me(await session(request)));
+  app.get("/api/me", async (request) => me(await session(request, { guests: true })));
 
-  app.get("/api/members", async (request) => ({ members: await listMembers(pool, (await session(request)).workspaceId) }));
+  app.get("/api/members", async (request) => {
+    const s = await session(request, { guests: true });
+    // M1's sessions aren't accounts and see everyone, as before; an account sees whom packages/access lets it.
+    return { members: await listMembers(pool, s.workspaceId, s.role === undefined ? undefined : s.userId) };
+  });
 
+  // The token names only the user (M2 PR 6a), and apps/sync decides each page from their membership and shares, so a
+  // guest's token opens only the pages shared with them.
   app.post("/api/session/token", async (request) => {
-    const s = await session(request);
+    const s = await session(request, { guests: true });
     const now = Date.now();
     const token = issueToken({ sub: s.userId, name: s.userName }, { secret: tokenSecret, lifetimeS: SYNC_TOKEN_S, now });
     return { token, expiresAt: new Date(Math.floor(now / 1000) * 1000 + SYNC_TOKEN_S * 1000).toISOString() };

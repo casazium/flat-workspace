@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import type pg from "pg";
 import { InviteError, type Session } from "./auth.ts";
 import { hashSecret, isSecret, newSecret } from "./secrets.ts";
+import { refreshGuestRows } from "./upload/guests.ts";
+import { lockWorkspaces } from "./upload/store.ts";
 
 /**
  * Accounts' side of workspaces (docs/design/m2-sync.md, "Accounts and tokens"; M2 PR 5a). Better Auth owns the
@@ -79,8 +81,11 @@ export async function redeem(pool: pg.Pool, secret: string | undefined, userId: 
     const pending = await pendingRedemption(client, secret, true);
     if (pending === null) throw new InviteError("this invite has expired or was already used; open the invite link again");
     const done = () => client.query("UPDATE app.invite_redemption SET used_at = now() WHERE secret_hash = $1", [hashSecret(secret!)]);
-    // Serializes joins by one account, so two redemptions can't both pass the workspace cap.
+    // Serializes joins by one account, so two redemptions can't both pass the workspace cap; then the workspace's access
+    // lock, since a membership decides access (docs/design/m2-sync.md, "Concurrency"). Always in this order, and
+    // nothing takes the account lock while holding a workspace's, so the two can't deadlock.
     await client.query("SELECT pg_advisory_xact_lock(hashtext('flat-workspace.member:' || $1))", [userId]);
+    await lockWorkspaces(client, [pending.workspace.id]);
     const current = await client.query<{ role: Role }>("SELECT role FROM app.workspace_member WHERE workspace_id = $1 AND user_id = $2 AND removed_at IS NULL", [
       pending.workspace.id,
       userId,
@@ -103,6 +108,7 @@ export async function redeem(pool: pg.Pool, secret: string | undefined, userId: 
        ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, removed_at = NULL`,
       [pending.workspace.id, userId, pending.role],
     );
+    await restoreGuestRows(client, pending.workspace.id, userId);
     await done();
     await client.query("COMMIT");
     return { workspace: pending.workspace, role: pending.role };
@@ -112,6 +118,21 @@ export async function redeem(pool: pg.Pool, secret: string | undefined, userId: 
   } finally {
     client.release();
   }
+}
+
+/**
+ * A removed person's shares are kept (decision 0021), so a guest who comes back sees those pages again: their guest
+ * rows are rebuilt from the shares. A Refusal (a guest-table cap) rolls the join back. Nothing to do without shares.
+ */
+async function restoreGuestRows(client: pg.PoolClient, workspaceId: string, userId: string): Promise<void> {
+  const shared = await client.query("SELECT 1 FROM app.page_share s JOIN app.page p ON p.id = s.page_id WHERE s.user_id = $1 AND p.workspace_id = $2 LIMIT 1", [
+    userId,
+    workspaceId,
+  ]);
+  if (shared.rowCount === 0) return;
+  // Every page of the workspace: a share reaches the pages under it, and loading the world reads them all anyway.
+  const pages = await client.query<{ id: string }>("SELECT id FROM app.page WHERE workspace_id = $1", [workspaceId]);
+  await refreshGuestRows(client, workspaceId, pages.rows.map((r) => r.id));
 }
 
 async function setProfile(client: pg.PoolClient, userId: string, name: string): Promise<void> {
