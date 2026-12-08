@@ -1,38 +1,47 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { ApiError } from "./api.ts";
+import * as Y from "yjs";
+import { ApiError, type Account, type Page } from "./api.ts";
 import { memoryLocal } from "../offline/testing.ts";
-import { ACCOUNT, fakeApi, fakeConnector, page } from "./testing.ts";
-import { pageIdOf, pagePath, Workspace } from "./Workspace.tsx";
+import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
+import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
+import { pageIdOf, pagePath, reconcile, SCHEMA, Workspace } from "./Workspace.tsx";
 
 afterEach(cleanup);
 
-function setup(pages = [page({ id: "p_a", title: "Alpha" }), page({ id: "p_b", title: "Beta" })], path = "/") {
-  const api = fakeApi(pages);
+/** A copy holding an empty body, as a page saved before anything was typed. */
+const EMPTY = Y.encodeStateAsUpdate(new Y.Doc());
+const ALPHA_BETA = () => [page({ id: "p_a", title: "Alpha" }), page({ id: "p_b", title: "Beta" })];
+const GUEST: Account = { ...ACCOUNT, user: { id: "u_g", email: "gil@example.test", name: "Gil" }, workspaces: [{ id: "w_1", name: "Studio", role: "guest" }] };
+
+type SetupOptions = { path?: string; account?: Account | null; synced?: boolean; local?: ReturnType<typeof memoryLocal> };
+function setup(pages: Page[] = ALPHA_BETA(), { path = "/", account = ACCOUNT, synced = true, local }: SetupOptions = {}) {
+  const { api, rows } = fakeWorld(pages, account, { synced });
   const { connect, made } = fakeConnector();
   const visited: string[] = [];
-  let current = path;
-  const view = render(<Workspace api={api} connect={connect} path={current} navigate={(p) => visited.push(p)} />);
-  const go = (p: string) => {
-    current = p;
-    view.rerender(<Workspace api={api} connect={connect} path={current} navigate={(q) => visited.push(q)} />);
-  };
-  return { api, made, visited, go };
+  const view = (at: string) => <Workspace api={api} connect={connect} rows={rows} path={at} navigate={(p) => visited.push(p)} {...(local === undefined ? {} : { local })} />;
+  const rendered = render(view(path));
+  const go = (p: string) => rendered.rerender(view(p));
+  return { api, rows, made, visited, go, rendered };
 }
 const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
+const links = () => within(sidebar()).queryAllByRole("link").map((a) => a.textContent);
 
 describe("positive", () => {
-  it("lists the workspace's pages and who is signed in", async () => {
-    setup();
+  it("lists the workspace's pages from the synced rows, and who is signed in", async () => {
+    const { rows } = setup();
     await screen.findByText("Studio");
     expect(within(sidebar()).getByText("Ada")).toBeTruthy();
-    expect(within(sidebar()).getAllByRole("link").map((a) => a.textContent)).toEqual(["Alpha", "Beta"]);
+    await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
     expect(screen.getByText("Pick a page, or create a new one.")).toBeTruthy();
+    expect(rows.made.map((m) => m.userId)).toEqual(["u_1"]);
+    // Every other person's rows database on this device goes when this one opens.
+    expect(rows.swept).toEqual(["u_1"]);
   });
 
   it("opens a page from its path: title, editor connection and saved state", async () => {
-    const { made } = setup(undefined, "/p/p_b");
+    const { made } = setup(undefined, { path: "/p/p_b" });
     expect(((await screen.findByLabelText("Page title")) as HTMLInputElement).value).toBe("Beta");
     expect(made.map((c) => c.pageId)).toEqual(["p_b"]);
     expect(within(sidebar()).getByRole("link", { name: "Beta" }).getAttribute("aria-current")).toBe("page");
@@ -40,19 +49,19 @@ describe("positive", () => {
     expect(screen.getByRole("status").textContent).toBe("Saved");
   });
 
-  it("creates a page, and a page inside another, and goes to it", async () => {
+  it("creates a page, and a page inside another, through the server, and they arrive through the rows", async () => {
     const { api, visited } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
     await waitFor(() => expect(visited).toHaveLength(1));
-    fireEvent.click(screen.getByRole("button", { name: "New page inside Alpha" }));
+    fireEvent.click(await screen.findByRole("button", { name: "New page inside Alpha" }));
     await waitFor(() => expect(visited).toHaveLength(2));
     expect(api.calls).toEqual(["create top", "create p_a"]);
     expect(visited.every((v) => v.startsWith("/p/"))).toBe(true);
-    await waitFor(() => expect(within(sidebar()).getAllByRole("link")).toHaveLength(4));
+    await waitFor(() => expect(links()).toHaveLength(4));
   });
 
   it("renames a page on Enter, moves it to the trash, and restores it", async () => {
-    const { api, visited, go } = setup(undefined, "/p/p_a");
+    const { api, visited, go } = setup(undefined, { path: "/p/p_a" });
     const title = (await screen.findByLabelText("Page title")) as HTMLInputElement;
     fireEvent.change(title, { target: { value: "Alpha plan" } });
     fireEvent.keyDown(title, { key: "Enter" });
@@ -64,9 +73,18 @@ describe("positive", () => {
     await waitFor(() => expect(within(sidebar()).queryByRole("link", { name: "Alpha plan" })).toBeNull());
     fireEvent.click(screen.getByRole("button", { name: "Trash" }));
     const trash = await screen.findByRole("list", { name: "Trash" });
-    fireEvent.click(within(trash).getByRole("button", { name: "Restore" }));
+    fireEvent.click(await within(trash).findByRole("button", { name: "Restore" }));
     await waitFor(() => expect(within(sidebar()).queryByRole("link", { name: "Alpha plan" })).not.toBeNull());
     expect(api.calls).toEqual(["update p_a Alpha plan", "trash p_a", "restore p_a"]);
+  });
+
+  it("shows changes made elsewhere as PowerSync brings them, the open page's title included", async () => {
+    const { rows } = setup(undefined, { path: "/p/p_a" });
+    const title = (await screen.findByLabelText("Page title")) as HTMLInputElement;
+    act(() => rows.latest().put("page", { id: "p_a", workspace_id: "w_1", scope: "workspace", title: "Renamed elsewhere", icon: null, parent_id: null, sort_key: "a0000", trashed_at: null, created_by: "u_2" }));
+    await waitFor(() => expect(title.value).toBe("Renamed elsewhere"));
+    act(() => rows.latest().put("page", { id: "p_new", workspace_id: "w_1", scope: "workspace", title: "Gamma", icon: null, parent_id: null, sort_key: "z", trashed_at: null, created_by: "u_2" }));
+    await waitFor(() => expect(links()).toEqual(["Renamed elsewhere", "Beta", "Gamma"]));
   });
 
   it("follows sidebar links through navigate, without a full page load", async () => {
@@ -74,97 +92,147 @@ describe("positive", () => {
     fireEvent.click(await screen.findByRole("link", { name: "Beta" }));
     expect(visited).toEqual(["/p/p_b"]);
   });
+
+  it("shows a guest the pages shared with them, read-only, with nothing to create or trash", async () => {
+    const { api, made } = setup(undefined, { path: "/p/p_a", account: GUEST });
+    const title = (await screen.findByLabelText("Page title")) as HTMLInputElement;
+    expect(title.readOnly).toBe(true);
+    await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
+    expect(screen.queryByRole("button", { name: "+ New page" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /New page inside/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Move to trash" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Trash" })).toBeNull();
+    expect(made.map((c) => c.pageId)).toEqual(["p_a"]);
+    fireEvent.change(title, { target: { value: "Mine now" } });
+    fireEvent.blur(title);
+    expect(api.calls).toEqual([]);
+  });
 });
 
 describe("positive, links", () => {
-  it("loads members and page titles for mentions, and opens a linked page through navigate", async () => {
-    const pages = [page({ id: "p_a", title: "Alpha" }), page({ id: "p_b", title: "Beta" })];
-    const api = fakeApi(pages);
-    const { connect, made } = fakeConnector();
-    const visited: string[] = [];
-    render(<Workspace api={api} connect={connect} path="/p/p_a" navigate={(p) => visited.push(p)} />);
+  it("names people and pages for mentions and links from the rows, and opens a linked page through navigate", async () => {
+    const { made, visited, rows } = setup(undefined, { path: "/p/p_a" });
     await screen.findByLabelText("Page title");
+    act(() => rows.latest().put("legacy_member", { id: "m_old", workspace_id: "w_1", name: "Old Friend" }));
     const doc = made[0]!.doc;
     const { jsonToYDoc } = await import("@workspace/editor");
-    const Y = await import("yjs");
-    Y.applyUpdate(doc, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content: [{ type: "pageLink", attrs: { id: "b_l", pageId: "p_b" } }, { type: "paragraph", attrs: { id: "b_m" }, content: [{ type: "mention", attrs: { kind: "user", targetId: "u_1" } }] }] })));
+    Y.applyUpdate(
+      doc,
+      Y.encodeStateAsUpdate(
+        jsonToYDoc({
+          type: "doc",
+          content: [
+            { type: "pageLink", attrs: { id: "b_l", pageId: "p_b" } },
+            { type: "paragraph", attrs: { id: "b_m" }, content: [{ type: "mention", attrs: { kind: "user", targetId: "u_1" } }] },
+            { type: "paragraph", attrs: { id: "b_o" }, content: [{ type: "mention", attrs: { kind: "user", targetId: "m_old" } }] },
+          ],
+        }),
+      ),
+    );
     act(() => made[0]!.set("open", true));
-    await waitFor(() => expect(document.querySelector('[data-type="mention"]')!.textContent).toBe("@Ada"));
+    await waitFor(() => expect([...document.querySelectorAll('[data-type="mention"]')].map((m) => m.textContent)).toEqual(["@Ada", "@Old Friend"]));
     const link = document.querySelector<HTMLAnchorElement>('[data-type="page-link"] a')!;
     expect(link.textContent).toContain("Beta");
     link.click();
     expect(visited).toEqual(["/p/p_b"]);
   });
-
-  it("keeps working when the member list can't load", async () => {
-    const api = fakeApi([page({ id: "p_a", title: "Alpha" })]);
-    api.members = async () => Promise.reject(new ApiError(500, "internal error"));
-    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
-    expect(await screen.findByText("Alpha")).toBeTruthy();
-    expect(screen.queryByRole("alert")).toBeNull();
-  });
 });
 
 describe("positive, local copies", () => {
-  it("drops copies from other schemas on open, names each page's copy by user, and deletes the user's copies on sign-out", async () => {
+  it("drops copies from other schemas on open, names each page's copy by user, and on sign-out deletes the rows and the user's copies", async () => {
     const local = memoryLocal();
-    local.stored.set("fw1:u_1:oldschema:p_a", new Uint8Array());
-    const api = fakeApi([page({ id: "p_a", title: "Alpha" })]);
-    render(<Workspace api={api} connect={fakeConnector().connect} path="/p/p_a" navigate={() => {}} local={local} />);
+    local.stored.set("fw1:u_1:oldschema:p_a", EMPTY);
+    const { rows } = setup([page({ id: "p_a", title: "Alpha" })], { path: "/p/p_a", local });
     await screen.findByLabelText("Page title");
     await waitFor(() => expect(local.stored.has("fw1:u_1:oldschema:p_a")).toBe(false));
     await waitFor(() => expect(local.log.some((l) => /^open fw1:u_1:[0-9a-z]+:p_a$/.test(l))).toBe(true));
-    local.stored.set("fw1:u_2:s:p_a", new Uint8Array());
+    local.stored.set(`fw1:u_2:${SCHEMA}:p_a`, EMPTY);
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     await screen.findByRole("heading", { name: "Sign in" });
-    expect([...local.stored.keys()]).toEqual(["fw1:u_2:s:p_a"]);
+    expect([...local.stored.keys()]).toEqual([`fw1:u_2:${SCHEMA}:p_a`]);
+    expect(rows.latest().state.cleared).toBe(true);
+    expect(local.recall()).toBeNull();
+    // Signed out, the device keeps nobody's rows: whatever couldn't be deleted at once goes on the next load.
+    expect(rows.swept).toEqual(["u_1", null]);
+  });
+
+  it("deletes copies of pages no longer in the rows after each full sync, keeping the rest and other people's", async () => {
+    const local = memoryLocal();
+    for (const name of [`fw1:u_1:${SCHEMA}:p_a`, `fw1:u_1:${SCHEMA}:p_gone`, `fw1:u_1:${SCHEMA}:p_other_ws`, `fw1:u_2:${SCHEMA}:p_gone`]) local.stored.set(name, EMPTY);
+    const { rows } = setup(undefined, { local });
+    await waitFor(() => expect(local.stored.has(`fw1:u_1:${SCHEMA}:p_gone`)).toBe(false));
+    // A page in another workspace is in the rows too, so its copy stays.
+    expect(local.stored.has(`fw1:u_1:${SCHEMA}:p_other_ws`)).toBe(false);
+    local.stored.set(`fw1:u_1:${SCHEMA}:p_other_ws`, EMPTY);
+    act(() => rows.latest().put("page", { id: "p_other_ws", workspace_id: "w_9", scope: "workspace", title: "Elsewhere", icon: null, parent_id: null, sort_key: "a", trashed_at: null, created_by: "u_1" }));
+    act(() => rows.latest().remove("page", "p_b"));
+    local.stored.set(`fw1:u_1:${SCHEMA}:p_b`, EMPTY);
+    act(() => rows.latest().finishSync());
+    await waitFor(() => expect(local.stored.has(`fw1:u_1:${SCHEMA}:p_b`)).toBe(false));
+    expect([...local.stored.keys()].sort()).toEqual([`fw1:u_1:${SCHEMA}:p_a`, `fw1:u_1:${SCHEMA}:p_other_ws`, `fw1:u_2:${SCHEMA}:p_gone`]);
+  });
+
+  it("reconciles when the server closes a page for lost access", async () => {
+    const local = memoryLocal();
+    const { rows, made } = setup(undefined, { path: "/p/p_a", local });
+    await screen.findByLabelText("Page title");
+    act(() => rows.latest().remove("page", "p_b"));
+    local.stored.set(`fw1:u_1:${SCHEMA}:p_b`, EMPTY);
+    act(() => made[0]!.set("revoked"));
+    await waitFor(() => expect(local.stored.has(`fw1:u_1:${SCHEMA}:p_b`)).toBe(false));
   });
 });
 
 describe("positive, offline", () => {
-  it("opens from the saved snapshot when the server can't be reached, and says so", async () => {
+  it("opens from the device's rows for whoever signed in last when the server can't be reached, and says so", async () => {
     const local = memoryLocal();
-    const online = fakeApi([page({ id: "p_a", title: "Alpha" })]);
-    const first = render(<Workspace api={online} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
-    await screen.findByText("Alpha");
-    await waitFor(() => expect(local.recall()?.pages.map((p) => p.title)).toEqual(["Alpha"]));
-    first.unmount();
-    const offline = fakeApi();
-    offline.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
-    render(<Workspace api={offline} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    const first = setup([page({ id: "p_a", title: "Alpha" })], { local });
+    await waitFor(() => expect(links()).toEqual(["Alpha"]));
+    expect(local.recall()).toEqual({ user: { id: "u_1", name: "Ada" } });
+    first.rendered.unmount();
+    expect(first.rows.latest().state.closed).toBe(true);
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    api.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} local={local} />);
     expect(await screen.findByText("Alpha")).toBeTruthy();
     expect(screen.getByRole("note").textContent).toBe("Offline: showing the pages saved on this device.");
+    expect(rows.made.map((m) => m.userId)).toEqual(["u_1"]);
     // Requests made once the network is back name the workspace that opened.
-    expect(offline.workspace()).toBe("w_1");
+    expect(api.workspace()).toBe("w_1");
   });
 
-  it("forgets the snapshot when the server says the session has ended", async () => {
+  it("forgets who signed in when the server says the session has ended", async () => {
     const local = memoryLocal();
-    local.remember({ me: { user: { id: "u_1", name: "Ada" }, workspace: { id: "w", name: "W" } }, pages: [] });
-    render(<Workspace api={fakeApi([], null)} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    local.remember({ user: { id: "u_1", name: "Ada" } });
+    setup([], { account: null, local });
     await screen.findByRole("heading", { name: "Sign in" });
     expect(local.recall()).toBeNull();
   });
 
-  it("still fails plainly offline with nothing saved, or on a server error", async () => {
+  it("still fails plainly offline with nothing saved, with no workspace on the device, or on a server error", async () => {
     const local = memoryLocal();
-    const offline = fakeApi();
-    offline.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
-    const view = render(<Workspace api={offline} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    const offline = fakeWorld();
+    offline.api.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    const view = render(<Workspace api={offline.api} connect={fakeConnector().connect} rows={offline.rows} path="/" navigate={() => {}} local={local} />);
     expect(await screen.findByText("can't reach the server")).toBeTruthy();
     view.unmount();
-    local.remember({ me: { user: { id: "u_1", name: "Ada" }, workspace: { id: "w", name: "W" } }, pages: [] });
-    const broken = fakeApi();
-    broken.account = async () => Promise.reject(new ApiError(500, "internal error"));
-    render(<Workspace api={broken} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    local.remember({ user: { id: "u_1", name: "Ada" } });
+    const empty = fakeOpenRows();
+    const again = render(<Workspace api={offline.api} connect={fakeConnector().connect} rows={empty} path="/" navigate={() => {}} local={local} />);
+    expect(await screen.findByText("can't reach the server")).toBeTruthy();
+    expect(empty.made.map((m) => m.userId)).toEqual(["u_1"]);
+    again.unmount();
+    const broken = fakeWorld();
+    broken.api.account = async () => Promise.reject(new ApiError(500, "internal error"));
+    render(<Workspace api={broken.api} connect={fakeConnector().connect} rows={broken.rows} path="/" navigate={() => {}} local={local} />);
     expect(await screen.findByText("internal error")).toBeTruthy();
+    expect(broken.rows.made).toHaveLength(0);
   });
 });
 
 describe("positive, accounts", () => {
   it("signs in with an emailed code from the signed-out view, then opens the workspace", async () => {
-    const api = fakeApi([page({ id: "p_a", title: "Alpha" })], null);
-    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    const { api } = setup([page({ id: "p_a", title: "Alpha" })], { account: null });
     fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "ada@example.test" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
     fireEvent.change(await screen.findByLabelText("Sign-in code"), { target: { value: "1234 5678" } });
@@ -174,26 +242,31 @@ describe("positive, accounts", () => {
     expect(api.workspace()).toBe("w_1");
   });
 
-  it("opens the workspace this device opened last, and remembers the one it opens", async () => {
+  it("opens the workspace this user opened last on the device, or one an invite just joined, and remembers it per user", async () => {
     const two = { ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_2", name: "Lab", role: "admin" as const }] };
     const local = memoryLocal();
-    local.rememberWorkspace("w_2");
-    const api = fakeApi([], two);
-    const view = render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    local.rememberWorkspace("u_1", "w_2");
+    const first = setup([], { account: two, local });
     expect(await screen.findByText("Lab")).toBeTruthy();
-    expect(api.workspace()).toBe("w_2");
-    view.unmount();
-    const first = memoryLocal();
-    render(<Workspace api={fakeApi([], two)} connect={fakeConnector().connect} path="/" navigate={() => {}} local={first} />);
+    expect(first.api.workspace()).toBe("w_2");
+    first.rendered.unmount();
+    // Another person on the same device has their own.
+    expect(local.lastWorkspace("u_other")).toBeNull();
+    const joined = memoryLocal();
+    joined.rememberWorkspace(null, "w_2");
+    const second = setup([], { account: two, local: joined });
+    expect(await screen.findByText("Lab")).toBeTruthy();
+    second.rendered.unmount();
+    const fresh = memoryLocal();
+    setup([], { account: two, local: fresh });
     expect(await screen.findByText("Studio")).toBeTruthy();
-    expect(first.lastWorkspace()).toBe("w_1");
+    expect(fresh.lastWorkspace("u_1")).toBe("w_1");
   });
 });
 
 describe("negative", () => {
   it("asks for an email address when there is no session, and checks it before asking for a code", async () => {
-    const api = fakeApi([], null);
-    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    const { api } = setup([], { account: null });
     expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "not an address" } });
     fireEvent.click(screen.getByRole("button", { name: "Send code" }));
@@ -201,21 +274,31 @@ describe("negative", () => {
     expect(api.calls).toEqual([]);
   });
 
-  it("explains an account that is in no workspace, and lets it sign out", async () => {
-    const api = fakeApi([], { ...ACCOUNT, workspaces: [] });
-    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+  it("explains an account that is in no workspace, keeps nothing of theirs on the device, and lets it sign out", async () => {
+    const local = memoryLocal();
+    local.stored.set(`fw1:u_1:${SCHEMA}:p_was_mine`, EMPTY);
+    local.stored.set(`fw1:u_2:${SCHEMA}:p_theirs`, EMPTY);
+    const { api, rows } = setup([], { account: { ...ACCOUNT, workspaces: [] }, local });
     expect((await screen.findByRole("heading")).textContent).toBe("No workspace yet");
     expect(screen.getByText("ada@example.test")).toBeTruthy();
     expect(api.workspace()).toBeNull();
+    await waitFor(() => expect([...local.stored.keys()]).toEqual([`fw1:u_2:${SCHEMA}:p_theirs`]));
+    expect(rows.made).toHaveLength(0);
+    expect(rows.swept).toEqual([null]);
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(api.calls).toEqual(["signOut"]);
   });
 
   it("shows a sign-out that fails from the no-workspace view, and stays there", async () => {
-    const api = fakeApi([], { ...ACCOUNT, workspaces: [] });
+    const { api } = fakeWorld([], { ...ACCOUNT, workspaces: [] });
     api.signOut = async () => Promise.reject(new ApiError(0, "can't reach the server"));
-    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    const failing = fakeOpenRows(() => {
+      const r = sqliteRows();
+      r.clear = async () => Promise.reject(new Error("can't delete"));
+      return r;
+    });
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={failing} path="/" navigate={() => {}} local={{ ...memoryLocal(), purge: async () => Promise.reject(new Error("blocked")) }} />);
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     expect((await screen.findByRole("alert")).textContent).toBe("can't reach the server");
     expect(screen.getByRole("heading").textContent).toBe("No workspace yet");
@@ -223,31 +306,30 @@ describe("negative", () => {
 
   it("doesn't reopen a remembered workspace the account has left", async () => {
     const local = memoryLocal();
-    local.rememberWorkspace("w_gone");
-    const api = fakeApi([], ACCOUNT);
-    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} local={local} />);
+    local.rememberWorkspace("u_1", "w_gone");
+    const { api } = setup([], { local });
     expect(await screen.findByText("Studio")).toBeTruthy();
     expect(api.workspace()).toBe("w_1");
-    expect(local.lastWorkspace()).toBe("w_1");
+    expect(local.lastWorkspace("u_1")).toBe("w_1");
   });
 
   it("says when the workspace can't load, and when an action fails", async () => {
-    const broken = fakeApi();
-    broken.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
-    const view = render(<Workspace api={broken} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    const broken = fakeWorld();
+    broken.api.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    const view = render(<Workspace api={broken.api} connect={fakeConnector().connect} rows={broken.rows} path="/" navigate={() => {}} />);
     expect((await screen.findByText("can't reach the server")).className).toBe("problem");
     view.unmount();
-    const api = fakeApi();
+    const { api, rows } = fakeWorld();
     api.createPage = async () => Promise.reject(new ApiError(500, "internal error"));
-    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
     expect((await screen.findByRole("alert")).textContent).toBe("internal error");
   });
 
-  it("returns to the sign-in message when the session ends mid-use, and after signing out", async () => {
-    const api = fakeApi();
+  it("returns to the sign-in message when the session ends mid-use, after signing out, and when PowerSync's token is refused", async () => {
+    const { api, rows } = fakeWorld();
     api.createPage = async () => Promise.reject(new ApiError(401, "sign in first"));
-    render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} />);
     fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
     expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
     cleanup();
@@ -255,12 +337,43 @@ describe("negative", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
     expect(other.calls).toEqual(["signOut"]);
+    cleanup();
+    const third = setup();
+    await screen.findByText("Studio");
+    act(() => third.rows.made[0]!.signOut());
+    expect((await screen.findByRole("heading")).textContent).toBe("Sign in");
   });
 
-  it("doesn't open an editor for a page that isn't in the list", async () => {
-    const { made } = setup(undefined, "/p/p_missing");
+  it("says when the device's rows can't be read, rather than showing an empty workspace as if it were real", async () => {
+    const { api } = fakeWorld(ALPHA_BETA());
+    const broken = fakeOpenRows(() => {
+      const r = sqliteRows();
+      r.pages = async () => Promise.reject(new Error("SQLITE_CORRUPT"));
+      return r;
+    });
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={broken} path="/" navigate={() => {}} />);
+    expect((await screen.findByRole("alert")).textContent).toBe("Can't read this device's copy of the workspace. Reload the page to try again.");
+  });
+
+  it("doesn't open an editor for a page that isn't in the rows", async () => {
+    const { made } = setup(undefined, { path: "/p/p_missing" });
     expect(await screen.findByText("This page isn't in the workspace. It may be in the trash.")).toBeTruthy();
     expect(made).toHaveLength(0);
+  });
+
+  it("says so, and keeps nothing, once a full sync shows the person is no longer in the workspace", async () => {
+    const local = memoryLocal();
+    local.stored.set(`fw1:u_1:${SCHEMA}:p_a`, EMPTY);
+    const { rows } = setup(undefined, { path: "/p/p_a", local });
+    await screen.findByLabelText("Page title");
+    act(() => rows.latest().batch(() => {
+      for (const id of ["p_a", "p_b"]) rows.latest().remove("page", id);
+      rows.latest().remove("workspace_member", "m_w_1_u_1");
+      rows.latest().remove("workspace", "w_1");
+    }));
+    act(() => rows.latest().finishSync());
+    expect(await screen.findByRole("heading", { name: "No longer in Studio" })).toBeTruthy();
+    await waitFor(() => expect(local.stored.size).toBe(0));
   });
 });
 
@@ -274,8 +387,45 @@ describe("edge cases", () => {
     await waitFor(() => expect(screen.queryByRole("list", { name: "Trash" })).toBeNull());
   });
 
+  it("before the first full sync: says it's loading, waits on a page's path, keeps every copy, and doesn't call an absent workspace a removal", async () => {
+    const local = memoryLocal();
+    local.stored.set(`fw1:u_1:${SCHEMA}:p_late`, EMPTY);
+    const { rows, made } = setup([], { path: "/p/p_late", synced: false, local });
+    expect(await screen.findByText("Opening…")).toBeTruthy();
+    act(() => rows.latest().batch(() => {
+      rows.latest().remove("workspace_member", "m_w_1_u_1");
+      rows.latest().remove("workspace", "w_1");
+    }));
+    expect(await reconcile(rows.latest(), local, "u_1")).toEqual([]);
+    // Wait until the screen has read the rows again, so the check below can fail.
+    act(() => rows.latest().put("page", { id: "p_probe", workspace_id: "w_1", scope: "workspace", title: "Probe", icon: null, parent_id: null, sort_key: "a", trashed_at: null, created_by: "u_2" }));
+    await waitFor(() => expect(links()).toEqual(["Probe"]));
+    expect(screen.queryByRole("heading", { name: /No longer in/ })).toBeNull();
+    mirror(rows.latest(), ACCOUNT, [page({ id: "p_late", title: "Late" })]);
+    act(() => rows.latest().finishSync());
+    expect(((await screen.findByLabelText("Page title")) as HTMLInputElement).value).toBe("Late");
+    await waitFor(() => expect(made.map((c) => c.pageId)).toEqual(["p_late"]));
+    expect(local.stored.has(`fw1:u_1:${SCHEMA}:p_late`)).toBe(true);
+    cleanup();
+    setup([], { synced: false });
+    expect(await screen.findByText("Loading pages…")).toBeTruthy();
+  });
+
+  it("waits for a page just created to come back through the rows before opening it", async () => {
+    const { api, rows, visited, go } = setup();
+    const follow = api.onWrite;
+    api.onWrite = () => {};
+    fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
+    await waitFor(() => expect(visited).toHaveLength(1));
+    go(visited[0]!);
+    expect(await screen.findByText("Opening…")).toBeTruthy();
+    act(() => follow());
+    expect(await screen.findByLabelText("Page title")).toBeTruthy();
+    expect(rows.made).toHaveLength(1);
+  });
+
   it("doesn't rename when the title is unchanged, and Escape restores it", async () => {
-    const { api } = setup(undefined, "/p/p_a");
+    const { api } = setup(undefined, { path: "/p/p_a" });
     const title = (await screen.findByLabelText("Page title")) as HTMLInputElement;
     fireEvent.blur(title);
     fireEvent.change(title, { target: { value: "Changed" } });
@@ -283,6 +433,15 @@ describe("edge cases", () => {
     expect(title.value).toBe("Alpha");
     fireEvent.blur(title);
     expect(api.calls).toEqual([]);
+  });
+
+  it("keeps a title being edited when a rename arrives from elsewhere", async () => {
+    const { rows } = setup(undefined, { path: "/p/p_a" });
+    const title = (await screen.findByLabelText("Page title")) as HTMLInputElement;
+    fireEvent.change(title, { target: { value: "My edit" } });
+    act(() => rows.latest().put("page", { id: "p_a", workspace_id: "w_1", scope: "workspace", title: "Theirs", icon: null, parent_id: null, sort_key: "a0000", trashed_at: null, created_by: "u_2" }));
+    await waitFor(() => expect(links()[0]).toBe("Theirs"));
+    expect(title.value).toBe("My edit");
   });
 
   it("reads page ids from paths, including encoded and malformed ones", () => {
@@ -300,20 +459,36 @@ describe("edge cases", () => {
     expect(link.textContent).toBe("🗺️Untitled");
   });
 
-  it("ignores the first load if it finishes after unmounting", async () => {
-    const api = fakeApi();
+  it("ignores the first load if it finishes after unmounting, and closes rows it opened", async () => {
+    const { api, rows } = fakeWorld();
     let finish = () => {};
     api.account = () => new Promise((r) => (finish = () => r(ACCOUNT)));
-    const view = render(<Workspace api={api} connect={fakeConnector().connect} path="/" navigate={() => {}} />);
+    const view = render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} />);
     view.unmount();
     finish();
     await new Promise((r) => setTimeout(r, 0));
-    const failing = fakeApi();
+    expect(rows.made).toHaveLength(0);
+    const failing = fakeWorld();
     let fail = () => {};
-    failing.account = () => new Promise((_, reject) => (fail = () => reject(new ApiError(401, "x"))));
-    render(<Workspace api={failing} connect={fakeConnector().connect} path="/" navigate={() => {}} />).unmount();
+    failing.api.account = () => new Promise((_, reject) => (fail = () => reject(new ApiError(401, "x"))));
+    render(<Workspace api={failing.api} connect={fakeConnector().connect} rows={failing.rows} path="/" navigate={() => {}} />).unmount();
     fail();
     await new Promise((r) => setTimeout(r, 0));
     expect(screen.queryByRole("heading")).toBeNull();
+    // Offline, unmounted before the server's answer: no rows are opened.
+    const local = memoryLocal();
+    local.remember({ user: { id: "u_1", name: "Ada" } });
+    const slow = fakeWorld();
+    let offline = () => {};
+    slow.api.account = () => new Promise((_, reject) => (offline = () => reject(new ApiError(0, "can't reach the server"))));
+    render(<Workspace api={slow.api} connect={fakeConnector().connect} rows={slow.rows} path="/" navigate={() => {}} local={local} />).unmount();
+    offline();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(slow.rows.made).toHaveLength(0);
+    expect(screen.queryByText("Studio")).toBeNull();
+  });
+
+  it("reconcile does nothing without local copies", async () => {
+    expect(await reconcile(sqliteRows(), undefined, "u_1")).toEqual([]);
   });
 });

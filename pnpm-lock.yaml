@@ -103,6 +103,15 @@ importers:
       '@hocuspocus/provider':
         specifier: 4.9.0
         version: 4.9.0(y-protocols@1.0.7(yjs@13.6.33))(yjs@13.6.33)
+      '@powersync/common':
+        specifier: 2.5.1
+        version: 2.5.1
+      '@powersync/shared-internals':
+        specifier: 1.6.1
+        version: 1.6.1(@powersync/common@2.5.1)
+      '@powersync/web':
+        specifier: 2.7.1
+        version: 2.7.1(@powersync/common@2.5.1)(@powersync/shared-internals@1.6.1(@powersync/common@2.5.1))
       '@workspace/editor':
         specifier: workspace:*
         version: link:../../packages/editor

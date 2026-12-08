@@ -78,6 +78,8 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     startInvite: (invite: string) => call<Joined>("POST", "/api/invites/start", { invite }),
     redeemInvite: (name?: string) => call<Joined>("POST", "/api/invites/redeem", name === undefined ? {} : { name }),
     syncToken: async () => (await scoped<{ token: string; expiresAt: string }>("POST", "/api/session/token")).token,
+    /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */
+    powersyncToken: () => call<{ token: string; expiresAt: string }>("POST", "/api/powersync/token"),
     members: async () => (await scoped<{ members: Array<{ id: string; name: string }> }>("GET", "/api/members")).members,
     listPages: async (trashed = false) => (await scoped<{ pages: Page[] }>("GET", `/api/pages${trashed ? "?trashed=true" : ""}`)).pages,
     createPage: async (page: NewPage = {}) => (await scoped<{ page: Page }>("POST", "/api/pages", page)).page,

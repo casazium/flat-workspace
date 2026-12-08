@@ -266,7 +266,10 @@ Each leaves the repository buildable and tested, with positive, negative and edg
      - Compaction alone leaves ordinary editing in place: a workspace's bucket starts with the workspace's row, which rarely changes, and compaction folds history only up to a bucket's oldest live row. So defragmentation does most of the work. apps/server rewrites the live rows of buckets with over 1,000 stuck operations at 02:30 UTC, and PowerSync's own `compact` command runs at 03:00 UTC in a `powersync-compact` service.
      - The metric is measured from PowerSync's storage tables at start and at 04:00 UTC. It is logged and served, as totals only, at a new `GET /api/health`.
 10. **The client on synced rows,** in three parts:
-    - **10a.** `@powersync/web` in `apps/web`, read-only: the sidebar, links, mentions and trash from the local database; purge by reconciliation; the snapshot keyed per user.
+    - **10a.** `@powersync/web` in `apps/web`, read-only: the sidebar, links, mentions and trash from the local database; purge by reconciliation; the snapshot keyed per user. Built (2026-12-08), with [decision 0026](../decisions/0026-client-on-synced-rows.md):
+      - Writes still go through M1's routes and come back through PowerSync; guests read their shared pages with no controls to change them.
+      - Chromium's shared worker keeps a signed-out user's rows file open, so each load sweeps away every rows database but the one it opens. The rows themselves are emptied at sign-out.
+      - The end-to-end stack runs its own PowerSync on its own database.
     - **10b.** Writes through the queue, the connector and its 401 handling, and the "couldn't save" list.
     - **10c.** The Private section and workspace switching.
 11. **Sharing and members interface.** A share dialog (people and view or edit), a members screen for owners and admins (roles, invites, removal, with the person's live links listed and a "keep" choice for each), moving pages in and out of Private (with the reason when a move is refused, and one step that removes a page's shares and links, then moves it), and the guest's view of the sidebar.

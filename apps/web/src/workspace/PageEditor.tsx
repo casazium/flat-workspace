@@ -60,12 +60,15 @@ function stateOf(connection: PageConnection, online: boolean, local: boolean): E
 /** The local copy to use for this page: its name (by user, schema and page) and how to open it. */
 export type LocalOption = { name: string; open: OpenLocal };
 
-export type PageEditorProps = { pageId: string; connect: Connect; refs?: RefStore; openPage?: (pageId: string) => void; local?: LocalOption };
+/** `onNoAccess`: the server closed the page because access to it is gone (4403), so the app can reconcile (M2 PR 10a). */
+export type PageEditorProps = { pageId: string; connect: Connect; refs?: RefStore; openPage?: (pageId: string) => void; local?: LocalOption; onNoAccess?: () => void };
 
 const NO_REFS = new RefStore();
 const isOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
 
-export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local }: PageEditorProps) {
+export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess }: PageEditorProps) {
+  const noAccess = useRef(onNoAccess);
+  noAccess.current = onNoAccess;
   // Read through a ref, so a new navigate function on each render doesn't remount the editor.
   const opener = useRef(openPage);
   opener.current = openPage;
@@ -155,6 +158,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         show(null);
         clearPreview();
         void copy?.clear();
+        noAccess.current?.();
       }
       editor?.setEditable(next !== "rejected" && next !== "signed-out" && next !== "view-only");
       setState(next);

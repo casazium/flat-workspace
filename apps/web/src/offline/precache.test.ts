@@ -9,6 +9,12 @@ function generate(bundle: Bundle) {
 }
 
 describe("positive", () => {
+  it("leaves out SQLite's encryption builds, which the app never loads, and keeps the others", () => {
+    const m = manifestFor(["assets/mc-wa-sqlite-a1.wasm", "assets/mc-wa-sqlite-async-b2.js", "assets/wa-sqlite-async-c3.wasm", "assets/wa-sqlite-d4.js", "assets/worker-e5.js"]);
+    expect(m.files).toEqual(["/assets/wa-sqlite-async-c3.wasm", "/assets/wa-sqlite-d4.js", "/assets/worker-e5.js"]);
+    expect(manifestFor(["mc-wa-sqlite.wasm", "assets/notmc-wa-sqlite.wasm"]).files).toEqual(["/assets/notmc-wa-sqlite.wasm", "/mc-wa-sqlite.wasm"]);
+  });
+
   it("lists every built file but the worker, maps and the page, with a version from their names", () => {
     const m = manifestFor(["index.html", "sw.js", "assets/b.css", "assets/a.js", "assets/a.js.map"]);
     expect(m.files).toEqual(["/assets/a.js", "/assets/b.css"]);

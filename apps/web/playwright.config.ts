@@ -9,7 +9,8 @@ export default defineConfig({
   timeout: 60_000,
   workers: 2,
   use: { baseURL: "http://localhost:4321" },
-  webServer: { command: "pnpm exec vite build && node e2e/stack.ts", url: "http://localhost:4321/pricing", reuseExistingServer: false, timeout: 180_000 },
+  // SIGTERM rather than Playwright's default SIGKILL, so the stack stops its PowerSync container on the way out.
+  webServer: { command: "pnpm exec vite build && node e2e/stack.ts", url: "http://localhost:4321/pricing", reuseExistingServer: false, timeout: 180_000, gracefulShutdown: { signal: "SIGTERM", timeout: 15_000 } },
   projects: [
     { name: "chromium", use: { browserName: "chromium" } },
     { name: "webkit", use: { browserName: "webkit" } },

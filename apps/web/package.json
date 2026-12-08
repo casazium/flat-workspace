@@ -12,6 +12,9 @@
   },
   "dependencies": {
     "@hocuspocus/provider": "4.9.0",
+    "@powersync/common": "2.5.1",
+    "@powersync/shared-internals": "1.6.1",
+    "@powersync/web": "2.7.1",
     "@workspace/editor": "workspace:*",
     "@workspace/sync": "workspace:*",
     "prosemirror-model": "^1.25.13",

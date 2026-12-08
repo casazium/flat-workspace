@@ -153,14 +153,11 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ steps.scope.outputs.browsers }}
           restore-keys: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - run: pnpm --filter @workspace/web exec playwright install --with-deps ${{ steps.scope.outputs.browsers }}
-      # The end-to-end tests run all three services against the development compose file's Postgres (apps/web/e2e/stack.ts),
-      # and reach the product's PowerSync through the web app's /powersync/ proxy. It starts after migrating, as in the
-      # check job: PowerSync copies tables only when it first starts.
-      - name: Start Postgres, migrate, then start the product's PowerSync
-        run: |
-          docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres
-          pnpm --filter @workspace/db migrate
-          docker compose -f spikes/row-sync/docker-compose.yml up -d --wait powersync-app
+      # The end-to-end tests run all three services against the development compose file's Postgres. The stack
+      # (apps/web/e2e/stack.ts) makes its own database, migrates it and starts the PowerSync that replicates it
+      # (powersync-e2e), which the web app reaches through its /powersync/ proxy.
+      - name: Start Postgres
+        run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres
       - if: steps.scope.outputs.bench == 'true'
         run: pnpm --filter @spikes/editor-bench e2e
       - run: pnpm --filter @workspace/web e2e

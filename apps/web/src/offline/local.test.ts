@@ -3,7 +3,7 @@ import "fake-indexeddb/auto";
 import { jsonToYDoc } from "@workspace/editor";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { hasContent, isValidBody, LOCAL_PREFIX, localName, makeOpenLocal, notSchema, ofUser, openIndexedDb, paintPreview, purgeLocal } from "./local.ts";
+import { hasContent, isValidBody, LOCAL_PREFIX, localName, makeOpenLocal, notSchema, ofUser, ofUserNotIn, openIndexedDb, pageOfName, paintPreview, purgeLocal } from "./local.ts";
 
 const body = (text: string) => jsonToYDoc({ type: "doc", content: [{ type: "paragraph", attrs: { id: "b_1" }, content: [{ type: "text", text }] }] });
 const names = async () => (await indexedDB.databases()).map((d) => d.name).filter((n): n is string => n?.startsWith(LOCAL_PREFIX) === true).sort();
@@ -96,5 +96,32 @@ describe("edge cases", () => {
     });
     expect(await purgeLocal(() => true)).toEqual([]);
     expect((await indexedDB.databases()).map((d) => d.name)).toContain("someone-else");
+  });
+});
+
+describe("positive, reconciliation names", () => {
+  it("reads the page back from a copy's name, and picks this user's copies of pages not kept", () => {
+    expect(pageOfName(localName("u_1", "s", "p/1 é"))).toBe("p/1 é");
+    const gone = ofUserNotIn("u_1", new Set(["p_keep"]));
+    expect(gone(localName("u_1", "s", "p_keep"))).toBe(false);
+    expect(gone(localName("u_1", "s", "p_gone"))).toBe(true);
+    expect(gone(localName("u_2", "s", "p_gone"))).toBe(false);
+  });
+});
+
+describe("negative, reconciliation names", () => {
+  it("reads no page from names that aren't ours or are damaged, and deletes this user's damaged ones", () => {
+    for (const name of ["other:u:s:p", `${LOCAL_PREFIX}u:s`, `${LOCAL_PREFIX}u:s:p:extra`, `${LOCAL_PREFIX}u:s:`, `${LOCAL_PREFIX}u:s:%E0%A4%A`]) expect(pageOfName(name), name).toBeNull();
+    expect(ofUserNotIn("u", new Set(["p"]))(`${LOCAL_PREFIX}u:s:%E0%A4%A`)).toBe(true);
+    expect(ofUserNotIn("u", new Set(["p"]))("snapshot")).toBe(false);
+  });
+});
+
+describe("edge cases, reconciliation names", () => {
+  it("keeps nothing when nothing is kept, and tells apart users whose ids share a start", () => {
+    const none = ofUserNotIn("u", new Set());
+    expect(none(localName("u", "s", "p"))).toBe(true);
+    expect(none(localName("u2", "s", "p"))).toBe(false);
+    expect(ofUserNotIn("a:b", new Set())(localName("a", "s", "b:p"))).toBe(false);
   });
 });

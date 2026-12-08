@@ -80,7 +80,7 @@ describe("positive", () => {
 
   it("names the chosen workspace on page, member and token requests only", async () => {
     const seen: Seen[] = [];
-    const api = server(200, { pages: [], token: "t", members: [], user: {}, workspaces: [] }, seen);
+    const api = server(200, { pages: [], token: "t", expiresAt: "x", members: [], user: {}, workspaces: [] }, seen);
     expect(api.workspace()).toBeNull();
     api.useWorkspace("w_2");
     expect(api.workspace()).toBe("w_2");
@@ -89,7 +89,10 @@ describe("positive", () => {
     await api.syncToken();
     await api.account();
     await api.signOut();
-    expect(seen.map((s) => headers(s)[WORKSPACE_HEADER] ?? null)).toEqual(["w_2", "w_2", "w_2", null, null]);
+    // PowerSync's token names only the account (M2 PR 9a), so it goes without the workspace.
+    expect(await api.powersyncToken()).toMatchObject({ token: "t", expiresAt: "x" });
+    expect(seen.map((s) => headers(s)[WORKSPACE_HEADER] ?? null)).toEqual(["w_2", "w_2", "w_2", null, null, null]);
+    expect(seen.at(-1)).toMatchObject({ url: "https://app.test/api/powersync/token", init: { method: "POST" } });
   });
 });
 

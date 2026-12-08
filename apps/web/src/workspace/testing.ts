@@ -2,6 +2,7 @@ import type { PageStatus } from "@workspace/sync/client";
 import type * as Y from "yjs";
 import { ApiError, type Account, type Api, type Me, type Page } from "./api.ts";
 import type { Connect, PageConnection } from "./connection.ts";
+import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
 
 /** A page connection a test drives by hand: set its status and saved flag, and listeners hear about it. */
 export class FakeConnection implements PageConnection {
@@ -54,7 +55,8 @@ export const ACCOUNT: Account = { user: { id: "u_1", email: "ada@example.test", 
  * An in-memory apps/server with the same rules the real one keeps for the page list. `account` null means signed out;
  * `signIn` signs in as ACCOUNT. Page requests made without a workspace chosen are refused, as the server refuses them.
  */
-export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): Api & { pages: Page[]; calls: string[]; account: () => Promise<Account> } {
+export type FakeApi = Api & { pages: Page[]; calls: string[]; account: () => Promise<Account>; signedIn: () => Account | null; onWrite: () => void };
+export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): FakeApi {
   const pages = [...start];
   const calls: string[] = [];
   let current = account;
@@ -66,9 +68,16 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     if (!current.workspaces.some((w) => w.id === workspace)) return refuse(404, "no such workspace");
     return Promise.resolve(work());
   };
+  const wrote = <T>(value: T): T => {
+    api.onWrite();
+    return value;
+  };
   const api = {
     pages,
     calls,
+    signedIn: () => current,
+    // Called after each change to the pages, so the test's synced rows can follow, as PowerSync would.
+    onWrite: () => {},
     useWorkspace: (id: string | null) => {
       workspace = id;
     },
@@ -92,6 +101,7 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     },
     redeemInvite: async () => ({ workspace: { id: "w_1", name: "Studio" }, role: "member" as const }),
     syncToken: () => scoped(() => "token"),
+    powersyncToken: async () => (current === null ? refuse(401, "sign in first") : { token: "ps-token", expiresAt: "2026-12-09T00:00:00Z" }),
     members: () => scoped(() => [{ id: "u_1", name: "Ada" }]),
     listPages: (trashed = false) => scoped(() => pages.filter((p) => (p.trashedAt !== null) === trashed)),
     createPage: (body: { parentId?: string | null } = {}) =>
@@ -99,27 +109,47 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
         calls.push(`create ${body.parentId ?? "top"}`);
         const created = page({ parentId: body.parentId ?? null, title: "" });
         pages.push(created);
-        return created;
+        return wrote(created);
       }),
     updatePage: (id: string, change: { title?: string }) =>
       scoped(() => {
         calls.push(`update ${id} ${change.title}`);
         const found = pages.find((p) => p.id === id)!;
         Object.assign(found, change);
-        return found;
+        return wrote(found);
       }),
     trashPage: (id: string) =>
       scoped(() => {
         calls.push(`trash ${id}`);
         pages.find((p) => p.id === id)!.trashedAt = "2026-11-26T00:00:00Z";
-        return [id];
+        return wrote([id]);
       }),
     restorePage: (id: string) =>
       scoped(() => {
         calls.push(`restore ${id}`);
         pages.find((p) => p.id === id)!.trashedAt = null;
-        return [id];
+        return wrote([id]);
       }),
   };
-  return api as unknown as Api & { pages: Page[]; calls: string[]; account: () => Promise<Account> };
+  return api as unknown as FakeApi;
+}
+
+/**
+ * apps/server and PowerSync together: the fake API, and synced rows that follow its pages (in the account's first
+ * workspace) after every write. `synced: false` opens rows that haven't finished a first sync.
+ */
+export function fakeWorld(pages: Page[] = [], account: Account | null = ACCOUNT, { synced = true }: { synced?: boolean } = {}) {
+  const api = fakeApi(pages, account);
+  const rows = fakeOpenRows(() => {
+    const made = sqliteRows({ synced });
+    const who = api.signedIn() ?? account;
+    if (who !== null) mirror(made, who, api.pages);
+    return made;
+  });
+  api.onWrite = () => {
+    const who = api.signedIn();
+    const last = rows.made.at(-1)?.rows;
+    if (who !== null && last !== undefined) mirror(last, who, api.pages);
+  };
+  return { api, rows };
 }

@@ -4,15 +4,15 @@ import { afterEach, describe, expect, it } from "vitest";
 import { App, type Services } from "./App.tsx";
 import { lazyServices, mount, registerShell, Root } from "./main.tsx";
 import { memoryLocal } from "./offline/testing.ts";
-import { fakeApi, fakeConnector, page } from "./workspace/testing.ts";
+import { fakeConnector, fakeWorld, page } from "./workspace/testing.ts";
 
 afterEach(() => {
   cleanup();
   document.body.innerHTML = "";
 });
 const services = (): (() => Services) => {
-  const api = fakeApi([page({ id: "p_1", title: "One" })]);
-  return () => ({ api, connect: fakeConnector().connect });
+  const { api, rows } = fakeWorld([page({ id: "p_1", title: "One" })]);
+  return () => ({ api, connect: fakeConnector().connect, rows });
 };
 
 describe("positive", () => {
@@ -82,12 +82,12 @@ describe("edge cases", () => {
       replaceState: (_: unknown, __: string, path: string) => (calls.push(`replace ${path}`), ((where as { pathname: string }).pathname = path)),
     } as unknown as History;
     const local = memoryLocal();
-    const api = fakeApi([page({ id: "p_1", title: "One" })]);
-    render(<Root where={where} history={h} services={() => ({ api, connect: fakeConnector().connect, local })} />);
+    const { api, rows } = fakeWorld([page({ id: "p_1", title: "One" })]);
+    render(<Root where={where} history={h} services={() => ({ api, connect: fakeConnector().connect, rows, local })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Join" }));
     expect(await screen.findByRole("link", { name: "One" })).toBeTruthy();
     expect(calls).toEqual(["replace /"]);
-    expect(local.lastWorkspace()).toBe("w_1");
+    expect(local.lastWorkspace("u_1")).toBe("w_1");
   });
 
   it("registers the offline shell only in a built app with service workers", async () => {
