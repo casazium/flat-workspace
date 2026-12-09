@@ -47,6 +47,20 @@ To revoke a link, run this in the server container:
 node apps/server/src/admin/bin.ts revoke <invite-id>
 ```
 
+## Move from M1's sign-in to accounts
+
+A resource first deployed in M1 moves once, as [the staging README](../staging/README.md#move-a-host-from-m1s-sign-in-to-accounts) explains:
+1. Ask partners to open the app online first.
+2. Set up sign-in.
+3. Redeploy; the server's migrations drop M1's members, sessions and invites.
+4. Invite each partner again.
+5. Link each partner's M1 member to their account, in the server container:
+
+```bash
+node apps/server/src/admin/bin.ts legacy w_acme
+node apps/server/src/admin/bin.ts link-legacy <legacy-id> <their email>
+```
+
 ## Reset all data
 
 Delete the resource's `pgdata` volume in Coolify, then redeploy. This deletes every page and every invite.

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp, SYNC_TOKEN_S, WORKSPACE_HEADER } from "./app.ts";
 import { createInvite, ensureWorkspace } from "./invites.ts";
 import { memoryTransport } from "./mail.ts";
-import { hashSecret, newSecret } from "./secrets.ts";
+import { newSecret } from "./secrets.ts";
 
 /**
  * The API's own routes through Fastify's inject, against a fresh Postgres database: the sync token for `apps/sync`,
@@ -147,10 +147,9 @@ describe("negative", () => {
     }
   });
 
-  it("doesn't let M1's session cookie sign anyone in, even for a session still in the database", async () => {
+  it("doesn't let M1's session cookie sign anyone in: its table is gone (M2 PR 13c)", async () => {
     const secret = newSecret();
-    await pool.query("INSERT INTO app.member (id, workspace_id, name) VALUES ('u_m1', 'w_studio', 'Old Ada')");
-    await pool.query("INSERT INTO app.session (secret_hash, member_id, expires_at) VALUES ($1, 'u_m1', now() + interval '1 day')", [hashSecret(secret)]);
+    await expect(pool.query("SELECT 1 FROM app.session")).rejects.toThrow(/does not exist/);
     const cookie = `fw_session=${secret}`;
     for (const url of ["/api/session/token", "/api/powersync/token", "/api/sync/upload"]) {
       const res = await app.inject({ method: "POST", url, headers: { cookie, [WORKSPACE_HEADER]: "w_studio" }, payload: {} });

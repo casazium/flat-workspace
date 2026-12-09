@@ -57,6 +57,27 @@ docker compose exec server node apps/server/src/admin/bin.ts revoke <invite-id>
 git pull && docker compose up -d --build --wait
 ```
 
+## Move a host from M1's sign-in to accounts
+
+A host first set up in M1, where partners joined by invite link without an account, moves once. A host set up since needs none of this. M1's members can't become accounts (they have no email), so partners are invited again, and mentions of them in pages keep showing a name.
+
+1. **Before updating,** ask partners to open the app online once, so edits they made offline reach the server. Accounts have new ids, so a device's M1 copies can't send anything after the switch.
+2. **Set up sign-in** as [sign-in.md](../sign-in.md) says, Postmark or Google or both. Without one, nobody can sign in after the update.
+3. **Update** as above. The server applies the migrations as it starts:
+   - 0011 copies M1's members into `legacy_member`, which keeps their names for mentions.
+   - 0012 drops M1's members, sessions and invites.
+
+   From then on M1's invite links and sign-ins stop working.
+4. **Invite each partner again** with `invite … --role`, as in [Invite a partner](#invite-a-partner-and-seed-demo-pages). The workspace keeps its pages.
+5. **Once a partner has signed in, link their M1 member to their account**, so mentions of them show the name they have now:
+
+   ```bash
+   docker compose exec server node apps/server/src/admin/bin.ts legacy w_acme
+   docker compose exec server node apps/server/src/admin/bin.ts link-legacy <legacy-id> <their email>
+   ```
+
+   The first lists the workspace's M1 members. The second needs an account that is, or was, in that workspace. Anyone left unlinked keeps their M1 name in mentions.
+
 ## Reset all data
 
 ```bash

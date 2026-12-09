@@ -4,7 +4,8 @@ import { testDatabase, type TestDatabase } from "./testing.ts";
 
 /**
  * Migration 0011 (M2 PR 13b): M1's members copied to app.legacy_member, with an optional link to an account, and
- * published for PowerSync. A database stopped before 0011 holds M1 members, as staging does.
+ * published for PowerSync. A database stopped before 0011 holds M1 members, as staging does. It stops again after
+ * 0011, with app.member still there; m1-tables.test.ts covers 0012, which drops it.
  */
 
 let db: TestDatabase;
@@ -23,11 +24,7 @@ beforeAll(async () => {
        ('u_ada', 'w1', 'Ada', $1), ('u_zoe', 'w1', 'Zoë 李', $1), ('u_long', 'w2', $2, $1)`,
     [CREATED, "n".repeat(100)],
   );
-  expect(await migrate(db.pool)).toEqual(
-    readMigrations()
-      .filter((m) => m.id >= "0011")
-      .map((m) => m.id),
-  );
+  expect(await migrate(db.pool, readMigrations().filter((m) => m.id < "0012"))).toEqual(["0011_legacy_members"]);
   await db.pool.query(
     `INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('a1', '', 'a1@example.test', true)`,
   );
@@ -132,7 +129,7 @@ describe("negative", () => {
     ).rejects.toThrow(/check/);
   });
 
-  it("leaves app.member as it was, for PR 13c to drop", async () => {
+  it("leaves app.member as it was, for 0012 to drop", async () => {
     expect(
       (await db.pool.query("SELECT count(*)::int AS n FROM app.member")).rows[0]
         .n,
