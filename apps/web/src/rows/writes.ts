@@ -29,7 +29,9 @@ export function randomId(prefix: string, random: (bytes: Uint8Array) => Uint8Arr
   return `${prefix}_${text.replaceAll("+", "-").replaceAll("/", "_")}`;
 }
 
-export const metadata = (opId: string, createdAt: number): string => JSON.stringify({ opId, createdAt });
+/** `keepLinks`: on a removal or a change to guest, the person's links an owner or admin keeps (M2 PR 12d). */
+export const metadata = (opId: string, createdAt: number, keepLinks: readonly string[] = []): string =>
+  JSON.stringify(keepLinks.length === 0 ? { opId, createdAt } : { opId, createdAt, keepLinks: [...new Set(keepLinks)] });
 
 /** Where a page lives: the workspace, or its creator's Private section (M2 PR 10c). */
 export type Section = "workspace" | "private";
@@ -177,16 +179,29 @@ export type MemberRole = "owner" | "admin" | "member" | "guest";
  * to say; a refusal goes to the "couldn't save" list.
  */
 export type MemberWrites = {
-  setRole: (id: string, role: MemberRole) => Promise<void>;
+  /** `keepLinks`: making someone a guest revokes their links but these (M2 PR 12d), which pass to the writer. */
+  setRole: (id: string, role: MemberRole, keepLinks?: readonly string[]) => Promise<void>;
   /** Removes the person from the workspace: a DELETE carrying its opId, as PowerSync writes one for a tracked table. */
-  remove: (id: string) => Promise<void>;
+  remove: (id: string, keepLinks?: readonly string[]) => Promise<void>;
 };
 
 export function memberWrites(db: WriteDb, { now = Date.now, newId = randomId }: WriteOptions = {}): MemberWrites {
-  const stamp = () => metadata(newId("o"), now());
+  const stamp = (keep?: readonly string[]) => metadata(newId("o"), now(), keep);
   return {
-    setRole: (id, role) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE workspace_member SET role = ?, _metadata = ? WHERE id = ?", [role, stamp(), id]))),
-    remove: (id) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE workspace_member SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), id]))),
+    setRole: (id, role, keep) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE workspace_member SET role = ?, _metadata = ? WHERE id = ?", [role, stamp(keep), id]))),
+    remove: (id, keep) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE workspace_member SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(keep), id]))),
+  };
+}
+
+/** The workspace's own settings (M2 PR 12d): whether its pages can be linked. Only owners and admins may, the server says. */
+export type WorkspaceWrites = { setLinks: (workspaceId: string, enabled: boolean) => Promise<void> };
+
+export function workspaceWrites(db: WriteDb, { now = Date.now, newId = randomId }: WriteOptions = {}): WorkspaceWrites {
+  return {
+    setLinks: (workspaceId, enabled) =>
+      db.writeTransaction(
+        async (tx) => void (await tx.execute("UPDATE workspace SET links_enabled = ?, _metadata = ? WHERE id = ?", [enabled ? 1 : 0, metadata(newId("o"), now()), workspaceId])),
+      ),
   };
 }
 

@@ -152,6 +152,31 @@ export const LINKS_SQL = `WITH RECURSIVE up(id, parent_id, title, depth) AS (
   WHERE l.revoked_at IS NULL
   ORDER BY near.depth, l.created_at IS NULL, l.created_at, l.id`;
 
+/**
+ * Every read-only link of a workspace (M2 PR 12d), live first, newest first, for its owners' and admins' list: the
+ * page (its title null when the device doesn't hold it), who made it, and when it was made, revoked and last opened.
+ */
+export type WorkspaceLinkRow = {
+  id: string;
+  pageId: string;
+  title: string | null;
+  trashed: boolean;
+  createdBy: string;
+  name: string;
+  role: Role | null;
+  createdAt: string | null;
+  revokedAt: string | null;
+  lastViewedAt: string | null;
+};
+export const WORKSPACE_LINKS_SQL = `SELECT l.id AS id, l.page_id AS pageId, p.title AS title, p.trashed_at IS NOT NULL AS trashed, l.created_by AS createdBy,
+    pr.name AS name, m.role AS role, l.created_at AS createdAt, l.revoked_at AS revokedAt, l.last_viewed_at AS lastViewedAt
+  FROM page_link l
+  LEFT JOIN page p ON p.id = l.page_id
+  LEFT JOIN profile pr ON pr.id = l.created_by
+  LEFT JOIN workspace_member m ON m.user_id = l.created_by AND m.workspace_id = l.workspace_id
+  WHERE l.workspace_id = ?1
+  ORDER BY l.revoked_at IS NOT NULL, l.created_at IS NOT NULL, l.created_at DESC, l.revoked_at DESC, l.id`;
+
 /** Whether a workspace lets its pages be linked; true until the device knows otherwise, as the server starts it. */
 export const LINKS_ENABLED_SQL = `SELECT links_enabled AS enabled FROM workspace WHERE id = ?`;
 
@@ -184,6 +209,14 @@ export function readRows(getAll: GetAll) {
       (await getAll<SubtreeRow>(SUBTREE_SQL, [pageId])).map((r) => ({ id: r.id, createdBy: r.createdBy, shares: Number(r.shares) })),
     links: async (pageId: string): Promise<LinkRow[]> =>
       (await getAll<LinkRow>(LINKS_SQL, [pageId])).map((l) => ({ ...l, name: l.name ?? "", role: ROLES.includes(l.role as Role) ? l.role : null, fromTitle: l.fromTitle ?? "" })),
+    workspaceLinks: async (workspaceId: string): Promise<WorkspaceLinkRow[]> =>
+      (await getAll<Omit<WorkspaceLinkRow, "trashed"> & { trashed: number | boolean | null }>(WORKSPACE_LINKS_SQL, [workspaceId])).map((l) => ({
+        ...l,
+        title: l.title ?? null,
+        trashed: l.trashed === 1 || l.trashed === true,
+        name: l.name ?? "",
+        role: ROLES.includes(l.role as Role) ? l.role : null,
+      })),
     linksEnabled: async (workspaceId: string): Promise<boolean> => {
       const [row] = await getAll<{ enabled: number | boolean | null }>(LINKS_ENABLED_SQL, [workspaceId]);
       return row === undefined || row.enabled === null || row.enabled === 1 || row.enabled === true;

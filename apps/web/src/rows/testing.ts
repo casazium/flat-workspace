@@ -4,9 +4,9 @@ import { readRows } from "./queries.ts";
 import { LOCAL_TABLES, SYNCED_TABLES, TABLES, WRITE_ONLY } from "./schema.ts";
 
 /** Tables whose changes carry metadata, as the app's schema tracks it. */
-const TRACKED = new Set(["page", "workspace_member", "page_share", "guest_page", "page_link"]);
+const TRACKED = new Set(["page", "workspace_member", "page_share", "guest_page", "page_link", "workspace"]);
 import type { OpenRows, Rows, RowService } from "./store.ts";
-import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, type Unsaved, type WriteTx } from "./writes.ts";
+import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, workspaceWrites, type Unsaved, type WriteTx } from "./writes.ts";
 
 /**
  * Synced rows for tests (M2 PR 10a): the app's real queries on node:sqlite, in tables shaped as PowerSync's views are
@@ -24,7 +24,7 @@ export type FakeRows = Rows & {
   /** A full sync completes: `synced()` turns true and sync listeners hear of it. */
   finishSync: () => void;
   /** The changes made on the device and not yet uploaded, oldest first. */
-  queue: Array<{ op: "PUT" | "PATCH" | "DELETE"; id: string }>;
+  queue: Array<{ op: "PUT" | "PATCH" | "DELETE"; id: string; keepLinks?: string[] }>;
   /** The server takes every queued change. */
   deliver: () => void;
   /** The server refuses changes: they go to the "couldn't save" list, and leave the queue. */
@@ -56,7 +56,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   const getAll = async <T,>(sql: string, params: unknown[] = []) => db.prepare(sql).all(...(params as string[])) as T[];
   const execute = async (sql: string, params: unknown[] = []) => db.prepare(sql).run(...(params as string[]));
   const reads = readRows(getAll);
-  const queue: Array<{ op: "PUT" | "PATCH" | "DELETE"; id: string }> = [];
+  const queue: Array<{ op: "PUT" | "PATCH" | "DELETE"; id: string; keepLinks?: string[] }> = [];
   let failNext = false;
   // Each write is one SQLite transaction, as PowerSync's writeTransaction is.
   const writeTransaction = async <T,>(work: (tx: WriteTx) => Promise<T>): Promise<T> => {
@@ -108,6 +108,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   const memberRow = (id: string) => db.prepare("SELECT role FROM workspace_member WHERE id = ?").get(id) as { role: string } | undefined;
   const shareRow = (id: string) => db.prepare("SELECT level FROM page_share WHERE id = ?").get(id) as { level: string } | undefined;
   const links = linkWrites(withDeletes);
+  const spaces = workspaceWrites(withDeletes);
   const liveLink = (id: string) => db.prepare("SELECT 1 FROM page_link WHERE id = ? AND revoked_at IS NULL").get(id) !== undefined;
   const queueReads = readQueue(getAll);
   return {
@@ -150,17 +151,26 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
         emit();
       },
     },
+    // A change that keeps links (M2 PR 12d) records them, as the real write puts them in its metadata.
     memberWrites: {
-      setRole: async (id, role) => {
+      setRole: async (id, role, keep = []) => {
         const before = memberRow(id)?.role;
-        await members.setRole(id, role);
-        if (before !== undefined && before !== role) queue.push({ op: "PATCH", id });
+        await members.setRole(id, role, keep);
+        if (before !== undefined && before !== role) queue.push({ op: "PATCH", id, ...(keep.length === 0 ? {} : { keepLinks: [...keep] }) });
         emit();
       },
-      remove: async (id) => {
+      remove: async (id, keep = []) => {
         const held = memberRow(id) !== undefined;
-        await members.remove(id);
-        if (held) queue.push({ op: "DELETE", id });
+        await members.remove(id, keep);
+        if (held) queue.push({ op: "DELETE", id, ...(keep.length === 0 ? {} : { keepLinks: [...keep] }) });
+        emit();
+      },
+    },
+    workspaceWrites: {
+      setLinks: async (workspaceId, enabled) => {
+        const before = (db.prepare("SELECT links_enabled AS v FROM workspace WHERE id = ?").get(workspaceId) as { v: number | null } | undefined)?.v;
+        await spaces.setLinks(workspaceId, enabled);
+        if (before !== undefined && before !== (enabled ? 1 : 0)) queue.push({ op: "PATCH", id: workspaceId });
         emit();
       },
     },

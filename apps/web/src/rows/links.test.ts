@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { linkTokenHash } from "../links/token.ts";
 import { readRows } from "./queries.ts";
 import { queueDb } from "./queue-testing.ts";
-import { linkWrites } from "./writes.ts";
+import { linkWrites, memberWrites, workspaceWrites } from "./writes.ts";
 
 /**
  * Read-only links on the device (M2 PR 12c), on PowerSync's real queue: what making, replacing and revoking a link
@@ -105,6 +105,48 @@ describe("positive", () => {
     expect([await reads().linksEnabled("w_on"), await reads().linksEnabled("w_off")]).toEqual([true, false]);
   });
 
+  it("lists every link of a workspace, live first and newest first, with its page and maker (M2 PR 12d)", async () => {
+    await page("p_1", null, "One");
+    await server("page", { id: "p_bin", workspace_id: "w_1", parent_id: null, scope: "workspace", title: "Binned", sort_key: "a1", trashed_at: "2026-12-05T00:00:00.000Z" });
+    await server("profile", { id: "u_1", name: "Ada" });
+    await server("workspace_member", { id: "u_1:w_1", workspace_id: "w_1", user_id: "u_1", role: "admin" });
+    await serverLink("l_old", "p_1", { created_at: "2026-11-01T00:00:00.000Z" });
+    await serverLink("l_new", "p_bin", { created_at: "2026-12-01T00:00:00.000Z", last_viewed_at: "2026-12-02T00:00:00.000Z" });
+    await serverLink("l_revoked", "p_gone", { created_at: "2026-12-03T00:00:00.000Z", revoked_at: "2026-12-04T00:00:00.000Z", created_by: "u_left" });
+    await server("page_link", { id: "l_other_ws", page_id: "p_1", workspace_id: "w_2", created_by: "u_1", created_at: null, revoked_at: null, last_viewed_at: null });
+    const made = await links().make("p_1", "w_1", "u_1");
+    expect(await reads().workspaceLinks("w_1")).toEqual([
+      { id: made.id, pageId: "p_1", title: "One", trashed: false, createdBy: "u_1", name: "Ada", role: "admin", createdAt: null, revokedAt: null, lastViewedAt: null },
+      { id: "l_new", pageId: "p_bin", title: "Binned", trashed: true, createdBy: "u_1", name: "Ada", role: "admin", createdAt: "2026-12-01T00:00:00.000Z", revokedAt: null, lastViewedAt: "2026-12-02T00:00:00.000Z" },
+      { id: "l_old", pageId: "p_1", title: "One", trashed: false, createdBy: "u_1", name: "Ada", role: "admin", createdAt: "2026-11-01T00:00:00.000Z", revokedAt: null, lastViewedAt: null },
+      { id: "l_revoked", pageId: "p_gone", title: null, trashed: false, createdBy: "u_left", name: "", role: null, createdAt: "2026-12-03T00:00:00.000Z", revokedAt: "2026-12-04T00:00:00.000Z", lastViewedAt: null },
+    ]);
+  });
+
+  it("puts the links an owner or admin keeps in a removal's or role change's metadata (M2 PR 12d)", async () => {
+    await server("workspace_member", { id: "u_b:w_1", workspace_id: "w_1", user_id: "u_b", role: "member" });
+    await server("workspace_member", { id: "u_c:w_1", workspace_id: "w_1", user_id: "u_c", role: "member" });
+    const m = memberWrites(db, options);
+    await m.setRole("u_b:w_1", "guest", ["l_1", "l_2", "l_1"]);
+    await m.remove("u_c:w_1", ["l_3"]);
+    const out = await queued();
+    expect(out.map((c) => [c.op, c.id, c.metadata])).toEqual([
+      ["PATCH", "u_b:w_1", { opId: expect.stringMatching(/^o_/), createdAt: NOW, keepLinks: ["l_1", "l_2"] }],
+      ["DELETE", "u_c:w_1", { opId: expect.stringMatching(/^o_/), createdAt: NOW, keepLinks: ["l_3"] }],
+    ]);
+  });
+
+  it("switches links off and on for a workspace as a PATCH of links_enabled (M2 PR 12d)", async () => {
+    await server("workspace", { id: "w_1", name: "Studio", links_enabled: 1 });
+    const w = workspaceWrites(db, options);
+    await w.setLinks("w_1", false);
+    await w.setLinks("w_1", true);
+    expect((await queued()).map((c) => [c.op, c.table, c.id, c.data])).toEqual([
+      ["PATCH", "workspace", "w_1", { links_enabled: 0 }],
+      ["PATCH", "workspace", "w_1", { links_enabled: 1 }],
+    ]);
+  });
+
   it("hashes a token as the server does", async () => {
     expect(await linkTokenHash("abc")).toBe(sha("abc"));
   });
@@ -125,6 +167,21 @@ describe("negative", () => {
     await expect(failing.make("p_1", "w_1", "u_1", ["l_a"])).rejects.toThrow("no crypto");
     expect(await queued()).toEqual([]);
     expect(await db.getAll("SELECT id, revoked_at AS at FROM page_link")).toEqual([{ id: "l_a", at: null }]);
+  });
+
+  it("keeps no links in metadata when none are kept, and queues nothing for a workspace or switch that doesn't change", async () => {
+    await server("workspace_member", { id: "u_b:w_1", workspace_id: "w_1", user_id: "u_b", role: "member" });
+    await memberWrites(db, options).remove("u_b:w_1", []);
+    expect((await queued()).map((c) => c.metadata)).toEqual([{ opId: expect.stringMatching(/^o_/), createdAt: NOW }]);
+    await server("workspace", { id: "w_1", name: "Studio", links_enabled: 0 });
+    await workspaceWrites(db, options).setLinks("w_1", false);
+    await workspaceWrites(db, options).setLinks("w_none", true);
+    expect(await queued()).toEqual([]);
+    expect(await reads().workspaceLinks("w_none")).toEqual([]);
+    // A role this app doesn't know reads as none, so the maker shows as a former member.
+    await server("workspace_member", { id: "u_x:w_1", workspace_id: "w_1", user_id: "u_x", role: "superuser" });
+    await serverLink("l_x", "p_1", { created_by: "u_x" });
+    expect((await reads().workspaceLinks("w_1")).map((l) => [l.id, l.role])).toEqual([["l_x", null]]);
   });
 
   it("reads no links for a page the device doesn't hold, and keeps an unknown role as none", async () => {

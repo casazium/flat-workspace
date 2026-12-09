@@ -193,3 +193,10 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .share-dialog .link-made p { margin: 0 0 6px; font-size: 13px; }
 .share-dialog .link-made input { width: 100%; box-sizing: border-box; margin-bottom: 6px; font: inherit; font-size: 13px; }
 .link-page header { display: flex; align-items: baseline; gap: 14px; }
+
+/* The workspace's links (M2 PR 12d) and the links kept on a removal. */
+.workspace-links ul { list-style: none; padding: 0; }
+.workspace-links li { display: flex; gap: 0.75rem; align-items: baseline; justify-content: space-between; padding: 0.4rem 0; border-bottom: 1px solid var(--line, #e5e5e5); }
+.workspace-links .switch { display: block; margin: 0.5rem 0; font-weight: 600; }
+.keep-links { border: 0; padding: 0; margin: 0.5rem 0; }
+.keep-links label { display: block; margin: 0.25rem 0; }
