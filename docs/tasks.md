@@ -90,7 +90,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [x] PR 13c: `app.member`, `app.session` and M1's role-less invites dropped; every invite has a role; the staging README's cutover steps ([decision 0040](decisions/0040-drop-m1-tables.md))
   - [x] PR 13d: other users' page copies deleted from the device on sign-in, except those holding unsaved edits for up to 30 days ([decision 0041](decisions/0041-sweep-page-copies.md))
   - [x] PR 14a: end-to-end tests for read-only links (no sign-in, read-only, live, no presence, revoked, switched off and on) and for an owner, an admin and a guest never getting a member's Private page; PR 14 split into 14a–14d
-  - [ ] PR 14b: end-to-end guest isolation: no unshared page by id through the API, `apps/sync` or PowerSync; no other guests; no top-level page; nothing left in IndexedDB after a share is removed, open or closed
+  - [x] PR 14b: end-to-end guest isolation: no unshared page by id through the API, `apps/sync` or PowerSync; no other guests; no top-level page; nothing left in IndexedDB after a share is removed, open or closed
   - [ ] PR 14c: end-to-end offline convergence of two browsers, member removal with a poisoned upload queue, and edit-to-view recovery
   - [ ] PR 14d: 10,000-row timings on the real stack, the M2 demo script, the security page's revocation wording, and the acceptance-to-test list
   - [ ] Staging: set up Postmark and Google as [deploy/sign-in.md](../deploy/sign-in.md) says, and do its checks by hand (codes reach Gmail and Microsoft 365 with SPF, DKIM and DMARC passing; the five Google cases)

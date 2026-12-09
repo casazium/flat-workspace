@@ -314,7 +314,7 @@ Each leaves the repository buildable and tested, with positive, negative and edg
 
     Many of these were already tested end to end by earlier PRs (`apps/web/e2e`); PR 14 fills the gaps, in four parts:
     - **14a.** Read-only links: open without signing in, read-only and live; no presence reaches a viewer, while a member's connection gets it; revoking a link, or turning links off, closes an open viewer and stops the link opening, and turning them back on opens it again. An owner, an admin and a guest don't get a member's Private page. Built (2026-12-09).
-    - **14b.** A guest can't read an unshared page by id through the API, `apps/sync` or PowerSync; sees no other guests; can't create a top-level page; and removing their share leaves nothing for the page in IndexedDB, including when the app was closed.
+    - **14b.** A guest can't read an unshared page by id through the API, `apps/sync` or PowerSync; sees no other guests; can't create a top-level page; and removing their share leaves nothing for the page in IndexedDB, including when the app was closed. Built (2026-12-09): `e2e/guest-isolation.spec.ts` probes each route with the guest's own tokens, and the same probes on a shared page show they can see one.
     - **14c.** Two browsers rename, move and create pages offline and converge; removing a member works with a poisoned transaction in their upload queue; a guest dropped from edit to view keeps the page read-only, with unsaved text recoverable.
     - **14d.** The 10,000-row timings on the real stack, the demo script, the security page's wording, and a list mapping each acceptance item to the tests that show it.
 
