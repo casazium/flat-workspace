@@ -10,10 +10,11 @@ import { createHash } from "node:crypto";
 export type OpKind = "PUT" | "PATCH" | "DELETE";
 /**
  * Members write `page` rows; guests, whose devices hold no page rows, write their own `guest_page` rows (apply.ts).
- * Shares and memberships (M2 PR 8b) are rows too, named `user_id:page_id` and `user_id:workspace_id`.
+ * Shares and memberships (M2 PR 8b) are rows too, named `user_id:page_id` and `user_id:workspace_id`. So are
+ * read-only links (`page_link`) and the workspace's switch for them (`workspace.links_enabled`), from M2 PR 12a.
  */
-export type Table = "page" | "guest_page" | "page_share" | "workspace_member";
-export const TABLES: readonly Table[] = ["page", "guest_page", "page_share", "workspace_member"];
+export type Table = "page" | "guest_page" | "page_share" | "workspace_member" | "page_link" | "workspace";
+export const TABLES: readonly Table[] = ["page", "guest_page", "page_share", "workspace_member", "page_link", "workspace"];
 export type Op = {
   op: OpKind;
   table: Table;

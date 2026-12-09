@@ -7,6 +7,7 @@ import {
   guestUpdate,
   MAX_GUEST_ROWS_PER_CHANGE,
   pageAccess,
+  roleOf,
   viewAfter,
   viewOf,
   visibleMembers,
@@ -17,9 +18,9 @@ import {
   type World,
 } from "@workspace/access";
 import type pg from "pg";
-import { memberChange, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, target, toChanges } from "./changes.ts";
+import { linkChanges, memberChange, namedLink, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, target, toChanges, workspaceChange } from "./changes.ts";
 import type { Op, Upload } from "./parse.ts";
-import { flush, guestRowsOf, guestTotals, loadWorld, lockWorkspaces, scopeOf } from "./store.ts";
+import { flush, guestRowsOf, guestTotals, linksTaken, loadWorld, lockWorkspaces, scopeOf } from "./store.ts";
 
 /**
  * The write endpoint's core (docs/design/m2-sync.md, "Writes"; M2 PRs 8a and 8b), for pages, shares and memberships. One transaction per
@@ -68,6 +69,8 @@ class Working {
   readonly guestAfter = new Map<string, GuestRow>();
   readonly loadedGuests = new Set<string>();
   readonly totals = new Map<string, number>();
+  /** The token hashes of the links this upload makes, by link id. */
+  readonly tokens = new Map<string, string>();
   guestWrites = 0;
 
   constructor(world: World) {
@@ -78,7 +81,17 @@ class Working {
 }
 
 /** Saved so a refused operation can be undone in memory. */
-type Mark = { world: World; view: AccessView; deleted: Set<string>; touched: Set<string>; recheck: Set<string>; guestAfter: Map<string, GuestRow>; totals: Map<string, number>; guestWrites: number };
+type Mark = {
+  world: World;
+  view: AccessView;
+  deleted: Set<string>;
+  touched: Set<string>;
+  recheck: Set<string>;
+  guestAfter: Map<string, GuestRow>;
+  totals: Map<string, number>;
+  tokens: Map<string, string>;
+  guestWrites: number;
+};
 const mark = (w: Working): Mark => ({
   world: w.world,
   view: w.view,
@@ -87,6 +100,7 @@ const mark = (w: Working): Mark => ({
   recheck: new Set(w.recheck),
   guestAfter: new Map(w.guestAfter),
   totals: new Map(w.totals),
+  tokens: new Map(w.tokens),
   guestWrites: w.guestWrites,
 });
 function undo(w: Working, m: Mark): void {
@@ -104,6 +118,8 @@ function undo(w: Working, m: Mark): void {
   for (const [k, v] of m.guestAfter) w.guestAfter.set(k, v);
   w.totals.clear();
   for (const [k, v] of m.totals) w.totals.set(k, v);
+  w.tokens.clear();
+  for (const [k, v] of m.tokens) w.tokens.set(k, v);
   w.guestWrites = m.guestWrites;
 }
 
@@ -161,6 +177,15 @@ function visiblePage(w: Working, actor: string, pageId: string) {
   return page !== undefined && pageAccess(w.view, actor, pageId) !== "none" ? page : undefined;
 }
 
+/**
+ * The link, if the writer can see its page. No link is on a Private page (a move into Private needs its live links
+ * revoked, and drops the revoked ones), so owners and admins see every link in their workspace this way.
+ */
+function visibleLink(w: Working, actor: string, linkId: string) {
+  const link = w.view.link(linkId);
+  return link !== undefined && pageAccess(w.view, actor, link.pageId) !== "none" ? link : undefined;
+}
+
 /** The changes an operation makes, from whichever table it writes. */
 function changesOf(w: Working, actor: string, op: Op): Change[] {
   switch (op.table) {
@@ -177,10 +202,22 @@ function changesOf(w: Working, actor: string, op: Op): Change[] {
       if (!seen) throw new Refusal("not_found", `member ${op.id} not found`);
       return [memberChange(op)];
     }
+    case "page_link": {
+      if (op.op !== "PUT") {
+        const link = visibleLink(w, actor, op.id);
+        return linkChanges(actor, op, link !== undefined, { revoked: link?.revoked ?? false }).changes;
+      }
+      const page = visiblePage(w, actor, typeof op.data["page_id"] === "string" ? op.data["page_id"] : "");
+      const write = linkChanges(actor, op, page !== undefined, { pageWorkspace: page?.workspaceId });
+      if (write.tokenHash !== undefined) w.tokens.set(op.id, write.tokenHash);
+      return write.changes;
+    }
+    case "workspace":
+      return [workspaceChange(op, roleOf(w.view, op.id, actor) !== undefined)];
   }
 }
 
-async function applyOp(db: pg.ClientBase, w: Working, actor: string, op: Op, taken: ReadonlySet<string>, stamp: string): Promise<Result> {
+async function applyOp(db: pg.ClientBase, w: Working, actor: string, op: Op, taken: ReadonlySet<string>, links: LinksTaken, stamp: string): Promise<Result> {
   const saved = mark(w);
   try {
     const changes = changesOf(w, actor, op);
@@ -192,6 +229,13 @@ async function applyOp(db: pg.ClientBase, w: Working, actor: string, op: Op, tak
       if (change.kind === "createPage" && w.view.page(change.page.id) && pageAccess(w.view, actor, change.page.id) === "none") {
         throw new Refusal("not_found", `page ${change.page.id} not found`);
       }
+      // A link id, or a token, in use anywhere: in this workspace authorize says so; elsewhere the writer can't know.
+      if (change.kind === "createLink" && !w.view.link(change.id) && (links.ids.has(change.id) || links.hashes.has(w.tokens.get(change.id) ?? ""))) {
+        throw new Refusal("invalid", `link ${change.id} can't be made with this id or token; make a new one`);
+      }
+      if (change.kind === "createLink" && [...w.tokens].some(([id, hash]) => id !== change.id && hash === w.tokens.get(change.id))) {
+        throw new Refusal("invalid", `link ${change.id} can't be made with this id or token; make a new one`);
+      }
       await applyOne(db, w, actor, change, stamp);
     }
     return { opId: op.opId, status: "applied" };
@@ -201,6 +245,9 @@ async function applyOp(db: pg.ClientBase, w: Working, actor: string, op: Op, tak
     throw error;
   }
 }
+
+/** Link ids and token hashes already stored, anywhere. */
+type LinksTaken = { ids: ReadonlySet<string>; hashes: ReadonlySet<string> };
 
 const rowKey = (op: Op) => `${op.table}\u0000${op.id}`;
 
@@ -218,7 +265,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
       const workspace = namedWorkspace(op) ?? (op.op === "PUT" ? op.data["workspace_id"] : undefined);
       return typeof workspace === "string" ? [workspace] : [];
     });
-    const { workspaces, taken } = await scopeOf(db, actor, named, created);
+    const { workspaces, taken } = await scopeOf(db, actor, named, created, upload.ops.flatMap((op) => namedLink(op) ?? []));
     await lockWorkspaces(db, workspaces);
 
     // The ledger: claim every operation at once. One already claimed is a retry, answered from the ledger.
@@ -240,6 +287,10 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
     }
 
     const w = new Working(await loadWorld(db, workspaces));
+    // Only an upload that makes links reads which link ids and tokens are taken, so others keep their query count.
+    const making = upload.ops.filter((op) => op.table === "page_link" && op.op === "PUT");
+    const links: LinksTaken =
+      making.length === 0 ? { ids: new Set(), hashes: new Set() } : await linksTaken(db, making.map((op) => op.id), making.flatMap((op) => (typeof op.data["token_hash"] === "string" ? [op.data["token_hash"]] : [])));
     const stamp = new Date(now).toISOString().replace("Z", "000Z");
     const failedRows = new Set<string>();
     const results: Result[] = [];
@@ -253,12 +304,12 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
       if (op.createdAt > now + MAX_SKEW_MS) result = { opId: op.opId, status: "rejected:clock", reason: "the device's clock is ahead of the server's" };
       else if (now - op.createdAt > MAX_AGE_MS) result = { opId: op.opId, status: "expired" };
       else if (failedRows.has(rowKey(op))) result = { opId: op.opId, status: "skipped:dependency" };
-      else result = await applyOp(db, w, actor, op, taken, stamp);
+      else result = await applyOp(db, w, actor, op, taken, links, stamp);
       if (result.status !== "applied") failedRows.add(rowKey(op));
       results.push(result);
     }
 
-    await flush(db, { before: w.before, after: w.world, deleted: w.deleted, touched: w.touched, guestBefore: w.guestBefore, guestAfter: w.guestAfter, recheck: w.recheck });
+    await flush(db, { before: w.before, after: w.world, deleted: w.deleted, touched: w.touched, guestBefore: w.guestBefore, guestAfter: w.guestAfter, recheck: w.recheck, tokens: w.tokens });
     const settled = results.filter((r) => fresh.has(r.opId));
     if (settled.length > 0) {
       await db.query(

@@ -237,8 +237,13 @@ export function applyChange(world: World, actor: string, change: Change, now: st
     case "movePage": {
       edit(change.id, { parentId: change.parentId });
       const scope = change.scope ?? world.pages.get(change.id)!.scope;
-      // authorize has made sure a page moving into Private has no shares or live links to drop.
-      if (scope !== world.pages.get(change.id)!.scope) for (const id of subtree(view, change.id)) edit(id, { scope, ownerId: scope === "private" ? actor : null });
+      // authorize has made sure a page moving into Private has no shares or live links. Its revoked links go, so
+      // the workspace's list of links never names a page in someone's Private section.
+      if (scope !== world.pages.get(change.id)!.scope) {
+        const ids = new Set(subtree(view, change.id));
+        for (const id of ids) edit(id, { scope, ownerId: scope === "private" ? actor : null });
+        if (scope === "private") for (const l of [...links.values()]) if (ids.has(l.pageId)) links.delete(l.id);
+      }
       break;
     }
     case "deletePage": {

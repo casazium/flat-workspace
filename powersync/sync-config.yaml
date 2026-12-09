@@ -25,6 +25,9 @@ streams:
       - SELECT id, workspace_id, name FROM app.member AS legacy_member WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, parent_id, scope, title, icon, sort_key, trashed_at, created_by FROM app.page WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT page_share.id, page_share.page_id, page_share.user_id, page_share.level FROM app.page_share JOIN app.page p ON p.id = page_share.page_id WHERE p.workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      # Read-only links (M2 PR 12a), revoked ones too, for the share dialog and the workspace's list. The token's hash
+      # isn't published (migration 0008); a link on a page moved into Private is deleted, so none names such a page.
+      - SELECT id, page_id, workspace_id, created_by, created_at, revoked_at FROM app.page_link WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
 
   # Guests: their workspaces and the people in them they may see, which leaves out other guests (decision 7). Their
   # pages come from guest_page, below, never from page.

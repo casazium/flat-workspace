@@ -2,11 +2,11 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { testDatabase, type TestDatabase } from "./testing.ts";
 
 /**
- * Migration 0007 (M2 PR 9a): what PowerSync may read, and the flag that keeps a removed member's Private pages off
- * their devices. apps/server's powersync.test.ts checks the streams against the real service.
+ * Migrations 0007 (M2 PR 9a) and 0008 (PR 12a): what PowerSync may read, and the flag that keeps a removed member's
+ * Private pages off their devices. apps/server's powersync.test.ts checks the streams against the real service.
  */
 
-const SYNCED = ["app.guest_page", "app.member", "app.page", "app.page_share", "app.profile", "app.workspace", "app.workspace_member"];
+const SYNCED = ["app.guest_page", "app.member", "app.page", "app.page_link", "app.page_share", "app.profile", "app.workspace", "app.workspace_member"];
 
 let db: TestDatabase;
 beforeAll(async () => {
@@ -52,10 +52,13 @@ describe("negative", () => {
   it("publishes nothing from the auth schema, and gives PowerSync's role nothing else", async () => {
     const auth = await db.pool.query("SELECT 1 FROM pg_publication_tables WHERE pubname = 'powersync' AND schemaname = 'auth'");
     expect(auth.rowCount).toBe(0);
-    for (const table of ["auth.user", "auth.session", "auth.account", "app.invite", "app.write_ledger", "app.page_link", "app.code_request"]) {
+    for (const table of ["auth.user", "auth.session", "auth.account", "app.invite", "app.write_ledger", "app.page_link_token", "app.code_request"]) {
       expect((await db.pool.query<{ ok: boolean }>("SELECT has_table_privilege('powersync_role', $1, 'SELECT') AS ok", [table])).rows[0]!.ok).toBe(false);
     }
     expect((await db.pool.query<{ ok: boolean }>("SELECT has_table_privilege('powersync_role', 'app.page', 'UPDATE') AS ok")).rows[0]!.ok).toBe(false);
+    // Links' token hashes are in a table of their own, neither published nor readable by PowerSync (migration 0008).
+    expect((await db.pool.query<{ ok: boolean }>("SELECT has_table_privilege('powersync_role', 'app.page_link_token', 'SELECT') AS ok")).rows[0]!.ok).toBe(false);
+    expect((await db.pool.query("SELECT 1 FROM pg_publication_tables WHERE pubname = 'powersync' AND tablename = 'page_link_token'")).rowCount).toBe(0);
   });
 
   it("keeps the mark off other people's pages, other workspaces and workspace pages", async () => {

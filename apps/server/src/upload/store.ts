@@ -18,15 +18,23 @@ const GUEST_COLUMNS = `user_id AS "userId", page_id AS "pageId", workspace_id AS
   sort_key AS "sortKey", ${ISO("trashed_at")} AS "trashedAt"`;
 
 /**
- * The workspaces an upload may touch, sorted: those of the pages it names, and of the pages it creates or the
- * memberships it changes, where the writer is a current member. Pages elsewhere stay unloaded and so don't exist for the upload. Also returns which of
- * the named ids exist anywhere, so a new page can't take an id that is in use where its writer can't see it.
+ * The workspaces an upload may touch, sorted: those of the pages and links it names, and of the pages it creates or
+ * the memberships and workspaces it changes, where the writer is a current member. Pages elsewhere stay unloaded and
+ * so don't exist for the upload. Also returns which of the named page ids exist anywhere, so a new page can't take an
+ * id that is in use where its writer can't see it.
  */
-export async function scopeOf(db: pg.ClientBase, actor: string, pageIds: readonly string[], workspaceIds: readonly string[]): Promise<{ workspaces: string[]; taken: Set<string> }> {
+export async function scopeOf(
+  db: pg.ClientBase,
+  actor: string,
+  pageIds: readonly string[],
+  workspaceIds: readonly string[],
+  linkIds: readonly string[] = [],
+): Promise<{ workspaces: string[]; taken: Set<string> }> {
   const { rows } = await db.query<{ id: string | null; workspace_id: string }>(
     `SELECT p.id, p.workspace_id FROM app.page p WHERE p.id = ANY($1)
-     UNION ALL SELECT NULL, w FROM unnest($2::text[]) AS w`,
-    [pageIds, workspaceIds],
+     UNION ALL SELECT NULL, w FROM unnest($2::text[]) AS w
+     UNION ALL SELECT NULL, l.workspace_id FROM app.page_link l WHERE l.id = ANY($3)`,
+    [pageIds, workspaceIds, linkIds],
   );
   const taken = new Set(rows.flatMap((r) => (r.id === null ? [] : [r.id])));
   const candidates = [...new Set(rows.map((r) => r.workspace_id))];
@@ -65,6 +73,16 @@ export async function loadWorld(db: pg.ClientBase, workspaces: readonly string[]
   return makeWorld({ pages: pages.rows, members: members.rows, shares: shares.rows, links: links.rows, linksOff: linksOff.rows.map((r) => r.id) });
 }
 
+/** Which of these link ids and token hashes are stored already, in any workspace. */
+export async function linksTaken(db: pg.ClientBase, ids: readonly string[], hashes: readonly string[]): Promise<{ ids: Set<string>; hashes: Set<string> }> {
+  const { rows } = await db.query<{ id: string | null; token_hash: string | null }>(
+    `SELECT id, NULL AS token_hash FROM app.page_link WHERE id = ANY($1)
+     UNION ALL SELECT NULL, token_hash FROM app.page_link_token WHERE token_hash = ANY($2)`,
+    [ids, hashes],
+  );
+  return { ids: new Set(rows.flatMap((r) => (r.id === null ? [] : [r.id]))), hashes: new Set(rows.flatMap((r) => (r.token_hash === null ? [] : [r.token_hash]))) };
+}
+
 /** How many guest rows each of these guests has, in every workspace: a guest may see at most so many pages in all. */
 export async function guestTotals(db: pg.ClientBase, userIds: readonly string[]): Promise<Map<string, number>> {
   const { rows } = await db.query<{ user_id: string; n: number }>("SELECT user_id, count(*)::int AS n FROM app.guest_page WHERE user_id = ANY($1) GROUP BY user_id", [userIds]);
@@ -96,6 +114,8 @@ export type Flush = {
   guestAfter: ReadonlyMap<string, GuestRow>;
   /** Pages whose open bodies apps/sync should check again: trashed, restored, moved or deleted. */
   recheck: ReadonlySet<string>;
+  /** The token hashes of the links the upload made, by link id. */
+  tokens?: ReadonlyMap<string, string>;
 };
 
 const pageJson = (p: Page) => ({
@@ -181,16 +201,44 @@ export async function flush(db: pg.ClientBase, f: Flush): Promise<{ statements: 
     );
   }
 
-  // Links a removal revoked, or handed to the owner or admin who kept them. Links of deleted pages went with them.
-  const links = [...f.after.links.values()].filter((l) => {
+  // Links: made, revoked (one by one or by a removal), handed to the owner or admin who kept them, or dropped with a
+  // page moved into Private. Links of deleted pages went with them by cascade. A link's page is checked again by
+  // apps/sync whenever the link changes, which closes its open viewers.
+  const linkPages = new Set<string>();
+  const made = [...f.after.links.values()].filter((l) => !f.before.links.has(l.id));
+  const changed = [...f.after.links.values()].filter((l) => {
     const old = f.before.links.get(l.id);
     return old !== undefined && (old.revoked !== l.revoked || old.createdBy !== l.createdBy);
   });
-  if (links.length > 0) {
+  const dropped = [...f.before.links.values()].filter((l) => !f.after.links.has(l.id) && !cascaded.has(l.pageId));
+  for (const l of [...changed, ...dropped]) linkPages.add(l.pageId);
+  if (made.length > 0) {
+    await run(
+      // The link and its token's hash, which lives in a table that is never synced (migration 0008), in one statement.
+      `WITH r AS (SELECT * FROM jsonb_to_recordset($1) AS r(id text, page_id text, workspace_id text, token_hash text, created_by text, revoked boolean)),
+       made AS (
+         INSERT INTO app.page_link (id, page_id, workspace_id, created_by, revoked_at)
+         SELECT r.id, r.page_id, r.workspace_id, r.created_by, CASE WHEN r.revoked THEN now() END FROM r RETURNING id
+       )
+       INSERT INTO app.page_link_token (link_id, token_hash) SELECT r.id, r.token_hash FROM r JOIN made ON made.id = r.id`,
+      [JSON.stringify(made.map((l) => ({ id: l.id, page_id: l.pageId, workspace_id: l.workspaceId, token_hash: f.tokens?.get(l.id), created_by: l.createdBy, revoked: l.revoked })))],
+    );
+  }
+  if (changed.length > 0) {
     await run(
       `UPDATE app.page_link l SET created_by = r.created_by, revoked_at = CASE WHEN r.revoked THEN COALESCE(l.revoked_at, now()) END
        FROM jsonb_to_recordset($1) AS r(id text, created_by text, revoked boolean) WHERE l.id = r.id`,
-      [JSON.stringify(links.map((l) => ({ id: l.id, created_by: l.createdBy, revoked: l.revoked })))],
+      [JSON.stringify(changed.map((l) => ({ id: l.id, created_by: l.createdBy, revoked: l.revoked })))],
+    );
+  }
+  if (dropped.length > 0) await run("DELETE FROM app.page_link WHERE id = ANY($1)", [dropped.map((l) => l.id)]);
+
+  // The workspace's switch for links. Turning it off closes every link viewer in the workspace.
+  const switched = [...new Set([...f.before.linksOff, ...f.after.linksOff])].filter((id) => f.before.linksOff.has(id) !== f.after.linksOff.has(id));
+  if (switched.length > 0) {
+    await run(
+      "UPDATE app.workspace w SET links_enabled = NOT (w.id = ANY($2)) WHERE w.id = ANY($1)",
+      [switched, switched.filter((id) => f.after.linksOff.has(id))],
     );
   }
 
@@ -216,9 +264,13 @@ export async function flush(db: pg.ClientBase, f: Flush): Promise<{ statements: 
       ],
     );
   }
-  if (f.recheck.size > 0) {
+  if (f.recheck.size > 0 || linkPages.size > 0) {
     statements++;
-    await notifyAccess(db, { pages: [...f.recheck] });
+    await notifyAccess(db, { pages: [...new Set([...f.recheck, ...linkPages])] });
+  }
+  for (const id of switched.filter((id) => f.after.linksOff.has(id))) {
+    statements++;
+    await notifyAccess(db, { workspace: id });
   }
   // People whose role, membership or shares changed: apps/sync checks their open pages again.
   if (users.size > 0) {

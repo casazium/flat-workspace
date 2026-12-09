@@ -51,7 +51,8 @@ async function seed(ws: string, pageId: string, extra: { parent?: string; create
 /** A link straight into its table, as PR 12's endpoint will make them. */
 async function link(ws: string, pageId: string, by: string): Promise<string> {
   const linkId = id("l");
-  await pool.query("INSERT INTO app.page_link (id, page_id, workspace_id, token_hash, created_by) VALUES ($1, $2, $3, md5($1) || md5($1), $4)", [linkId, pageId, ws, by]);
+  await pool.query("INSERT INTO app.page_link (id, page_id, workspace_id, created_by) VALUES ($1, $2, $3, $4)", [linkId, pageId, ws, by]);
+  await pool.query("INSERT INTO app.page_link_token (link_id, token_hash) VALUES ($1, md5($1) || md5($1))", [linkId]);
   return linkId;
 }
 

@@ -49,6 +49,7 @@ export const SYNCED_TABLES: Record<string, { table: string; key: string; touch: 
   page: { table: "app.page", key: "id", touch: "title" },
   page_share: { table: "app.page_share", key: "id", touch: "level" },
   guest_page: { table: "app.guest_page", key: "id", touch: "trashed_at" },
+  page_link: { table: "app.page_link", key: "id", touch: "created_at" },
 };
 
 /** Two defragmentations at once would rewrite the same rows twice. */

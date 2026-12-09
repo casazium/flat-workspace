@@ -34,6 +34,10 @@ describe("positive", () => {
     expect(parseUpload({ installId: "i", ops: [op({ table: "page_share", id: "u1:p1" })] }).ops[0]!.table).toBe("page_share");
   });
 
+  it("takes links and the workspace row (M2 PR 12a)", () => {
+    for (const table of ["page_link", "workspace"]) expect(parseUpload({ installId: "i", ops: [op({ table, id: "x1" })] }).ops[0]!.table).toBe(table);
+  });
+
   it("accepts guests' rows and a DELETE without data", () => {
     const upload = parseUpload({ installId: "i", ops: [{ op: "DELETE", table: "guest_page", id: "u1:p1", metadata: meta("o1") }] });
     expect(upload.ops[0]).toMatchObject({ table: "guest_page", data: {} });
