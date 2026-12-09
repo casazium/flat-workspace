@@ -1,5 +1,5 @@
 import { migrate, newPool } from "@workspace/db";
-import { memberAccess } from "./access.ts";
+import { linkViewAccess, memberAccess } from "./access.ts";
 import { readConfig } from "./config.ts";
 import { startPageServer } from "./server.ts";
 
@@ -7,7 +7,15 @@ import { startPageServer } from "./server.ts";
 const config = readConfig(process.env);
 const pool = newPool(config.databaseUrl);
 if (config.migrate) await migrate(pool);
-const server = await startPageServer({ pool, tokenSecret: config.tokenSecret, access: memberAccess(pool), port: config.port, address: config.host });
+const server = await startPageServer({
+  pool,
+  tokenSecret: config.tokenSecret,
+  access: memberAccess(pool),
+  // Read-only links' viewers (M2 PR 12b).
+  linkAccess: linkViewAccess(pool),
+  port: config.port,
+  address: config.host,
+});
 console.log(`sync: listening on ${config.host}:${server.port}${config.production ? "" : " (development)"}`);
 
 let stopping = false;

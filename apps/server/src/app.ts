@@ -14,6 +14,7 @@ import { Refusal } from "./upload/changes.ts";
 import { BadRequest, MAX_BODY_BYTES, parseUpload } from "./upload/parse.ts";
 import { createPage, listPages, PageNotFound, restorePage, trashPage, updatePage, type PageChange } from "./pages.ts";
 import type { StorageSummary } from "./compaction.ts";
+import { LinkLimiter, openLink } from "./links.ts";
 
 /**
  * The API: M1's invite sign-in, sync tokens for `apps/sync`, and the page list (docs/design/m1-editor.md, PR 4), and
@@ -42,6 +43,8 @@ export type AppOptions = {
   google?: GoogleConfig | null;
   /** The latest measure of PowerSync's storage (compaction.ts, M2 PR 9c), or null when it isn't measured. */
   storageHealth?: () => StorageSummary | null;
+  /** How many link lookups each client address may make (M2 PR 12b). */
+  linkLimiter?: LinkLimiter;
 };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
@@ -99,6 +102,7 @@ export function buildApp({
   onMailError,
   google = null,
   storageHealth = () => null,
+  linkLimiter = new LinkLimiter(),
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
@@ -218,6 +222,22 @@ export function buildApp({
     return { token, expiresAt: new Date(Math.floor(now / 1000) * 1000 + SYNC_TOKEN_S * 1000).toISOString() };
   });
 
+  /**
+   * A read-only link's token for a sync token on its page (M2 PR 12b), for anyone holding the link: no session is
+   * read or set. Every link that doesn't open gets the same 404. The token travels in the body, never in a URL.
+   */
+  app.post<{ Body: { token: string } }>(
+    "/api/links/open",
+    { schema: { body: { type: "object", additionalProperties: false, required: ["token"], properties: { token: text(100, 1) } } } },
+    async (request, reply) => {
+      reply.header("cache-control", "no-store");
+      if (!linkLimiter.allow(clientAddress(request))) throw new HttpError(429, "too many links opened from here; try again in a minute");
+      const opened = await openLink(pool, request.body.token, { secret: tokenSecret });
+      if (opened === null) throw new HttpError(404, "link not found");
+      return opened;
+    },
+  );
+
   app.post("/api/sign-out", async (request, reply) => {
     const secret = cookieValue(request.headers.cookie);
     if (secret !== undefined) await signOut(pool, secret);
@@ -302,14 +322,23 @@ export function buildApp({
   );
 
   /**
+   * The client's address, from the proxy's header. Without one, everyone would share one rate-limit bucket, so
+   * production refuses the request; development, which has no proxy, shares one.
+   */
+  function clientAddress(request: FastifyRequest): string {
+    const ip = request.headers[ipHeader];
+    if (ip !== undefined && (typeof ip !== "string" || isIP(ip.trim()) === 0)) throw new HttpError(400, "the client address header is malformed");
+    if (ip === undefined && production) throw new HttpError(400, "the client address header is missing; check the proxy's configuration");
+    return ip === undefined ? "local" : ip.trim();
+  }
+
+  /**
    * Better Auth, on the routes in AUTH_ROUTES only. Fastify has already parsed and checked the JSON body, so a form
    * body never reaches it. The client's address must come from the proxy's header: without one, everyone would share
    * one rate-limit bucket, so production refuses the request.
    */
   async function forward(request: FastifyRequest, reply: FastifyReply) {
-    const ip = request.headers[ipHeader];
-    if (ip !== undefined && (typeof ip !== "string" || isIP(ip.trim()) === 0)) throw new HttpError(400, "the client address header is malformed");
-    if (ip === undefined && production) throw new HttpError(400, "the client address header is missing; check the proxy's configuration");
+    clientAddress(request);
     const headers = headersOf(request);
     headers.delete("content-length");
     const init: RequestInit = { method: request.method, headers };
