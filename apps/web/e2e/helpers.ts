@@ -77,10 +77,20 @@ export async function signInWithCode(page: Page, email: string): Promise<void> {
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
-/** Signs a new browser context in through the invite with a new address, as `name`. */
-export async function signIn(browser: Browser, invite: string, name: string, email = newEmail(name)): Promise<{ context: BrowserContext; page: Page; email: string }> {
+/**
+ * Signs a new browser context in through the invite with a new address, as `name`. `before` runs on the new page before
+ * it loads anything, to watch what it does from the start.
+ */
+export async function signIn(
+  browser: Browser,
+  invite: string,
+  name: string,
+  email = newEmail(name),
+  before: (page: Page) => void = () => {},
+): Promise<{ context: BrowserContext; page: Page; email: string }> {
   const context = await newContext(browser);
   const page = await context.newPage();
+  before(page);
   await page.goto(invite);
   await signInWithCode(page, email);
   await page.getByLabel("Your name").fill(name);
