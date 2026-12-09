@@ -5,6 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self'" />
     <title>Workspace</title>
+    <!-- Generic on purpose: a read-only link's page (M2 PR 12c) is this file too, and a chat app's preview must not show
+         what the page holds. -->
+    <meta property="og:title" content="Workspace" />
+    <meta property="og:description" content="A shared page" />
+    <meta name="referrer" content="no-referrer" />
   </head>
   <body>
     <div id="root"></div>

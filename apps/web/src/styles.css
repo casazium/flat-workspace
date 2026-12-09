@@ -186,3 +186,10 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .move-dialog .warn { font-size: 13px; border-left: 3px solid var(--warn); padding-left: 8px; }
 .move-dialog select { font: inherit; max-width: 100%; }
 .move-dialog .actions { display: flex; gap: 10px; margin-top: 10px; }
+
+/* Read-only links (M2 PR 12c): the dialog's section, the URL shown once, and the public page. */
+.share-dialog .link-section { margin-top: 14px; }
+.share-dialog .link-made { margin: 8px 0 10px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; }
+.share-dialog .link-made p { margin: 0 0 6px; font-size: 13px; }
+.share-dialog .link-made input { width: 100%; box-sizing: border-box; margin-bottom: 6px; font: inherit; font-size: 13px; }
+.link-page header { display: flex; align-items: baseline; gap: 14px; }

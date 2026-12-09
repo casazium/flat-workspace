@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { appSchema, AppSchema, LOCAL_TABLES, SYNCED_TABLES, TABLES, type SchemaLib } from "./schema.ts";
+import { appSchema, AppSchema, LOCAL_TABLES, SYNCED_TABLES, TABLES, WRITE_ONLY, type SchemaLib } from "./schema.ts";
 import { Schema as NodeSchema, Table as NodeTable } from "@powersync/node";
 
 /**
@@ -38,15 +38,15 @@ describe("positive", () => {
     }
   });
 
-  it("builds PowerSync's schema from the same tables, and the device's own", () => {
-    const all = { ...TABLES, ...LOCAL_TABLES };
+  it("builds PowerSync's schema from the same tables, the device's own, and the columns only the device writes (M2 PR 12c)", () => {
+    const all = { ...TABLES, ...LOCAL_TABLES, page_link: { ...TABLES.page_link, ...WRITE_ONLY.page_link } };
     expect(AppSchema.tables.map((t) => t.name).sort()).toEqual([...SYNCED_TABLES, ...Object.keys(LOCAL_TABLES)].sort());
     for (const t of AppSchema.tables) expect(t.columns.map((c) => c.name).sort(), t.name).toEqual(Object.keys(all[t.name as keyof typeof all]).sort());
   });
 
-  it("tracks metadata on the tables the device writes, pages (10b), memberships (11a), shares (11b) and guests' own rows (11d), and keeps the couldn't-save list on the device", () => {
+  it("tracks metadata on the tables the device writes, pages (10b), memberships (11a), shares (11b), guests' own rows (11d) and links (12c), and keeps the couldn't-save list on the device", () => {
     const table = (name: string) => AppSchema.tables.find((t) => t.name === name)!;
-    const written = ["page", "workspace_member", "page_share", "guest_page"];
+    const written = ["page", "workspace_member", "page_share", "guest_page", "page_link"];
     for (const name of written) {
       expect(table(name).trackMetadata, name).toBe(true);
       expect(table(name).ignoreEmptyUpdates, name).toBe(true);
@@ -71,6 +71,12 @@ describe("negative", () => {
     expect(Object.keys(TABLES.workspace)).not.toContain("plan");
     const renamed = synced("      - SELECT id, name FROM app.member AS old_member WHERE true");
     expect([...renamed.keys()]).toEqual(["old_member"]);
+  });
+
+  it("never syncs a write-only column down: the token's hash stays out of the streams and the synced columns (M2 PR 12c)", () => {
+    expect([...synced(config).get("page_link")!]).not.toContain("token_hash");
+    expect(Object.keys(TABLES.page_link)).not.toContain("token_hash");
+    expect(Object.keys(WRITE_ONLY.page_link)).toEqual(["token_hash"]);
   });
 });
 

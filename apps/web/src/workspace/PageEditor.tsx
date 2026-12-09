@@ -61,12 +61,21 @@ function stateOf(connection: PageConnection, online: boolean, local: boolean): E
 export type LocalOption = { name: string; open: OpenLocal };
 
 /** `onNoAccess`: the server closed the page because access to it is gone (4403), so the app can reconcile (M2 PR 10a). */
-export type PageEditorProps = { pageId: string; connect: Connect; refs?: RefStore; openPage?: (pageId: string) => void; local?: LocalOption; onNoAccess?: () => void };
+/** `labels`: what each state says, where a page shown elsewhere (a read-only link's, M2 PR 12c) words it differently. */
+export type PageEditorProps = {
+  pageId: string;
+  connect: Connect;
+  refs?: RefStore;
+  openPage?: (pageId: string) => void;
+  local?: LocalOption;
+  onNoAccess?: () => void;
+  labels?: Partial<Record<EditorState, string>>;
+};
 
 const NO_REFS = new RefStore();
 const isOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
 
-export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess }: PageEditorProps) {
+export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels }: PageEditorProps) {
   const noAccess = useRef(onNoAccess);
   noAccess.current = onNoAccess;
   // Read through a ref, so a new navigate function on each render doesn't remount the editor.
@@ -214,7 +223,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
   return (
     <section className="editor-pane">
       <p className={problem ? "save-state problem" : state === "offline" ? "save-state offline" : "save-state"} role="status" aria-live="polite" data-state={state}>
-        {STATE_LABEL[state]}
+        {labels?.[state] ?? STATE_LABEL[state]}
       </p>
       {recovered === null ? null : <Recovered {...recovered} pageId={pageId} onDismiss={() => setRecovered(null)} />}
       <div ref={host} className="editor" hidden={state === "no-access" || state === "invalid"} />

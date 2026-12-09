@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { MemberRow, ShareRow } from "../rows/queries.ts";
 import type { ShareLevel } from "../rows/writes.ts";
 import { personName } from "./Members.tsx";
@@ -22,6 +22,8 @@ export type ShareDialogProps = {
   onSet: (userId: string, level: ShareLevel) => void;
   onRemove: (userId: string) => void;
   onClose: () => void;
+  /** The page's links (M2 PR 12c), shown after its guests. */
+  links?: ReactNode;
 };
 
 const LEVEL_NAMES: Record<ShareLevel, string> = { view: "Can view", edit: "Can edit" };
@@ -34,7 +36,7 @@ function standing(s: ShareRow): string | null {
   return s.role === "guest" ? null : "sees every page already";
 }
 
-export function ShareDialog({ pageTitle, workspaceName, shares, members, manager, onSet, onRemove, onClose }: ShareDialogProps) {
+export function ShareDialog({ pageTitle, workspaceName, shares, members, manager, onSet, onRemove, onClose, links }: ShareDialogProps) {
   const direct = shares.filter((s) => s.depth === 0);
   const above = shares.filter((s) => s.depth > 0);
   const addable = members.filter((m) => m.role === "guest" && !direct.some((s) => s.userId === m.userId));
@@ -120,6 +122,7 @@ export function ShareDialog({ pageTitle, workspaceName, shares, members, manager
           </button>
         </div>
       )}
+      {links}
       <button type="button" className="link" onClick={onClose}>
         Done
       </button>

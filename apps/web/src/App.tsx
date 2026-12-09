@@ -1,3 +1,5 @@
+import { LinkPage, type LinkServices } from "./links/LinkPage.tsx";
+import { LINK_PATH, tokenOfPath } from "./links/token.ts";
 import { PricingPage } from "./pricing/PricingPage.tsx";
 import type { Api } from "./workspace/api.ts";
 import type { LocalServices } from "./offline/local.ts";
@@ -9,15 +11,28 @@ import { MEMBERS_PATH, Workspace } from "./workspace/Workspace.tsx";
 /** What the workspace routes talk to: apps/server through `api`, apps/sync through `connect`, PowerSync through `rows`. */
 export type Services = { api: Api; connect: Connect; rows: RowService; local?: LocalServices };
 
-export type AppProps = { path: string; search: string; hash?: string; navigate?: (path: string, options?: { replace?: boolean }) => void; services?: () => Services };
+/** `links`: what a read-only link's public page uses, made apart from `services` so it never opens the workspace's. */
+export type AppProps = {
+  path: string;
+  search: string;
+  hash?: string;
+  navigate?: (path: string, options?: { replace?: boolean }) => void;
+  services?: () => Services;
+  links?: () => LinkServices;
+};
 
 /**
  * Routes: the workspace at "/" and "/p/<id>", invite links at "/invite#<secret>" (and "/invite?resume" back from
  * Google), and the public pricing calculator
- * at "/pricing" (docs/design/partner-demo.md). Services are made on first use, so the pricing page never opens a socket.
+ * at "/pricing" (docs/design/partner-demo.md), and a read-only link's page at "/s/<token>" (M2 PR 12c). Services are
+ * made on first use, so the pricing page never opens a socket and a link's page never opens the workspace's rows.
  */
-export function App({ path, search, hash = "", navigate = () => {}, services }: AppProps) {
+export function App({ path, search, hash = "", navigate = () => {}, services, links }: AppProps) {
   if (path === "/pricing") return <PricingPage search={search} />;
+  if (path.startsWith(LINK_PATH) && links !== undefined) {
+    const token = tokenOfPath(path);
+    if (token !== null) return <LinkPage key={token} token={token} {...links()} />;
+  }
   if (services !== undefined) {
     if (path === "/invite") {
       const { api, local } = services();

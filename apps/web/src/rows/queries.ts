@@ -132,6 +132,29 @@ export const SUBTREE_SQL = `WITH RECURSIVE tree(id, parent_id, created_by) AS (
   FROM tree t JOIN down ON down.id = t.id
   ORDER BY t.id`;
 
+/**
+ * The live read-only links that reach a page (M2 PR 12c): its own and its ancestors', nearest first, then oldest
+ * first, with who made each and whether they still can. A link whose maker is gone or became a guest opens nothing
+ * (`packages/access`), so `role` tells the dialog to say so. A link made on this device has no `createdAt` until the
+ * server sends it back.
+ */
+export type LinkRow = { id: string; createdBy: string; name: string; role: Role | null; createdAt: string | null; lastViewedAt: string | null; fromId: string; fromTitle: string; depth: number };
+export const LINKS_SQL = `WITH RECURSIVE up(id, parent_id, title, depth) AS (
+    SELECT id, parent_id, title, 0 FROM page WHERE id = ?1
+    UNION SELECT p.id, p.parent_id, p.title, up.depth + 1 FROM page p JOIN up ON p.id = up.parent_id WHERE up.depth < 1000
+  ),
+  near(id, title, depth) AS (SELECT id, title, MIN(depth) FROM up GROUP BY id)
+  SELECT l.id AS id, l.created_by AS createdBy, pr.name AS name, m.role AS role, l.created_at AS createdAt, l.last_viewed_at AS lastViewedAt,
+    near.id AS fromId, near.title AS fromTitle, near.depth AS depth
+  FROM page_link l JOIN near ON l.page_id = near.id
+  LEFT JOIN profile pr ON pr.id = l.created_by
+  LEFT JOIN workspace_member m ON m.user_id = l.created_by AND m.workspace_id = l.workspace_id
+  WHERE l.revoked_at IS NULL
+  ORDER BY near.depth, l.created_at IS NULL, l.created_at, l.id`;
+
+/** Whether a workspace lets its pages be linked; true until the device knows otherwise, as the server starts it. */
+export const LINKS_ENABLED_SQL = `SELECT links_enabled AS enabled FROM workspace WHERE id = ?`;
+
 /** Every page this device may hold anything of, in any workspace, trashed or not: what reconciliation keeps. */
 export const PAGE_IDS_SQL = `SELECT id FROM page UNION SELECT page_id AS id FROM guest_page`;
 
@@ -159,6 +182,12 @@ export function readRows(getAll: GetAll) {
     editable: async (workspaceId: string): Promise<Set<string>> => new Set((await getAll<{ id: string }>(EDITABLE_SQL, [workspaceId])).map((r) => r.id)),
     subtree: async (pageId: string): Promise<SubtreeRow[]> =>
       (await getAll<SubtreeRow>(SUBTREE_SQL, [pageId])).map((r) => ({ id: r.id, createdBy: r.createdBy, shares: Number(r.shares) })),
+    links: async (pageId: string): Promise<LinkRow[]> =>
+      (await getAll<LinkRow>(LINKS_SQL, [pageId])).map((l) => ({ ...l, name: l.name ?? "", role: ROLES.includes(l.role as Role) ? l.role : null, fromTitle: l.fromTitle ?? "" })),
+    linksEnabled: async (workspaceId: string): Promise<boolean> => {
+      const [row] = await getAll<{ enabled: number | boolean | null }>(LINKS_ENABLED_SQL, [workspaceId]);
+      return row === undefined || row.enabled === null || row.enabled === 1 || row.enabled === true;
+    },
     pageIds: async (): Promise<Set<string>> => new Set((await getAll<{ id: string }>(PAGE_IDS_SQL)).map((r) => r.id)),
   };
 }
