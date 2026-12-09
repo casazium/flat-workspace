@@ -84,8 +84,9 @@ describe("positive", () => {
     await waitFor(() => expect(outline()).toEqual(["Beta", "Gamma"]));
     expect(visited).toEqual(["/"]);
     fireEvent.click(within(sidebar()).getByRole("button", { name: "Trash" }));
+    // The list opens empty and fills on the next read of the rows, so wait for the button itself.
     const trash = await screen.findByRole("list", { name: "Trash" });
-    fireEvent.click(within(trash).getByRole("button", { name: "Restore" }));
+    fireEvent.click(await within(trash).findByRole("button", { name: "Restore" }));
     await waitFor(() => expect(outline()).toEqual(["Alpha’s plan", "Alpha’s plan > Kid", "Beta", "Gamma"]));
     expect(r.queue).toEqual([
       { op: "PATCH", id: "u_1:p_a" },
@@ -141,8 +142,9 @@ describe("negative", () => {
     const { rows } = setup({ pages });
     const r = await opened(rows);
     fireEvent.click(within(sidebar()).getByRole("button", { name: "Trash" }));
+    // The list opens empty and fills on the next read of the rows, so wait for the page itself.
     const trash = await screen.findByRole("list", { name: "Trash" });
-    expect(within(trash).getByText("Old")).toBeTruthy();
+    expect(await within(trash).findByText("Old")).toBeTruthy();
     expect(within(trash).getByText("View only")).toBeTruthy();
     expect(within(trash).queryByRole("button", { name: "Restore" })).toBeNull();
     await act(() => r.refuse([refusal({ data: { parent_id: null }, status: "rejected:forbidden", reason: "guests can't make top-level pages" })]));
