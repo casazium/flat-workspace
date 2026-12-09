@@ -138,6 +138,7 @@ jobs:
           bench=$(tools/ci/changed.sh '^(spikes/editor-bench/|packages/(editor|schema)/|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)')
           echo "bench=$bench" >> "$GITHUB_OUTPUT"
           if [ "$bench" = true ]; then echo "browsers=chromium webkit firefox" >> "$GITHUB_OUTPUT"; else echo "browsers=chromium webkit" >> "$GITHUB_OUTPUT"; fi
+          echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
           if [ "$bench" = false ]; then echo "The editor and its spike didn't change; skipping the spike's benchmarks." >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
@@ -152,7 +153,25 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ steps.scope.outputs.browsers }}
           restore-keys: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
-      - run: pnpm --filter @workspace/web exec playwright install --with-deps ${{ steps.scope.outputs.browsers }}
+      # Their system libraries come from Ubuntu's mirror, which can be slow enough to use up the job: the packages are
+      # cached, and a slow attempt retries on archive.ubuntu.com (tools/ci/browser-deps.sh, decision 0042).
+      - name: Restore the browsers' system packages
+        id: apt-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/apt-archives
+          key: apt-${{ steps.scope.outputs.image }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ steps.scope.outputs.browsers }}
+          restore-keys: apt-
+      - name: Install the browsers' system libraries
+        timeout-minutes: 12
+        run: tools/ci/browser-deps.sh ${{ steps.scope.outputs.browsers }}
+      - name: Keep the browsers' system packages
+        if: steps.apt-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ~/apt-archives
+          key: ${{ steps.apt-cache.outputs.cache-primary-key }}
+      - run: pnpm --filter @workspace/web exec playwright install ${{ steps.scope.outputs.browsers }}
       # The end-to-end tests run all three services against the development compose file's Postgres. The stack
       # (apps/web/e2e/stack.ts) makes its own database, migrates it and starts the PowerSync that replicates it
       # (powersync-e2e), which the web app reaches through its /powersync/ proxy.
