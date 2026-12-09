@@ -48,7 +48,7 @@ export const LOCAL_TABLES = {
 /**
  * Each table's options. Pages are written on the device (10b), so `page` tracks metadata: every write sets `_metadata`
  * to `{ opId, createdAt }`, which reaches the upload with the change. An update that changes nothing but the metadata
- * isn't queued.
+ * isn't queued. A guest writes their own `guest_page` rows instead (M2 PR 11d), so that table tracks metadata too.
  */
 const OPTIONS = {
   workspace: {},
@@ -57,7 +57,7 @@ const OPTIONS = {
   legacy_member: { indexes: { by_workspace: ["workspace_id"] } },
   page: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "scope", "trashed_at"], by_parent: ["workspace_id", "parent_id", "sort_key"] } },
   page_share: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_page: ["page_id"] } },
-  guest_page: { indexes: { by_workspace: ["workspace_id", "trashed_at"] } },
+  guest_page: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "trashed_at"], by_page: ["page_id"], by_parent: ["workspace_id", "parent_id", "sort_key"] } },
   unsaved: { localOnly: true },
 } as const;
 

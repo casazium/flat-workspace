@@ -143,3 +143,35 @@ describe("edge cases", () => {
     expect(calls).toEqual(["move p:y workspace"]);
   });
 });
+
+/** A guest's move (M2 PR 11d): only inside pages they can edit; no top level, no Private. */
+describe("positive, guests", () => {
+  it("offers a guest only the pages they can edit, showing the others closed as view only, with no top and no Private", () => {
+    const { calls } = setup({ page: PAGES[1]!, below: new Set(["p_kid"]), privatePages: [], editable: new Set(["p_a", "p_kid", "p_bkid"]) });
+    expect(choices()).toEqual(["Workspace|Alpha (here now) [x]", "Workspace|Beta (view only) [x]", "Workspace|···Beta kid"]);
+    expect(select().value).toBe("workspace:p_bkid");
+    fireEvent.click(moveButton());
+    expect(calls).toEqual(["move p_bkid workspace"]);
+    expect(screen.queryByText(/Private/)).toBeNull();
+    // No empty Private group either.
+    expect([...select().querySelectorAll("optgroup")].map((g) => g.getAttribute("label"))).toEqual(["Workspace"]);
+  });
+});
+
+describe("negative, guests", () => {
+  it("has nowhere for a guest's page to go when every other page is view only or under it", () => {
+    setup({ page: PAGES[1]!, below: new Set(["p_kid"]), privatePages: [], editable: new Set(["p_kid"]) });
+    expect(screen.getByText("There's nowhere else for this page to go.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /move$/i })).toBeNull();
+  });
+});
+
+describe("edge cases, guests", () => {
+  it("shows a guest's pages from the top of what they see, and an empty list of editable pages as nowhere", () => {
+    setup({ page: PAGES[0]!, below: new Set(["p_a", "p_kid"]), privatePages: MINE, editable: new Set() });
+    expect(screen.getByText("There's nowhere else for this page to go.")).toBeTruthy();
+    cleanup();
+    setup({ page: PAGES[0]!, below: new Set(["p_a", "p_kid"]), privatePages: MINE, editable: new Set(["p_b"]) });
+    expect(choices()).toEqual(["Workspace|Beta", "Workspace|···Beta kid (view only) [x]"]);
+  });
+});

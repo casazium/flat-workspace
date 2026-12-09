@@ -4,7 +4,7 @@ import { readRows } from "./queries.ts";
 import { LOCAL_TABLES, SYNCED_TABLES, TABLES } from "./schema.ts";
 
 /** Tables whose changes carry metadata, as the app's schema tracks it. */
-const TRACKED = new Set(["page", "workspace_member", "page_share"]);
+const TRACKED = new Set(["page", "workspace_member", "page_share", "guest_page"]);
 import type { OpenRows, Rows, RowService } from "./store.ts";
 import { dismissUnsaved, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, type Unsaved, type WriteTx } from "./writes.ts";
 
@@ -74,8 +74,14 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
     }
   };
   const real = pageWrites({ writeTransaction });
+  // The row a page's write lands on: its page row, or a guest's own row (M2 PR 11d), as writes.ts chooses.
+  const rowOf = (id: string): string | undefined =>
+    db.prepare("SELECT 1 FROM page WHERE id = ?").get(id) !== undefined
+      ? id
+      : (db.prepare("SELECT id FROM guest_page WHERE page_id = ? LIMIT 1").get(id) as { id: string } | undefined)?.id;
   const queued = (op: "PUT" | "PATCH", id: string) => {
-    if (op === "PUT" || db.prepare("SELECT 1 FROM page WHERE id = ?").get(id) !== undefined) queue.push({ op, id });
+    const row = rowOf(id);
+    if (row !== undefined) queue.push({ op, id: row });
     emit();
   };
   // PowerSync deletes a row whose `_deleted` is set; these plain tables have no such column, so the stand-in deletes it.
@@ -95,7 +101,8 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   const members = memberWrites(withDeletes);
   const pages = pageWrites(withDeletes);
   const allShares = () => (db.prepare("SELECT id FROM page_share ORDER BY id").all() as Array<{ id: string }>).map((r) => r.id);
-  const pageRow = (id: string) => JSON.stringify(db.prepare("SELECT parent_id, scope, sort_key FROM page WHERE id = ?").get(id));
+  const pageRow = (id: string) =>
+    JSON.stringify([db.prepare("SELECT parent_id, scope, sort_key FROM page WHERE id = ?").get(id), db.prepare("SELECT parent_id, sort_key FROM guest_page WHERE page_id = ?").get(id)]);
   const shares = shareWrites(withDeletes);
   const memberRow = (id: string) => db.prepare("SELECT role FROM workspace_member WHERE id = ?").get(id) as { role: string } | undefined;
   const shareRow = (id: string) => db.prepare("SELECT level FROM page_share WHERE id = ?").get(id) as { level: string } | undefined;
@@ -103,8 +110,14 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   return {
     ...reads,
     unsaved: queueReads.unsaved,
-    // New pages only: a share's PUT is queued here too, under its own `user:page` id.
-    creating: async () => new Set(queue.filter((q) => q.op === "PUT" && db.prepare("SELECT 1 FROM page WHERE id = ?").get(q.id) !== undefined).map((q) => q.id)),
+    // New pages only: a share's PUT is queued here too, under its own `user:page` id, and a guest's new page under its guest row's.
+    creating: async () =>
+      new Set(
+        queue
+          .filter((q) => q.op === "PUT")
+          .map((q) => (db.prepare("SELECT 1 FROM page WHERE id = ?").get(q.id) !== undefined ? q.id : (db.prepare("SELECT page_id FROM guest_page WHERE id = ?").get(q.id) as { page_id: string } | undefined)?.page_id))
+          .filter((id) => id !== undefined),
+      ),
     unsent: async () => queue.length,
     writes: {
       create: async (workspaceId, parentId, section) => {
@@ -130,7 +143,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
         await pages.move(id, parentId, section);
         const left = allShares();
         for (const share of shares) if (!left.includes(share)) queue.push({ op: "DELETE", id: share });
-        if (pageRow(id) !== before) queue.push({ op: "PATCH", id });
+        if (pageRow(id) !== before) queue.push({ op: "PATCH", id: rowOf(id)! });
         emit();
       },
     },
@@ -223,8 +236,11 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   };
 }
 
-/** Puts an account's workspaces, its own membership and profile, and a workspace's pages into the rows. */
-export function mirror(rows: FakeRows, account: Account, pages: readonly Page[], workspaceId = account.workspaces[0]?.id ?? "w_1"): void {
+/**
+ * Puts an account's workspaces, its own membership and profile, and a workspace's pages into the rows. A guest's pages
+ * are their own rows, `user:page`, at `level` (view unless the page is in `edit`).
+ */
+export function mirror(rows: FakeRows, account: Account, pages: readonly Page[], workspaceId = account.workspaces[0]?.id ?? "w_1", edit: ReadonlySet<string> = new Set()): void {
   rows.batch(() => {
     for (const table of ["workspace", "workspace_member", "profile", "page", "guest_page"] as const) rows.db.exec(`DELETE FROM ${table}`);
     rows.put("profile", { id: account.user.id, name: account.user.name });
@@ -235,7 +251,7 @@ export function mirror(rows: FakeRows, account: Account, pages: readonly Page[],
     const guest = account.workspaces.find((w) => w.id === workspaceId)?.role === "guest";
     for (const p of pages) {
       const common = { workspace_id: workspaceId, parent_id: p.parentId, title: p.title, icon: p.icon, sort_key: p.sortKey, trashed_at: p.trashedAt };
-      if (guest) rows.put("guest_page", { id: `g_${p.id}`, page_id: p.id, user_id: account.user.id, level: "view", ...common });
+      if (guest) rows.put("guest_page", { id: `${account.user.id}:${p.id}`, page_id: p.id, user_id: account.user.id, level: edit.has(p.id) ? "edit" : "view", ...common });
       else rows.put("page", { id: p.id, scope: "workspace", created_by: account.user.id, ...common });
     }
   });

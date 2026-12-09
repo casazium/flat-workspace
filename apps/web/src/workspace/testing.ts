@@ -109,14 +109,14 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
 /**
  * apps/server and PowerSync together: the fake API, and synced rows that open with its pages (in the account's first
  * workspace). Writes made in the app go to those rows and their stand-in queue. `synced: false` opens rows that
- * haven't finished a first sync.
+ * haven't finished a first sync. A guest's pages are view only except those in `edit` (M2 PR 11d).
  */
-export function fakeWorld(pages: Page[] = [], account: Account | null = ACCOUNT, { synced = true }: { synced?: boolean } = {}) {
+export function fakeWorld(pages: Page[] = [], account: Account | null = ACCOUNT, { synced = true, edit = new Set() }: { synced?: boolean; edit?: ReadonlySet<string> } = {}) {
   const api = fakeApi(pages, account);
   const rows = fakeOpenRows(() => {
     const made = sqliteRows({ synced });
     const who = api.signedIn() ?? account;
-    if (who !== null) mirror(made, who, api.pages);
+    if (who !== null) mirror(made, who, api.pages, undefined, edit);
     return made;
   });
   return { api, rows };

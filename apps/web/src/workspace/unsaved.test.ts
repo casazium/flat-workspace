@@ -196,3 +196,38 @@ describe("edge cases, moves", () => {
     expect(unsavedReason(u({ data: { scope: "x" }, status: "rejected:invalid", reason: "é" }))).toBe("É.");
   });
 });
+
+/** A guest's changes are to their own rows, `user:page` (M2 PR 11d), and read as changes to the page. */
+const g = (over: Partial<Unsaved> = {}) => u({ table: "guest_page", rowId: "u_g:p_a", ...over });
+describe("positive, guests", () => {
+  it("says what a guest's change was, naming the page their row stands for", () => {
+    expect(describeUnsaved(g({ op: "PUT", rowId: "u_g:p_new", data: { user_id: "u_g", page_id: "p_new", level: "edit", title: "Notes", parent_id: "p_a" } }), titleOf)).toBe("New page “Notes”");
+    expect(describeUnsaved(g({ data: { title: "Plan" } }), titleOf)).toBe("Renaming “Alpha” to “Plan”");
+    expect(describeUnsaved(g({ data: { trashed_at: "2026-12-08T00:00:00Z" } }), titleOf)).toBe("Moving “Alpha” to the trash");
+    expect(describeUnsaved(g({ data: { trashed_at: null } }), titleOf)).toBe("Restoring “Alpha”");
+    expect(describeUnsaved(g({ data: { parent_id: "p_b", sort_key: "a1" } }), titleOf)).toBe("Moving “Alpha”");
+  });
+
+  it("gives the server's own reason for a guest's refused move, and the page's words otherwise", () => {
+    expect(unsavedReason(g({ data: { parent_id: null }, reason: "guests can't make top-level pages" }))).toBe("Guests can't make top-level pages.");
+    expect(unsavedReason(g({ data: { title: "x" }, status: "rejected:forbidden", reason: "you can view this page but not edit it" }))).toBe("You can't make this change.");
+    expect(unsavedReason(g({ status: "rejected:not_found" }))).toBe("The page isn't in the workspace any more.");
+  });
+});
+
+describe("negative, guests", () => {
+  it("names a page the device no longer holds as “a page”, and a change with only derived columns as a change", () => {
+    expect(describeUnsaved(g({ rowId: "u_g:p_gone", data: { title: "x" } }), titleOf)).toBe("Renaming a page to “x”");
+    expect(describeUnsaved(g({ data: { level: "edit", user_id: "u_g" } }), titleOf)).toBe("A change to “Alpha”");
+    expect(unsavedReason(g({ status: "rejected:something_new" }))).toBe("The server refused it (rejected:something_new).");
+  });
+});
+
+describe("edge cases, guests", () => {
+  it("reads a guest row id with more colons by its first, and one with none as the page itself", () => {
+    titles["p:odd"] = "Odd";
+    expect(describeUnsaved(g({ rowId: "u_g:p:odd", data: { title: "y" } }), titleOf)).toBe("Renaming “Odd” to “y”");
+    expect(describeUnsaved(g({ rowId: "p_a", data: { title: "z" } }), titleOf)).toBe("Renaming “Alpha” to “z”");
+    expect(describeUnsaved(g({ op: "DELETE" }), titleOf)).toBe("Deleting “Alpha”");
+  });
+});

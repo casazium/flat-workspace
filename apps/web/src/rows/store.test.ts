@@ -46,10 +46,15 @@ function fakeDb({ hasSynced = false, lastSyncedAt }: { hasSynced?: boolean; last
       if (this?.ready !== true) throw new TypeError("execute called without its database");
       calls.push(`execute ${sql.split(/\s+/).slice(0, 3).join(" ")} ${JSON.stringify(params)}`);
     },
-    async writeTransaction<T>(this: { ready: boolean }, work: (tx: { execute: (sql: string, params?: unknown[]) => Promise<void>; getAll: () => Promise<unknown[]> }) => Promise<T>) {
+    async writeTransaction<T>(
+      this: { ready: boolean },
+      work: (tx: { execute: (sql: string, params?: unknown[]) => Promise<void>; getAll: (sql: string) => Promise<unknown[]> }) => Promise<T>,
+    ) {
       if (this?.ready !== true) throw new TypeError("writeTransaction called without its database");
       calls.push("begin");
-      const result = await work({ execute: async (sql) => void calls.push(`tx ${sql.split(/\s+/).slice(0, 2).join(" ")}`), getAll: async () => [] });
+      // Every page a write names is one this database holds as a page row.
+      const held = (sql: string) => (sql.includes("FROM page WHERE id = ?") ? [{ workspaceId: "w_1", parentId: null }] : []);
+      const result = await work({ execute: async (sql) => void calls.push(`tx ${sql.split(/\s+/).slice(0, 2).join(" ")}`), getAll: async (sql) => held(sql) });
       calls.push("commit");
       return result;
     },
@@ -107,7 +112,7 @@ describe("positive", () => {
       "tx UPDATE page",
       "commit",
       'execute DELETE FROM unsaved ["o_1"]',
-      "getAll SELECT json_extract(data, '$.id')",
+      "getAll SELECT CASE json_extract(data,",
       "getAll SELECT count(*) AS",
       "getAll SELECT id, row_table,",
     ]);

@@ -462,3 +462,128 @@ describe("edge cases, moves", () => {
     expect(new Set(out.map((c) => (c.metadata as { opId: string }).opId)).size).toBe(2);
   });
 });
+
+/** A guest's own row as the server sent it (M2 PR 11d), keyed `user:page`. */
+async function serverGuestRow(pageId: string, over: Record<string, string | null> = {}, userId = "u_g") {
+  const row = { user_id: userId, page_id: pageId, workspace_id: "w_1", level: "edit", parent_id: null, title: "T", icon: null, sort_key: "a0000", trashed_at: null, ...over };
+  await db.execute(`INSERT INTO guest_page (id, ${Object.keys(row).join(", ")}) VALUES (?, ${Object.keys(row).map(() => "?").join(", ")})`, [`${userId}:${pageId}`, ...Object.values(row)]);
+  await q.drain();
+}
+const guestRows = () => db.getAll("SELECT id, page_id AS pageId, parent_id AS parentId, sort_key AS sortKey, title, trashed_at AS trashedAt FROM guest_page ORDER BY id");
+
+describe("positive, guests (M2 PR 11d)", () => {
+  it("queues a guest's new page as a PUT of their own row, under the id the server will give it, after the parent's last page", async () => {
+    await serverGuestRow("p_s");
+    await serverGuestRow("p_old", { parent_id: "p_s", sort_key: "a0003", trashed_at: "2026-12-01T00:00:00Z" });
+    const id = await writes().create("w_1", "p_s");
+    expect(id).toMatch(/^p_/);
+    expect(await queued()).toEqual([
+      {
+        op: "PUT",
+        table: "guest_page",
+        id: `u_g:${id}`,
+        data: { user_id: "u_g", page_id: id, workspace_id: "w_1", level: "edit", parent_id: "p_s", title: "", sort_key: "a0004" },
+        metadata: { opId: expect.stringMatching(/^o_/), createdAt: 1_765_000_000_000 },
+      },
+    ]);
+    // No page row: a guest's device holds none, and the server's guest row replaces this one in place.
+    expect(await db.getAll("SELECT id FROM page")).toEqual([]);
+  });
+
+  it("queues a guest's rename, trash and restore as PATCHes of their own row, only the changed column each", async () => {
+    await serverGuestRow("p_s");
+    const w = writes();
+    await w.rename("p_s", "Plan");
+    await w.trash("p_s");
+    await w.restore("p_s");
+    expect((await queued()).map(({ op, table, id, data }) => ({ op, table, id, data }))).toEqual([
+      { op: "PATCH", table: "guest_page", id: "u_g:p_s", data: { title: "Plan" } },
+      { op: "PATCH", table: "guest_page", id: "u_g:p_s", data: { trashed_at: "2025-12-06T05:46:40.000Z" } },
+      { op: "PATCH", table: "guest_page", id: "u_g:p_s", data: { trashed_at: null } },
+    ]);
+  });
+
+  it("moves a guest's page inside another of their pages, last there, as a PATCH of the parent and sort key alone", async () => {
+    await serverGuestRow("p_s");
+    await serverGuestRow("p_t", { sort_key: "a0001" });
+    await serverGuestRow("p_t1", { parent_id: "p_t", sort_key: "a0007" });
+    await serverGuestRow("p_a", { parent_id: "p_s" });
+    await writes().move("p_a", "p_t");
+    expect((await queued()).map(({ op, table, id, data }) => ({ op, table, id, data }))).toEqual([
+      { op: "PATCH", table: "guest_page", id: "u_g:p_a", data: { parent_id: "p_t", sort_key: "a0008" } },
+    ]);
+  });
+
+  it("knows a guest's new page hasn't reached the server, by the page's id", async () => {
+    await serverGuestRow("p_s");
+    const made = await writes().create("w_1", "p_s");
+    await writes().rename("p_s", "Renamed");
+    expect(await queue().creating()).toEqual(new Set([made]));
+    expect(await queue().unsent()).toBe(2);
+    await queued();
+    expect(await queue().creating()).toEqual(new Set());
+  });
+});
+
+describe("negative, guests", () => {
+  it("queues nothing for a guest's move to where the page already is", async () => {
+    await serverGuestRow("p_s");
+    await serverGuestRow("p_a", { parent_id: "p_s" });
+    await writes().move("p_a", "p_s");
+    await writes().move("p_s", null);
+    expect(await queued()).toEqual([]);
+  });
+
+  it("refuses to move a guest's page inside itself or a page under it, and leaves the rows as they were", async () => {
+    await serverGuestRow("p_s");
+    await serverGuestRow("p_a", { parent_id: "p_s" });
+    await serverGuestRow("p_b", { parent_id: "p_a" });
+    const before = await guestRows();
+    await expect(writes().move("p_s", "p_b")).rejects.toThrow("A page can't move inside itself.");
+    await expect(writes().move("p_a", "p_a")).rejects.toThrow("A page can't move inside itself.");
+    expect(await guestRows()).toEqual(before);
+    expect(await queued()).toEqual([]);
+  });
+
+  it("writes a member's page row, not a guest row for the same page left on the device from before their role changed", async () => {
+    await serverPage("p_a");
+    await serverGuestRow("p_a");
+    await serverGuestRow("p_s");
+    await writes().rename("p_a", "Mine");
+    const sub = await writes().create("w_1", "p_a");
+    expect((await queued()).map(({ op, table, id }) => ({ op, table, id }))).toEqual([
+      { op: "PATCH", table: "page", id: "p_a" },
+      { op: "PUT", table: "page", id: sub },
+    ]);
+  });
+});
+
+describe("edge cases, guests", () => {
+  it("lets the server refuse a guest's move to the top: the device sends it, with the empty parent", async () => {
+    await serverGuestRow("p_s");
+    await serverGuestRow("p_a", { parent_id: "p_s" });
+    await writes().move("p_a", null, "private");
+    expect((await queued()).map(({ table, id, data }) => ({ table, id, data }))).toEqual([{ table: "guest_page", id: "u_g:p_a", data: { parent_id: null, sort_key: "a0001" } }]);
+  });
+
+  it("starts a guest's first page inside a page at the first key, and keys guests' pages apart from the device's page rows", async () => {
+    await serverPage("p_m", { sort_key: "a0009" });
+    await serverGuestRow("p_s");
+    await serverGuestRow("p_x", { parent_id: "p_m", sort_key: "a0002" });
+    const sub = await writes().create("w_1", "p_s");
+    const [change] = await queued();
+    expect(change).toMatchObject({ table: "guest_page", id: `u_g:${sub}`, data: { sort_key: FIRST_KEY } });
+    await writes().move("p_s", "p_m");
+    // The guest's row under p_m is a0002; the page row's own children don't count, since the device holds this as a guest's page.
+    expect((await queued()).map((c) => c.data)).toEqual([{ parent_id: "p_m", sort_key: "a0003" }]);
+  });
+
+  it("moves a guest's page whose rows loop without climbing forever, and makes Unicode titles as they are", async () => {
+    await serverGuestRow("p_l1", { parent_id: "p_l2", sort_key: "a0005" });
+    await serverGuestRow("p_l2", { parent_id: "p_l1" });
+    await serverGuestRow("p_s");
+    await writes().move("p_l1", "p_s");
+    await writes().rename("p_l1", "Ünïcödé 🧪");
+    expect((await queued()).map((c) => c.data)).toEqual([{ parent_id: "p_s", sort_key: FIRST_KEY }, { title: "Ünïcödé 🧪" }]);
+  });
+});

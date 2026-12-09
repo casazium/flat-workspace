@@ -1,69 +1,12 @@
-import { expect, test, type Page } from "@playwright/test";
-import pg from "pg";
-import { closeContexts, networkSwitch, newPage, newWorkspace, signIn } from "./helpers.ts";
-import { E2E_DATABASE_URL } from "./stack.ts";
+import { expect, test } from "@playwright/test";
+import { closeContexts, newWorkspace, signIn } from "./helpers.ts";
+import { ownerAndGuest, query, sharesOf, shareWithGus, sidebar, visit } from "./sharing.ts";
 
 /**
  * The share dialog (M2 PR 11b): a member shares a workspace page with a guest at view or edit; the share is written on
  * the device, reaches apps/server through the upload queue, and the page reaches the guest's app through PowerSync.
  * Stopping takes it away again. What the server refuses is listed under "Couldn't save".
  */
-
-async function query<T>(text: string, values: unknown[]): Promise<T[]> {
-  const client = new pg.Client({ connectionString: E2E_DATABASE_URL });
-  await client.connect();
-  try {
-    return (await client.query(text, values)).rows as T[];
-  } finally {
-    await client.end();
-  }
-}
-const sharesOf = (pageId: string) =>
-  query<{ email: string; level: string }>(`SELECT u.email, s.level FROM app.page_share s JOIN auth."user" u ON u.id = s.user_id WHERE s.page_id = $1 ORDER BY u.email`, [pageId]);
-
-const sidebar = (page: Page) => page.getByRole("navigation", { name: "Pages" });
-const pageIdOf = (page: Page) => decodeURIComponent(new URL(page.url()).pathname.slice("/p/".length));
-/** Opens a path in the app without loading the page again, as following a link inside it does. */
-const visit = (page: Page, path: string) =>
-  page.evaluate((to) => {
-    history.pushState(null, "", to);
-    dispatchEvent(new PopStateEvent("popstate"));
-  }, path);
-
-/** The owner makes a page called `title`, saved on the server, and returns its id. */
-async function titledPage(owner: Page, title: string): Promise<string> {
-  await newPage(owner);
-  // The URL changes before the last page's title field goes.
-  await expect(owner.getByLabel("Page title")).toHaveValue("");
-  await owner.getByLabel("Page title").fill(title);
-  await owner.getByLabel("Page title").press("Enter");
-  await expect(sidebar(owner).getByRole("link", { name: title })).toBeVisible();
-  return pageIdOf(owner);
-}
-/** An owner with a page called "Plan", and Gus, a guest who joined with an invite the owner made. */
-async function ownerAndGuest(browser: Parameters<typeof signIn>[0]) {
-  const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
-  const owner = await signIn(browser, invite, "Olu");
-  const network = await networkSwitch(owner.context);
-  const planId = await titledPage(owner.page, "Plan");
-  await sidebar(owner.page).getByRole("link", { name: "Members" }).click();
-  await owner.page.getByLabel("Invite as").selectOption("guest");
-  await owner.page.getByRole("button", { name: "Make an invite link" }).click();
-  const url = new URL(await owner.page.getByLabel("Invite link").inputValue());
-  const gus = await signIn(browser, url.pathname + url.hash, "Gus");
-  await expect(owner.page.getByRole("list", { name: "Members" })).toContainText("Gus", { timeout: 30_000 });
-  await visit(owner.page, `/p/${planId}`);
-  return { workspaceId, owner, network, gus, planId };
-}
-async function shareWithGus(owner: Page, level: "view" | "edit") {
-  await owner.getByRole("button", { name: "Share" }).click();
-  const dialog = owner.getByRole("dialog", { name: "Share “Plan”" });
-  await dialog.getByLabel("Guest").selectOption({ label: "Gus" });
-  await dialog.getByLabel("Access", { exact: true }).selectOption(level);
-  await dialog.getByRole("button", { name: "Share", exact: true }).click();
-  await expect(dialog.getByLabel("Access for Gus")).toHaveValue(level);
-  return dialog;
-}
 
 test.afterEach(closeContexts);
 
