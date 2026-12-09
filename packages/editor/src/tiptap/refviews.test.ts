@@ -44,6 +44,16 @@ describe("positive", () => {
     expect(texts().slice(0, 2)).toEqual(["@Ada L.", "🗺️ Roadmap"]);
   });
 
+  it("shows an existing mention of a member a new mention can't pick by name, and follows a link to an account", () => {
+    const refs = new RefStore();
+    refs.setMembers([{ id: "m_old", name: "Old Cy", pickable: false }]);
+    mount([mention("user", "m_old")], refs);
+    const text = () => document.querySelector('[data-type="mention"]')!.textContent;
+    expect(text()).toBe("@Old Cy");
+    refs.setMembers([{ id: "m_old", name: "Cyrus Ng", pickable: false }]);
+    expect(text()).toBe("@Cyrus Ng");
+  });
+
   it("shows a link card with its host, opening in a new tab with no referrer", () => {
     mount([{ type: "linkCard", attrs: { id: "b_c", url: "https://docs.example.test/guide?x=1", title: null } }]);
     const a = document.querySelector<HTMLAnchorElement>("a.link-card")!;

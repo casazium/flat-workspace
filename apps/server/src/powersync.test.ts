@@ -29,7 +29,7 @@ const schema = new Schema({
   workspace: new Table({ name: column.text, links_enabled: column.integer }),
   workspace_member: new Table({ workspace_id: column.text, user_id: column.text, role: column.text }),
   profile: new Table({ name: column.text }),
-  legacy_member: new Table({ workspace_id: column.text, name: column.text }),
+  legacy_member: new Table({ workspace_id: column.text, name: column.text, account_id: column.text }),
   page: new Table({ workspace_id: column.text, parent_id: column.text, scope: column.text, title: column.text, icon: column.text, sort_key: column.text, trashed_at: column.text, created_by: column.text }),
   page_share: new Table({ page_id: column.text, user_id: column.text, level: column.text }),
   guest_page: new Table({ user_id: column.text, page_id: column.text, workspace_id: column.text, level: column.text, title: column.text, icon: column.text, parent_id: column.text, sort_key: column.text, trashed_at: column.text }),
@@ -103,7 +103,8 @@ beforeAll(async () => {
     gina,
     gus,
   ]);
-  await pool.query("INSERT INTO app.member (id, workspace_id, name) VALUES ($1, $2, 'Legacy Lou')", [id("legacy"), W]);
+  // An M1 member (M2 PR 13b), linked to the owner's account.
+  await pool.query("INSERT INTO app.legacy_member (id, workspace_id, name, account_id) VALUES ($1, $2, 'Legacy Lou', $3)", [id("legacy"), W, owner]);
   await pool.query(
     `INSERT INTO app.page (id, workspace_id, parent_id, title, sort_key, created_by) VALUES ($1, $4, NULL, 'A', 'a', $5), ($2, $4, $1, 'A1 ünï 📄', 'a', $5), ($3, $4, NULL, 'B', 'b', $5)`,
     [A, A1, B, W, owner],
@@ -134,7 +135,7 @@ describe("positive", () => {
     expect(await ids(db, "page")).toEqual([A, A1, B, `${member}_private`].sort());
     expect(await ids(db, "workspace_member")).toEqual([owner, member, gina, gus].map((u) => `${u}:${W}`).sort());
     expect(await ids(db, "profile")).toEqual([owner, member, gina, gus].sort());
-    expect(await ids(db, "legacy_member")).toEqual([id("legacy")]);
+    expect(await db.getAll("SELECT id, workspace_id, name, account_id FROM legacy_member")).toEqual([{ id: id("legacy"), workspace_id: W, name: "Legacy Lou", account_id: owner }]);
     expect(await db.getAll("SELECT id, page_id, user_id, level FROM page_share")).toEqual([{ id: `${gina}:${A}`, page_id: A, user_id: gina, level: "view" }]);
     expect(await ids(db, "guest_page")).toEqual([]);
     expect((await db.get<{ title: string; scope: string }>("SELECT title, scope FROM page WHERE id = ?", [A1]))).toEqual({ title: "A1 ünï 📄", scope: "workspace" });

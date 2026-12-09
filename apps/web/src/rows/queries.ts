@@ -12,7 +12,8 @@ import type { Page, Role } from "../workspace/api.ts";
  */
 export type GetAll = <T>(sql: string, params?: unknown[]) => Promise<T[]>;
 export type WorkspaceRow = { id: string; name: string; role: Role };
-export type Person = { id: string; name: string };
+/** `pickable: false` for M1's members, whose existing mentions resolve but whom a new mention can't name. */
+export type Person = { id: string; name: string; pickable?: false };
 /** A page in the trash: `private` when it was in the reader's Private section, where a restore puts it back. */
 export type TrashedPage = Page & { private: boolean };
 
@@ -76,11 +77,18 @@ export const TRASH_SQL = `SELECT ${PAGE_COLUMNS}, scope = 'private' AS private F
     AND page_id NOT IN (SELECT id FROM page)
   ORDER BY trashedAt DESC, sortKey, id`;
 
-/** People a mention can name in a workspace: its accounts this device may see, and M1's members (until PR 13). */
-export const PEOPLE_SQL = `SELECT p.id AS id, p.name AS name FROM profile p
+/**
+ * People mentions name in a workspace: its accounts this device may see, which a new mention may pick, and M1's
+ * members (M2 PR 13b), which only existing mentions show. An M1 member an operator linked to an account shows that
+ * account's name when the device holds its profile, and their old name otherwise. An M1 member whose id is also an
+ * account's in the workspace is that account.
+ */
+export const PEOPLE_SQL = `SELECT p.id AS id, p.name AS name, 1 AS pickable FROM profile p
     JOIN workspace_member m ON m.user_id = p.id AND m.workspace_id = ?1
-  UNION
-  SELECT id, name FROM legacy_member WHERE workspace_id = ?1
+  UNION ALL
+  SELECT l.id AS id, COALESCE(NULLIF(trim(a.name), ''), l.name) AS name, 0 AS pickable FROM legacy_member l
+    LEFT JOIN profile a ON a.id = l.account_id
+    WHERE l.workspace_id = ?1 AND l.id NOT IN (SELECT user_id FROM workspace_member WHERE workspace_id = ?1)
   ORDER BY name, id`;
 
 /**
@@ -197,7 +205,9 @@ export function readRows(getAll: GetAll) {
     trash: async (workspaceId: string): Promise<TrashedPage[]> =>
       (await getAll<Page & { private: number | boolean | null }>(TRASH_SQL, [workspaceId])).map((p) => ({ ...page(p), private: p.private === 1 || p.private === true })),
     people: async (workspaceId: string): Promise<Person[]> =>
-      (await getAll<Person>(PEOPLE_SQL, [workspaceId])).filter((p) => typeof p.name === "string").map((p) => ({ id: p.id, name: p.name })),
+      (await getAll<{ id: string; name: string | null; pickable: number | boolean }>(PEOPLE_SQL, [workspaceId]))
+        .filter((p): p is { id: string; name: string; pickable: number | boolean } => typeof p.name === "string")
+        .map((p) => (p.pickable === 1 || p.pickable === true ? { id: p.id, name: p.name } : { id: p.id, name: p.name, pickable: false })),
     members: async (workspaceId: string): Promise<MemberRow[]> =>
       (await getAll<MemberRow>(MEMBERS_SQL, [workspaceId])).filter((m) => ROLES.includes(m.role)).map((m) => ({ id: m.id, userId: m.userId, name: m.name ?? "", role: m.role })),
     shares: async (pageId: string): Promise<ShareRow[]> =>

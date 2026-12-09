@@ -100,16 +100,32 @@ describe("positive", () => {
     ]);
   });
 
-  it("names the workspace's people and M1's members for mentions", async () => {
+  it("names the workspace's people and M1's members for mentions, and lets a new mention pick only people", async () => {
     const rows = sqliteRows();
     member(rows, "w_1", "u_1", "owner", "Ada");
     member(rows, "w_1", "u_2", "member", "Bo");
-    rows.put("legacy_member", { id: "m_old", workspace_id: "w_1", name: "Cy" });
+    rows.put("legacy_member", { id: "m_old", workspace_id: "w_1", name: "Cy", account_id: null });
     expect(await rows.people("w_1")).toEqual([
       { id: "u_1", name: "Ada" },
       { id: "u_2", name: "Bo" },
-      { id: "m_old", name: "Cy" },
+      { id: "m_old", name: "Cy", pickable: false },
     ]);
+  });
+
+  it("shows an M1 member linked to an account by the account's name (M2 PR 13b)", async () => {
+    const rows = sqliteRows();
+    member(rows, "w_1", "u_1", "owner", "Ada");
+    member(rows, "w_1", "u_new", "member", "Zoë Quinn");
+    rows.put("legacy_member", { id: "m_zoe", workspace_id: "w_1", name: "Zoe", account_id: "u_new" });
+    expect(await rows.people("w_1")).toEqual([
+      { id: "u_1", name: "Ada" },
+      // Same name: by id.
+      { id: "m_zoe", name: "Zoë Quinn", pickable: false },
+      { id: "u_new", name: "Zoë Quinn" },
+    ]);
+    // A rename of the account reaches the old mentions too.
+    rows.put("profile", { id: "u_new", name: "Zoë Q." });
+    expect((await rows.people("w_1")).find((p) => p.id === "m_zoe")).toEqual({ id: "m_zoe", name: "Zoë Q.", pickable: false });
   });
 
   it("gives every page id on the device, members' and guests', in any workspace, trashed or not", async () => {
@@ -261,10 +277,23 @@ describe("edge cases", () => {
     expect(ids.at(-1)).toBe("p_0999");
   });
 
+  it("keeps an M1 member's old name when their account's profile isn't on the device, or has no name", async () => {
+    const rows = sqliteRows();
+    member(rows, "w_1", "u_1", "owner", "Ada");
+    rows.put("legacy_member", { id: "m_unseen", workspace_id: "w_1", name: "Old Una", account_id: "u_elsewhere" });
+    rows.put("profile", { id: "u_blank", name: "   " });
+    rows.put("legacy_member", { id: "m_blank", workspace_id: "w_1", name: "Old Bea", account_id: "u_blank" });
+    expect(await rows.people("w_1")).toEqual([
+      { id: "u_1", name: "Ada" },
+      { id: "m_blank", name: "Old Bea", pickable: false },
+      { id: "m_unseen", name: "Old Una", pickable: false },
+    ]);
+  });
+
   it("names a person who is in the workspace and also an M1 member with the same id once", async () => {
     const rows = sqliteRows();
     member(rows, "w_1", "u_1", "owner", "Ada");
-    rows.put("legacy_member", { id: "u_1", workspace_id: "w_1", name: "Ada" });
+    rows.put("legacy_member", { id: "u_1", workspace_id: "w_1", name: "Old Ada", account_id: null });
     expect(await rows.people("w_1")).toEqual([{ id: "u_1", name: "Ada" }]);
   });
 });

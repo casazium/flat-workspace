@@ -405,7 +405,12 @@ describe("edge cases", () => {
   it("knows every table the streams sync, so defragmentation can rewrite each", () => {
     const config = readFileSync(new URL("../../../powersync/sync-config.yaml", import.meta.url), "utf8");
     const named = new Set<string>();
-    for (const match of config.matchAll(/FROM app\.(\w+)(?: AS (\w+))?/g)) named.add(match[2] ?? match[1]!);
+    for (const match of config.matchAll(/FROM app\.(\w+)(?: AS (\w+))?/g)) {
+      const local = match[2] ?? match[1]!;
+      named.add(local);
+      // Rewriting a row means rewriting the table the stream reads it from (M2 PR 13b moved legacy_member).
+      expect(SYNCED_TABLES[local]?.table, local).toBe(`app.${match[1]}`);
+    }
     expect([...named].sort()).toEqual(Object.keys(SYNCED_TABLES).sort());
   });
 });

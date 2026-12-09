@@ -4,7 +4,11 @@
  * renamed page shows its new title everywhere at once.
  */
 export type PageRef = { id: string; title: string; icon: string | null };
-export type MemberRef = { id: string; name: string };
+/**
+ * `pickable: false` is a name a mention already in a page may show but a new one can't pick: M1's members, who aren't
+ * accounts (M2 PR 13b). Absent means pickable.
+ */
+export type MemberRef = { id: string; name: string; pickable?: boolean };
 
 export class RefStore {
   private pages = new Map<string, PageRef>();
@@ -28,8 +32,9 @@ export class RefStore {
   allPages(): PageRef[] {
     return [...this.pages.values()];
   }
+  /** The people a new mention may name. */
   allMembers(): MemberRef[] {
-    return [...this.members.values()];
+    return [...this.members.values()].filter((m) => m.pickable !== false);
   }
   /** Calls `listener` after every change. Returns a function that removes it. */
   subscribe(listener: () => void): () => void {
