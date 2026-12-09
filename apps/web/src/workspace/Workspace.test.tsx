@@ -172,9 +172,11 @@ describe("positive, local copies", () => {
     expect(rows.swept).toEqual(["u_1", null]);
   });
 
-  it("deletes copies of pages no longer in the rows after each full sync, keeping the rest and other people's", async () => {
+  it("deletes copies of pages no longer in the rows after each full sync, keeping the rest and other people's unsaved ones", async () => {
     const local = memoryLocal();
     for (const name of [`fw1:u_1:${SCHEMA}:p_a`, `fw1:u_1:${SCHEMA}:p_gone`, `fw1:u_1:${SCHEMA}:p_other_ws`, `fw1:u_2:${SCHEMA}:p_gone`]) local.stored.set(name, EMPTY);
+    // Another person's copy with edits the server hasn't saved: sign-in spares it (M2 PR 13d), and so does reconciling.
+    local.markUnsent(`fw1:u_2:${SCHEMA}:p_gone`, true);
     const { rows } = setup(undefined, { local });
     await waitFor(() => expect(local.stored.has(`fw1:u_1:${SCHEMA}:p_gone`)).toBe(false));
     // A page in another workspace is in the rows too, so its copy stays.
@@ -298,7 +300,8 @@ describe("negative", () => {
     expect((await screen.findByRole("heading")).textContent).toBe("No workspace yet");
     expect(screen.getByText("ada@example.test")).toBeTruthy();
     expect(api.workspace()).toBeNull();
-    await waitFor(() => expect([...local.stored.keys()]).toEqual([`fw1:u_2:${SCHEMA}:p_theirs`]));
+    // Another person's copy goes too, as it held nothing unsaved (M2 PR 13d).
+    await waitFor(() => expect([...local.stored.keys()]).toEqual([]));
     expect(rows.made).toHaveLength(0);
     expect(rows.swept).toEqual([null]);
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));

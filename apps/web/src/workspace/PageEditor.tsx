@@ -58,7 +58,11 @@ function stateOf(connection: PageConnection, online: boolean, local: boolean): E
 }
 
 /** The local copy to use for this page: its name (by user, schema and page) and how to open it. */
-export type LocalOption = { name: string; open: OpenLocal };
+/**
+ * `mark`: records whether the copy holds edits the server hasn't saved (M2 PR 13d), so a sign-in by someone else on
+ * the device spares it.
+ */
+export type LocalOption = { name: string; open: OpenLocal; mark?: (name: string, unsent: boolean) => void };
 
 /** `onNoAccess`: the server closed the page because access to it is gone (4403), so the app can reconcile (M2 PR 10a). */
 /** `labels`: what each state says, where a page shown elsewhere (a read-only link's, M2 PR 12c) words it differently. */
@@ -92,6 +96,9 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
   const lastRecovery = useRef(0);
   const localName = local?.name;
   const openLocal = local?.open;
+  // Through a ref, so a new function on each render doesn't remount the editor.
+  const marker = useRef(local?.mark);
+  marker.current = local?.mark;
 
   useEffect(() => {
     let doc = new Y.Doc();
@@ -101,6 +108,10 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
     let disposed = false;
     let reopens = 0;
     let off = () => {};
+    // Only a stored copy can hold edits after the page closes, so only it is marked.
+    const mark = (unsent: boolean) => {
+      if (copy !== null && localName !== undefined) marker.current?.(localName, unsent);
+    };
 
     const show = (next: Editor | null) => {
       editor = next;
@@ -118,6 +129,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         disposed = true;
         off();
         connection?.close();
+        mark(false);
         void copy?.clear();
         clearPreview();
         setState("invalid");
@@ -150,6 +162,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         editor?.destroy();
         show(null);
         clearPreview();
+        mark(false);
         void (copy === null ? Promise.resolve() : copy.clear()).finally(() => {
           if (recovery !== null) setRecovered(recovery);
           setGeneration((g) => g + 1);
@@ -166,10 +179,12 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         editor?.destroy();
         show(null);
         clearPreview();
+        mark(false);
         void copy?.clear();
         noAccess.current?.();
       }
       editor?.setEditable(next !== "rejected" && next !== "signed-out" && next !== "view-only");
+      if (connection.saved) mark(false);
       setState(next);
     };
     const onNetwork = () => update();
@@ -179,6 +194,12 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
     const start = () => {
       connection = connect(pageId, doc);
       off = connection.onChange(update);
+      // A change the server hasn't saved: a local edit (the connection, listening first, now holds it unsent) or one
+      // made while not connected. A change from the server leaves the page saved. Saving clears the mark, in update().
+      // Nothing is marked once the page is closed or its copy deleted; the document goes with the page.
+      doc.on("update", () => {
+        if (!disposed && connection !== null && !connection.saved) mark(true);
+      });
       update();
     };
 

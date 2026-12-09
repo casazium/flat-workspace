@@ -1,6 +1,6 @@
 import { schemaFingerprint } from "@workspace/editor";
 import { RefStore } from "@workspace/editor/tiptap";
-import { localName, notSchema, ofUser, ofUserNotIn, type LocalServices } from "../offline/local.ts";
+import { localName, notSchema, ofUser, ofUserNotIn, purgeCopies, sweepOthers, type LocalServices } from "../offline/local.ts";
 import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
@@ -83,7 +83,7 @@ export function pageIdOf(path: string): string | null {
  */
 export async function reconcile(rows: Rows, local: LocalServices | undefined, userId: string): Promise<string[]> {
   if (local === undefined || !rows.synced()) return [];
-  return local.purge(ofUserNotIn(userId, await rows.pageIds()));
+  return purgeCopies(local, ofUserNotIn(userId, await rows.pageIds()));
 }
 
 export function Workspace({ api, connect, rows: rowService, path, navigate, local, signInError = null, origin = location.origin }: WorkspaceProps) {
@@ -135,7 +135,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   }, [selected, workspaceId]);
   // Copies made under another schema can't be mounted; delete them once, when the workspace opens.
   useEffect(() => {
-    if (ready) void local?.purge(notSchema(SCHEMA)).catch(() => {});
+    if (ready && local !== undefined) void purgeCopies(local, notSchema(SCHEMA)).catch(() => {});
   }, [local, ready]);
 
   // Each load keeps only the rows of the person it opens for: whatever a sign-out or removal couldn't delete at the
@@ -177,10 +177,12 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       if (!live) return;
       // Whoever's rows were kept are deleted by the sweep below unless this is them, whose queue then drains.
       local?.keepRows(null);
+      // So are other people's page copies, M1's included, except those holding edits not yet saved (M2 PR 13d).
+      if (local !== undefined) void sweepOthers(local, account.user.id).catch(() => {});
       if (chosen === undefined) {
         // In no workspace, so nothing of this person's should stay on the device: removed while the app was closed.
         sweep(null);
-        void local?.purge(ofUser(account.user.id)).catch(() => {});
+        if (local !== undefined) void purgeCopies(local, ofUser(account.user.id)).catch(() => {});
         return setLoad({ state: "no-workspace", email: account.user.email });
       }
       const me = { user: { id: account.user.id, name: account.user.name ?? account.user.email }, workspace: { id: chosen.id, name: chosen.name } };
@@ -387,7 +389,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     if (load.state === "ready") {
       await rows?.clear();
       setRows(null);
-      await local?.purge(ofUser(load.me.user.id));
+      if (local !== undefined) await purgeCopies(local, ofUser(load.me.user.id));
     }
     api.useWorkspace(null);
     // Chosen, so nothing is kept for later.
@@ -670,7 +672,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             onNoAccess={() => {
               if (rows !== null) void reconcile(rows, local, load.me.user.id).catch(() => {});
             }}
-            {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open } })}
+            {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: local.markUnsent } })}
             {...(writer && open !== openPrivate
               ? {
                   onShare: () => {

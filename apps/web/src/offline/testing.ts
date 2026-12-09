@@ -24,7 +24,15 @@ export function memoryLocal(): LocalServices & { stored: Map<string, Uint8Array>
     };
   };
   const memory = new Map<string, string>();
-  const snapshots = storageSnapshots({ getItem: (k) => memory.get(k) ?? null, setItem: (k, v) => void memory.set(k, v), removeItem: (k) => void memory.delete(k) });
+  const snapshots = storageSnapshots({
+    getItem: (k) => memory.get(k) ?? null,
+    setItem: (k, v) => void memory.set(k, v),
+    removeItem: (k) => void memory.delete(k),
+    key: (i) => [...memory.keys()][i] ?? null,
+    get length() {
+      return memory.size;
+    },
+  });
   return {
     ...snapshots,
     stored,
