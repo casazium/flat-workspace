@@ -33,6 +33,8 @@ export const TABLES = {
     sort_key: column.text,
     trashed_at: column.text,
   },
+  // Read-only links (M2 PR 12a), revoked ones too, without their tokens' hashes, which never leave the server.
+  page_link: { page_id: column.text, workspace_id: column.text, created_by: column.text, created_at: column.text, revoked_at: column.text },
 } as const;
 
 export const SYNCED_TABLES = Object.keys(TABLES) as Array<keyof typeof TABLES>;
@@ -58,6 +60,7 @@ const OPTIONS = {
   page: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "scope", "trashed_at"], by_parent: ["workspace_id", "parent_id", "sort_key"] } },
   page_share: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_page: ["page_id"] } },
   guest_page: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "trashed_at"], by_page: ["page_id"], by_parent: ["workspace_id", "parent_id", "sort_key"] } },
+  page_link: { indexes: { by_page: ["page_id"] } },
   unsaved: { localOnly: true },
 } as const;
 

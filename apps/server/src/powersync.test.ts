@@ -33,6 +33,8 @@ const schema = new Schema({
   page: new Table({ workspace_id: column.text, parent_id: column.text, scope: column.text, title: column.text, icon: column.text, sort_key: column.text, trashed_at: column.text, created_by: column.text }),
   page_share: new Table({ page_id: column.text, user_id: column.text, level: column.text }),
   guest_page: new Table({ user_id: column.text, page_id: column.text, workspace_id: column.text, level: column.text, title: column.text, icon: column.text, parent_id: column.text, sort_key: column.text, trashed_at: column.text }),
+  // token_hash is here only to show that it never arrives.
+  page_link: new Table({ page_id: column.text, workspace_id: column.text, token_hash: column.text, created_by: column.text, created_at: column.text, revoked_at: column.text }),
 });
 
 const clients: Array<{ db: PowerSyncDatabase; dir: string }> = [];
@@ -126,7 +128,8 @@ afterAll(async () => {
 describe("positive", () => {
   it("gives a member the workspace, everyone in it, its pages and shares, and their own Private page, not others'", async () => {
     const db = await device(member);
-    await until(db, "SELECT id FROM page", has(`${member}_private`));
+    // The share is the last row beforeAll writes, so once it is here everything written before it is too.
+    await until(db, "SELECT id FROM page_share", has(`${gina}:${A}`));
     expect(await ids(db, "workspace")).toEqual([W]);
     expect(await ids(db, "page")).toEqual([A, A1, B, `${member}_private`].sort());
     expect(await ids(db, "workspace_member")).toEqual([owner, member, gina, gus].map((u) => `${u}:${W}`).sort());
@@ -150,6 +153,34 @@ describe("positive", () => {
     expect(await ids(db, "legacy_member")).toEqual([id("legacy")]);
     expect(await ids(db, "page")).toEqual([]);
     expect(await ids(db, "page_share")).toEqual([]);
+    expect(await ids(db, "page_link")).toEqual([]);
+  });
+
+  it("gives owners and members the workspace's links, revoked ones too, with who made them, but never a token's hash", async () => {
+    const [live, gone] = [id("link_live"), id("link_gone")];
+    const hash = (n: number) => randomBytes(32).toString("hex").slice(0, 63) + String(n);
+    expect(await upload(member, "PUT", "page_link", live, { page_id: A, token_hash: hash(1) })).toBe("applied");
+    expect(await upload(member, "PUT", "page_link", gone, { page_id: A1, token_hash: hash(2) })).toBe("applied");
+    expect(await upload(owner, "PATCH", "page_link", gone, { revoked_at: new Date().toISOString() })).toBe("applied");
+    for (const who of [owner, member]) {
+      const db = await device(who);
+      type Row = { id: string; page_id: string; workspace_id: string; token_hash: string | null; created_by: string; revoked: number };
+      const rows = await until<Row>(
+        db,
+        "SELECT id, page_id, workspace_id, token_hash, created_by, revoked_at IS NOT NULL AS revoked FROM page_link ORDER BY id",
+        (r) => r.length === 2 && r.some((l) => l.id === gone && l.revoked === 1),
+      );
+      expect(rows).toEqual([
+        { id: gone, page_id: A1, workspace_id: W, token_hash: null, created_by: member, revoked: 1 },
+        { id: live, page_id: A, workspace_id: W, token_hash: null, created_by: member, revoked: 0 },
+      ]);
+      const made = await db.get<{ created_at: string }>("SELECT created_at FROM page_link WHERE id = ?", [live]);
+      expect(Number.isNaN(Date.parse(made!.created_at))).toBe(false);
+    }
+    // A guest who sees the linked page still gets no links.
+    const gina_ = await device(gina);
+    await until(gina_, "SELECT id FROM guest_page", (r) => r.length > 0);
+    expect(await ids(gina_, "page_link")).toEqual([]);
   });
 });
 
@@ -157,7 +188,7 @@ describe("negative", () => {
   it("gives a person in no workspace only their own profile, and a guest with no shares no pages", async () => {
     const stan = await device(stranger);
     await until(stan, "SELECT id FROM profile", has(stranger));
-    for (const table of ["workspace", "workspace_member", "page", "page_share", "guest_page", "legacy_member"]) expect(await ids(stan, table)).toEqual([]);
+    for (const table of ["workspace", "workspace_member", "page", "page_share", "guest_page", "legacy_member", "page_link"]) expect(await ids(stan, table)).toEqual([]);
     const gusDb = await device(gus);
     await until(gusDb, "SELECT id FROM workspace_member", has(`${owner}:${W}`));
     expect(await ids(gusDb, "guest_page")).toEqual([]);

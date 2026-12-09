@@ -88,7 +88,10 @@ describe("positive", () => {
     const hidden = apply("member", { kind: "movePage", id: "a", parentId: "mine", scope: "private" }, w);
     expect(["a", "b", "c"].map((id) => hidden.pages.get(id)!.ownerId)).toEqual(["member", "member", "member"]);
     expect(hidden.shares).toEqual(w.shares);
-    expect(hidden.links).toEqual(w.links);
+    // Its revoked link goes, so the workspace's list never names a Private page; links elsewhere stay.
+    expect(w.links.get("L1")?.revoked).toBe(true);
+    expect([...hidden.links.keys()]).toEqual([...w.links.keys()].filter((id) => id !== "L1"));
+    expect(hidden.links.size).toBeGreaterThan(0);
   });
 
   it("lets owners and admins delete trashed workspace pages, and owners their trashed Private pages", () => {

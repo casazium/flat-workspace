@@ -1,9 +1,9 @@
 import type { Page } from "@workspace/access";
 import { describe, expect, it } from "vitest";
-import { MAX_TITLE, memberChange, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, toChanges } from "./changes.ts";
+import { linkChanges, MAX_TITLE, memberChange, namedLink, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, toChanges, workspaceChange } from "./changes.ts";
 import type { Op } from "./parse.ts";
 
-/** What an uploaded row change means in packages/access's terms, without a database (M2 PRs 8a and 8b). */
+/** What an uploaded row change means in packages/access's terms, without a database (M2 PRs 8a, 8b and 12a). */
 
 const op = (o: Partial<Op> & Pick<Op, "op">): Op => ({ table: "page", id: "p1", data: {}, opId: "o", createdAt: 0, hash: "", ...o });
 const page: Page = { id: "p1", workspaceId: "w1", scope: "workspace", ownerId: null, createdBy: "u1", parentId: "top", title: "T", icon: null, sortKey: "a", trashedAt: null };
@@ -55,6 +55,27 @@ describe("positive", () => {
     expect([namedPage(op({ op: "PATCH", table: "workspace_member", id: "u:w" })), namedWorkspace(op({ op: "PATCH", table: "workspace_member", id: "u:w" })), namedWorkspace(op({ op: "PATCH", id: "p1" }))]).toEqual([undefined, "w", undefined]);
   });
 
+  it("makes a link's PUT a new link with its hash, and a PATCH that sets revoked_at a revocation", () => {
+    const hash = "0123456789abcdef".repeat(4);
+    expect(linkChanges("u1", op({ op: "PUT", table: "page_link", id: "l1", data: { page_id: "p1", token_hash: hash, workspace_id: "w1", created_by: "u1", created_at: "x" } }), true, { pageWorkspace: "w1" })).toEqual({
+      changes: [{ kind: "createLink", id: "l1", pageId: "p1" }],
+      tokenHash: hash,
+    });
+    expect(linkChanges("u1", op({ op: "PATCH", table: "page_link", id: "l1", data: { revoked_at: "2026-12-09T12:00:00Z" } }), true)).toEqual({ changes: [{ kind: "revokeLink", id: "l1" }] });
+  });
+
+  it("makes a workspace's PATCH of links_enabled the switch, from booleans or SQLite's 0 and 1", () => {
+    const sw = (value: unknown) => workspaceChange(op({ op: "PATCH", table: "workspace", id: "w1", data: { links_enabled: value } }), true);
+    expect([sw(true), sw(1), sw(false), sw(0)].map((c) => c.kind === "setLinks" && c.enabled)).toEqual([true, true, false, false]);
+  });
+
+  it("names the page a new link is on, the link a revocation is about, and the workspace a switch is in", () => {
+    const put = op({ op: "PUT", table: "page_link", id: "l1", data: { page_id: "p9" } });
+    const patch = op({ op: "PATCH", table: "page_link", id: "l1", data: { revoked_at: "t" } });
+    expect([namedPage(put), namedLink(put), namedPage(patch), namedLink(patch)]).toEqual(["p9", undefined, undefined, "l1"]);
+    expect([namedWorkspace(op({ op: "PATCH", table: "workspace", id: "w7" })), namedLink(op({ op: "PATCH", id: "p1" }))]).toEqual(["w7", undefined]);
+  });
+
   it("maps a guest's own row to its page and ignores the derived columns", () => {
     const changes = toChanges("g1", op({ op: "PATCH", table: "guest_page", id: "g1:p1", data: { title: "x", level: "view", user_id: "g1", page_id: "p1" } }), page);
     expect(changes).toEqual([{ kind: "updatePage", id: "p1", title: "x" }]);
@@ -84,6 +105,32 @@ describe("negative", () => {
     expect([member({ data: { role: "boss" } }), member({ data: {} }), member({ op: "PUT", data: { role: "member" } }), member({ data: { removed_at: null } })]).toEqual(["invalid", "invalid", "invalid", "invalid"]);
     expect(code(() => shareChanges(op({ op: "DELETE", table: "page_share", id: "g1:p1", keepLinks: [] }), true))).toBe("invalid");
     expect(code(() => toChanges("u1", op({ op: "PATCH", data: { title: "x" }, keepLinks: ["l1"] }), page))).toBe("invalid");
+  });
+
+  it("refuses link writes that change anything but revoked_at, delete, or bring a link back", () => {
+    const patch = (data: Record<string, unknown>, revoked = false) => code(() => linkChanges("u1", op({ op: "PATCH", table: "page_link", id: "l1", data }), true, { revoked }));
+    expect([patch({ page_id: "p2" }), patch({ revoked_at: "t", page_id: "p2" }), patch({}), patch({ revoked_at: 1 }), patch({ revoked_at: "" }), patch({ revoked_at: null }, true)]).toEqual(
+      Array(6).fill("invalid"),
+    );
+    expect(code(() => linkChanges("u1", op({ op: "DELETE", table: "page_link", id: "l1" }), true))).toBe("invalid");
+    expect(code(() => linkChanges("u1", op({ op: "PATCH", table: "page_link", id: "l1", data: { revoked_at: "t" }, keepLinks: [] }), true))).toBe("invalid");
+  });
+
+  it("refuses a new link with a bad hash, already revoked, or naming another maker or workspace", () => {
+    const put = (data: Record<string, unknown>) => code(() => linkChanges("u1", op({ op: "PUT", table: "page_link", id: "l1", data: { page_id: "p1", token_hash: "a".repeat(64), ...data } }), true, { pageWorkspace: "w1" }));
+    expect([put({ token_hash: "A".repeat(64) }), put({ token_hash: 7 }), put({ revoked_at: "t" }), put({ created_by: "u2" }), put({ workspace_id: "w2" }), put({ extra: 1 })]).toEqual(Array(6).fill("invalid"));
+  });
+
+  it("refuses workspace writes other than the switch", () => {
+    const ws = (o: Partial<Op> & Pick<Op, "op">) => code(() => workspaceChange(op({ table: "workspace", id: "w1", ...o }), true));
+    expect([
+      ws({ op: "PUT", data: { links_enabled: 1 } }),
+      ws({ op: "DELETE" }),
+      ws({ op: "PATCH", data: { name: "x" } }),
+      ws({ op: "PATCH", data: {} }),
+      ws({ op: "PATCH", data: { links_enabled: "1" } }),
+      ws({ op: "PATCH", data: { links_enabled: 1 }, keepLinks: [] }),
+    ]).toEqual(Array(6).fill("invalid"));
   });
 
   it("refuses a PUT without a workspace or sort key, or already in the trash", () => {
@@ -124,6 +171,19 @@ describe("edge cases", () => {
 
   it("turns any share of a page the writer can't see into a change authorize answers 'not found'", () => {
     expect(shareChanges(op({ op: "PUT", table: "page_share", id: "g1:p1", data: { level: "nonsense" } }), false)).toEqual([{ kind: "setShare", pageId: "p1", userId: "g1", level: null }]);
+  });
+
+  it("turns any link or switch write the writer can't see into a change authorize answers 'not found'", () => {
+    const bad = { page_id: "p1", token_hash: "nope", colour: "red" };
+    expect(linkChanges("u1", op({ op: "PUT", table: "page_link", id: "l1", data: bad }), false)).toEqual({ changes: [{ kind: "createLink", id: "l1", pageId: "p1" }] });
+    expect(linkChanges("u1", op({ op: "PUT", table: "page_link", id: "l1", data: { page_id: 5 } }), false)).toEqual({ changes: [{ kind: "createLink", id: "l1", pageId: "" }] });
+    expect(linkChanges("u1", op({ op: "DELETE", table: "page_link", id: "l1" }), false)).toEqual({ changes: [{ kind: "revokeLink", id: "l1" }] });
+    expect(workspaceChange(op({ op: "DELETE", table: "workspace", id: "w1" }), false)).toEqual({ kind: "setLinks", workspaceId: "w1", enabled: true });
+  });
+
+  it("makes clearing revoked_at on a live link no change, and revoking a revoked one a change authorize still checks", () => {
+    expect(linkChanges("u1", op({ op: "PATCH", table: "page_link", id: "l1", data: { revoked_at: null } }), true)).toEqual({ changes: [] });
+    expect(linkChanges("u1", op({ op: "PATCH", table: "page_link", id: "l1", data: { revoked_at: "t" } }), true, { revoked: true })).toEqual({ changes: [{ kind: "revokeLink", id: "l1" }] });
   });
 
   it("lets a guest's row name the workspace it is already in", () => {

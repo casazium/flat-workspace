@@ -63,15 +63,23 @@ export function splitRowId(id: string): { userId: string; rest: string } | undef
   return { userId: id.slice(0, at), rest: id.slice(at + 1) };
 }
 
-/** The page a page or guest-row operation is about, for the upload's scope; undefined for other tables. */
+/** The page a page, guest-row, share or new link's operation is about, for the upload's scope; undefined for other tables. */
 export function namedPage(op: Op): string | undefined {
   if (op.table === "page") return op.id;
   if (op.table === "guest_page" || op.table === "page_share") return splitRowId(op.id)?.rest;
+  if (op.table === "page_link" && op.op === "PUT" && typeof op.data["page_id"] === "string") return op.data["page_id"];
   return undefined;
 }
 
-/** The workspace a membership operation is about, for the upload's scope. */
-export const namedWorkspace = (op: Op): string | undefined => (op.table === "workspace_member" ? splitRowId(op.id)?.rest : undefined);
+/** The workspace a membership or workspace operation is about, for the upload's scope. */
+export function namedWorkspace(op: Op): string | undefined {
+  if (op.table === "workspace_member") return splitRowId(op.id)?.rest;
+  if (op.table === "workspace") return op.id;
+  return undefined;
+}
+
+/** The existing link an operation is about, for the upload's scope: a new link names its page instead. */
+export const namedLink = (op: Op): string | undefined => (op.table === "page_link" && op.op !== "PUT" ? op.id : undefined);
 
 /** The page an operation is about, and its columns, with a guest's row mapped to its page. */
 export function target(actor: string, op: Op): { pageId: string; data: Record<string, unknown> } {
@@ -190,4 +198,59 @@ export function memberChange(op: Op): Change {
   const data = restated(op, { user_id: key.userId, workspace_id: key.rest }, new Set(["role"]));
   if (!("role" in data)) throw invalid("nothing to change");
   return { kind: "setRole", workspaceId: key.rest, userId: key.userId, role: role(data["role"]), ...keepLinks };
+}
+
+/** A link's token is 256 random bits; the device sends only its SHA-256, as 64 lowercase hex digits. */
+const TOKEN_HASH = /^[0-9a-f]{64}$/;
+const LINK_COLUMNS = new Set(["page_id", "workspace_id", "token_hash", "created_by", "created_at", "revoked_at"]);
+
+/** A new link, with the hash of its token, which `packages/access` doesn't hold but the server stores. */
+export type LinkWrite = { changes: Change[]; tokenHash?: string };
+
+/**
+ * A read-only link, `page_link` (M2 PR 12a). The device makes the token, shows its URL once, and uploads only the
+ * token's hash. A PUT makes the link; a PATCH that sets `revoked_at` revokes it, for good. A link is never deleted, so
+ * the workspace's list can show it, and a revoked one never comes back. The server sets who made it and when.
+ *
+ * `known` says whether the writer can see the link (a PATCH or DELETE) or its page (a PUT). One they can't see becomes
+ * a change `authorize` answers "not found", whatever else is wrong with the operation. `pageWorkspace` is the linked
+ * page's workspace, for a PUT that restates it; `revoked` says whether the link a PATCH names is revoked already.
+ */
+export function linkChanges(actor: string, op: Op, known: boolean, { pageWorkspace, revoked: wasRevoked = false }: { pageWorkspace?: string | undefined; revoked?: boolean } = {}): LinkWrite {
+  if (op.keepLinks !== undefined) throw invalid("only a removal or a change of role keeps links");
+  const pageId = typeof op.data["page_id"] === "string" ? op.data["page_id"] : "";
+  if (op.op === "PUT" && !known) return { changes: [{ kind: "createLink", id: op.id, pageId }] };
+  if (op.op !== "PUT" && !known) return { changes: [{ kind: "revokeLink", id: op.id }] };
+  if (op.op === "DELETE") throw invalid("a link is revoked, not deleted");
+  for (const column of Object.keys(op.data)) if (!LINK_COLUMNS.has(column)) throw invalid(`column ${column} can't be written`);
+  const revoked = op.data["revoked_at"];
+  if (revoked !== undefined && revoked !== null && (typeof revoked !== "string" || revoked.length === 0)) throw invalid("revoked_at is a time, or none");
+  if (op.op === "PATCH") {
+    for (const column of Object.keys(op.data)) if (column !== "revoked_at") throw invalid(`column ${column} can't be changed; make a new link instead`);
+    if (!("revoked_at" in op.data)) throw invalid("nothing to change");
+    if (revoked === null && wasRevoked) throw invalid("a revoked link never comes back; make a new one");
+    // Revoking again changes nothing, but is still checked; "unrevoking" a live link changes nothing.
+    return { changes: revoked === null ? [] : [{ kind: "revokeLink", id: op.id }] };
+  }
+  const hash = op.data["token_hash"];
+  if (typeof hash !== "string" || !TOKEN_HASH.test(hash)) throw invalid("a new link carries its token's SHA-256 as 64 lowercase hex digits");
+  if (revoked !== undefined && revoked !== null) throw invalid("a new link can't start revoked");
+  if ("workspace_id" in op.data && op.data["workspace_id"] !== pageWorkspace) throw invalid("workspace_id doesn't match the page's");
+  if ("created_by" in op.data && op.data["created_by"] !== actor) throw invalid("a link is made by whoever uploads it");
+  return { changes: [{ kind: "createLink", id: op.id, pageId }], tokenHash: hash };
+}
+
+/**
+ * The workspace row (M2 PR 12a): only its switch for read-only links is written here. Workspaces are made by
+ * invite and the admin command, so there is no PUT or DELETE. `known` says whether the writer is in the workspace.
+ */
+export function workspaceChange(op: Op, known: boolean): Change {
+  if (op.keepLinks !== undefined) throw invalid("only a removal or a change of role keeps links");
+  if (!known) return { kind: "setLinks", workspaceId: op.id, enabled: true };
+  if (op.op !== "PATCH") throw invalid("a workspace is only changed here");
+  for (const column of Object.keys(op.data)) if (column !== "links_enabled") throw invalid(`column ${column} can't be written`);
+  const value = op.data["links_enabled"];
+  // The device's SQLite holds a boolean as 0 or 1.
+  if (value !== true && value !== false && value !== 0 && value !== 1) throw invalid(op.data["links_enabled"] === undefined ? "nothing to change" : "links_enabled is true or false");
+  return { kind: "setLinks", workspaceId: op.id, enabled: value === true || value === 1 };
 }
