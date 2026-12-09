@@ -32,9 +32,20 @@ const GUEST_COLUMNS = `page_id AS id, parent_id AS parentId, title, icon, sort_k
 const GONE = `WITH RECURSIVE gone(id) AS (
     SELECT id FROM page WHERE workspace_id = ?1 AND trashed_at IS NOT NULL
     UNION SELECT p.id FROM page p JOIN gone g ON p.parent_id = g.id
+  ),
+  placed(id, scope) AS (
+    SELECT id, scope FROM page WHERE workspace_id = ?1 AND (parent_id IS NULL OR parent_id NOT IN (SELECT id FROM page))
+    UNION SELECT p.id, placed.scope FROM page p JOIN placed ON p.parent_id = placed.id
   )`;
+/**
+ * A page's section is its top page's (M2 PR 11c): moving a page in or out of Private writes only that page on the
+ * device, and the server's rewrite of the pages under it arrives later. On the server a tree is always one section.
+ * A page in a loop of parents, with no top, keeps its own.
+ */
+const IN_SECTION = (section: string) =>
+  `(id IN (SELECT id FROM placed WHERE scope = '${section}') OR (scope = '${section}' AND id NOT IN (SELECT id FROM placed)))`;
 export const PAGES_SQL = `${GONE}
-  SELECT ${PAGE_COLUMNS} FROM page WHERE workspace_id = ?1 AND scope = 'workspace' AND trashed_at IS NULL AND id NOT IN (SELECT id FROM gone)
+  SELECT ${PAGE_COLUMNS} FROM page WHERE workspace_id = ?1 AND ${IN_SECTION("workspace")} AND trashed_at IS NULL AND id NOT IN (SELECT id FROM gone)
   UNION ALL
   SELECT ${GUEST_COLUMNS} FROM guest_page WHERE workspace_id = ?1 AND trashed_at IS NULL
     AND page_id NOT IN (SELECT id FROM page)
@@ -42,7 +53,7 @@ export const PAGES_SQL = `${GONE}
 
 /** The reader's live Private pages in a workspace (M2 PR 10c), left out under a trashed page as above. */
 export const PRIVATE_SQL = `${GONE}
-  SELECT ${PAGE_COLUMNS} FROM page WHERE workspace_id = ?1 AND scope = 'private' AND trashed_at IS NULL AND id NOT IN (SELECT id FROM gone)
+  SELECT ${PAGE_COLUMNS} FROM page WHERE workspace_id = ?1 AND ${IN_SECTION("private")} AND trashed_at IS NULL AND id NOT IN (SELECT id FROM gone)
   ORDER BY sortKey, id`;
 
 /**
@@ -92,6 +103,19 @@ export const SHARES_SQL = `WITH RECURSIVE up(id, parent_id, title, depth) AS (
   LEFT JOIN workspace_member m ON m.user_id = s.user_id AND m.workspace_id = tp.workspace_id
   ORDER BY near.depth, pr.name IS NULL, pr.name, s.user_id`;
 
+/**
+ * A page and every page under it (M2 PR 11c), with who made each (null for M1's pages, and for one made on this device
+ * that the server hasn't sent back) and how many shares each has: what moving it into Private depends on.
+ */
+export type SubtreeRow = { id: string; createdBy: string | null; shares: number };
+export const SUBTREE_SQL = `WITH RECURSIVE down(id) AS (
+    SELECT id FROM page WHERE id = ?1
+    UNION SELECT p.id FROM page p JOIN down ON p.parent_id = down.id
+  )
+  SELECT p.id AS id, p.created_by AS createdBy, (SELECT COUNT(*) FROM page_share s WHERE s.page_id = p.id) AS shares
+  FROM page p JOIN down ON down.id = p.id
+  ORDER BY p.id`;
+
 /** Every page this device may hold anything of, in any workspace, trashed or not: what reconciliation keeps. */
 export const PAGE_IDS_SQL = `SELECT id FROM page UNION SELECT page_id AS id FROM guest_page`;
 
@@ -116,6 +140,8 @@ export function readRows(getAll: GetAll) {
       (await getAll<ShareRow>(SHARES_SQL, [pageId]))
         .filter((s) => s.level === "view" || s.level === "edit")
         .map((s) => ({ ...s, name: s.name ?? "", role: ROLES.includes(s.role as Role) ? s.role : null, fromTitle: s.fromTitle ?? "" })),
+    subtree: async (pageId: string): Promise<SubtreeRow[]> =>
+      (await getAll<SubtreeRow>(SUBTREE_SQL, [pageId])).map((r) => ({ id: r.id, createdBy: r.createdBy, shares: Number(r.shares) })),
     pageIds: async (): Promise<Set<string>> => new Set((await getAll<{ id: string }>(PAGE_IDS_SQL)).map((r) => r.id)),
   };
 }

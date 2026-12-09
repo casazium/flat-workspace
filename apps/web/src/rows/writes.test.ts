@@ -309,3 +309,156 @@ describe("edge cases, shares", () => {
     expect(shareId("p:x", "u_g")).toBe("u_g:p:x");
   });
 });
+
+/** Moving pages (M2 PR 11c): the page's parent, sort key and, between sections, scope; shares stopped on the way into Private. */
+const pageOps = async () => (await queued()).map(({ op, table, id, data }) => ({ op, table, id, data }));
+const placeOf = (id: string) => db.getAll("SELECT parent_id AS parentId, scope, sort_key AS sortKey FROM page WHERE id = ?", [id]);
+
+describe("positive, moves (M2 PR 11c)", () => {
+  it("moves a page inside another, last among its pages, as a PATCH of the parent and sort key alone", async () => {
+    await serverPage("p_a");
+    await serverPage("p_b");
+    await serverPage("p_kid", { parent_id: "p_b", sort_key: "a0004" });
+    await writes().move("p_a", "p_b");
+    expect(await pageOps()).toEqual([{ op: "PATCH", table: "page", id: "p_a", data: { parent_id: "p_b", sort_key: "a0005" } }]);
+    expect(await placeOf("p_a")).toEqual([{ parentId: "p_b", scope: "workspace", sortKey: "a0005" }]);
+  });
+
+  it("moves a page to the top, sending its empty parent, after the last top-level page of either section", async () => {
+    await serverPage("p_a", { sort_key: "a0001" });
+    await serverPage("p_mine", { scope: "private", sort_key: "a0007" });
+    await serverPage("p_kid", { parent_id: "p_a", sort_key: "a0002" });
+    await writes().move("p_kid", null);
+    expect(await pageOps()).toEqual([{ op: "PATCH", table: "page", id: "p_kid", data: { parent_id: null, sort_key: "a0008" } }]);
+  });
+
+  it("moves a page into Private with its scope, stopping every share in it first, in one transaction", async () => {
+    await serverPage("p_a");
+    await serverPage("p_kid", { parent_id: "p_a" });
+    await serverPage("p_other");
+    await serverShare("p_a", "u_g");
+    await serverShare("p_kid", "u_n", "edit");
+    await serverShare("p_other", "u_g");
+    await writes().move("p_a", null, "private");
+    const tx = await db.getNextCrudTransaction();
+    expect(tx?.crud.map((c) => [c.op, c.table, c.id, c.opData])).toEqual([
+      ["DELETE", "page_share", "u_g:p_a", undefined],
+      ["DELETE", "page_share", "u_n:p_kid", undefined],
+      // PowerSync sends only the columns whose values changed: the parent stays empty, so it isn't sent.
+      ["PATCH", "page", "p_a", { sort_key: "a0001", scope: "private" }],
+    ]);
+    await tx?.complete();
+    expect(await db.getAll("SELECT id FROM page_share")).toEqual([{ id: "u_g:p_other" }]);
+  });
+
+  it("moves a Private page out to the workspace, or under a workspace page, with the workspace's scope", async () => {
+    await serverPage("p_mine", { scope: "private" });
+    await serverPage("p_mine2", { scope: "private" });
+    await serverPage("p_w");
+    await writes().move("p_mine", null, "workspace");
+    await writes().move("p_mine2", "p_w");
+    expect((await pageOps()).map((c) => c.data)).toEqual([
+      { sort_key: "a0001", scope: "workspace" },
+      // The first page under p_w gets the first key, which p_mine2 already had.
+      { parent_id: "p_w", scope: "workspace" },
+    ]);
+  });
+
+  it("puts a page under a Private page into Private, whatever section is asked for", async () => {
+    await serverPage("p_mine", { scope: "private" });
+    await serverPage("p_w");
+    await writes().move("p_w", "p_mine", "workspace");
+    expect((await pageOps()).map((c) => c.data)).toEqual([{ parent_id: "p_mine", scope: "private" }]);
+    expect(await placeOf("p_w")).toEqual([{ parentId: "p_mine", scope: "private", sortKey: FIRST_KEY }]);
+  });
+});
+
+describe("negative, moves", () => {
+  it("queues nothing for a page the device doesn't hold, or a move to where the page already is", async () => {
+    await serverPage("p_a");
+    await serverPage("p_kid", { parent_id: "p_a" });
+    await serverPage("p_mine", { scope: "private" });
+    await writes().move("p_gone", null);
+    await writes().move("p_kid", "p_a");
+    await writes().move("p_a", null, "workspace");
+    await writes().move("p_mine", null, "private");
+    expect(await pageOps()).toEqual([]);
+  });
+
+  it("refuses to move a page inside itself or a page under it, and leaves everything as it was", async () => {
+    await serverPage("p_a");
+    await serverPage("p_kid", { parent_id: "p_a" });
+    await serverShare("p_a", "u_g");
+    await expect(writes().move("p_a", "p_kid", "private")).rejects.toThrow("A page can't move inside itself.");
+    await expect(writes().move("p_a", "p_a")).rejects.toThrow("A page can't move inside itself.");
+    expect(await pageOps()).toEqual([]);
+    expect(await placeOf("p_a")).toEqual([{ parentId: null, scope: "workspace", sortKey: "a0000" }]);
+    expect(await db.getAll("SELECT id FROM page_share")).toEqual([{ id: "u_g:p_a" }]);
+  });
+
+  it("stops no shares moving within the workspace, or within Private", async () => {
+    await serverPage("p_a");
+    await serverPage("p_b");
+    await serverShare("p_a", "u_g");
+    await writes().move("p_a", "p_b");
+    expect((await pageOps()).map((c) => c.table)).toEqual(["page"]);
+    expect(await db.getAll("SELECT id FROM page_share")).toEqual([{ id: "u_g:p_a" }]);
+    // A share the device still holds on a Private page (the server never keeps one) isn't the move's to stop.
+    await serverPage("p_m", { scope: "private" });
+    await serverPage("p_m2", { scope: "private" });
+    await serverShare("p_m", "u_g");
+    await writes().move("p_m", "p_m2");
+    expect((await pageOps()).map((c) => c.table)).toEqual(["page"]);
+    expect(await db.getAll("SELECT id FROM page_share ORDER BY id")).toEqual([{ id: "u_g:p_a" }, { id: "u_g:p_m" }]);
+  });
+});
+
+describe("edge cases, moves", () => {
+  it("takes a page's section from the top of its tree, so a page under one just moved into Private goes with it", async () => {
+    await serverPage("p_a");
+    await serverPage("p_kid", { parent_id: "p_a" });
+    await serverPage("p_w");
+    await writes().move("p_a", null, "private");
+    await q.drain();
+    // The server hasn't rewritten p_kid yet; a page put under it, or made in it, is Private.
+    await writes().move("p_w", "p_kid");
+    const made = await writes().create("w_1", "p_kid");
+    expect((await pageOps()).map((c) => (c.data as { scope?: string }).scope)).toEqual(["private", "private"]);
+    expect(await db.getAll("SELECT scope FROM page WHERE id = ?", [made])).toEqual([{ scope: "private" }]);
+  });
+
+  it("moves a page under a parent the device doesn't hold to the section asked for, and a page whose parents loop by its own", async () => {
+    await serverPage("p_a");
+    await serverPage("p_x", { parent_id: "p_y", scope: "private" });
+    await serverPage("p_y", { parent_id: "p_x", scope: "workspace" });
+    await writes().move("p_a", "p_far", "private");
+    await writes().move("p_x", null, "private");
+    expect((await pageOps()).map((c) => [c.id, c.data])).toEqual([
+      ["p_a", { parent_id: "p_far", scope: "private" }],
+      ["p_x", { parent_id: null }],
+    ]);
+  });
+
+  it("keeps the section of the page itself where three pages' parents loop, whichever depth the climb stops at", async () => {
+    await serverPage("p_x", { parent_id: "p_z", scope: "private" });
+    await serverPage("p_y", { parent_id: "p_x", scope: "workspace" });
+    await serverPage("p_z", { parent_id: "p_y", scope: "workspace" });
+    // Under p_x, which is Private by its own scope, a page goes into Private.
+    await serverPage("p_w");
+    await writes().move("p_w", "p_x", "workspace");
+    expect((await pageOps()).map((c) => c.data)).toEqual([{ parent_id: "p_x", sort_key: "a0001", scope: "private" }]);
+  });
+
+  it("moves the same page twice offline as two PATCHes, each with its own opId, and a page with no shares into Private alone", async () => {
+    await serverPage("p_a");
+    await serverPage("p_b");
+    await writes().move("p_a", "p_b");
+    await writes().move("p_a", null, "private");
+    const out = await queued();
+    expect(out.map((c) => [c.op, c.table, c.id])).toEqual([
+      ["PATCH", "page", "p_a"],
+      ["PATCH", "page", "p_a"],
+    ]);
+    expect(new Set(out.map((c) => (c.metadata as { opId: string }).opId)).size).toBe(2);
+  });
+});

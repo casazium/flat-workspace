@@ -375,3 +375,70 @@ describe("edge cases, shares", () => {
     ]);
   });
 });
+
+/** Sections and subtrees for moves (M2 PR 11c). */
+describe("positive, moves", () => {
+  it("puts a page in its top page's section, so the pages under one just moved into Private go with it before the server's rows", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_top", scope: "private" });
+    addPage(rows, { id: "p_kid", parent_id: "p_top", scope: "workspace" });
+    addPage(rows, { id: "p_grand", parent_id: "p_kid", scope: "workspace" });
+    addPage(rows, { id: "p_w" });
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_w"]);
+    expect((await rows.privatePages("w_1")).map((p) => p.id).sort()).toEqual(["p_grand", "p_kid", "p_top"]);
+    // And back out again.
+    rows.put("page", { id: "p_top", workspace_id: "w_1", parent_id: null, scope: "workspace", title: "T", icon: null, sort_key: "a", trashed_at: null, created_by: "u_1" });
+    expect((await rows.privatePages("w_1")).map((p) => p.id)).toEqual([]);
+  });
+
+  it("gives a page and every page under it, with who made each and how many shares each has", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_a" });
+    addPage(rows, { id: "p_b", parent_id: "p_a" });
+    addPage(rows, { id: "p_c", parent_id: "p_b" });
+    addPage(rows, { id: "p_other" });
+    rows.put("page", { id: "p_new", workspace_id: "w_1", parent_id: "p_a", scope: "workspace", title: "", icon: null, sort_key: "b", trashed_at: null, created_by: null });
+    share(rows, "p_b", "u_g", "view");
+    share(rows, "p_b", "u_n", "edit");
+    share(rows, "p_other", "u_g", "view");
+    expect(await rows.subtree("p_a")).toEqual([
+      { id: "p_a", createdBy: "u_1", shares: 0 },
+      { id: "p_b", createdBy: "u_1", shares: 2 },
+      { id: "p_c", createdBy: "u_1", shares: 0 },
+      { id: "p_new", createdBy: null, shares: 0 },
+    ]);
+  });
+});
+
+describe("negative, moves", () => {
+  it("gives nothing for a page the device doesn't hold, and keeps another workspace's pages out of both sections", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_x", workspace_id: "w_2", scope: "private" });
+    addPage(rows, { id: "p_y", workspace_id: "w_2", parent_id: "p_x" });
+    expect(await rows.subtree("p_missing")).toEqual([]);
+    expect(await rows.pages("w_1")).toEqual([]);
+    expect(await rows.privatePages("w_1")).toEqual([]);
+    expect((await rows.privatePages("w_2")).map((p) => p.id).sort()).toEqual(["p_x", "p_y"]);
+  });
+});
+
+describe("edge cases, moves", () => {
+  it("keeps each page's own section where its parents loop or its parent isn't on the device", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_x", parent_id: "p_y", scope: "private" });
+    addPage(rows, { id: "p_y", parent_id: "p_x", scope: "workspace" });
+    addPage(rows, { id: "p_orphan", parent_id: "p_far", scope: "private" });
+    addPage(rows, { id: "p_under", parent_id: "p_orphan" });
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_y"]);
+    expect((await rows.privatePages("w_1")).map((p) => p.id).sort()).toEqual(["p_orphan", "p_under", "p_x"]);
+  });
+
+  it("gives a page with nothing under it alone, and stops at a loop rather than repeating pages", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_solo" });
+    addPage(rows, { id: "p_x", parent_id: "p_y" });
+    addPage(rows, { id: "p_y", parent_id: "p_x" });
+    expect(await rows.subtree("p_solo")).toEqual([{ id: "p_solo", createdBy: "u_1", shares: 0 }]);
+    expect((await rows.subtree("p_x")).map((r) => r.id)).toEqual(["p_x", "p_y"]);
+  });
+});

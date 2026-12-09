@@ -176,3 +176,11 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .share-dialog li .name { flex: 1; }
 .share-dialog select { font: inherit; }
 .share-dialog .share-add { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
+
+/* The move dialog (M2 PR 11c). */
+.move-dialog { max-width: 640px; margin: 16px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
+.move-dialog h2 { font-size: 15px; margin: 0 0 6px; }
+.move-dialog .hint, .move-dialog .empty { font-size: 13px; color: var(--muted); }
+.move-dialog .warn { font-size: 13px; border-left: 3px solid var(--warn); padding-left: 8px; }
+.move-dialog select { font: inherit; max-width: 100%; }
+.move-dialog .actions { display: flex; gap: 10px; margin-top: 10px; }

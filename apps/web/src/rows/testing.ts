@@ -93,6 +93,9 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
       ),
   };
   const members = memberWrites(withDeletes);
+  const pages = pageWrites(withDeletes);
+  const allShares = () => (db.prepare("SELECT id FROM page_share ORDER BY id").all() as Array<{ id: string }>).map((r) => r.id);
+  const pageRow = (id: string) => JSON.stringify(db.prepare("SELECT parent_id, scope, sort_key FROM page WHERE id = ?").get(id));
   const shares = shareWrites(withDeletes);
   const memberRow = (id: string) => db.prepare("SELECT role FROM workspace_member WHERE id = ?").get(id) as { role: string } | undefined;
   const shareRow = (id: string) => db.prepare("SELECT level FROM page_share WHERE id = ?").get(id) as { level: string } | undefined;
@@ -120,6 +123,15 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
       restore: async (id) => {
         await real.restore(id);
         queued("PATCH", id);
+      },
+      // Queues what PowerSync would: each share stopped, then the page's PATCH, if anything changed.
+      move: async (id, parentId, section) => {
+        const [shares, before] = [allShares(), pageRow(id)];
+        await pages.move(id, parentId, section);
+        const left = allShares();
+        for (const share of shares) if (!left.includes(share)) queue.push({ op: "DELETE", id: share });
+        if (pageRow(id) !== before) queue.push({ op: "PATCH", id });
+        emit();
       },
     },
     memberWrites: {

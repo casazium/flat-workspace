@@ -151,3 +151,48 @@ describe("edge cases", () => {
     expect(unsavedReason(u({ status: "rejected:request", reason: "é" }))).toBe("É.");
   });
 });
+
+describe("positive, moves (M2 PR 11c)", () => {
+  it("says what each move was: into Private, out of it, or within its section", () => {
+    expect(describeUnsaved(u({ data: { scope: "private", sort_key: "a1" } }), titleOf)).toBe("Moving “Alpha” into Private");
+    expect(describeUnsaved(u({ data: { parent_id: "p_b", scope: "workspace" } }), titleOf)).toBe("Moving “Alpha” out of Private");
+    expect(describeUnsaved(u({ data: { parent_id: null } }), titleOf)).toBe("Moving “Alpha”");
+    expect(describeUnsaved(u({ data: { sort_key: "a2" } }), titleOf)).toBe("Moving “Alpha”");
+  });
+
+  it("gives a refused move the server's own reason, as a sentence", () => {
+    const move = (over: Partial<Unsaved>) => u({ data: { scope: "private" }, ...over });
+    expect(unsavedReason(move({ status: "rejected:forbidden", reason: "only pages you made, with nothing under them made by others, move into your Private section" }))).toBe(
+      "Only pages you made, with nothing under them made by others, move into your Private section.",
+    );
+    expect(unsavedReason(move({ status: "rejected:cycle", reason: "a page can't move under itself" }))).toBe("A page can't move under itself.");
+    expect(unsavedReason(move({ status: "rejected:invalid", reason: "the parent is in the trash." }))).toBe("The parent is in the trash.");
+  });
+});
+
+describe("negative, moves", () => {
+  it("falls back to the status's words for a move refused without a reason, a skipped one, and a refused request", () => {
+    const move = (over: Partial<Unsaved>) => u({ data: { parent_id: "p_b" }, ...over });
+    expect(unsavedReason(move({ status: "rejected:cycle", reason: null }))).toBe("A page can't go inside itself.");
+    expect(unsavedReason(move({ status: "rejected:forbidden", reason: "  " }))).toBe("You can't make this change.");
+    expect(unsavedReason(move({ status: "skipped:dependency", reason: "earlier op" }))).toBe("An earlier change to the same page wasn't saved.");
+    expect(unsavedReason(move({ status: "expired", reason: "old" }))).toBe("It was made more than 30 days ago.");
+    expect(unsavedReason(move({ status: "rejected:request", reason: "the server refused the request (500)" }))).toBe("The server refused the request (500).");
+  });
+
+  it("keeps other changes' words: a rename's reason, a new page's, and a share's aren't the server's", () => {
+    expect(unsavedReason(u({ data: { title: "x" }, status: "rejected:forbidden", reason: "no" }))).toBe("You can't make this change.");
+    expect(unsavedReason(u({ op: "PUT", data: { parent_id: "p_b" }, status: "rejected:forbidden", reason: "no" }))).toBe("You can't make this change.");
+    expect(unsavedReason(u({ table: "page_share", rowId: "u_2:p_a", data: { parent_id: "x" }, status: "rejected:forbidden", reason: "no" }))).toBe("You can't make this change.");
+    expect(describeUnsaved(u({ op: "PUT", data: { title: "Plan", scope: "private" } }), titleOf)).toBe("New page “Plan”");
+  });
+});
+
+describe("edge cases, moves", () => {
+  it("names a moved page the device no longer holds \"a page\", and a rename moved with it as a rename", () => {
+    expect(describeUnsaved(u({ rowId: "p_gone", data: { scope: "private" } }), titleOf)).toBe("Moving a page into Private");
+    expect(describeUnsaved(u({ data: { title: "New", parent_id: "p_b" } }), titleOf)).toBe("Renaming “Alpha” to “New”");
+    expect(describeUnsaved(u({ data: { scope: "elsewhere" } }), titleOf)).toBe("Moving “Alpha”");
+    expect(unsavedReason(u({ data: { scope: "x" }, status: "rejected:invalid", reason: "é" }))).toBe("É.");
+  });
+});
