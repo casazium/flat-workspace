@@ -15,11 +15,15 @@ export class InviteError extends Error {
   override name = "InviteError";
 }
 
-const isId = (value: string) => /^\S{1,200}$/.test(value);
+/**
+ * A workspace id: 1 to 200 printable ASCII characters, no spaces. It travels in the `x-workspace-id` header, which
+ * browsers refuse to send with any other character, so an id with one could never be opened (migration 0010).
+ */
+export const WORKSPACE_ID = /^[!-~]{1,200}$/;
 
 /** Creates the workspace if it doesn't exist yet, and returns its name as stored. */
 export async function ensureWorkspace(pool: pg.Pool, id: string, name: string): Promise<string> {
-  if (!isId(id)) throw new RangeError("a workspace id is 1 to 200 characters with no whitespace");
+  if (!WORKSPACE_ID.test(id)) throw new RangeError("a workspace id is 1 to 200 printable ASCII characters, with no spaces");
   const trimmed = name.trim();
   if (trimmed === "" || trimmed.length > 200) throw new RangeError("a workspace name is 1 to 200 characters");
   await pool.query("INSERT INTO app.workspace (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", [id, trimmed]);

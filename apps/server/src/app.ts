@@ -4,7 +4,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest }
 import { isIP } from "node:net";
 import type pg from "pg";
 import { account, AccountError, allowCodeRequest, memberSession, pendingRedemption, redeem, REDEMPTION_MINUTES, startRedemption, type Session } from "./accounts.ts";
-import { createInvite, InviteError, MAX_INVITE_DAYS } from "./invites.ts";
+import { createInvite, InviteError, MAX_INVITE_DAYS, WORKSPACE_ID } from "./invites.ts";
 import { BASE_PATH, CODE_DIGITS, createAuth, INVITE_COOKIE } from "./better-auth.ts";
 import { DEFAULT_IP_HEADER, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET, type GoogleConfig } from "./config.ts";
 import { cookieValue as cookieOf } from "./cookies.ts";
@@ -133,7 +133,7 @@ export function buildApp({
     const me = await accountOf(request);
     const workspace = request.headers[WORKSPACE_HEADER];
     if (workspace === undefined) throw new HttpError(400, `name the workspace in ${WORKSPACE_HEADER}`);
-    if (typeof workspace !== "string" || !/^\S{1,200}$/.test(workspace)) throw new HttpError(400, `${WORKSPACE_HEADER} must name one workspace`);
+    if (typeof workspace !== "string" || !WORKSPACE_ID.test(workspace)) throw new HttpError(400, `${WORKSPACE_HEADER} must name one workspace`);
     const member = await memberSession(pool, me.id, workspace);
     // The same answer for a workspace that doesn't exist and one you aren't in.
     if (member === null) throw new HttpError(404, "no such workspace");

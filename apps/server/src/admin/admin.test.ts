@@ -66,7 +66,7 @@ describe("negative", () => {
     expect(await run("invite", "w_x", "X", "--role", "member", "--uses", "-1")).toEqual({ code: 2, lines: ["--uses needs a whole number"] });
     await expect(run("invite", "w_x", "X", "--role", "member", "--days", "0")).rejects.toThrow("days must be");
     await expect(run("invite", "w_x", "X", "--role", "member", "--uses", "0")).rejects.toThrow("maxUses must be");
-    await expect(ensureWorkspace(pool, "has space", "X")).rejects.toThrow("workspace id");
+    await expect(ensureWorkspace(pool, "has space", "X")).rejects.toThrow("a workspace id is 1 to 200 printable ASCII characters, with no spaces");
     await expect(ensureWorkspace(pool, "w_y", "   ")).rejects.toThrow("workspace name");
     await expect(createInvite(pool, "w_acme", { role: "member", days: 1.5 })).rejects.toThrow("days must be");
     await expect(createInvite(pool, "w_acme", { role: "member", days: 366 })).rejects.toThrow("days must be");
@@ -97,6 +97,21 @@ describe("edge cases", () => {
     const expires = Date.parse(/expires (\S+)/.exec(lines[1]!)![1]!.replace(/,$/, ""));
     expect(Math.abs(expires - Date.now() - 86_400_000)).toBeLessThan(60_000);
     expect(await stored(lines)).toEqual({ role: "member", max_uses: 1, created_by: null });
+  });
+
+  it("refuses a workspace id a browser couldn't send, and makes nothing", async () => {
+    for (const id of ["w_café", "w_李", "w_🙂", "w\u00a0x", "w\u007f", "x".repeat(201), ""]) {
+      await expect(run("invite", id, "Name", "--role", "owner"), JSON.stringify(id)).rejects.toThrow("printable ASCII");
+    }
+    expect((await pool.query("SELECT count(*)::int AS n FROM app.workspace WHERE id !~ '^[!-~]+$' OR length(id) > 200")).rows[0].n).toBe(0);
+  });
+
+  it("takes a workspace id at each end of printable ASCII, and of 1 and 200 characters", async () => {
+    for (const id of ["!", "~", "w!~#$%&'()*+,-./:;<=>?@[\\]^_`{|}", "z".repeat(200)]) {
+      const { code, lines } = await run("invite", id, "Edges", "--role", "member");
+      expect([id, code]).toEqual([id, 0]);
+      expect(lines[0]).toBe(`workspace: ${id} (Edges)`);
+    }
   });
 
   it("keeps a Unicode workspace name, and takes --days 1 and --uses 1 exactly", async () => {

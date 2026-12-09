@@ -196,6 +196,15 @@ describe("edge cases", () => {
     expect(signed.json()).toEqual({ error: `${WORKSPACE_HEADER} must name one workspace` });
   });
 
+  it("answers 400 for a header no browser would send, as an id outside printable ASCII arrives", async () => {
+    const me = await signedIn();
+    // Over HTTP, Node reads each byte of a header as one Latin-1 character, so "café" arrives as "cafÃ©".
+    for (const bad of ["w_cafÃ©", "w\u00e9", "w\u00a0x"]) {
+      const res = await token(me.call, bad);
+      expect([bad, res.statusCode, res.json()]).toEqual([bad, 400, { error: `${WORKSPACE_HEADER} must name one workspace` }]);
+    }
+  });
+
   it("takes a one-character workspace id, and one of ASCII punctuation", async () => {
     for (const id of ["1", "w.a-b~c:d"]) {
       await ensureWorkspace(pool, id, `Space ${id}`);
