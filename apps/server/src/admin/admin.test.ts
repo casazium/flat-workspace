@@ -1,7 +1,7 @@
 import { testDatabase } from "@workspace/db/testing";
 import { afterAll, describe, expect, it } from "vitest";
 import { startRedemption } from "../accounts.ts";
-import { acceptInvite, createInvite, ensureWorkspace, revokeInvite } from "../auth.ts";
+import { createInvite, ensureWorkspace, revokeInvite } from "../invites.ts";
 import { runAdmin, USAGE } from "./admin.ts";
 
 const db = await testDatabase();
@@ -15,53 +15,62 @@ async function run(...argv: string[]): Promise<{ code: number; lines: string[] }
 }
 const secretOf = (lines: string[]) => /#([A-Za-z0-9_-]{43})$/.exec(lines.find((l) => l.startsWith("link:"))!)![1]!;
 const idOf = (lines: string[]) => /^invite:\s+(\S+),/.exec(lines.find((l) => l.startsWith("invite:"))!)![1]!;
+/** The invite's row, as `admin invite` stored it. */
+const stored = async (lines: string[]) =>
+  (await pool.query<{ role: string | null; max_uses: number | null; created_by: string | null }>("SELECT role, max_uses, created_by FROM app.invite WHERE id = $1", [idOf(lines)])).rows[0]!;
 
 describe("positive", () => {
-  it("creates a workspace and prints an invite link that signs people in", async () => {
-    const { code, lines } = await run("invite", "w_acme", "Acme", "Studio");
+  it("creates a workspace and prints an invite link that an account redeems with the role given", async () => {
+    const { code, lines } = await run("invite", "w_acme", "Acme", "Studio", "--role", "member");
     expect(code).toBe(0);
     expect(lines[0]).toBe("workspace: w_acme (Acme Studio)");
+    expect(lines[1]).toMatch(/^invite:\s+inv_\S+, role member, expires \S+$/);
     expect(lines[2]).toMatch(/^link:\s+https:\/\/staging\.example\.test\/invite#[A-Za-z0-9_-]{43}$/);
-    const signIn = await acceptInvite(pool, secretOf(lines), "Ada");
-    expect(signIn.session).toMatchObject({ workspaceId: "w_acme", workspaceName: "Acme Studio", userName: "Ada" });
+    expect(await startRedemption(pool, secretOf(lines))).toMatchObject({ workspace: { id: "w_acme", name: "Acme Studio" }, role: "member" });
+    expect(await stored(lines)).toEqual({ role: "member", max_uses: null, created_by: null });
   });
 
-  it("makes an account invite with --role, owner included, which only accounts can redeem", async () => {
-    const { code, lines } = await run("invite", "w_roles", "Roles", "--role", "owner", "--days", "2");
-    expect(code).toBe(0);
-    expect(lines[1]).toMatch(/^invite:\s+inv_\S+, role owner, expires /);
-    expect(await startRedemption(pool, secretOf(lines))).toMatchObject({ workspace: { id: "w_roles" }, role: "owner" });
-    await expect(acceptInvite(pool, secretOf(lines), "Ada")).rejects.toThrow("isn't valid");
-    const m1 = await run("invite", "w_roles", "Roles");
-    expect(m1.lines[1]).toMatch(/, M1 sign-in, /);
-    await expect(startRedemption(pool, secretOf(m1.lines))).rejects.toThrow("isn't valid");
-    const guest = await run("invite", "w_roles", "Roles", "--role", "guest");
-    expect(guest.lines[1]).toMatch(/, role guest, /);
-    expect(await startRedemption(pool, secretOf(guest.lines))).toMatchObject({ role: "guest" });
+  it("makes an invite for each role, owner included: how a workspace gets its first owner", async () => {
+    for (const role of ["owner", "admin", "member", "guest"]) {
+      const { code, lines } = await run("invite", "w_roles", "Roles", "--role", role, "--days", "2");
+      expect(code).toBe(0);
+      expect(lines[1]).toMatch(new RegExp(`^invite:\\s+inv_\\S+, role ${role}, expires `));
+      expect(await startRedemption(pool, secretOf(lines))).toMatchObject({ workspace: { id: "w_roles" }, role });
+    }
   });
 
   it("revokes an invite", async () => {
-    const { lines } = await run("invite", "w_acme", "Acme");
+    const { lines } = await run("invite", "w_acme", "Acme", "--role", "member");
     expect(await run("revoke", idOf(lines))).toEqual({ code: 0, lines: [`revoked ${idOf(lines)}`] });
-    await expect(acceptInvite(pool, secretOf(lines), "Ada")).rejects.toThrow("isn't valid");
+    await expect(startRedemption(pool, secretOf(lines))).rejects.toThrow("isn't valid");
   });
 });
 
 describe("negative", () => {
   it("prints the usage for unknown commands and missing arguments", async () => {
-    for (const argv of [[], ["nope"], ["invite"], ["invite", "w_x"], ["revoke"], ["revoke", "a", "b"]]) {
+    for (const argv of [[], ["nope"], ["invite"], ["invite", "w_x"], ["invite", "w_x", "--role", "member"], ["revoke"], ["revoke", "a", "b"]]) {
       expect(await run(...argv)).toEqual({ code: 2, lines: [USAGE] });
     }
   });
 
+  it("refuses an invite without a role, M1's sign-in being gone, and makes nothing", async () => {
+    expect(USAGE).toContain("--role owner|admin|member|guest");
+    expect(await run("invite", "w_no_role", "No", "role")).toEqual({ code: 2, lines: [USAGE] });
+    expect(await run("invite", "w_no_role", "No", "--days", "3", "--uses", "2")).toEqual({ code: 2, lines: [USAGE] });
+    expect((await pool.query("SELECT 1 FROM app.workspace WHERE id = 'w_no_role'")).rowCount).toBe(0);
+    expect((await pool.query("SELECT 1 FROM app.invite WHERE workspace_id = 'w_no_role'")).rowCount).toBe(0);
+  });
+
   it("refuses bad option values and bad workspace ids and names", async () => {
-    expect(await run("invite", "w_x", "X", "--days")).toEqual({ code: 2, lines: ["--days needs a whole number"] });
-    expect(await run("invite", "w_x", "X", "--uses", "-1")).toEqual({ code: 2, lines: ["--uses needs a whole number"] });
-    await expect(run("invite", "w_x", "X", "--days", "0")).rejects.toThrow("days must be");
-    await expect(run("invite", "w_x", "X", "--uses", "0")).rejects.toThrow("maxUses must be");
+    expect(await run("invite", "w_x", "X", "--role", "member", "--days")).toEqual({ code: 2, lines: ["--days needs a whole number"] });
+    expect(await run("invite", "w_x", "X", "--role", "member", "--uses", "-1")).toEqual({ code: 2, lines: ["--uses needs a whole number"] });
+    await expect(run("invite", "w_x", "X", "--role", "member", "--days", "0")).rejects.toThrow("days must be");
+    await expect(run("invite", "w_x", "X", "--role", "member", "--uses", "0")).rejects.toThrow("maxUses must be");
     await expect(ensureWorkspace(pool, "has space", "X")).rejects.toThrow("workspace id");
     await expect(ensureWorkspace(pool, "w_y", "   ")).rejects.toThrow("workspace name");
-    await expect(createInvite(pool, "w_acme", { days: 1.5 })).rejects.toThrow("days must be");
+    await expect(createInvite(pool, "w_acme", { role: "member", days: 1.5 })).rejects.toThrow("days must be");
+    await expect(createInvite(pool, "w_acme", { role: "member", days: 366 })).rejects.toThrow("days must be");
+    await expect(createInvite(pool, "w_acme", { role: "member", maxUses: 1.5 })).rejects.toThrow("maxUses must be");
   });
 
   it("refuses a missing or unknown role, and makes nothing when it does", async () => {
@@ -73,7 +82,7 @@ describe("negative", () => {
 
   it("says when there is no active invite to revoke", async () => {
     expect(await run("revoke", "inv_missing")).toEqual({ code: 1, lines: ["no active invite inv_missing"] });
-    const { lines } = await run("invite", "w_acme", "Acme");
+    const { lines } = await run("invite", "w_acme", "Acme", "--role", "guest");
     await run("revoke", idOf(lines));
     expect((await run("revoke", idOf(lines))).code).toBe(1);
   });
@@ -81,14 +90,26 @@ describe("negative", () => {
 
 describe("edge cases", () => {
   it("keeps an existing workspace's name, and applies --days and --uses", async () => {
-    await run("invite", "w_keep", "First");
-    const { lines } = await run("invite", "w_keep", "Second", "--days", "1", "--uses", "1");
+    await run("invite", "w_keep", "First", "--role", "member");
+    const { lines } = await run("invite", "w_keep", "Second", "--role", "member", "--days", "1", "--uses", "1");
     expect(lines[0]).toBe("workspace: w_keep (First)");
     expect(lines[1]).toMatch(/, 1 uses$/);
     const expires = Date.parse(/expires (\S+)/.exec(lines[1]!)![1]!.replace(/,$/, ""));
     expect(Math.abs(expires - Date.now() - 86_400_000)).toBeLessThan(60_000);
-    await acceptInvite(pool, secretOf(lines), "One");
-    await expect(acceptInvite(pool, secretOf(lines), "Two")).rejects.toThrow("isn't valid");
+    expect(await stored(lines)).toEqual({ role: "member", max_uses: 1, created_by: null });
+  });
+
+  it("keeps a Unicode workspace name, and takes --days 1 and --uses 1 exactly", async () => {
+    const { code, lines } = await run("invite", "w_unicode", "Café", "李", "Studio", "--role", "guest", "--days", "1", "--uses", "1");
+    expect(code).toBe(0);
+    expect(lines[0]).toBe("workspace: w_unicode (Café 李 Studio)");
+    expect(await stored(lines)).toEqual({ role: "guest", max_uses: 1, created_by: null });
+  });
+
+  it("doesn't take --role as another option's value, or a role as a name word", async () => {
+    expect(await run("invite", "w_v", "V", "--days", "--role", "member")).toEqual({ code: 2, lines: ["--days needs a whole number"] });
+    expect(await run("invite", "w_v", "V", "member")).toEqual({ code: 2, lines: [USAGE] });
+    expect((await pool.query("SELECT 1 FROM app.workspace WHERE id = 'w_v'")).rowCount).toBe(0);
   });
 
   it("takes options in any order, and the last --role given", async () => {
@@ -99,7 +120,7 @@ describe("edge cases", () => {
   });
 
   it("doesn't revoke the same invite twice, and accepts the longest invite", async () => {
-    const invite = await createInvite(pool, "w_acme", { days: 365 });
+    const invite = await createInvite(pool, "w_acme", { role: "member", days: 365 });
     expect(await revokeInvite(pool, invite.id)).toBe(true);
     expect(await revokeInvite(pool, invite.id)).toBe(false);
   });

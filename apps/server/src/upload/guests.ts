@@ -4,8 +4,8 @@ import { Refusal } from "./changes.ts";
 import { flush, guestRowsOf, guestTotals, loadWorld } from "./store.ts";
 
 /**
- * Brings the guest rows of these pages up to date after a write that didn't come through the upload endpoint: M1's
- * REST page routes, which stay until the web app writes through PowerSync (M2 PR 8b). The caller holds the
+ * Brings the guest rows of these pages up to date after a write that didn't come through the upload endpoint, such as
+ * a guest joining through an invite (`accounts.ts`). The caller holds the
  * workspace's access lock and has already changed the pages, in the same transaction. Pages that no longer exist took
  * their rows with them by cascade.
  *

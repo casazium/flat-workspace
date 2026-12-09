@@ -62,8 +62,8 @@ services:
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: "4323"
     healthcheck:
-      # Any answer below 500 means the API is up; /api/me answers 401 without a session.
-      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4323/api/me').then((r) => process.exit(r.status < 500 ? 0 : 1), () => process.exit(1))"]
+      # /api/health answers 200 when the API is up and its database answers, and 503 when the database doesn't.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4323/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 10s
       retries: 6
 

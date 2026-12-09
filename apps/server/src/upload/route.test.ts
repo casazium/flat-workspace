@@ -2,15 +2,15 @@ import { testDatabase } from "@workspace/db/testing";
 import { DEV_SECRET } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildApp, WORKSPACE_HEADER } from "../app.ts";
-import { createInvite, ensureWorkspace } from "../auth.ts";
+import { buildApp } from "../app.ts";
+import { createInvite, ensureWorkspace } from "../invites.ts";
 import { memoryTransport } from "../mail.ts";
 import { MAX_PAGES_PER_GUEST } from "@workspace/access";
 import { MAX_BODY_BYTES, MAX_OPS } from "./parse.ts";
 
 /**
  * POST /api/sync/upload through the API (M2 PR 8a): the session, the request's shape and size, and the answer's. The
- * rules themselves are in apply.test.ts. Also M1's REST page routes, which must not show or change Private pages.
+ * rules themselves are in apply.test.ts. M1's REST page routes are gone (M2 PR 13a): pages are written only here.
  */
 
 const db = await testDatabase();
@@ -79,13 +79,6 @@ describe("positive", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json().results[0]).toMatchObject({ status: "rejected:forbidden", reason: "guests can't make top-level pages" });
   });
-
-  it("records the creator of a page made through M1's REST route by an account", async () => {
-    const me = await signedIn("member");
-    const res = await me.call("POST", "/api/pages", { title: "rest" }, { [WORKSPACE_HEADER]: WS });
-    expect(res.statusCode).toBe(201);
-    expect((await pool.query("SELECT created_by FROM app.page WHERE id = $1", [res.json().page.id])).rows[0]).toEqual({ created_by: me.userId });
-  });
 });
 
 describe("negative", () => {
@@ -112,20 +105,23 @@ describe("negative", () => {
     expect(res.statusCode, res.body).toBe(413);
   });
 
-  it("keeps Private pages out of M1's REST routes: not listed, not renamed, not trashed", async () => {
+  it("keeps a Private page from everyone else's uploads, an owner's included: not renamed, not trashed", async () => {
     const me = await signedIn("member");
     const other = await signedIn("owner");
     await me.call("POST", "/api/sync/upload", { installId: "d1", ops: [newPage("r_private", { scope: "private" })] });
-    for (const who of [me, other]) {
-      const listed = await who.call("GET", "/api/pages", undefined, { [WORKSPACE_HEADER]: WS });
-      expect(listed.json().pages.map((p: { id: string }) => p.id)).not.toContain("r_private");
-      expect((await who.call("PATCH", "/api/pages/r_private", { title: "x" }, { [WORKSPACE_HEADER]: WS })).statusCode).toBe(404);
-      expect((await who.call("POST", "/api/pages/r_private/trash", undefined, { [WORKSPACE_HEADER]: WS })).statusCode).toBe(404);
-    }
+    const res = await other.call("POST", "/api/sync/upload", {
+      installId: "d2",
+      ops: [op({ op: "PATCH", id: "r_private", data: { title: "x" } }), op({ op: "PATCH", id: "r_private", data: { trashed_at: "2026-12-09T00:00:00.000Z" } })],
+    });
+    expect(res.statusCode).toBe(200);
+    // The first is refused; a later change to the same row then waits on it, as every refused row's do.
+    expect(res.json().results.map((r: { status: string }) => r.status)).toEqual([expect.stringMatching(/^rejected:/), "skipped:dependency"]);
+    const alone = await other.call("POST", "/api/sync/upload", { installId: "d3", ops: [op({ op: "PATCH", id: "r_private", data: { trashed_at: "2026-12-09T00:00:00.000Z" } })] });
+    expect(alone.json().results[0].status).toMatch(/^rejected:/);
     expect((await pool.query("SELECT title, trashed_at FROM app.page WHERE id = 'r_private'")).rows[0]).toEqual({ title: "r_private", trashed_at: null });
   });
 
-  it("answers 409 with the reason when a REST write would show a guest too many pages, and writes nothing", async () => {
+  it("refuses with the reason an upload that would show a guest too many pages, and writes nothing", async () => {
     const owner = await signedIn("owner");
     const guest = await signedIn("member");
     await pool.query("UPDATE app.workspace_member SET role = 'guest' WHERE user_id = $1", [guest.userId]);
@@ -133,10 +129,12 @@ describe("negative", () => {
     await pool.query("INSERT INTO app.page (id, workspace_id, parent_id, sort_key) SELECT 'r_cap_' || i, $1, 'r_cap', 'a' FROM generate_series(1, $2) AS i", [WS, MAX_PAGES_PER_GUEST - 2]);
     const shared = await owner.call("POST", "/api/sync/upload", { installId: "d1", ops: [op({ table: "page_share", op: "PUT", id: `${guest.userId}:r_cap`, data: { level: "view" } })] });
     expect(shared.json().results[0].status).toBe("applied");
-    expect((await owner.call("POST", "/api/pages", { parentId: "r_cap" }, { [WORKSPACE_HEADER]: WS })).statusCode).toBe(201);
-    const res = await owner.call("POST", "/api/pages", { parentId: "r_cap", title: "over" }, { [WORKSPACE_HEADER]: WS });
-    expect(res.statusCode).toBe(409);
-    expect(res.json().error).toMatch(/at most/);
+    const last = await owner.call("POST", "/api/sync/upload", { installId: "d1", ops: [newPage("r_cap_last", { parent_id: "r_cap" })] });
+    expect(last.json().results[0].status).toBe("applied");
+    const res = await owner.call("POST", "/api/sync/upload", { installId: "d1", ops: [newPage("r_cap_over", { parent_id: "r_cap", title: "over" })] });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().results[0].status).toMatch(/^rejected:/);
+    expect(res.json().results[0].reason).toMatch(/at most/);
     expect((await pool.query("SELECT 1 FROM app.page WHERE title = 'over'")).rowCount).toBe(0);
   }, 60_000);
 });
@@ -157,13 +155,12 @@ describe("edge cases", () => {
     expect((await me.call("POST", "/api/sync/upload", body)).json().results[0]).toMatchObject({ status: "duplicate", originalStatus: "applied" });
   });
 
-  it("restores a page trashed through the upload through M1's route, and the reverse", async () => {
+  it("trashes and restores a page through the upload, back and forth, in one request", async () => {
     const me = await signedIn("member");
     await me.call("POST", "/api/sync/upload", { installId: "d1", ops: [newPage("r_mixed")] });
-    await me.call("POST", "/api/sync/upload", { installId: "d1", ops: [op({ op: "PATCH", id: "r_mixed", data: { trashed_at: "x" } })] });
-    expect((await me.call("POST", "/api/pages/r_mixed/restore", undefined, { [WORKSPACE_HEADER]: WS })).json()).toEqual({ ids: ["r_mixed"] });
-    expect((await me.call("POST", "/api/pages/r_mixed/trash", undefined, { [WORKSPACE_HEADER]: WS })).statusCode).toBe(200);
-    const res = await me.call("POST", "/api/sync/upload", { installId: "d1", ops: [op({ op: "PATCH", id: "r_mixed", data: { trashed_at: null } })] });
-    expect(res.json().results[0].status).toBe("applied");
+    const trash = (at: string | null) => op({ op: "PATCH", id: "r_mixed", data: { trashed_at: at } });
+    const res = await me.call("POST", "/api/sync/upload", { installId: "d1", ops: [trash("2026-12-09T00:00:00.000Z"), trash(null), trash("2026-12-09T01:00:00.000Z"), trash(null)] });
+    expect(res.json().results.map((r: { status: string }) => r.status)).toEqual(["applied", "applied", "applied", "applied"]);
+    expect((await pool.query("SELECT trashed_at FROM app.page WHERE id = 'r_mixed'")).rows[0].trashed_at).toBeNull();
   });
 });

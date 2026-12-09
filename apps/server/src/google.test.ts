@@ -3,7 +3,7 @@ import { DEV_SECRET } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp, GOOGLE_RETURN } from "./app.ts";
-import { createInvite, ensureWorkspace } from "./auth.ts";
+import { createInvite, ensureWorkspace } from "./invites.ts";
 import { INVITE_REQUIRED } from "./better-auth.ts";
 import { memoryTransport } from "./mail.ts";
 

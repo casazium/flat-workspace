@@ -1,17 +1,17 @@
 import { ROLES, type Role } from "@workspace/access";
 import type pg from "pg";
-import { createInvite, ensureWorkspace, revokeInvite } from "../auth.ts";
+import { createInvite, ensureWorkspace, revokeInvite } from "../invites.ts";
 
 /**
  * The operator's commands for invites:
- *   invite <workspace-id> <workspace name…> [--days N] [--uses N] [--role R]
- *       create the workspace if needed and print an invite link. With --role (owner, admin, member or guest) it is an account
- *       invite (M2); without, M1's invite sign-in, until M2 PR 5b moves the web app to accounts. Only this command and
- *       existing owners can make someone an owner, so `--role owner` is how a workspace gets its first one.
+ *   invite <workspace-id> <workspace name…> --role R [--days N] [--uses N]
+ *       create the workspace if needed and print an invite link giving role R (owner, admin, member or guest), redeemed
+ *       by a signed-in account. Only this command and existing owners can make someone an owner, so `--role owner` is
+ *       how a workspace gets its first one. M1's invites without a role are gone (M2 PR 13a).
  *   revoke <invite-id>                                                stop an invite from being used
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
-export const USAGE = "usage: admin invite <workspace-id> <workspace name…> [--days N] [--uses N] [--role owner|admin|member|guest] | admin revoke <invite-id>";
+export const USAGE = "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id>";
 
 export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string, print: (line: string) => void): Promise<number> {
   const [command, ...rest] = argv;
@@ -38,14 +38,15 @@ export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string,
       } else words.push(word);
     }
     const [workspaceId, ...name] = words;
-    if (workspaceId === undefined || name.length === 0) {
+    const role = options.role;
+    if (workspaceId === undefined || name.length === 0 || role === undefined) {
       print(USAGE);
       return 2;
     }
     const workspaceName = await ensureWorkspace(pool, workspaceId, name.join(" "));
-    const invite = await createInvite(pool, workspaceId, options);
+    const invite = await createInvite(pool, workspaceId, { ...options, role });
     print(`workspace: ${workspaceId} (${workspaceName})`);
-    print(`invite:    ${invite.id}, ${options.role === undefined ? "M1 sign-in" : `role ${options.role}`}, expires ${invite.expiresAt.toISOString()}${options.maxUses === undefined ? "" : `, ${options.maxUses} uses`}`);
+    print(`invite:    ${invite.id}, role ${role}, expires ${invite.expiresAt.toISOString()}${options.maxUses === undefined ? "" : `, ${options.maxUses} uses`}`);
     print(`link:      ${publicUrl}/invite#${invite.secret}`);
     return 0;
   }

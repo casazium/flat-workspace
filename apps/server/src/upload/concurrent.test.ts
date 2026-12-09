@@ -3,8 +3,7 @@ import { testDatabase } from "@workspace/db/testing";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { redeem, startRedemption } from "../accounts.ts";
-import { createInvite, InviteError } from "../auth.ts";
-import { createPage, PageNotFound, restorePage, trashPage, updatePage } from "../pages.ts";
+import { createInvite, InviteError } from "../invites.ts";
 import { applyUpload, type Result } from "./apply.ts";
 import { Refusal } from "./changes.ts";
 import { parseUpload } from "./parse.ts";
@@ -13,7 +12,7 @@ import { guestRowsOf, loadWorld, lockWorkspaces } from "./store.ts";
 /**
  * The plan's concurrent property test (docs/design/m2-sync.md, "Concurrency"; M2 PR 8c): random pairs of access
  * changes run at the same moment against Postgres, from every writer that changes access (uploads of pages, shares,
- * roles and removals; M1's REST page routes; invite redemption), and afterwards the stored guest table must equal the
+ * roles and removals; invite redemption), and afterwards the stored guest table must equal the
  * from-scratch oracle and no page may be its own ancestor.
  *
  * Two writes started together rarely overlap by chance. So each pair starts while a third connection holds the
@@ -67,7 +66,7 @@ async function settle(write: Promise<unknown>): Promise<void> {
   try {
     await write;
   } catch (error) {
-    if (!(error instanceof PageNotFound || error instanceof Refusal || error instanceof InviteError)) throw error;
+    if (!(error instanceof Refusal || error instanceof InviteError)) throw error;
   }
 }
 
@@ -102,11 +101,11 @@ function changer(next: (n: number) => number): () => Promise<unknown> {
       case 6:
         return upload(OWNER, "PATCH", "page", page, { trashed_at: next(2) === 0 ? null : new Date().toISOString() });
       case 7:
-        return createPage(pool, WS, { title: "rest", parentId: page }, OWNER);
+        return upload(OWNER, "PATCH", "page", page, { title: `renamed ${next(100)}` });
       case 8:
-        return updatePage(pool, WS, page, { title: `renamed ${next(100)}` });
+        return upload(OWNER, "PUT", "page", `race_top_${++made}_${next(1_000_000)}`, { workspace_id: WS, title: "top", sort_key: "c" });
       default:
-        return next(2) === 0 ? trashPage(pool, WS, page) : restorePage(pool, WS, page);
+        return upload(OWNER, "PATCH", "page", page, { parent_id: page === "p0" ? null : "p0" });
     }
   };
 }
@@ -184,21 +183,22 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
-  it("makes M1's REST page writes and invite redemption wait for the workspace's access lock", async () => {
+  it("makes an upload and an invite's redemption wait for the workspace's access lock", async () => {
     const holder = await pool.connect();
     try {
       await holder.query("BEGIN");
       await lockWorkspaces(holder, [WS]);
       const finished: string[] = [];
       const writes = [
-        updatePage(pool, WS, "p4", { title: "waited" }).then(() => finished.push("rest")),
+        upload(OWNER, "PATCH", "page", "p4", { title: "waited" }).then(() => finished.push("upload")),
         rejoin("u_mo", "member").then(() => finished.push("redeem")),
       ];
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(finished).toEqual([]);
       await holder.query("COMMIT");
       await Promise.all(writes);
-      expect(finished.sort()).toEqual(["redeem", "rest"]);
+      expect(finished.sort()).toEqual(["redeem", "upload"]);
+      expect((await pool.query("SELECT title FROM app.page WHERE id = 'p4'")).rows[0].title).toBe("waited");
     } finally {
       holder.release();
     }
@@ -211,7 +211,7 @@ describe("edge cases", () => {
       () => rejoin("u_gina", "guest"),
       () => upload(OWNER, "PATCH", "page", "p6", { parent_id: "p3" }),
       () => upload(OWNER, "PUT", "page_share", `u_gina:p8`, { level: "edit" }),
-      () => createPage(pool, WS, { title: "late", parentId: "p0" }, OWNER),
+      () => upload(OWNER, "PUT", "page", "race_late", { workspace_id: WS, parent_id: "p0", title: "late", sort_key: "d" }),
     ]);
     await expectConsistent();
     expect((await pool.query("SELECT count(*)::int AS n FROM app.guest_page WHERE user_id = 'u_gina'")).rows[0].n).toBeGreaterThan(0);
