@@ -36,6 +36,7 @@ A merged pull request cost about 28 billed minutes, plus 30 to 40 more when the 
 6. **The editor spike's browser benchmarks run only when the editor, the schema or the spike changed,** or weekly. Firefox is installed only for them.
 7. **Playwright's browsers are cached** per lockfile.
 8. **The advisory check is a step of the check job,** not a job of its own.
+9. **The browsers' system libraries are cached too** (decision 0042), with a fallback mirror.
 
 The formula suite keeps its own rule (PR #18): it runs when its inputs change, weekly, or by hand. Its rule and the benchmarks' rule share `tools/ci/changed.sh`.
 
