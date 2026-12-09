@@ -4,7 +4,7 @@
  *
  * Accounts sign in with an emailed code. Sync token requests name one workspace in the `x-workspace-id` header:
  * `useWorkspace` sets it once the app has chosen which workspace to open. Pages are read and written through PowerSync
- * (M2 PR 10a and 10b), so M1's page and member routes have no client here; they go from apps/server in PR 13.
+ * (M2 PR 10a and 10b); M1's page and member routes are gone from apps/server (PR 13a).
  */
 export type Role = "owner" | "admin" | "member" | "guest";
 export type Me = { user: { id: string; name: string }; workspace: { id: string; name: string } };

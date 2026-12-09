@@ -65,7 +65,7 @@ describe("positive", () => {
   it("makes an account during a pending redemption, with the client's name and picture dropped", async () => {
     await db.pool.query("INSERT INTO app.workspace (id, name) VALUES ('w1', 'One') ON CONFLICT DO NOTHING");
     const { startRedemption } = await import("./accounts.ts");
-    const { createInvite } = await import("./auth.ts");
+    const { createInvite } = await import("./invites.ts");
     const invite = await createInvite(db.pool, "w1", { role: "member" });
     const started = await startRedemption(db.pool, invite.secret);
     const headers = new Headers({ cookie: `other=1; fw_invite=${started.secret}` });
@@ -82,7 +82,7 @@ describe("negative", () => {
 
   it("mails no code of any other type, even during a redemption, and none to an unknown address without an invite", async () => {
     const { startRedemption } = await import("./accounts.ts");
-    const { createInvite } = await import("./auth.ts");
+    const { createInvite } = await import("./invites.ts");
     await db.pool.query("INSERT INTO app.workspace (id, name) VALUES ('w1', 'One') ON CONFLICT DO NOTHING");
     const started = await startRedemption(db.pool, (await createInvite(db.pool, "w1", { role: "member" })).secret);
     const ctx = { headers: new Headers({ cookie: `fw_invite=${started.secret}` }) };

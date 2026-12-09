@@ -2,7 +2,7 @@ import { isDisplayName } from "@workspace/tokens";
 import { MAX_WORKSPACES_PER_USER, type Role } from "@workspace/access";
 import { createHash } from "node:crypto";
 import type pg from "pg";
-import { InviteError, type Session } from "./auth.ts";
+import { InviteError } from "./invites.ts";
 import { hashSecret, isSecret, newSecret } from "./secrets.ts";
 import { refreshGuestRows } from "./upload/guests.ts";
 import { lockWorkspaces } from "./upload/store.ts";
@@ -37,7 +37,7 @@ export type Pending = Joined & { inviteId: string };
 
 const USABLE = "i.revoked_at IS NULL AND i.expires_at > now() AND (i.max_uses IS NULL OR i.uses < i.max_uses) AND i.role IS NOT NULL";
 
-/** Records a pending redemption of an account invite. Returns its secret, which is never stored. M1's invites are refused. */
+/** Records a pending redemption of an account invite. Returns its secret, which is never stored. M1's invites, which have no role, are refused. */
 export async function startRedemption(pool: pg.Pool, inviteSecret: string): Promise<Joined & { secret: string }> {
   if (!isSecret(inviteSecret)) throw new InviteError("this invite link isn't valid");
   const found = await pool.query<{ id: string; workspace_id: string; name: string; role: Role }>(
@@ -152,7 +152,10 @@ export async function account(pool: pg.Pool, userId: string, email: string): Pro
   return { user: { id: userId, email, name: profile.rows[0]?.name ?? null }, workspaces: workspaces.rows };
 }
 
-/** The account's session in one workspace, for M1's page routes, or null if they aren't a current member of it. */
+/** An account in one workspace: who they are, where, and their role there. */
+export type Session = { userId: string; userName: string; workspaceId: string; workspaceName: string };
+
+/** The account's session in one workspace, for routes scoped to it, or null if they aren't a current member of it. */
 export async function memberSession(pool: pg.Pool, userId: string, workspaceId: string): Promise<(Session & { role: Role }) | null> {
   const found = await pool.query<Session & { role: Role }>(
     `SELECT m.user_id AS "userId", p.name AS "userName", w.id AS "workspaceId", w.name AS "workspaceName", m.role

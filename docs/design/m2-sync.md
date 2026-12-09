@@ -151,7 +151,7 @@ Permission is checked when each operation applies, under the workspace's access 
 
 - On a 200 whose results cover every `opId` exactly once, it completes the transaction. Rejected operations go to a local "couldn't save" list with their reason.
 - On 5xx and network errors it retries with backoff.
-- On 401 it asks `/api/me`. If the session is really gone, the app shows the sign-in screen; local data stays until the person signs in again (the queue then drains) or chooses to discard it, and signing in as someone else deletes it.
+- On 401 it asks `/api/account`. If the session is really gone, the app shows the sign-in screen; local data stays until the person signs in again (the queue then drains) or chooses to discard it, and signing in as someone else deletes it.
 - On a 400, or any response that doesn't cover every operation, it retries a few times, then copies the transaction to the "couldn't save" list and completes it, so the queue drains and revocation still reaches the device.
 
 This deliberately differs from `spikes/row-sync`, whose connector completes the whole transaction on 400, 403 or 422 with no record, silently throwing away the user's other edits. Tests cover one rejected operation in a transaction of several, and a revoked user whose queue holds a poisoned transaction still being purged.
@@ -295,7 +295,11 @@ Each leaves the repository buildable and tested, with positive, negative and edg
     - **12d.** The workspace's list of links with their makers (or "former member"), status and last view; the switch; and the members screen's "keep" choice for a removed person's live links. Built (2026-12-09), with [decision 0036](../decisions/0036-link-list.md):
       - Owners and admins get a Links screen at `/links`: every link, live then revoked, with why a live one doesn't open, and Revoke. The switch is written on the device as a PATCH of `workspace.links_enabled`.
       - Removing someone, or making them a guest, lists their live links to keep; kept ids go up in the operation's metadata as `keepLinks`.
-13. **Cleanup.** Copy M1's members to `legacy_member` and add `admin link-legacy` (after a search for any other stored member ids); drop `app.member`, `app.session`, M1's invite sign-in, the REST page routes and `/api/members`; delete other users' page copies on first sign-in. The cutover steps for staging go in its README.
+13. **Cleanup.** Copy M1's members to `legacy_member` and add `admin link-legacy` (after a search for any other stored member ids); drop `app.member`, `app.session`, M1's invite sign-in, the REST page routes and `/api/members`; delete other users' page copies on first sign-in. The cutover steps for staging go in its README. The search found mentions in page bodies to be the only stored M1 member ids: every other column naming a person references `auth."user"`. In four parts, each leaving the app working:
+    - **13a.** Remove M1's invite sign-in and sessions, `/api/me`, `/api/members`, `/api/sign-out` and the REST page routes; every invite has a role. First, so no M1 member is made after the copy. Built (2026-12-09), with [decision 0037](../decisions/0037-remove-m1-sign-in.md).
+    - **13b.** Copy `app.member` to `app.legacy_member` with an optional `account_id`, point the sync config and compaction at it, show a linked account's name in mentions, and add `admin link-legacy`.
+    - **13c.** Drop `app.member` and `app.session` (taken out of PowerSync's publication first) and M1's role-less invites; the staging README's cutover steps.
+    - **13d.** On first sign-in, delete other users' page copies from the device, sparing a previous user's unsent edits.
 14. **Acceptance and demo.** End-to-end tests in Chromium and WebKit against all four services and Postgres, in CI:
     - two browsers rename, move and create pages offline, reconnect, and converge;
     - a guest sees only shared pages and their subpages, and no other guests; can't create a top-level page; and can't read an unshared page by id through the API, `apps/sync` or PowerSync;
