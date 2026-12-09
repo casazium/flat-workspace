@@ -33,9 +33,15 @@ export const TABLES = {
     sort_key: column.text,
     trashed_at: column.text,
   },
-  // Read-only links (M2 PR 12a), revoked ones too, without their tokens' hashes, which never leave the server.
+  // Read-only links (M2 PR 12a), revoked ones too. Their tokens' hashes are never sent to devices (see WRITE_ONLY).
   page_link: { page_id: column.text, workspace_id: column.text, created_by: column.text, created_at: column.text, revoked_at: column.text, last_viewed_at: column.text },
 } as const;
+
+/**
+ * Columns the device writes but the server never sends back (M2 PR 12c): a new link's token hash goes up with the link
+ * and is null once the server's copy of the row arrives. The device's table has them; the sync config doesn't.
+ */
+export const WRITE_ONLY = { page_link: { token_hash: column.text } } as const;
 
 export const SYNCED_TABLES = Object.keys(TABLES) as Array<keyof typeof TABLES>;
 
@@ -60,7 +66,8 @@ const OPTIONS = {
   page: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "scope", "trashed_at"], by_parent: ["workspace_id", "parent_id", "sort_key"] } },
   page_share: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_page: ["page_id"] } },
   guest_page: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "trashed_at"], by_page: ["page_id"], by_parent: ["workspace_id", "parent_id", "sort_key"] } },
-  page_link: { indexes: { by_page: ["page_id"] } },
+  // Links are made and revoked on the device (M2 PR 12c).
+  page_link: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_page: ["page_id"] } },
   unsaved: { localOnly: true },
 } as const;
 
@@ -72,7 +79,7 @@ export type SchemaLib<S> = {
 
 /** The device's schema, built with either library's classes, so the tests' database is the app's. */
 export function appSchema<S>({ Schema: S, Table: T }: SchemaLib<S>): S {
-  const all = { ...TABLES, ...LOCAL_TABLES };
+  const all = { ...TABLES, ...LOCAL_TABLES, page_link: { ...TABLES.page_link, ...WRITE_ONLY.page_link } };
   const tables = Object.fromEntries(Object.entries(all).map(([name, columns]) => [name, new T(columns, OPTIONS[name as keyof typeof OPTIONS])]));
   return new S(tables as Record<string, never>);
 }

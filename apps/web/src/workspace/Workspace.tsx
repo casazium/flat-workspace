@@ -1,7 +1,7 @@
 import { schemaFingerprint } from "@workspace/editor";
 import { RefStore } from "@workspace/editor/tiptap";
 import { localName, notSchema, ofUser, ofUserNotIn, type LocalServices } from "../offline/local.ts";
-import type { MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceRow } from "../rows/queries.ts";
+import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceRow } from "../rows/queries.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -11,6 +11,8 @@ import type { Connect } from "./connection.ts";
 import { Members } from "./Members.tsx";
 import { MoveDialog } from "./MoveDialog.tsx";
 import { ShareDialog } from "./ShareDialog.tsx";
+import { LinkSection } from "../links/LinkSection.tsx";
+import { linkUrl } from "../links/token.ts";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 import { describeUnsaved, unsavedReason } from "./unsaved.ts";
@@ -33,7 +35,17 @@ import { describeUnsaved, unsavedReason } from "./unsaved.ts";
  */
 /** `local` keeps a copy of each page on this device (step 8); without it, pages load from the server only. */
 /** `signInError`: the code Google sign-in came back with, if it failed (M2 PR 7). */
-export type WorkspaceProps = { api: Api; connect: Connect; rows: RowService; path: string; navigate: (path: string) => void; local?: LocalServices; signInError?: string | null };
+/** `origin`: where links to pages point (M2 PR 12c); the page's own origin unless a test says otherwise. */
+export type WorkspaceProps = {
+  api: Api;
+  connect: Connect;
+  rows: RowService;
+  path: string;
+  navigate: (path: string) => void;
+  local?: LocalServices;
+  signInError?: string | null;
+  origin?: string;
+};
 
 /** Local copies are keyed by this, so a copy made under an older schema is never mounted. */
 export const SCHEMA = schemaFingerprint();
@@ -71,7 +83,7 @@ export async function reconcile(rows: Rows, local: LocalServices | undefined, us
   return local.purge(ofUserNotIn(userId, await rows.pageIds()));
 }
 
-export function Workspace({ api, connect, rows: rowService, path, navigate, local, signInError = null }: WorkspaceProps) {
+export function Workspace({ api, connect, rows: rowService, path, navigate, local, signInError = null, origin = location.origin }: WorkspaceProps) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [rows, setRows] = useState<Rows | null>(null);
   const [pages, setPages] = useState<Page[]>([]);
@@ -85,6 +97,9 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   // The page whose share dialog is open, and its shares (M2 PR 11b).
   const [sharing, setSharing] = useState<string | null>(null);
   const [shares, setShares] = useState<ShareRow[]>([]);
+  // The open share dialog's links, and whether the workspace allows them (M2 PR 12c).
+  const [links, setLinks] = useState<LinkRow[]>([]);
+  const [linksEnabled, setLinksEnabled] = useState(true);
   // The page whose move dialog is open, and it with the pages under it (M2 PR 11c).
   const [moving, setMoving] = useState<string | null>(null);
   const [subtree, setSubtree] = useState<SubtreeRow[] | null>(null);
@@ -239,15 +254,19 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     };
   }, [rows, userId, workspaceId, showingTrash, refs, local]);
 
-  // The open share dialog's shares, read again whenever PowerSync changes the rows.
+  // The open share dialog's shares and links, read again whenever PowerSync changes the rows.
   useEffect(() => {
     setShares([]);
-    if (rows === null || sharing === null) return;
+    setLinks([]);
+    if (rows === null || sharing === null || workspaceId === null) return;
     let live = true;
     const read = () =>
-      void rows.shares(sharing).then(
-        (found) => {
-          if (live) setShares(found);
+      void Promise.all([rows.shares(sharing), rows.links(sharing), rows.linksEnabled(workspaceId)]).then(
+        ([found, linked, enabled]) => {
+          if (!live) return;
+          setShares(found);
+          setLinks(linked);
+          setLinksEnabled(enabled);
         },
         () => {
           if (live) setError("Can't read who this page is shared with. Reload the page to try again.");
@@ -259,7 +278,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       live = false;
       off();
     };
-  }, [rows, sharing]);
+  }, [rows, sharing, workspaceId]);
 
   // What the open move dialog depends on, read again whenever PowerSync changes the rows.
   useEffect(() => {
@@ -647,6 +666,25 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             onSet={(user, level) => act(async () => void (await rows?.shareWrites.set(open.id, user, level)))()}
             onRemove={(user) => act(async () => void (await rows?.shareWrites.remove(open.id, user)))()}
             onClose={() => setSharing(null)}
+            links={
+              <LinkSection
+                links={links}
+                enabled={linksEnabled}
+                me={load.me.user.id}
+                onMake={async (replacing) => {
+                  if (rows === null) return null;
+                  try {
+                    setError(null);
+                    const made = await rows.linkWrites.make(open.id, load.me.workspace.id, load.me.user.id, replacing);
+                    return linkUrl(origin, made.token);
+                  } catch (error) {
+                    fail(error);
+                    return null;
+                  }
+                }}
+                onRevoke={(id) => act(async () => void (await rows?.linkWrites.revoke(id)))()}
+              />
+            }
           />
         ) : null}
       </main>

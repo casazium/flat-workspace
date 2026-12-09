@@ -1,12 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Account, Page } from "../workspace/api.ts";
 import { readRows } from "./queries.ts";
-import { LOCAL_TABLES, SYNCED_TABLES, TABLES } from "./schema.ts";
+import { LOCAL_TABLES, SYNCED_TABLES, TABLES, WRITE_ONLY } from "./schema.ts";
 
 /** Tables whose changes carry metadata, as the app's schema tracks it. */
-const TRACKED = new Set(["page", "workspace_member", "page_share", "guest_page"]);
+const TRACKED = new Set(["page", "workspace_member", "page_share", "guest_page", "page_link"]);
 import type { OpenRows, Rows, RowService } from "./store.ts";
-import { dismissUnsaved, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, type Unsaved, type WriteTx } from "./writes.ts";
+import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, type Unsaved, type WriteTx } from "./writes.ts";
 
 /**
  * Synced rows for tests (M2 PR 10a): the app's real queries on node:sqlite, in tables shaped as PowerSync's views are
@@ -35,7 +35,8 @@ export type FakeRows = Rows & {
 
 export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRows {
   const db = new DatabaseSync(":memory:");
-  for (const table of SYNCED_TABLES) db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, ${Object.keys(TABLES[table]).join(", ")}${TRACKED.has(table) ? ", _metadata" : ""})`);
+  const columnsOf = (table: keyof typeof TABLES) => [...Object.keys(TABLES[table]), ...Object.keys(table in WRITE_ONLY ? WRITE_ONLY[table as keyof typeof WRITE_ONLY] : {})];
+  for (const table of SYNCED_TABLES) db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, ${columnsOf(table).join(", ")}${TRACKED.has(table) ? ", _metadata" : ""})`);
   db.exec(`CREATE TABLE unsaved (id TEXT PRIMARY KEY, ${Object.keys(LOCAL_TABLES.unsaved).join(", ")})`);
   // No upload queue here: `creating` and `unsent` read `queue`, below, rather than PowerSync's ps_crud.
   db.exec("CREATE TABLE ps_crud (id INTEGER PRIMARY KEY, data TEXT)");
@@ -106,6 +107,8 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   const shares = shareWrites(withDeletes);
   const memberRow = (id: string) => db.prepare("SELECT role FROM workspace_member WHERE id = ?").get(id) as { role: string } | undefined;
   const shareRow = (id: string) => db.prepare("SELECT level FROM page_share WHERE id = ?").get(id) as { level: string } | undefined;
+  const links = linkWrites(withDeletes);
+  const liveLink = (id: string) => db.prepare("SELECT 1 FROM page_link WHERE id = ? AND revoked_at IS NULL").get(id) !== undefined;
   const queueReads = readQueue(getAll);
   return {
     ...reads,
@@ -173,6 +176,22 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
         const held = shareRow(shareId(pageId, userId)) !== undefined;
         await shares.remove(pageId, userId);
         if (held) queue.push({ op: "DELETE", id: shareId(pageId, userId) });
+        emit();
+      },
+    },
+    linkWrites: {
+      make: async (pageId, workspaceId, createdBy, replacing = []) => {
+        const live = replacing.filter(liveLink);
+        const made = await links.make(pageId, workspaceId, createdBy, replacing);
+        for (const id of live) queue.push({ op: "PATCH", id });
+        queue.push({ op: "PUT", id: made.id });
+        emit();
+        return made;
+      },
+      revoke: async (id) => {
+        const live = liveLink(id);
+        await links.revoke(id);
+        if (live) queue.push({ op: "PATCH", id });
         emit();
       },
     },

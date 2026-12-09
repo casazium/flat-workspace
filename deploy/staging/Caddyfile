@@ -42,6 +42,21 @@
 		}
 	}
 
+	# A read-only link's page (M2 PR 12c): the app's index.html, for anyone holding the link. Not indexed (robots.txt
+	# doesn't block /s/, or crawlers would never read this header), not cached anywhere, never framed, and, with the
+	# site's Referrer-Policy, no address of it sent on. The page's content arrives only over the websocket, so a chat
+	# app's link preview sees index.html's generic title.
+	handle /s/* {
+		header {
+			X-Robots-Tag "noindex, nofollow, noarchive"
+			Cache-Control "no-store"
+			Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'"
+		}
+		root * /srv
+		rewrite * /index.html
+		file_server
+	}
+
 	handle {
 		root * /srv
 		try_files {path} /index.html

@@ -1,4 +1,5 @@
 import { keyAfter } from "@workspace/schema/order";
+import { linkTokenHash, newLinkToken } from "../links/token.ts";
 
 /**
  * Page writes on the device (M2 PR 10b; docs/design/m2-sync.md, "Writes"). Each change is written to the local `page`
@@ -216,6 +217,48 @@ export function shareWrites(db: WriteDb, { now = Date.now, newId = randomId }: W
       }),
     remove: (pageId, userId) =>
       db.writeTransaction(async (tx) => void (await tx.execute("UPDATE page_share SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), shareId(pageId, userId)]))),
+  };
+}
+
+/** A link just made: its id, and its token, which this device shows once and keeps nowhere. */
+export type MadeLink = { id: string; token: string };
+
+/**
+ * Read-only links (M2 PR 12c): made on the device with a new token whose hash alone is written, and revoked by
+ * stamping `revoked_at`; never deleted, and never un-revoked (decision 0033). `replacing` revokes those links in the
+ * same transaction, for "Replace link". Whether the writer may is the server's to say.
+ */
+export type LinkWrites = {
+  make: (pageId: string, workspaceId: string, createdBy: string, replacing?: readonly string[]) => Promise<MadeLink>;
+  revoke: (id: string) => Promise<void>;
+};
+
+export type LinkWriteOptions = WriteOptions & { newToken?: () => string; hash?: (token: string) => Promise<string> };
+
+export function linkWrites(db: WriteDb, { now = Date.now, newId = randomId, newToken = newLinkToken, hash = linkTokenHash }: LinkWriteOptions = {}): LinkWrites {
+  const stamp = () => metadata(newId("o"), now());
+  const revoking = (tx: WriteTx, id: string) =>
+    tx.execute("UPDATE page_link SET revoked_at = ?, _metadata = ? WHERE id = ? AND revoked_at IS NULL", [new Date(now()).toISOString(), stamp(), id]);
+  return {
+    make: async (pageId, workspaceId, createdBy, replacing = []) => {
+      const token = newToken();
+      // Hashed before the transaction: PowerSync's transaction can't wait on anything but its own statements.
+      const tokenHash = await hash(token);
+      const id = newId("l");
+      await db.writeTransaction(async (tx) => {
+        for (const old of replacing) await revoking(tx, old);
+        await tx.execute("INSERT INTO page_link (id, page_id, workspace_id, created_by, token_hash, _metadata) VALUES (?, ?, ?, ?, ?, ?)", [
+          id,
+          pageId,
+          workspaceId,
+          createdBy,
+          tokenHash,
+          stamp(),
+        ]);
+      });
+      return { id, token };
+    },
+    revoke: (id) => db.writeTransaction(async (tx) => void (await revoking(tx, id))),
   };
 }
 

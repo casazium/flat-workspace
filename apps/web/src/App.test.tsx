@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { App, type Services } from "./App.tsx";
+import type { LinkServices } from "./links/LinkPage.tsx";
 import { lazyServices, mount, registerShell, Root } from "./main.tsx";
 import { memoryLocal } from "./offline/testing.ts";
 import { fakeConnector, fakeWorld, page } from "./workspace/testing.ts";
@@ -38,6 +39,53 @@ describe("positive", () => {
     fireEvent.click(await screen.findByRole("link", { name: "One" }));
     expect(pushed).toEqual(["/p/p_1"]);
     expect(((await screen.findByLabelText("Page title")) as HTMLInputElement).value).toBe("One");
+  });
+});
+
+/** A read-only link's services (M2 PR 12c), recording what is asked and whether any were made. */
+function linkServices() {
+  const asked: string[] = [];
+  let made = 0;
+  const links = (): LinkServices => {
+    made++;
+    return {
+      open: async (token) => (asked.push(token), { syncToken: "s", pageId: "p_1", title: "Shared", expiresAt: new Date(Date.now() + 900_000).toISOString() }),
+      connector: () => ({ connect: fakeConnector().connect, destroy: () => {} }),
+    };
+  };
+  return { asked, links, made: () => made };
+}
+const TOKEN = "Q".repeat(43);
+
+describe("positive (links)", () => {
+  it("routes /s/<token> to the link's page, without touching the workspace's services", async () => {
+    let workspace = 0;
+    const s = services();
+    const l = linkServices();
+    render(<App path={`/s/${TOKEN}`} search="" services={() => (workspace++, s())} links={l.links} />);
+    expect(await screen.findByRole("heading", { name: "Shared" })).toBeTruthy();
+    expect(l.asked).toEqual([TOKEN]);
+    expect(workspace).toBe(0);
+  });
+});
+
+describe("negative (links)", () => {
+  it("shows not found for a link path with no token, a malformed one, or no link services", () => {
+    const l = linkServices();
+    for (const path of ["/s/", `/s/${TOKEN.slice(1)}`, "/s/a/b"]) {
+      const view = render(<App path={path} search="" links={l.links} />);
+      expect(screen.getByRole("heading").textContent).toBe("Page not found");
+      view.unmount();
+    }
+    render(<App path={`/s/${TOKEN}`} search="" />);
+    expect(screen.getByRole("heading").textContent).toBe("Page not found");
+    expect(l.made()).toBe(0);
+  });
+
+  it("never registers the offline shell on a link's page", () => {
+    const nav = { serviceWorker: { register: async () => undefined } } as unknown as Navigator;
+    expect(registerShell(nav, true, `/s/${TOKEN}`)).toBe(false);
+    expect(registerShell(nav, true, "/p/p_1")).toBe(true);
   });
 });
 

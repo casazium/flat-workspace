@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App, type Services } from "./App.tsx";
+import type { LinkServices } from "./links/LinkPage.tsx";
+import { linkOpener } from "./links/session.ts";
+import { LINK_PATH } from "./links/token.ts";
 import "./styles.css";
 import { createApi } from "./workspace/api.ts";
 import { indexedDbServices } from "./offline/local.ts";
@@ -16,8 +19,8 @@ function safeLocalStorage(): Storage | undefined {
 }
 
 /** Made once, on first use: one API client and one socket to apps/sync for the whole tab. */
-export function lazyServices(make: () => Services): () => Services {
-  let made: Services | undefined;
+export function lazyServices<T>(make: () => T): () => T {
+  let made: T | undefined;
   return () => (made ??= make());
 }
 
@@ -29,8 +32,14 @@ const services = lazyServices(() => {
   return { api, connect: syncConnector(syncUrl(env, location), api.syncToken).connect, rows, local: indexedDbServices };
 });
 
+/** A read-only link's page (M2 PR 12c): its own API calls and socket, and nothing of the workspace's. */
+const links = lazyServices<LinkServices>(() => ({
+  open: linkOpener(),
+  connector: (tokens: () => Promise<string>) => syncConnector(syncUrl({ VITE_SYNC_URL: import.meta.env.VITE_SYNC_URL as string | undefined }, location), tokens),
+}));
+
 /** Follows the address bar: links inside the app push a path; back and forward re-render. */
-export function Root({ where, history: h, services: s }: { where: Location; history: History; services: () => Services }) {
+export function Root({ where, history: h, services: s, links: l = links }: { where: Location; history: History; services: () => Services; links?: () => LinkServices }) {
   const [, setVersion] = useState(0);
   useEffect(() => {
     const onPop = () => setVersion((v) => v + 1);
@@ -43,7 +52,7 @@ export function Root({ where, history: h, services: s }: { where: Location; hist
     else h.pushState(null, "", path);
     setVersion((v) => v + 1);
   };
-  return <App path={where.pathname} search={where.search} hash={where.hash} navigate={navigate} services={s} />;
+  return <App path={where.pathname} search={where.search} hash={where.hash} navigate={navigate} services={s} links={l} />;
 }
 
 /** Mounts the app into `#root`. Exported so a test can mount it; the page calls it on load. */
@@ -55,9 +64,12 @@ export function mount(doc: Document = document, where: Location = location, h: H
   return app;
 }
 
-/** The offline app shell (step 8): registered only in built apps, so development always loads fresh code. */
-export function registerShell(nav: Pick<Navigator, "serviceWorker"> | undefined, production: boolean): boolean {
-  if (!production || nav?.serviceWorker === undefined) return false;
+/**
+ * The offline app shell (step 8): registered only in built apps, so development always loads fresh code, and never
+ * from a read-only link's page (M2 PR 12c), which keeps nothing in the browser of someone without an account.
+ */
+export function registerShell(nav: Pick<Navigator, "serviceWorker"> | undefined, production: boolean, path = "/"): boolean {
+  if (!production || nav?.serviceWorker === undefined || path.startsWith(LINK_PATH)) return false;
   void nav.serviceWorker.register("/sw.js").catch(() => {
     // Without the worker the app still works online; it just won't open offline.
   });
@@ -66,5 +78,5 @@ export function registerShell(nav: Pick<Navigator, "serviceWorker"> | undefined,
 
 if (typeof document !== "undefined" && document.getElementById("root") !== null) {
   mount();
-  registerShell(typeof navigator === "undefined" ? undefined : navigator, import.meta.env.PROD);
+  registerShell(typeof navigator === "undefined" ? undefined : navigator, import.meta.env.PROD, location.pathname);
 }
