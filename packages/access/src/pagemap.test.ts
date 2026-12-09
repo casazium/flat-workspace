@@ -71,7 +71,8 @@ describe("positive", () => {
       }),
       { numRuns: 300 },
     );
-  });
+    // Under 0.3 s locally; shared CI runners can be 20-35 times slower, so it gets the property tests' limit.
+  }, 120_000);
 });
 
 describe("negative", () => {
