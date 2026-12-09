@@ -36,6 +36,15 @@ export async function titledPage(owner: Page, title: string): Promise<string> {
   await expect(sidebar(owner).getByRole("link", { name: title })).toBeVisible();
   return pageIdOf(owner);
 }
+/** The owner makes an invite link for `role` on the members screen; returns its path. */
+export async function inviteFrom(owner: Page, role: "owner" | "admin" | "member" | "guest"): Promise<string> {
+  await sidebar(owner).getByRole("link", { name: "Members" }).click();
+  await owner.getByLabel("Invite as").selectOption(role);
+  await owner.getByRole("button", { name: "Make an invite link" }).click();
+  const url = new URL(await owner.getByLabel("Invite link").inputValue());
+  return url.pathname + url.hash;
+}
+
 /** An owner with a page called "Plan", and Gus, a guest who joined with an invite the owner made. */
 export async function ownerAndGuest(browser: Parameters<typeof signIn>[0]) {
   const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
 import { closeContexts, editor, needsAnotherLoad, networkSwitch, newWorkspace, saved, signIn, type } from "./helpers.ts";
+import { inviteFrom, ownerAndGuest, shareWithGus } from "./sharing.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -99,6 +100,59 @@ test.describe("negative", () => {
     await visit(b.page, `/p/${encodeURIComponent(id)}`);
     await expect(b.page.getByText("This page isn't in the workspace. It may be in the trash.")).toBeVisible();
     await expect(editor(b.page)).toHaveCount(0);
+  });
+});
+
+/**
+ * Mia, a member, writes a Private page called "Diary", then a workspace page called "Shared". Whoever has "Shared"
+ * would have had "Diary" by then, had they been sent it. Returns the Private page's id.
+ */
+async function miasDiary(browser: Parameters<typeof signIn>[0], invite: string): Promise<{ diaryId: string }> {
+  const mia = await signIn(browser, invite, "Mia");
+  await privateSection(mia.page).getByRole("button", { name: "New private page" }).click();
+  await mia.page.waitForURL(/\/p\//);
+  const diaryId = pageIdOf(mia.page);
+  await rename(mia.page, "Diary");
+  await editor(mia.page).waitFor({ timeout: 30_000 });
+  await type(mia.page, "Not for the team.");
+  await saved(mia.page);
+  await mia.page.getByRole("button", { name: "+ New page" }).click();
+  await mia.page.waitForURL((url) => !url.pathname.endsWith(encodeURIComponent(diaryId)));
+  await rename(mia.page, "Shared");
+  return { diaryId };
+}
+/** Checks `page` has "Shared" or `marker`, and nothing of Mia's diary: not in the sidebar, the Private section or by address. */
+async function noDiary(page: Page, diaryId: string, marker = "Shared") {
+  await expect(sidebar(page).getByRole("link", { name: marker })).toBeVisible({ timeout: 30_000 });
+  await expect(sidebar(page).getByRole("link", { name: "Diary" })).toHaveCount(0);
+  await expect(privateSection(page).getByRole("link")).toHaveCount(0);
+  await visit(page, `/p/${encodeURIComponent(diaryId)}`);
+  await expect(editor(page)).toHaveCount(0);
+  await expect(page.getByText("Not for the team.")).toHaveCount(0);
+  await expect(page.getByLabel("Page title")).toHaveCount(0);
+}
+
+test.describe("negative, owners, admins and guests (M2 PR 14a)", () => {
+  test("neither the owner nor an admin gets a member's Private page", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    const admin = await signIn(browser, await inviteFrom(owner.page, "admin"), "Ada");
+    const { diaryId } = await miasDiary(browser, await inviteFrom(owner.page, "member"));
+    for (const viewer of [owner.page, admin.page]) {
+      await noDiary(viewer, diaryId);
+      await expect(viewer.getByText("This page isn't in the workspace. It may be in the trash.")).toBeVisible();
+    }
+    // The admin can see the members screen, and so everyone in the workspace, but not Mia's Private pages.
+    await expect(sidebar(admin.page).getByRole("link", { name: "Members" })).toBeVisible();
+  });
+
+  test("a guest doesn't get a member's Private page, even with a share made after it", async ({ browser }) => {
+    const { owner, gus, planId } = await ownerAndGuest(browser);
+    const { diaryId } = await miasDiary(browser, await inviteFrom(owner.page, "member"));
+    await visit(owner.page, `/p/${planId}`);
+    await shareWithGus(owner.page, "edit");
+    await noDiary(gus.page, diaryId, "Plan");
+    await expect(sidebar(gus.page).getByRole("link", { name: "Shared" })).toHaveCount(0);
   });
 });
 
