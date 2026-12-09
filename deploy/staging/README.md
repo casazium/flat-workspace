@@ -61,7 +61,7 @@ git pull && docker compose up -d --build --wait
 
 A host first set up in M1, where partners joined by invite link without an account, moves once. A host set up since needs none of this. M1's members can't become accounts (they have no email), so partners are invited again, and mentions of them in pages keep showing a name.
 
-1. **Before updating,** ask partners to open the app online once, so edits they made offline reach the server. Accounts have new ids, so a device's M1 copies can't send anything after the switch.
+1. **Before updating,** ask partners to open the app online once, so edits they made offline reach the server. Accounts have new ids, so a device's M1 copies can't send anything after the switch: the first sign-in with an account deletes them.
 2. **Set up sign-in** as [sign-in.md](../sign-in.md) says, Postmark or Google or both. Without one, nobody can sign in after the update.
 3. **Update** as above. The server applies the migrations as it starts:
    - 0011 copies M1's members into `legacy_member`, which keeps their names for mentions.

@@ -35,7 +35,18 @@ export type LocalServices = {
    */
   keepRows: (userId: string | null) => void;
   keptRows: () => string | null;
+  /**
+   * Marks a page copy as holding edits the server hasn't saved, or clears the mark (M2 PR 13d). The first mark's time
+   * is kept, so a copy is spared for SPARE_UNSENT_DAYS from its oldest unsaved edit.
+   */
+  markUnsent: (name: string, unsent: boolean, now?: number) => void;
+  /** Every marked copy's name, with the time it was marked (NaN for a mark that can't be read). */
+  unsentCopies: () => Map<string, number>;
 };
+
+/** How long another person's page copy with unsaved edits outlives a sign-in by someone else on the device. */
+export const SPARE_UNSENT_DAYS = 30;
+const DAY_MS = 86_400_000;
 
 export const LOAD_TIMEOUT_MS = 3_000;
 
@@ -117,11 +128,12 @@ export const OLD_SNAPSHOT_KEY = `${LOCAL_PREFIX}snapshot`;
 export const WORKSPACE_KEY = `${LOCAL_PREFIX}workspace`;
 export const workspaceKey = (userId: string) => `${WORKSPACE_KEY}:${encodeURIComponent(userId)}`;
 export const KEEP_ROWS_KEY = `${LOCAL_PREFIX}keep-rows`;
+export const UNSENT_KEY = `${LOCAL_PREFIX}unsent:`;
 
 /** The snapshot kept in localStorage. Storage may be missing or full; then the workspace just needs the network. */
 export function storageSnapshots(
-  storage: Pick<Storage, "getItem" | "setItem" | "removeItem"> | undefined,
-): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace" | "keepRows" | "keptRows"> {
+  storage: (Pick<Storage, "getItem" | "setItem" | "removeItem"> & Partial<Pick<Storage, "key" | "length">>) | undefined,
+): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace" | "keepRows" | "keptRows" | "markUnsent" | "unsentCopies"> {
   const get = (key: string): string | null => {
     try {
       return storage?.getItem(key) ?? null;
@@ -137,7 +149,26 @@ export function storageSnapshots(
       // Full or blocked storage: opening offline, or opening the same workspace again, won't work; nothing else changes.
     }
   };
+  const keys = (): string[] => {
+    try {
+      const found: string[] = [];
+      for (let i = 0; i < (storage?.length ?? 0); i++) {
+        const key = storage?.key?.(i);
+        if (typeof key === "string") found.push(key);
+      }
+      return found;
+    } catch {
+      return [];
+    }
+  };
   return {
+    markUnsent: (name, unsent, now = Date.now()) => {
+      const key = UNSENT_KEY + name;
+      if (!unsent) return set(key, null);
+      // One write per copy, not one per keystroke: the first unsaved edit's time is what counts.
+      if (get(key) === null) set(key, String(now));
+    },
+    unsentCopies: () => new Map(keys().filter((k) => k.startsWith(UNSENT_KEY)).map((k) => [k.slice(UNSENT_KEY.length), Number(get(k) ?? NaN)])),
     keepRows: (userId) => set(KEEP_ROWS_KEY, userId === "" ? null : userId),
     keptRows: () => {
       const kept = get(KEEP_ROWS_KEY);
@@ -181,6 +212,29 @@ const safeStorage = (): Storage | undefined => {
 };
 
 export const indexedDbServices: LocalServices = { open: openIndexedDb, purge: (match) => purgeLocal(match), ...storageSnapshots(safeStorage()) };
+
+/** Deletes the copies `match` names, with their unsent marks, and returns their names. */
+export async function purgeCopies(local: LocalServices, match: (name: string) => boolean): Promise<string[]> {
+  const gone = await local.purge(match);
+  for (const name of gone) local.markUnsent(name, false);
+  return gone;
+}
+
+/**
+ * On sign-in (M2 PR 13d): every other person's page copy is deleted, M1's included, except one holding edits the
+ * server hasn't saved, which waits SPARE_UNSENT_DAYS for its owner to sign in again and send them. A mark that old,
+ * or unreadable, is dropped and spares nothing. Returns the deleted copies' names.
+ */
+export async function sweepOthers(local: LocalServices, userId: string, now = Date.now()): Promise<string[]> {
+  const oldest = now - SPARE_UNSENT_DAYS * DAY_MS;
+  const spared = new Set<string>();
+  for (const [name, at] of local.unsentCopies()) {
+    if (at >= oldest) spared.add(name);
+    else local.markUnsent(name, false);
+  }
+  const mine = ofUser(userId);
+  return purgeCopies(local, (name) => !mine(name) && !spared.has(name));
+}
 
 /** Whether the body passes our validation; a local copy that doesn't is never mounted. */
 export function isValidBody(doc: Y.Doc): boolean {
