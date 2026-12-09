@@ -63,7 +63,9 @@ describe("edge cases", () => {
   });
 
   it("keeps a workspace made before the rule, which no change to its row may then make", async () => {
-    expect(await migrate(old.pool)).toEqual(["0010_ascii_workspace_ids"]);
+    const applied = await migrate(old.pool);
+    expect(applied[0]).toBe("0010_ascii_workspace_ids");
+    expect(applied).toEqual(readMigrations().filter((m) => m.id >= "0010").map((m) => m.id));
     expect((await old.pool.query("SELECT name FROM app.workspace WHERE id = 'w_café'")).rows).toEqual([{ name: "Old" }]);
     // NOT VALID checks every row written from now on, so the old row can be read and deleted, not changed.
     await expect(old.pool.query("UPDATE app.workspace SET links_enabled = false WHERE id = 'w_café'")).rejects.toThrow(RULE);

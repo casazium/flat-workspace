@@ -51,6 +51,15 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("never suggests a member a new mention can't pick, whatever the query", () => {
+    const refs = store();
+    refs.setMembers([...refs.allMembers(), { id: "m_old", name: "Ada Old", pickable: false }]);
+    for (const q of ["", "ada", "old", "ada old"]) {
+      expect(suggestMentions(q, refs, NOW).some((i) => i.targetId === "m_old"), q).toBe(false);
+    }
+    expect(suggestMentions("ada", refs, NOW).filter((i) => i.kind === "user").map((i) => i.targetId)).toEqual(["u_ada"]);
+  });
+
   it("doesn't open inside a word, such as an email address, or in a code block", () => {
     const { editor } = mount([{ type: "paragraph", attrs: { id: "b_p" } }, { type: "code", attrs: { id: "b_c", language: null } }]);
     typeText(editor, "mail ada@");

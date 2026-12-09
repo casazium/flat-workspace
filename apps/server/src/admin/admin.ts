@@ -1,6 +1,7 @@
 import { ROLES, type Role } from "@workspace/access";
 import type pg from "pg";
 import { createInvite, ensureWorkspace, revokeInvite } from "../invites.ts";
+import { legacyMembers, linkLegacy } from "./legacy.ts";
 
 /**
  * The operator's commands for invites:
@@ -9,9 +10,13 @@ import { createInvite, ensureWorkspace, revokeInvite } from "../invites.ts";
  *       by a signed-in account. Only this command and existing owners can make someone an owner, so `--role owner` is
  *       how a workspace gets its first one. M1's invites without a role are gone (M2 PR 13a).
  *   revoke <invite-id>                                                stop an invite from being used
+ *   legacy <workspace-id>                                             list M1's members, with the account each is linked to
+ *   link-legacy <legacy-id> <account id or email>                     show an account's name in mentions of an M1 member
+ *       The account must be, or have been, in the M1 member's workspace. Linking again replaces the link.
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
-export const USAGE = "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id>";
+export const USAGE =
+  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email>";
 
 export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string, print: (line: string) => void): Promise<number> {
   const [command, ...rest] = argv;
@@ -54,6 +59,22 @@ export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string,
     const revoked = await revokeInvite(pool, rest[0]!);
     print(revoked ? `revoked ${rest[0]}` : `no active invite ${rest[0]}`);
     return revoked ? 0 : 1;
+  }
+  if (command === "legacy" && rest.length === 1) {
+    const found = await legacyMembers(pool, rest[0]!);
+    if (found.length === 0) print(`no M1 members in ${rest[0]}`);
+    for (const m of found) print(`${m.id}  ${m.name}${m.accountId === null ? "" : `  -> ${m.accountName ?? "(no name)"} <${m.accountEmail}> (${m.accountId})`}`);
+    return 0;
+  }
+  if (command === "link-legacy" && rest.length === 2) {
+    const linked = await linkLegacy(pool, rest[0]!, rest[1]!);
+    if (!linked.ok) {
+      print(linked.reason);
+      return 1;
+    }
+    const was = linked.previous === null || linked.previous === linked.accountId ? "" : ` (was ${linked.previous})`;
+    print(`linked ${linked.id} (${linked.name}, ${linked.workspaceId}) to ${linked.accountName ?? "(no name)"} <${linked.accountEmail}> (${linked.accountId})${was}`);
+    return 0;
   }
   print(USAGE);
   return 2;

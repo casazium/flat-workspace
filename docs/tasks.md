@@ -86,7 +86,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [x] PR 12c: the public page at `/s/:token` with its headers in Caddy and Coolify, and making, copying and revoking a link in the share dialog ([decision 0035](decisions/0035-link-page.md))
   - [x] PR 12d: the workspace's list of links with their makers and last views, the switch, and the members screen's "keep" choice for a removed person's links ([decision 0036](decisions/0036-link-list.md))
   - [x] PR 13a: M1's invite sign-in, sessions, `/api/me`, `/api/members`, `/api/sign-out` and REST page routes removed; every invite has a role; Coolify's health check on `/api/health` ([decision 0037](decisions/0037-remove-m1-sign-in.md))
-  - [ ] PR 13b: M1's members copied to `legacy_member`, mentions show a linked account's name, and `admin link-legacy`
+  - [x] PR 13b: M1's members copied to `legacy_member`, mentions show a linked account's name, and `admin link-legacy`; a new mention picks accounts only ([decision 0039](decisions/0039-legacy-members.md))
   - [ ] PR 13c: `app.member`, `app.session` and M1's role-less invites dropped; the staging README's cutover steps
   - [ ] PR 13d: other users' page copies deleted from the device on first sign-in
   - [ ] Staging: set up Postmark and Google as [deploy/sign-in.md](../deploy/sign-in.md) says, and do its checks by hand (codes reach Gmail and Microsoft 365 with SPF, DKIM and DMARC passing; the five Google cases)

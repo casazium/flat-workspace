@@ -45,7 +45,7 @@ export const SYNCED_TABLES: Record<string, { table: string; key: string; touch: 
   workspace: { table: "app.workspace", key: "id", touch: "name" },
   workspace_member: { table: "app.workspace_member", key: "id", touch: "role" },
   profile: { table: "app.profile", key: "user_id", touch: "name" },
-  legacy_member: { table: "app.member", key: "id", touch: "name" },
+  legacy_member: { table: "app.legacy_member", key: "id", touch: "name" },
   page: { table: "app.page", key: "id", touch: "title" },
   page_share: { table: "app.page_share", key: "id", touch: "level" },
   guest_page: { table: "app.guest_page", key: "id", touch: "trashed_at" },

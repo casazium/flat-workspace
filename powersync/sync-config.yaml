@@ -21,8 +21,9 @@ streams:
       - SELECT id, name, links_enabled FROM app.workspace WHERE id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, user_id, role FROM app.workspace_member WHERE removed_at IS NULL AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT profile.user_id AS id, profile.name FROM app.profile JOIN app.workspace_member m ON m.user_id = profile.user_id WHERE m.removed_at IS NULL AND m.workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
-      # M1's members, who aren't accounts, kept so mentions of them still resolve (until PR 13).
-      - SELECT id, workspace_id, name FROM app.member AS legacy_member WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      # M1's members, who aren't accounts, kept so mentions of them still resolve (M2 PR 13b), with the account an
+      # operator linked each to. A device shows that account's name when it holds the account's profile.
+      - SELECT id, workspace_id, name, account_id FROM app.legacy_member WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, parent_id, scope, title, icon, sort_key, trashed_at, created_by FROM app.page WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT page_share.id, page_share.page_id, page_share.user_id, page_share.level FROM app.page_share JOIN app.page p ON p.id = page_share.page_id WHERE p.workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       # Read-only links (M2 PR 12a), revoked ones too, for the share dialog and the workspace's list. The token's hash
@@ -37,7 +38,7 @@ streams:
       - SELECT id, name, links_enabled FROM app.workspace WHERE id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, user_id, role FROM app.workspace_member WHERE removed_at IS NULL AND role != 'guest' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
       - SELECT profile.user_id AS id, profile.name FROM app.profile JOIN app.workspace_member m ON m.user_id = profile.user_id WHERE m.removed_at IS NULL AND m.role != 'guest' AND m.workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
-      - SELECT id, workspace_id, name FROM app.member AS legacy_member WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
+      - SELECT id, workspace_id, name, account_id FROM app.legacy_member WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
 
   # Everyone, keyed on the user alone, one bucket each: the pages shared with them as a guest (one bucket however many
   # pages, so a guest isn't stopped at 1,000), their own memberships and profile, and their Private pages in workspaces

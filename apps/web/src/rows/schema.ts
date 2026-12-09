@@ -10,7 +10,7 @@ export const TABLES = {
   workspace: { name: column.text, links_enabled: column.integer },
   workspace_member: { workspace_id: column.text, user_id: column.text, role: column.text },
   profile: { name: column.text },
-  legacy_member: { workspace_id: column.text, name: column.text },
+  legacy_member: { workspace_id: column.text, name: column.text, account_id: column.text },
   page: {
     workspace_id: column.text,
     parent_id: column.text,

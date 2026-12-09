@@ -12,6 +12,17 @@ const config = readFileSync(new URL("../../../../powersync/sync-config.yaml", im
 /** Each query's local table and the columns it sends, from `SELECT a, t.b AS c FROM app.t [AS alias] ...` lines. */
 function synced(text: string): Map<string, Set<string>> {
   const tables = new Map<string, Set<string>>();
+  for (const [name, columns] of queries(text)) {
+    const set = tables.get(name) ?? new Set<string>();
+    for (const c of columns) set.add(c);
+    tables.set(name, set);
+  }
+  return tables;
+}
+
+/** Each query on its own: its local table and the columns it sends, sorted. */
+function queries(text: string): Array<[string, string[]]> {
+  const found: Array<[string, string[]]> = [];
   for (const line of text.split("\n")) {
     const query = /^\s*- SELECT (.+?) FROM app\.(\w+)(?: AS (\w+))?\b/.exec(line);
     if (query === null) continue;
@@ -21,11 +32,9 @@ function synced(text: string): Map<string, Set<string>> {
       const alias = / AS (\w+)$/.exec(part);
       return alias === null ? part.replace(/^\w+\./, "") : alias[1]!;
     });
-    const set = tables.get(name) ?? new Set<string>();
-    for (const c of columns) set.add(c);
-    tables.set(name, set);
+    found.push([name, columns.sort()]);
   }
-  return tables;
+  return found;
 }
 
 describe("positive", () => {
@@ -36,6 +45,12 @@ describe("positive", () => {
       expect(columns.has("id"), table).toBe(true);
       expect([...columns].filter((c) => c !== "id").sort(), table).toEqual(Object.keys(TABLES[table as keyof typeof TABLES]).sort());
     }
+  });
+
+  it("sends the same columns in every query that fills a table, so no device's rows lack one (M2 PR 13b)", () => {
+    const all = queries(config);
+    expect(all.filter(([name]) => name === "legacy_member")).toHaveLength(2);
+    for (const [name, columns] of all) expect(columns, name).toEqual(["id", ...Object.keys(TABLES[name as keyof typeof TABLES])].sort());
   });
 
   it("builds PowerSync's schema from the same tables, the device's own, and the columns only the device writes (M2 PR 12c)", () => {
@@ -69,8 +84,12 @@ describe("negative", () => {
     const added = synced(config.replace("SELECT id, name, links_enabled FROM app.workspace", "SELECT id, name, links_enabled, plan FROM app.workspace"));
     expect([...added.get("workspace")!]).toContain("plan");
     expect(Object.keys(TABLES.workspace)).not.toContain("plan");
-    const renamed = synced("      - SELECT id, name FROM app.member AS old_member WHERE true");
+    const renamed = synced("      - SELECT id, name FROM app.legacy_member AS old_member WHERE true");
     expect([...renamed.keys()]).toEqual(["old_member"]);
+    // One stream sending a column fewer than another: the union still has it, the query on its own doesn't.
+    const fewer = "      - SELECT id, workspace_id, name, account_id FROM app.legacy_member WHERE a\n      - SELECT id, workspace_id, name FROM app.legacy_member WHERE b";
+    expect([...synced(fewer).get("legacy_member")!]).toContain("account_id");
+    expect(queries(fewer).map(([, columns]) => columns.includes("account_id"))).toEqual([true, false]);
   });
 
   it("never syncs a write-only column down: the token's hash stays out of the streams and the synced columns (M2 PR 12c)", () => {
