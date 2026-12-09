@@ -13,6 +13,13 @@ export const DEV_SECRET = "flat-workspace-dev-only-hs256-secret-0001";
 export const AUDIENCE = "flat-workspace-sync";
 /** The PowerSync service's audience (powersync/service.yaml): a token for page bodies can't be used for rows, or back. */
 export const POWERSYNC_AUDIENCE = "flat-workspace-powersync";
+/**
+ * A read-only link's viewer (M2 PR 12b): the token names the link, not a person, so a page-body token can't be passed
+ * off as a link's, or back.
+ */
+export const LINK_AUDIENCE = "flat-workspace-link";
+/** The name a link's token carries; it is never shown, since a link's viewer sends and receives no presence. */
+export const LINK_VIEWER_NAME = "Link viewer";
 export const KID = "m1";
 /** Tokens live at most 60 minutes; clients renew them. */
 export const MAX_LIFETIME_S = 60 * 60;

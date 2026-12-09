@@ -34,7 +34,7 @@ export const TABLES = {
     trashed_at: column.text,
   },
   // Read-only links (M2 PR 12a), revoked ones too, without their tokens' hashes, which never leave the server.
-  page_link: { page_id: column.text, workspace_id: column.text, created_by: column.text, created_at: column.text, revoked_at: column.text },
+  page_link: { page_id: column.text, workspace_id: column.text, created_by: column.text, created_at: column.text, revoked_at: column.text, last_viewed_at: column.text },
 } as const;
 
 export const SYNCED_TABLES = Object.keys(TABLES) as Array<keyof typeof TABLES>;

@@ -5,13 +5,14 @@ import type pg from "pg";
 import * as Y from "yjs";
 import { edit } from "./capture.ts";
 import { copyDoc, GateRejection, REJECTED, RESYNC, UpdateGate, type GateOptions } from "./gate.ts";
-import { TokenError, verifyToken } from "@workspace/tokens";
+import { LINK_AUDIENCE, TokenError, verifyToken } from "@workspace/tokens";
 import { CorruptPage, isValid, repair } from "./repair.ts";
 import { acquire, append, compact, createBody, Fenced, load, PageNotFound, recordRepair } from "./store.ts";
 import { listenForAccess, type NoticeListener } from "./notices.ts";
 import { keepPresenceFromUserless } from "./presence.ts";
 import { PageWriter } from "./writer.ts";
 import type { AccessNotice } from "@workspace/db";
+import type { LinkLevel } from "./access.ts";
 
 /**
  * Spike C's collaboration server (design sections 1.2 to 1.5): Hocuspocus with access checks, the update
@@ -40,6 +41,13 @@ export type ServerOptions = {
   tokenSecret: string;
   audience?: string;
   access: (identity: Identity, pageId: string) => Access | Promise<Access>;
+  /**
+   * What a read-only link gives on a page (M2 PR 12b). Without it, link tokens are refused like any token for another
+   * audience.
+   */
+  linkAccess?: (linkId: string, pageId: string) => LinkLevel | Promise<LinkLevel>;
+  /** At most this many link viewers on one page at once; more are refused with TOO_MANY. */
+  maxLinkViewers?: number;
   port?: number;
   /** The interface to listen on; Hocuspocus listens on all of them when this is unset. */
   address?: string;
@@ -72,7 +80,7 @@ export type ServerOptions = {
  * that applied to this user and page when access was last checked. A changed generation closes the connection; a
  * changed stamp checks access again.
  */
-type Context = { userId?: string; name?: string; exp?: number; generation?: number; stamp?: number };
+type Context = { userId?: string; name?: string; exp?: number; generation?: number; stamp?: number; linkId?: string; root?: string | null };
 
 /** A brand-new body: an empty Yjs document, which reads as a page with one empty paragraph. */
 const EMPTY_BODY = Y.encodeStateAsUpdate(new Y.Doc());
@@ -100,6 +108,9 @@ const RESYNC_WEIGHT = 10;
 
 const closing = (code: number, reason: string) => ({ code, reason: `${code} ${reason}` });
 
+/** Link viewers allowed on one page at once, by default: enough for a page posted to a team, not for a crowd. */
+export const MAX_LINK_VIEWERS = 100;
+
 export async function startPageServer(options: ServerOptions) {
   const { pool, access } = options;
   const now = options.now ?? Date.now;
@@ -108,12 +119,15 @@ export async function startPageServer(options: ServerOptions) {
   const selfCheckEvery = options.selfCheckEvery ?? 100;
   const limit = options.rejectLimit ?? { max: 3, windowMs: 60_000, blockMs: 5 * 60_000 };
   const appendRow = options.appendRow ?? append;
+  const maxLinkViewers = options.maxLinkViewers ?? MAX_LINK_VIEWERS;
   const maxUpdateBytes = options.gate?.maxUpdateBytes ?? 8 * 1024 * 1024;
 
   const states = new WeakMap<Document, PageState>();
   const presenceOwner = new WeakMap<Connection<Context>, number>();
   const byName = new Map<string, PageState>();
   const connections = new Map<string, Set<Connection<Context>>>();
+  /** Link viewers' connections, by page (M2 PR 12b). They name no user, so they aren't in `connections`. */
+  const linkConnections = new Map<string, Set<Connection<Context>>>();
   const rejections = new Map<string, { at: number[]; blockedUntil: number }>();
   const metrics: Metrics = { rejected: 0, resyncs: 0, compactions: 0, repairs: 0, fenced: 0, shadowRebuilds: 0, writeErrors: 0 };
   const key = (userId: string, pageId: string) => `${userId}\0${pageId}`;
@@ -128,6 +142,18 @@ export async function startPageServer(options: ServerOptions) {
   const userNotices = new Map<string, number>();
   const pageNotices = new Map<string, number>();
   const stampOf = (userId: string, pageId: string) => everyone + (userNotices.get(userId) ?? 0) + (pageNotices.get(pageId) ?? 0);
+  /**
+   * Every notice received. A link viewer's connection checks again after any of them: which notices concern it
+   * depends on the link's own page, which is known only once its access is checked, and link viewers send little.
+   */
+  let allNotices = 0;
+  const stampFor = (context: Context, pageId: string) => (context.linkId !== undefined ? allNotices : stampOf(context.userId as string, pageId));
+  const linkLevel = options.linkAccess;
+  /** The connection's level on a page now: its user's, or its link's. */
+  async function levelFor(context: Context, pageId: string): Promise<Access> {
+    if (context.linkId === undefined) return access({ userId: context.userId as string }, pageId);
+    return linkLevel !== undefined && (await linkLevel(context.linkId, pageId)).level === "view" ? "view" : "none";
+  }
   const bump = (map: Map<string, number>, id: string) => map.set(id, (map.get(id) ?? 0) + 1);
 
   type Close = { code: number; reason: string };
@@ -137,10 +163,10 @@ export async function startPageServer(options: ServerOptions) {
    * Checks a connection's access again, and says how it must close, or null if it may stay. Access gone closes it
    * with REVOKED; a change between view and edit with LEVEL_CHANGED, so the client reopens at the new level.
    */
-  function recheck(connection: Connection<Context>, userId: string, pageId: string): Promise<Close | null> {
-    connection.context.stamp = stampOf(userId, pageId);
+  function recheck(connection: Connection<Context>, pageId: string): Promise<Close | null> {
+    connection.context.stamp = stampFor(connection.context, pageId);
     const check = (async () => {
-      const level = await access({ userId }, pageId);
+      const level = await levelFor(connection.context, pageId);
       if (level !== "edit" && level !== "view") return closing(REVOKED, "access revoked");
       if ((level === "view") !== connection.readOnly) return closing(LEVEL_CHANGED, level === "view" ? "access changed to view only" : "access changed to edit");
       return null;
@@ -154,8 +180,8 @@ export async function startPageServer(options: ServerOptions) {
   }
 
   /** Re-checks an open connection and closes it if it must; a failed check leaves it open until its next message. */
-  function recheckOpen(connection: Connection<Context>, userId: string, pageId: string): void {
-    recheck(connection, userId, pageId).then(
+  function recheckOpen(connection: Connection<Context>, pageId: string): void {
+    recheck(connection, pageId).then(
       (close) => {
         if (close !== null) connection.close(close);
       },
@@ -170,11 +196,17 @@ export async function startPageServer(options: ServerOptions) {
   function forEachOpen(match: (userId: string, pageId: string) => boolean): void {
     for (const [k, set] of connections) {
       const [userId, pageId] = k.split("\0") as [string, string];
-      if (match(userId, pageId)) for (const connection of set) recheckOpen(connection, userId, pageId);
+      if (match(userId, pageId)) for (const connection of set) recheckOpen(connection, pageId);
     }
   }
 
+  /** Re-checks link viewers whose page, or whose link's own page, `match` names. */
+  function forEachLinkOpen(match: (pageId: string, root: string | null) => boolean): void {
+    for (const [pageId, set] of linkConnections) for (const connection of set) if (match(pageId, connection.context.root ?? null)) recheckOpen(connection, pageId);
+  }
+
   async function onNotice(notice: AccessNotice): Promise<void> {
+    allNotices++;
     if ("users" in notice) {
       const users = new Set(notice.users);
       for (const id of users) bump(userNotices, id);
@@ -183,14 +215,17 @@ export async function startPageServer(options: ServerOptions) {
       const pages = new Set(notice.pages);
       for (const id of pages) bump(pageNotices, id);
       forEachOpen((_, pageId) => pages.has(pageId));
+      // A change to a link names the page it was made on; its viewers may be on pages under it.
+      forEachLinkOpen((pageId, root) => pages.has(pageId) || (root !== null && pages.has(root)));
     } else {
       // Pages still loading aren't in `connections` yet; the global count makes them check at their next step.
       everyone++;
-      const open = [...new Set([...connections.keys()].map((k) => k.split("\0")[1]!))];
+      const open = [...new Set([...[...connections.keys()].map((k) => k.split("\0")[1]!), ...linkConnections.keys()])];
       if (open.length === 0) return;
       const inWorkspace = await pool.query<{ id: string }>("SELECT id FROM app.page WHERE workspace_id = $1 AND id = ANY($2)", [notice.workspace, open]);
       const ids = new Set(inWorkspace.rows.map((r) => r.id));
       forEachOpen((_, pageId) => ids.has(pageId));
+      forEachLinkOpen((pageId) => ids.has(pageId));
     }
   }
 
@@ -290,11 +325,28 @@ export async function startPageServer(options: ServerOptions) {
 
     async onAuthenticate({ token, documentName, connectionConfig }) {
       // Every refusal carries a code. Anything uncoded reaching the client means "the server failed, try again".
+      const coded = (error: unknown) => Object.assign(error as Error, { reason: `${EXPIRED} ${(error as Error).message}` });
       let claims: ReturnType<typeof verifyToken>;
       try {
         claims = verifyToken(token, { secret: options.tokenSecret, now: now(), ...(options.audience === undefined ? {} : { audience: options.audience }) });
       } catch (error) {
-        throw Object.assign(error as Error, { reason: `${EXPIRED} ${(error as Error).message}` });
+        // A read-only link's token (M2 PR 12b) is for another audience: it names a link, not a person.
+        if (linkLevel === undefined || !(error instanceof TokenError) || error.message !== "wrong audience") throw coded(error);
+        let link: ReturnType<typeof verifyToken>;
+        try {
+          link = verifyToken(token, { secret: options.tokenSecret, now: now(), audience: LINK_AUDIENCE });
+        } catch (linkError) {
+          throw coded(linkError);
+        }
+        if ((linkConnections.get(documentName)?.size ?? 0) >= maxLinkViewers) {
+          throw Object.assign(new TokenError("too many viewers"), { reason: `${TOO_MANY} too many link viewers on this page` });
+        }
+        // Taken before the access check, as for people: a notice from here on makes the connection check again.
+        const stamp = allNotices;
+        const { level, root } = await linkLevel(link.sub, documentName);
+        if (level !== "view") throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
+        connectionConfig.readOnly = true;
+        return { linkId: link.sub, root, exp: link.exp, stamp };
       }
       if (isBlocked(claims.sub, documentName)) throw Object.assign(new TokenError("too many rejected updates"), { reason: `${TOO_MANY} too many rejected updates` });
       // Taken before the access check: a revocation from here on is seen in beforeSync, before any content is sent.
@@ -380,6 +432,26 @@ export async function startPageServer(options: ServerOptions) {
     },
 
     async connected({ connection, documentName, context }) {
+      if (context.linkId !== undefined) {
+        const viewers = linkConnections.get(documentName) ?? new Set();
+        // Others may have been let in while this one's page loaded.
+        if (viewers.size >= maxLinkViewers) {
+          connection.close(closing(TOO_MANY, "too many link viewers on this page"));
+          return;
+        }
+        viewers.add(connection);
+        linkConnections.set(documentName, viewers);
+        const delay = Math.max(0, (context.exp as number) * 1000 - now());
+        const timer = setTimeout(() => connection.close(closing(EXPIRED, "token expired")), Math.min(delay, 2 ** 31 - 1));
+        timer.unref();
+        connection.onClose(() => {
+          clearTimeout(timer);
+          viewers.delete(connection);
+          if (viewers.size === 0 && linkConnections.get(documentName) === viewers) linkConnections.delete(documentName);
+        });
+        if (context.stamp !== allNotices) recheckOpen(connection, documentName);
+        return;
+      }
       // Revoked while the page was loading: this connection must not stay on the broadcast list.
       if (generation(context.userId as string, documentName) !== context.generation) {
         connection.close(closing(REVOKED, "access revoked"));
@@ -398,7 +470,7 @@ export async function startPageServer(options: ServerOptions) {
         if (set.size === 0 && connections.get(k) === set) connections.delete(k);
       });
       // Access changed while the page was loading: check again now that a notice can find this connection.
-      if (context.stamp !== stampOf(context.userId as string, documentName)) recheckOpen(connection, context.userId as string, documentName);
+      if (context.stamp !== stampOf(context.userId as string, documentName)) recheckOpen(connection, documentName);
     },
 
     // Configuration-level hooks run after every extension's, so nothing can throw after the update is live.
@@ -408,8 +480,8 @@ export async function startPageServer(options: ServerOptions) {
         throw closing(REVOKED, "access revoked");
       }
       // Access changed since it was last checked: check again before this message is answered or applied.
-      if (context.userId !== undefined) {
-        const pending = context.stamp !== stampOf(context.userId, documentName) ? recheck(connection, context.userId, documentName) : checking.get(connection);
+      if (context.userId !== undefined || context.linkId !== undefined) {
+        const pending = context.stamp !== stampFor(context, documentName) ? recheck(connection, documentName) : checking.get(connection);
         const close = pending === undefined ? null : await pending;
         if (close !== null) throw close;
       }
@@ -421,7 +493,8 @@ export async function startPageServer(options: ServerOptions) {
         // write even if that changes. A handshake that only repeats what the page already holds is fine.
         if (Y.snapshotContainsUpdate(Y.snapshot(document), payload)) return;
         metrics.rejected++;
-        noteRejection(context.userId as string, documentName);
+        // A link's viewers share it, so one of them can't get the rest blocked; their connection still closes.
+        if (context.userId !== undefined) noteRejection(context.userId, documentName);
         throw closing(REJECTED, "view only: this connection can't change the page");
       }
       // A client that reached this copy between fencing and unload must move to the new holder.
@@ -512,7 +585,9 @@ export async function startPageServer(options: ServerOptions) {
         // Notices may have been missed while the listener was down: every connection checks again.
         onConnected: () => {
           everyone++;
+          allNotices++;
           forEachOpen(() => true);
+          forEachLinkOpen(() => true);
         },
       },
       options.listenRetryMs === undefined ? {} : { retryMs: options.listenRetryMs },
