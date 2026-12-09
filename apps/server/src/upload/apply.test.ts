@@ -649,7 +649,9 @@ describe("edge cases", () => {
   }, 60_000);
 
   // About 1 s locally and 4-5 s on a hosted runner. With both PowerSync services up beside the row-sync spike's suite,
-  // each decoding all of the database's WAL, CI measured 9.9 s (#33) and 11.1 s (#35); the limit is about twice that.
+  // each decoding all of the database's WAL, CI measured 9.9 s (#33) and 11.1 s (#35), and 22.9 s on a cold run of
+  // every suite (#43). Each operation copied the workspace's whole page map then; since #43 a change shares the pages
+  // it doesn't touch (packages/access, pagemap.ts), and the upload takes about 0.1 s locally instead of 0.6 s.
   it("applies 1,000 operations in one request on a 10,000-page workspace in 20 seconds at most", async () => {
     const ws = await workspace();
     const me = await person(ws);

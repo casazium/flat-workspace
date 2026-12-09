@@ -82,3 +82,13 @@ export function viewOf(world: World): AccessView {
     workspaceCount: (userId) => counts.get(userId) ?? 0,
   };
 }
+
+/**
+ * The view of `next`, the world `change` made from the one `view` reads (applyChange). A change to a page's
+ * title, icon or sort key moves no index: children are keyed by parent, shares by page and workspace, and
+ * the rest by member and link. So only page lookups move to the new world, and the indexes aren't built
+ * again, which keeps an upload of many renames from passing over every page once each (M2 PR 11d).
+ */
+export function viewAfter(view: AccessView, next: World, change: { readonly kind: string }): AccessView {
+  return change.kind === "updatePage" ? { ...view, page: (id) => next.pages.get(id) } : viewOf(next);
+}
