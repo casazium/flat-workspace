@@ -35,9 +35,9 @@ export class AccountError extends Error {
 export type Joined = { workspace: { id: string; name: string }; role: Role };
 export type Pending = Joined & { inviteId: string };
 
-const USABLE = "i.revoked_at IS NULL AND i.expires_at > now() AND (i.max_uses IS NULL OR i.uses < i.max_uses) AND i.role IS NOT NULL";
+const USABLE = "i.revoked_at IS NULL AND i.expires_at > now() AND (i.max_uses IS NULL OR i.uses < i.max_uses)";
 
-/** Records a pending redemption of an account invite. Returns its secret, which is never stored. M1's invites, which have no role, are refused. */
+/** Records a pending redemption of an invite. Returns its secret, which is never stored. */
 export async function startRedemption(pool: pg.Pool, inviteSecret: string): Promise<Joined & { secret: string }> {
   if (!isSecret(inviteSecret)) throw new InviteError("this invite link isn't valid");
   const found = await pool.query<{ id: string; workspace_id: string; name: string; role: Role }>(

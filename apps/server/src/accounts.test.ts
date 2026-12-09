@@ -336,11 +336,11 @@ describe("negative", () => {
     expect((await admin.call("POST", "/api/invites", { role: "member", note: "x" }, ws("w_two"))).statusCode).toBe(400);
   });
 
-  it("refuses an M1 invite still in the database, and M1's accept route is gone", async () => {
+  it("can't hold an M1 invite any more, and M1's accept route is gone", async () => {
     const browser = new Browser();
-    // M1's invites had no role; none can be made now (M2 PR 13a), but old ones stay until PR 13c deletes them.
+    // M1's invites had no role; 0012 deleted them and requires one (M2 PR 13c).
     const secret = newSecret();
-    await pool.query("INSERT INTO app.invite (id, workspace_id, secret_hash, expires_at) VALUES ('inv_m1', 'w_one', $1, now() + interval '1 day')", [hashSecret(secret)]);
+    await expect(pool.query("INSERT INTO app.invite (id, workspace_id, secret_hash, expires_at) VALUES ('inv_m1', 'w_one', $1, now() + interval '1 day')", [hashSecret(secret)])).rejects.toThrow(/null value in column "role"/);
     const res = await browser.call("POST", "/api/invites/start", { invite: secret });
     expect(res.statusCode).toBe(403);
     expect(browser.jar.has(INVITE_COOKIE)).toBe(false);

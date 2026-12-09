@@ -6,8 +6,7 @@ import { testDatabase, type TestDatabase } from "./testing.ts";
  * Private pages off their devices. apps/server's powersync.test.ts checks the streams against the real service.
  */
 
-// app.member stays published, unread, until PR 13c drops it; the streams read app.legacy_member (PR 13b).
-const SYNCED = ["app.guest_page", "app.legacy_member", "app.member", "app.page", "app.page_link", "app.page_share", "app.profile", "app.workspace", "app.workspace_member"];
+const SYNCED = ["app.guest_page", "app.legacy_member", "app.page", "app.page_link", "app.page_share", "app.profile", "app.workspace", "app.workspace_member"];
 
 let db: TestDatabase;
 beforeAll(async () => {
