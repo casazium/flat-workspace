@@ -59,7 +59,8 @@ export const LOCAL_TABLES = {
  * isn't queued. A guest writes their own `guest_page` rows instead (M2 PR 11d), so that table tracks metadata too.
  */
 const OPTIONS = {
-  workspace: {},
+  // Owners and admins switch links on and off (M2 PR 12d).
+  workspace: { trackMetadata: true, ignoreEmptyUpdates: true },
   workspace_member: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_user: ["user_id"], by_workspace: ["workspace_id"] } },
   profile: {},
   legacy_member: { indexes: { by_workspace: ["workspace_id"] } },

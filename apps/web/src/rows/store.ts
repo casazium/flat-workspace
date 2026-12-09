@@ -2,7 +2,7 @@ import type { AbstractPowerSyncDatabase, PowerSyncBackendConnector, SyncStatus }
 import { ApiError } from "../workspace/api.ts";
 import { readRows, type GetAll, type RowReads } from "./queries.ts";
 import { LOCAL_TABLES, SYNCED_TABLES } from "./schema.ts";
-import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, shareWrites, type LinkWrites, type MemberWrites, type PageWrites, type ShareWrites, type Unsaved, type WriteDb } from "./writes.ts";
+import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, shareWrites, workspaceWrites, type LinkWrites, type MemberWrites, type PageWrites, type ShareWrites, type Unsaved, type WorkspaceWrites, type WriteDb } from "./writes.ts";
 
 /**
  * The device's synced rows for one signed-in user (M2 PR 10a; docs/design/m2-sync.md, "The client"). Pages are
@@ -23,6 +23,8 @@ export type Rows = RowReads & {
   shareWrites: ShareWrites;
   /** Makes and revokes read-only links; each change is queued for the server (M2 PR 12c). */
   linkWrites: LinkWrites;
+  /** Switches links on and off for a workspace (M2 PR 12d). */
+  workspaceWrites: WorkspaceWrites;
   /** Pages created here whose creation hasn't reached the server yet. */
   creating: () => Promise<Set<string>>;
   /** How many changes are waiting to upload. */
@@ -136,6 +138,7 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
     memberWrites: memberWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     shareWrites: shareWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     linkWrites: linkWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
+    workspaceWrites: workspaceWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     dismiss: (id) => dismissUnsaved((sql, params) => db.execute(sql, params), id),
     synced: () => db.currentStatus.hasSynced === true,
     onChange: subscribe(changed),

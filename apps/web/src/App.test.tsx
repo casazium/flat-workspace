@@ -26,6 +26,9 @@ describe("positive", () => {
     // The members screen is the workspace's too (M2 PR 11a); this account is a member, so it says who manages members.
     view.rerender(<App path="/members" search="" services={s} />);
     expect(await screen.findByText("Only the workspace's owners and admins manage its members.")).toBeTruthy();
+    // So is the workspace's list of links (M2 PR 12d).
+    view.rerender(<App path="/links" search="" services={s} />);
+    expect(await screen.findByText(/Only the workspace's owners and admins manage its links/)).toBeTruthy();
     view.rerender(<App path="/pricing" search="" />);
     expect(screen.getAllByRole("heading")[0]!.textContent).toBeTruthy();
     expect(screen.queryByText("Studio")).toBeNull();
@@ -95,6 +98,9 @@ describe("negative", () => {
     expect(screen.getByRole("heading").textContent).toBe("Page not found");
     cleanup();
     render(<App path="/members/x" search="" services={services()} />);
+    expect(screen.getByRole("heading").textContent).toBe("Page not found");
+    cleanup();
+    render(<App path="/links/x" search="" services={services()} />);
     expect(screen.getByRole("heading").textContent).toBe("Page not found");
     cleanup();
     render(<App path="/" search="" />);

@@ -1,7 +1,7 @@
 import { schemaFingerprint } from "@workspace/editor";
 import { RefStore } from "@workspace/editor/tiptap";
 import { localName, notSchema, ofUser, ofUserNotIn, type LocalServices } from "../offline/local.ts";
-import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceRow } from "../rows/queries.ts";
+import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
@@ -13,6 +13,7 @@ import { MoveDialog } from "./MoveDialog.tsx";
 import { ShareDialog } from "./ShareDialog.tsx";
 import { LinkSection } from "../links/LinkSection.tsx";
 import { linkUrl } from "../links/token.ts";
+import { WorkspaceLinks } from "../links/WorkspaceLinks.tsx";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 import { describeUnsaved, unsavedReason } from "./unsaved.ts";
@@ -64,6 +65,8 @@ type Load =
 export const pagePath = (id: string) => `/p/${encodeURIComponent(id)}`;
 /** The members screen, for owners and admins (M2 PR 11a). */
 export const MEMBERS_PATH = "/members";
+/** The workspace's links and their switch, for owners and admins (M2 PR 12d). */
+export const LINKS_PATH = "/links";
 export function pageIdOf(path: string): string | null {
   if (!path.startsWith("/p/")) return null;
   try {
@@ -100,6 +103,9 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   // The open share dialog's links, and whether the workspace allows them (M2 PR 12c).
   const [links, setLinks] = useState<LinkRow[]>([]);
   const [linksEnabled, setLinksEnabled] = useState(true);
+  // Every link in the workspace, and its switch, read while the links or members screen is open (M2 PR 12d).
+  const [workspaceLinks, setWorkspaceLinks] = useState<WorkspaceLinkRow[] | null>(null);
+  const [workspaceLinksOn, setWorkspaceLinksOn] = useState(true);
   // The page whose move dialog is open, and it with the pages under it (M2 PR 11c).
   const [moving, setMoving] = useState<string | null>(null);
   const [subtree, setSubtree] = useState<SubtreeRow[] | null>(null);
@@ -253,6 +259,31 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       offSynced();
     };
   }, [rows, userId, workspaceId, showingTrash, refs, local]);
+
+  // The workspace's links and switch, while the links or members screen is open (M2 PR 12d).
+  const linksScreen = path === LINKS_PATH || path === MEMBERS_PATH;
+  useEffect(() => {
+    setWorkspaceLinks(null);
+    if (rows === null || workspaceId === null || !linksScreen) return;
+    let live = true;
+    const read = () =>
+      void Promise.all([rows.workspaceLinks(workspaceId), rows.linksEnabled(workspaceId)]).then(
+        ([found, enabled]) => {
+          if (!live) return;
+          setWorkspaceLinks(found);
+          setWorkspaceLinksOn(enabled);
+        },
+        () => {
+          if (live) setError("Can't read the workspace's links. Reload the page to try again.");
+        },
+      );
+    read();
+    const off = rows.onChange(read);
+    return () => {
+      live = false;
+      off();
+    };
+  }, [rows, workspaceId, linksScreen]);
 
   // The open share dialog's shares and links, read again whenever PowerSync changes the rows.
   useEffect(() => {
@@ -440,6 +471,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const waiting = selected !== null && open === undefined && !synced;
   const manager = load.role === "owner" || load.role === "admin";
   const showingMembers = path === MEMBERS_PATH;
+  const showingLinks = path === LINKS_PATH;
   const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name;
   const titleOf = (id: string) => (pages.find((p) => p.id === id) ?? privatePages.find((p) => p.id === id) ?? trash?.find((p) => p.id === id))?.title;
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
@@ -507,6 +539,19 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
               Members
             </a>
           ) : null}
+          {manager ? (
+            <a
+              href={LINKS_PATH}
+              className="link"
+              aria-current={showingLinks ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(LINKS_PATH);
+              }}
+            >
+              Links
+            </a>
+          ) : null}
           <button type="button" className="link" onClick={signOut}>
             Sign out
           </button>
@@ -572,13 +617,29 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
               workspaceName={load.me.workspace.name}
               members={members}
               me={{ id: load.me.user.id, role: load.role }}
-              onSetRole={(id, role) => act(async () => void (await rows?.memberWrites.setRole(id, role)))()}
-              onRemove={(id) => act(async () => void (await rows?.memberWrites.remove(id)))()}
+              onSetRole={(id, role, keep) => act(async () => void (await rows?.memberWrites.setRole(id, role, keep)))()}
+              onRemove={(id, keep) => act(async () => void (await rows?.memberWrites.remove(id, keep)))()}
+              links={workspaceLinks ?? []}
               createInvite={(role) => api.createInvite(role)}
               {...(typeof navigator !== "undefined" && navigator.clipboard !== undefined ? { copy: (text: string) => navigator.clipboard.writeText(text) } : {})}
             />
           ) : (
             <p className="empty">Only the workspace's owners and admins manage its members.</p>
+          )
+        ) : showingLinks ? (
+          !manager ? (
+            <p className="empty">Only the workspace's owners and admins manage its links. A page's own links are in its Share dialog.</p>
+          ) : workspaceLinks === null ? (
+            <p className="empty">Loading links…</p>
+          ) : (
+            <WorkspaceLinks
+              workspaceName={load.me.workspace.name}
+              links={workspaceLinks}
+              enabled={workspaceLinksOn}
+              onSwitch={(enabled) => act(async () => void (await rows?.workspaceWrites.setLinks(load.me.workspace.id, enabled)))()}
+              onRevoke={(id) => act(async () => void (await rows?.linkWrites.revoke(id)))()}
+              openPage={(id) => navigate(pagePath(id))}
+            />
           )
         ) : selected === null ? (
           <p className="empty">

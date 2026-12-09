@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { MemberRow } from "../rows/queries.ts";
+import type { MemberRow, WorkspaceLinkRow } from "../rows/queries.ts";
 import type { Invite, Role } from "./api.ts";
 
 /**
@@ -8,13 +8,18 @@ import type { Invite, Role } from "./api.ts";
  * so they work offline; the server checks each one (`packages/access`, `roleChange`) and a refusal shows under
  * "Couldn't save". These controls only leave out what the server would refuse anyway: admins don't change owners, and
  * nobody changes or removes themselves here. Invite links need the network.
+ *
+ * Removing someone, or making them a guest, revokes their read-only links (M2 PR 12d), so the confirmation lists
+ * their live links and lets an owner or admin keep some working; each kept link passes to them.
  */
 export type MembersProps = {
   workspaceName: string;
   members: readonly MemberRow[];
   me: { id: string; role: Role };
-  onSetRole: (id: string, role: Role) => void;
-  onRemove: (id: string) => void;
+  onSetRole: (id: string, role: Role, keepLinks: readonly string[]) => void;
+  onRemove: (id: string, keepLinks: readonly string[]) => void;
+  /** The workspace's links, for the live ones a removal or a change to guest would revoke. */
+  links?: readonly WorkspaceLinkRow[];
   createInvite: (role: Role) => Promise<Invite>;
   /** Copies text to the clipboard; absent where the browser offers none. */
   copy?: (text: string) => Promise<void>;
@@ -35,9 +40,19 @@ export function canManage(actor: { id: string; role: Role }, target: Pick<Member
 
 export const personName = (m: Pick<MemberRow, "name">): string => (m.name.trim() === "" ? "Someone" : m.name);
 
-export function Members({ workspaceName, members, me, onSetRole, onRemove, createInvite, copy }: MembersProps) {
-  // The membership whose removal is being confirmed.
-  const [removing, setRemoving] = useState<MemberRow | null>(null);
+/** The page a link is to, as the confirmation names it. */
+const linkedPage = (l: WorkspaceLinkRow) => (l.title === null ? "a page no longer here" : `“${l.title.trim() === "" ? "Untitled" : l.title}”`);
+
+export function Members({ workspaceName, members, me, onSetRole, onRemove, createInvite, copy, links = [] }: MembersProps) {
+  // The change being confirmed: a removal (role null), or a change to guest of someone with live links.
+  const [pending, setPending] = useState<{ member: MemberRow; role: Role | null } | null>(null);
+  // The links of theirs kept working, by id.
+  const [keep, setKeep] = useState<ReadonlySet<string>>(new Set());
+  const liveLinksOf = (userId: string) => links.filter((l) => l.createdBy === userId && l.revokedAt === null);
+  const confirm = (member: MemberRow, role: Role | null) => {
+    setKeep(new Set());
+    setPending({ member, role });
+  };
   const [inviteRole, setInviteRole] = useState<Role>("member");
   const [invite, setInvite] = useState<Invite | null>(null);
   const [inviting, setInviting] = useState(false);
@@ -81,7 +96,16 @@ export function Members({ workspaceName, members, me, onSetRole, onRemove, creat
                 {m.userId === me.id ? <span className="you"> (you)</span> : null}
               </span>
               {manage ? (
-                <select aria-label={`Role of ${name}`} value={m.role} onChange={(e) => onSetRole(m.id, e.target.value as Role)}>
+                <select
+                  aria-label={`Role of ${name}`}
+                  value={m.role}
+                  onChange={(e) => {
+                    const role = e.target.value as Role;
+                    // A guest can't keep links: the change waits for a choice of which to keep.
+                    if (role === "guest" && m.role !== "guest" && liveLinksOf(m.userId).length > 0) confirm(m, role);
+                    else onSetRole(m.id, role, []);
+                  }}
+                >
                   {rolesFor(me.role).map((r) => (
                     <option key={r} value={r}>
                       {ROLE_NAMES[r]}
@@ -92,7 +116,7 @@ export function Members({ workspaceName, members, me, onSetRole, onRemove, creat
                 <span className="role">{ROLE_NAMES[m.role]}</span>
               )}
               {manage ? (
-                <button type="button" className="link" aria-label={`Remove ${name}`} onClick={() => setRemoving(m)}>
+                <button type="button" className="link" aria-label={`Remove ${name}`} onClick={() => confirm(m, null)}>
                   Remove
                 </button>
               ) : null}
@@ -100,25 +124,30 @@ export function Members({ workspaceName, members, me, onSetRole, onRemove, creat
           );
         })}
       </ul>
-      {removing === null ? null : (
-        <div className="confirm" role="alertdialog" aria-label={`Remove ${personName(removing)}`}>
-          <p>
-            {personName(removing)} loses access to {workspaceName} and every page in it. Pages they made stay. Their Private pages are kept, unseen, for 30 days in case
-            they're added again.
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              onRemove(removing.id);
-              setRemoving(null);
-            }}
-          >
-            Remove
-          </button>
-          <button type="button" className="link" onClick={() => setRemoving(null)}>
-            Cancel
-          </button>
-        </div>
+      {pending === null ? null : (
+        <Confirm
+          workspaceName={workspaceName}
+          member={pending.member}
+          role={pending.role}
+          links={liveLinksOf(pending.member.userId)}
+          keep={keep}
+          onToggle={(id, kept) => {
+            const next = new Set(keep);
+            if (kept) next.add(id);
+            else next.delete(id);
+            setKeep(next);
+          }}
+          onConfirm={() => {
+            // Only links still theirs and live are kept: one revoked meanwhile is left out.
+            const kept = liveLinksOf(pending.member.userId)
+              .map((l) => l.id)
+              .filter((id) => keep.has(id));
+            if (pending.role === null) onRemove(pending.member.id, kept);
+            else onSetRole(pending.member.id, pending.role, kept);
+            setPending(null);
+          }}
+          onCancel={() => setPending(null)}
+        />
       )}
       <h2>Invite someone</h2>
       <div className="invite">
@@ -162,5 +191,51 @@ export function Members({ workspaceName, members, me, onSetRole, onRemove, creat
         </p>
       )}
     </section>
+  );
+}
+
+type ConfirmProps = {
+  workspaceName: string;
+  member: MemberRow;
+  /** Null for a removal; otherwise the role they are being given, guest. */
+  role: Role | null;
+  links: readonly WorkspaceLinkRow[];
+  keep: ReadonlySet<string>;
+  onToggle: (id: string, kept: boolean) => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+};
+
+/** Confirms a removal or a change to guest, with the person's live links to keep or let go. */
+function Confirm({ workspaceName, member, role, links, keep, onToggle, onConfirm, onCancel }: ConfirmProps) {
+  const name = personName(member);
+  const action = role === null ? `Remove ${name}` : `Make ${name} a guest`;
+  return (
+    <div className="confirm" role="alertdialog" aria-label={action}>
+      <p>
+        {role === null
+          ? `${name} loses access to ${workspaceName} and every page in it. Pages they made stay. Their Private pages are kept, unseen, for 30 days in case they're added again.`
+          : `${name} sees only the pages shared with them from now on, and can no longer make links.`}
+      </p>
+      {links.length === 0 ? null : (
+        <fieldset className="keep-links">
+          <legend>
+            {links.length === 1 ? "Their link stops working" : `Their ${links.length} links stop working`} unless you keep {links.length === 1 ? "it" : "them"}. A kept link
+            keeps working, with you as its maker.
+          </legend>
+          {links.map((l) => (
+            <label key={l.id}>
+              <input type="checkbox" checked={keep.has(l.id)} onChange={(e) => onToggle(l.id, e.target.checked)} /> Keep the link to {linkedPage(l)}
+            </label>
+          ))}
+        </fieldset>
+      )}
+      <button type="button" onClick={onConfirm}>
+        {role === null ? "Remove" : "Make guest"}
+      </button>
+      <button type="button" className="link" onClick={onCancel}>
+        Cancel
+      </button>
+    </div>
   );
 }
