@@ -27,11 +27,15 @@ const GUEST_COLUMNS = `page_id AS id, parent_id AS parentId, title, icon, sort_k
 /**
  * A workspace's live pages, members' and guests' alike. The sidebar orders them; parents first keeps it simple to read.
  * A page under a trashed page is left out too: trashing on the device marks only the page itself (M2 PR 10b), and the
- * server's trash of its subpages arrives later. UNION, not UNION ALL, so a cycle in bad data still ends.
+ * server's trash of its subpages arrives later. The same goes for a guest's own rows (11d). UNION, not UNION ALL, so a cycle in bad data still ends.
  */
 const GONE = `WITH RECURSIVE gone(id) AS (
     SELECT id FROM page WHERE workspace_id = ?1 AND trashed_at IS NOT NULL
     UNION SELECT p.id FROM page p JOIN gone g ON p.parent_id = g.id
+  ),
+  guest_gone(id) AS (
+    SELECT page_id FROM guest_page WHERE workspace_id = ?1 AND trashed_at IS NOT NULL
+    UNION SELECT g.page_id FROM guest_page g JOIN guest_gone ON g.parent_id = guest_gone.id
   ),
   placed(id, scope) AS (
     SELECT id, scope FROM page WHERE workspace_id = ?1 AND (parent_id IS NULL OR parent_id NOT IN (SELECT id FROM page))
@@ -48,8 +52,14 @@ export const PAGES_SQL = `${GONE}
   SELECT ${PAGE_COLUMNS} FROM page WHERE workspace_id = ?1 AND ${IN_SECTION("workspace")} AND trashed_at IS NULL AND id NOT IN (SELECT id FROM gone)
   UNION ALL
   SELECT ${GUEST_COLUMNS} FROM guest_page WHERE workspace_id = ?1 AND trashed_at IS NULL
-    AND page_id NOT IN (SELECT id FROM page)
+    AND page_id NOT IN (SELECT id FROM page) AND page_id NOT IN (SELECT id FROM guest_gone)
   ORDER BY sortKey, id`;
+
+/**
+ * The pages a guest may edit in a workspace (M2 PR 11d): their own rows at the edit level, which the server sets from
+ * the nearest share above each page. A member's pages aren't here; members edit every workspace page.
+ */
+export const EDITABLE_SQL = `SELECT page_id AS id FROM guest_page WHERE workspace_id = ?1 AND level = 'edit' AND page_id NOT IN (SELECT id FROM page)`;
 
 /** The reader's live Private pages in a workspace (M2 PR 10c), left out under a trashed page as above. */
 export const PRIVATE_SQL = `${GONE}
@@ -105,16 +115,22 @@ export const SHARES_SQL = `WITH RECURSIVE up(id, parent_id, title, depth) AS (
 
 /**
  * A page and every page under it (M2 PR 11c), with who made each (null for M1's pages, and for one made on this device
- * that the server hasn't sent back) and how many shares each has: what moving it into Private depends on.
+ * that the server hasn't sent back) and how many shares each has: what moving it into Private depends on. A guest's
+ * pages are their own rows (11d), with no creator or shares on the device; where to move them depends only on which
+ * pages are under them.
  */
 export type SubtreeRow = { id: string; createdBy: string | null; shares: number };
-export const SUBTREE_SQL = `WITH RECURSIVE down(id) AS (
-    SELECT id FROM page WHERE id = ?1
-    UNION SELECT p.id FROM page p JOIN down ON p.parent_id = down.id
+export const SUBTREE_SQL = `WITH RECURSIVE tree(id, parent_id, created_by) AS (
+    SELECT id, parent_id, created_by FROM page
+    UNION ALL SELECT page_id, parent_id, NULL FROM guest_page WHERE page_id NOT IN (SELECT id FROM page)
+  ),
+  down(id) AS (
+    SELECT id FROM tree WHERE id = ?1
+    UNION SELECT t.id FROM tree t JOIN down ON t.parent_id = down.id
   )
-  SELECT p.id AS id, p.created_by AS createdBy, (SELECT COUNT(*) FROM page_share s WHERE s.page_id = p.id) AS shares
-  FROM page p JOIN down ON down.id = p.id
-  ORDER BY p.id`;
+  SELECT t.id AS id, t.created_by AS createdBy, (SELECT COUNT(*) FROM page_share s WHERE s.page_id = t.id) AS shares
+  FROM tree t JOIN down ON down.id = t.id
+  ORDER BY t.id`;
 
 /** Every page this device may hold anything of, in any workspace, trashed or not: what reconciliation keeps. */
 export const PAGE_IDS_SQL = `SELECT id FROM page UNION SELECT page_id AS id FROM guest_page`;
@@ -140,6 +156,7 @@ export function readRows(getAll: GetAll) {
       (await getAll<ShareRow>(SHARES_SQL, [pageId]))
         .filter((s) => s.level === "view" || s.level === "edit")
         .map((s) => ({ ...s, name: s.name ?? "", role: ROLES.includes(s.role as Role) ? s.role : null, fromTitle: s.fromTitle ?? "" })),
+    editable: async (workspaceId: string): Promise<Set<string>> => new Set((await getAll<{ id: string }>(EDITABLE_SQL, [workspaceId])).map((r) => r.id)),
     subtree: async (pageId: string): Promise<SubtreeRow[]> =>
       (await getAll<SubtreeRow>(SUBTREE_SQL, [pageId])).map((r) => ({ id: r.id, createdBy: r.createdBy, shares: Number(r.shares) })),
     pageIds: async (): Promise<Set<string>> => new Set((await getAll<{ id: string }>(PAGE_IDS_SQL)).map((r) => r.id)),

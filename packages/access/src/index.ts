@@ -6,6 +6,7 @@ export * from "./types.ts";
 export * from "./verdict.ts";
 export * from "./roles.ts";
 export * from "./view.ts";
+export * from "./pagemap.ts";
 export * from "./pages.ts";
 export * from "./links.ts";
 export * from "./guest.ts";

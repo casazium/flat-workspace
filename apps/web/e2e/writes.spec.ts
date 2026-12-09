@@ -47,7 +47,10 @@ test.describe("positive", () => {
     await expect(sidebar(b.page).getByRole("link", { name: "Offline plan" })).toBeVisible({ timeout: 30_000 });
     await editor(a.page).waitFor({ timeout: 30_000 });
     await saved(a.page);
-    await b.page.goto(`/p/${encodeURIComponent(pageIdOf(a.page))}`);
+    // Opened from the sidebar, not by loading the page again: on Linux CI, WebKit's later loads in a context can stall
+    // opening the local database (decision 0026).
+    await sidebar(b.page).getByRole("link", { name: "Offline plan" }).click();
+    await expect(b.page).toHaveURL(`/p/${encodeURIComponent(pageIdOf(a.page))}`);
     await expect(b.page.getByLabel("Page title")).toHaveValue("Offline plan");
   });
 });

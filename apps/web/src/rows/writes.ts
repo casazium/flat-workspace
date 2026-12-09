@@ -70,37 +70,83 @@ async function sectionOf(tx: WriteTx, id: string): Promise<Section | undefined> 
 }
 
 /** The sort key after a parent's last page, trashed ones included: a restored page doesn't share a key. */
-async function lastKey(tx: WriteTx, workspaceId: string, parentId: string | null): Promise<string> {
-  const [last] = await tx.getAll<{ key: string }>("SELECT sort_key AS key FROM page WHERE workspace_id = ? AND parent_id IS ? ORDER BY sort_key DESC LIMIT 1", [workspaceId, parentId]);
+async function lastKey(tx: WriteTx, table: "page" | "guest_page", workspaceId: string, parentId: string | null): Promise<string> {
+  const [last] = await tx.getAll<{ key: string }>(`SELECT sort_key AS key FROM ${table} WHERE workspace_id = ? AND parent_id IS ? ORDER BY sort_key DESC LIMIT 1`, [workspaceId, parentId]);
   return keyAfter(last?.key ?? null);
+}
+
+/**
+ * Where the device holds a page (M2 PR 11d): a member's `page` row, or a guest's own `guest_page` row, `user:page`,
+ * which stands for the page in a guest's writes; a device holds one person's rows, so one at most. A guest's device holds no `page` rows, and PowerSync queues nothing for
+ * a row the device doesn't hold, so a guest writes to their own row and the server makes it the same write to the
+ * page, with the same checks. Undefined when the device holds neither.
+ */
+type Held = { table: "page"; rowId: string; workspaceId: string; parentId: string | null } | { table: "guest_page"; rowId: string; workspaceId: string; parentId: string | null; userId: string };
+async function held(tx: WriteTx, id: string): Promise<Held | undefined> {
+  const [page] = await tx.getAll<{ workspaceId: string; parentId: string | null }>("SELECT workspace_id AS workspaceId, parent_id AS parentId FROM page WHERE id = ?", [id]);
+  if (page !== undefined) return { table: "page", rowId: id, ...page };
+  const [guest] = await tx.getAll<{ rowId: string; userId: string; workspaceId: string; parentId: string | null }>(
+    "SELECT id AS rowId, user_id AS userId, workspace_id AS workspaceId, parent_id AS parentId FROM guest_page WHERE page_id = ? LIMIT 1",
+    [id],
+  );
+  return guest === undefined ? undefined : { table: "guest_page", ...guest };
 }
 
 export function pageWrites(db: WriteDb, { now = Date.now, newId = randomId }: WriteOptions = {}): PageWrites {
   const stamp = () => metadata(newId("o"), now());
   // A change to a page the device doesn't hold updates nothing, so nothing is queued.
   const update = (id: string, set: string, values: unknown[]) =>
-    db.writeTransaction(async (tx) => void (await tx.execute(`UPDATE page SET ${set}, _metadata = ? WHERE id = ?`, [...values, stamp(), id])));
+    db.writeTransaction(async (tx) => {
+      const at = await held(tx, id);
+      if (at !== undefined) await tx.execute(`UPDATE ${at.table} SET ${set}, _metadata = ? WHERE id = ?`, [...values, stamp(), at.rowId]);
+    });
   return {
     create: (workspaceId, parentId, section = "workspace") =>
       db.writeTransaction(async (tx) => {
+        const parent = parentId === null ? undefined : await held(tx, parentId);
+        const id = newId("p");
+        if (parent?.table === "guest_page") {
+          // A guest's new page goes under the id its guest row will have on the server, so that row replaces this one in
+          // place. The server takes the level and the person from the session; the page is in the workspace.
+          await tx.execute("INSERT INTO guest_page (id, user_id, page_id, workspace_id, level, parent_id, title, sort_key, _metadata) VALUES (?, ?, ?, ?, 'edit', ?, '', ?, ?)", [
+            `${parent.userId}:${id}`,
+            parent.userId,
+            id,
+            workspaceId,
+            parentId,
+            await lastKey(tx, "guest_page", workspaceId, parentId),
+            stamp(),
+          ]);
+          return id;
+        }
         // Trashed siblings keep their keys, as on the server, so a restored page doesn't share one. Top-level pages of
         // both sections share one order, so a page moved between them later keeps a key no other page has.
         const scope: Section = (parentId === null ? undefined : await sectionOf(tx, parentId)) ?? section;
-        const id = newId("p");
         await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, title, sort_key, _metadata) VALUES (?, ?, ?, ?, '', ?, ?)", [
           id,
           workspaceId,
           parentId,
           scope,
-          await lastKey(tx, workspaceId, parentId),
+          await lastKey(tx, "page", workspaceId, parentId),
           stamp(),
         ]);
         return id;
       }),
     move: (id, parentId, section = "workspace") =>
       db.writeTransaction(async (tx) => {
-        const [page] = await tx.getAll<{ workspaceId: string; parentId: string | null }>("SELECT workspace_id AS workspaceId, parent_id AS parentId FROM page WHERE id = ?", [id]);
+        const page = await held(tx, id);
         if (page === undefined) return;
+        if (page.table === "guest_page") {
+          // A guest's pages are all in the workspace; whether they may put it there is the server's to say.
+          if (parentId === page.parentId) return;
+          const below = (
+            await tx.getAll<{ id: string }>("WITH RECURSIVE down(id) AS (SELECT ? UNION SELECT g.page_id FROM guest_page g JOIN down ON g.parent_id = down.id) SELECT id FROM down", [id])
+          ).map((r) => r.id);
+          if (parentId !== null && below.includes(parentId)) throw new Error("A page can't move inside itself.");
+          const key = await lastKey(tx, "guest_page", page.workspaceId, parentId);
+          await tx.execute("UPDATE guest_page SET parent_id = ?, sort_key = ?, _metadata = ? WHERE id = ?", [parentId, key, stamp(), page.rowId]);
+          return;
+        }
         const from = await sectionOf(tx, id);
         const to = (parentId === null ? undefined : await sectionOf(tx, parentId)) ?? section;
         if (parentId === page.parentId && to === from) return;
@@ -110,7 +156,7 @@ export function pageWrites(db: WriteDb, { now = Date.now, newId = randomId }: Wr
           const shares = await tx.getAll<{ id: string }>(`SELECT id FROM page_share WHERE page_id IN (${below.map(() => "?").join(", ")}) ORDER BY id`, below);
           for (const share of shares) await tx.execute("UPDATE page_share SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), share.id]);
         }
-        const key = await lastKey(tx, page.workspaceId, parentId);
+        const key = await lastKey(tx, "page", page.workspaceId, parentId);
         // PowerSync sends only the columns whose values change, so the scope goes only when it does; the server then
         // rewrites the pages under it.
         await tx.execute("UPDATE page SET parent_id = ?, sort_key = ?, scope = ?, _metadata = ? WHERE id = ?", [parentId, key, to, stamp(), id]);
@@ -184,9 +230,13 @@ export function readQueue(getAll: Read) {
     /** Pages created on this device whose creation hasn't reached the server: apps/sync doesn't know them yet. */
     creating: async (): Promise<Set<string>> =>
       new Set(
-        (await getAll<{ id: string }>("SELECT json_extract(data, '$.id') AS id FROM ps_crud WHERE json_extract(data, '$.type') = 'page' AND json_extract(data, '$.op') = 'PUT'")).map(
-          (r) => r.id,
-        ),
+        (
+          await getAll<{ id: string }>(
+            // A guest's new page is queued as their guest row (M2 PR 11d), which names the page.
+            `SELECT CASE json_extract(data, '$.type') WHEN 'page' THEN json_extract(data, '$.id') ELSE json_extract(data, '$.data.page_id') END AS id
+              FROM ps_crud WHERE json_extract(data, '$.type') IN ('page', 'guest_page') AND json_extract(data, '$.op') = 'PUT'`,
+          )
+        ).map((r) => r.id),
       ),
     /** How many changes are waiting to upload. */
     unsent: async (): Promise<number> => (await getAll<{ n: number }>("SELECT count(*) AS n FROM ps_crud"))[0]?.n ?? 0,

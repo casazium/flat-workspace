@@ -26,6 +26,10 @@ import { describeUnsaved, unsavedReason } from "./unsaved.ts";
  * switch changes only which workspace is read, and works offline. Owners and admins manage members at "/members" (11a),
  * and the app follows the person's own role as their membership row changes. Members and above share workspace pages
  * with guests from the page's share dialog (11b), and move pages, in and out of their Private section too (11c).
+ *
+ * A guest sees the pages shared with them, and the pages under those, from their own `guest_page` rows (11d). They edit,
+ * add pages inside, move and trash only the pages shared with them to edit; their changes are written to those rows,
+ * which the server turns into changes to the pages. They have no top level, no Private section, and can't share.
  */
 /** `local` keeps a copy of each page on this device (step 8); without it, pages load from the server only. */
 /** `signInError`: the code Google sign-in came back with, if it failed (M2 PR 7). */
@@ -89,6 +93,8 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const [member, setMember] = useState(true);
   // Pages made here whose creation hasn't reached the server: apps/sync can't open their bodies yet.
   const [creating, setCreating] = useState<ReadonlySet<string>>(new Set());
+  // The pages a guest may edit (M2 PR 11d); members edit every workspace page.
+  const [editable, setEditable] = useState<ReadonlySet<string>>(new Set());
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   // Signing out would delete this many changes that haven't reached the server; null when not asked.
   const [unsent, setUnsent] = useState<number | null>(null);
@@ -185,7 +191,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     if (rows === null || userId === null || workspaceId === null) return;
     let live = true;
     const read = async () => {
-      const [list, mine, people, gone, all, made, refused, everyone] = await Promise.all([
+      const [list, mine, people, gone, all, made, refused, everyone, mayEdit] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
         rows.people(workspaceId),
@@ -194,6 +200,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
         rows.creating(),
         rows.unsaved(),
         rows.members(workspaceId),
+        rows.editable(workspaceId),
       ]);
       if (!live) return;
       const current = all.find((w) => w.id === workspaceId);
@@ -205,6 +212,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       setPrivatePages(mine);
       setWorkspaces(all);
       setCreating(made);
+      setEditable(mayEdit);
       setUnsaved(refused);
       refs.setMembers(people);
       if (gone !== null) setTrash(gone);
@@ -404,8 +412,10 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     );
   }
 
-  // Guests read here; their writes go through their own guest_page rows, with their view of the sidebar (PR 11).
-  const writer = load.role !== "guest";
+  // Members and above edit every workspace page; a guest only those shared with them to edit, through their own rows.
+  const guest = load.role === "guest";
+  const writer = !guest;
+  const canEdit = (id: string) => writer || editable.has(id);
   const openPrivate = selected === null ? undefined : privatePages.find((p) => p.id === selected);
   const open = selected === null ? undefined : (pages.find((p) => p.id === selected) ?? openPrivate);
   const waiting = selected !== null && open === undefined && !synced;
@@ -442,7 +452,13 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             + New page
           </button>
         ) : null}
-        <PageList nodes={pageTree(pages)} selected={selected} navigate={navigate} {...(writer ? { onAdd: (id: string) => newPage(id) } : {})} />
+        {guest ? (
+          <section className="shared" aria-label="Shared with you">
+            <h2>Shared with you</h2>
+            {pages.length === 0 && (synced || load.offline === true) ? <p className="hint">Nothing in this workspace is shared with you yet.</p> : null}
+          </section>
+        ) : null}
+        <PageList nodes={pageTree(pages)} selected={selected} navigate={navigate} onAdd={(id: string) => newPage(id)} canAdd={canEdit} />
         {writer ? (
           <section className="private" aria-label="Private">
             <h2>
@@ -456,11 +472,9 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
           </section>
         ) : null}
         <footer>
-          {writer ? (
-            <button type="button" className="link" onClick={showTrash} aria-expanded={trash !== null}>
-              Trash
-            </button>
-          ) : null}
+          <button type="button" className="link" onClick={showTrash} aria-expanded={trash !== null}>
+            Trash
+          </button>
           {manager ? (
             <a
               href={MEMBERS_PATH}
@@ -515,9 +529,13 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
               <li key={page.id}>
                 <span>{pageTitle(page)}</span>
                 {page.private ? <span className="tag">Private</span> : null}
-                <button type="button" className="link" onClick={restore(page.id)}>
-                  Restore
-                </button>
+                {canEdit(page.id) ? (
+                  <button type="button" className="link" onClick={restore(page.id)}>
+                    Restore
+                  </button>
+                ) : (
+                  <span className="tag">View only</span>
+                )}
               </li>
             ))}
           </ul>
@@ -544,7 +562,17 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             <p className="empty">Only the workspace's owners and admins manage its members.</p>
           )
         ) : selected === null ? (
-          <p className="empty">{pages.length === 0 ? (synced || load.offline === true ? "No pages yet. Create one to start writing." : "Loading pages…") : "Pick a page, or create a new one."}</p>
+          <p className="empty">
+            {pages.length === 0
+              ? synced || load.offline === true
+                ? guest
+                  ? "Nothing in this workspace is shared with you yet. Pages appear here once someone shares one."
+                  : "No pages yet. Create one to start writing."
+                : "Loading pages…"
+              : guest
+                ? "Pick a page shared with you."
+                : "Pick a page, or create a new one."}
+          </p>
         ) : waiting ? (
           <p className="empty">Opening…</p>
         ) : open === undefined ? (
@@ -555,7 +583,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             page={open}
             connect={connect}
             refs={refs}
-            writer={writer}
+            writer={canEdit(open.id)}
             creating={creating.has(open.id)}
             private={open === openPrivate}
             openPage={(id) => navigate(pagePath(id))}
@@ -571,7 +599,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
                   },
                 }
               : {})}
-            {...(writer
+            {...(canEdit(open.id)
               ? {
                   onMove: () => {
                     setSharing(null);
@@ -586,7 +614,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             })}
           />
         )}
-        {open !== undefined && moving === open.id && subtree !== null && writer ? (
+        {open !== undefined && moving === open.id && subtree !== null && canEdit(open.id) ? (
           <MoveDialog
             page={open}
             section={open === openPrivate ? "private" : "workspace"}
@@ -606,6 +634,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
               })()
             }
             onClose={() => setMoving(null)}
+            {...(guest ? { editable } : {})}
           />
         ) : null}
         {open !== undefined && sharing === open.id && open !== openPrivate && writer ? (
@@ -627,7 +656,20 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
 
 const workspaceName = (w: Pick<WorkspaceRow, "name">): string => (w.name.trim() === "" ? "Untitled workspace" : w.name);
 
-function PageList({ nodes, selected, navigate, onAdd }: { nodes: PageNode[]; selected: string | null; navigate: (path: string) => void; onAdd?: (parentId: string) => () => void }) {
+/** `canAdd`: whether a page takes new pages inside it, where `onAdd` is given; every page does unless it says. */
+function PageList({
+  nodes,
+  selected,
+  navigate,
+  onAdd,
+  canAdd = () => true,
+}: {
+  nodes: PageNode[];
+  selected: string | null;
+  navigate: (path: string) => void;
+  onAdd?: (parentId: string) => () => void;
+  canAdd?: (id: string) => boolean;
+}) {
   if (nodes.length === 0) return null;
   return (
     <ul>
@@ -645,13 +687,13 @@ function PageList({ nodes, selected, navigate, onAdd }: { nodes: PageNode[]; sel
               {page.icon === null ? null : <span className="icon">{page.icon}</span>}
               {pageTitle(page)}
             </a>
-            {onAdd === undefined ? null : (
+            {onAdd === undefined || !canAdd(page.id) ? null : (
               <button type="button" className="add" aria-label={`New page inside ${pageTitle(page)}`} onClick={onAdd(page.id)}>
                 +
               </button>
             )}
           </span>
-          <PageList nodes={children} selected={selected} navigate={navigate} {...(onAdd === undefined ? {} : { onAdd })} />
+          <PageList nodes={children} selected={selected} navigate={navigate} canAdd={canAdd} {...(onAdd === undefined ? {} : { onAdd })} />
         </li>
       ))}
     </ul>

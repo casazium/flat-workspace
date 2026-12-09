@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sqliteRows, type FakeRows } from "./testing.ts";
 
 /** The app's queries on real SQLite (node:sqlite), over tables shaped as PowerSync's views. */
-type PageRow = { id: string; workspace_id?: string; parent_id?: string | null; scope?: string; title?: string | null; icon?: string | null; sort_key?: string | null; trashed_at?: string | null };
+type PageRow = { id: string; level?: string; workspace_id?: string; parent_id?: string | null; scope?: string; title?: string | null; icon?: string | null; sort_key?: string | null; trashed_at?: string | null };
 const addPage = (rows: FakeRows, p: PageRow) =>
   rows.put("page", { workspace_id: "w_1", parent_id: null, scope: "workspace", title: "T", icon: null, sort_key: "a", trashed_at: null, created_by: "u_1", ...p });
 const addGuestPage = (rows: FakeRows, p: PageRow & { page_id: string }) =>
@@ -440,5 +440,86 @@ describe("edge cases, moves", () => {
     addPage(rows, { id: "p_y", parent_id: "p_x" });
     expect(await rows.subtree("p_solo")).toEqual([{ id: "p_solo", createdBy: "u_1", shares: 0 }]);
     expect((await rows.subtree("p_x")).map((r) => r.id)).toEqual(["p_x", "p_y"]);
+  });
+});
+
+/** A guest's own pages (M2 PR 11d): what they may edit, what a trash hides, and what moves with a page. */
+describe("positive, guests", () => {
+  it("lists the pages a guest may edit in a workspace: their own rows at the edit level", async () => {
+    const rows = sqliteRows();
+    addGuestPage(rows, { id: "u_g:p_e", page_id: "p_e", level: "edit" });
+    addGuestPage(rows, { id: "u_g:p_v", page_id: "p_v", level: "view" });
+    addGuestPage(rows, { id: "u_g:p_t", page_id: "p_t", level: "edit", trashed_at: "2026-12-01T00:00:00Z" });
+    addGuestPage(rows, { id: "u_g:p_o", page_id: "p_o", level: "edit", workspace_id: "w_2" });
+    // A trashed page is still theirs to restore; another workspace's isn't this one's.
+    expect(await rows.editable("w_1")).toEqual(new Set(["p_e", "p_t"]));
+    expect(await rows.editable("w_2")).toEqual(new Set(["p_o"]));
+  });
+
+  it("leaves out every page under a guest's trashed page before the server's trash of them arrives, and brings them back on restore", async () => {
+    const rows = sqliteRows();
+    addGuestPage(rows, { id: "u_g:p_s", page_id: "p_s", sort_key: "a" });
+    addGuestPage(rows, { id: "u_g:p_a", page_id: "p_a", parent_id: "p_s", sort_key: "b" });
+    addGuestPage(rows, { id: "u_g:p_b", page_id: "p_b", parent_id: "p_a", sort_key: "c" });
+    addGuestPage(rows, { id: "u_g:p_o", page_id: "p_o", sort_key: "d" });
+    await rows.writes.trash("p_a");
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_s", "p_o"]);
+    expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["p_a"]);
+    await rows.writes.restore("p_a");
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_s", "p_a", "p_b", "p_o"]);
+  });
+
+  it("gives a guest's page and every page under it, with no creator or shares on the device", async () => {
+    const rows = sqliteRows();
+    addGuestPage(rows, { id: "u_g:p_s", page_id: "p_s" });
+    addGuestPage(rows, { id: "u_g:p_a", page_id: "p_a", parent_id: "p_s" });
+    addGuestPage(rows, { id: "u_g:p_b", page_id: "p_b", parent_id: "p_a" });
+    addGuestPage(rows, { id: "u_g:p_o", page_id: "p_o" });
+    expect(await rows.subtree("p_s")).toEqual([
+      { id: "p_a", createdBy: null, shares: 0 },
+      { id: "p_b", createdBy: null, shares: 0 },
+      { id: "p_s", createdBy: null, shares: 0 },
+    ]);
+  });
+});
+
+describe("negative, guests", () => {
+  it("lists no pages a member may edit by guest rows, and none at all for a workspace with none", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_m" });
+    // A guest row left for a page the device also holds as a page row (a role changed to member) isn't a guest's page.
+    addGuestPage(rows, { id: "u_g:p_m", page_id: "p_m", level: "edit" });
+    expect(await rows.editable("w_1")).toEqual(new Set());
+    expect(await rows.editable("w_none")).toEqual(new Set());
+    expect(await rows.subtree("p_m")).toEqual([{ id: "p_m", createdBy: "u_1", shares: 0 }]);
+  });
+
+  it("keeps a guest's trash from hiding a page row's subpages, or another workspace's pages", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_m", sort_key: "a" });
+    addGuestPage(rows, { id: "u_g:p_t", page_id: "p_t", trashed_at: "2026-12-01T00:00:00Z" });
+    addGuestPage(rows, { id: "u_g:p_u", page_id: "p_u", parent_id: "p_t", workspace_id: "w_2" });
+    addPage(rows, { id: "p_under", parent_id: "p_m", sort_key: "b" });
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_m", "p_under"]);
+    expect((await rows.pages("w_2")).map((p) => p.id)).toEqual(["p_u"]);
+  });
+});
+
+describe("edge cases, guests", () => {
+  it("ends a guest's trash and subtree where their rows' parents loop", async () => {
+    const rows = sqliteRows();
+    addGuestPage(rows, { id: "u_g:p_1", page_id: "p_1", parent_id: "p_2", trashed_at: "2026-12-01T00:00:00Z" });
+    addGuestPage(rows, { id: "u_g:p_2", page_id: "p_2", parent_id: "p_1" });
+    addGuestPage(rows, { id: "u_g:p_x", page_id: "p_x" });
+    expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_x"]);
+    expect((await rows.subtree("p_1")).map((r) => r.id)).toEqual(["p_1", "p_2"]);
+  });
+
+  it("reads a workspace whose guest has only view rows as nothing to edit, and an empty device the same", async () => {
+    const rows = sqliteRows();
+    expect(await rows.editable("w_1")).toEqual(new Set());
+    addGuestPage(rows, { id: "u_g:p_v", page_id: "p_v" });
+    expect(await rows.editable("w_1")).toEqual(new Set());
+    expect(await rows.subtree("p_none")).toEqual([]);
   });
 });

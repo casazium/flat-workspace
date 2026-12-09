@@ -108,7 +108,7 @@ describe("positive", () => {
     expect(visited).toEqual(["/p/p_b"]);
   });
 
-  it("shows a guest the pages shared with them, read-only, with nothing to create or trash", async () => {
+  it("shows a guest the pages shared with them, read-only, with nothing to create or trash (they may look in the trash)", async () => {
     const { api, made } = setup(undefined, { path: "/p/p_a", account: GUEST });
     const title = (await screen.findByLabelText("Page title")) as HTMLInputElement;
     expect(title.readOnly).toBe(true);
@@ -116,7 +116,8 @@ describe("positive", () => {
     expect(screen.queryByRole("button", { name: "+ New page" })).toBeNull();
     expect(screen.queryByRole("button", { name: /New page inside/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Move to trash" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Trash" })).toBeNull();
+    expect(screen.getByRole("region", { name: "Shared with you" })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Private" })).toBeNull();
     expect(made.map((c) => c.pageId)).toEqual(["p_a"]);
     fireEvent.change(title, { target: { value: "Mine now" } });
     fireEvent.blur(title);

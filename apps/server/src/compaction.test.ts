@@ -197,7 +197,10 @@ describe("positive", () => {
   it("ordinary editing sticks behind the workspace's row, and the nightly sequence brings first sync back to one operation per row", async () => {
     const { ws, owner, page, bucket } = await workspace("edits");
     for (let i = 1; i <= 1_200; i++) await app.query("UPDATE app.page SET title = $2 WHERE id = $1", [page, `title ${i}`]);
-    const before = await statsOnce(bucket, (s) => s.operations >= 1_200);
+    // The workspace's, member's and page's first PUTs, then the 1,200 edits: wait for all of them, since a slow runner
+    // can still be replicating the last few when the count first passes 1,200.
+    const before = await statsOnce(bucket, (s) => s.operations >= 1_203);
+    expect(before.operations).toBe(1_203);
     expect(await downloadCount(owner, bucket)).toBeGreaterThanOrEqual(1_200);
 
     // Compaction alone: the old PUTs become MOVEs, but they follow the workspace's row, so none are folded.

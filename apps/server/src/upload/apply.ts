@@ -7,6 +7,7 @@ import {
   guestUpdate,
   MAX_GUEST_ROWS_PER_CHANGE,
   pageAccess,
+  viewAfter,
   viewOf,
   visibleMembers,
   type AccessView,
@@ -113,8 +114,8 @@ async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Ch
   const verdict = authorize(w.view, actor, change);
   if (!verdict.ok) throw new Refusal(verdict.code, verdict.reason);
   const affected = affectedPages(w.view, change);
-  const next = applyChange(w.world, actor, change, stamp);
-  const nextView = viewOf(next);
+  const next = applyChange(w.world, actor, change, stamp, w.view);
+  const nextView = viewAfter(w.view, next, change);
   for (const id of affected) w.touched.add(id);
   if (change.kind === "createPage") w.touched.add(change.page.id);
   if (change.kind === "deletePage") for (const id of affected) w.deleted.add(id);

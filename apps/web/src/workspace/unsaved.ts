@@ -11,6 +11,12 @@ const quoted = (text: string) => `â€œ${text.trim() === "" ? "Untitled" : text}â€
 
 const ROLE_WORDS: Record<string, string> = { owner: "an owner", admin: "an admin", member: "a member", guest: "a guest" };
 
+/**
+ * A guest's change to their own row, `user:page`, is a change to the page (M2 PR 11d), and reads as one. The derived
+ * columns a new row carries (the person, the page, the level) say nothing the words use.
+ */
+const asPage = (u: Unsaved): Unsaved => ({ ...u, table: "page", rowId: u.rowId.slice(u.rowId.indexOf(":") + 1) });
+
 /** A membership's or share's row id is `user_id:rest`; the person is before the first colon. */
 const personOf = (rowId: string): string => rowId.slice(0, Math.max(rowId.indexOf(":"), 0));
 const pageOfShare = (rowId: string): string => rowId.slice(rowId.indexOf(":") + 1);
@@ -20,6 +26,7 @@ const pageOfShare = (rowId: string): string => rowId.slice(rowId.indexOf(":") + 
  * 11a); one the device no longer holds is "a page" or "someone".
  */
 export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | undefined, nameOf: (userId: string) => string | undefined = () => undefined): string {
+  if (u.table === "guest_page") return describeUnsaved(asPage(u), titleOf, nameOf);
   const who = u.table === "workspace_member" || u.table === "page_share" ? nameOf(personOf(u.rowId)) : undefined;
   const person = who === undefined || who.trim() === "" ? "someone" : who;
   if (u.table === "page_share") {
@@ -78,6 +85,7 @@ const isMove = (u: Unsaved): boolean => u.table === "page" && u.op === "PATCH" &
 
 /** Why the server refused it, in words; a status this app doesn't know says so. */
 export function unsavedReason(u: Unsaved): string {
+  if (u.table === "guest_page") return unsavedReason(asPage(u));
   if (u.table === "workspace_member" && Object.hasOwn(MEMBER_REASONS, u.status)) return MEMBER_REASONS[u.status]!;
   if (u.table === "page_share" && Object.hasOwn(SHARE_REASONS, u.status)) return SHARE_REASONS[u.status]!;
   // A refused move has many possible reasons, and the server's own words say which (M2 PR 11c).

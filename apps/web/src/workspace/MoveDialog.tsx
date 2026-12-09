@@ -11,6 +11,9 @@ import { pageTitle, pageTree, type PageNode } from "./tree.ts";
  *
  * Into Private, only what the server would refuse anyway is closed here: a page someone else made, or with a page
  * made by someone else under it. Shares don't close it: the move stops them first, and the dialog says so.
+ *
+ * A guest (M2 PR 11d) has no top level and no Private section: their page can go only inside a page they can edit, so
+ * `editable` lists those, and the others show, closed, as "view only" to keep the tree readable.
  */
 export type MoveDialogProps = {
   page: Page;
@@ -27,6 +30,8 @@ export type MoveDialogProps = {
   shares: number;
   onMove: (parentId: string | null, section: Section) => void;
   onClose: () => void;
+  /** For a guest: the pages they can edit, the only places their page can go. */
+  editable?: ReadonlySet<string>;
 };
 
 /** Option text collapses spaces, so pages are indented with no-break spaces. A place in a select: the section, then the parent's id, or nothing for the top. */
@@ -36,25 +41,26 @@ function readPlace(value: string): { section: Section; parentId: string | null }
   return { section: value.slice(0, at) === "private" ? "private" : "workspace", parentId: value.slice(at + 1) === "" ? null : value.slice(at + 1) };
 }
 
-type Place = { value: string; label: string; disabled: boolean };
+type Place = { value: string; label: string; disabled: boolean; viewOnly?: boolean };
 
-export function MoveDialog({ page, section, pages, privatePages, below, notPrivate, shares, onMove, onClose }: MoveDialogProps) {
+export function MoveDialog({ page, section, pages, privatePages, below, notPrivate, shares, onMove, onClose, editable }: MoveDialogProps) {
   const here = placeOf(section, page.parentId);
   const closed = (to: Section) => to === "private" && section === "workspace" && notPrivate !== null;
   const places = (to: Section, list: readonly Page[]): Place[] => {
-    const out: Place[] = [{ value: placeOf(to, null), label: to === "private" ? "Top of Private" : "Top of the workspace", disabled: false }];
+    const out: Place[] = editable === undefined ? [{ value: placeOf(to, null), label: to === "private" ? "Top of Private" : "Top of the workspace", disabled: false }] : [];
     const walk = (nodes: PageNode[], depth: number) => {
       for (const { page: p, children } of nodes) {
         if (below.has(p.id)) continue;
-        out.push({ value: placeOf(to, p.id), label: `${"\u00a0\u00a0\u00a0".repeat(depth + 1)}${pageTitle(p)}`, disabled: false });
+        const viewOnly = editable !== undefined && !editable.has(p.id);
+        out.push({ value: placeOf(to, p.id), label: `${"\u00a0\u00a0\u00a0".repeat(depth + (editable === undefined ? 1 : 0))}${pageTitle(p)}`, disabled: false, viewOnly });
         walk(children, depth + 1);
       }
     };
     walk(pageTree(list), 0);
-    return out.map((o) => ({ ...o, disabled: o.value === here || closed(to) }));
+    return out.map((o) => ({ ...o, disabled: o.value === here || closed(to) || o.viewOnly === true }));
   };
   const workspace = places("workspace", pages);
-  const mine = places("private", privatePages);
+  const mine = editable === undefined ? places("private", privatePages) : [];
   const open = [...workspace, ...mine].filter((o) => !o.disabled);
   const [chosen, setChosen] = useState<string | null>(null);
   // The choice may have closed since (the pages changed); the first open place stands in.
@@ -77,16 +83,18 @@ export function MoveDialog({ page, section, pages, privatePages, below, notPriva
                 ["Workspace", workspace],
                 ["Private", mine],
               ] as const
-            ).map(([group, list]) => (
-              <optgroup key={group} label={group}>
-                {list.map((o) => (
-                  <option key={o.value} value={o.value} disabled={o.disabled}>
-                    {o.label}
-                    {o.value === here ? " (here now)" : ""}
-                  </option>
-                ))}
-              </optgroup>
-            ))}
+            )
+              .filter(([, list]) => list.length > 0)
+              .map(([group, list]) => (
+                <optgroup key={group} label={group}>
+                  {list.map((o) => (
+                    <option key={o.value} value={o.value} disabled={o.disabled}>
+                      {o.label}
+                      {o.value === here ? " (here now)" : o.viewOnly === true ? " (view only)" : ""}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
           </select>
         </label>
       )}

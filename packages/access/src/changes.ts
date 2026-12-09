@@ -1,3 +1,4 @@
+import { PageMap } from "./pagemap.ts";
 import { isWithin, pageAccess, subtree } from "./pages.ts";
 import { MAX_WORKSPACES_PER_USER, may, roleChange } from "./roles.ts";
 import type { Level, Link, Member, Page, Role, Scope, Share } from "./types.ts";
@@ -199,20 +200,22 @@ export function authorize(view: AccessView, actor: string, change: Change): Verd
 /**
  * The world after an authorized change. `now` stamps the trash: trashing a page stamps it and every
  * untrashed page under it alike, and restoring brings back the pages with the same stamp, as M1 does.
+ * `view` must read `world`; a caller that already holds one passes it, saving a pass over every page.
  */
-export function applyChange(world: World, actor: string, change: Change, now: string): World {
-  const view = viewOf(world);
-  const pages = new Map(world.pages);
+export function applyChange(world: World, actor: string, change: Change, now: string, view: AccessView = viewOf(world)): World {
+  // Only the pages this change touches; the rest are shared with `world` (pagemap.ts).
+  const edits = new Map<string, Page | null>();
+  const pageOf = (id: string): Page | undefined => (edits.has(id) ? (edits.get(id) ?? undefined) : world.pages.get(id));
   let shares: readonly Share[] = world.shares;
   let members: readonly Member[] = world.members;
   const links = new Map(world.links);
   const linksOff = new Set(world.linksOff);
-  const edit = (id: string, patch: Partial<Page>): void => void pages.set(id, { ...pages.get(id)!, ...patch });
+  const edit = (id: string, patch: Partial<Page>): void => void edits.set(id, { ...pageOf(id)!, ...patch });
 
   switch (change.kind) {
     case "createPage": {
       const p = change.page;
-      pages.set(p.id, { id: p.id, workspaceId: p.workspaceId, scope: p.scope, ownerId: p.scope === "private" ? actor : null, createdBy: actor, parentId: p.parentId, title: p.title, icon: p.icon ?? null, sortKey: p.sortKey, trashedAt: null });
+      edits.set(p.id, { id: p.id, workspaceId: p.workspaceId, scope: p.scope, ownerId: p.scope === "private" ? actor : null, createdBy: actor, parentId: p.parentId, title: p.title, icon: p.icon ?? null, sortKey: p.sortKey, trashedAt: null });
       break;
     }
     case "updatePage": {
@@ -224,11 +227,11 @@ export function applyChange(world: World, actor: string, change: Change, now: st
       break;
     }
     case "trashPage":
-      for (const id of subtree(view, change.id)) if (pages.get(id)!.trashedAt === null) edit(id, { trashedAt: now });
+      for (const id of subtree(view, change.id)) if (pageOf(id)!.trashedAt === null) edit(id, { trashedAt: now });
       break;
     case "restorePage": {
-      const stamp = pages.get(change.id)!.trashedAt;
-      for (const id of subtree(view, change.id)) if (pages.get(id)!.trashedAt === stamp) edit(id, { trashedAt: null });
+      const stamp = pageOf(change.id)!.trashedAt;
+      for (const id of subtree(view, change.id)) if (pageOf(id)!.trashedAt === stamp) edit(id, { trashedAt: null });
       break;
     }
     case "movePage": {
@@ -240,7 +243,7 @@ export function applyChange(world: World, actor: string, change: Change, now: st
     }
     case "deletePage": {
       const ids = new Set(subtree(view, change.id));
-      for (const id of ids) pages.delete(id);
+      for (const id of ids) edits.set(id, null);
       shares = shares.filter((s) => !ids.has(s.pageId));
       for (const l of [...links.values()]) if (ids.has(l.pageId)) links.delete(l.id);
       break;
@@ -265,7 +268,7 @@ export function applyChange(world: World, actor: string, change: Change, now: st
       break;
     }
     case "createLink": {
-      const page = pages.get(change.pageId)!;
+      const page = pageOf(change.pageId)!;
       const link: Link = { id: change.id, pageId: page.id, workspaceId: page.workspaceId, createdBy: actor, revoked: false };
       links.set(link.id, link);
       break;
@@ -278,7 +281,7 @@ export function applyChange(world: World, actor: string, change: Change, now: st
       else linksOff.add(change.workspaceId);
       break;
   }
-  return { pages, shares, members, links, linksOff };
+  return { pages: PageMap.of(world.pages, edits), shares, members, links, linksOff };
 }
 
 /**
