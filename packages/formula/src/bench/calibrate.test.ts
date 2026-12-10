@@ -27,6 +27,7 @@ import {
   type Units,
 } from "./calibrate.ts";
 import { GENERATORS, measure, TEXT_SHAPES } from "./generators.ts";
+import { BENCH_TEST_TIMEOUT_MS } from "../testing.ts";
 
 const units = (partial: Partial<Record<FuelKind, number>>): Units => ({ ...(Object.fromEntries(FUEL_KINDS.map((kind) => [kind, 0])) as Record<FuelKind, number>), ...partial });
 const nsOf = (partial: Partial<Record<FuelKind, number>>) => units(partial) as Record<FuelKind, number>;
@@ -71,7 +72,7 @@ describe("fuel calibration", () => {
       const rollup = pairUnits(MICRO_SPECS.find((spec) => spec.kind === "rollupRow")!).a.units;
       const expected = { ...truth, cell: truth.cell + truth.node, rollupRow: truth.rollupRow - truth.node / rollup.rollupRow };
       for (const kind of FUEL_KINDS) expect([kind, ns[kind]]).toEqual([kind, expect.closeTo(expected[kind], 6)]);
-    }, 120_000);
+    }, BENCH_TEST_TIMEOUT_MS);
 
     it("prices each kind from its worst pair, after taking out kinds priced before it", () => {
       const results = [
