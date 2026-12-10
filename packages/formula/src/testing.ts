@@ -161,3 +161,10 @@ export function platformDifferences(): PlatformDifferences {
   }
   return found;
 }
+
+/**
+ * The time limit for the fuel benchmark's long checks (src/bench), in ms. On a loaded GitHub-hosted runner they ran
+ * past the earlier 120 s and timed out twice on 2026-12-10. The checks are exact, so a slow runner can only make them
+ * late, not wrong; the limit is there to catch a check that hangs.
+ */
+export const BENCH_TEST_TIMEOUT_MS = 300_000;

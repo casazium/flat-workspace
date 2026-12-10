@@ -19,7 +19,11 @@ import {
 } from "@workspace/access";
 import type pg from "pg";
 import { linkChanges, memberChange, namedLink, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, target, toChanges, workspaceChange } from "./changes.ts";
-import type { Op, Upload } from "./parse.ts";
+import { applyDatabaseOp, databaseNames, MAX_ROWS } from "./databases.ts";
+import { isDatabaseTable, type DatabaseTable, type Op, type Table, type Upload } from "./parse.ts";
+
+/** An operation on pages, shares, memberships, links or workspaces: everything `packages/access` decides. */
+type PageOp = Op & { table: Exclude<Table, DatabaseTable> };
 import { flush, guestRowsOf, guestTotals, linksTaken, loadWorld, lockWorkspaces, scopeOf } from "./store.ts";
 
 /**
@@ -31,8 +35,9 @@ import { flush, guestRowsOf, guestTotals, linksTaken, loadWorld, lockWorkspaces,
  * Per operation, in order: the ledger (a retry returns the first result), the clock and expiry, a failed earlier
  * operation on the same row, then permission and the guest table's caps.
  */
-export type Status = "applied" | "duplicate" | "expired" | "skipped:dependency" | `rejected:${Code | "clock" | "payload_mismatch"}`;
-export type Result = { opId: string; status: Status; originalStatus?: Status; reason?: string };
+export type Status = "applied" | "duplicate" | "conflict" | "expired" | "skipped:dependency" | `rejected:${Code | "clock" | "payload_mismatch"}`;
+/** `rev`: a formula definition's revision after the write, or the server's current one after a conflict (formula-write-contract.md §3). */
+export type Result = { opId: string; status: Status; originalStatus?: Status; reason?: string; rev?: number };
 
 /** Older operations are `expired`: the ledger keeps entries for LEDGER_DAYS, so nothing that old may be applied. */
 export const MAX_AGE_MS = 30 * 86_400_000;
@@ -41,8 +46,11 @@ export const MAX_SKEW_MS = 5 * 60_000;
 
 export type ApplyOptions = { now?: number };
 
-/** What an upload did, for the route's logs and the query-count test. */
-export type Applied = { results: Result[]; queries: number };
+/**
+ * What an upload did, for the route's logs and the query-count test. `rowWrites`: operations applied to databases'
+ * tables and rows, which the route counts toward a compaction after bulk writes (compaction.ts).
+ */
+export type Applied = { results: Result[]; queries: number; rowWrites: number };
 
 /** Counts queries on a client, so tests can hold the upload to a fixed number of round trips. */
 function counting(client: pg.PoolClient): { db: pg.ClientBase; count: () => number } {
@@ -60,7 +68,8 @@ function counting(client: pg.PoolClient): { db: pg.ClientBase; count: () => numb
 class Working {
   world: World;
   view: AccessView;
-  readonly before: World;
+  /** What Postgres holds: the loaded world, then what the last write-out left there. */
+  before: World;
   readonly deleted = new Set<string>();
   readonly touched = new Set<string>();
   readonly recheck = new Set<string>();
@@ -78,6 +87,19 @@ class Working {
     this.before = world;
     this.view = viewOf(world);
   }
+}
+
+/**
+ * Writes the page changes made so far, so a database operation that follows finds the pages it names in Postgres (M3
+ * PR 2). An upload with no database operations writes once, at the end, as before.
+ */
+async function writeOut(db: pg.ClientBase, w: Working): Promise<void> {
+  if (w.world === w.before) return;
+  await flush(db, { before: w.before, after: w.world, deleted: w.deleted, touched: w.touched, guestBefore: w.guestBefore, guestAfter: w.guestAfter, recheck: w.recheck, tokens: w.tokens });
+  w.before = w.world;
+  for (const set of [w.deleted, w.touched, w.recheck]) set.clear();
+  w.guestBefore.clear();
+  for (const [k, v] of w.guestAfter) w.guestBefore.set(k, v);
 }
 
 /** Saved so a refused operation can be undone in memory. */
@@ -187,7 +209,7 @@ function visibleLink(w: Working, actor: string, linkId: string) {
 }
 
 /** The changes an operation makes, from whichever table it writes. */
-function changesOf(w: Working, actor: string, op: Op): Change[] {
+function changesOf(w: Working, actor: string, op: PageOp): Change[] {
   switch (op.table) {
     case "page":
     case "guest_page":
@@ -217,7 +239,7 @@ function changesOf(w: Working, actor: string, op: Op): Change[] {
   }
 }
 
-async function applyOp(db: pg.ClientBase, w: Working, actor: string, op: Op, taken: ReadonlySet<string>, links: LinksTaken, stamp: string): Promise<Result> {
+async function applyOp(db: pg.ClientBase, w: Working, actor: string, op: PageOp, taken: ReadonlySet<string>, links: LinksTaken, stamp: string): Promise<Result> {
   const saved = mark(w);
   try {
     const changes = changesOf(w, actor, op);
@@ -228,6 +250,10 @@ async function applyOp(db: pg.ClientBase, w: Working, actor: string, op: Op, tak
       }
       if (change.kind === "createPage" && w.view.page(change.page.id) && pageAccess(w.view, actor, change.page.id) === "none") {
         throw new Refusal("not_found", `page ${change.page.id} not found`);
+      }
+      // A database's rows are its pages of kind row, trashed ones included: they come back with their values.
+      if (change.kind === "createPage" && change.page.kind === "row" && change.page.parentId !== null && w.view.children(change.page.parentId).length >= MAX_ROWS) {
+        throw new Refusal("too_large", `a database has at most ${MAX_ROWS} rows`);
       }
       // A link id, or a token, in use anywhere: in this workspace authorize says so; elsewhere the writer can't know.
       if (change.kind === "createLink" && !w.view.link(change.id) && (links.ids.has(change.id) || links.hashes.has(w.tokens.get(change.id) ?? ""))) {
@@ -246,10 +272,39 @@ async function applyOp(db: pg.ClientBase, w: Working, actor: string, op: Op, tak
   }
 }
 
+/** What this upload's earlier operations did, for a formula edit that continues one of them (`afterOpId`). */
+type Earlier = Map<string, { status: Status; rev: number | null }>;
+
+/**
+ * Applies an operation on a database's tables in a savepoint, after writing out the page changes before it. A refusal
+ * rolls back to the savepoint; so does a value Postgres refuses (classes 22 and 23), which is the writer's to fix.
+ */
+async function applyDatabase(db: pg.ClientBase, w: Working, actor: string, installId: string, op: Op & { table: DatabaseTable }, earlier: Earlier): Promise<Result> {
+  await writeOut(db, w);
+  await db.query("SAVEPOINT database_op");
+  try {
+    const outcome = await applyDatabaseOp({ db, actor, installId, view: w.view, earlier }, op);
+    await db.query("RELEASE SAVEPOINT database_op");
+    return { opId: op.opId, status: outcome.status, ...(outcome.rev === undefined ? {} : { rev: outcome.rev }) };
+  } catch (error) {
+    await db.query("ROLLBACK TO SAVEPOINT database_op");
+    if (error instanceof Refusal) return { opId: op.opId, status: `rejected:${error.code}`, reason: error.message };
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" && /^2[23]/.test(code)) return { opId: op.opId, status: "rejected:invalid", reason: (error as Error).message };
+    throw error;
+  }
+}
+
 /** Link ids and token hashes already stored, anywhere. */
 type LinksTaken = { ids: ReadonlySet<string>; hashes: ReadonlySet<string> };
 
 const rowKey = (op: Op) => `${op.table}\u0000${op.id}`;
+/**
+ * What an operation writes, so a later one that touches what an earlier one failed to write is skipped: a row, or
+ * for a cell edit, each of its cells (decision 0046), so a refused cell doesn't hold back the row's other cells.
+ */
+const keysOf = (op: Op): string[] => (op.table === "row_values" && op.op === "PATCH" && op.props !== undefined ? op.props.map((p) => `${rowKey(op)}#${p}`) : [rowKey(op)]);
+const touchesFailed = (op: Op, failed: ReadonlySet<string>): boolean => failed.has(rowKey(op)) || keysOf(op).some((k) => failed.has(k));
 
 /**
  * Applies an upload for a user. Always returns one result per operation; throws only for errors the client should
@@ -260,12 +315,13 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
   const { db, count } = counting(client);
   try {
     await db.query("BEGIN");
-    const named = upload.ops.flatMap((op) => namedPage(op) ?? []);
+    const databaseOps = upload.ops.filter((op) => isDatabaseTable(op.table)).map(databaseNames);
+    const named = [...upload.ops.flatMap((op) => namedPage(op) ?? []), ...databaseOps.flatMap((n) => n.pages)];
     const created = upload.ops.flatMap((op) => {
       const workspace = namedWorkspace(op) ?? (op.op === "PUT" ? op.data["workspace_id"] : undefined);
       return typeof workspace === "string" ? [workspace] : [];
     });
-    const { workspaces, taken } = await scopeOf(db, actor, named, created, upload.ops.flatMap((op) => namedLink(op) ?? []));
+    const { workspaces, taken } = await scopeOf(db, actor, named, created, upload.ops.flatMap((op) => namedLink(op) ?? []), databaseOps.flatMap((n) => n.rows));
     await lockWorkspaces(db, workspaces);
 
     // The ledger: claim every operation at once. One already claimed is a retry, answered from the ledger.
@@ -277,10 +333,10 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
       [actor, upload.installId, opIds, upload.ops.map((o) => o.hash)],
     );
     const fresh = new Set(claimed.rows.map((r) => r.op_id));
-    const prior = new Map<string, { hash: string; status: Status }>();
+    const prior = new Map<string, { hash: string; status: Status; rev: number | null }>();
     if (fresh.size < opIds.length) {
-      const { rows } = await db.query<{ op_id: string; hash: string; status: Status }>(
-        "SELECT op_id, hash, status FROM app.write_ledger WHERE user_id = $1 AND install_id = $2 AND op_id = ANY($3)",
+      const { rows } = await db.query<{ op_id: string; hash: string; status: Status; rev: number | null }>(
+        "SELECT op_id, hash, status, rev FROM app.write_ledger WHERE user_id = $1 AND install_id = $2 AND op_id = ANY($3)",
         [actor, upload.installId, opIds.filter((id) => !fresh.has(id))],
       );
       for (const r of rows) prior.set(r.op_id, r);
@@ -294,32 +350,41 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
     const stamp = new Date(now).toISOString().replace("Z", "000Z");
     const failedRows = new Set<string>();
     const results: Result[] = [];
+    const earlier: Earlier = new Map();
     for (const op of upload.ops) {
       if (!fresh.has(op.opId)) {
         const p = prior.get(op.opId)!;
-        results.push(p.hash === op.hash ? { opId: op.opId, status: "duplicate", originalStatus: p.status } : { opId: op.opId, status: "rejected:payload_mismatch" });
+        results.push(
+          p.hash === op.hash
+            ? { opId: op.opId, status: "duplicate", originalStatus: p.status, ...(p.rev === null ? {} : { rev: p.rev }) }
+            : { opId: op.opId, status: "rejected:payload_mismatch" },
+        );
         continue;
       }
       let result: Result;
       if (op.createdAt > now + MAX_SKEW_MS) result = { opId: op.opId, status: "rejected:clock", reason: "the device's clock is ahead of the server's" };
       else if (now - op.createdAt > MAX_AGE_MS) result = { opId: op.opId, status: "expired" };
-      else if (failedRows.has(rowKey(op))) result = { opId: op.opId, status: "skipped:dependency" };
-      else result = await applyOp(db, w, actor, op, taken, links, stamp);
-      if (result.status !== "applied") failedRows.add(rowKey(op));
+      else if (touchesFailed(op, failedRows)) result = { opId: op.opId, status: "skipped:dependency" };
+      else if (isDatabaseTable(op.table)) result = await applyDatabase(db, w, actor, upload.installId, op as Op & { table: DatabaseTable }, earlier);
+      else result = await applyOp(db, w, actor, op as PageOp, taken, links, stamp);
+      // A conflict is settled: the losing source is kept for its author, and later writes go ahead.
+      if (result.status !== "applied" && result.status !== "conflict") for (const k of keysOf(op)) failedRows.add(k);
+      earlier.set(op.opId, { status: result.status, rev: result.rev ?? null });
       results.push(result);
     }
 
-    await flush(db, { before: w.before, after: w.world, deleted: w.deleted, touched: w.touched, guestBefore: w.guestBefore, guestAfter: w.guestAfter, recheck: w.recheck, tokens: w.tokens });
+    await writeOut(db, w);
     const settled = results.filter((r) => fresh.has(r.opId));
     if (settled.length > 0) {
       await db.query(
-        `UPDATE app.write_ledger l SET status = t.s FROM unnest($3::text[], $4::text[]) AS t(o, s)
+        `UPDATE app.write_ledger l SET status = t.s, rev = t.r FROM unnest($3::text[], $4::text[], $5::int[]) AS t(o, s, r)
          WHERE l.user_id = $1 AND l.install_id = $2 AND l.op_id = t.o`,
-        [actor, upload.installId, settled.map((r) => r.opId), settled.map((r) => r.status)],
+        [actor, upload.installId, settled.map((r) => r.opId), settled.map((r) => r.status), settled.map((r) => r.rev ?? null)],
       );
     }
     await db.query("COMMIT");
-    return { results, queries: count() };
+    const rowWrites = upload.ops.filter((op, i) => results[i]!.status === "applied" && (isDatabaseTable(op.table) || (op.table === "page" && op.data["kind"] === "row"))).length;
+    return { results, queries: count(), rowWrites };
   } catch (error) {
     await client.query("ROLLBACK");
     throw error;

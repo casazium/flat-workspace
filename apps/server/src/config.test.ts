@@ -29,6 +29,7 @@ describe("positive", () => {
       mail: { kind: "file", path: DEFAULT_MAIL_FILE },
       google: null,
       powersyncStorageUrl: null,
+      compactRequestFile: null,
     });
   });
 

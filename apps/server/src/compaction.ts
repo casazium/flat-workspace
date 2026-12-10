@@ -1,3 +1,4 @@
+import { writeFile } from "node:fs/promises";
 import type pg from "pg";
 
 /**
@@ -52,7 +53,24 @@ export const SYNCED_TABLES: Record<string, { table: string; key: string; touch: 
   page_share: { table: "app.page_share", key: "id", touch: "level" },
   guest_page: { table: "app.guest_page", key: "id", touch: "trashed_at" },
   page_link: { table: "app.page_link", key: "id", touch: "created_at" },
+  // Databases (M3 PR 2, migration 0015). Their triggers watch database_id and the copied section columns, never these.
+  database_property: { table: "app.database_property", key: "id", touch: "position" },
+  formula_definition: { table: "app.formula_definition", key: "id", touch: "source" },
+  database_view: { table: "app.database_view", key: "id", touch: "position" },
+  row_values: { table: "app.row_values", key: "id", touch: "cells" },
+  relation_edge: { table: "app.relation_edge", key: "id", touch: "created_at" },
+  property_conflicts: { table: "app.property_conflicts", key: "id", touch: "created_at" },
 };
+
+/**
+ * Rows written to databases' tables (an import, a paste, a bulk edit) after which defragmentation runs soon rather than
+ * at night, then asks for a compaction (M3 PR 2). A database's rows share its workspace's bucket, behind the
+ * workspace's own row, so their churn is stuck until defragmented, and a fresh device downloads all of it: 12 s for a
+ * 100-row database's first sync in M3 PR 1, and 30 ms once compacted (spike log, section 10).
+ */
+export const BULK_ROWS = 1_000;
+/** How long after the bulk writes that run waits, so one import's many uploads are taken together. */
+export const BULK_DELAY_MS = 5 * 60_000;
 
 /** Two defragmentations at once would rewrite the same rows twice. */
 const LOCK = "hashtext('flat-workspace.defragment')";
@@ -204,15 +222,33 @@ export type StorageJobs = {
   latest: () => StorageSummary | null;
   measure: () => Promise<StorageSummary | null>;
   defragment: () => Promise<DefragmentResult | null>;
+  /** Counts rows written to databases' tables; past BULK_ROWS, runs `afterBulk` BULK_DELAY_MS later. */
+  rowsWritten: (rows: number) => void;
+  /** Defragments, then asks for a compaction when there is a compactor to ask. */
+  afterBulk: () => Promise<void>;
   stop: () => void;
 };
+
+/**
+ * Asks the deployment's `powersync-compact` service to compact now: it watches this file (deploy/staging/powersync.sh)
+ * and compacts when it is newer than its last run. Only the time it was written matters.
+ */
+export async function requestCompaction(file: string): Promise<void> {
+  await writeFile(file, `${new Date().toISOString()}\n`);
+}
 
 /**
  * Measures at once and then daily at 04:00 UTC, and defragments daily at 02:30 UTC, logging each. A failure is logged
  * and the schedule goes on; the last good measure stays. Several servers may run this: defragmentation takes a lock.
  */
-export function startStorageJobs(app: pg.Pool, storage: pg.Pool, { log = console as Log, timer = realTimer }: { log?: Log; timer?: Timer } = {}): StorageJobs {
+export function startStorageJobs(
+  app: pg.Pool,
+  storage: pg.Pool,
+  { log = console as Log, timer = realTimer, compact }: { log?: Log; timer?: Timer; compact?: () => Promise<void> } = {},
+): StorageJobs {
   let latest: StorageSummary | null = null;
+  let written = 0;
+  let soon = false;
   let stopped = false;
   const cancels = new Set<() => void>();
 
@@ -252,6 +288,31 @@ export function startStorageJobs(app: pg.Pool, storage: pg.Pool, { log = console
     next();
   };
 
+  /** After bulk writes: defragment, then ask for a compaction, whether or not this server did the rewriting. */
+  const afterBulk = async (): Promise<void> => {
+    await defragmentNow();
+    if (compact === undefined) return;
+    try {
+      await compact();
+      log.info("powersync storage: asked for a compaction after bulk writes");
+    } catch (error) {
+      log.error("powersync storage: asking for a compaction failed", error);
+    }
+  };
+  const rowsWritten = (rows: number): void => {
+    if (stopped || !(rows > 0)) return;
+    written += rows;
+    if (written < BULK_ROWS || soon) return;
+    soon = true;
+    const cancel = timer(BULK_DELAY_MS, () => {
+      cancels.delete(cancel);
+      soon = false;
+      written = 0;
+      void afterBulk();
+    });
+    cancels.add(cancel);
+  };
+
   void measure();
   daily(2, 30, defragmentNow);
   daily(4, 0, measure);
@@ -259,6 +320,8 @@ export function startStorageJobs(app: pg.Pool, storage: pg.Pool, { log = console
     latest: () => latest,
     measure,
     defragment: defragmentNow,
+    rowsWritten,
+    afterBulk,
     stop: () => {
       stopped = true;
       for (const cancel of cancels) cancel();

@@ -9,8 +9,13 @@ export type Access = Level | "none";
 /** A page is in the workspace, or in one member's Private section. */
 export type Scope = "workspace" | "private";
 
+/** What a page is (M3): a page, a database, or a row of the database that is its parent. Fixed when it is made. */
+export type PageKind = "page" | "database" | "row";
+
 export type Page = {
   readonly id: string;
+  /** Absent on pages from before M3, and in tests that don't care: a plain page. */
+  readonly kind?: PageKind;
   readonly workspaceId: string;
   readonly scope: Scope;
   /** The member whose Private section holds the page; null for workspace pages. */

@@ -41,6 +41,8 @@ export type AppOptions = {
   storageHealth?: () => StorageSummary | null;
   /** How many link lookups each client address may make (M2 PR 12b). */
   linkLimiter?: LinkLimiter;
+  /** Told how many rows of databases each upload wrote, for a compaction after bulk writes (compaction.ts, M3 PR 2). */
+  onRowsWritten?: (rows: number) => void;
 };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
@@ -88,6 +90,7 @@ export function buildApp({
   google = null,
   storageHealth = () => null,
   linkLimiter = new LinkLimiter(),
+  onRowsWritten = () => {},
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
@@ -337,7 +340,8 @@ export function buildApp({
    */
   app.post("/api/sync/upload", { bodyLimit: MAX_BODY_BYTES }, async (request) => {
     const me = await accountOf(request);
-    const { results } = await applyUpload(pool, me.id, parseUpload(request.body));
+    const { results, rowWrites } = await applyUpload(pool, me.id, parseUpload(request.body));
+    if (rowWrites > 0) onRowsWritten(rowWrites);
     return { results };
   });
 

@@ -6,7 +6,22 @@ import { testDatabase, type TestDatabase } from "./testing.ts";
  * Private pages off their devices. apps/server's powersync.test.ts checks the streams against the real service.
  */
 
-const SYNCED = ["app.guest_page", "app.legacy_member", "app.page", "app.page_link", "app.page_share", "app.profile", "app.workspace", "app.workspace_member"];
+const SYNCED = [
+  "app.database_property",
+  "app.database_view",
+  "app.formula_definition",
+  "app.guest_page",
+  "app.legacy_member",
+  "app.page",
+  "app.page_link",
+  "app.page_share",
+  "app.profile",
+  "app.property_conflicts",
+  "app.relation_edge",
+  "app.row_values",
+  "app.workspace",
+  "app.workspace_member",
+];
 
 let db: TestDatabase;
 beforeAll(async () => {

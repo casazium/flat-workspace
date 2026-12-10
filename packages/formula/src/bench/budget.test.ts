@@ -5,6 +5,7 @@ import { FUEL_V1 } from "../eval/fuel.ts";
 import type { Cell } from "../eval/value.ts";
 import { ACCEPTANCE_MS, acceptancePlan, deriveFromMeasurements, EXHAUST, fuelOf, MICRO_SPECS, pairUnits, percentile, ROLES, tableHash, unitsOf, type AcceptanceCell, type CalibrationFile } from "./calibrate.ts";
 import { buildWorkload, propertyId, type Generator, type TextShape } from "./generators.ts";
+import { BENCH_TEST_TIMEOUT_MS } from "../testing.ts";
 
 /** The frozen version 1 table against its measurements and its targets (decision 0011). */
 
@@ -68,7 +69,7 @@ describe("the frozen fuel table", () => {
         }
       }
       expect(stale).toEqual([]);
-    }, 120_000);
+    }, BENCH_TEST_TIMEOUT_MS);
 
     it("was accepted under this table: every planned cell is recorded, within 150 ms on the throttled profile", () => {
       expect(acceptance).toMatchObject({ engine: ROLES.throttled, throttle: 4, tableHash: tableHash(FUEL_V1) });

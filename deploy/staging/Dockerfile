@@ -18,6 +18,9 @@ RUN pnpm --filter @workspace/web build
 FROM base AS app
 COPY --from=deps /app /app
 ENV NODE_ENV=production
+# The compaction requests volume, shared with powersync-compact, whose image runs as another user (M3 PR 2). A new
+# named volume takes this directory's mode, so each side can write its own file there.
+RUN mkdir -p /var/lib/compact && chmod 1777 /var/lib/compact
 USER node
 CMD ["node", "apps/server/src/bin.ts"]
 
@@ -30,5 +33,8 @@ COPY --from=web /app/apps/web/dist /srv
 FROM journeyapps/powersync-service:1.29.1@sha256:4c6c2c4312e7339206dfbc5cc385ae2a6e29e2908fa0b2a2d669f07f3c959635 AS powersync
 COPY powersync /config
 COPY deploy/staging/powersync.sh /usr/local/bin/powersync.sh
+USER root
+RUN mkdir -p /var/lib/compact && chmod 1777 /var/lib/compact
+USER web
 ENV POWERSYNC_CONFIG_PATH=/config/service.yaml
 ENTRYPOINT ["/usr/local/bin/powersync.sh"]

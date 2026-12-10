@@ -3,14 +3,17 @@ import { databaseUrl, migrate, newPool } from "@workspace/db";
 import { DEV_SECRET, issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
 import {
+  BULK_DELAY_MS,
+  BULK_ROWS,
   defragment,
+  requestCompaction,
   isFragmented,
   measureBuckets,
   MIN_STUCK,
@@ -40,9 +43,33 @@ const run = randomBytes(4).toString("hex");
 const id = (name: string) => `${name}_${run}`;
 let group: number;
 
-/** PowerSync's own compaction of one bucket, by its full storage name (without the `N#` prefix it compacts nothing). */
+/**
+ * PowerSync's own compaction of one bucket, by its full storage name (without the `N#` prefix it compacts nothing). In
+ * the compose file's `powersync-app`, or in POWERSYNC_CONTAINER when the service under test runs elsewhere.
+ */
 async function compact(bucket: string): Promise<void> {
-  await promisify(execFile)("docker", ["compose", "-f", COMPOSE, "exec", "-T", "powersync-app", "node", "service/lib/entry.js", "compact", "-b", bucket], { timeout: 60_000 });
+  const container = process.env["POWERSYNC_CONTAINER"];
+  const where = container === undefined ? ["compose", "-f", COMPOSE, "exec", "-T", "powersync-app"] : ["exec", container];
+  await promisify(execFile)("docker", [...where, "node", "service/lib/entry.js", "compact", "-b", bucket], { timeout: 60_000 });
+}
+
+/** A timer that only records what it was asked to schedule, so a test runs each job when it chooses. */
+function recordingTimer(): { timer: Timer; scheduled: Array<{ ms: number; run: () => void; cancelled: boolean }> } {
+  const scheduled: Array<{ ms: number; run: () => void; cancelled: boolean }> = [];
+  const timer: Timer = (ms, run) => {
+    const entry = { ms, run, cancelled: false };
+    scheduled.push(entry);
+    return () => void (entry.cancelled = true);
+  };
+  return { timer, scheduled };
+}
+/** Waits until `done` holds: a scheduled run defragments first, which measures every bucket and takes its time. */
+async function eventually(done: () => boolean): Promise<void> {
+  const deadline = Date.now() + WAIT_MS;
+  while (!done()) {
+    if (Date.now() > deadline) throw new Error("timed out waiting for the scheduled run");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 /** How many of a bucket's operations are MOVEs, which compaction leaves in place of superseded PUTs. */
@@ -289,6 +316,44 @@ describe("positive", () => {
   it("reads POWERSYNC_STORAGE_URL when it is set", () => {
     expect(readConfig({ POWERSYNC_STORAGE_URL: STORAGE_URL }).powersyncStorageUrl).toBe(STORAGE_URL);
   });
+
+  it("after bulk writes to databases, defragments and asks for one compaction BULK_DELAY_MS later, however many writes follow", async () => {
+    const { timer, scheduled } = recordingTimer();
+    const { lines, log } = silentLog();
+    let asked = 0;
+    const jobs = startStorageJobs(app, storage, { log, timer, compact: async () => void asked++ });
+    expect(scheduled).toHaveLength(2);
+    jobs.rowsWritten(BULK_ROWS - 1);
+    expect(scheduled).toHaveLength(2);
+    jobs.rowsWritten(1);
+    jobs.rowsWritten(5_000);
+    expect(scheduled.map((s) => s.ms).slice(2)).toEqual([BULK_DELAY_MS]);
+    scheduled[2]!.run();
+    await eventually(() => lines.includes("powersync storage: asked for a compaction after bulk writes"));
+    expect(asked).toBe(1);
+    // The count starts again after a run.
+    jobs.rowsWritten(BULK_ROWS - 1);
+    expect(scheduled).toHaveLength(3);
+    jobs.rowsWritten(1);
+    expect(scheduled).toHaveLength(4);
+    jobs.stop();
+  });
+
+  it("asks for a compaction by writing the file powersync-compact watches, newer each time", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "fw-compact-"));
+    try {
+      const file = join(dir, "requested");
+      await requestCompaction(file);
+      const first = statSync(file).mtimeMs;
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      await requestCompaction(file);
+      expect(statSync(file).mtimeMs).toBeGreaterThan(first);
+      expect(readFileSync(file, "utf8")).toMatch(/^\d{4}-\d{2}-\d{2}T.+Z\n$/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    expect(readConfig({ COMPACT_REQUEST_FILE: "/var/lib/compact/requested" }).compactRequestFile).toBe("/var/lib/compact/requested");
+  });
 });
 
 describe("negative", () => {
@@ -351,6 +416,29 @@ describe("negative", () => {
     await dead.end();
   });
 
+  it("logs a failed request for a compaction, and keeps counting writes", async () => {
+    const { timer, scheduled } = recordingTimer();
+    const { errors, log } = silentLog();
+    const jobs = startStorageJobs(app, storage, { log, timer, compact: () => requestCompaction("/nonexistent-dir/requested") });
+    jobs.rowsWritten(BULK_ROWS);
+    scheduled[2]!.run();
+    await eventually(() => errors.includes("powersync storage: asking for a compaction failed"));
+    jobs.rowsWritten(BULK_ROWS);
+    expect(scheduled).toHaveLength(4);
+    jobs.stop();
+  });
+
+  it("ignores counts of no rows, negative ones and non-numbers, and refuses a relative COMPACT_REQUEST_FILE", () => {
+    const { timer, scheduled } = recordingTimer();
+    const jobs = startStorageJobs(app, storage, { log: silentLog().log, timer });
+    for (const n of [0, -BULK_ROWS * 2, Number.NaN]) jobs.rowsWritten(n);
+    jobs.rowsWritten(BULK_ROWS - 1);
+    expect(scheduled).toHaveLength(2);
+    jobs.stop();
+    expect(() => readConfig({ COMPACT_REQUEST_FILE: "compact/requested" })).toThrow(/absolute/);
+    expect(readConfig({ COMPACT_REQUEST_FILE: "" }).compactRequestFile).toBeNull();
+  });
+
   it("refuses a POWERSYNC_STORAGE_URL that isn't a Postgres address, and treats an empty one as unset", () => {
     expect(() => readConfig({ POWERSYNC_STORAGE_URL: "mysql://x" })).toThrow("POWERSYNC_STORAGE_URL");
     expect(() => readConfig({ POWERSYNC_STORAGE_URL: "postgres://" })).toThrow("POWERSYNC_STORAGE_URL");
@@ -399,6 +487,22 @@ describe("edge cases", () => {
     scheduled[1]!();
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(scheduled).toHaveLength(2);
+  });
+
+  it("cancels a pending run after bulk writes on stop, takes no writes after it, and without a compactor only defragments", async () => {
+    const { timer, scheduled } = recordingTimer();
+    const { lines, errors, log } = silentLog();
+    const jobs = startStorageJobs(app, storage, { log, timer });
+    // Run directly, to the end: no compactor is asked, and none is called and fails.
+    await jobs.afterBulk();
+    expect(lines).not.toContain("powersync storage: asked for a compaction after bulk writes");
+    expect(errors).not.toContain("powersync storage: asking for a compaction failed");
+    jobs.rowsWritten(BULK_ROWS);
+    expect(scheduled).toHaveLength(3);
+    jobs.stop();
+    expect(scheduled[2]!.cancelled).toBe(true);
+    jobs.rowsWritten(BULK_ROWS);
+    expect(scheduled).toHaveLength(3);
   });
 
   it("knows every table the streams sync, so defragmentation can rewrite each", () => {
