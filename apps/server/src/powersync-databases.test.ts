@@ -11,9 +11,10 @@ import { parseUpload } from "./upload/parse.ts";
 
 /**
  * The database streams (powersync/sync-config.yaml; M3 PR 2) against the real PowerSync service, as powersync.test.ts
- * does for pages: members get their workspace's databases, owners their Private ones, authors their conflicts, and
- * guests none of it until M3 PR 6. A database of more than 1,000 rows and edges still syncs, since each table filters
- * on its own workspace column. Every check that a row is absent first waits for one the same person should have.
+ * does for pages: members get their workspace's databases, owners their Private ones, authors their conflicts while they
+ * can read the database, and guests the databases shared with them, whole, with links only between databases they can
+ * read (M3 PR 6a). A database of more than 1,000 rows and edges still syncs, since each table filters on its own
+ * workspace or database column. Every check that a row is absent first waits for one the same person should have.
  */
 
 const SERVICE = process.env["POWERSYNC_URL"] ?? "http://127.0.0.1:8090";
@@ -25,7 +26,7 @@ const pid = (name: string) => `p_${`${name}_${run}`.padEnd(22, "_")}`;
 
 const schema = new Schema({
   page: new Table({ workspace_id: column.text, parent_id: column.text, scope: column.text, kind: column.text, title: column.text, sort_key: column.text }),
-  guest_page: new Table({ page_id: column.text }),
+  guest_page: new Table({ page_id: column.text, kind: column.text }),
   database_property: new Table({ database_id: column.text, workspace_id: column.text, position: column.text, property: column.text }),
   formula_definition: new Table({ database_id: column.text, workspace_id: column.text, language_version: column.integer, source: column.text, rev: column.integer }),
   database_view: new Table({ database_id: column.text, workspace_id: column.text, position: column.text, view: column.text }),
@@ -65,7 +66,7 @@ async function account(name: string): Promise<string> {
   return user;
 }
 let opCount = 0;
-async function upload(actor: string, ops: Array<{ op: "PUT" | "PATCH"; table: string; id: string; data: Record<string, unknown>; meta?: Record<string, unknown> }>): Promise<string[]> {
+async function upload(actor: string, ops: Array<{ op: "PUT" | "PATCH" | "DELETE"; table: string; id: string; data: Record<string, unknown>; meta?: Record<string, unknown> }>): Promise<string[]> {
   const parsed = parseUpload({
     installId: `psd_${run}`,
     ops: ops.map((o) => ({ op: o.op, table: o.table, id: o.id, data: o.data, metadata: JSON.stringify({ opId: `psd_${run}_${++opCount}`, createdAt: Date.now(), ...o.meta }) })),
@@ -81,11 +82,13 @@ const row = (ws: string, dbId: string, rowId: string, scope = "workspace") => [
 const addProp = (dbId: string, p: ReturnType<typeof property>) => ({ op: "PUT" as const, table: "database_property", id: p.id, data: { database_id: dbId, position: "a", property: JSON.stringify(p) } });
 
 // One workspace: an owner, a member and a guest with an edit share on the database. The database has a text property,
-// a formula, a view, two rows and an edge between them; the member has a Private database with one row.
+// a formula, a view, two rows and an edge between them, and a link from its first row to a row of another database,
+// which isn't shared; the member has a Private database with one row.
 const W = id("w");
-const [DB, PRIV] = [id("db"), id("priv")];
-const [R1, R2, PR] = [id("r1"), id("r2"), id("pr")];
-const [TEXT, F, REL] = [pid("text"), pid("f"), pid("rel")];
+const [DB, PRIV, OTHER] = [id("db"), id("priv"), id("other")];
+const [R1, R2, PR, R3] = [id("r1"), id("r2"), id("pr"), id("r3")];
+const [TEXT, F, REL, XREL] = [pid("text"), pid("f"), pid("rel"), pid("xrel")];
+const XEDGE = id("xe");
 let owner: string, member: string, guest: string;
 
 beforeAll(async () => {
@@ -105,16 +108,21 @@ beforeAll(async () => {
     addProp(DB, property(REL, "relation", { targetDatabaseId: DB, backlinkPropertyId: REL })),
     { op: "PUT", table: "formula_definition", id: F, data: { database_id: DB, language_version: 1, source: "1", rev: 0 } },
     { op: "PUT", table: "database_view", id: id("v"), data: { database_id: DB, position: "a", view: JSON.stringify({ id: id("v"), databaseId: DB, name: "All", type: "table" }) } },
+    database(W, OTHER),
+    ...row(W, OTHER, R3),
+    addProp(DB, property(XREL, "relation", { targetDatabaseId: OTHER })),
     ...row(W, DB, R1),
     ...row(W, DB, R2),
+    { op: "PUT", table: "relation_edge", id: XEDGE, data: { property_id: XREL, from_row: R1, to_row: R3 } },
     { op: "PATCH", table: "row_values", id: R1, data: { cells: JSON.stringify({ [TEXT]: "héllo 👋" }) }, meta: { props: [TEXT] } },
     { op: "PUT", table: "relation_edge", id: id("e"), data: { property_id: REL, from_row: R1, to_row: R2 } },
     { op: "PUT", table: "page_share", id: `${guest}:${DB}`, data: { level: "edit" } },
   ]);
   expect(made.every((s) => s === "applied"), made.join()).toBe(true);
   expect(await upload(member, [database(W, PRIV, "private"), ...row(W, PRIV, PR, "private")])).toEqual(["applied", "applied", "applied"]);
-  // A losing formula edit by the member, kept for them alone.
+  // A losing formula edit by the member, and one by the guest, each kept for its author alone.
   expect(await upload(member, [{ op: "PATCH", table: "formula_definition", id: F, data: { source: "2" }, meta: { baseRev: 9 } }])).toEqual(["conflict"]);
+  expect(await upload(guest, [{ op: "PATCH", table: "formula_definition", id: F, data: { source: "3" }, meta: { baseRev: 9 } }])).toEqual(["conflict"]);
 }, 60_000);
 
 afterAll(async () => {
@@ -131,9 +139,11 @@ afterAll(async () => {
 describe("positive", () => {
   it("gives a member the workspace's database: its kind, properties, formula, view, rows with their cells, and edges", async () => {
     const db = await device(member);
-    await until(db, "SELECT id FROM relation_edge", (rows) => rows.length === 2);
-    expect(await db.getAll("SELECT id, kind FROM page WHERE workspace_id = ? AND parent_id IS NULL AND scope = 'workspace'", [W])).toEqual([{ id: DB, kind: "database" }]);
-    expect(await count(db, "database_property", "database_id = ?", [DB])).toBe(3);
+    await until(db, "SELECT id FROM relation_edge", (rows) => rows.length === 3);
+    expect(await db.getAll("SELECT id, kind FROM page WHERE workspace_id = ? AND parent_id IS NULL AND scope = 'workspace' ORDER BY id", [W])).toEqual(
+      [DB, OTHER].sort().map((id) => ({ id, kind: "database" })),
+    );
+    expect(await count(db, "database_property", "database_id = ?", [DB])).toBe(4);
     expect(await db.getAll("SELECT source, rev FROM formula_definition WHERE id = ?", [F])).toEqual([{ source: "1", rev: 0 }]);
     expect(await count(db, "database_view", "database_id = ?", [DB])).toBe(1);
     const cells = await db.getAll<{ cells: string }>("SELECT cells FROM row_values WHERE id = ?", [R1]);
@@ -146,6 +156,18 @@ describe("positive", () => {
     expect(await count(db, "page", "id = ? AND kind = 'database'", [PRIV])).toBe(1);
     const conflicts = await until<{ source: string; base_rev: number }>(db, "SELECT source, base_rev FROM property_conflicts", (rows) => rows.length === 1);
     expect(conflicts).toEqual([{ source: "2", base_rev: 9 }]);
+  });
+
+  it("gives a guest the database shared with them, whole: its rows, properties, formula source, view, values, its own link, and their conflicts", async () => {
+    const db = await device(guest);
+    await until(db, "SELECT id FROM relation_edge", has(id("e")));
+    expect(await db.getAll("SELECT page_id, kind FROM guest_page WHERE page_id = ?", [DB])).toEqual([{ page_id: DB, kind: "database" }]);
+    expect(await db.getAll("SELECT id FROM page WHERE kind = 'row' ORDER BY id")).toEqual([R1, R2].sort().map((id) => ({ id })));
+    expect(await count(db, "database_property", "database_id = ?", [DB])).toBe(4);
+    expect(await db.getAll("SELECT source FROM formula_definition WHERE id = ?", [F])).toEqual([{ source: "1" }]);
+    expect(await count(db, "database_view", "database_id = ?", [DB])).toBe(1);
+    expect(JSON.parse((await db.getAll<{ cells: string }>("SELECT cells FROM row_values WHERE id = ?", [R1]))[0]!.cells)).toEqual({ [TEXT]: "héllo 👋" });
+    expect(await until(db, "SELECT source FROM property_conflicts", (rows) => rows.length === 1)).toEqual([{ source: "3" }]);
   });
 });
 
@@ -160,10 +182,17 @@ describe("negative", () => {
     expect(await count(db, "property_conflicts")).toBe(0);
   });
 
-  it("gives a guest, even one with an edit share on the database, none of its tables until M3 PR 6", async () => {
+  it("gives a guest nothing of a database not shared with them, not even a link to its rows from one that is", async () => {
     const db = await device(guest);
-    await until(db, "SELECT page_id AS id FROM guest_page", has(DB));
-    for (const table of ["database_property", "formula_definition", "database_view", "row_values", "relation_edge"]) expect(await count(db, table), table).toBe(0);
+    await until(db, "SELECT id FROM relation_edge", has(id("e")));
+    for (const table of ["database_property", "formula_definition", "database_view", "row_values", "relation_edge"]) {
+      expect(await count(db, table, "database_id IN (?, ?)", [OTHER, PRIV]), table).toBe(0);
+    }
+    expect(await count(db, "relation_edge", "id = ?", [XEDGE])).toBe(0);
+    expect(await count(db, "page", "id IN (?, ?, ?)", [OTHER, R3, PR])).toBe(0);
+    expect(await count(db, "guest_page", "kind = 'row'")).toBe(0);
+    // The member's conflict isn't theirs.
+    expect(await db.getAll("SELECT source FROM property_conflicts")).toEqual([{ source: "3" }]);
   });
 });
 
@@ -195,6 +224,46 @@ describe("edge cases", () => {
     await until(db, "SELECT count(*) AS id FROM row_values WHERE database_id = ?", all, [bigDb]);
     await until(db, "SELECT count(*) AS id FROM relation_edge WHERE database_id = ?", all, [bigDb]);
     expect(await count(db, "page", "parent_id = ? AND kind = 'row'", [bigDb])).toBe(1200);
+  }, 60_000);
+
+  it("sends a guest a link between two databases once both are shared, and takes the first's tables off when its share goes", async () => {
+    const db = await device(guest);
+    await until(db, "SELECT id FROM row_values", has(R1));
+    expect(await upload(owner, [{ op: "PUT", table: "page_share", id: `${guest}:${OTHER}`, data: { level: "view" } }])).toEqual(["applied"]);
+    await until(db, "SELECT id FROM relation_edge", has(XEDGE));
+    expect(await count(db, "row_values", "id = ?", [R3])).toBe(1);
+    // A share revoked: the database, its rows and the guest's conflict on it leave; the other database stays.
+    expect(await upload(owner, [{ op: "DELETE", table: "page_share", id: `${guest}:${DB}`, data: {} }])).toEqual(["applied"]);
+    await until(db, "SELECT id FROM row_values WHERE database_id = ?", (rows) => rows.length === 0, [DB]);
+    await until(db, "SELECT id FROM property_conflicts", (rows) => rows.length === 0);
+    for (const table of ["database_property", "formula_definition", "database_view", "relation_edge"]) {
+      await until(db, `SELECT id FROM ${table} WHERE database_id = ?`, (rows) => rows.length === 0, [DB]);
+    }
+    expect(await count(db, "page", "parent_id = ?", [DB])).toBe(0);
+    expect(await count(db, "row_values", "id = ?", [R3])).toBe(1);
+    // Shared again, for the tests after this one.
+    expect(await upload(owner, [{ op: "PUT", table: "page_share", id: `${guest}:${DB}`, data: { level: "edit" } }])).toEqual(["applied"]);
+    expect(await upload(owner, [{ op: "DELETE", table: "page_share", id: `${guest}:${OTHER}`, data: {} }])).toEqual(["applied"]);
+    await until<{ id: string }>(db, "SELECT id FROM relation_edge", (rows) => !rows.some((r) => r.id === XEDGE) && rows.some((r) => r.id === id("e")));
+  }, 60_000);
+
+  it("syncs a database of more than 1,000 rows to a guest: a database costs a guest one parameter result", async () => {
+    const big = id("wg");
+    const [host, visitor] = [await account("hal"), await account("vic")];
+    const [bigDb] = [id("gdb")];
+    await pool.query("INSERT INTO app.workspace (id, name) VALUES ($1, 'Shared')", [big]);
+    await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'guest')", [big, host, visitor]);
+    expect(await upload(host, [database(big, bigDb), { op: "PUT", table: "page_share", id: `${visitor}:${bigDb}`, data: { level: "view" } }])).toEqual(["applied", "applied"]);
+    await pool.query(
+      `INSERT INTO app.page (id, workspace_id, parent_id, kind, title, sort_key) SELECT $1 || '_r' || n, $2, $1, 'row', 'Row ' || n, lpad(n::text, 5, '0') FROM generate_series(1, 1200) n`,
+      [bigDb, big],
+    );
+    await pool.query(`INSERT INTO app.row_values (id, database_id, workspace_id, scope, cells) SELECT $1 || '_r' || n, $1, $2, 'workspace', '{}' FROM generate_series(1, 1200) n`, [bigDb, big]);
+    const db = await device(visitor);
+    await until(db, "SELECT count(*) AS id FROM row_values WHERE database_id = ?", (rows: Array<{ id: number }>) => Number(rows[0]!.id) === 1200, [bigDb]);
+    await until(db, "SELECT count(*) AS id FROM page WHERE parent_id = ?", (rows: Array<{ id: number }>) => Number(rows[0]!.id) === 1200, [bigDb]);
+    // The rows reach them with the database, not as guest rows of their own.
+    expect(await count(db, "guest_page")).toBe(1);
   }, 60_000);
 
   it("takes a Private database's tables off its owner's device when they are removed", async () => {

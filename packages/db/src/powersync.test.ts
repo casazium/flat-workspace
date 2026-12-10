@@ -11,6 +11,7 @@ const SYNCED = [
   "app.database_view",
   "app.formula_definition",
   "app.guest_page",
+  "app.guest_relation",
   "app.legacy_member",
   "app.page",
   "app.page_link",

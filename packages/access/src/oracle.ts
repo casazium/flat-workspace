@@ -23,7 +23,8 @@ export function oracleGuestRows(world: World): GuestRow[] {
       if (!guests.has(`${page.workspaceId}\u0000${s.userId}`)) continue;
       if (s.level === "edit" || !here.has(s.userId)) here.set(s.userId, s.level);
     }
-    if (page.scope === "workspace") {
+    // A database's rows reach its guests with the database (M3 PR 6a), not as rows of their own.
+    if (page.scope === "workspace" && page.kind !== "row") {
       for (const [userId, level] of here) {
         out.push({ userId, pageId: page.id, workspaceId: page.workspaceId, level, title: page.title, icon: page.icon, parentId: page.parentId, sortKey: page.sortKey, trashedAt: page.trashedAt });
       }
