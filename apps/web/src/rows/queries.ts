@@ -23,8 +23,9 @@ export const WORKSPACES_SQL = `SELECT w.id AS id, w.name AS name, m.role AS role
   ORDER BY w.name, w.id`;
 
 const PAGE_COLUMNS = `id, parent_id AS parentId, title, icon, sort_key AS sortKey, trashed_at AS trashedAt, kind`;
-// A guest's rows carry no kind until guests have databases (M3 PR 6), so theirs read as plain pages.
-const GUEST_COLUMNS = `page_id AS id, parent_id AS parentId, title, icon, sort_key AS sortKey, trashed_at AS trashedAt, NULL AS kind`;
+// A guest's rows carry their page's kind (M3 PR 6a), so a database shared with them opens as one; their database rows
+// aren't guest rows, so none is a row.
+const GUEST_COLUMNS = `page_id AS id, parent_id AS parentId, title, icon, sort_key AS sortKey, trashed_at AS trashedAt, kind`;
 /** A database's rows open from the database, not the sidebar, so a 10,000-row database doesn't flood it (M3 PR 3). */
 const NOT_ROW = `kind IS NOT 'row'`;
 

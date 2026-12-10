@@ -7,6 +7,10 @@
   - `powersync/sync-config.yaml` (stream `guest_databases`; conflicts gated on access), tested against the real service in `apps/server/src/powersync-databases.test.ts`, including a 1,200-row database shared with a guest.
   - `packages/access`: `guest.ts` (no guest rows for database rows; `MAX_DATABASES_PER_GUEST`), `oracle.ts`, `changes.ts` (guests make databases and rows; no share on a single row). Tested in `guest.test.ts` and `kinds.test.ts`.
   - `apps/server/src/upload/`: guests write databases they can edit (`databases.ts`); the upload counts a guest's databases (`apply.ts`, `guests.ts`, `store.ts`). Tested in `databases.test.ts`.
+- Evidence: M3 PR 6b, the web app.
+  - `apps/web/src/rows/databases.ts` (`DATABASE_PAGES`), `queries.ts` and `schema.ts`: a guest's database pages, from their own rows. Tested in `databases.test.ts`.
+  - `apps/web/src/workspace/Workspace.tsx`: guests open shared databases as tables and edit those shared to edit. Tested in `Workspace.database.test.tsx`.
+  - `apps/web/e2e/database-guests.spec.ts`: a guest edits a shared database, a viewer can't, and stopping the share takes it off the guest's open app.
 
 ## Context
 
@@ -28,13 +32,14 @@ Step 6 is split in three pull requests:
 5. **Formula sources go to database guests.** They may read definitions (formula semantics, section 12). Row-only guests, who may not, come after the beta.
 6. **A lost formula edit reaches its author only while they can read the database.** `property_conflicts` carries its database, section and owner, copied by triggers like the other tables. Members get theirs with the member stream, owners theirs in their Private section, guests theirs with `guest_databases`. Losing access takes them off the device. The rows stay in Postgres until their age limit, and come back if access does.
 7. **Guests change databases they can edit.** An edit share lets a guest change cells, add rows, properties, views and formulas, and link rows, like a member. A relation, a link, or an unlink must name rows and databases they can read; one they can't is "not found".
-8. **A row isn't shared on its own.** A share on a row page is refused ("share the row's database instead"). Removing one is allowed, so a share made earlier can go.
+8. **The web app reads a guest's database pages from their own rows.** A guest holds a shared database's page as their guest row, and its row pages in `page`, as members do. The database queries read database pages from both (`DATABASE_PAGES`), a page row first; a guest's are always in the workspace section. A guest may edit a database, and its rows and their properties, when their guest row for the database is shared to edit.
+9. **A row isn't shared on its own.** A share on a row page is refused ("share the row's database instead"). Removing one is allowed, so a share made earlier can go.
 
 ## Consequences
 
 - Revocation is the streams' job: a removed share, a removed member or a database moved into Private stops matching, and PowerSync takes the rows off the device. The streams test checks a revoked share takes the database, its rows, its links and the guest's conflicts away, and leaves another shared database.
 - A guest's parameter results are their workspaces, their databases (at most 200) and their relations across them. Relations aren't capped on their own: a guest whose databases hold more than about 600 relation properties between them would get nothing at all (PSYNC_S2305). M3's acceptance timings (step 7) measure a realistic worst case.
-- Until 6b, the web app still opens a guest's database as a page: guests receive the data but can't use it yet.
+- A guest's open row is editable through its database's guest row; no other page gains edit from it.
 
 ## Alternatives considered
 

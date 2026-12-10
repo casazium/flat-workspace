@@ -29,6 +29,8 @@ export const TABLES = {
     page_id: column.text,
     workspace_id: column.text,
     level: column.text,
+    /** The page's kind (M3 PR 6a's migration 0016): a guest's databases are rows here; their rows are in `page`. */
+    kind: column.text,
     title: column.text,
     icon: column.text,
     parent_id: column.text,

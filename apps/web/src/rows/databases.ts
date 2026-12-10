@@ -55,7 +55,13 @@ export type DatabaseChoice = { id: string; title: string; propertyNames: string[
 /** A row's page, opened on its own, with the database it is in. */
 export type RowPage = { id: string; parentId: string; title: string; icon: string | null; sortKey: string; trashedAt: null; kind: "row"; databaseTitle: string; private: boolean };
 
-export const DATABASE_SQL = `SELECT workspace_id AS workspaceId, title, scope FROM page WHERE id = ? AND kind = 'database'`;
+/**
+ * The database pages this device holds: a member's in `page`, a guest's in their own `guest_page` rows (M3 PR 6b),
+ * which are always in the workspace section. A database's rows are in `page` for both.
+ */
+export const DATABASE_PAGES = `(SELECT id, workspace_id, title, scope, trashed_at FROM page WHERE kind = 'database'
+  UNION ALL SELECT page_id, workspace_id, title, 'workspace', trashed_at FROM guest_page WHERE kind = 'database' AND page_id NOT IN (SELECT id FROM page))`;
+export const DATABASE_SQL = `SELECT workspace_id AS workspaceId, title, scope FROM ${DATABASE_PAGES} WHERE id = ?`;
 /** A database's links, by edge id: the order formulas and rollups read them in (formula semantics, section 8). */
 export const EDGES_SQL = `SELECT id, property_id AS propertyId, from_row AS fromRow, to_row AS toRow FROM relation_edge WHERE database_id = ? ORDER BY id`;
 export const DEFINITIONS_SQL = `SELECT id, database_id AS databaseId, language_version AS languageVersion, source, rev, disabled, updated_by AS updatedBy, updated_at AS updatedAt
@@ -65,7 +71,7 @@ export const DEFINITIONS_SQL = `SELECT id, database_id AS databaseId, language_v
 export const DATABASES_SQL = `SELECT id, title,
   (SELECT json_group_array(json_extract(p.property, '$.name')) FROM database_property p
     WHERE p.database_id = page.id AND json_extract(p.property, '$.deletedAt') IS NULL) AS names
-  FROM page WHERE workspace_id = ? AND scope = ? AND trashed_at IS NULL AND kind = 'database' ORDER BY title, id`;
+  FROM ${DATABASE_PAGES} AS page WHERE workspace_id = ? AND scope = ? AND trashed_at IS NULL ORDER BY title, id`;
 /** This person's lost formula edits on a database's properties, oldest first. */
 export const CONFLICTS_SQL = `SELECT c.id AS id, c.property_id AS propertyId, c.source AS source, c.language_version AS languageVersion, c.base_rev AS baseRev, c.created_at AS createdAt
   FROM property_conflicts c JOIN database_property p ON p.id = c.property_id WHERE p.database_id = ? ORDER BY c.created_at, c.id`;
@@ -78,7 +84,7 @@ export const ROWS_SQL = `SELECT p.id AS id, p.title AS title, p.icon AS icon, p.
   ORDER BY p.sort_key, p.id`;
 /** A live row in a live database, for opening it on its own. */
 export const ROW_PAGE_SQL = `SELECT r.id AS id, r.parent_id AS parentId, r.title AS title, r.icon AS icon, r.sort_key AS sortKey, d.title AS databaseTitle, d.scope = 'private' AS private
-  FROM page r JOIN page d ON d.id = r.parent_id AND d.kind = 'database' AND d.trashed_at IS NULL
+  FROM page r JOIN ${DATABASE_PAGES} AS d ON d.id = r.parent_id AND d.trashed_at IS NULL
   WHERE r.id = ? AND r.kind = 'row' AND r.trashed_at IS NULL`;
 
 /** JSON from a text column, or `fallback` for null, bad JSON, or anything but an object. */
@@ -328,7 +334,7 @@ export const cellMetadata = (opId: string, createdAt: number, props: readonly st
 export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, newPropertyId = randomPropertyId }: DatabaseWriteOptions = {}): DatabaseWrites {
   const stamp = () => JSON.stringify({ opId: newId("o"), createdAt: now() });
   const databaseOf = async (tx: WriteTx, id: string) => {
-    const [d] = await tx.getAll<{ workspaceId: string; scope: string | null }>("SELECT workspace_id AS workspaceId, scope FROM page WHERE id = ? AND kind = 'database'", [id]);
+    const [d] = await tx.getAll<{ workspaceId: string; scope: string | null }>(`SELECT workspace_id AS workspaceId, scope FROM ${DATABASE_PAGES} WHERE id = ?`, [id]);
     if (d === undefined) throw new Error("This database isn't on this device.");
     return d;
   };

@@ -30,6 +30,26 @@ const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
 const links = () => within(sidebar()).queryAllByRole("link").map((a) => a.textContent);
 
 describe("positive", () => {
+  it("opens a database shared with a guest to edit as a database: they add a row, and edit a row's properties", async () => {
+    const { rows, go } = await asGuest("edit");
+    expect(await screen.findByRole("grid", { name: "Rows" })).toBeTruthy();
+    await screen.findByText("Row 2");
+    fireEvent.click(await screen.findByRole("button", { name: "+ New row" }));
+    await waitFor(() => expect(rows.queue.map((q) => [q.op, q.table ?? "page"])).toEqual([
+      ["PUT", "page"],
+      ["PUT", "row_values"],
+    ]));
+    // The row goes in the guest's page table, as a member's does: database rows aren't guest rows.
+    expect(rows.db.prepare("SELECT kind, parent_id AS parentId, scope FROM page WHERE id = ?").get(rows.queue[0]!.id)).toEqual({ kind: "row", parentId: "d_1", scope: "workspace" });
+    go("/p/r_00001");
+    const properties = await screen.findByLabelText("Properties");
+    expect(within(properties).getByRole("button", { name: "Cost: change" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "← Tasks" })).toBeTruthy();
+    // The open row's database grants edit to the row alone: the page shared to view stays read-only.
+    expect(screen.getByRole("button", { name: "New page inside Tasks" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "New page inside Alpha" })).toBeNull();
+  });
+
   it("makes a database from the sidebar: its page and table view, then opens it", async () => {
     const { rows, visited, go } = setup();
     await waitFor(() => expect(links()).toContain("Alpha"));
@@ -88,6 +108,21 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("shows a guest who may only view a database its table and a row's properties, read-only, and no database to make", async () => {
+    const { rows, go } = await asGuest("view");
+    expect(await screen.findByRole("grid", { name: "Rows" })).toBeTruthy();
+    await screen.findByText("Row 1");
+    // The page list, edit rights included, has been read once the guest's own row shows in the sidebar.
+    await waitFor(() => expect(links()).toContain("▦Tasks"));
+    expect(screen.queryByRole("button", { name: "+ New row" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "+ New database" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "New private database" })).toBeNull();
+    go("/p/r_00001");
+    await screen.findByRole("link", { name: "← Tasks" });
+    expect(screen.queryByRole("button", { name: "Cost: change" })).toBeNull();
+    expect(rows.queue).toEqual([]);
+  });
+
   it("lists a cell the server refused with the row's name and the server's reason", async () => {
     const { rows, seeded } = setup("/p/d_1");
     await seeded;
@@ -117,19 +152,6 @@ describe("negative", () => {
     expect(await screen.findByText("This page isn't in the workspace. It may be in the trash.")).toBeTruthy();
   });
 
-  it("gives a guest no database to make, and opens one shared with them as a page until guests have databases (PR 6)", async () => {
-    const guest: Account = { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role: "guest" }] };
-    const { seeded } = setup("/p/d_1", { account: guest });
-    const rows = await seeded;
-    // A guest's database reaches them as their own row, as a page does.
-    rows.put("guest_page", { id: "u_1:d_1", user_id: "u_1", page_id: "d_1", workspace_id: "w_1", level: "edit", title: "Tasks", icon: null, parent_id: null, sort_key: "a0000", trashed_at: null });
-    rows.db.prepare("DELETE FROM page WHERE id = 'd_1'").run();
-    expect(((await screen.findByLabelText("Page title")) as HTMLInputElement).value).toBe("Tasks");
-    expect(screen.queryByRole("grid")).toBeNull();
-    expect(screen.queryByRole("button", { name: "+ New database" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "New private database" })).toBeNull();
-  });
-
   it("says when it can't read the database or the row from the device", async () => {
     const { seeded, go } = setup("/p/d_1");
     const rows = await seeded;
@@ -142,6 +164,20 @@ describe("negative", () => {
     expect(await screen.findByText("Can't read this row. Reload the page to try again.")).toBeTruthy();
   });
 });
+
+/** The workspace as a guest who holds database d_1 through their own row, shared at `level`, and its rows as pages. */
+async function asGuest(level: "view" | "edit") {
+  const guest: Account = { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role: "guest" }] };
+  const { seeded, go } = setup("/p/d_1", { account: guest });
+  const rows = await seeded;
+  act(() => {
+    // A guest holds the database page in their own row, never in page: it goes first, as the row's notice rereads all.
+    rows.db.prepare("DELETE FROM page WHERE id = 'd_1'").run();
+    rows.put("guest_page", { id: "u_1:d_1", user_id: "u_1", page_id: "d_1", workspace_id: "w_1", level, kind: "database", title: "Tasks", icon: null, parent_id: null, sort_key: "a0000", trashed_at: null });
+  });
+  rows.queue.length = 0;
+  return { rows, go };
+}
 
 describe("edge cases", () => {
   it("reads the table again when the server's rows arrive, and keeps the row page on its database's changes", async () => {
