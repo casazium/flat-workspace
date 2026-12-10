@@ -115,6 +115,40 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("reads a formula or rollup's value as a number when it is one, text otherwise; a relation's as one of its rows", () => {
+    const formula: Property = { id: "p_formula000000000000000", name: "Score", version: 0, deletedAt: null, type: "formula" };
+    const relation: Property = { id: "p_relation00000000000000", name: "Project", version: 0, deletedAt: null, type: "relation", targetDatabaseId: "d_2" };
+    const changes: Filter[][] = [];
+    const related = [{ id: "d_2", title: "Projects", properties: [], edges: {}, definitions: [], rows: [{ id: "p_1", title: "", icon: null, sortKey: "a", cells: {}, unconverted: {} }, { id: "p_2", title: "Gemini", icon: null, sortKey: "b", cells: {}, unconverted: {} }] }];
+    const { rerender } = render(
+      <ViewFilters filters={[{ propertyId: formula.id, operator: "equals" }]} properties={[formula, relation]} people={PEOPLE} related={related} notes={[]} editable onChange={(f) => changes.push(f)} />,
+    );
+    expect(optionTexts(screen.getByLabelText("Filter 1 condition"))).toEqual(["contains", "is", "is not", ">", "<", "is before", "is after", "is empty", "is not empty"]);
+    for (const [typed, read] of [
+      [" 1,250.5 ", 1250.5],
+      ["-3e2", -300],
+      ["2026-12-10", "2026-12-10"],
+      ["ten", "ten"],
+    ] as const) {
+      fireEvent.change(value(), { target: { value: typed } });
+      fireEvent.blur(value());
+      expect(changes.at(-1)![0]!.value).toBe(read);
+    }
+    // The same value again changes nothing.
+    rerender(<ViewFilters filters={[{ propertyId: formula.id, operator: "equals", value: 7 }]} properties={[formula, relation]} people={PEOPLE} related={related} notes={[]} editable onChange={(f) => changes.push(f)} />);
+    const before = changes.length;
+    fireEvent.change(value(), { target: { value: "7" } });
+    fireEvent.blur(value());
+    expect(changes).toHaveLength(before);
+    rerender(<ViewFilters filters={[{ propertyId: relation.id, operator: "contains" }]} properties={[formula, relation]} people={PEOPLE} related={related} notes={[]} editable onChange={(f) => changes.push(f)} />);
+    expect(optionTexts(value())).toEqual(["Choose…", "Untitled", "Gemini"]);
+    fireEvent.change(value(), { target: { value: "p_2" } });
+    expect(changes.at(-1)![0]).toEqual({ propertyId: relation.id, operator: "contains", value: "p_2" });
+    // A relation to a database this device doesn't hold offers no rows.
+    rerender(<ViewFilters filters={[{ propertyId: relation.id, operator: "contains" }]} properties={[formula, relation]} people={PEOPLE} notes={[]} editable onChange={(f) => changes.push(f)} />);
+    expect(optionTexts(value())).toEqual(["Choose…"]);
+  });
+
   it("accepts names at the limit, Unicode, and numbers with separators, signs and exponents", () => {
     expect(viewNameProblem("x".repeat(MAX_VIEW_NAME))).toBeNull();
     expect(viewNameProblem("進行中 🚀")).toBeNull();
@@ -141,7 +175,7 @@ describe("edge cases", () => {
   });
 
   it("says why each kind of note leaves a filter out", () => {
-    expect(noteText({ index: 0, reason: "gone" })).toBe("Filter 1 isn't applied: its property was deleted, or isn't one views can filter on yet.");
+    expect(noteText({ index: 0, reason: "gone" })).toBe("Filter 1 isn't applied: its property was deleted.");
     expect(noteText({ index: 1, reason: "incomplete" })).toBe("Filter 2 isn't applied until it has a value.");
     expect(noteText({ index: 2, reason: "operator" })).toMatch(/^Filter 3 /);
     expect(noteText({ index: 49, reason: "undecodable" })).toMatch(/^Filter 50 /);

@@ -545,6 +545,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
         renameRow={(id, title) => rows!.writes.rename(id, title)}
         trashRow={(id) => rows!.writes.trash(id)}
         openRow={(id) => navigate(pagePath(id))}
+        loadDatabases={() => rows!.databases(database.workspaceId, database.scope)}
         onError={fail}
       />
     );

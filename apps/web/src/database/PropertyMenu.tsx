@@ -22,7 +22,8 @@ type Props = {
 /**
  * A property's settings (M3 PR 3): its name, its type, a select's options, where it sits, and deleting it. A type
  * change keeps every value: the server converts what it can and sets aside the rest until the type changes back.
- * Relations, formulas and rollups are made and changed in a later version, so their type is fixed here.
+ * Relations, formulas and rollups keep their type (M3 PR 5): links and results don't convert, and the server refuses
+ * the change (decision 0047).
  */
 export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onChange, onMove, onDelete, onHide, onClose }: Props) {
   const [name, setName] = useState(property.name);
@@ -96,7 +97,7 @@ export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onCh
           ))}
         </select>
       </label>
-      {typeFixed ? <p className="hint">This type can't change yet.</p> : null}
+      {typeFixed ? <p className="hint">Relations, formulas and rollups keep their type.</p> : null}
       {"options" in property ? (
         <section aria-label="Options">
           <ul className="options">

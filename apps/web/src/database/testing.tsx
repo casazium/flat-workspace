@@ -1,6 +1,6 @@
 import type { Property, View } from "@workspace/schema";
 import { useEffect, useState } from "react";
-import { newProperty, type DatabaseData } from "../rows/databases.ts";
+import { newProperty, type DatabaseChoice, type DatabaseData } from "../rows/databases.ts";
 import { sqliteRows, type FakeRows } from "../rows/testing.ts";
 import type { Person } from "./cells.ts";
 import { DatabaseTable } from "./DatabaseTable.tsx";
@@ -56,7 +56,19 @@ export function seedDatabase(
 }
 
 /** The table on `rows`' database `d_1`, read again on every change, as the workspace does. */
-export function Table({ rows, editable = true, opened = [], errors = [] }: { rows: FakeRows; editable?: boolean; opened?: string[]; errors?: unknown[] }) {
+export function Table({
+  rows,
+  editable = true,
+  opened = [],
+  errors = [],
+  loadDatabases,
+}: {
+  rows: FakeRows;
+  editable?: boolean;
+  opened?: string[];
+  errors?: unknown[];
+  loadDatabases?: () => Promise<DatabaseChoice[]>;
+}) {
   const data = useDatabase(rows);
   if (data === null) return <p>Loading</p>;
   return (
@@ -69,6 +81,7 @@ export function Table({ rows, editable = true, opened = [], errors = [] }: { row
       trashRow={(rowId) => rows.writes.trash(rowId)}
       openRow={(rowId) => opened.push(rowId)}
       onError={(e) => errors.push(e)}
+      {...(loadDatabases === undefined ? {} : { loadDatabases })}
     />
   );
 }
@@ -127,6 +140,7 @@ export function Views({
       trashRow={(rowId) => rows.writes.trash(rowId)}
       openRow={(rowId) => opened.push(rowId)}
       onError={(e) => errors.push(e)}
+      loadDatabases={() => rows.databases("w_1", "workspace")}
       storage={storage}
     />
   );

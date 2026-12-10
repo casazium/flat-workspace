@@ -71,7 +71,7 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
-  it("says a value is empty, shows a set-aside one greyed, and a computed one as not editable here", async () => {
+  it("says a value is empty, shows a set-aside one greyed, and a formula's result as not editable", async () => {
     const formula = { id: "p_formula000000000000000", name: "Total", version: 0, deletedAt: null, type: "formula" } as Property;
     const rows = sqliteRows();
     seedDatabase(rows, { count: 1, properties: [PROPS.text, PROPS.number, formula] });
@@ -83,6 +83,7 @@ describe("edge cases", () => {
     expect(cost.querySelector(".kept")!.textContent).toBe("ten-ish");
     expect(within(cost).queryByText("Empty")).toBeNull();
     expect(screen.queryByRole("button", { name: "Total: change" })).toBeNull();
-    expect(screen.getByText("—")).toBeTruthy();
+    // A formula whose definition hasn't arrived is still calculating, as the evaluator says: shown, not editable.
+    expect(screen.getByText("Total").nextElementSibling!.textContent).toBe("Calculating…");
   });
 });

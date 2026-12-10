@@ -1,4 +1,4 @@
-import { Property, View, isValidPropertyName, MAX_PROPERTY_NAME_UNITS, type PropertyType } from "@workspace/schema";
+import { FormulaDefinition, Property, View, isValidPropertyName, MAX_PROPERTY_NAME_UNITS, type PropertyType } from "@workspace/schema";
 import type { Unconverted } from "@workspace/schema/cells";
 import { keyAfter } from "@workspace/schema/order";
 import type { GetAll } from "./queries.ts";
@@ -23,12 +23,44 @@ export type DatabaseRow = {
   cells: Readonly<Record<string, unknown>>;
   unconverted: Readonly<Record<string, Unconverted>>;
 };
-/** A database as the table shows it: every property, deleted ones too (they can be restored), its views and live rows. */
-export type DatabaseData = { id: string; workspaceId: string; properties: PropertyRow[]; views: ViewRow[]; rows: DatabaseRow[] };
+/** A link from a row to a row of another database (or the same), through a relation property. */
+export type Edge = { id: string; to: string };
+/** A database's links: by row, then by relation property, in stored order (by edge id). */
+export type EdgeMap = Readonly<Record<string, Readonly<Record<string, readonly Edge[]>>>>;
+/**
+ * What evaluating a database's rollups and formulas reads (M3 PR 5): its properties, including deleted ones (formulas
+ * keep referring to them), its live rows and their links, and its formulas' definitions.
+ */
+export type DatabaseContent = {
+  id: string;
+  title: string;
+  properties: PropertyRow[];
+  rows: DatabaseRow[];
+  edges: EdgeMap;
+  definitions: FormulaDefinition[];
+};
+/**
+ * A database as the table shows it: every property, deleted ones too (they can be restored), its views and live rows.
+ * `related` holds every other database its relations reach, directly or through others, so rollups and relations can
+ * be evaluated and shown on the device.
+ */
+export type DatabaseData = DatabaseContent & { workspaceId: string; scope: string; views: ViewRow[]; related: DatabaseContent[] };
+/** A database a relation may link to: a live one in the same workspace and section. */
+export type DatabaseChoice = { id: string; title: string; propertyNames: string[] };
 /** A row's page, opened on its own, with the database it is in. */
 export type RowPage = { id: string; parentId: string; title: string; icon: string | null; sortKey: string; trashedAt: null; kind: "row"; databaseTitle: string; private: boolean };
 
-export const DATABASE_SQL = `SELECT workspace_id AS workspaceId FROM page WHERE id = ? AND kind = 'database'`;
+export const DATABASE_SQL = `SELECT workspace_id AS workspaceId, title, scope FROM page WHERE id = ? AND kind = 'database'`;
+/** A database's links, by edge id: the order formulas and rollups read them in (formula semantics, section 8). */
+export const EDGES_SQL = `SELECT id, property_id AS propertyId, from_row AS fromRow, to_row AS toRow FROM relation_edge WHERE database_id = ? ORDER BY id`;
+export const DEFINITIONS_SQL = `SELECT id, database_id AS databaseId, language_version AS languageVersion, source, rev, disabled, updated_by AS updatedBy, updated_at AS updatedAt
+  FROM formula_definition WHERE database_id = ?`;
+/** Live databases of a section, for a new relation's target. */
+/** Live databases in a section, with their live properties' names: a relation's mirror needs a name free there. */
+export const DATABASES_SQL = `SELECT id, title,
+  (SELECT json_group_array(json_extract(p.property, '$.name')) FROM database_property p
+    WHERE p.database_id = page.id AND json_extract(p.property, '$.deletedAt') IS NULL) AS names
+  FROM page WHERE workspace_id = ? AND scope = ? AND trashed_at IS NULL AND kind = 'database' ORDER BY title, id`;
 export const PROPERTIES_SQL = `SELECT position, property FROM database_property WHERE database_id = ? ORDER BY position, id`;
 export const VIEWS_SQL = `SELECT position, view FROM database_view WHERE database_id = ? ORDER BY position, id`;
 /** A database's live rows, in its manual order, through the `by_parent` index (see queries.ts's GONE). */
@@ -58,38 +90,87 @@ const parsed = <T,>(schema: { safeParse: (v: unknown) => { success: boolean; dat
   return result.success ? result.data : undefined;
 };
 
+/** A definition as the device holds it, or undefined for one this app can't read. */
+function definitionOf(r: { id: string; databaseId: string; languageVersion: number | null; source: string | null; rev: number | null; disabled: number | boolean | null; updatedBy: string | null; updatedAt: string | null }): FormulaDefinition | undefined {
+  const result = FormulaDefinition.safeParse({
+    propertyId: r.id,
+    databaseId: r.databaseId,
+    languageVersion: r.languageVersion,
+    source: r.source ?? "",
+    rev: r.rev ?? 0,
+    disabled: r.disabled === 1 || r.disabled === true,
+    updatedBy: r.updatedBy,
+    updatedAt: r.updatedAt,
+  });
+  return result.success ? result.data : undefined;
+}
+
 export function readDatabases(getAll: GetAll) {
+  /** A database's content, or null when the device doesn't hold it (yet, or any more). */
+  const content = async (id: string): Promise<(DatabaseContent & { workspaceId: string; scope: string }) | null> => {
+    const [found] = await getAll<{ workspaceId: string; title: string | null; scope: string | null }>(DATABASE_SQL, [id]);
+    if (found === undefined) return null;
+    const [props, rows, edges, definitions] = await Promise.all([
+      getAll<{ position: string; property: string }>(PROPERTIES_SQL, [id]),
+      getAll<{ id: string; title: string | null; icon: string | null; sortKey: string | null; cells: string | null; unconverted: string | null }>(ROWS_SQL, [found.workspaceId, id]),
+      getAll<{ id: string; propertyId: string; fromRow: string; toRow: string }>(EDGES_SQL, [id]),
+      getAll<Parameters<typeof definitionOf>[0]>(DEFINITIONS_SQL, [id]),
+    ]);
+    const links: Record<string, Record<string, Edge[]>> = {};
+    for (const e of edges) ((links[e.fromRow] ??= {})[e.propertyId] ??= []).push({ id: e.id, to: e.toRow });
+    return {
+      id,
+      title: found.title ?? "",
+      workspaceId: found.workspaceId,
+      scope: found.scope ?? "workspace",
+      properties: props.flatMap((r) => {
+        const property = parsed<Property>(Property, r.property);
+        return property === undefined ? [] : [{ property, position: r.position }];
+      }),
+      rows: rows.map((r) => ({
+        id: r.id,
+        title: r.title ?? "",
+        icon: r.icon ?? null,
+        sortKey: r.sortKey ?? "",
+        cells: objectOf(r.cells, {}),
+        unconverted: objectOf(r.unconverted, {}),
+      })),
+      edges: links,
+      definitions: definitions.flatMap((r) => definitionOf(r) ?? []),
+    };
+  };
   return {
-    /** The database, or null when the device doesn't hold it (yet, or any more). */
+    /** The database, with every database its relations reach, or null when the device doesn't hold it. */
     database: async (id: string): Promise<DatabaseData | null> => {
-      const [found] = await getAll<{ workspaceId: string }>(DATABASE_SQL, [id]);
-      if (found === undefined) return null;
-      const [props, views, rows] = await Promise.all([
-        getAll<{ position: string; property: string }>(PROPERTIES_SQL, [id]),
-        getAll<{ position: string; view: string }>(VIEWS_SQL, [id]),
-        getAll<{ id: string; title: string | null; icon: string | null; sortKey: string | null; cells: string | null; unconverted: string | null }>(ROWS_SQL, [found.workspaceId, id]),
-      ]);
+      const [main, views] = await Promise.all([content(id), getAll<{ position: string; view: string }>(VIEWS_SQL, [id])]);
+      if (main === null) return null;
+      // Every database reachable through live relations, each read once: rollups may reach through several.
+      const related: DatabaseContent[] = [];
+      const seen = new Set([id]);
+      const targets = (d: DatabaseContent) => d.properties.flatMap((p) => (p.property.type === "relation" && p.property.deletedAt === null ? [p.property.targetDatabaseId] : []));
+      let next = [...new Set(targets(main))].filter((t) => !seen.has(t));
+      while (next.length > 0) {
+        for (const t of next) seen.add(t);
+        const found = (await Promise.all(next.map(content))).filter((d) => d !== null);
+        related.push(...found);
+        next = [...new Set(found.flatMap(targets))].filter((t) => !seen.has(t));
+      }
       return {
-        id,
-        workspaceId: found.workspaceId,
-        properties: props.flatMap((r) => {
-          const property = parsed<Property>(Property, r.property);
-          return property === undefined ? [] : [{ property, position: r.position }];
-        }),
+        ...main,
         views: views.flatMap((r) => {
           const view = parsed<View>(View, r.view);
           return view === undefined ? [] : [{ view, position: r.position }];
         }),
-        rows: rows.map((r) => ({
-          id: r.id,
-          title: r.title ?? "",
-          icon: r.icon ?? null,
-          sortKey: r.sortKey ?? "",
-          cells: objectOf(r.cells, {}),
-          unconverted: objectOf(r.unconverted, {}),
-        })),
+        related,
       };
     },
+    /** Databases a new relation from a database in `scope` may link to. */
+    databases: async (workspaceId: string, scope: string): Promise<DatabaseChoice[]> =>
+      (await getAll<{ id: string; title: string | null; names: string | null }>(DATABASES_SQL, [workspaceId, scope])).map((r) => ({
+        id: r.id,
+        title: r.title ?? "",
+        propertyNames: (JSON.parse(r.names ?? "[]") as unknown[]).filter((n): n is string => typeof n === "string"),
+      })),
     rowPage: async (id: string): Promise<RowPage | null> => {
       const [r] = await getAll<{ id: string; parentId: string; title: string | null; icon: string | null; sortKey: string | null; databaseTitle: string | null; private: number | boolean | null }>(
         ROW_PAGE_SQL,
@@ -163,6 +244,17 @@ export type DatabaseWrites = {
   setCells: (rowId: string, cells: Readonly<Record<string, unknown>>, newOptions?: Readonly<Record<string, readonly string[]>>) => Promise<void>;
   /** A new property, last. Returns its id. */
   addProperty: (databaseId: string, name: string, type: PickableType) => Promise<string>;
+  /**
+   * A new relation to `targetDatabaseId`, last. With `backlink`, the target database gets a relation back, named so,
+   * and the two name each other: the server then writes each link's mirror (decision 0047). Returns the new id.
+   */
+  addRelation: (databaseId: string, name: string, targetDatabaseId: string, backlink?: { name: string }) => Promise<string>;
+  /** A new rollup over one of the database's relations, last. Returns its id. */
+  addRollup: (databaseId: string, name: string, rollup: Pick<Extract<Property, { type: "rollup" }>, "relationPropertyId" | "targetPropertyId" | "aggregate">) => Promise<string>;
+  /** Links a row to a row of the relation's target database. Linking rows already linked does nothing. */
+  link: (rowId: string, relationPropertyId: string, toRowId: string) => Promise<void>;
+  /** Removes a link; the server removes its mirror. */
+  unlink: (edgeId: string) => Promise<void>;
   /** Replaces a property's definition: renaming, changing its type or options, deleting it (`deletedAt`) or restoring it. */
   setProperty: (property: Property) => Promise<void>;
   /** Swaps two properties' places. */
@@ -213,6 +305,17 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
   const lastPosition = async (tx: WriteTx, table: "database_property" | "database_view", databaseId: string) => {
     const [last] = await tx.getAll<{ position: string }>(`SELECT position FROM ${table} WHERE database_id = ? ORDER BY position DESC LIMIT 1`, [databaseId]);
     return keyAfter(last?.position ?? null);
+  };
+  const insertProperty = async (tx: WriteTx, databaseId: string, property: Property) => {
+    const database = await databaseOf(tx, databaseId);
+    await tx.execute("INSERT INTO database_property (id, database_id, workspace_id, position, property, _metadata) VALUES (?, ?, ?, ?, ?, ?)", [
+      property.id,
+      databaseId,
+      database.workspaceId,
+      await lastPosition(tx, "database_property", databaseId),
+      JSON.stringify(property),
+      stamp(),
+    ]);
   };
   const writeProperty = (tx: WriteTx, property: Property) =>
     tx.execute("UPDATE database_property SET property = ?, _metadata = ? WHERE id = ?", [JSON.stringify(property), stamp(), property.id]);
@@ -314,6 +417,47 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
         ]);
         return id;
       }),
+    addRelation: (databaseId, name, targetDatabaseId, backlink) =>
+      db.writeTransaction(async (tx) => {
+        const target = await databaseOf(tx, targetDatabaseId);
+        const source = await databaseOf(tx, databaseId);
+        if (target.workspaceId !== source.workspaceId || (target.scope ?? "workspace") !== (source.scope ?? "workspace")) throw new Error("A relation links databases in the same section.");
+        const id = newPropertyId();
+        const backId = backlink === undefined ? undefined : newPropertyId();
+        const base = { version: 0, deletedAt: null, type: "relation" as const };
+        await insertProperty(tx, databaseId, { ...base, id, name, targetDatabaseId, ...(backId === undefined ? {} : { backlinkPropertyId: backId }) });
+        if (backId !== undefined) await insertProperty(tx, targetDatabaseId, { ...base, id: backId, name: backlink!.name, targetDatabaseId: databaseId, backlinkPropertyId: id });
+        return id;
+      }),
+    addRollup: (databaseId, name, rollup) =>
+      db.writeTransaction(async (tx) => {
+        const relation = await propertyOf(tx, rollup.relationPropertyId);
+        if (relation.type !== "relation") throw new Error("A rollup reads through a relation.");
+        const id = newPropertyId();
+        await insertProperty(tx, databaseId, { id, name, version: 0, deletedAt: null, type: "rollup", ...rollup });
+        return id;
+      }),
+    link: (rowId, relationPropertyId, toRowId) =>
+      db.writeTransaction(async (tx) => {
+        const relation = await propertyOf(tx, relationPropertyId);
+        if (relation.type !== "relation" || relation.deletedAt !== null) throw new Error("This relation isn't on this device.");
+        const [from] = await tx.getAll<{ databaseId: string }>("SELECT parent_id AS databaseId FROM page WHERE id = ? AND kind = 'row'", [rowId]);
+        const [to] = await tx.getAll<{ databaseId: string }>("SELECT parent_id AS databaseId FROM page WHERE id = ? AND kind = 'row' AND trashed_at IS NULL", [toRowId]);
+        if (from === undefined || to === undefined) throw new Error("This row isn't on this device.");
+        if (to.databaseId !== relation.targetDatabaseId) throw new Error("The relation links to rows of another database.");
+        const [linked] = await tx.getAll<{ id: string }>("SELECT id FROM relation_edge WHERE property_id = ? AND from_row = ? AND to_row = ?", [relationPropertyId, rowId, toRowId]);
+        if (linked !== undefined) return;
+        // The columns the server takes: the edge's workspace and section are its database's.
+        await tx.execute("INSERT INTO relation_edge (id, database_id, property_id, from_row, to_row, _metadata) VALUES (?, ?, ?, ?, ?, ?)", [
+          newId("e"),
+          from.databaseId,
+          relationPropertyId,
+          rowId,
+          toRowId,
+          stamp(),
+        ]);
+      }),
+    unlink: (edgeId) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE relation_edge SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), edgeId]))),
     setProperty: (property) => db.writeTransaction(async (tx) => void (await writeProperty(tx, property))),
     swap: (a, b) =>
       db.writeTransaction(async (tx) => {

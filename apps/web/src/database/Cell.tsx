@@ -3,12 +3,14 @@ import { isWritable, type Unconverted } from "@workspace/schema/cells";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { DatabaseWrites } from "../rows/databases.ts";
 import { cellText, editText, fits, parseCell, TYPE_NAMES, type Parsed, type Person } from "./cells.ts";
+import { useComputed } from "./computed.ts";
 
 /**
  * One cell, shown and edited (M3 PR 3). A value of another type, from a type change the server hasn't converted yet,
  * shows greyed until it has. So does one a type change set aside (`kept`), which comes back if the type changes back.
  */
-export function CellValue({ property, value, kept, people }: { property: Property; value: unknown; kept?: Unconverted | undefined; people: readonly Person[] }) {
+export function CellValue({ property, value, kept, people, rowId }: { property: Property; value: unknown; kept?: Unconverted | undefined; people: readonly Person[]; rowId?: string }) {
+  const computed = useComputed();
   if ((value === null || value === undefined) && kept !== undefined) {
     return (
       <span className="kept" title={`Kept from when this was a ${TYPE_NAMES[kept.property.type].toLowerCase()} property. It comes back if the type changes back.`}>
@@ -16,7 +18,26 @@ export function CellValue({ property, value, kept, people }: { property: Propert
       </span>
     );
   }
-  if (!isWritable(property)) return <span className="hint">—</span>;
+  if (!isWritable(property)) {
+    if (computed === null || rowId === undefined) return <span className="hint">—</span>;
+    if (property.type === "relation") {
+      return (
+        <span className="chips">
+          {computed.links(rowId, property.id).map((l) => (
+            <span key={l.edgeId} className="chip link-chip">
+              {l.title || "Untitled"}
+            </span>
+          ))}
+        </span>
+      );
+    }
+    // A formula or rollup's result; an Error shows its code, with why in its title.
+    const cell = computed.cell(rowId, property.id);
+    const text = computed.text(rowId, property);
+    if (cell?.kind === "error") return <span className="computed error" title={cell.reason ?? cell.error}>{text}</span>;
+    if (cell !== undefined && cell.kind !== "value") return <span className="computed hint">{text}</span>;
+    return <span className="computed">{text}</span>;
+  }
   if (!fits(property, value, people)) {
     return (
       <span className="kept" title="Waiting for the server to convert this value to the property's type.">
