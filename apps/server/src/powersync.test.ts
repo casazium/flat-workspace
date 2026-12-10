@@ -246,4 +246,55 @@ describe("edge cases", () => {
     const [row] = await until<{ trashed_at: string | null }>(db, "SELECT trashed_at FROM page WHERE id = ?", (r) => r[0]?.trashed_at != null, [B]);
     expect(Number.isNaN(Date.parse(row!.trashed_at!))).toBe(false);
   });
+
+  it("syncs a member's workspace of more than 1,000 pages, with its shares: a workspace costs one parameter result", async () => {
+    // PowerSync gives a person nothing at all past 1,000 parameter-query results (PSYNC_S2305). A stream filtered
+    // through a join on the page table counted one per page, so before migration 0013 this member got no rows.
+    const big = id("wbig");
+    const reader = await account("rita");
+    const sharer = await account("sid");
+    await pool.query("INSERT INTO app.workspace (id, name) VALUES ($1, 'Big')", [big]);
+    await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, $2, 'member'), ($1, $3, 'guest')", [big, reader, sharer]);
+    await pool.query(
+      `INSERT INTO app.page (id, workspace_id, title, sort_key) SELECT $1 || '_' || n, $1, 'Page ' || n, 'a' || lpad(n::text, 4, '0') FROM generate_series(1, 1100) n`,
+      [big],
+    );
+    await pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ($1, $2, 'view')", [`${big}_1100`, sharer]);
+    try {
+      const db = await device(reader);
+      await until(db, "SELECT id FROM page_share", has(`${sharer}:${big}_1100`));
+      expect((await db.getAll<{ n: number }>("SELECT count(*) AS n FROM page WHERE workspace_id = ?", [big]))[0]!.n).toBe(1100);
+      expect(await ids(db, "workspace")).toEqual([big]);
+    } finally {
+      await pool.query("DELETE FROM app.workspace WHERE id = $1", [big]);
+    }
+  });
+
+  it("syncs a workspace of more than 1,000 members, with their names, to a member and to a guest, who sees no other guest", async () => {
+    // Names reached a workspace through a join on memberships, one parameter result per member, so before migration
+    // 0014 everyone in a workspace this size got nothing (PSYNC_S2305).
+    const crowd = id("wcrowd");
+    const [mona, gil, gwen] = [await account("mona"), await account("gil"), await account("gwen")];
+    const many = `${crowd}_u`;
+    await pool.query("INSERT INTO app.workspace (id, name) VALUES ($1, 'Crowd')", [crowd]);
+    await pool.query(`INSERT INTO auth."user" (id, name, email, "emailVerified") SELECT $1 || n, '', $1 || n || '@example.test', true FROM generate_series(1, 1100) n`, [many]);
+    await pool.query("INSERT INTO app.profile (user_id, name) SELECT $1 || n, 'Person ' || n FROM generate_series(1, 1100) n", [many]);
+    await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) SELECT $1, $2 || n, 'member' FROM generate_series(1, 1100) n", [crowd, many]);
+    await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, $2, 'member'), ($1, $3, 'guest'), ($1, $4, 'guest')", [crowd, mona, gil, gwen]);
+    try {
+      const [asMember, asGuest] = [await device(mona), await device(gil)];
+      const names = (db: AbstractPowerSyncDatabase) => db.getAll<{ id: string; name: string }>("SELECT id, name FROM profile WHERE id LIKE ? ORDER BY id", [`${many}%`]);
+      // Each also holds their own profile, from their own rows.
+      await until(asMember, "SELECT id FROM profile", (r) => r.length === 1100 + 3);
+      await until(asGuest, "SELECT id FROM profile", (r) => r.length === 1100 + 2);
+      expect((await names(asMember)).find((r) => r.id === `${many}1100`)?.name).toBe("Person 1100");
+      expect(await names(asGuest)).toEqual(await names(asMember));
+      expect(await ids(asGuest, "profile")).toContain(mona);
+      expect(await ids(asGuest, "profile")).not.toContain(gwen);
+      expect(await ids(asMember, "profile")).toEqual(expect.arrayContaining([gil, gwen]));
+    } finally {
+      await pool.query("DELETE FROM app.workspace WHERE id = $1", [crowd]);
+      await pool.query(`DELETE FROM auth."user" WHERE id LIKE $1`, [`${many}%`]);
+    }
+  });
 });

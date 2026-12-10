@@ -41,10 +41,12 @@ export const MAX_BUCKETS_PER_RUN = 50;
  * The client tables the streams fill (powersync/sync-config.yaml), and how to rewrite a row of each without changing
  * it: the table, its key, and a column no trigger watches (migrations 0005-0007 watch ids, scope, owners and removal).
  */
-export const SYNCED_TABLES: Record<string, { table: string; key: string; touch: string }> = {
+export const SYNCED_TABLES: Record<string, { table: string; key: string; touch: string; copies?: string }> = {
   workspace: { table: "app.workspace", key: "id", touch: "name" },
   workspace_member: { table: "app.workspace_member", key: "id", touch: "role" },
-  profile: { table: "app.profile", key: "user_id", touch: "name" },
+  // A person's name reaches workspaces' buckets as a copy on their memberships (migration 0014). A trigger rewrites
+  // every copy whenever the profile is written, so touching the profile rewrites the copies too.
+  profile: { table: "app.profile", key: "user_id", touch: "name", copies: "app.workspace_member" },
   legacy_member: { table: "app.legacy_member", key: "id", touch: "name" },
   page: { table: "app.page", key: "id", touch: "title" },
   page_share: { table: "app.page_share", key: "id", touch: "level" },
@@ -146,7 +148,10 @@ export async function defragment(
         const byTable = await liveRows(storage, bucket);
         await client.query("BEGIN");
         try {
-          for (const [name, ids] of byTable) {
+          // Tables whose rows have copies elsewhere go first: rewriting them rewrites the copies, and those operations
+          // must come before every live row, where compaction folds them, not after.
+          const ordered = [...byTable].sort(([a], [b]) => Number(SYNCED_TABLES[b]?.copies !== undefined) - Number(SYNCED_TABLES[a]?.copies !== undefined));
+          for (const [name, ids] of ordered) {
             const target = SYNCED_TABLES[name];
             if (target === undefined) {
               if (!done.unknownTables.includes(name)) done.unknownTables.push(name);
