@@ -39,9 +39,10 @@ After bulk writes to databases (more than 1,000 rows, such as an import), the se
 ```bash
 docker compose exec server node apps/server/src/admin/bin.ts invite w_acme "Acme Studio" --days 30 --role owner
 docker compose exec sync node apps/sync/src/seed/bin.ts w_acme
+docker compose exec server node apps/server/src/admin/bin.ts seed-database w_acme
 ```
 
-The first command creates the workspace and prints an invite link. Send the link privately: anyone who has it can join that workspace until it expires. Use `--role admin` or `--role member` for invites after the first owner's.
+The first command creates the workspace and prints an invite link; the other two add demo pages and two demo databases ([decision 0055](../../docs/decisions/0055-staging-demo-databases.md)). Send the link privately: anyone who has it can join that workspace until it expires. Use `--role admin` or `--role member` for invites after the first owner's.
 
 Joining signs in with a code mailed by Postmark, or with Google. Set up at least one first, as [sign-in.md](../sign-in.md) says: Postmark's `POSTMARK_SERVER_TOKEN` and `MAIL_FROM`, Google's `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, all in `.env`. With neither, nobody can sign in.
 

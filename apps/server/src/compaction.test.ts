@@ -1,3 +1,4 @@
+import type pg from "pg";
 import { column, PowerSyncDatabase, Schema, Table } from "@powersync/node";
 import { databaseUrl, migrate, newPool } from "@workspace/db";
 import { DEV_SECRET, issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
@@ -11,6 +12,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "./app.ts";
 import {
   BULK_DELAY_MS,
+  STARTUP_RETRY_MS,
+  STARTUP_TRIES,
   BULK_ROWS,
   defragment,
   requestCompaction,
@@ -401,17 +404,19 @@ describe("negative", () => {
     expect(response.json()).toEqual({ ok: false, database: "down", powersync: null });
     await server.close();
 
-    const scheduled: Array<() => void> = [];
+    const { timer, scheduled } = recordingTimer();
     const { errors, log } = silentLog();
-    const jobs = startStorageJobs(dead, dead, { log, timer: (_ms, runIt) => (scheduled.push(runIt), () => {}) });
+    const jobs = startStorageJobs(dead, dead, { log, timer });
     expect(await jobs.measure()).toBeNull();
     expect(await jobs.defragment()).toBeNull();
     expect(errors).toEqual(expect.arrayContaining(["powersync storage: measuring failed", "powersync storage: defragmenting failed"]));
     expect(jobs.latest()).toBeNull();
-    // A failed run re-arms its schedule.
-    scheduled[0]!();
-    await new Promise((resolve) => setTimeout(resolve, 200));
-    expect(scheduled).toHaveLength(3);
+    // The failed first measure is retried in a minute, beside the two daily runs.
+    await eventually(() => scheduled.length === 3);
+    expect(scheduled.filter((e) => e.ms === STARTUP_RETRY_MS)).toHaveLength(1);
+    // A failed daily run re-arms its schedule.
+    scheduled.find((e) => e.ms !== STARTUP_RETRY_MS)!.run();
+    await eventually(() => scheduled.length === 4);
     jobs.stop();
     await dead.end();
   });
@@ -448,6 +453,50 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("retries a first measure that fails, as when PowerSync hasn't made its tables yet, until one succeeds", async () => {
+    // The storage's first query fails, as it does before PowerSync's first start has made powersync.sync_rules.
+    let calls = 0;
+    const early = { query: (...args: Parameters<pg.Pool["query"]>) => (calls++ === 0 ? Promise.reject(new Error('relation "powersync.sync_rules" does not exist')) : storage.query(...args)) } as unknown as pg.Pool;
+    const { timer, scheduled } = recordingTimer();
+    const { errors, log } = silentLog();
+    const jobs = startStorageJobs(app, early, { log, timer });
+    await eventually(() => scheduled.some((e) => e.ms === STARTUP_RETRY_MS));
+    expect(errors).toContain("powersync storage: measuring failed");
+    expect(jobs.latest()).toBeNull();
+    scheduled.find((e) => e.ms === STARTUP_RETRY_MS)!.run();
+    await eventually(() => jobs.latest() !== null);
+    expect(jobs.latest()!.buckets).toBeGreaterThan(0);
+    // A success schedules no further retry.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(scheduled.filter((e) => e.ms === STARTUP_RETRY_MS)).toHaveLength(1);
+    jobs.stop();
+  });
+
+  it("stops retrying the first measure after STARTUP_TRIES, and stop cancels a pending retry", async () => {
+    const dead = newPool("postgres://nobody:nothing@127.0.0.1:1/none", 1);
+    const { timer, scheduled } = recordingTimer();
+    const { log } = silentLog();
+    const jobs = startStorageJobs(dead, dead, { log, timer });
+    const retries = () => scheduled.filter((e) => e.ms === STARTUP_RETRY_MS);
+    for (let n = 1; n < STARTUP_TRIES; n++) {
+      await eventually(() => retries().length === n);
+      retries()[n - 1]!.run();
+    }
+    // The last try fails too, and schedules nothing more.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(retries()).toHaveLength(STARTUP_TRIES - 1);
+    jobs.stop();
+    await dead.end();
+
+    const again = newPool("postgres://nobody:nothing@127.0.0.1:1/none", 1);
+    const second = recordingTimer();
+    const stopping = startStorageJobs(again, again, { log, timer: second.timer });
+    await eventually(() => second.scheduled.some((e) => e.ms === STARTUP_RETRY_MS));
+    stopping.stop();
+    expect(second.scheduled.every((e) => e.cancelled)).toBe(true);
+    await again.end();
+  });
+
   it("counts nothing stuck in a bucket with no live rows, and nothing for buckets that don't exist", async () => {
     const bucket = await fakeBucket("empty", churn(MIN_STUCK * 2));
     expect(await measureBuckets(storage, [bucket])).toEqual([{ bucket, operations: MIN_STUCK * 4, liveRows: 0, stuck: 0 }]);

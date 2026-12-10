@@ -30,16 +30,17 @@ Both services run the database migrations when they start; a lock keeps them fro
 4. Open `/powersync/probes/liveness` on the domain. It should answer with JSON. A sign-in page instead means Caddy isn't routing `/powersync/` (check the **web** service's logs); a 502 means PowerSync isn't up (check the **powersync-setup** and **powersync** logs).
 5. Open `/api/health`. It should answer `"ok": true` with a `powersync` figure; `opsPerRow` should stay near 1 from day to day. To compact now, run `/usr/local/bin/powersync.sh compact` in the **powersync-compact** container. After bulk writes to databases (more than 1,000 rows), the server asks for a compaction through a file on the `compact_requests` volume, and one follows within a minute ([decision 0047](../../docs/decisions/0047-database-storage-and-writes.md)).
 
-## Invite a partner and seed demo pages
+## Invite a partner and seed demo pages and databases
 
 Run these in the containers, from Coolify's terminal for the resource if your version has one, or over SSH on the server with `docker exec` (find the container names with `docker ps`):
 
 ```bash
 node apps/server/src/admin/bin.ts invite w_acme "Acme Studio" --days 30 --role owner   # in the server container
 node apps/sync/src/seed/bin.ts w_acme                                     # in the sync container
+node apps/server/src/admin/bin.ts seed-database w_acme                    # in the server container
 ```
 
-The first command creates the workspace and prints an invite link for its first owner; send it privately. Later invites can use `--role admin` or `--role member`. The second fills the empty workspace with demo pages.
+The first command creates the workspace and prints an invite link for its first owner; send it privately. Later invites can use `--role admin` or `--role member`. The second fills the empty workspace with demo pages. The third adds two demo databases, **Projects** and **Tasks**, linked both ways, with a board, a rollup and a formula ([decision 0055](../../docs/decisions/0055-staging-demo-databases.md)); it refuses a workspace that already has them.
 
 To revoke a link, run this in the server container:
 
@@ -60,6 +61,29 @@ A resource first deployed in M1 moves once, as [the staging README](../staging/R
 node apps/server/src/admin/bin.ts legacy w_acme
 node apps/server/src/admin/bin.ts link-legacy <legacy-id> <their email>
 ```
+
+## Try it on a laptop
+
+Coolify runs the compose file from the repository's root, so do the same, publish the **web** service, and set the variables Coolify would generate. In development the server can't send mail, so the check runs the server with `NODE_ENV=development` and sends sign-in codes to a file inside its container; everything else runs as it would on the server. Put this in an override file outside the repository:
+
+```yaml
+services:
+  web:
+    ports: ["127.0.0.1:8480:80"]
+  server:
+    environment:
+      NODE_ENV: development
+      MAIL_TRANSPORT: file
+      MAIL_FILE: /tmp/mail.log
+```
+
+```bash
+docker compose -p fwstg --project-directory . --env-file local.env -f deploy/coolify/docker-compose.yml -f override.yml up -d --build --wait
+```
+
+`local.env` holds `PUBLIC_URL=http://localhost:8480` and a random value for each `SERVICE_PASSWORD_*` variable above. Read a sign-in code with `docker compose … exec server tail /tmp/mail.log`. Code requests from one address are limited to a few a minute, so space out sign-ins.
+
+Checked this way on 2026-12-10, with M3: every service healthy, `/api/health` with its PowerSync figure, `/powersync/probes/liveness`, sign-in by code and joining by invite, a seeded page's text saved over `/sync`, a database with a row and a formula made in Chromium, stored in Postgres, and computed for a second member in WebKit, and the demo databases' table, board, relation, rollup and formula.
 
 ## Reset all data
 

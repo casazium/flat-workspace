@@ -89,7 +89,7 @@ async function seed(workspaceId: string) {
     p.score,
     tasks,
     workspaceId,
-    `[#${p.points}] * 2 + IF([#${p.done}], 1, 0)`,
+    `[#${p.points}] * 2 + IF([#${p.done}]; 1; 0)`,
   ]);
   for (const [database, name] of [
     [projects, "Table"],
