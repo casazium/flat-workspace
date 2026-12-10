@@ -7,6 +7,7 @@ import { codePointLength, passesQuickCheck } from "../eval/unicode.ts";
 import { WORK, resetWork } from "../eval/work.ts";
 import { createZoneContext } from "../eval/zone.ts";
 import { buildWorkload, denseZone, GENERATORS, longText, measure, missingCoverage, PASS_ONLY_KINDS, REQUIRED_COVERAGE, TEXT_SHAPES, WORK_BOUNDS, workViolations, type Measurement, type TextShape } from "./generators.ts";
+import { BENCH_TEST_TIMEOUT_MS } from "../testing.ts";
 
 const zeroUnits = () => Object.fromEntries(FUEL_KINDS.map((kind) => [kind, 0])) as Record<FuelKind, number>;
 const zeroWork = () => Object.fromEntries(Object.keys(WORK).map((key) => [key, 0])) as typeof WORK;
@@ -94,7 +95,7 @@ describe("adversarial generators and work counters", () => {
         expect([...atCap].filter(([id, kind]) => under.get(id) !== kind).map(([id, kind]) => `${shape} ${id}: ${under.get(id)} then ${kind}`)).toEqual([]);
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
-    }, 120_000);
+    }, BENCH_TEST_TIMEOUT_MS);
 
     it("measures real work, so a bound of zero would fail", () => {
       const measured = [...measure(GENERATORS, 64, "hangul").values()];
