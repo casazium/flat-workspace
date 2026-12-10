@@ -63,11 +63,11 @@ describe("import", () => {
       const report = b.report.items.find((i) => i.file === "big.md" && i.construct === "file")!;
       expect(report.outcome).toBe("skipped");
       expect(b.pages.find((p) => p.path === "ok.md")).toBeDefined();
-      // A file at the size limit is admitted. This checks the size limit, so a slow machine must not trip the
-      // wall-clock deadline instead: CI runners have taken over 10 s to parse it.
+      // A file at the limit is parsed in full. This tests the size limit, not the deadline, so a slow machine must not
+      // trip the wall-clock deadline: on a loaded CI runner this parse took over 10 seconds (0.6 s on a laptop).
       const just = await importFiles([f("edge.md", "x".repeat(LIMITS.markdownBytes))], { deadlineMs: 120_000 });
       expect(items(just, "file")).toEqual([]);
-    }, 150_000);
+    }, 300_000);
 
     it("keeps a hostile Markdown file's source when the parser refuses it", async () => {
       const b = await importFiles([f("deep.md", `${">".repeat(16_000)} survived\n`), f("slow.md", `${"*a**b".repeat(20_000)}survived2`), f("ok.md", "fine")]);
