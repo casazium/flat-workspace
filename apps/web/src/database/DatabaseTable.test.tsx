@@ -112,7 +112,9 @@ describe("positive", () => {
     await screen.findByText("Row 1");
     fireEvent.click(screen.getByRole("button", { name: "+ New row" }));
     await waitFor(() => expect(shownRows()).toEqual(["Row 1", "Untitled"]));
-    // The new row is the active one, and the table has the keys: typing names it.
+    // The new row becomes the active one once its write returns, which may be just after it is drawn; the table has
+    // the keys, so typing names it.
+    await waitFor(() => expect(grid().querySelector(".title-cell.active .row-title")?.textContent).toBe("Untitled"));
     expect(document.activeElement).toBe(grid());
     key("S", document.activeElement!);
     const title = screen.getByLabelText("Row title") as HTMLInputElement;

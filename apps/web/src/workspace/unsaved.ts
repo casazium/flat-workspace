@@ -28,6 +28,19 @@ const pageOfShare = (rowId: string): string => rowId.slice(rowId.indexOf(":") + 
 /** The tables of a database (M3 PR 3), whose changes carry ids and JSON rather than titles. */
 const DATABASE_TABLES = new Set(["database_property", "formula_definition", "database_view", "row_values", "relation_edge", "property_conflicts"]);
 
+/** The view a change carried (M3 PR 4), as JSON text or the object itself, or undefined. */
+function viewOf(u: Unsaved): { name?: unknown } | undefined {
+  const raw = u.data["view"];
+  if (typeof raw === "object" && raw !== null) return raw as { name?: unknown };
+  if (typeof raw !== "string") return undefined;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return typeof parsed === "object" && parsed !== null ? (parsed as { name?: unknown }) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /** The property a change carried, as JSON text (or the object itself), or undefined. */
 function propertyOf(u: Unsaved): { name?: unknown; deletedAt?: unknown } | undefined {
   const raw = u.data["property"];
@@ -56,6 +69,12 @@ function describeDatabase(u: Unsaved): string {
     }
     case "relation_edge":
       return `Linking ${row}`;
+    case "database_view": {
+      const carried = viewOf(u)?.name;
+      const named = typeof carried === "string" ? carried : u.name;
+      const view = named === undefined ? "a view" : `the view ${quoted(named)}`;
+      return u.op === "PUT" ? `Adding ${view}` : u.op === "DELETE" ? `Deleting ${view}` : `Changing ${view}`;
+    }
     default:
       return "A change to a database";
   }

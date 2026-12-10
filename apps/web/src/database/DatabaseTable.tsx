@@ -1,6 +1,6 @@
 import type { Property } from "@workspace/schema";
 import { isWritable } from "@workspace/schema/cells";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { freeName, type DatabaseData, type DatabaseRow, type DatabaseWrites } from "../rows/databases.ts";
 import { CellEditor, CellValue, commitCell } from "./Cell.tsx";
 import type { Person } from "./cells.ts";
@@ -21,6 +21,14 @@ export type DatabaseTableProps = {
   openRow: (id: string) => void;
   /** A write failed on the device itself (a closed database, say): the workspace shows it. */
   onError: (error: unknown) => void;
+  /** The rows to show, in the view's order (M3 PR 4); the database's own, in its manual order, if not given. */
+  rows?: readonly DatabaseRow[];
+  /** Properties the view hides. */
+  hidden?: readonly string[];
+  /** Moves a row to `index` among the rows shown; given only when the view follows the manual order. */
+  onReorder?: (rowId: string, index: number) => void;
+  /** Hides a property in this view. */
+  onHide?: (propertyId: string) => void;
 };
 
 const rowTitle = (row: DatabaseRow) => (row.title.trim() === "" ? "Untitled" : row.title);
@@ -31,7 +39,7 @@ const rowTitle = (row: DatabaseRow) => (row.title.trim() === "" ? "Untitled" : r
  * Enter or typing edits one, Escape cancels, and Delete clears it. Every change is written on the device and queued for
  * the server, so the table works offline; what the server refuses goes to "couldn't save".
  */
-export function DatabaseTable({ data, people, editable, writes, renameRow, trashRow, openRow, onError }: DatabaseTableProps) {
+export function DatabaseTable({ data, people, editable, writes, renameRow, trashRow, openRow, onError, rows: shown, hidden = [], onReorder, onHide }: DatabaseTableProps) {
   const grid = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const [viewport, setViewport] = useState(DEFAULT_VIEWPORT);
@@ -39,10 +47,15 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
   const [editing, setEditing] = useState<(Cell & { typed?: string }) | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const [deleted, setDeleted] = useState<Property | null>(null);
+  /** A row just added, to make active once it arrives, wherever the view puts it. */
+  const [added, setAdded] = useState<string | null>(null);
+  /** A row being dragged by its handle, and where it would go. */
+  const [drag, setDrag] = useState<{ id: string; index: number } | null>(null);
 
-  const live = data.properties.filter((p) => p.property.deletedAt === null).map((p) => p.property);
+  const all = data.properties.filter((p) => p.property.deletedAt === null).map((p) => p.property);
+  const live = all.filter((p) => !hidden.includes(p.id));
   const gone = data.properties.filter((p) => p.property.deletedAt !== null).map((p) => p.property);
-  const rows = data.rows;
+  const rows = shown ?? data.rows;
   const columns = live.length + 1;
 
   useLayoutEffect(() => {
@@ -93,6 +106,10 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (editing !== null) return;
+    if (e.altKey && active !== null && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      return reorder(active.row, active.row + (e.key === "ArrowUp" ? -1 : 1));
+    }
     const at = active ?? { row: 0, column: 0 };
     const next = moved(at, e.key, rows.length, columns, Math.max(1, Math.floor((viewport.height - HEADER_HEIGHT) / ROW_HEIGHT) - 1));
     if (next !== undefined) {
@@ -113,6 +130,40 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
       startEditing(active, e.key);
     }
   };
+  useEffect(() => {
+    if (added === null) return;
+    const index = rows.findIndex((r) => r.id === added);
+    if (index === -1) return;
+    setAdded(null);
+    activate({ row: index, column: 0 });
+    // `activate` reads the grid as it is now; the effect runs once the new row is in `rows`.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, added]);
+  const reorder = (from: number, to: number) => {
+    const row = rows[from];
+    if (onReorder === undefined || !editable || row === undefined || to < 0 || to >= rows.length || to === from) return;
+    onReorder(row.id, to);
+    activate({ row: to, column: active?.column ?? 0 });
+  };
+  /** Drags a row by its handle: the row goes where the pointer is let go, between the rows there. */
+  const startDrag = (e: ReactPointerEvent<HTMLElement>, id: string, from: number) => {
+    const el = grid.current;
+    if (el === null || onReorder === undefined) return;
+    e.preventDefault();
+    const top = el.getBoundingClientRect().top;
+    const at = (y: number) => Math.max(0, Math.min(rows.length - 1, Math.floor((y - top + el.scrollTop - HEADER_HEIGHT) / ROW_HEIGHT)));
+    setDrag({ id, index: from });
+    const move = (m: PointerEvent) => setDrag({ id, index: at(m.clientY) });
+    const up = (u: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setDrag(null);
+      const to = at(u.clientY);
+      if (to !== from) onReorder(id, to);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   const stopEditing = () => {
     setEditing(null);
     focusGrid();
@@ -120,23 +171,14 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
   const addRow = () => {
     // Keys go to the table at once, so typing names the new row rather than pressing the button again.
     focusGrid();
-    return run(async () => {
-      await writes.addRow(data.id);
-      // The new row arrives with the next read; it is last, so the table shows the end, where it will be.
-      const cell = { row: rows.length, column: 0 };
-      setActive(cell);
-      const el = grid.current;
-      if (el !== null) {
-        el.scrollTop = Math.max(0, HEADER_HEIGHT + (rows.length + 1) * ROW_HEIGHT - viewport.height);
-        setScroll((s) => ({ ...s, top: el.scrollTop }));
-      }
-    });
+    // The new row arrives with the next read, where the view's order puts it; it is made active then.
+    return run(async () => setAdded(await writes.addRow(data.id)));
   };
   const addProperty = () =>
     run(async () => {
       const id = await writes.addProperty(
         data.id,
-        freeName(live.map((p) => p.name)),
+        freeName(data.properties.filter((p) => p.property.deletedAt === null).map((p) => p.property.name)),
         "text",
       );
       setMenu(id);
@@ -196,7 +238,13 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
             const here = (column: number) => active !== null && active.row === r && active.column === column;
             const editingHere = (column: number) => editing !== null && editing.row === r && editing.column === column;
             return (
-              <div key={row.id} className="grid-row" role="row" aria-rowindex={r + 2} style={{ top: HEADER_HEIGHT + r * ROW_HEIGHT, width, height: ROW_HEIGHT }}>
+              <div
+                key={row.id}
+                className={drag?.id === row.id ? "grid-row dragging" : drag !== null && drag.index === r ? "grid-row drop-target" : "grid-row"}
+                role="row"
+                aria-rowindex={r + 2}
+                style={{ top: HEADER_HEIGHT + r * ROW_HEIGHT, width, height: ROW_HEIGHT }}
+              >
                 <div
                   className={here(0) ? "cell title-cell active" : "cell title-cell"}
                   role="rowheader"
@@ -216,6 +264,11 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
                     />
                   ) : (
                     <>
+                      {onReorder !== undefined && editable ? (
+                        <span className="handle" role="img" aria-label={`Drag ${rowTitle(row)} to reorder`} onPointerDown={(e) => startDrag(e, row.id, r)}>
+                          ⠿
+                        </span>
+                      ) : null}
                       <span className={row.title.trim() === "" ? "row-title hint" : "row-title"}>{rowTitle(row)}</span>
                       <button type="button" className="link open" aria-label={`Open ${rowTitle(row)}`} onClick={() => openRow(row.id)}>
                         Open
@@ -270,7 +323,13 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
           })}
         </div>
       </div>
-      {rows.length === 0 ? <p className="hint">No rows yet.{editable ? " Add one to start." : ""}</p> : null}
+      {rows.length === 0 ? (
+        data.rows.length === 0 ? (
+          <p className="hint">No rows yet.{editable ? " Add one to start." : ""}</p>
+        ) : (
+          <p className="hint">No rows match this view's filters.</p>
+        )
+      ) : null}
       {editable ? (
         <button type="button" className="add-row" onClick={addRow}>
           + New row
@@ -280,12 +339,21 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
         <PropertyMenu
           key={open.id}
           property={open}
-          others={live.filter((p) => p.id !== open.id).map((p) => p.name)}
+          others={all.filter((p) => p.id !== open.id).map((p) => p.name)}
           canMoveLeft={openIndex > 0}
           canMoveRight={openIndex < live.length - 1}
           onChange={(p) => run(() => writes.setProperty(p))}
           onMove={(d) => run(() => writes.swap(open.id, live[openIndex + d]!.id))}
           onDelete={() => deleteProperty(open)}
+          {...(onHide === undefined
+            ? {}
+            : {
+                onHide: () => {
+                  onHide(open.id);
+                  setMenu(null);
+                  focusGrid();
+                },
+              })}
           onClose={() => {
             setMenu(null);
             focusGrid();

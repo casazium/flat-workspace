@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { expect, test, type Browser, type BrowserContext, type Page } from "@playwright/test";
+import { expect, test, type Browser, type BrowserContext, type BrowserContextOptions, type Page } from "@playwright/test";
 import { E2E_DATABASE_URL, E2E_MAIL_FILE } from "./stack.ts";
 
 const root = new URL("../../../", import.meta.url).pathname;
@@ -36,9 +36,9 @@ export const newEmail = (name: string) => `${name.toLowerCase()}-${randomBytes(4
  * A browser context with its own client address. apps/server rate-limits sign-in per address, as the proxy reports it
  * in X-Real-IP; without one, every test would share a single bucket.
  */
-export async function newContext(browser: Browser): Promise<BrowserContext> {
+export async function newContext(browser: Browser, options: BrowserContextOptions = {}): Promise<BrowserContext> {
   const ip = `10.${randomBytes(3).join(".")}`;
-  return browser.newContext({ extraHTTPHeaders: { "x-real-ip": ip } });
+  return browser.newContext({ ...options, extraHTTPHeaders: { "x-real-ip": ip } });
 }
 
 /** The newest sign-in code mailed to `email` after `after` codes had been sent to it, from the development mail file. */
@@ -87,8 +87,10 @@ export async function signIn(
   name: string,
   email = newEmail(name),
   before: (page: Page) => void | Promise<void> = () => {},
+  /** For a device other than the desktop, such as a phone's viewport and touch screen. */
+  options: BrowserContextOptions = {},
 ): Promise<{ context: BrowserContext; page: Page; email: string }> {
-  const context = await newContext(browser);
+  const context = await newContext(browser, options);
   const page = await context.newPage();
   await before(page);
   await page.goto(invite);

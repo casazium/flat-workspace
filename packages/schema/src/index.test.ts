@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BlockType, blockTypes, Property, PropertyType, propertyTypes, View, ViewType } from "./index.ts";
+import { BlockType, blockTypes, MAX_VIEW_FILTERS, MAX_VIEW_REFS, MAX_VIEW_SORTS, Property, PropertyType, propertyTypes, TITLE_REF, View, ViewType } from "./index.ts";
 
 const pid = (c: string) => `p_${c.repeat(22)}`;
 const [P, P1, P2, P3, P4, P9] = [pid("0"), pid("1"), pid("2"), pid("3"), pid("4"), pid("9")] as [string, string, string, string, string, string];
@@ -369,6 +369,7 @@ describe("View", () => {
         filters: [],
         sorts: [],
         groupByPropertyId: P4,
+        hiddenPropertyIds: [],
       });
     });
 
@@ -382,6 +383,44 @@ describe("View", () => {
       });
       expect(parsed.filters).toHaveLength(2);
       expect(parsed.groupByPropertyId).toBe(P4);
+    });
+  });
+
+  describe("positive", () => {
+    it("filters and sorts on the row's name, and hides properties (M3 PR 4)", () => {
+      const parsed = View.parse({
+        ...view,
+        filters: [{ propertyId: TITLE_REF, operator: "contains", value: "plan" }],
+        sorts: [{ propertyId: "title", direction: "asc" }],
+        hiddenPropertyIds: [P1, P2],
+      });
+      expect(parsed.filters[0]!.propertyId).toBe("title");
+      expect(parsed.sorts[0]!.propertyId).toBe("title");
+      expect(parsed.hiddenPropertyIds).toEqual([P1, P2]);
+    });
+  });
+
+  describe("negative", () => {
+    it("names the row's name only in filters and sorts, by its exact reference", () => {
+      expect(View.safeParse({ ...view, hiddenPropertyIds: ["title"] }).success).toBe(false);
+      expect(View.safeParse({ ...view, type: "board", groupByPropertyId: "title" }).success).toBe(false);
+      expect(View.safeParse({ ...view, sorts: [{ propertyId: "Title", direction: "asc" }] }).success).toBe(false);
+      expect(View.safeParse({ ...view, filters: [{ propertyId: "title ", operator: "isEmpty" }] }).success).toBe(false);
+      expect(View.safeParse({ ...view, hiddenPropertyIds: "p_x" }).success).toBe(false);
+    });
+  });
+
+  describe("edge cases", () => {
+    it("takes filters, sorts and hidden properties up to their limits and no more", () => {
+      const sorts = (n: number) => Array.from({ length: n }, () => ({ propertyId: P1, direction: "asc" }));
+      const filters = (n: number) => Array.from({ length: n }, () => ({ propertyId: P1, operator: "isEmpty" }));
+      const hidden = (n: number) => Array.from({ length: n }, () => P1);
+      expect(View.safeParse({ ...view, sorts: sorts(MAX_VIEW_SORTS) }).success).toBe(true);
+      expect(View.safeParse({ ...view, sorts: sorts(MAX_VIEW_SORTS + 1) }).success).toBe(false);
+      expect(View.safeParse({ ...view, filters: filters(MAX_VIEW_FILTERS) }).success).toBe(true);
+      expect(View.safeParse({ ...view, filters: filters(MAX_VIEW_FILTERS + 1) }).success).toBe(false);
+      expect(View.safeParse({ ...view, hiddenPropertyIds: hidden(MAX_VIEW_REFS) }).success).toBe(true);
+      expect(View.safeParse({ ...view, hiddenPropertyIds: hidden(MAX_VIEW_REFS + 1) }).success).toBe(false);
     });
   });
 
@@ -419,7 +458,7 @@ describe("View", () => {
       const first = View.parse(view);
       first.filters.push({ propertyId: P, operator: "isEmpty" });
       first.sorts.push({ propertyId: P, direction: "asc" });
-      expect(View.parse(view)).toEqual({ ...view, filters: [], sorts: [] });
+      expect(View.parse(view)).toEqual({ ...view, filters: [], sorts: [], hiddenPropertyIds: [] });
     });
 
     it("rejects null filters and sorts, since the default only covers undefined", () => {
@@ -480,9 +519,10 @@ describe("View", () => {
       expect(View.safeParse({ ...view, sorts: [{ propertyId: P, direction: "ASC" }] }).success).toBe(false);
     });
 
-    it("rejects a view if one of 1,000 filters has an empty property id, reporting its index", () => {
-      const filters = Array.from({ length: 1000 }, (_, i) => ({ propertyId: i === 999 ? "" : `p_${String(i).padStart(22, "0")}`, operator: "isEmpty" }));
-      expect(View.safeParse({ ...view, filters }).error?.issues[0]?.path).toEqual(["filters", 999, "propertyId"]);
+    it("rejects a view if the last of the most filters allowed has an empty property id, reporting its index", () => {
+      const last = MAX_VIEW_FILTERS - 1;
+      const filters = Array.from({ length: MAX_VIEW_FILTERS }, (_, i) => ({ propertyId: i === last ? "" : `p_${String(i).padStart(22, "0")}`, operator: "isEmpty" }));
+      expect(View.safeParse({ ...view, filters }).error?.issues[0]?.path).toEqual(["filters", last, "propertyId"]);
     });
   });
 });

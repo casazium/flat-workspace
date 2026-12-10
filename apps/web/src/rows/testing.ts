@@ -135,13 +135,23 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   const liveLink = (id: string) => db.prepare("SELECT 1 FROM page_link WHERE id = ? AND revoked_at IS NULL").get(id) !== undefined;
   const queueReads = readQueue(getAll);
   // Database writes queue what PowerSync would for each statement: an INSERT is a PUT, an UPDATE that changes its row
-  // a PATCH, in order, with a cell edit's properties from its metadata.
+  // a PATCH, a DELETE of a row it holds a DELETE, in order, with a cell edit's properties from its metadata.
   const recorded = {
     writeTransaction: <T,>(work: (tx: WriteTx) => Promise<T>) =>
       writeTransaction((tx) =>
         work({
           ...tx,
           execute: async (sql, params = []) => {
+            const removal = /^DELETE FROM (\w+) WHERE id = \?$/.exec(sql);
+            if (removal !== null) {
+              const held = db.prepare(`SELECT 1 FROM ${removal[1]} WHERE id = ?`).get(String(params[0])) !== undefined;
+              const result = await tx.execute(sql, params);
+              if (held) {
+                queue.push({ op: "DELETE", id: String(params[0]), table: removal[1]! });
+                emit();
+              }
+              return result;
+            }
             const insert = /^INSERT INTO (\w+) \(id,/.exec(sql);
             const update = /^UPDATE (\w+) SET .* WHERE id = \?$/.exec(sql);
             const table = insert?.[1] ?? update?.[1];

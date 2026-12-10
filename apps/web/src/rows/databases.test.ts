@@ -71,7 +71,7 @@ describe("positive", () => {
       ["PUT", "database_view"],
     ]);
     expect(entries[0]!).toMatchObject({ id, data: { workspace_id: "w_1", scope: "workspace", kind: "database", title: "", sort_key: "a0000" } });
-    expect(json(entries[1]!.data["view"])).toEqual({ id: entries[1]!.id, databaseId: id, name: "Table", type: "table", filters: [], sorts: [] });
+    expect(json(entries[1]!.data["view"])).toEqual({ id: entries[1]!.id, databaseId: id, name: "Table", type: "table", filters: [], sorts: [], hiddenPropertyIds: [] });
     expect(entries[1]!.data).toMatchObject({ database_id: id, workspace_id: "w_1" });
     for (const e of entries) expect(e.metadata).toEqual({ opId: expect.stringMatching(/^o_/), createdAt: 1_765_000_000_000 });
     expect(await reads().database(id)).toEqual({ id, workspaceId: "w_1", properties: [], views: [{ view: expect.objectContaining({ name: "Table" }), position: "a0000" }], rows: [] });

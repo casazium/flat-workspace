@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PROPS, seedDatabase } from "../database/testing.tsx";
+import { PROPS, seedDatabase, view } from "../database/testing.tsx";
 import { sqliteRows } from "../rows/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
 import { describeUnsaved, unsavedReason } from "./unsaved.ts";
@@ -32,7 +32,10 @@ describe("positive", () => {
     expect(describeUnsaved(refused({ table: "database_property", data: { property: prop({ deletedAt: "2026-12-10T00:00:00Z" }) } }), none)).toBe("Deleting the property “Notes”");
     expect(describeUnsaved(refused({ table: "database_property", data: { position: "a2" }, name: "Notes" }), none)).toBe("Moving the property “Notes”");
     expect(describeUnsaved(refused({ table: "relation_edge", op: "PUT", ...named }), none)).toBe("Linking “Row 1”");
-    expect(describeUnsaved(refused({ table: "database_view", op: "PUT" }), none)).toBe("A change to a database");
+    const viewData = (name: unknown) => ({ view: JSON.stringify({ id: "v_1", name }) });
+    expect(describeUnsaved(refused({ table: "database_view", op: "PUT", data: viewData("Board") }), none)).toBe("Adding the view “Board”");
+    expect(describeUnsaved(refused({ table: "database_view", data: viewData("Open work") }), none)).toBe("Changing the view “Open work”");
+    expect(describeUnsaved(refused({ table: "database_view", op: "DELETE", name: "Old" }), none)).toBe("Deleting the view “Old”");
     expect(describeUnsaved({ ...refused({}), table: "page", op: "PUT", data: { kind: "database", title: "Tasks" } }, none)).toBe("New database “Tasks”");
     expect(describeUnsaved({ ...refused({}), table: "page", op: "PUT", data: { kind: "row", title: "" } }, none)).toBe("New row");
   });
@@ -45,12 +48,13 @@ describe("positive", () => {
 
   it("names a refused change by the row or property it changed, as the device holds it now", async () => {
     const rows = sqliteRows();
-    seedDatabase(rows, { count: 1 });
+    seedDatabase(rows, { count: 1, views: [view("v_all", { name: "All" })] });
     await rows.refuse([
       refused({ id: "o_cell" }),
       refused({ id: "o_prop", table: "database_property", rowId: PROPS.number.id, data: { position: "a9" } }),
       refused({ id: "o_page", table: "page", rowId: "r_00001", data: { title: "x" } }),
       refused({ id: "o_gone", rowId: "r_none" }),
+      refused({ id: "o_view", table: "database_view", rowId: "v_all", op: "DELETE" }),
     ]);
     const list = await rows.unsaved();
     expect(list.map((u) => [u.id, u.name])).toEqual([
@@ -58,8 +62,9 @@ describe("positive", () => {
       ["o_gone", undefined],
       ["o_page", undefined],
       ["o_prop", "Cost"],
+      ["o_view", "All"],
     ]);
-    expect(list.map((u) => describeUnsaved(u, none))).toEqual(["Editing “Row 1”", "Editing a row", "Renaming a page to “x”", "Moving the property “Cost”"]);
+    expect(list.map((u) => describeUnsaved(u, none))).toEqual(["Editing “Row 1”", "Editing a row", "Renaming a page to “x”", "Moving the property “Cost”", "Deleting the view “All”"]);
   });
 });
 
@@ -71,6 +76,12 @@ describe("negative", () => {
     expect(unsavedReason(refused({ status: "skipped:dependency", reason: null }))).toBe("An earlier change to the same row or property wasn't saved.");
     expect(unsavedReason(refused({ status: "rejected:request", reason: "the server refused the request (400)" }))).toBe("The server refused the request (400).");
     expect(unsavedReason(refused({ status: "expired", reason: null }))).toBe("It was made more than 30 days ago.");
+  });
+
+  it("describes a view change it can't read, or whose view is gone, as a change to a view", () => {
+    expect(describeUnsaved(refused({ table: "database_view", data: { view: "{broken" } }), none)).toBe("Changing a view");
+    expect(describeUnsaved(refused({ table: "database_view", op: "PUT", data: { view: "5" } }), none)).toBe("Adding a view");
+    expect(describeUnsaved(refused({ table: "database_view", op: "DELETE", data: {} }), none)).toBe("Deleting a view");
   });
 
   it("describes a property change it can't read as a change to a property", () => {
@@ -87,5 +98,7 @@ describe("edge cases", () => {
     expect(describeUnsaved(refused({ table: "database_property", data: { property: prop({ name: 5 }) }, name: "Held" }), none)).toBe("Changing the property “Held”");
     expect(describeUnsaved(refused({ name: "  " }), none)).toBe("Editing “Untitled”");
     expect(describeUnsaved(refused({ table: "property_conflicts", op: "DELETE" }), none)).toBe("A change to a database");
+    expect(describeUnsaved(refused({ table: "database_view", data: { view: { name: "Sent" } }, name: "Held" }), none)).toBe("Changing the view “Sent”");
+    expect(describeUnsaved(refused({ table: "database_view", data: { view: JSON.stringify({ name: 7 }) }, name: "Held" }), none)).toBe("Changing the view “Held”");
   });
 });

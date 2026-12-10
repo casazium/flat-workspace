@@ -144,13 +144,22 @@ export const FormulaDefinition = z.object({
 });
 export type FormulaDefinition = z.infer<typeof FormulaDefinition>;
 
+/** A view's limits (M3 PR 4): as many hidden properties as a database has properties, and enough filters and sorts. */
+export const MAX_VIEW_REFS = 200;
+export const MAX_VIEW_FILTERS = 50;
+export const MAX_VIEW_SORTS = 20;
+
+/** What a view's filters and sorts name: a property, or `title`, the row's name, which every database has. */
+export const TITLE_REF = "title";
+const ViewRef = z.union([PropertyId, z.literal(TITLE_REF)]);
+
 const Filter = z.object({
-  propertyId: PropertyId,
+  propertyId: ViewRef,
   operator: z.enum(["equals", "notEquals", "contains", "isEmpty", "isNotEmpty", "before", "after", "greaterThan", "lessThan"]),
   value: z.unknown().optional(),
 });
 
-const Sort = z.object({ propertyId: PropertyId, direction: z.enum(["asc", "desc"]) });
+const Sort = z.object({ propertyId: ViewRef, direction: z.enum(["asc", "desc"]) });
 
 /** A database view. Views are rows, not blobs. */
 export const View = z
@@ -159,10 +168,12 @@ export const View = z
     databaseId: Id,
     name: Name,
     type: ViewType,
-    filters: z.array(Filter).default([]),
-    sorts: z.array(Sort).default([]),
+    filters: z.array(Filter).max(MAX_VIEW_FILTERS).default([]),
+    sorts: z.array(Sort).max(MAX_VIEW_SORTS).default([]),
     /** Board views group by a select property, so a board must name one; a table may. */
     groupByPropertyId: PropertyId.optional(),
+    /** Properties this view doesn't show (M3 PR 4). The table shows the rest in the database's order. */
+    hiddenPropertyIds: z.array(PropertyId).max(MAX_VIEW_REFS).default([]),
   })
   .superRefine((view, ctx) => {
     if (view.type === "board" && view.groupByPropertyId === undefined) {
