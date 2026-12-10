@@ -22,8 +22,11 @@ export const WORKSPACES_SQL = `SELECT w.id AS id, w.name AS name, m.role AS role
   FROM workspace w JOIN workspace_member m ON m.workspace_id = w.id AND m.user_id = ?
   ORDER BY w.name, w.id`;
 
-const PAGE_COLUMNS = `id, parent_id AS parentId, title, icon, sort_key AS sortKey, trashed_at AS trashedAt`;
-const GUEST_COLUMNS = `page_id AS id, parent_id AS parentId, title, icon, sort_key AS sortKey, trashed_at AS trashedAt`;
+const PAGE_COLUMNS = `id, parent_id AS parentId, title, icon, sort_key AS sortKey, trashed_at AS trashedAt, kind`;
+// A guest's rows carry no kind until guests have databases (M3 PR 6), so theirs read as plain pages.
+const GUEST_COLUMNS = `page_id AS id, parent_id AS parentId, title, icon, sort_key AS sortKey, trashed_at AS trashedAt, NULL AS kind`;
+/** A database's rows open from the database, not the sidebar, so a 10,000-row database doesn't flood it (M3 PR 3). */
+const NOT_ROW = `kind IS NOT 'row'`;
 
 /**
  * A workspace's live pages, members' and guests' alike. The sidebar orders them; parents first keeps it simple to read.
@@ -56,7 +59,7 @@ const GONE = `WITH RECURSIVE gone(id) AS (
 const IN_SECTION = (section: string) =>
   `(id IN (SELECT id FROM placed WHERE scope = '${section}') OR (scope = '${section}' AND id NOT IN (SELECT id FROM placed)))`;
 export const PAGES_SQL = `${GONE}
-  SELECT ${PAGE_COLUMNS} FROM page WHERE workspace_id = ?1 AND ${IN_SECTION("workspace")} AND trashed_at IS NULL AND id NOT IN (SELECT id FROM gone)
+  SELECT ${PAGE_COLUMNS} FROM page WHERE workspace_id = ?1 AND ${NOT_ROW} AND ${IN_SECTION("workspace")} AND trashed_at IS NULL AND id NOT IN (SELECT id FROM gone)
   UNION ALL
   SELECT ${GUEST_COLUMNS} FROM guest_page WHERE workspace_id = ?1 AND trashed_at IS NULL
     AND page_id NOT IN (SELECT id FROM page) AND page_id NOT IN (SELECT id FROM guest_gone)
@@ -70,7 +73,7 @@ export const EDITABLE_SQL = `SELECT page_id AS id FROM guest_page WHERE workspac
 
 /** The reader's live Private pages in a workspace (M2 PR 10c), left out under a trashed page as above. */
 export const PRIVATE_SQL = `${GONE}
-  SELECT ${PAGE_COLUMNS} FROM page WHERE workspace_id = ?1 AND ${IN_SECTION("private")} AND trashed_at IS NULL AND id NOT IN (SELECT id FROM gone)
+  SELECT ${PAGE_COLUMNS} FROM page WHERE workspace_id = ?1 AND ${NOT_ROW} AND ${IN_SECTION("private")} AND trashed_at IS NULL AND id NOT IN (SELECT id FROM gone)
   ORDER BY sortKey, id`;
 
 /**
@@ -201,7 +204,16 @@ const ROLES: readonly Role[] = ["owner", "admin", "member", "guest"];
 
 /** The reads, over any SQL runner. Rows with a value the app doesn't know (a role, a missing name) are left out. */
 export function readRows(getAll: GetAll) {
-  const page = (p: Page): Page => ({ id: p.id, parentId: p.parentId ?? null, title: p.title ?? "", icon: p.icon ?? null, sortKey: p.sortKey ?? "", trashedAt: p.trashedAt ?? null });
+  const page = (p: Page): Page => ({
+    id: p.id,
+    parentId: p.parentId ?? null,
+    title: p.title ?? "",
+    icon: p.icon ?? null,
+    sortKey: p.sortKey ?? "",
+    trashedAt: p.trashedAt ?? null,
+    // A kind this app doesn't know reads as a plain page.
+    ...(p.kind === "database" || p.kind === "row" ? { kind: p.kind } : {}),
+  });
   const pages = async (sql: string, workspaceId: string): Promise<Page[]> => (await getAll<Page>(sql, [workspaceId])).map(page);
   return {
     workspaces: async (userId: string): Promise<WorkspaceRow[]> =>

@@ -1,0 +1,316 @@
+import { Property, View, isValidPropertyName, MAX_PROPERTY_NAME_UNITS, type PropertyType } from "@workspace/schema";
+import type { Unconverted } from "@workspace/schema/cells";
+import { keyAfter } from "@workspace/schema/order";
+import type { GetAll } from "./queries.ts";
+import { lastKey, randomId, sectionOf, type Section, type WriteDb, type WriteOptions, type WriteTx } from "./writes.ts";
+
+/**
+ * Databases on the device (M3 PR 3; docs/design/m3-databases.md, "The client"). A database is a page of kind
+ * `database` with its properties and views; each of its rows is a page of kind `row` under it, with its cells in
+ * `row_values`. Everything is read from and written to PowerSync's local tables, so a database works offline, and each
+ * write reaches the server through the upload queue like a page's. The server checks every value again (decision 0047)
+ * and refuses what it can't take; a refusal goes to "couldn't save".
+ */
+
+export type PropertyRow = { property: Property; position: string };
+export type ViewRow = { view: View; position: string };
+/** A row: its page, its cells keyed by property id, and what a type change set aside for it. */
+export type DatabaseRow = {
+  id: string;
+  title: string;
+  icon: string | null;
+  sortKey: string;
+  cells: Readonly<Record<string, unknown>>;
+  unconverted: Readonly<Record<string, Unconverted>>;
+};
+/** A database as the table shows it: every property, deleted ones too (they can be restored), its views and live rows. */
+export type DatabaseData = { id: string; workspaceId: string; properties: PropertyRow[]; views: ViewRow[]; rows: DatabaseRow[] };
+/** A row's page, opened on its own, with the database it is in. */
+export type RowPage = { id: string; parentId: string; title: string; icon: string | null; sortKey: string; trashedAt: null; kind: "row"; databaseTitle: string; private: boolean };
+
+export const DATABASE_SQL = `SELECT workspace_id AS workspaceId FROM page WHERE id = ? AND kind = 'database'`;
+export const PROPERTIES_SQL = `SELECT position, property FROM database_property WHERE database_id = ? ORDER BY position, id`;
+export const VIEWS_SQL = `SELECT position, view FROM database_view WHERE database_id = ? ORDER BY position, id`;
+/** A database's live rows, in its manual order, through the `by_parent` index (see queries.ts's GONE). */
+export const ROWS_SQL = `SELECT p.id AS id, p.title AS title, p.icon AS icon, p.sort_key AS sortKey, v.cells AS cells, v.unconverted AS unconverted
+  FROM page p LEFT JOIN row_values v ON v.id = p.id
+  WHERE p.workspace_id = ?1 AND p.parent_id = ?2 AND p.kind = 'row' AND p.trashed_at IS NULL
+  ORDER BY p.sort_key, p.id`;
+/** A live row in a live database, for opening it on its own. */
+export const ROW_PAGE_SQL = `SELECT r.id AS id, r.parent_id AS parentId, r.title AS title, r.icon AS icon, r.sort_key AS sortKey, d.title AS databaseTitle, d.scope = 'private' AS private
+  FROM page r JOIN page d ON d.id = r.parent_id AND d.kind = 'database' AND d.trashed_at IS NULL
+  WHERE r.id = ? AND r.kind = 'row' AND r.trashed_at IS NULL`;
+
+/** JSON from a text column, or `fallback` for null, bad JSON, or anything but an object. */
+export function objectOf<T extends object>(text: unknown, fallback: T): T {
+  if (typeof text !== "string") return fallback;
+  try {
+    const value: unknown = JSON.parse(text);
+    return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** A stored property or view, or undefined for one this app can't read (written by a newer one, say), which is left out. */
+const parsed = <T,>(schema: { safeParse: (v: unknown) => { success: boolean; data?: T } }, text: unknown): T | undefined => {
+  const result = schema.safeParse(objectOf(text, null as unknown as object));
+  return result.success ? result.data : undefined;
+};
+
+export function readDatabases(getAll: GetAll) {
+  return {
+    /** The database, or null when the device doesn't hold it (yet, or any more). */
+    database: async (id: string): Promise<DatabaseData | null> => {
+      const [found] = await getAll<{ workspaceId: string }>(DATABASE_SQL, [id]);
+      if (found === undefined) return null;
+      const [props, views, rows] = await Promise.all([
+        getAll<{ position: string; property: string }>(PROPERTIES_SQL, [id]),
+        getAll<{ position: string; view: string }>(VIEWS_SQL, [id]),
+        getAll<{ id: string; title: string | null; icon: string | null; sortKey: string | null; cells: string | null; unconverted: string | null }>(ROWS_SQL, [found.workspaceId, id]),
+      ]);
+      return {
+        id,
+        workspaceId: found.workspaceId,
+        properties: props.flatMap((r) => {
+          const property = parsed<Property>(Property, r.property);
+          return property === undefined ? [] : [{ property, position: r.position }];
+        }),
+        views: views.flatMap((r) => {
+          const view = parsed<View>(View, r.view);
+          return view === undefined ? [] : [{ view, position: r.position }];
+        }),
+        rows: rows.map((r) => ({
+          id: r.id,
+          title: r.title ?? "",
+          icon: r.icon ?? null,
+          sortKey: r.sortKey ?? "",
+          cells: objectOf(r.cells, {}),
+          unconverted: objectOf(r.unconverted, {}),
+        })),
+      };
+    },
+    rowPage: async (id: string): Promise<RowPage | null> => {
+      const [r] = await getAll<{ id: string; parentId: string; title: string | null; icon: string | null; sortKey: string | null; databaseTitle: string | null; private: number | boolean | null }>(
+        ROW_PAGE_SQL,
+        [id],
+      );
+      if (r === undefined) return null;
+      return {
+        id: r.id,
+        parentId: r.parentId,
+        title: r.title ?? "",
+        icon: r.icon ?? null,
+        sortKey: r.sortKey ?? "",
+        trashedAt: null,
+        kind: "row",
+        databaseTitle: r.databaseTitle ?? "",
+        private: r.private === 1 || r.private === true,
+      };
+    },
+  };
+}
+
+/** Types a person picks for a new property, or changes one to, in this version: the ones whose cells they write. */
+export const PICKABLE_TYPES = ["text", "number", "select", "multiSelect", "date", "checkbox", "person", "url"] as const satisfies readonly PropertyType[];
+export type PickableType = (typeof PICKABLE_TYPES)[number];
+
+/** A new property of `type`: what the type needs beyond the fields every property has. */
+export function newProperty(id: string, name: string, type: PickableType): Property {
+  const base = { id, name, version: 0, deletedAt: null };
+  if (type === "number") return { ...base, type, format: "plain" };
+  if (type === "select" || type === "multiSelect") return { ...base, type, options: [] };
+  return { ...base, type };
+}
+
+/**
+ * `property` as `type`, keeping what both share: a select's options go to a multi-select and back. The server
+ * converts the cells (decision 0047), and keeps aside what doesn't convert.
+ */
+export function retyped(property: Property, type: PickableType): Property {
+  const { id, name, version, deletedAt } = property;
+  const fresh = newProperty(id, name, type);
+  const options = "options" in property ? property.options : [];
+  return { ...fresh, version: version + 1, deletedAt, ...("options" in fresh ? { options } : {}) } as Property;
+}
+
+/** The first of "Property", "Property 2", … that no property of the database has. */
+export function freeName(taken: readonly string[], base = "Property"): string {
+  const names = new Set(taken);
+  if (!names.has(base)) return base;
+  for (let n = 2; ; n++) if (!names.has(`${base} ${n}`)) return `${base} ${n}`;
+}
+
+/** Why `name` can't be a property's name in this database, or null if it can. */
+export function nameProblem(name: string, others: readonly string[]): string | null {
+  if (name.trim() === "") return "A property needs a name.";
+  if (name.length > MAX_PROPERTY_NAME_UNITS) return `A name can be at most ${MAX_PROPERTY_NAME_UNITS} characters.`;
+  if (!isValidPropertyName(name)) return "A name can't start or end with a space, or hold line breaks or invisible characters.";
+  if (others.includes(name)) return "Another property has this name.";
+  return null;
+}
+
+export type DatabaseWrites = {
+  /** A new database, untitled, last among its siblings, with one table view. Returns its id. */
+  create: (workspaceId: string, parentId: string | null, section?: Section) => Promise<string>;
+  /** A new, untitled row, last in the database's manual order, with no values. Returns its id. */
+  addRow: (databaseId: string) => Promise<string>;
+  /**
+   * Sets cells of a row (null clears one); the write lists them, so the server applies those cells alone. `newOptions`
+   * names options to add to a select first, in the same transaction, so a later edit can't land between the two: a
+   * cell's value names each new option by its name, which becomes the option's id.
+   */
+  setCells: (rowId: string, cells: Readonly<Record<string, unknown>>, newOptions?: Readonly<Record<string, readonly string[]>>) => Promise<void>;
+  /** A new property, last. Returns its id. */
+  addProperty: (databaseId: string, name: string, type: PickableType) => Promise<string>;
+  /** Replaces a property's definition: renaming, changing its type or options, deleting it (`deletedAt`) or restoring it. */
+  setProperty: (property: Property) => Promise<void>;
+  /** Swaps two properties' places. */
+  swap: (a: string, b: string) => Promise<void>;
+};
+
+/** The value with each option name in `made` replaced by the id it was given. */
+export function withOptions(value: unknown, made: ReadonlyMap<string, string>): unknown {
+  if (typeof value === "string") return made.get(value) ?? value;
+  if (Array.isArray(value)) return value.map((v) => (typeof v === "string" ? (made.get(v) ?? v) : v));
+  return value;
+}
+
+export type DatabaseWriteOptions = WriteOptions & {
+  /** A new property id: `p_` and at least 22 random characters, the shape the schema requires. */
+  newPropertyId?: () => string;
+};
+
+export const randomPropertyId = (random: (bytes: Uint8Array) => Uint8Array = (b) => crypto.getRandomValues(b)): string =>
+  randomId("p", () => random(new Uint8Array(18)));
+
+/** The metadata of a cell edit: the properties it changed ride in it, since PowerSync's PATCH carries the whole object. */
+export const cellMetadata = (opId: string, createdAt: number, props: readonly string[]): string => JSON.stringify({ opId, createdAt, props: [...props] });
+
+export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, newPropertyId = randomPropertyId }: DatabaseWriteOptions = {}): DatabaseWrites {
+  const stamp = () => JSON.stringify({ opId: newId("o"), createdAt: now() });
+  const databaseOf = async (tx: WriteTx, id: string) => {
+    const [d] = await tx.getAll<{ workspaceId: string; scope: string | null }>("SELECT workspace_id AS workspaceId, scope FROM page WHERE id = ? AND kind = 'database'", [id]);
+    if (d === undefined) throw new Error("This database isn't on this device.");
+    return d;
+  };
+  const propertyOf = async (tx: WriteTx, id: string): Promise<Property> => {
+    const [row] = await tx.getAll<{ property: string }>("SELECT property FROM database_property WHERE id = ?", [id]);
+    const property = row === undefined ? undefined : parsed<Property>(Property, row.property);
+    if (property === undefined) throw new Error("This property isn't on this device.");
+    return property;
+  };
+  const lastPosition = async (tx: WriteTx, table: "database_property" | "database_view", databaseId: string) => {
+    const [last] = await tx.getAll<{ position: string }>(`SELECT position FROM ${table} WHERE database_id = ? ORDER BY position DESC LIMIT 1`, [databaseId]);
+    return keyAfter(last?.position ?? null);
+  };
+  const writeProperty = (tx: WriteTx, property: Property) =>
+    tx.execute("UPDATE database_property SET property = ?, _metadata = ? WHERE id = ?", [JSON.stringify(property), stamp(), property.id]);
+  return {
+    create: (workspaceId, parentId, section = "workspace") =>
+      db.writeTransaction(async (tx) => {
+        const id = newId("p");
+        const scope: Section = (parentId === null ? undefined : await sectionOf(tx, parentId)) ?? section;
+        await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, kind, title, sort_key, _metadata) VALUES (?, ?, ?, ?, 'database', '', ?, ?)", [
+          id,
+          workspaceId,
+          parentId,
+          scope,
+          await lastKey(tx, "page", workspaceId, parentId),
+          stamp(),
+        ]);
+        // After the page, in the same transaction: the upload sends them in this order, and the server writes the page first.
+        const viewId = newId("v");
+        const view: View = { id: viewId, databaseId: id, name: "Table", type: "table", filters: [], sorts: [] };
+        await tx.execute("INSERT INTO database_view (id, database_id, workspace_id, position, view, _metadata) VALUES (?, ?, ?, ?, ?, ?)", [
+          viewId,
+          id,
+          workspaceId,
+          keyAfter(null),
+          JSON.stringify(view),
+          stamp(),
+        ]);
+        return id;
+      }),
+    addRow: (databaseId) =>
+      db.writeTransaction(async (tx) => {
+        const database = await databaseOf(tx, databaseId);
+        const id = newId("p");
+        await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, kind, title, sort_key, _metadata) VALUES (?, ?, ?, ?, 'row', '', ?, ?)", [
+          id,
+          database.workspaceId,
+          databaseId,
+          database.scope === "private" ? "private" : "workspace",
+          await lastKey(tx, "page", database.workspaceId, databaseId),
+          stamp(),
+        ]);
+        await tx.execute("INSERT INTO row_values (id, database_id, workspace_id, cells, _metadata) VALUES (?, ?, ?, '{}', ?)", [id, databaseId, database.workspaceId, stamp()]);
+        return id;
+      }),
+    setCells: (rowId, given, newOptions = {}) =>
+      db.writeTransaction(async (tx) => {
+        const props = Object.keys(given);
+        if (props.length === 0) return;
+        const changes: Record<string, unknown> = { ...given };
+        for (const [propertyId, names] of Object.entries(newOptions)) {
+          if (names.length === 0) continue;
+          const property = await propertyOf(tx, propertyId);
+          if (property.type !== "select" && property.type !== "multiSelect") throw new Error("Only a select has options.");
+          // A name an option already has (made elsewhere meanwhile) is that option.
+          const made = new Map(property.options.map((o) => [o.name, o.id]));
+          const added = names.filter((n) => !made.has(n)).map((name) => ({ id: newId("opt"), name }));
+          for (const o of added) made.set(o.name, o.id);
+          if (added.length > 0) await writeProperty(tx, { ...property, version: property.version + 1, options: [...property.options, ...added] });
+          if (propertyId in changes) changes[propertyId] = withOptions(changes[propertyId], made);
+        }
+        const [row] = await tx.getAll<{ databaseId: string; cells: string | null; unconverted: string | null }>(
+          "SELECT database_id AS databaseId, cells, unconverted FROM row_values WHERE id = ?",
+          [rowId],
+        );
+        const cells: Record<string, unknown> = { ...objectOf(row?.cells, {}) };
+        for (const [p, value] of Object.entries(changes)) {
+          if (value === null) delete cells[p];
+          else cells[p] = value;
+        }
+        if (row === undefined) {
+          // A row whose values the device doesn't hold, made where its values hadn't arrived: they're written whole.
+          const [page] = await tx.getAll<{ databaseId: string; workspaceId: string }>("SELECT parent_id AS databaseId, workspace_id AS workspaceId FROM page WHERE id = ? AND kind = 'row'", [rowId]);
+          if (page === undefined) throw new Error("This row isn't on this device.");
+          await tx.execute("INSERT INTO row_values (id, database_id, workspace_id, cells, _metadata) VALUES (?, ?, ?, ?, ?)", [rowId, page.databaseId, page.workspaceId, JSON.stringify(cells), stamp()]);
+          return;
+        }
+        // Writing a cell settles what a type change set aside for it, as the server does; the device shows it at once.
+        const unconverted: Record<string, unknown> = { ...objectOf(row.unconverted, {}) };
+        for (const p of props) delete unconverted[p];
+        await tx.execute("UPDATE row_values SET cells = ?, unconverted = ?, _metadata = ? WHERE id = ?", [
+          JSON.stringify(cells),
+          JSON.stringify(unconverted),
+          cellMetadata(newId("o"), now(), props),
+          rowId,
+        ]);
+      }),
+    addProperty: (databaseId, name, type) =>
+      db.writeTransaction(async (tx) => {
+        const database = await databaseOf(tx, databaseId);
+        const id = newPropertyId();
+        await tx.execute("INSERT INTO database_property (id, database_id, workspace_id, position, property, _metadata) VALUES (?, ?, ?, ?, ?, ?)", [
+          id,
+          databaseId,
+          database.workspaceId,
+          await lastPosition(tx, "database_property", databaseId),
+          JSON.stringify(newProperty(id, name, type)),
+          stamp(),
+        ]);
+        return id;
+      }),
+    setProperty: (property) => db.writeTransaction(async (tx) => void (await writeProperty(tx, property))),
+    swap: (a, b) =>
+      db.writeTransaction(async (tx) => {
+        const rows = await tx.getAll<{ id: string; position: string }>("SELECT id, position FROM database_property WHERE id IN (?, ?)", [a, b]);
+        const [first, second] = [rows.find((r) => r.id === a), rows.find((r) => r.id === b)];
+        if (first === undefined || second === undefined || a === b) return;
+        await tx.execute("UPDATE database_property SET position = ?, _metadata = ? WHERE id = ?", [second.position, stamp(), a]);
+        await tx.execute("UPDATE database_property SET position = ?, _metadata = ? WHERE id = ?", [first.position, stamp(), b]);
+      }),
+  };
+}

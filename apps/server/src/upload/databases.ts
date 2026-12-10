@@ -3,7 +3,7 @@ import { pageAccess, roleOf, type AccessView, type Page } from "@workspace/acces
 import { validateStored, type PropertyContext } from "@workspace/formula";
 import { Property, PropertyNameInput, View } from "@workspace/schema";
 import type pg from "pg";
-import { cellProblem, convertCell, isWritable } from "./cells.ts";
+import { cellProblem, convertOne, isWritable, type Unconverted } from "@workspace/schema/cells";
 import { Refusal } from "./changes.ts";
 import { MAX_PROPS, type DatabaseTable, type Op } from "./parse.ts";
 
@@ -152,7 +152,6 @@ const sameOptions = (a: Property, b: Property): boolean =>
 const needsConversion = (current: Property, next: Property): boolean => isWritable(next) && (current.type !== next.type || !sameOptions(current, next));
 
 /** What a row keeps of a value its property's type couldn't take: the value, and the property it was valid for. */
-export type Unconverted = { property: Property; value: unknown };
 
 /**
  * Converts every row's cell of the property from `current` to `next`, in one statement (design, "Type changes"). A value
@@ -176,17 +175,6 @@ async function convertRows(db: pg.ClientBase, view: AccessView, database: Page, 
      FROM jsonb_to_recordset($2) AS c(id text, cell jsonb, kept jsonb) WHERE v.id = c.id`,
     [id, JSON.stringify(changes)],
   );
-}
-
-/** One row's cell after a type change: its value now, and what it keeps aside. Pure, for the property tests. */
-export function convertOne(current: Property, next: Property, cell: unknown, kept: Unconverted | null, members: ReadonlySet<string>): { cell: unknown; kept: Unconverted | null } {
-  if (cell !== null) {
-    const c = convertCell(current, next, cell, members);
-    return c.ok ? { cell: c.value, kept: null } : { cell: null, kept: { property: current, value: cell } };
-  }
-  if (kept === null) return { cell: null, kept: null };
-  const back = convertCell(kept.property, next, kept.value, members);
-  return back.ok ? { cell: back.value, kept: null } : { cell: null, kept };
 }
 
 function checkSource(props: Map<string, Property>, languageVersion: unknown, source: unknown, previous: string): void {

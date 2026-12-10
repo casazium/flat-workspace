@@ -1,5 +1,6 @@
 import type { AbstractPowerSyncDatabase, PowerSyncBackendConnector, SyncStatus } from "@powersync/common";
 import { ApiError } from "../workspace/api.ts";
+import { databaseWrites, readDatabases, type DatabaseWrites } from "./databases.ts";
 import { readRows, type GetAll, type RowReads } from "./queries.ts";
 import { LOCAL_TABLES, SYNCED_TABLES } from "./schema.ts";
 import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, shareWrites, workspaceWrites, type LinkWrites, type MemberWrites, type PageWrites, type ShareWrites, type Unsaved, type WorkspaceWrites, type WriteDb } from "./writes.ts";
@@ -8,7 +9,8 @@ import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, shareW
  * The device's synced rows for one signed-in user (M2 PR 10a; docs/design/m2-sync.md, "The client"). Pages are
  * written here and reach apps/server through PowerSync's upload queue (10b; writes.ts and upload.ts).
  */
-export type Rows = RowReads & {
+export type Rows = RowReads &
+  ReturnType<typeof readDatabases> & {
   /** Whether a full sync has completed on this device, ever. Until then an empty list means "not here yet". */
   synced: () => boolean;
   /** Called after any synced table changes. Returns the unsubscribe. */
@@ -25,6 +27,8 @@ export type Rows = RowReads & {
   linkWrites: LinkWrites;
   /** Switches links on and off for a workspace (M2 PR 12d). */
   workspaceWrites: WorkspaceWrites;
+  /** Makes databases, their rows, properties and cells (M3 PR 3); each change is queued for the server. */
+  databaseWrites: DatabaseWrites;
   /** Pages created here whose creation hasn't reached the server yet. */
   creating: () => Promise<Set<string>>;
   /** How many changes are waiting to upload. */
@@ -133,12 +137,14 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
   const getAll: GetAll = (sql, params) => db.getAll(sql, params);
   return {
     ...readRows(getAll),
+    ...readDatabases(getAll),
     ...readQueue(getAll),
     writes: pageWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     memberWrites: memberWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     shareWrites: shareWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     linkWrites: linkWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     workspaceWrites: workspaceWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
+    databaseWrites: databaseWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     dismiss: (id) => dismissUnsaved((sql, params) => db.execute(sql, params), id),
     synced: () => db.currentStatus.hasSynced === true,
     onChange: subscribe(changed),

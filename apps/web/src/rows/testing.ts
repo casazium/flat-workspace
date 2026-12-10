@@ -1,10 +1,27 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Account, Page } from "../workspace/api.ts";
+import { databaseWrites, readDatabases } from "./databases.ts";
 import { readRows } from "./queries.ts";
 import { LOCAL_TABLES, SYNCED_TABLES, TABLES, WRITE_ONLY } from "./schema.ts";
 
 /** Tables whose changes carry metadata, as the app's schema tracks it. */
-const TRACKED = new Set(["page", "workspace_member", "page_share", "guest_page", "page_link", "workspace"]);
+const TRACKED = new Set([
+  "page",
+  "workspace_member",
+  "page_share",
+  "guest_page",
+  "page_link",
+  "workspace",
+  "database_property",
+  "formula_definition",
+  "database_view",
+  "row_values",
+  "relation_edge",
+  "property_conflicts",
+]);
+
+/** A change queued on the device: its row, and for a database write (M3 PR 3) its table and a cell edit's properties. */
+export type Queued = { op: "PUT" | "PATCH" | "DELETE"; id: string; keepLinks?: string[]; table?: string; props?: string[] };
 import type { OpenRows, Rows, RowService } from "./store.ts";
 import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, workspaceWrites, type Unsaved, type WriteTx } from "./writes.ts";
 
@@ -24,7 +41,7 @@ export type FakeRows = Rows & {
   /** A full sync completes: `synced()` turns true and sync listeners hear of it. */
   finishSync: () => void;
   /** The changes made on the device and not yet uploaded, oldest first. */
-  queue: Array<{ op: "PUT" | "PATCH" | "DELETE"; id: string; keepLinks?: string[] }>;
+  queue: Queued[];
   /** The server takes every queued change. */
   deliver: () => void;
   /** The server refuses changes: they go to the "couldn't save" list, and leave the queue. */
@@ -56,23 +73,29 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   const getAll = async <T,>(sql: string, params: unknown[] = []) => db.prepare(sql).all(...(params as string[])) as T[];
   const execute = async (sql: string, params: unknown[] = []) => db.prepare(sql).run(...(params as string[]));
   const reads = readRows(getAll);
-  const queue: Array<{ op: "PUT" | "PATCH" | "DELETE"; id: string; keepLinks?: string[] }> = [];
+  const queue: Queued[] = [];
   let failNext = false;
-  // Each write is one SQLite transaction, as PowerSync's writeTransaction is.
-  const writeTransaction = async <T,>(work: (tx: WriteTx) => Promise<T>): Promise<T> => {
-    if (failNext) {
-      failNext = false;
-      throw new Error("the database is closed");
-    }
-    db.exec("BEGIN");
-    try {
-      const result = await work({ execute, getAll });
-      db.exec("COMMIT");
-      return result;
-    } catch (error) {
-      db.exec("ROLLBACK");
-      throw error;
-    }
+  // Each write is one SQLite transaction, as PowerSync's writeTransaction is, and they take turns in the order asked,
+  // as PowerSync's write lock makes them.
+  let turn: Promise<unknown> = Promise.resolve();
+  const writeTransaction = <T,>(work: (tx: WriteTx) => Promise<T>): Promise<T> => {
+    const mine = turn.then(async () => {
+      if (failNext) {
+        failNext = false;
+        throw new Error("the database is closed");
+      }
+      db.exec("BEGIN");
+      try {
+        const result = await work({ execute, getAll });
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    });
+    turn = mine.catch(() => undefined);
+    return mine;
   };
   const real = pageWrites({ writeTransaction });
   // The row a page's write lands on: its page row, or a guest's own row (M2 PR 11d), as writes.ts chooses.
@@ -111,8 +134,37 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   const spaces = workspaceWrites(withDeletes);
   const liveLink = (id: string) => db.prepare("SELECT 1 FROM page_link WHERE id = ? AND revoked_at IS NULL").get(id) !== undefined;
   const queueReads = readQueue(getAll);
+  // Database writes queue what PowerSync would for each statement: an INSERT is a PUT, an UPDATE that changes its row
+  // a PATCH, in order, with a cell edit's properties from its metadata.
+  const recorded = {
+    writeTransaction: <T,>(work: (tx: WriteTx) => Promise<T>) =>
+      writeTransaction((tx) =>
+        work({
+          ...tx,
+          execute: async (sql, params = []) => {
+            const insert = /^INSERT INTO (\w+) \(id,/.exec(sql);
+            const update = /^UPDATE (\w+) SET .* WHERE id = \?$/.exec(sql);
+            const table = insert?.[1] ?? update?.[1];
+            const id = String(insert === null ? params.at(-1) : params[0]);
+            const before = table === undefined ? undefined : JSON.stringify(db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id) ?? null);
+            const result = await tx.execute(sql, params);
+            if (table === undefined) return result;
+            const after = db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id) as Record<string, unknown> | undefined;
+            const rest = (row: unknown) => JSON.stringify(row === null || row === undefined ? null : { ...(row as object), _metadata: null });
+            // ignoreEmptyUpdates: an update that changes nothing but its metadata isn't queued.
+            if (insert === null && rest(JSON.parse(before!)) === rest(after)) return result;
+            const meta = JSON.parse(String(after?.["_metadata"] ?? "{}")) as { props?: string[] };
+            queue.push({ op: insert === null ? "PATCH" : "PUT", id, table, ...(meta.props === undefined ? {} : { props: meta.props }) });
+            emit();
+            return result;
+          },
+        }),
+      ),
+  };
   return {
     ...reads,
+    ...readDatabases(getAll),
+    databaseWrites: databaseWrites(recorded),
     unsaved: queueReads.unsaved,
     // New pages only: a share's PUT is queued here too, under its own `user:page` id, and a guest's new page under its guest row's.
     creating: async () =>
