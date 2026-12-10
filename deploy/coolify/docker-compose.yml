@@ -121,6 +121,8 @@ services:
     environment:
       # Plain HTTP inside: Coolify's proxy serves the domain over HTTPS and forwards here.
       SITE_ADDRESS: ":80"
+    # Tells Coolify which port the domain routes to; nothing is published on the host.
+    expose: ["80"]
     healthcheck:
       test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/"]
       interval: 10s
