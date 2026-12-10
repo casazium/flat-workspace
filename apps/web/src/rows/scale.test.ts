@@ -121,23 +121,30 @@ describe("edge cases", () => {
 
   test("trashing three areas leaves their 300 pages out of the sidebar, still quickly", async () => {
     await db.execute("UPDATE ps_data__page SET data = json_set(data, '$.trashed_at', '2026-12-10T00:00:00Z') WHERE id IN ('a1', 'a2', 'a3')");
-    const started = performance.now();
-    const pages = await db.getAll<{ id: string }>(queries.PAGES_SQL, ["w"]);
-    expect(performance.now() - started).toBeLessThan(1_000);
-    expect(pages).toHaveLength((AREAS - 3) * (PER_AREA + 1));
-    expect(pages.some((p) => p.id.startsWith("a2_"))).toBe(false);
-    expect(await db.getAll(queries.TRASH_SQL, ["w"])).toHaveLength(3);
-    await db.execute("UPDATE ps_data__page SET data = json_remove(data, '$.trashed_at') WHERE id IN ('a1', 'a2', 'a3')");
+    try {
+      const started = performance.now();
+      const pages = await db.getAll<{ id: string }>(queries.PAGES_SQL, ["w"]);
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(pages).toHaveLength((AREAS - 3) * (PER_AREA + 1));
+      expect(pages.some((p) => p.id.startsWith("a2_"))).toBe(false);
+      expect(await db.getAll(queries.TRASH_SQL, ["w"])).toHaveLength(3);
+    } finally {
+      // Put back even when a check fails, so later tests see the whole workspace.
+      await db.execute("UPDATE ps_data__page SET data = json_remove(data, '$.trashed_at') WHERE id IN ('a1', 'a2', 'a3')");
+    }
   });
 
   test("an area moved to Private takes its 99 pages with it, on the device's view of sections", async () => {
     await db.execute("UPDATE ps_data__page SET data = json_set(data, '$.scope', 'private') WHERE id = 'a5'");
-    const started = performance.now();
-    const own = await db.getAll<{ id: string }>(queries.PRIVATE_SQL, ["w"]);
-    expect(performance.now() - started).toBeLessThan(1_000);
-    expect(own).toHaveLength(PER_AREA + 1);
-    expect(await db.getAll(queries.PAGES_SQL, ["w"])).toHaveLength((AREAS - 1) * (PER_AREA + 1));
-    await db.execute("UPDATE ps_data__page SET data = json_set(data, '$.scope', 'workspace') WHERE id = 'a5'");
+    try {
+      const started = performance.now();
+      const own = await db.getAll<{ id: string }>(queries.PRIVATE_SQL, ["w"]);
+      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(own).toHaveLength(PER_AREA + 1);
+      expect(await db.getAll(queries.PAGES_SQL, ["w"])).toHaveLength((AREAS - 1) * (PER_AREA + 1));
+    } finally {
+      await db.execute("UPDATE ps_data__page SET data = json_set(data, '$.scope', 'workspace') WHERE id = 'a5'");
+    }
   });
 
   test("a chain 500 pages deep is walked to the bottom", async () => {
