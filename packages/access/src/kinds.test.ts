@@ -5,8 +5,8 @@ import type { PageKind, Scope } from "./types.ts";
 import { makeWorld, viewOf, type World } from "./view.ts";
 
 /**
- * Page kinds (M3 PR 2): a database holds only rows, a row lives only in a database and never leaves it, and guests
- * make neither until M3 PR 6. `db` is a workspace database with row `r1`; `pdb` is member's Private database.
+ * Page kinds (M3 PR 2): a database holds only rows, and a row lives only in a database and never leaves it. A guest
+ * with an edit share makes databases and rows like a member (M3 PR 6a), and a row is shared only with its database. `db` is a workspace database with row `r1`; `pdb` is member's Private database.
  */
 const world: World = makeWorld({
   pages: [
@@ -44,6 +44,12 @@ describe("positive", () => {
     expect(code("member", create("n", "pdb", "row", "private"))).toBe("ok");
   });
 
+  it("lets a guest make rows in a database shared with them to edit, and a database under a page they may edit", () => {
+    expect(code("g1", create("n", "db", "row"))).toBe("ok");
+    expect(code("g1", create("n", "c", "database"))).toBe("ok");
+    expect(code("g1", { kind: "updatePage", id: "r1", title: "Renamed" })).toBe("ok");
+  });
+
   it("records the kind on the page it makes, and leaves plain pages without one", () => {
     const made = applyChange(world, "member", create("n", "db", "row"), "2026-12-10T12:00:00Z");
     expect(made.pages.get("n")?.kind).toBe("row");
@@ -77,9 +83,10 @@ describe("negative", () => {
     expect(message("member", { kind: "movePage", id: "r1", parentId: "db", scope: "private" })).toBe("a row stays in its database");
   });
 
-  it("refuses guests databases and rows, even in a database shared with them to edit", () => {
-    expect(code("g1", create("n", "db", "row"))).toBe("forbidden");
-    expect(code("g1", create("n", "c", "database"))).toBe("forbidden");
+  it("refuses a guest rows in a database they may only view, and a share on a single row", () => {
+    expect(message("g2", create("n", "db", "row"))).toBe("you can view this page but not edit it");
+    expect(message("owner", { kind: "setShare", pageId: "r1", userId: "g2", level: "view" })).toBe("share the row's database instead; a row isn't shared on its own");
+    expect(code("owner", { kind: "setShare", pageId: "r1", userId: "g1", level: "edit" })).toBe("invalid");
   });
 
   it("says not found for a row in a database the writer can't see, not that it isn't a database", () => {
@@ -93,6 +100,10 @@ describe("edge cases", () => {
     expect(page("x", null)).not.toHaveProperty("kind");
     expect(code("member", create("n", "a"))).toBe("ok");
     expect(code("member", create("n", "a", "page"))).toBe("ok");
+  });
+
+  it("lets a share on a row be removed, so one made before M3 PR 6a can still go", () => {
+    expect(code("owner", { kind: "setShare", pageId: "r1", userId: "g2", level: null })).toBe("ok");
   });
 
   it("lets a row stay put when a move names its own database and section", () => {

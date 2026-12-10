@@ -36,12 +36,12 @@ streams:
       - SELECT id, page_id, workspace_id, created_by, created_at, revoked_at, last_viewed_at FROM app.page_link WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       # Databases (M3 PR 2): each table carries its database's workspace and section (migration 0015), so these filter on
       # their own columns, never through a join, and a workspace costs one parameter result however many rows it has.
-      # Formula sources go to members alone: a guest gets a database's definitions in M3 PR 6, if they may read them.
       - SELECT id, database_id, workspace_id, position, property FROM app.database_property WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, database_id, workspace_id, language_version, source, rev, disabled, updated_by, updated_at FROM app.formula_definition WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, database_id, workspace_id, position, view FROM app.database_view WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, database_id, workspace_id, cells, unconverted FROM app.row_values WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, database_id, workspace_id, property_id, from_row, to_row FROM app.relation_edge WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      - SELECT id, workspace_id, property_id, source, language_version, base_rev, created_at FROM app.property_conflicts WHERE author_id = auth.user_id() AND scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
 
   # Guests: their workspaces and the people in them they may see, which leaves out other guests (decision 7). Their
   # pages come from guest_page, below, never from page.
@@ -53,13 +53,31 @@ streams:
       - SELECT user_id AS id, name FROM app.workspace_member AS profile WHERE removed_at IS NULL AND role != 'guest' AND name IS NOT NULL AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, name, account_id FROM app.legacy_member WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
 
+  # Guests' databases (M3 PR 6a, decision 0052): each database shared with them, whole, keyed on its id from their own
+  # guest rows, so a database is one parameter result however many rows it has (packages/access caps a guest at 200).
+  # Its rows come from page, as a member's do: guest_page holds no rows, which would cost a guest row each.
+  guest_databases:
+    auto_subscribe: true
+    queries:
+      - SELECT id, workspace_id, parent_id, scope, kind, title, icon, sort_key, trashed_at, created_by FROM app.page WHERE kind = 'row' AND parent_id IN (SELECT page_id FROM app.guest_page WHERE user_id = auth.user_id() AND kind = 'database')
+      - SELECT id, database_id, workspace_id, position, property FROM app.database_property WHERE database_id IN (SELECT page_id FROM app.guest_page WHERE user_id = auth.user_id() AND kind = 'database')
+      # Database guests may read formula sources (formula semantics, section 12); row-only guests, after the beta, won't.
+      - SELECT id, database_id, workspace_id, language_version, source, rev, disabled, updated_by, updated_at FROM app.formula_definition WHERE database_id IN (SELECT page_id FROM app.guest_page WHERE user_id = auth.user_id() AND kind = 'database')
+      - SELECT id, database_id, workspace_id, position, view FROM app.database_view WHERE database_id IN (SELECT page_id FROM app.guest_page WHERE user_id = auth.user_id() AND kind = 'database')
+      - SELECT id, database_id, workspace_id, cells, unconverted FROM app.row_values WHERE database_id IN (SELECT page_id FROM app.guest_page WHERE user_id = auth.user_id() AND kind = 'database')
+      # A link only when the guest can read both its databases: through relation properties joining two of theirs.
+      # Filtering on both databases' ids would make a bucket per pair of databases.
+      - SELECT id, database_id, workspace_id, property_id, from_row, to_row FROM app.relation_edge WHERE property_id IN (SELECT property_id FROM app.guest_relation WHERE user_id = auth.user_id())
+      # Their formula edits that lost, while they can still read the database.
+      - SELECT id, workspace_id, property_id, source, language_version, base_rev, created_at FROM app.property_conflicts WHERE author_id = auth.user_id() AND database_id IN (SELECT page_id FROM app.guest_page WHERE user_id = auth.user_id() AND kind = 'database')
+
   # Everyone, keyed on the user alone, one bucket each: the pages shared with them as a guest (one bucket however many
   # pages, so a guest isn't stopped at 1,000), their own memberships and profile, and their Private pages in workspaces
   # they haven't been removed from.
   own_rows:
     auto_subscribe: true
     queries:
-      - SELECT id, user_id, page_id, workspace_id, level, title, icon, parent_id, sort_key, trashed_at FROM app.guest_page WHERE user_id = auth.user_id()
+      - SELECT id, user_id, page_id, workspace_id, level, kind, title, icon, parent_id, sort_key, trashed_at FROM app.guest_page WHERE user_id = auth.user_id()
       - SELECT id, workspace_id, user_id, role FROM app.workspace_member WHERE user_id = auth.user_id() AND removed_at IS NULL
       - SELECT user_id AS id, name FROM app.profile WHERE user_id = auth.user_id()
       - SELECT id, workspace_id, parent_id, scope, kind, title, icon, sort_key, trashed_at, created_by FROM app.page WHERE scope = 'private' AND owner_removed = false AND owner_id = auth.user_id()
@@ -69,5 +87,7 @@ streams:
       - SELECT id, database_id, workspace_id, position, view FROM app.database_view WHERE scope = 'private' AND owner_removed = false AND owner_id = auth.user_id()
       - SELECT id, database_id, workspace_id, cells, unconverted FROM app.row_values WHERE scope = 'private' AND owner_removed = false AND owner_id = auth.user_id()
       - SELECT id, database_id, workspace_id, property_id, from_row, to_row FROM app.relation_edge WHERE scope = 'private' AND owner_removed = false AND owner_id = auth.user_id()
-      # Formula sources of theirs that lost a race, or whose chain broke, for them alone (formula-write-contract.md §5).
-      - SELECT id, workspace_id, property_id, source, language_version, base_rev, created_at FROM app.property_conflicts WHERE author_id = auth.user_id()
+      # Formula sources of theirs that lost a race, or whose chain broke, for them alone (formula-write-contract.md §5),
+      # while they can read the database: these, in their Private section; those of workspace databases with the member
+      # stream, and of shared ones with guest_databases. Losing access takes them off the device (decision 0052).
+      - SELECT id, workspace_id, property_id, source, language_version, base_rev, created_at FROM app.property_conflicts WHERE author_id = auth.user_id() AND scope = 'private' AND owner_removed = false AND owner_id = auth.user_id()

@@ -119,8 +119,6 @@ export function authorize(view: AccessView, actor: string, change: Change): Verd
       const role = roleOf(view, page.workspaceId, actor);
       if (role === undefined) return reject("not_found", "workspace not found");
       if (page.scope === "private" && !may(role, "privateSection")) return reject("forbidden", "guests have no Private section");
-      // Guests on shared databases arrive with M3 PR 6; until then they make neither databases nor rows.
-      if ((page.kind ?? "page") !== "page" && role === "guest") return reject("forbidden", "guests can't make databases or rows yet");
       return needParent(view, actor, page.workspaceId, page.scope, page.parentId, page.kind);
     }
     case "updatePage": {
@@ -172,6 +170,8 @@ export function authorize(view: AccessView, actor: string, change: Change): Verd
       const page = view.page(change.pageId)!;
       if (!may(roleOf(view, page.workspaceId, actor), "share")) return reject("forbidden", "guests can't share pages");
       if (page.scope === "private") return reject("invalid", "move the page into the workspace before sharing it");
+      // A guest shares a database whole (M3 question 1): a row shared alone would need row-only guests, after the beta.
+      if (page.kind === "row" && change.level !== null) return reject("invalid", "share the row's database instead; a row isn't shared on its own");
       if (change.level !== null && roleOf(view, page.workspaceId, change.userId) === undefined) return reject("invalid", "share with members of this workspace; invite others first");
       return OK;
     }

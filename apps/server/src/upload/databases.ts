@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { pageAccess, roleOf, type AccessView, type Page } from "@workspace/access";
+import { pageAccess, type AccessView, type Page } from "@workspace/access";
 import { validateStored, type PropertyContext } from "@workspace/formula";
 import { Property, PropertyNameInput, TITLE_REF, View } from "@workspace/schema";
 import type pg from "pg";
@@ -14,8 +14,8 @@ import { MAX_PROPS, type DatabaseTable, type Op } from "./parse.ts";
  * earlier in the same upload is in Postgres and in `view`. Each handler checks access against `view`, reads and
  * writes Postgres in the upload's transaction (in a savepoint apply.ts holds), and throws a Refusal to refuse.
  *
- * Who may write: members and above who can edit the database page. Guests on shared databases arrive with M3 PR 6;
- * until then a guest is refused, and anyone who can't see the database is told it isn't there.
+ * Who may write: anyone who can edit the database page, guests with an edit share on it included (M3 PR 6a). Anyone who
+ * can't see the database is told it isn't there.
  */
 
 /** M3 question 4's caps (2026-12-10). Rows are counted where they are made, as pages (apply.ts). */
@@ -56,7 +56,6 @@ function position(value: unknown): string {
 export function editableDatabase(view: AccessView, actor: string, id: unknown): Page {
   const page = typeof id === "string" ? view.page(id) : undefined;
   if (!page || page.kind !== "database" || pageAccess(view, actor, page.id) === "none") throw notFound(`database ${String(id)}`);
-  if (roleOf(view, page.workspaceId, actor) === "guest") throw new Refusal("forbidden", "guests can't change databases yet");
   if (pageAccess(view, actor, page.id) !== "edit") throw new Refusal("forbidden", "you can view this database but not edit it");
   if (page.trashedAt !== null) throw invalid("restore the database before changing it");
   return page;
@@ -420,6 +419,8 @@ async function edge(ctx: Ctx, op: Op): Promise<Outcome> {
     const e = rows[0];
     if (e === undefined) throw notFound(`edge ${op.id}`);
     editableRow(view, actor, e.from_row);
+    // A link to a row the writer can't see is one they were never sent (a guest's streams leave it out): it isn't there.
+    if (pageAccess(view, actor, e.to_row) === "none") throw notFound(`edge ${op.id}`);
     await db.query("DELETE FROM app.relation_edge WHERE id = $1", [op.id]);
     const p = await relationProperty(db, e.property_id).catch(() => undefined);
     const back = p === undefined ? undefined : await backlink(db, p);

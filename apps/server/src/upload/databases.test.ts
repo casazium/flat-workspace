@@ -98,6 +98,24 @@ const edges = async (database: string) =>
   (await pool.query<{ id: string; from_row: string; to_row: string }>("SELECT id, from_row, to_row FROM app.relation_edge WHERE database_id = $1 ORDER BY id", [database])).rows;
 
 describe("positive", () => {
+  it("lets a guest with an edit share change the database: cells, rows, properties, views and links", async () => {
+    const d = await setup();
+    const guest = await person(d.ws, "guest");
+    await pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ($1, $2, 'edit')", [d.database, guest]);
+    const [r3, rel, view] = [id("r"), pid("rel"), id("v")];
+    const results = await upload(guest, [
+      setCells(d.rows[0]!, { [d.text]: "from a guest" }),
+      newPage(r3, d.ws, "row", d.database),
+      newRow(r3, d.database, { [d.num]: 3 }),
+      newProp(d.database, prop(rel, "relation", { targetDatabaseId: d.database })),
+      link(id("e"), rel, d.rows[0]!, r3),
+      { op: "PUT", table: "database_view", id: view, data: { database_id: d.database, position: "b", view: JSON.stringify({ id: view, databaseId: d.database, name: "Mine", type: "table" }) } },
+    ]);
+    expect(statuses(results)).toEqual(["applied", "applied", "applied", "applied", "applied", "applied"]);
+    expect((await cellsOf(d.rows[0]!))!.cells).toEqual({ [d.text]: "from a guest" });
+    expect((await edges(d.database)).map((e) => [e.from_row, e.to_row])).toEqual([[d.rows[0]!, r3]]);
+  });
+
   it("makes a database, its properties and rows in one upload, pages first, and the tables copy its workspace", async () => {
     const d = await setup();
     const { rows } = await pool.query("SELECT kind, count(*)::int AS n FROM app.page WHERE workspace_id = $1 GROUP BY kind ORDER BY kind", [d.ws]);
@@ -229,11 +247,11 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
-  it("tells strangers and other members' Private databases apart from nothing, and refuses guests", async () => {
+  it("tells strangers and other members' Private databases apart from nothing, and refuses a guest who may only view", async () => {
     const d = await setup();
     const stranger = await person(null);
     const guest = await person(d.ws, "guest");
-    await pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ($1, $2, 'edit')", [d.database, guest]);
+    await pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ($1, $2, 'view')", [d.database, guest]);
     const member = await person(d.ws);
     const mine = id("db");
     expect(statuses(await upload(member, [newPage(mine, d.ws, "database", null, "private")]))).toEqual(["applied"]);
@@ -242,6 +260,32 @@ describe("negative", () => {
     expect(statuses(await upload(guest, [write]))).toEqual(["rejected:forbidden"]);
     expect(statuses(await upload(d.owner, [newProp(mine, prop(pid("p"), "text"))]))).toEqual(["rejected:not_found"]);
     expect((await cellsOf(d.rows[0]!))!.cells).toEqual({});
+  });
+
+  it("keeps a guest to the databases they can see: no relation to another, no link to its rows, and no unlinking one", async () => {
+    const d = await setup();
+    const guest = await person(d.ws, "guest");
+    await pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ($1, $2, 'edit')", [d.database, guest]);
+    const [other, otherRow, rel, edge] = [id("db"), id("r"), pid("rel"), id("e")];
+    expect(
+      statuses(
+        await upload(d.owner, [
+          newPage(other, d.ws, "database"),
+          newPage(otherRow, d.ws, "row", other),
+          newRow(otherRow, other),
+          newProp(d.database, prop(rel, "relation", { targetDatabaseId: other })),
+          link(edge, rel, d.rows[0]!, otherRow),
+        ]),
+      ),
+    ).toEqual(["applied", "applied", "applied", "applied", "applied"]);
+    const results = await upload(guest, [
+      newProp(d.database, prop(pid("rel2"), "relation", { targetDatabaseId: other })),
+      link(id("e"), rel, d.rows[1]!, otherRow),
+      { op: "DELETE", table: "relation_edge", id: edge, data: {} },
+    ]);
+    expect(statuses(results)).toEqual(["rejected:not_found", "rejected:not_found", "rejected:not_found"]);
+    expect(results.map((r) => r.reason)).toEqual([`database ${other} not found`, `row ${otherRow} not found`, `edge ${edge} not found`]);
+    expect((await edges(d.database)).map((e) => e.id)).toEqual([edge]);
   });
 
   it("refuses values of the wrong type, and names the property", async () => {

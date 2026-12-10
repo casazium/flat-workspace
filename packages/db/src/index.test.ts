@@ -37,6 +37,7 @@ describe("positive", () => {
       "database_view",
       "formula_definition",
       "guest_page",
+      "guest_relation",
       "invite",
       "invite_redemption",
       "legacy_member",

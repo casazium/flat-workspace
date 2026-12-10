@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fixture, member, page } from "./fixture.ts";
-import { applyGuestUpdate, guestRowsFor, guestUpdate, MAX_GUEST_ROWS_PER_CHANGE, MAX_PAGES_PER_GUEST, sortRows } from "./guest.ts";
+import { applyGuestUpdate, guestRowsFor, guestUpdate, MAX_DATABASES_PER_GUEST, MAX_GUEST_ROWS_PER_CHANGE, MAX_PAGES_PER_GUEST, sortRows } from "./guest.ts";
 import { oracleGuestRows } from "./oracle.ts";
 import { guestRowId, type GuestRow } from "./types.ts";
 import { makeWorld, viewOf } from "./view.ts";
@@ -54,7 +54,28 @@ describe("positive", () => {
   });
 });
 
+const isDb = (id: string) => id.startsWith("db");
+const dbs = (n: number) => ({ isDatabase: isDb, totals: new Map([["g", n]]) });
+
 describe("negative", () => {
+  it("gives no rows for a database's rows, which reach guests with the database, but does for a page under a row", () => {
+    const w = makeWorld({
+      pages: [page("db", null, { kind: "database" }), page("r", "db", { kind: "row" }), page("sub", "r")],
+      shares: [{ pageId: "db", userId: "g", level: "edit" }],
+      members: [member("g", "guest")],
+    });
+    expect(guestRowsFor(viewOf(w), ["db", "r", "sub"]).map(guestRowId)).toEqual(["g:db", "g:sub"]);
+    expect(oracleGuestRows(w).map(guestRowId)).toEqual(["g:db", "g:sub"]);
+  });
+
+  it("refuses a change that takes a guest past the database cap", () => {
+    expect(guestUpdate([], [row("g", "db1"), row("g", "p1")], new Map(), dbs(MAX_DATABASES_PER_GUEST))).toMatchObject({
+      ok: false,
+      code: "too_large",
+      reason: `a guest would see ${MAX_DATABASES_PER_GUEST + 1} databases; at most ${MAX_DATABASES_PER_GUEST}`,
+    });
+  });
+
   it("gives no rows to members, removed guests or for Private pages", () => {
     const w = makeWorld({
       pages: [page("p", null), page("q", null, { scope: "private", ownerId: "m" })],
@@ -95,6 +116,15 @@ describe("edge cases", () => {
     expect(guestUpdate([row("g", "p1")], [], over)).toMatchObject({ ok: true });
     expect(guestUpdate([row("g", "p1")], [row("g", "p1", { title: "renamed" })], over)).toMatchObject({ ok: true });
     expect(guestUpdate([row("g", "p1")], [row("g", "p2")], over)).toMatchObject({ ok: true });
+  });
+
+  it("accepts a guest reaching the database cap exactly, pages past it, and a database swapped for another over it", () => {
+    expect(guestUpdate([], [row("g", "db1")], new Map(), dbs(MAX_DATABASES_PER_GUEST - 1))).toMatchObject({ ok: true });
+    expect(guestUpdate([], [row("g", "p1"), row("g", "p2")], new Map(), dbs(MAX_DATABASES_PER_GUEST))).toMatchObject({ ok: true });
+    expect(guestUpdate([row("g", "db1")], [row("g", "db2")], new Map(), dbs(MAX_DATABASES_PER_GUEST + 3))).toMatchObject({ ok: true });
+    // Another guest's databases don't count against this one, and a database already seen isn't counted again.
+    expect(guestUpdate([], [row("h", "db1")], new Map(), dbs(MAX_DATABASES_PER_GUEST))).toMatchObject({ ok: true });
+    expect(guestUpdate([row("g", "db1")], [row("g", "db1", { title: "renamed" })], new Map(), dbs(MAX_DATABASES_PER_GUEST))).toMatchObject({ ok: true });
   });
 
   it("is empty when nothing changed, and for no pages at all", () => {

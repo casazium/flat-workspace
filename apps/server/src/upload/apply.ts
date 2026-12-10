@@ -24,7 +24,7 @@ import { isDatabaseTable, type DatabaseTable, type Op, type Table, type Upload }
 
 /** An operation on pages, shares, memberships, links or workspaces: everything `packages/access` decides. */
 type PageOp = Op & { table: Exclude<Table, DatabaseTable> };
-import { flush, guestRowsOf, guestTotals, linksTaken, loadWorld, lockWorkspaces, scopeOf } from "./store.ts";
+import { databasesKey, databaseTotals, flush, guestRowsOf, guestTotals, linksTaken, loadWorld, lockWorkspaces, scopeOf } from "./store.ts";
 
 /**
  * The write endpoint's core (docs/design/m2-sync.md, "Writes"; M2 PRs 8a and 8b), for pages, shares and memberships. One transaction per
@@ -175,17 +175,24 @@ async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Ch
   if (current.length > 0 || desired.length > 0) {
     const users = [...new Set(desired.map((r) => r.userId))].filter((u) => !w.totals.has(u));
     if (users.length > 0) for (const [u, n] of await guestTotals(db, users)) w.totals.set(u, n);
-    const plan = guestUpdate(current, desired, w.totals);
+    // A page deleted by this change is gone from the next view; its kind is in the one before.
+    const isDatabase = (id: string) => (nextView.page(id) ?? w.view.page(id))?.kind === "database";
+    const plan = guestUpdate(current, desired, w.totals, databaseTotals(w.totals, isDatabase));
     if (!plan.ok) throw new Refusal(plan.code, plan.reason);
     // The cap is on what one transaction makes PowerSync replicate, so it counts across the whole upload.
     w.guestWrites += plan.put.length + plan.remove.length;
     if (w.guestWrites > MAX_GUEST_ROWS_PER_CHANGE) throw new Refusal("too_large", `this upload would update more than ${MAX_GUEST_ROWS_PER_CHANGE} guest rows; send it in parts`);
+    const count = (key: string, by: number) => w.totals.set(key, (w.totals.get(key) ?? 0) + by);
     for (const key of plan.remove) {
       w.guestAfter.delete(guestRowId(key));
-      w.totals.set(key.userId, (w.totals.get(key.userId) ?? 0) - 1);
+      count(key.userId, -1);
+      if (isDatabase(key.pageId)) count(databasesKey(key.userId), -1);
     }
     for (const row of plan.put) {
-      if (!w.guestAfter.has(guestRowId(row))) w.totals.set(row.userId, (w.totals.get(row.userId) ?? 0) + 1);
+      if (!w.guestAfter.has(guestRowId(row))) {
+        count(row.userId, 1);
+        if (isDatabase(row.pageId)) count(databasesKey(row.userId), 1);
+      }
       w.guestAfter.set(guestRowId(row), row);
     }
   }

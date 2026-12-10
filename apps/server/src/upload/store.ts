@@ -93,11 +93,34 @@ export async function linksTaken(db: pg.ClientBase, ids: readonly string[], hash
   return { ids: new Set(rows.flatMap((r) => (r.id === null ? [] : [r.id]))), hashes: new Set(rows.flatMap((r) => (r.token_hash === null ? [] : [r.token_hash]))) };
 }
 
-/** How many guest rows each of these guests has, in every workspace: a guest may see at most so many pages in all. */
+/** The key under which `guestTotals` counts a guest's databases, beside their pages under their own id. */
+export const databasesKey = (userId: string): string => `databases\u0000${userId}`;
+
+/**
+ * How many guest rows each of these guests has, in every workspace, under their id, and how many of those are
+ * databases, under `databasesKey`: a guest may see at most so many pages, and so many databases, in all.
+ */
 export async function guestTotals(db: pg.ClientBase, userIds: readonly string[]): Promise<Map<string, number>> {
-  const { rows } = await db.query<{ user_id: string; n: number }>("SELECT user_id, count(*)::int AS n FROM app.guest_page WHERE user_id = ANY($1) GROUP BY user_id", [userIds]);
-  return new Map(userIds.map((id) => [id, rows.find((r) => r.user_id === id)?.n ?? 0]));
+  const { rows } = await db.query<{ user_id: string; n: number; databases: number }>(
+    "SELECT user_id, count(*)::int AS n, count(*) FILTER (WHERE kind = 'database')::int AS databases FROM app.guest_page WHERE user_id = ANY($1) GROUP BY user_id",
+    [userIds],
+  );
+  return new Map(
+    userIds.flatMap((id) => {
+      const r = rows.find((x) => x.user_id === id);
+      return [
+        [id, r?.n ?? 0],
+        [databasesKey(id), r?.databases ?? 0],
+      ];
+    }),
+  );
 }
+
+/** guestUpdate's database count, from totals keyed as `guestTotals` keys them. */
+export const databaseTotals = (totals: ReadonlyMap<string, number>, isDatabase: (pageId: string) => boolean) => ({
+  isDatabase,
+  totals: { get: (userId: string) => totals.get(databasesKey(userId)) },
+});
 
 /** The stored guest rows of these pages. */
 export async function guestRowsOf(db: pg.ClientBase, pageIds: readonly string[]): Promise<GuestRow[]> {

@@ -14,13 +14,22 @@ import { roleOf, type AccessView } from "./view.ts";
 export const MAX_GUEST_ROWS_PER_CHANGE = 20_000;
 /** A guest may see at most this many pages: their one bucket stays a size PowerSync handles well. */
 export const MAX_PAGES_PER_GUEST = 10_000;
+/**
+ * A guest may see at most this many databases (M3 PR 6a). Each is one of their PowerSync parameter results, of 1,000;
+ * the relation properties joining them are others (`guest_relation`), so databases take at most a fifth.
+ */
+export const MAX_DATABASES_PER_GUEST = 200;
 
-/** The rows guests should have for these pages, sorted by id. Pages that don't exist or are Private get none. */
+/**
+ * The rows guests should have for these pages, sorted by id. Pages that don't exist or are Private get none, and nor do
+ * a database's rows: a guest gets those with the database, through its id (M3 PR 6a), so a 50,000-row database is one
+ * row here, not 50,000.
+ */
 export function guestRowsFor(view: AccessView, pageIds: Iterable<string>): GuestRow[] {
   const out: GuestRow[] = [];
   for (const pageId of new Set(pageIds)) {
     const page = view.page(pageId);
-    if (!page || page.scope !== "workspace") continue;
+    if (!page || page.scope !== "workspace" || page.kind === "row") continue;
     const levels = new Map<string, Level>();
     for (const at of ancestry(view, page.id)) {
       for (const s of view.sharesOn(at.id)) {
@@ -58,7 +67,12 @@ export type Planned = ({ readonly ok: true } & GuestUpdate) | Extract<Verdict, {
  * guest pushed past MAX_PAGES_PER_GUEST. `totals` holds each guest's row count before the change; a
  * change that doesn't add to a guest's count is never refused for it, so an over-cap guest can still lose pages.
  */
-export function guestUpdate(current: readonly GuestRow[], desired: readonly GuestRow[], totals: ReadonlyMap<string, number> = new Map()): Planned {
+export function guestUpdate(
+  current: readonly GuestRow[],
+  desired: readonly GuestRow[],
+  totals: ReadonlyMap<string, number> = new Map(),
+  databases: { readonly isDatabase: (pageId: string) => boolean; readonly totals: Pick<ReadonlyMap<string, number>, "get"> } = { isDatabase: () => false, totals: new Map() },
+): Planned {
   const want = new Map(desired.map((r) => [guestRowId(r), r]));
   const have = new Map(current.map((r) => [guestRowId(r), r]));
   const put = sortRows(
@@ -78,6 +92,15 @@ export function guestUpdate(current: readonly GuestRow[], desired: readonly Gues
     const after = (totals.get(userId) ?? 0) + delta;
     if (delta > 0 && after > MAX_PAGES_PER_GUEST) {
       return { ok: false, code: "too_large", reason: `a guest would see ${after} pages; at most ${MAX_PAGES_PER_GUEST}` };
+    }
+  }
+  const dbGain = new Map<string, number>();
+  for (const r of put) if (!have.has(guestRowId(r)) && databases.isDatabase(r.pageId)) dbGain.set(r.userId, (dbGain.get(r.userId) ?? 0) + 1);
+  for (const r of remove) if (databases.isDatabase(r.pageId)) dbGain.set(r.userId, (dbGain.get(r.userId) ?? 0) - 1);
+  for (const [userId, delta] of dbGain) {
+    const after = (databases.totals.get(userId) ?? 0) + delta;
+    if (delta > 0 && after > MAX_DATABASES_PER_GUEST) {
+      return { ok: false, code: "too_large", reason: `a guest would see ${after} databases; at most ${MAX_DATABASES_PER_GUEST}` };
     }
   }
   return { ok: true, put, remove };

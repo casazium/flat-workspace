@@ -1,7 +1,7 @@
 import { guestRowId, guestRowsFor, guestUpdate, viewOf, type GuestRow } from "@workspace/access";
 import type pg from "pg";
 import { Refusal } from "./changes.ts";
-import { flush, guestRowsOf, guestTotals, loadWorld } from "./store.ts";
+import { databaseTotals, flush, guestRowsOf, guestTotals, loadWorld } from "./store.ts";
 
 /**
  * Brings the guest rows of these pages up to date after a write that didn't come through the upload endpoint, such as
@@ -20,7 +20,7 @@ export async function refreshGuestRows(db: pg.ClientBase, workspaceId: string, p
   if (world.shares.length === 0 && current.length === 0) return;
   const desired = guestRowsFor(viewOf(world), ids);
   const totals = await guestTotals(db, [...new Set(desired.map((r) => r.userId))]);
-  const plan = guestUpdate(current, desired, totals);
+  const plan = guestUpdate(current, desired, totals, databaseTotals(totals, (id) => world.pages.get(id)?.kind === "database"));
   if (!plan.ok) throw new Refusal(plan.code, plan.reason);
   const before = new Map(current.map((r) => [guestRowId(r), r]));
   const after = new Map<string, GuestRow>(before);

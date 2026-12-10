@@ -19,7 +19,7 @@ beforeAll(async () => {
   await migrate(old.pool, readMigrations().filter((m) => m.id < "0015_databases"));
   await old.pool.query("INSERT INTO app.workspace (id, name) VALUES ('w1', 'One')");
   await old.pool.query("INSERT INTO app.page (id, workspace_id, sort_key) VALUES ('p1', 'w1', 'a')");
-  applied = await migrate(old.pool);
+  applied = await migrate(old.pool, readMigrations().filter((m) => m.id <= "0015_databases"));
   await q("INSERT INTO app.workspace (id, name) VALUES ('w1', 'One'), ('w2', 'Two')");
   await q(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('u1', 'U', 'u1@example.test', true), ('u2', 'V', 'u2@example.test', true)`);
   await q("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ('w1', 'u1', 'owner'), ('w1', 'u2', 'member')");
@@ -102,7 +102,7 @@ describe("negative", () => {
     await fill();
     await expect(q("INSERT INTO app.relation_edge (id, database_id, workspace_id, scope, property_id, from_row, to_row) VALUES ('e9', 'd1', 'w1', 'workspace', 'p_title', 'r1', 'r2')")).rejects.toThrow(/unique/);
     await expect(q("UPDATE app.formula_definition SET rev = -1")).rejects.toThrow(/rev/);
-    await expect(q("INSERT INTO app.property_conflicts (id, workspace_id, property_id, author_id, source, language_version, base_rev) VALUES ('c1', 'w1', 'p_none', 'u1', '1', 1, 0)")).rejects.toThrow(/foreign key/);
+    await expect(q("INSERT INTO app.property_conflicts (id, workspace_id, property_id, author_id, source, language_version, base_rev) VALUES ('c1', 'w1', 'p_none', 'u1', '1', 1, 0)")).rejects.toThrow("property p_none not found");
   });
 });
 
