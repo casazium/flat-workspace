@@ -69,6 +69,13 @@ function describeDatabase(u: Unsaved): string {
     }
     case "relation_edge":
       return `Linking ${row}`;
+    case "formula_definition": {
+      const formula = u.name === undefined ? "a formula" : `the formula ${quoted(u.name)}`;
+      // A lost edit isn't gone: the server keeps it for its author, under the formula (M3 PR 5b).
+      if (u.status === "conflict" || u.status === "skipped:dependency") return `Changing ${formula} (someone else changed it first; yours is kept with the formula)`;
+      return u.op === "PUT" ? `Adding ${formula}` : `Changing ${formula}`;
+    }
+    // property_conflicts, the last of the tables: its one write is a dismissal.
     case "database_view": {
       const carried = viewOf(u)?.name;
       const named = typeof carried === "string" ? carried : u.name;
@@ -76,7 +83,7 @@ function describeDatabase(u: Unsaved): string {
       return u.op === "PUT" ? `Adding ${view}` : u.op === "DELETE" ? `Deleting ${view}` : `Changing ${view}`;
     }
     default:
-      return "A change to a database";
+      return "Dismissing a formula edit that didn't save";
   }
 }
 

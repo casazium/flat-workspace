@@ -31,6 +31,8 @@ export type DatabaseTableProps = {
   onReorder?: (rowId: string, index: number) => void;
   /** Hides a property in this view. */
   onHide?: (propertyId: string) => void;
+  /** Opens a formula's editor (M3 PR 5b), from its settings or once it is made. */
+  onEditFormula?: (propertyId: string) => void;
   /** The databases a new relation may link to; only this one if not given. */
   loadDatabases?: () => Promise<DatabaseChoice[]>;
 };
@@ -349,8 +351,9 @@ export function DatabaseTable(props: DatabaseTableProps) {
           data={data}
           writes={writes}
           loadDatabases={loadDatabases}
-          onAdded={(id) => {
+          onAdded={(id, formula) => {
             setAdding(false);
+            if (formula && props.onEditFormula !== undefined) return props.onEditFormula(id);
             setMenu(id);
           }}
           onClose={() => {
@@ -388,6 +391,14 @@ export function DatabaseTable(props: DatabaseTableProps) {
           onChange={(p) => run(() => writes.setProperty(p))}
           onMove={(d) => run(() => writes.swap(open.id, live[openIndex + d]!.id))}
           onDelete={() => deleteProperty(open)}
+          {...(props.onEditFormula === undefined
+            ? {}
+            : {
+                onEditFormula: () => {
+                  setMenu(null);
+                  props.onEditFormula!(open.id);
+                },
+              })}
           {...(onHide === undefined
             ? {}
             : {

@@ -1,5 +1,6 @@
 import type { Role } from "@workspace/access";
 import { testDatabase } from "@workspace/db/testing";
+import { titlePropertyId } from "@workspace/schema/title";
 import { afterAll, describe, expect, it } from "vitest";
 import { applyUpload, type Result } from "./apply.ts";
 import { MAX_PROPS, MAX_ROWS, MAX_VIEWS, mirrorId } from "./databases.ts";
@@ -146,6 +147,19 @@ describe("positive", () => {
     expect((await pool.query("SELECT source, rev FROM app.formula_definition WHERE id = $1", [f])).rows).toEqual([{ source: "3", rev: 2 }]);
     // Its author dismisses it.
     expect(statuses(await upload(other, [{ op: "DELETE", table: "property_conflicts", id: rows[0].id }]))).toEqual(["applied"]);
+  });
+
+  it("takes a formula reading its rows' names by the database's title id, but not another database's", async () => {
+    const d = await setup();
+    const f = pid("named");
+    const elsewhere = titlePropertyId("d_elsewhere");
+    const made = await upload(d.owner, [
+      newProp(d.database, prop(f, "formula")),
+      { op: "PUT", table: "formula_definition", id: f, data: { database_id: d.database, language_version: 1, source: `[#${titlePropertyId(d.database)}] & "!"`, rev: 0 } },
+      { op: "PATCH", table: "formula_definition", id: f, data: { source: `[#${elsewhere}]` }, meta: { baseRev: 0 } },
+    ]);
+    expect(made.map((r) => r.status)).toEqual(["applied", "applied", "rejected:invalid"]);
+    expect(made[2]!.reason).toMatch(/formula: unknown-id/);
   });
 
   it("writes a two-way relation's mirror with each edge, and removes it with the edge, from either side", async () => {

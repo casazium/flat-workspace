@@ -21,7 +21,7 @@ const TRACKED = new Set([
 ]);
 
 /** A change queued on the device: its row, and for a database write (M3 PR 3) its table and a cell edit's properties. */
-export type Queued = { op: "PUT" | "PATCH" | "DELETE"; id: string; keepLinks?: string[]; table?: string; props?: string[] };
+export type Queued = { op: "PUT" | "PATCH" | "DELETE"; id: string; keepLinks?: string[]; table?: string; props?: string[]; baseRev?: number; afterOpId?: string };
 import type { OpenRows, Rows, RowService } from "./store.ts";
 import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, workspaceWrites, type Unsaved, type WriteTx } from "./writes.ts";
 
@@ -54,7 +54,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   const db = new DatabaseSync(":memory:");
   const columnsOf = (table: keyof typeof TABLES) => [...Object.keys(TABLES[table]), ...Object.keys(table in WRITE_ONLY ? WRITE_ONLY[table as keyof typeof WRITE_ONLY] : {})];
   for (const table of SYNCED_TABLES) db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, ${columnsOf(table).join(", ")}${TRACKED.has(table) ? ", _metadata" : ""})`);
-  db.exec(`CREATE TABLE unsaved (id TEXT PRIMARY KEY, ${Object.keys(LOCAL_TABLES.unsaved).join(", ")})`);
+  for (const [name, columns] of Object.entries(LOCAL_TABLES)) db.exec(`CREATE TABLE ${name} (id TEXT PRIMARY KEY, ${Object.keys(columns).join(", ")})`);
   // No upload queue here: `creating` and `unsent` read `queue`, below, rather than PowerSync's ps_crud.
   db.exec("CREATE TABLE ps_crud (id INTEGER PRIMARY KEY, data TEXT)");
   const changed = new Set<() => void>();
@@ -157,7 +157,9 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
             }
             const insert = /^INSERT INTO (\w+) \(id,/.exec(sql);
             const update = /^UPDATE (\w+) SET .* WHERE id = \?$/.exec(sql);
-            const table = insert?.[1] ?? update?.[1];
+            const written = insert?.[1] ?? update?.[1];
+            // A table only this device has is never queued.
+            const table = written !== undefined && TRACKED.has(written) ? written : undefined;
             const id = String(insert === null ? params.at(-1) : params[0]);
             const before = table === undefined ? undefined : JSON.stringify(db.prepare(`SELECT * FROM ${table} WHERE id = ?`).get(id) ?? null);
             const result = await tx.execute(sql, params);
@@ -166,8 +168,15 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
             const rest = (row: unknown) => JSON.stringify(row === null || row === undefined ? null : { ...(row as object), _metadata: null });
             // ignoreEmptyUpdates: an update that changes nothing but its metadata isn't queued.
             if (insert === null && rest(JSON.parse(before!)) === rest(after)) return result;
-            const meta = JSON.parse(String(after?.["_metadata"] ?? "{}")) as { props?: string[] };
-            queue.push({ op: insert === null ? "PATCH" : "PUT", id, table, ...(meta.props === undefined ? {} : { props: meta.props }) });
+            const meta = JSON.parse(String(after?.["_metadata"] ?? "{}")) as { props?: string[]; baseRev?: number; afterOpId?: string };
+            queue.push({
+              op: insert === null ? "PATCH" : "PUT",
+              id,
+              table,
+              ...(meta.props === undefined ? {} : { props: meta.props }),
+              ...(meta.baseRev === undefined ? {} : { baseRev: meta.baseRev }),
+              ...(meta.afterOpId === undefined ? {} : { afterOpId: meta.afterOpId }),
+            });
             emit();
             return result;
           },
@@ -317,7 +326,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
     },
     clear: async () => {
       state.cleared = true;
-      for (const table of [...SYNCED_TABLES, "unsaved"]) db.exec(`DELETE FROM ${table}`);
+      for (const table of [...SYNCED_TABLES, ...Object.keys(LOCAL_TABLES)]) db.exec(`DELETE FROM ${table}`);
       queue.length = 0;
       changed.clear();
       syncs.clear();

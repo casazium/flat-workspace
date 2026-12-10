@@ -85,6 +85,7 @@ describe("positive", () => {
       edges: {},
       definitions: [],
       related: [],
+      conflicts: [],
     });
   });
 

@@ -16,6 +16,8 @@ type Props = {
   onDelete: () => void;
   /** Hides the property in the view it was opened from (M3 PR 4). */
   onHide?: () => void;
+  /** Opens a formula's editor (M3 PR 5b). */
+  onEditFormula?: () => void;
   onClose: () => void;
 };
 
@@ -25,7 +27,7 @@ type Props = {
  * Relations, formulas and rollups keep their type (M3 PR 5): links and results don't convert, and the server refuses
  * the change (decision 0047).
  */
-export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onChange, onMove, onDelete, onHide, onClose }: Props) {
+export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onChange, onMove, onDelete, onHide, onEditFormula, onClose }: Props) {
   const [name, setName] = useState(property.name);
   const [problem, setProblem] = useState<string | null>(null);
   const [option, setOption] = useState("");
@@ -120,6 +122,11 @@ export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onCh
             <button type="submit">Add option</button>
           </form>
         </section>
+      ) : null}
+      {property.type === "formula" && onEditFormula !== undefined ? (
+        <button type="button" onClick={onEditFormula}>
+          Edit formula
+        </button>
       ) : null}
       <div className="actions">
         <button type="button" className="link" disabled={!canMoveLeft} onClick={() => onMove(-1)}>

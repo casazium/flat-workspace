@@ -2,7 +2,7 @@ import type { AbstractPowerSyncDatabase, PowerSyncBackendConnector, SyncStatus }
 import { ApiError } from "../workspace/api.ts";
 import { databaseWrites, readDatabases, type DatabaseWrites } from "./databases.ts";
 import { readRows, type GetAll, type RowReads } from "./queries.ts";
-import { LOCAL_TABLES, SYNCED_TABLES } from "./schema.ts";
+import { SYNCED_TABLES } from "./schema.ts";
 import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, shareWrites, workspaceWrites, type LinkWrites, type MemberWrites, type PageWrites, type ShareWrites, type Unsaved, type WorkspaceWrites, type WriteDb } from "./writes.ts";
 
 /**
@@ -72,7 +72,8 @@ export type RowDb = Pick<AbstractPowerSyncDatabase, "connect" | "disconnect" | "
   };
 
 /** What a change notice covers: the synced tables, the "couldn't save" list, and the upload queue. */
-export const WATCHED_TABLES: readonly string[] = [...SYNCED_TABLES, ...Object.keys(LOCAL_TABLES), "ps_crud"];
+// `formula_chain` isn't watched: only writes read it, and nothing on screen changes with it.
+export const WATCHED_TABLES: readonly string[] = [...SYNCED_TABLES, "unsaved", "ps_crud"];
 
 /** PowerSync's device database is named per user and per install of the app (decision 0006, condition 5). */
 export const ROWS_PREFIX = "fw-rows:";

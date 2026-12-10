@@ -42,3 +42,21 @@ export function titlePropertyId(databaseId: string): string {
   PropertyId.parse(id);
   return id;
 }
+
+/** The name a database's title property goes by in formulas and in a rollup's choice of what to read. */
+export const TITLE_NAME = "Name";
+
+/** A property as a formula refers to it: live, or deleted but still referable by id (formula grammar, section 4). */
+export type FormulaReference = { id: string; name: string | null; state: "live" | "deleted" | "tombstone" };
+
+/**
+ * What a formula in `databaseId` may refer to (M3 PR 5b): the database's properties, deleted ones too, and its rows'
+ * names under the title property, so `[Name]` reads a row's title. The server checks a formula's source against this
+ * same list, so the device and the server resolve every name alike.
+ */
+export function formulaReferences(databaseId: string, properties: ReadonlyArray<{ id: string; name: string; deletedAt: string | null }>): FormulaReference[] {
+  return [
+    ...properties.map((p) => ({ id: p.id, name: p.name, state: p.deletedAt === null ? ("live" as const) : ("deleted" as const) })),
+    { id: titlePropertyId(databaseId), name: TITLE_NAME, state: "live" as const },
+  ];
+}

@@ -294,7 +294,7 @@ export type Unsaved = { id: string; table: string; rowId: string; op: string; da
 /** Names a database change by what it changed: a row's title, or a property's name. */
 export const UNSAVED_SQL = `SELECT id, row_table, row_id, op, data, status, reason, at,
     CASE WHEN row_table IN ('row_values', 'relation_edge') THEN (SELECT title FROM page WHERE page.id = unsaved.row_id)
-      WHEN row_table = 'database_property' THEN (SELECT json_extract(property, '$.name') FROM database_property WHERE database_property.id = unsaved.row_id)
+      WHEN row_table IN ('database_property', 'formula_definition') THEN (SELECT json_extract(property, '$.name') FROM database_property WHERE database_property.id = unsaved.row_id)
       WHEN row_table = 'database_view' THEN (SELECT json_extract(view, '$.name') FROM database_view WHERE database_view.id = unsaved.row_id)
     END AS name
   FROM unsaved ORDER BY at, id`;

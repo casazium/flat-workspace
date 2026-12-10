@@ -4,6 +4,7 @@ import { validateStored, type PropertyContext } from "@workspace/formula";
 import { Property, PropertyNameInput, TITLE_REF, View } from "@workspace/schema";
 import type pg from "pg";
 import { cellProblem, convertOne, isWritable, type Unconverted } from "@workspace/schema/cells";
+import { formulaReferences } from "@workspace/schema/title";
 import { Refusal } from "./changes.ts";
 import { MAX_PROPS, type DatabaseTable, type Op } from "./parse.ts";
 
@@ -177,9 +178,10 @@ async function convertRows(db: pg.ClientBase, view: AccessView, database: Page, 
   );
 }
 
-function checkSource(props: Map<string, Property>, languageVersion: unknown, source: unknown, previous: string): void {
+/** A formula's source must be valid against the database's properties and its rows' names (M3 PR 5b), as the device checks it. */
+function checkSource(databaseId: string, props: Map<string, Property>, languageVersion: unknown, source: unknown, previous: string): void {
   if (typeof source !== "string" || typeof languageVersion !== "number" || !Number.isInteger(languageVersion)) throw invalid("a formula needs a source and a language version");
-  const context: PropertyContext = [...props.values()].map((p) => ({ id: p.id, name: p.name, state: p.deletedAt === null ? "live" : "deleted" }));
+  const context: PropertyContext = formulaReferences(databaseId, [...props.values()]);
   const result = validateStored({ languageVersion, source }, context, previous);
   if (!result.ok) throw invalid(`formula: ${result.errors[0]!.code}`);
 }
@@ -212,7 +214,7 @@ async function definition(ctx: Ctx, op: Op): Promise<Outcome> {
     if (props.get(op.id)?.type !== "formula") throw notFound(`formula property ${op.id}`);
     const source = op.data["source"] ?? "";
     const languageVersion = op.data["language_version"] ?? 1;
-    checkSource(props, languageVersion, source, "");
+    checkSource(database.id, props, languageVersion, source, "");
     await db.query(
       `INSERT INTO app.formula_definition (id, database_id, workspace_id, scope, language_version, source, rev, updated_by) VALUES ($1, $2, $3, $4, $5, $6, 0, $7)`,
       [op.id, database.id, database.workspaceId, database.scope, languageVersion, source, actor],
@@ -247,7 +249,7 @@ async function definition(ctx: Ctx, op: Op): Promise<Outcome> {
   const props = await propertiesOf(db, database.id);
   const source = "source" in op.data ? op.data["source"] : def.source;
   const languageVersion = "language_version" in op.data ? op.data["language_version"] : def.language_version;
-  checkSource(props, languageVersion, source, def.source);
+  checkSource(database.id, props, languageVersion, source, def.source);
   const rev = def.rev + 1;
   await db.query("UPDATE app.formula_definition SET source = $2, language_version = $3, rev = $4, updated_by = $5, updated_at = now() WHERE id = $1", [
     op.id,

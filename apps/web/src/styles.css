@@ -284,3 +284,18 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .card-title-editor { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 6px; background: transparent; color: inherit; }
 .add-card { align-self: flex-start; }
 @media (max-width: 640px) { .board-column { flex-basis: 78vw; } }
+/* The formula editor (M3 PR 5b): a wider panel, the source in a monospace box, problems and lost edits listed. */
+.formula-editor { width: 440px; max-height: calc(100vh - 120px); overflow-y: auto; }
+.formula-source { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; padding: 6px; border: 1px solid var(--line); border-radius: 4px; resize: vertical; }
+.formula-source[aria-invalid="true"] { border-color: var(--warn); }
+.formula-problems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.formula-problems .error { color: var(--warn); }
+.formula-problems .warning { color: var(--muted); }
+.formula-problems code, .formula-conflicts code { margin: 0 4px; padding: 0 3px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 14%, transparent); }
+.formula-preview dl { margin: 0; display: grid; gap: 2px; font-size: 13px; }
+.formula-preview dl > div { display: flex; justify-content: space-between; gap: 12px; }
+.formula-preview dt { color: var(--muted); }
+.formula-preview dd { margin: 0; }
+.formula-conflicts .conflict { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
+.formula-conflict-notice { margin: 0 0 8px; font-size: 14px; }
+.notice { padding: 6px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, transparent); font-size: 13px; }

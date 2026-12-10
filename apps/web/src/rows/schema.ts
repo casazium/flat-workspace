@@ -71,6 +71,12 @@ export const SYNCED_TABLES = Object.keys(TABLES) as Array<keyof typeof TABLES>;
  */
 export const LOCAL_TABLES = {
   unsaved: { row_table: column.text, row_id: column.text, op: column.text, data: column.text, status: column.text, reason: column.text, at: column.text },
+  /**
+   * A formula's last edit from this device (M3 PR 5b), by property id: its opId and the revision the device held when
+   * it was made. While the device still holds that revision, the server's answer hasn't synced back, so the next edit
+   * continues the chain (`afterOpId`) rather than conflict with this device's own edit.
+   */
+  formula_chain: { op_id: column.text, base_rev: column.integer },
 } as const;
 
 /**
@@ -97,6 +103,7 @@ const OPTIONS = {
   relation_edge: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_database: ["database_id"], by_from: ["from_row"], by_to: ["to_row"] } },
   property_conflicts: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_property: ["property_id"] } },
   unsaved: { localOnly: true },
+  formula_chain: { localOnly: true },
 } as const;
 
 /** PowerSync's schema classes: @powersync/web's in the app, @powersync/node's in tests that run a real queue. */
