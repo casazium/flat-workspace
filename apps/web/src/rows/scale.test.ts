@@ -32,6 +32,14 @@ const RECURSIVE = Object.entries(queries).filter((entry): entry is [string, stri
 const ALL: Array<[string, string]> = [...RECURSIVE, ["BELOW_SQL", BELOW_SQL], ["GUEST_BELOW_SQL", GUEST_BELOW_SQL]];
 const paramsOf = (sql: string) => Array.from({ length: Math.max(1, ...[...sql.matchAll(/\?(\d+)/g)].map((m) => Number(m[1]))) }, () => "w");
 
+/**
+ * How long one query may take. The plan checks above catch a slow query form on any machine; this bound is a backstop.
+ * The old queries took 7 s on a laptop; the fixed ones take about 0.1 s there and up to 1.2 s on a busy CI runner.
+ */
+const LIMIT_MS = 5_000;
+/** Room for several timed queries in one test, so the bound above fails before vitest's own 5 s timeout. */
+const TEST_MS = 30_000;
+
 const AREAS = 100;
 const PER_AREA = 99;
 let db: PowerSyncDatabase;
@@ -72,14 +80,14 @@ describe("positive", () => {
     }
   });
 
-  test("the sidebar's and Private section's queries take well under a second at 10,000 pages", async () => {
+  test("the sidebar's and Private section's queries stay fast at 10,000 pages", async () => {
     for (const [sql, param] of [[queries.PAGES_SQL, "w"], [queries.PRIVATE_SQL, "w"], [queries.TRASH_SQL, "w"], [queries.SUBTREE_SQL, "a1"]] as const) {
       const started = performance.now();
       await db.getAll(sql, [param]);
-      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(performance.now() - started).toBeLessThan(LIMIT_MS);
     }
     expect(await db.getAll(queries.PAGES_SQL, ["w"])).toHaveLength(AREAS * (PER_AREA + 1));
-  });
+  }, TEST_MS);
 
   test("a subtree is found whole, for a member and for a guest", async () => {
     const below = await db.getAll<{ id: string }>(BELOW_SQL, ["a7", "w"]);
@@ -124,7 +132,7 @@ describe("edge cases", () => {
     try {
       const started = performance.now();
       const pages = await db.getAll<{ id: string }>(queries.PAGES_SQL, ["w"]);
-      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(performance.now() - started).toBeLessThan(LIMIT_MS);
       expect(pages).toHaveLength((AREAS - 3) * (PER_AREA + 1));
       expect(pages.some((p) => p.id.startsWith("a2_"))).toBe(false);
       expect(await db.getAll(queries.TRASH_SQL, ["w"])).toHaveLength(3);
@@ -132,20 +140,20 @@ describe("edge cases", () => {
       // Put back even when a check fails, so later tests see the whole workspace.
       await db.execute("UPDATE ps_data__page SET data = json_remove(data, '$.trashed_at') WHERE id IN ('a1', 'a2', 'a3')");
     }
-  });
+  }, TEST_MS);
 
   test("an area moved to Private takes its 99 pages with it, on the device's view of sections", async () => {
     await db.execute("UPDATE ps_data__page SET data = json_set(data, '$.scope', 'private') WHERE id = 'a5'");
     try {
       const started = performance.now();
       const own = await db.getAll<{ id: string }>(queries.PRIVATE_SQL, ["w"]);
-      expect(performance.now() - started).toBeLessThan(1_000);
+      expect(performance.now() - started).toBeLessThan(LIMIT_MS);
       expect(own).toHaveLength(PER_AREA + 1);
       expect(await db.getAll(queries.PAGES_SQL, ["w"])).toHaveLength((AREAS - 1) * (PER_AREA + 1));
     } finally {
       await db.execute("UPDATE ps_data__page SET data = json_set(data, '$.scope', 'workspace') WHERE id = 'a5'");
     }
-  });
+  }, TEST_MS);
 
   test("a chain 500 pages deep is walked to the bottom", async () => {
     await db.writeTransaction(async (tx) => {
