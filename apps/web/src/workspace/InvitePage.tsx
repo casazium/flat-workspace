@@ -38,6 +38,23 @@ export function inviteProblem(error: unknown): string {
   return (error as Error).message;
 }
 
+/** Said when the invite's joining window has closed: open the link again for a new one. */
+export const WINDOW_CLOSED = "This invite has run out in this browser, so no code would be sent. Open the invite link again, then ask for a code.";
+
+/**
+ * Before a code is mailed to a new address: is this browser's joining window still open? Opening the invite link gives
+ * one for 30 minutes. Once it has closed the server mails nothing and answers as if it had, so as not to say which
+ * addresses have accounts; asking here, where the person has shown they hold the invite, says nothing about accounts.
+ * A server that can't be reached is left to the code request itself to report.
+ */
+export async function openWindow(api: Pick<Api, "pendingInvite">): Promise<void> {
+  try {
+    await api.pendingInvite();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) throw new Error(WINDOW_CLOSED);
+  }
+}
+
 export function InvitePage({ api, secret, onJoined, resume = false, returned = null, go }: InvitePageProps) {
   const [step, setStep] = useState<Step>({ kind: "starting" });
   const [name, setName] = useState("");
@@ -109,6 +126,9 @@ export function InvitePage({ api, secret, onJoined, resume = false, returned = n
         returned={returned}
         {...(go === undefined ? {} : { go })}
         intro={<p>Enter your email address, and we'll send you a code to sign in with. Your account is made when you join.</p>}
+        beforeCode={() => openWindow(api)}
+        noCodeHint="Nothing after a minute? Look in your spam folder, then send a new code."
+
         onSignedIn={() => {
           next(invite, true)
             .then((s) => s !== null && setStep(s))

@@ -106,6 +106,32 @@ describe("edge cases", () => {
     expect(screen.getByLabelText("Sign-in code")).toBeTruthy();
   });
 
+  it("says what to do when no code comes: spam, then the invite link", async () => {
+    setup();
+    email("ada@example.test");
+    await screen.findByLabelText("Sign-in code");
+    expect(screen.getByText(/Look in your spam folder\. If you're new here, open the invite link/)).toBeTruthy();
+  });
+
+  it("asks nothing of the server when a check before the code refuses", async () => {
+    const calls: string[] = [];
+    render(
+      <SignIn
+        api={{ requestCode: async (e) => void calls.push(`code ${e}`), signIn: async () => {}, signInMethods: async () => ({ code: true, google: false }), googleUrl: async () => "" }}
+        title="Join"
+        onSignedIn={() => {}}
+        next="invite"
+        beforeCode={async () => {
+          throw new Error("closed");
+        }}
+        noCodeHint="custom hint"
+      />,
+    );
+    email("ada@example.test");
+    expect((await screen.findByRole("alert")).textContent).toBe("closed");
+    expect(calls).toEqual([]);
+  });
+
   it("accepts an address with Unicode and a long local part", async () => {
     const { calls } = setup();
     const address = `${"é".repeat(60)}@exämple.test`;

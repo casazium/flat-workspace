@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ApiError, type Account } from "./api.ts";
-import { InvitePage, inviteProblem, type InvitePageProps } from "./InvitePage.tsx";
+import { InvitePage, inviteProblem, openWindow, WINDOW_CLOSED, type InvitePageProps } from "./InvitePage.tsx";
 import { ACCOUNT } from "./testing.ts";
 
 afterEach(cleanup);
@@ -11,12 +11,12 @@ const JOINED = { workspace: { id: "w_9", name: "Lab" }, role: "member" as const 
 const NEW: Account = { user: { id: "u_2", email: "grace@example.test", name: null }, workspaces: [] };
 
 /** A fake server for the invite flow: `signedIn` is the account after a code is used, `before` the one already in. */
-function server({ before = null as Account | null, signedIn = NEW, start = async () => JOINED, redeem = async (_name?: string) => JOINED } = {}) {
+function server({ before = null as Account | null, signedIn = NEW, start = async () => JOINED, pending = undefined as (() => Promise<typeof JOINED>) | undefined, redeem = async (_name?: string) => JOINED } = {}) {
   const calls: string[] = [];
   let current = before;
   const api: InvitePageProps["api"] = {
     startInvite: async (secret) => (calls.push(`start ${secret}`), start()),
-    pendingInvite: async () => (calls.push("pending"), start()),
+    pendingInvite: async () => (calls.push("pending"), (pending ?? start)()),
     signInMethods: async () => ({ code: true, google: false }),
     googleUrl: async () => "https://accounts.google.com/",
     account: async () => (current === null ? Promise.reject(new ApiError(401, "sign in first")) : current),
@@ -60,7 +60,7 @@ describe("positive", () => {
     expect(screen.queryByRole("button", { name: "Use a different address" })).toBeNull();
     join("  Grace  ");
     await waitFor(() => expect(joined).toEqual(["w_9"]));
-    expect(calls).toEqual(["start SECRET", "code grace@example.test", "sign in grace@example.test 12345678", "redeem Grace"]);
+    expect(calls).toEqual(["start SECRET", "pending", "code grace@example.test", "sign in grace@example.test 12345678", "redeem Grace"]);
   });
 
   it("joins at once after a code when the account already has a name", async () => {
@@ -120,9 +120,51 @@ describe("negative", () => {
     show(server({ start: () => Promise.reject(new ApiError(0, "can't reach the server")) }).api);
     expect((await screen.findByRole("alert")).textContent).toMatch(/Can't reach the server/);
   });
+
+  it("says to open the link again, and asks for no code, when the window has closed", async () => {
+    const { api, calls } = server({ pending: () => Promise.reject(new ApiError(403, "this invite has expired or was already used")) });
+    show(api);
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "grace@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(WINDOW_CLOSED);
+    expect(calls).toEqual(["start SECRET", "pending"]);
+    expect(screen.getByLabelText("Email")).toBeTruthy();
+  });
+
+  it("refuses a new code once the window closes after the first was sent", async () => {
+    let open = true;
+    const { api, calls } = server({ pending: () => (open ? Promise.resolve(JOINED) : Promise.reject(new ApiError(403, "expired"))) });
+    show(api);
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "grace@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Sign-in code");
+    open = false;
+    fireEvent.click(screen.getByRole("button", { name: "Send a new code" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(WINDOW_CLOSED);
+    expect(calls.filter((c) => c.startsWith("code"))).toEqual(["code grace@example.test"]);
+  });
 });
 
 describe("edge cases", () => {
+  it("leaves other failures of the window check to the code request", async () => {
+    for (const status of [0, 401, 500]) {
+      const calls: string[] = [];
+      await openWindow({ pendingInvite: () => (calls.push("pending"), Promise.reject(new ApiError(status, "no"))) });
+      expect(calls).toEqual(["pending"]);
+    }
+    await expect(openWindow({ pendingInvite: async () => JOINED })).resolves.toBeUndefined();
+    await expect(openWindow({ pendingInvite: () => Promise.reject(new ApiError(403, "expired")) })).rejects.toThrow(WINDOW_CLOSED);
+  });
+
+  it("tells someone joining to look in spam, not to open the link they already opened", async () => {
+    show(server().api);
+    fireEvent.change(await screen.findByLabelText("Email"), { target: { value: "grace@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByLabelText("Sign-in code");
+    expect(screen.getByText(/Look in your spam folder, then send a new code/)).toBeTruthy();
+    expect(screen.queryByText(/open the invite link/)).toBeNull();
+  });
+
   it("explains a link without its secret, and starts nothing", () => {
     const { api, calls } = server();
     show(api, "");
@@ -136,7 +178,7 @@ describe("edge cases", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Use a different address" }));
     await signInWithCode();
     await screen.findByLabelText("Your name");
-    expect(calls.slice(0, 3)).toEqual(["start SECRET", "sign out", "code grace@example.test"]);
+    expect(calls.slice(0, 4)).toEqual(["start SECRET", "sign out", "pending", "code grace@example.test"]);
   });
 
   it("shows a failed sign-out and stays put; ignores a start that finishes after leaving the page", async () => {
