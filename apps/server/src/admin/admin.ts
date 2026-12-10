@@ -1,6 +1,7 @@
 import { ROLES, type Role } from "@workspace/access";
 import type pg from "pg";
 import { createInvite, ensureWorkspace, revokeInvite } from "../invites.ts";
+import { seedDemoDatabases } from "./demo-databases.ts";
 import { legacyMembers, linkLegacy } from "./legacy.ts";
 
 /**
@@ -13,10 +14,11 @@ import { legacyMembers, linkLegacy } from "./legacy.ts";
  *   legacy <workspace-id>                                             list M1's members, with the account each is linked to
  *   link-legacy <legacy-id> <account id or email>                     show an account's name in mentions of an M1 member
  *       The account must be, or have been, in the M1 member's workspace. Linking again replaces the link.
+ *   seed-database <workspace-id>                                      add the demo Projects and Tasks databases (M3)
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
 export const USAGE =
-  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email>";
+  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id>";
 
 export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string, print: (line: string) => void): Promise<number> {
   const [command, ...rest] = argv;
@@ -75,6 +77,17 @@ export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string,
     const was = linked.previous === null || linked.previous === linked.accountId ? "" : ` (was ${linked.previous})`;
     print(`linked ${linked.id} (${linked.name}, ${linked.workspaceId}) to ${linked.accountName ?? "(no name)"} <${linked.accountEmail}> (${linked.accountId})${was}`);
     return 0;
+  }
+  if (command === "seed-database" && rest.length === 1) {
+    try {
+      const made = await seedDemoDatabases(pool, rest[0]!);
+      print(`seeded the Projects (${made.projects}) and Tasks (${made.tasks}) databases in ${rest[0]}`);
+      return 0;
+    } catch (error) {
+      if (!(error instanceof Error) || !/^(no workspace|workspace .* already has)/.test(error.message)) throw error;
+      print(error.message);
+      return 1;
+    }
   }
   print(USAGE);
   return 2;

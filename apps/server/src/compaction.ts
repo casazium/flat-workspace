@@ -74,6 +74,13 @@ export const SYNCED_TABLES: Record<string, { table: string; key: string; touch: 
 export const BULK_ROWS = 1_000;
 /** How long after the bulk writes that run waits, so one import's many uploads are taken together. */
 export const BULK_DELAY_MS = 5 * 60_000;
+/**
+ * A first measure that fails is tried again this often, at most STARTUP_TRIES times. On a fresh deployment the server
+ * can start before PowerSync has made its storage tables; without a retry, /api/health would show no figure until the
+ * next day's measure.
+ */
+export const STARTUP_RETRY_MS = 60_000;
+export const STARTUP_TRIES = 60;
 
 /** Two defragmentations at once would rewrite the same rows twice. */
 const LOCK = "hashtext('flat-workspace.defragment')";
@@ -242,7 +249,8 @@ export async function requestCompaction(file: string): Promise<void> {
 
 /**
  * Measures at once and then daily at 04:00 UTC, and defragments daily at 02:30 UTC, logging each. A failure is logged
- * and the schedule goes on; the last good measure stays. Several servers may run this: defragmentation takes a lock.
+ * and the schedule goes on; the last good measure stays. A first measure that fails is retried every minute, for an
+ * hour at most, until one succeeds. Several servers may run this: defragmentation takes a lock.
  */
 export function startStorageJobs(
   app: pg.Pool,
@@ -316,7 +324,17 @@ export function startStorageJobs(
     cancels.add(cancel);
   };
 
-  void measure();
+  const first = (tries: number): void => {
+    void measure().then((measured) => {
+      if (measured !== null || stopped || tries >= STARTUP_TRIES) return;
+      const cancel = timer(STARTUP_RETRY_MS, () => {
+        cancels.delete(cancel);
+        first(tries + 1);
+      });
+      cancels.add(cancel);
+    });
+  };
+  first(1);
   daily(2, 30, defragmentNow);
   daily(4, 0, measure);
   return {
