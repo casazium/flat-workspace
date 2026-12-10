@@ -44,7 +44,12 @@ export type DatabaseContent = {
  * `related` holds every other database its relations reach, directly or through others, so rollups and relations can
  * be evaluated and shown on the device.
  */
-export type DatabaseData = DatabaseContent & { workspaceId: string; scope: string; views: ViewRow[]; related: DatabaseContent[] };
+export type DatabaseData = DatabaseContent & { workspaceId: string; scope: string; views: ViewRow[]; related: DatabaseContent[]; conflicts: FormulaConflict[] };
+/**
+ * A formula edit of this person's that lost (M3 PR 5b): another edit reached the server first, so their source was
+ * kept here rather than applied (write contract, section 5). Only its author's device holds it.
+ */
+export type FormulaConflict = { id: string; propertyId: string; source: string; languageVersion: number; baseRev: number; createdAt: string };
 /** A database a relation may link to: a live one in the same workspace and section. */
 export type DatabaseChoice = { id: string; title: string; propertyNames: string[] };
 /** A row's page, opened on its own, with the database it is in. */
@@ -61,6 +66,9 @@ export const DATABASES_SQL = `SELECT id, title,
   (SELECT json_group_array(json_extract(p.property, '$.name')) FROM database_property p
     WHERE p.database_id = page.id AND json_extract(p.property, '$.deletedAt') IS NULL) AS names
   FROM page WHERE workspace_id = ? AND scope = ? AND trashed_at IS NULL AND kind = 'database' ORDER BY title, id`;
+/** This person's lost formula edits on a database's properties, oldest first. */
+export const CONFLICTS_SQL = `SELECT c.id AS id, c.property_id AS propertyId, c.source AS source, c.language_version AS languageVersion, c.base_rev AS baseRev, c.created_at AS createdAt
+  FROM property_conflicts c JOIN database_property p ON p.id = c.property_id WHERE p.database_id = ? ORDER BY c.created_at, c.id`;
 export const PROPERTIES_SQL = `SELECT position, property FROM database_property WHERE database_id = ? ORDER BY position, id`;
 export const VIEWS_SQL = `SELECT position, view FROM database_view WHERE database_id = ? ORDER BY position, id`;
 /** A database's live rows, in its manual order, through the `by_parent` index (see queries.ts's GONE). */
@@ -100,7 +108,9 @@ function definitionOf(r: { id: string; databaseId: string; languageVersion: numb
     rev: r.rev ?? 0,
     disabled: r.disabled === 1 || r.disabled === true,
     updatedBy: r.updatedBy,
-    updatedAt: r.updatedAt,
+    // A definition made on this device has no time until the server's copy syncs back: the server sets it, and refuses
+    // a definition that carries one.
+    updatedAt: r.updatedAt ?? new Date(0).toISOString(),
   });
   return result.success ? result.data : undefined;
 }
@@ -142,7 +152,11 @@ export function readDatabases(getAll: GetAll) {
   return {
     /** The database, with every database its relations reach, or null when the device doesn't hold it. */
     database: async (id: string): Promise<DatabaseData | null> => {
-      const [main, views] = await Promise.all([content(id), getAll<{ position: string; view: string }>(VIEWS_SQL, [id])]);
+      const [main, views, conflicts] = await Promise.all([
+        content(id),
+        getAll<{ position: string; view: string }>(VIEWS_SQL, [id]),
+        getAll<{ id: string; propertyId: string; source: string | null; languageVersion: number | null; baseRev: number | null; createdAt: string | null }>(CONFLICTS_SQL, [id]),
+      ]);
       if (main === null) return null;
       // Every database reachable through live relations, each read once: rollups may reach through several.
       const related: DatabaseContent[] = [];
@@ -162,6 +176,14 @@ export function readDatabases(getAll: GetAll) {
           return view === undefined ? [] : [{ view, position: r.position }];
         }),
         related,
+        conflicts: conflicts.map((c) => ({
+          id: c.id,
+          propertyId: c.propertyId,
+          source: c.source ?? "",
+          languageVersion: c.languageVersion ?? 1,
+          baseRev: c.baseRev ?? 0,
+          createdAt: c.createdAt ?? "",
+        })),
       };
     },
     /** Databases a new relation from a database in `scope` may link to. */
@@ -251,6 +273,20 @@ export type DatabaseWrites = {
   addRelation: (databaseId: string, name: string, targetDatabaseId: string, backlink?: { name: string }) => Promise<string>;
   /** A new rollup over one of the database's relations, last. Returns its id. */
   addRollup: (databaseId: string, name: string, rollup: Pick<Extract<Property, { type: "rollup" }>, "relationPropertyId" | "targetPropertyId" | "aggregate">) => Promise<string>;
+  /**
+   * A new formula, last, with no source yet: its property and its definition at revision 0, in one transaction (the
+   * server takes a definition only for a formula property). Returns its id.
+   */
+  addFormula: (databaseId: string, name: string) => Promise<string>;
+  /**
+   * Saves a formula's source, already checked (`toStored`). `baseRev` is the revision the person was shown: if someone
+   * else's edit has reached the server since, theirs stays and this one is kept for its author as a conflict (write
+   * contract, section 4). While this device's last edit from that same revision hasn't synced back, the edit continues
+   * it (`afterOpId`), so a person's own quick edits never conflict with each other.
+   */
+  setFormula: (propertyId: string, source: string, languageVersion: number, baseRev: number) => Promise<void>;
+  /** Forgets a lost formula edit, on this device and the server. */
+  dismissConflict: (conflictId: string) => Promise<void>;
   /** Links a row to a row of the relation's target database. Linking rows already linked does nothing. */
   link: (rowId: string, relationPropertyId: string, toRowId: string) => Promise<void>;
   /** Removes a link; the server removes its mirror. */
@@ -305,6 +341,12 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
   const lastPosition = async (tx: WriteTx, table: "database_property" | "database_view", databaseId: string) => {
     const [last] = await tx.getAll<{ position: string }>(`SELECT position FROM ${table} WHERE database_id = ? ORDER BY position DESC LIMIT 1`, [databaseId]);
     return keyAfter(last?.position ?? null);
+  };
+  /** Records a formula's last edit from this device, for the next edit to continue (schema.ts, `formula_chain`). */
+  const chain = async (tx: WriteTx, propertyId: string, opId: string, baseRev: number) => {
+    const [held] = await tx.getAll<{ id: string }>("SELECT id FROM formula_chain WHERE id = ?", [propertyId]);
+    if (held === undefined) await tx.execute("INSERT INTO formula_chain (id, op_id, base_rev) VALUES (?, ?, ?)", [propertyId, opId, baseRev]);
+    else await tx.execute("UPDATE formula_chain SET op_id = ?, base_rev = ? WHERE id = ?", [opId, baseRev, propertyId]);
   };
   const insertProperty = async (tx: WriteTx, databaseId: string, property: Property) => {
     const database = await databaseOf(tx, databaseId);
@@ -437,6 +479,43 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
         await insertProperty(tx, databaseId, { id, name, version: 0, deletedAt: null, type: "rollup", ...rollup });
         return id;
       }),
+    addFormula: (databaseId, name) =>
+      db.writeTransaction(async (tx) => {
+        const id = newPropertyId();
+        await insertProperty(tx, databaseId, { id, name, version: 0, deletedAt: null, type: "formula" });
+        const opId = newId("o");
+        // Only the columns the server takes: a PUT carries every column written, and rev must be 0 (decision 0046).
+        await tx.execute("INSERT INTO formula_definition (id, database_id, language_version, source, rev, _metadata) VALUES (?, ?, 1, '', 0, ?)", [
+          id,
+          databaseId,
+          JSON.stringify({ opId, createdAt: now() }),
+        ]);
+        await chain(tx, id, opId, 0);
+        return id;
+      }),
+    setFormula: (propertyId, source, languageVersion, baseRev) =>
+      db.writeTransaction(async (tx) => {
+        const [def] = await tx.getAll<{ rev: number | null; source: string | null; languageVersion: number | null }>(
+          "SELECT rev, source, language_version AS languageVersion FROM formula_definition WHERE id = ?",
+          [propertyId],
+        );
+        // A formula whose definition hasn't arrived has nothing to change here, and a new one would be refused as
+        // existing on the server: the editor waits for it.
+        if (def === undefined) throw new Error("This formula's definition isn't on this device yet.");
+        // The same source again would queue nothing (ignoreEmptyUpdates), so its opId must not join the chain: the next
+        // edit would name an edit the server never saw, and be set aside.
+        if ((def.source ?? "") === source && (def.languageVersion ?? 1) === languageVersion) return;
+        const [last] = await tx.getAll<{ opId: string; baseRev: number }>("SELECT op_id AS opId, base_rev AS baseRev FROM formula_chain WHERE id = ?", [propertyId]);
+        const opId = newId("o");
+        // This device's last edit built on the same revision and its result hasn't come back: the device still holds
+        // that revision. Continuing it applies after it; naming the revision alone would lose to it.
+        const follows = last !== undefined && last.baseRev === baseRev && (def.rev ?? 0) === baseRev;
+        const metadata = { opId, createdAt: now(), baseRev, ...(follows ? { afterOpId: last.opId } : {}) };
+        await tx.execute("UPDATE formula_definition SET source = ?, language_version = ?, _metadata = ? WHERE id = ?", [source, languageVersion, JSON.stringify(metadata), propertyId]);
+        await chain(tx, propertyId, opId, baseRev);
+      }),
+    dismissConflict: (conflictId) =>
+      db.writeTransaction(async (tx) => void (await tx.execute("UPDATE property_conflicts SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), conflictId]))),
     link: (rowId, relationPropertyId, toRowId) =>
       db.writeTransaction(async (tx) => {
         const relation = await propertyOf(tx, relationPropertyId);

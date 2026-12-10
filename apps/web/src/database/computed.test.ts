@@ -38,6 +38,7 @@ function projects(over: { rollups?: Property[]; edges?: DatabaseContent["edges"]
     workspaceId: "w_1",
     scope: "workspace",
     views: [],
+    conflicts: [],
     related: [content({ id: "d_tasks", properties: props(hours, owner), rows: over.taskRows ?? [row("r_a", "Design", { [hours.id]: 3, [owner.id]: "u_ada" }), row("r_b", "Build", { [hours.id]: 5 })] })],
   };
 }

@@ -1,6 +1,6 @@
 import { cellValue, displayValue, evaluate, LANGUAGE_VERSION, type Cell, type RowSource, type SchemaSnapshot, type StoredValue, type Value, type ZoneData } from "@workspace/formula";
 import type { FormulaDefinition, Property } from "@workspace/schema";
-import { titlePropertyId } from "@workspace/schema/title";
+import { TITLE_NAME, titlePropertyId } from "@workspace/schema/title";
 import { createContext, useContext } from "react";
 import type { DatabaseContent, DatabaseData, DatabaseRow } from "../rows/databases.ts";
 import type { Person } from "./cells.ts";
@@ -85,7 +85,7 @@ export function computeDatabase(data: DatabaseData, people: readonly Person[], n
     databases: databases.map((d) => ({
       id: d.id,
       titlePropertyId: titlePropertyId(d.id),
-      properties: [...d.properties.map((p) => p.property), { id: titlePropertyId(d.id), name: "Name", type: "text", version: 0, deletedAt: null }],
+      properties: [...d.properties.map((p) => p.property), { id: titlePropertyId(d.id), name: TITLE_NAME, type: "text", version: 0, deletedAt: null }],
     })),
   };
   const source: RowSource = {

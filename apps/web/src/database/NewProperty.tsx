@@ -1,5 +1,5 @@
 import { MAX_PROPERTY_NAME_UNITS, type Property } from "@workspace/schema";
-import { titlePropertyId } from "@workspace/schema/title";
+import { TITLE_NAME, titlePropertyId } from "@workspace/schema/title";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { freeName, nameProblem, PICKABLE_TYPES, type DatabaseChoice, type DatabaseData, type DatabaseWrites, type PickableType } from "../rows/databases.ts";
 import { TYPE_NAMES } from "./cells.ts";
@@ -15,15 +15,16 @@ export const AGGREGATES: ReadonlyArray<{ aggregate: Aggregate; label: string }> 
   { aggregate: "max", label: "Largest" },
 ];
 /** The types a new property may have: those a person edits, and relations and rollups (M3 PR 5). */
-export const NEW_TYPES = [...PICKABLE_TYPES, "relation", "rollup"] as const;
+export const NEW_TYPES = [...PICKABLE_TYPES, "relation", "rollup", "formula"] as const;
 type NewType = (typeof NEW_TYPES)[number];
 
 type Props = {
   data: Pick<DatabaseData, "id" | "title" | "properties" | "related">;
-  writes: Pick<DatabaseWrites, "addProperty" | "addRelation" | "addRollup">;
+  writes: Pick<DatabaseWrites, "addProperty" | "addRelation" | "addRollup" | "addFormula">;
   /** The databases a relation may link to: this workspace's, in this database's section. */
   loadDatabases: () => Promise<DatabaseChoice[]>;
-  onAdded: (id: string) => void;
+  /** The new property's id, and whether it is a formula, whose editor opens next. */
+  onAdded: (id: string, formula: boolean) => void;
   onClose: () => void;
   onError: (error: unknown) => void;
 };
@@ -36,7 +37,7 @@ export function rollupTargets(data: Pick<DatabaseData, "id" | "properties" | "re
   if (relation?.type !== "relation") return [];
   const target = relation.targetDatabaseId === data.id ? data : data.related.find((d) => d.id === relation.targetDatabaseId);
   if (target === undefined) return [];
-  return [{ id: titlePropertyId(target.id), name: "Name" }, ...target.properties.filter((p) => p.property.deletedAt === null).map((p) => ({ id: p.property.id, name: p.property.name }))];
+  return [{ id: titlePropertyId(target.id), name: TITLE_NAME }, ...target.properties.filter((p) => p.property.deletedAt === null).map((p) => ({ id: p.property.id, name: p.property.name }))];
 }
 
 /**
@@ -94,13 +95,14 @@ export function NewProperty({ data, writes, loadDatabases, onAdded, onClose, onE
         const back = nameProblem(backName, there);
         if (back !== null) return setProblem(`The other side's name: ${back.charAt(0).toLowerCase()}${back.slice(1)}`);
       }
-      return void writes.addRelation(data.id, name, target, twoWay ? { name: backName } : undefined).then(onAdded, onError);
+      return void writes.addRelation(data.id, name, target, twoWay ? { name: backName } : undefined).then((id) => onAdded(id, false), onError);
     }
     if (type === "rollup") {
       if (relationId === "" || chosenProperty === "") return setProblem("A rollup needs a relation to read through.");
-      return void writes.addRollup(data.id, name, { relationPropertyId: relationId, targetPropertyId: chosenProperty, aggregate }).then(onAdded, onError);
+      return void writes.addRollup(data.id, name, { relationPropertyId: relationId, targetPropertyId: chosenProperty, aggregate }).then((id) => onAdded(id, false), onError);
     }
-    void writes.addProperty(data.id, name, type as PickableType).then(onAdded, onError);
+    if (type === "formula") return void writes.addFormula(data.id, name).then((id) => onAdded(id, true), onError);
+    void writes.addProperty(data.id, name, type as PickableType).then((id) => onAdded(id, false), onError);
   };
 
   return (

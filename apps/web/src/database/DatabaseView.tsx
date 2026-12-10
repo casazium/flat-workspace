@@ -1,10 +1,11 @@
 import type { Property, View } from "@workspace/schema";
 import { useEffect, useMemo, useState } from "react";
-import { freeName } from "../rows/databases.ts";
+import { freeName, type DatabaseData } from "../rows/databases.ts";
 import { DatabaseBoard } from "./DatabaseBoard.tsx";
 import { DatabaseTable, type DatabaseTableProps } from "./DatabaseTable.tsx";
 import { ViewFilters, ViewSettings, ViewSorts } from "./ViewControls.tsx";
 import { ComputedContext, computeDatabase } from "./computed.ts";
+import { FormulaEditor } from "./FormulaEditor.tsx";
 import { applyView, boardColumns, placement, UTC, viewProperties } from "./views.ts";
 
 /** Where the view last open in each database is kept, so a database opens to it again on this device. */
@@ -40,6 +41,8 @@ export function DatabaseView(props: DatabaseViewProps) {
     }
   });
   const [panel, setPanel] = useState<Panel>(null);
+  /** The formula whose editor is open (M3 PR 5b). */
+  const [formula, setFormula] = useState<string | null>(null);
   /**
    * Changes to views not yet read back from the device's database. A change shows at once, and the next change builds
    * on it: one made before the last was read back would otherwise start from the old view and undo it.
@@ -59,6 +62,8 @@ export function DatabaseView(props: DatabaseViewProps) {
   const view = views.find((v) => v.id === chosen) ?? views[0];
   const shape = view ?? NO_VIEW;
   const live = data.properties.map((p) => p.property).filter((p) => p.deletedAt === null);
+  const editingProperty = formula === null ? undefined : data.properties.find((p) => p.property.id === formula)?.property;
+  const editing = editingProperty?.type === "formula" && editingProperty.deletedAt === null && editable ? editingProperty : undefined;
   // Relations, rollups and formulas, evaluated once per read of the database: cells, filters and sorts all use them.
   const computed = useMemo(() => computeDatabase(data, people), [data, people]);
   const result = useMemo(() => applyView(data, shape, people, UTC, computed), [data, shape, people, computed]);
@@ -122,6 +127,7 @@ export function DatabaseView(props: DatabaseViewProps) {
   return (
     <ComputedContext.Provider value={computed}>
       <div className="database-view">
+        <ConflictNotice data={data} editable={editable} onReview={setFormula} />
         <div className="view-bar">
           <div className="view-tabs" role="tablist" aria-label="Views">
             {views.map((v) => (
@@ -214,13 +220,46 @@ export function DatabaseView(props: DatabaseViewProps) {
         ) : (
           <DatabaseTable
             {...props}
+            {...(editable ? { onEditFormula: setFormula } : {})}
             rows={result.rows}
             hidden={shape.hiddenPropertyIds}
             {...(canReorder ? { onReorder: reorder } : {})}
             {...(view === undefined || !editable ? {} : { onHide: (id: string) => change({ ...view, hiddenPropertyIds: [...view.hiddenPropertyIds, id] }) })}
           />
         )}
+        {editing === undefined ? null : (
+          <FormulaEditor key={editing.id} data={data} property={editing} people={people} writes={writes} onError={onError} onClose={() => setFormula(null)} />
+        )}
       </div>
     </ComputedContext.Provider>
+  );
+}
+
+/**
+ * This person's formula edits that didn't save (M3 PR 5b): another edit reached the server first. Each property with
+ * one is named, and opens its formula's editor, where the edit can be used or dismissed.
+ */
+function ConflictNotice({ data, editable, onReview }: { data: DatabaseData; editable: boolean; onReview: (propertyId: string) => void }) {
+  const named = [...new Set(data.conflicts.map((c) => c.propertyId))].flatMap((id) => {
+    const p = data.properties.find((x) => x.property.id === id)?.property;
+    return p === undefined || p.deletedAt !== null || p.type !== "formula" ? [] : [p];
+  });
+  if (named.length === 0) return null;
+  return (
+    <p className="notice formula-conflict-notice" role="status">
+      {named.length === 1 ? "Your edit to a formula didn't save:" : "Your edits to some formulas didn't save:"}{" "}
+      {named.map((p, i) => (
+        <span key={p.id}>
+          {i > 0 ? ", " : null}
+          {editable ? (
+            <button type="button" className="link" onClick={() => onReview(p.id)}>
+              {p.name}
+            </button>
+          ) : (
+            p.name
+          )}
+        </span>
+      ))}
+    </p>
   );
 }

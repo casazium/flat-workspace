@@ -23,6 +23,12 @@ const none = () => undefined;
 const prop = (over: Record<string, unknown> = {}) => JSON.stringify({ ...PROPS.text, ...over });
 
 describe("positive", () => {
+  it("describes formula changes by the formula's name", () => {
+    expect(describeUnsaved(refused({ table: "formula_definition", op: "PUT", name: "Total" }), none)).toBe("Adding the formula “Total”");
+    expect(describeUnsaved(refused({ table: "formula_definition", name: "Total" }), none)).toBe("Changing the formula “Total”");
+    expect(describeUnsaved(refused({ table: "property_conflicts", op: "DELETE" }), none)).toBe("Dismissing a formula edit that didn't save");
+  });
+
   it("describes each kind of database change", () => {
     const named = { name: "Row 1" };
     expect(describeUnsaved(refused(named), none)).toBe("Editing “Row 1”");
@@ -55,20 +61,29 @@ describe("positive", () => {
       refused({ id: "o_page", table: "page", rowId: "r_00001", data: { title: "x" } }),
       refused({ id: "o_gone", rowId: "r_none" }),
       refused({ id: "o_view", table: "database_view", rowId: "v_all", op: "DELETE" }),
+      refused({ id: "o_form", table: "formula_definition", rowId: PROPS.number.id, data: { source: "1" }, status: "conflict" }),
     ]);
     const list = await rows.unsaved();
     expect(list.map((u) => [u.id, u.name])).toEqual([
       ["o_cell", "Row 1"],
+      ["o_form", "Cost"],
       ["o_gone", undefined],
       ["o_page", undefined],
       ["o_prop", "Cost"],
       ["o_view", "All"],
     ]);
-    expect(list.map((u) => describeUnsaved(u, none))).toEqual(["Editing “Row 1”", "Editing a row", "Renaming a page to “x”", "Moving the property “Cost”", "Deleting the view “All”"]);
+    expect(list.map((u) => describeUnsaved(u, none))).toEqual(["Editing “Row 1”", "Changing the formula “Cost” (someone else changed it first; yours is kept with the formula)", "Editing a row", "Renaming a page to “x”", "Moving the property “Cost”", "Deleting the view “All”"]);
   });
 });
 
 describe("negative", () => {
+  it("says a formula edit that lost is kept with the formula, whether it lost or followed one that did", () => {
+    for (const status of ["conflict", "skipped:dependency"] as const) {
+      expect(describeUnsaved(refused({ table: "formula_definition", name: "Total", status }), none)).toBe("Changing the formula “Total” (someone else changed it first; yours is kept with the formula)");
+    }
+    expect(describeUnsaved(refused({ table: "formula_definition", status: "conflict" }), none)).toBe("Changing a formula (someone else changed it first; yours is kept with the formula)");
+  });
+
   it("falls back to general words for a refusal without the server's reason, or for a row gone", () => {
     expect(unsavedReason(refused({ reason: null }))).toBe("The server couldn't accept the change.");
     expect(unsavedReason(refused({ reason: "   " }))).toBe("The server couldn't accept the change.");
@@ -97,7 +112,7 @@ describe("edge cases", () => {
     expect(describeUnsaved(refused({ table: "database_property", data: { property: { ...PROPS.date } } }), none)).toBe("Changing the property “Due”");
     expect(describeUnsaved(refused({ table: "database_property", data: { property: prop({ name: 5 }) }, name: "Held" }), none)).toBe("Changing the property “Held”");
     expect(describeUnsaved(refused({ name: "  " }), none)).toBe("Editing “Untitled”");
-    expect(describeUnsaved(refused({ table: "property_conflicts", op: "DELETE" }), none)).toBe("A change to a database");
+    expect(describeUnsaved(refused({ table: "property_conflicts", op: "DELETE" }), none)).toBe("Dismissing a formula edit that didn't save");
     expect(describeUnsaved(refused({ table: "database_view", data: { view: { name: "Sent" } }, name: "Held" }), none)).toBe("Changing the view “Sent”");
     expect(describeUnsaved(refused({ table: "database_view", data: { view: JSON.stringify({ name: 7 }) }, name: "Held" }), none)).toBe("Changing the view “Held”");
   });
