@@ -125,8 +125,12 @@ test.describe("edge cases", () => {
     await expect
       .poll(async () => (await one<{ n: number }>("SELECT count(*)::int AS n FROM app.page WHERE parent_id = $1 AND kind = 'row'", [databaseId]))?.n, { timeout: 30_000 })
       .toBe(3);
-    const third = await one<{ id: string }>("SELECT id FROM app.page WHERE parent_id = $1 AND title = 'Third'", [databaseId]);
-    await expect.poll(async () => Object.keys((await cellsOf(third!.id)) ?? {}).length, { timeout: 30_000 }).toBe(1);
+    // A row's title is uploaded after the row itself, so the row may be counted before it is named.
+    let third = "";
+    await expect
+      .poll(async () => (third = (await one<{ id: string }>("SELECT id FROM app.page WHERE parent_id = $1 AND title = 'Third'", [databaseId]))?.id ?? ""), { timeout: 30_000 })
+      .not.toBe("");
+    await expect.poll(async () => Object.keys((await cellsOf(third)) ?? {}).length, { timeout: 30_000 }).toBe(1);
     await expect(a.page.getByRole("region", { name: "Couldn't save" })).toHaveCount(0);
   });
 });
