@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { grid, one, pageIdOf, waitForRow } from "./databases.ts";
+import { addProperty, cell, grid, newDatabase, one, toggleLink } from "./databases.ts";
 import { closeContexts, newWorkspace, signIn } from "./helpers.ts";
 
 /**
@@ -10,41 +10,6 @@ import { closeContexts, newWorkspace, signIn } from "./helpers.ts";
 
 test.afterEach(closeContexts);
 
-/** Makes a database with rows named `titles`, and returns its id; in Private with `private`. */
-async function newDatabase(page: Page, titles: string[], where: "workspace" | "private" = "workspace"): Promise<string> {
-  const before = page.url();
-  await page.getByRole("button", { name: where === "private" ? "New private database" : "+ New database" }).click();
-  // A new database's own address: the page may already be on another database's.
-  await page.waitForURL((url) => url.pathname.startsWith("/p/") && url.href !== before);
-  const id = pageIdOf(page);
-  await grid(page).waitFor();
-  for (const [i, title] of titles.entries()) {
-    await page.getByRole("button", { name: "+ New row" }).click();
-    await expect(grid(page).getByRole("rowheader")).toHaveCount(i + 1);
-    await page.keyboard.type(title);
-    await page.keyboard.press("Enter");
-    await expect(grid(page).getByRole("rowheader").nth(i)).toHaveText(new RegExp(title));
-  }
-  await waitForRow(id);
-  return id;
-}
-async function addProperty(page: Page, name: string, fill: (panel: ReturnType<Page["getByRole"]>) => Promise<void>): Promise<void> {
-  await page.getByRole("button", { name: "Add a property" }).click();
-  const panel = page.getByRole("dialog", { name: "New property" });
-  await panel.getByLabel("Name").fill(name);
-  await fill(panel);
-  await panel.getByRole("button", { name: "Add property" }).click();
-  const settings = page.getByRole("dialog", { name: `Property ${name}` });
-  await settings.getByRole("button", { name: "Close" }).click();
-}
-const cell = (page: Page, property: string, row: string) => grid(page).getByRole("gridcell", { name: `${property}, ${row}` });
-/** Ticks or unticks `target` in a relation cell's picker. */
-async function toggleLink(page: Page, property: string, row: string, target: string): Promise<void> {
-  await cell(page, property, row).dblclick();
-  const picker = page.getByRole("dialog", { name: `${property} of ${row}` });
-  await picker.getByLabel(target).click();
-  await picker.getByRole("button", { name: "Done" }).click();
-}
 const edges = async (databaseIds: string[]) => (await one<{ n: number }>("SELECT count(*)::int AS n FROM app.relation_edge WHERE database_id = ANY($1)", [databaseIds]))?.n;
 
 test.describe("positive", () => {

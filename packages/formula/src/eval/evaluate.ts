@@ -37,6 +37,14 @@ export type RowSource = {
   getEdges(rowId: string, relationId: PropertyId): readonly string[];
 };
 
+/**
+ * What the server says about a formula or rollup property, from the whole workspace's schema (design sections 9a and
+ * 12): whether it is in a cycle, too deep, or a rollup with a deleted piece; the language version it needs; and, for a
+ * rollup, whether its target is date-typed. A database guest's evaluator takes these for the properties whose
+ * dependencies reach a database the guest can't read, where its own schema can't decide them.
+ */
+export type GraphStatus = { state: "ok" | "cycle" | "depth" | "deleted"; effectiveVersion: number; dateTarget: boolean };
+
 /** What a later pass needs to reuse this one. Treat it as opaque. */
 export type EvaluationState = {
   readonly key: string;
@@ -59,6 +67,8 @@ export type EvaluateInput = {
   budgets?: { passFuel?: number };
   previous?: EvaluationState;
   dirty?: readonly { rowId: string; propertyId: PropertyId }[];
+  /** Required for a database guest: the server's status of every formula and rollup property (\`formulaGraphStatus\`). */
+  graphStatus?: ReadonlyMap<PropertyId, GraphStatus>;
 };
 
 /** Read-only: the same map is kept in `state` for the next pass, and copying it every pass would cost the warm target. */
@@ -76,6 +86,8 @@ export type InternalOptions = {
   costs?: FuelCosts;
   /** Counts the edges this pass's dirty checks visit, for calibration: of one property's cells, or of all. */
   checkVisits?: { count: number; property?: string };
+  /** Filled with each formula and rollup property's graph status, for \`formulaGraphStatus\`. */
+  graph?: Map<PropertyId, GraphStatus>;
 };
 
 const workSince = (before: Readonly<Record<WorkCounter, number>>) =>
@@ -107,6 +119,13 @@ type Computed = {
   staticState: Cell | null;
   /** Whether its dirty check walks relation edges; a check that doesn't costs nothing from the check budget. */
   visitsEdges: boolean;
+  /**
+   * A database guest's rollup whose relation leads to a database outside their schema: one they can't read. It reads
+   * no rows, raises nothing, and takes its date-targeting from the server's status (section 12).
+   */
+  outside: boolean;
+  /** Whether its dependencies reach a database outside the schema, so only the server's status can decide its state. */
+  open: boolean;
 };
 
 /** Higher wins when a cell reads several dependencies in a non-value state. */
@@ -148,6 +167,23 @@ export function evaluate(input: EvaluateInput): EvaluationResult {
   return evaluateInternal(input, { cellFuel: FUEL_V1.cellFuel });
 }
 
+const NO_ROWS: RowSource = { rowIds: () => [], getValue: () => null, getEdges: () => [] };
+const NO_ZONE: ZoneData = { name: "UTC", tzdataVersion: "none", initialOffsetSec: 0, transitions: [] };
+
+/**
+ * Each formula and rollup property's graph status, from the whole workspace's schema and definitions: what a database
+ * guest's evaluator can't decide from the databases it holds (section 12). The server computes it and syncs it to
+ * guests. It reads no rows, so it costs the static analysis alone.
+ */
+export function formulaGraphStatus(schema: SchemaSnapshot, definitions: ReadonlyMap<PropertyId, FormulaDefinition>): Map<PropertyId, GraphStatus> {
+  const graph = new Map<PropertyId, GraphStatus>();
+  evaluateInternal(
+    { schema, definitions, rows: NO_ROWS, readSet: { hash: "graph" }, principal: "member", clock: { nowUtcMs: 0 }, zone: NO_ZONE, maxLanguageVersion: Number.MAX_SAFE_INTEGER },
+    { cellFuel: FUEL_V1.cellFuel, graph },
+  );
+  return graph;
+}
+
 export function evaluateInternal(input: EvaluateInput, options: InternalOptions): EvaluationResult {
   const cellFuel = options.cellFuel;
   if (input.budgets !== undefined && !isPlainObject(input.budgets)) throw new RangeError("budgets must be an object");
@@ -186,7 +222,10 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
     for (const id of computedIds) for (const rowId of input.rows.rowIds(live(id)!.databaseId)) cells.set(cellKey(rowId, id), { kind: "notAvailable" });
     return finish();
   }
-  if (input.principal !== "member") throw new RangeError("database guests arrive in M3c, with server graph status");
+  const guest = input.principal === "databaseGuest";
+  if (!guest && input.principal !== "member") throw new RangeError("principal must be member, databaseGuest or rowOnlyGuest");
+  if (guest && input.graphStatus === undefined) throw new RangeError("a database guest needs the server's graph status");
+  const status = (id: PropertyId) => (guest ? input.graphStatus!.get(id) : undefined);
 
   // ---- Static analysis: parse, dependencies, cycles, depth, order. ----
 
@@ -222,7 +261,7 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
   };
   for (const id of computedIds) {
     const { property, databaseId } = live(id)!;
-    const entry: Computed = { id, databaseId, property, definition: undefined, tree: null, broken: null, dependsOn: [], reads: [], volatile: false, staticState: null, visitsEdges: false };
+    const entry: Computed = { id, databaseId, property, definition: undefined, tree: null, broken: null, dependsOn: [], reads: [], volatile: false, staticState: null, visitsEdges: false, outside: false, open: false };
     if (property.type === "formula") {
       entry.definition = input.definitions.get(id);
       if (entry.definition !== undefined && entry.definition.source !== "") {
@@ -237,14 +276,24 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
             entry.reads.push(ref.key);
             const read = live(ref.key)?.property;
             if (isComputed(ref.key)) entry.dependsOn.push(ref.key);
-            else if (read?.type === "relation") entry.dependsOn.push(...titleEdge(read));
+            else if (read?.type === "relation") {
+              entry.dependsOn.push(...titleEdge(read));
+              // Its targets' titles are in a database the guest can't read.
+              if (guest && titleOf(read.targetDatabaseId) === undefined) entry.open = true;
+            }
           }
         }
       }
     } else if (property.type === "rollup") {
       const relation = live(property.relationPropertyId);
       const target = live(property.targetPropertyId);
-      if (relation === undefined || relation.property.type !== "relation" || target === undefined || target.databaseId !== relation.property.targetDatabaseId) {
+      if (guest && relation?.property.type === "relation" && titleOf(relation.property.targetDatabaseId) === undefined) {
+        // Its target is in a database the guest can't read: the server says whether that piece was deleted.
+        entry.outside = true;
+        entry.open = true;
+        if (status(id)?.state === "deleted") entry.broken = errorValue("#REF!", "deleted");
+        else entry.reads.push(property.relationPropertyId);
+      } else if (relation === undefined || relation.property.type !== "relation" || target === undefined || target.databaseId !== relation.property.targetDatabaseId) {
         entry.broken = errorValue("#REF!", "deleted");
       } else {
         entry.reads.push(property.relationPropertyId, property.targetPropertyId);
@@ -368,15 +417,25 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
     entry.volatile = callsClock(entry.tree) || entry.dependsOn.some((dep) => dep !== id && computed.get(dep)!.volatile);
   }
 
-  // Cell states fixed for the whole property, in precedence order.
+  // A guest's property is open when it reads, directly or through others, a database outside their schema.
   for (const id of order) {
     const entry = computed.get(id)!;
-    const version = entry.definition?.languageVersion ?? 1;
+    entry.open ||= entry.dependsOn.some((dep) => dep !== id && computed.get(dep)!.open);
+  }
+
+  // Cell states fixed for the whole property, in precedence order. For a guest's open property the schema here is
+  // partial, so the server's status adds what it can't see: a cycle or depth through an unreadable database. A
+  // status not yet received leaves the property calculating.
+  for (const id of order) {
+    const entry = computed.get(id)!;
+    const server = entry.open ? status(id) : undefined;
+    const version = Math.max(entry.definition?.languageVersion ?? 1, server?.effectiveVersion ?? 1);
     if (version > input.maxLanguageVersion) entry.staticState = { kind: "updateRequired" };
-    else if (inCycle(id)) entry.staticState = { kind: "error", error: "#REF!", reason: "cycle", fuel: 0 };
-    else if (depth.get(componentOf.get(id)!)! > MAX_DEPTH) entry.staticState = { kind: "error", error: "#REF!", reason: "depth", fuel: 0 };
+    else if (inCycle(id) || server?.state === "cycle") entry.staticState = { kind: "error", error: "#REF!", reason: "cycle", fuel: 0 };
+    else if (depth.get(componentOf.get(id)!)! > MAX_DEPTH || server?.state === "depth") entry.staticState = { kind: "error", error: "#REF!", reason: "depth", fuel: 0 };
     else if (entry.definition?.disabled === true) entry.staticState = { kind: "error", error: "#N/A", reason: "disabled", fuel: 0 };
     else if (entry.property.type === "formula" && entry.definition === undefined) entry.staticState = { kind: "calculating" };
+    else if (entry.open && server === undefined) entry.staticState = { kind: "calculating" };
   }
 
   // ---- Dates and rollup targets. ----
@@ -394,7 +453,9 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
     return result;
   };
   const isDateTargeted = (property: Property): boolean =>
-    property.type === "rollup" && (property.aggregate === "min" || property.aggregate === "max" || property.aggregate === "showAll") && isDateTypedProperty(property.targetPropertyId);
+    property.type === "rollup" &&
+    (property.aggregate === "min" || property.aggregate === "max" || property.aggregate === "showAll") &&
+    (computed.get(property.id)?.outside === true ? status(property.id)?.dateTarget === true : isDateTypedProperty(property.targetPropertyId));
   function isDateTyped(node: Node | null): boolean {
     if (node === null) return false;
     switch (node.k) {
@@ -421,6 +482,11 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
     const entry = computed.get(id)!;
     const dated = entry.property.type === "rollup" ? isDateTargeted(entry.property) : null;
     signatures.set(id, JSON.stringify([entry.definition?.rev ?? -1, entry.staticState, entry.broken, dated]));
+    if (options.graph !== undefined) {
+      const reason = entry.staticState?.kind === "error" ? entry.staticState.reason : entry.broken !== null && isError(entry.broken) ? entry.broken.reason : undefined;
+      const state = reason === "cycle" || reason === "depth" || reason === "deleted" ? reason : "ok";
+      options.graph.set(id, { state, effectiveVersion: entry.definition?.languageVersion ?? 1, dateTarget: dated === true });
+    }
   }
 
   // ---- Incremental reuse. ----
@@ -720,7 +786,8 @@ export function evaluateInternal(input: EvaluateInput, options: InternalOptions)
 
   /** Each related row is charged before it is read, and each List it brings is charged by its items. */
   function evaluateRollup(property: Extract<Property, { type: "rollup" }>, rowId: string, cx: CellContext): Value {
-    const related = input.rows.getEdges(rowId, property.relationPropertyId);
+    // Rows a guest can't read are omitted, and raise nothing: no edges to them reach the guest anyway.
+    const related = computed.get(property.id)!.outside ? [] : input.rows.getEdges(rowId, property.relationPropertyId);
     if (property.aggregate === "count") {
       cx.charge("rollupRow", related.length);
       return related.length;

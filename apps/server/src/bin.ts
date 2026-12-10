@@ -3,6 +3,7 @@ import { buildApp } from "./app.ts";
 import { requestCompaction, startStorageJobs } from "./compaction.ts";
 import { readConfig } from "./config.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
+import { refreshMissingGraphStatus } from "./graph-status.ts";
 import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
 import { pruneLedger } from "./upload/apply.ts";
 
@@ -52,6 +53,11 @@ const prune = () =>
     ),
   ]);
 void prune();
+// Formulas made before the server kept their graph status (M3 PR 6c) get one at start; uploads keep it after that.
+void refreshMissingGraphStatus(pool).then(
+  (n) => n > 0 && console.log(`server: computed formulas' graph status in ${n} workspaces`),
+  (error: unknown) => console.error("server: computing formulas' graph status failed", error),
+);
 const pruning = setInterval(() => void prune(), 24 * 60 * 60 * 1000);
 pruning.unref();
 

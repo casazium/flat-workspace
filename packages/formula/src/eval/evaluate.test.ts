@@ -578,11 +578,12 @@ describe("the evaluator", () => {
       expect(at(result, "r1", id("b"))).toBe("calculating");
     });
 
-    it("gates row-only guests and refuses database guests until M3c", () => {
+    it("gates row-only guests, and refuses database guests without the server's graph status (guests.test.ts)", () => {
       const schema = single(number("a"), formula("b"));
       const guest = run(schema, [definition(id("b"), "1")], { r: { db: "db" } }, { principal: "rowOnlyGuest" });
       expect(at(guest, "r", id("b"))).toBe("notAvailable");
       expect(() => run(schema, [definition(id("b"), "1")], { r: { db: "db" } }, { principal: "databaseGuest" })).toThrow(RangeError);
+      expect(at(run(schema, [definition(id("b"), "1")], { r: { db: "db" } }, { principal: "databaseGuest", graphStatus: new Map() }), "r", id("b"))).toBe(1);
     });
 
     it("marks a newer formula as needing an update, and a reader takes that state", () => {

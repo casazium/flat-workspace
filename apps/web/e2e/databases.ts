@@ -49,3 +49,39 @@ export async function waitForRow(databaseId: string): Promise<{ id: string }> {
   await expect.poll(async () => (found = await one<{ id: string }>("SELECT id FROM app.page WHERE parent_id = $1 AND kind = 'row'", [databaseId])), { timeout: 30_000 }).toBeTruthy();
   return found!;
 }
+
+/** Makes a database with rows named `titles`, and returns its id; in Private with `private`. */
+export async function newDatabase(page: Page, titles: string[], where: "workspace" | "private" = "workspace"): Promise<string> {
+  const before = page.url();
+  await page.getByRole("button", { name: where === "private" ? "New private database" : "+ New database" }).click();
+  // A new database's own address: the page may already be on another database's.
+  await page.waitForURL((url) => url.pathname.startsWith("/p/") && url.href !== before);
+  const id = pageIdOf(page);
+  await grid(page).waitFor();
+  for (const [i, title] of titles.entries()) {
+    await page.getByRole("button", { name: "+ New row" }).click();
+    await expect(grid(page).getByRole("rowheader")).toHaveCount(i + 1);
+    await page.keyboard.type(title);
+    await page.keyboard.press("Enter");
+    await expect(grid(page).getByRole("rowheader").nth(i)).toHaveText(new RegExp(title));
+  }
+  await waitForRow(id);
+  return id;
+}
+export async function addProperty(page: Page, name: string, fill: (panel: ReturnType<Page["getByRole"]>) => Promise<void>): Promise<void> {
+  await page.getByRole("button", { name: "Add a property" }).click();
+  const panel = page.getByRole("dialog", { name: "New property" });
+  await panel.getByLabel("Name").fill(name);
+  await fill(panel);
+  await panel.getByRole("button", { name: "Add property" }).click();
+  const settings = page.getByRole("dialog", { name: `Property ${name}` });
+  await settings.getByRole("button", { name: "Close" }).click();
+}
+export const cell = (page: Page, property: string, row: string) => grid(page).getByRole("gridcell", { name: `${property}, ${row}` });
+/** Ticks or unticks `target` in a relation cell's picker. */
+export async function toggleLink(page: Page, property: string, row: string, target: string): Promise<void> {
+  await cell(page, property, row).dblclick();
+  const picker = page.getByRole("dialog", { name: `${property} of ${row}` });
+  await picker.getByLabel(target).click();
+  await picker.getByRole("button", { name: "Done" }).click();
+}

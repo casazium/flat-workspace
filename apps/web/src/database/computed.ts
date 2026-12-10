@@ -59,7 +59,11 @@ function storedValue(row: DatabaseRow, property: Property, names: ReadonlyMap<st
   return Array.isArray(raw) && raw.every((v) => typeof v === "string") ? (raw as string[]) : null;
 }
 
-/** Evaluates every relation, rollup and formula of `data` on its rows. `nowMs` is the time TODAY and NOW read. */
+/**
+ * Evaluates every relation, rollup and formula of `data` on its rows. `nowMs` is the time TODAY and NOW read. A guest's
+ * database is evaluated as a database guest's (M3 PR 6c): a rollup of a database they can't read counts no rows, and
+ * the server's graph status says what their databases can't show (formula semantics, section 12).
+ */
 export function computeDatabase(data: DatabaseData, people: readonly Person[], nowMs: number = Date.now()): Computed {
   const databases: DatabaseContent[] = [data, ...data.related];
   const names = new Map(people.map((p) => [p.id, p.name]));
@@ -108,8 +112,9 @@ export function computeDatabase(data: DatabaseData, people: readonly Person[], n
       schema,
       definitions,
       rows: source,
-      readSet: { hash: "member" },
-      principal: "member",
+      // A guest's read set is the databases on the device; the evaluator keys its reuse on it, not on any secret.
+      readSet: { hash: data.guest === undefined ? "member" : "guest" },
+      ...(data.guest === undefined ? { principal: "member" as const } : { principal: "databaseGuest" as const, graphStatus: data.guest.graphStatus }),
       clock: { nowUtcMs: nowMs },
       zone: UTC_ZONE,
       maxLanguageVersion: LANGUAGE_VERSION,

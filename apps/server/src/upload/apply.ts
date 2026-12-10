@@ -19,6 +19,7 @@ import {
 } from "@workspace/access";
 import type pg from "pg";
 import { linkChanges, memberChange, namedLink, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, target, toChanges, workspaceChange } from "./changes.ts";
+import { refreshGraphStatus } from "../graph-status.ts";
 import { applyDatabaseOp, databaseNames, MAX_ROWS } from "./databases.ts";
 import { isDatabaseTable, type DatabaseTable, type Op, type Table, type Upload } from "./parse.ts";
 
@@ -350,6 +351,8 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
     }
 
     const w = new Working(await loadWorld(db, workspaces));
+    // Pages that were databases before this upload: trashing, moving or deleting one changes formulas' graph status.
+    const databasePages = new Set(upload.ops.flatMap((op) => namedPage(op) ?? []).filter((id) => w.view.page(id)?.kind === "database"));
     // Only an upload that makes links reads which link ids and tokens are taken, so others keep their query count.
     const making = upload.ops.filter((op) => op.table === "page_link" && op.op === "PUT");
     const links: LinksTaken =
@@ -381,6 +384,10 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
     }
 
     await writeOut(db, w);
+    // Formulas' graph status follows every change to a property, a definition or a database page (decision 0053).
+    const reshapes = (op: Op) =>
+      op.table === "database_property" || op.table === "formula_definition" || ((op.table === "page" || op.table === "guest_page") && (op.data["kind"] === "database" || databasePages.has(namedPage(op) ?? "")));
+    if (upload.ops.some((op, i) => (results[i]!.status === "applied" || results[i]!.status === "conflict") && reshapes(op))) await refreshGraphStatus(db, workspaces);
     const settled = results.filter((r) => fresh.has(r.opId));
     if (settled.length > 0) {
       await db.query(

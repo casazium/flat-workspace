@@ -54,6 +54,7 @@ export const SYNCED_TABLES: Record<string, { table: string; key: string; touch: 
   guest_page: { table: "app.guest_page", key: "id", touch: "trashed_at" },
   // Read only by the streams' subqueries, for guests' links (migration 0016); its triggers watch inserts and deletes.
   guest_relation: { table: "app.guest_relation", key: "id", touch: "workspace_id" },
+  formula_graph_status: { table: "app.formula_graph_status", key: "id", touch: "workspace_id" },
   page_link: { table: "app.page_link", key: "id", touch: "created_at" },
   // Databases (M3 PR 2, migration 0015). Their triggers watch database_id and the copied section columns, never these.
   database_property: { table: "app.database_property", key: "id", touch: "position" },

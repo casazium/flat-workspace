@@ -1,6 +1,7 @@
 import type { FormulaDefinition, Property } from "@workspace/schema";
 import { titlePropertyId } from "@workspace/schema/title";
 import { describe, expect, it } from "vitest";
+import type { GraphStatus } from "@workspace/formula";
 import type { DatabaseContent, DatabaseData, DatabaseRow } from "../rows/databases.ts";
 import { computeDatabase, STATE_TEXT } from "./computed.ts";
 
@@ -44,7 +45,29 @@ function projects(over: { rollups?: Property[]; edges?: DatabaseContent["edges"]
 }
 const PEOPLE = [{ id: "u_ada", name: "Ada" }];
 
+/**
+ * A guest's view of Projects (M3 PR 6c): Tasks isn't shared with them, so it isn't on the device and no link to its
+ * rows reached them. `status` is the server's graph status, as the rows layer reads it.
+ */
+function guestProjects(rollups: Property[], status: ReadonlyMap<string, GraphStatus>): DatabaseData {
+  return { ...projects({ rollups, edges: {} }), related: [], guest: { graphStatus: status } };
+}
+const ok = (dateTarget = false): GraphStatus => ({ state: "ok", effectiveVersion: 1, dateTarget });
+const statusOf = (list: Property[], s: GraphStatus = ok()) => new Map(list.map((p) => [p.id, s]));
+
 describe("positive", () => {
+  it("gives a guest the member's results over what the guest can read: nothing of a database not shared with them", () => {
+    const list = [rollup("sum", "sum"), rollup("count", "count"), rollup("titles", "showAll", titlePropertyId("d_tasks")), rollup("latest", "max")];
+    const guest = computeDatabase(guestProjects(list, statusOf(list)), PEOPLE);
+    // A member holding Tasks with none of its rows readable: what the guest must equal, cell for cell.
+    const member = computeDatabase(projects({ rollups: list, edges: {}, taskRows: [] }), PEOPLE);
+    for (const p of list) for (const r of ["r_launch", "r_empty"]) expect(guest.cell(r, p.id), `${p.name} ${r}`).toEqual(member.cell(r, p.id));
+    expect(guest.text("r_launch", list[1]!)).toBe("0");
+    expect(guest.text("r_launch", tasks)).toBe("");
+    // A member with Tasks' rows sees them: the guest's results aren't equal by accident.
+    expect(computeDatabase(projects({ rollups: list }), PEOPLE).text("r_launch", list[1]!)).toBe("2");
+  });
+
   it("shows a relation's linked rows, and rolls up their values and titles", () => {
     const computed = computeDatabase(projects({ rollups: [rollup("sum", "sum"), rollup("count", "count"), rollup("titles", "showAll", titlePropertyId("d_tasks")), rollup("who", "showAll", owner.id)] }), PEOPLE);
     expect(computed.links("r_launch", tasks.id)).toEqual([
@@ -71,6 +94,14 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("leaves a guest's rollup of a database they can't read calculating until the server's status arrives, and takes its cycle", () => {
+    const sum = rollup("sum", "sum");
+    expect(computeDatabase(guestProjects([sum], new Map()), PEOPLE).text("r_launch", sum)).toBe(STATE_TEXT.calculating);
+    const cyclic = computeDatabase(guestProjects([sum], statusOf([sum], { state: "cycle", effectiveVersion: 1, dateTarget: false })), PEOPLE);
+    expect(cyclic.cell("r_launch", sum.id)).toMatchObject({ kind: "error", error: "#REF!", reason: "cycle" });
+    expect(computeDatabase(guestProjects([sum], statusOf([sum], { state: "ok", effectiveVersion: 2, dateTarget: false })), PEOPLE).text("r_launch", sum)).toBe(STATE_TEXT.updateRequired);
+  });
+
   it("shows a rollup over a deleted relation, or of a deleted property, as a #REF! error", () => {
     const gone = { ...hours, deletedAt: "2026-12-10T00:00:00.000Z" };
     const data = projects({ rollups: [rollup("sum", "sum")] });
@@ -95,6 +126,16 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("evaluates a guest who can read the related database like a member, and a date-typed status as a date", () => {
+    const list = [rollup("sum", "sum"), rollup("count", "count")];
+    const data = { ...projects({ rollups: list }), guest: { graphStatus: new Map<string, GraphStatus>() } };
+    const member = computeDatabase(projects({ rollups: list }), PEOPLE);
+    for (const p of list) expect(computeDatabase(data, PEOPLE).cell("r_launch", p.id)).toEqual(member.cell("r_launch", p.id));
+    const latest = rollup("latest", "max");
+    expect(computeDatabase(guestProjects([latest], statusOf([latest], ok(true))), PEOPLE).value("r_launch", latest)).toEqual({ t: "empty", date: true });
+    expect(computeDatabase(guestProjects([latest], statusOf([latest])), PEOPLE).value("r_launch", latest)).toEqual({ t: "empty", date: false });
+  });
+
   it("names an untitled linked row Untitled, and leaves it out of a rollup of titles", () => {
     const computed = computeDatabase(projects({ taskRows: [row("r_a", ""), row("r_b", "Build")], rollups: [rollup("titles", "showAll", titlePropertyId("d_tasks"))] }), PEOPLE);
     expect(computed.text("r_launch", tasks)).toBe("Untitled, Build");

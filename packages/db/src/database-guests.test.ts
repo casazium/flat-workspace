@@ -46,7 +46,8 @@ beforeEach(async () => {
 
 describe("positive", () => {
   it("applies 0016 on a database at 0015: guest rows take their kind, rows of databases go, and links and conflicts follow", async () => {
-    expect(applied).toEqual(["0016_database_guests"]);
+    // 0016 first, then any later migration.
+    expect(applied[0]).toBe("0016_database_guests");
     const o = (sql: string) => old.pool.query(sql).then((r) => r.rows);
     expect(await o("SELECT id, kind FROM app.guest_page ORDER BY id")).toEqual([
       { id: "g:d1", kind: "database" },
