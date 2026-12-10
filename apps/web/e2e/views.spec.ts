@@ -105,6 +105,12 @@ test.describe("positive", () => {
     await sidebar(b.page).getByRole("link", { name: /Untitled/ }).click({ timeout: 30_000 });
     await b.page.getByRole("tab", { name: /Board/ }).click({ timeout: 30_000 });
     await expect(column(b.page, "Done").locator(".card")).toHaveText([/Second/, /First/], { timeout: 30_000 });
+    // Deleting the board takes it off the server, and off the other member's tabs.
+    await a.page.getByRole("button", { name: "View settings" }).click();
+    await a.page.getByRole("button", { name: "Delete this view" }).click();
+    await expect.poll(async () => (await one<{ n: number }>("SELECT count(*)::int AS n FROM app.database_view WHERE database_id = $1", [databaseId]))?.n, { timeout: 30_000 }).toBe(1);
+    await expect(b.page.getByRole("tab")).toHaveText([/Table/], { timeout: 30_000 });
+    await expect(a.page.getByRole("region", { name: "Couldn't save" })).toHaveCount(0);
   });
 
   test("a view's filters and sorts reach another member", async ({ browser }) => {
