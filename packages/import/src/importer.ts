@@ -6,7 +6,7 @@ import { basename, dirname, extension, normalizeImportPath, stem } from "./paths
 import type { ParseRunner, PoolOptions } from "./workers.ts";
 import { because, type Reason } from "./reasons.ts";
 import { compareItems, Reporter } from "./report.ts";
-import { clean, decodeText, idOf, sha256 } from "./text.ts";
+import { clean, compareBytes, decodeText, idOf, sha256 } from "./text.ts";
 import type { JobResult } from "./worker/handler.ts";
 import type { Block, Format, FrontMatterValue, ImportAttachment, ImportBundle, ImportDatabase, ImportInput, ImportPage, ParsedFile, ParsedPage, ReportItem } from "./types.ts";
 
@@ -36,7 +36,7 @@ function admit(input: ImportInput, report: Reporter[]): Entry[] {
   };
   const counts = new Map<string, number>();
   for (const f of input) counts.set(f.path, (counts.get(f.path) ?? 0) + 1);
-  const sorted = [...input].sort((a, b) => cmp(a.path, b.path) || Buffer.compare(a.bytes, b.bytes));
+  const sorted = [...input].sort((a, b) => cmp(a.path, b.path) || compareBytes(a.bytes, b.bytes));
   const entries: Entry[] = [];
   let total = 0;
   const seen = new Map<string, number>();

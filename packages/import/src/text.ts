@@ -19,5 +19,12 @@ export function decodeText(bytes: Uint8Array): Decoded {
 }
 
 /** NUL can't be stored in Postgres text, and lone surrogates fail parseDoc. Both become U+FFFD. */
+/** Byte order, as Node's Buffer.compare gives it, on any host. */
+export function compareBytes(a: Uint8Array, b: Uint8Array): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; i++) if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1;
+  return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
+}
+
 export const clean = (value: string): string => value.replaceAll("\0", "�").toWellFormed();
 export const isClean = (value: string): boolean => !value.includes("\0") && value.isWellFormed();

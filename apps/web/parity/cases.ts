@@ -61,6 +61,11 @@ export const ENGINE_CASES: Case[] = [
     ],
   },
   {
+    // Exact duplicates are all refused, in an order that mustn't depend on the host (Node sorted them with Buffer).
+    id: "paths: the same path twice, with different and equal bytes",
+    files: [text("dup.md", "b"), text("dup.md", "a"), text("dup.md", "ab"), text("same.md", "x"), text("same.md", "x"), text("ok.md", "fine")],
+  },
+  {
     id: "nesting: deep quotes, lists and elements",
     files: [
       text("quotes.md", `${"> ".repeat(150)}deep\n`),
