@@ -5,8 +5,9 @@
 #   - A user may have 1,000 buckets and 1,000 parameter-query results. Over either, they receive nothing at all
 #     (PSYNC_S2305). Identical subqueries within one stream count once per workspace, so every query a person needs
 #     per workspace uses the same subquery, and a workspace costs one result. apps/server caps a person at 500.
-#   - A query returns columns from one table. A join only filters (PowerSync 1.29), so profiles and shares, which
-#     name no workspace, reach a workspace's bucket through a join on its memberships or pages.
+#   - A join's rows count one result each, so a query that reaches a workspace through a join costs one per joined
+#     row (decision 0044). So shares carry their workspace, and memberships their person's name.
+#   - A query returns columns from one table, and a join only filters (PowerSync 1.29).
 #   - Each OR branch would be its own bucket, so alternatives are separate queries.
 # Columns are named, never *, so a column added later isn't synced until someone decides it should be. Nothing from
 # the auth schema is synced or published (it holds sessions and OAuth tokens).
@@ -20,12 +21,16 @@ streams:
     queries:
       - SELECT id, name, links_enabled FROM app.workspace WHERE id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, user_id, role FROM app.workspace_member WHERE removed_at IS NULL AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
-      - SELECT profile.user_id AS id, profile.name FROM app.profile JOIN app.workspace_member m ON m.user_id = profile.user_id WHERE m.removed_at IS NULL AND m.workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      # Names come from memberships, which carry them (migration 0014): joined from profile, they cost one parameter
+      # result per member, and a workspace of more than 1,000 members synced nothing (decision 0044).
+      - SELECT user_id AS id, name FROM app.workspace_member AS profile WHERE removed_at IS NULL AND name IS NOT NULL AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       # M1's members, who aren't accounts, kept so mentions of them still resolve (M2 PR 13b), with the account an
       # operator linked each to. A device shows that account's name when it holds the account's profile.
       - SELECT id, workspace_id, name, account_id FROM app.legacy_member WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, parent_id, scope, title, icon, sort_key, trashed_at, created_by FROM app.page WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
-      - SELECT page_share.id, page_share.page_id, page_share.user_id, page_share.level FROM app.page_share JOIN app.page p ON p.id = page_share.page_id WHERE p.workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      # Shares carry their page's workspace (migration 0013): filtered through a join on page, this query cost one
+      # parameter result per page, and a member of a workspace with more than 1,000 pages got nothing at all.
+      - SELECT id, page_id, user_id, level FROM app.page_share WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       # Read-only links (M2 PR 12a), revoked ones too, for the share dialog and the workspace's list. The token's hash
       # isn't published (migration 0008); a link on a page moved into Private is deleted, so none names such a page.
       - SELECT id, page_id, workspace_id, created_by, created_at, revoked_at, last_viewed_at FROM app.page_link WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
@@ -37,7 +42,7 @@ streams:
     queries:
       - SELECT id, name, links_enabled FROM app.workspace WHERE id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, user_id, role FROM app.workspace_member WHERE removed_at IS NULL AND role != 'guest' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
-      - SELECT profile.user_id AS id, profile.name FROM app.profile JOIN app.workspace_member m ON m.user_id = profile.user_id WHERE m.removed_at IS NULL AND m.role != 'guest' AND m.workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
+      - SELECT user_id AS id, name FROM app.workspace_member AS profile WHERE removed_at IS NULL AND role != 'guest' AND name IS NOT NULL AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, name, account_id FROM app.legacy_member WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
 
   # Everyone, keyed on the user alone, one bucket each: the pages shared with them as a guest (one bucket however many

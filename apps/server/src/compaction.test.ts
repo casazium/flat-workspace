@@ -180,9 +180,8 @@ describe("positive", () => {
     await app.query("UPDATE app.workspace SET name = 'Churned' WHERE id = $1", [ws]);
     await app.query("UPDATE app.workspace_member SET role = 'owner' WHERE workspace_id = $1", [ws]);
     const before = await statsOnce(bucket, (s) => s.operations >= 302 && s.stuck === 0);
-    // The workspace, its member and the page. Profiles reach members through a join, which PowerSync keeps in a
-    // bucket per person (member_workspaces|2[user]), not in the workspace's.
-    expect(before.liveRows).toBe(3);
+    // The workspace, its member, the member's name (a copy on the membership, migration 0014) and the page.
+    expect(before.liveRows).toBe(4);
     expect(await downloadCount(owner, bucket)).toBeGreaterThanOrEqual(300);
 
     await compact(bucket);
@@ -197,10 +196,10 @@ describe("positive", () => {
   it("ordinary editing sticks behind the workspace's row, and the nightly sequence brings first sync back to one operation per row", async () => {
     const { ws, owner, page, bucket } = await workspace("edits");
     for (let i = 1; i <= 1_200; i++) await app.query("UPDATE app.page SET title = $2 WHERE id = $1", [page, `title ${i}`]);
-    // The workspace's, member's and page's first PUTs, then the 1,200 edits: wait for all of them, since a slow runner
-    // can still be replicating the last few when the count first passes 1,200.
-    const before = await statsOnce(bucket, (s) => s.operations >= 1_203);
-    expect(before.operations).toBe(1_203);
+    // The first PUTs of the workspace, the member, their name and the page, then the 1,200 edits: wait for all of them,
+    // since a slow runner can still be replicating the last few when the count first passes 1,200.
+    const before = await statsOnce(bucket, (s) => s.operations >= 1_204);
+    expect(before.operations).toBe(1_204);
     expect(await downloadCount(owner, bucket)).toBeGreaterThanOrEqual(1_200);
 
     // Compaction alone: the old PUTs become MOVEs, but they follow the workspace's row, so none are folded.
@@ -211,18 +210,18 @@ describe("positive", () => {
     expect(isFragmented(compacted)).toBe(true);
 
     // The nightly sequence: defragmentation at 02:30, then PowerSync's compaction at 03:00.
-    expect(await defragment(app, storage, { only: [bucket] })).toEqual({ buckets: [bucket], rows: 3, unknownTables: [] });
+    expect(await defragment(app, storage, { only: [bucket] })).toEqual({ buckets: [bucket], rows: 4, unknownTables: [] });
     await statsOnce(bucket, (s) => s.stuck === 0);
     await compact(bucket);
     const after = await statsOnce(bucket, (s) => s.operations <= s.liveRows + 1);
-    expect(after).toMatchObject({ liveRows: 3, stuck: 0 });
-    expect(await downloadCount(owner, bucket)).toBeLessThanOrEqual(4);
+    expect(after).toMatchObject({ liveRows: 4, stuck: 0 });
+    expect(await downloadCount(owner, bucket)).toBeLessThanOrEqual(5);
     expect(await freshDevicePages(owner, ws, (rows) => rows.length === 1)).toEqual([{ id: page, title: "title 1200" }]);
   }, 120_000);
 
   it("defragments rows added and deleted behind rows that never change", async () => {
     const { ws, owner, page, bucket } = await workspace("frag");
-    const base = await statsOnce(bucket, (s) => s.liveRows === 3);
+    const base = await statsOnce(bucket, (s) => s.liveRows === 4);
     // Pages added and deleted after the long-lived rows: compaction can't fold their operations.
     await app.query("INSERT INTO app.page (id, workspace_id, title, sort_key) SELECT $1 || g, $2, 'brief', 'b' FROM generate_series(1, 700) AS g", [id("brief"), ws]);
     await app.query("DELETE FROM app.page WHERE id LIKE $1", [`${id("brief")}%`]);
@@ -234,13 +233,13 @@ describe("positive", () => {
     expect(isFragmented(stuck)).toBe(true);
 
     const done = await defragment(app, storage, { only: [bucket] });
-    expect(done).toEqual({ buckets: [bucket], rows: 3, unknownTables: [] });
+    expect(done).toEqual({ buckets: [bucket], rows: 4, unknownTables: [] });
     await statsOnce(bucket, (s) => s.stuck === 0);
     await compact(bucket);
     const after = await statsOnce(bucket, (s) => s.operations <= s.liveRows + 1);
-    expect(after).toMatchObject({ liveRows: 3, stuck: 0 });
+    expect(after).toMatchObject({ liveRows: 4, stuck: 0 });
     expect(isFragmented(after)).toBe(false);
-    expect(await downloadCount(owner, bucket)).toBeLessThanOrEqual(4);
+    expect(await downloadCount(owner, bucket)).toBeLessThanOrEqual(5);
     expect(await freshDevicePages(owner, ws, (rows) => rows.length >= 1)).toEqual([{ id: page, title: "kept" }]);
   }, 120_000);
 
@@ -408,8 +407,10 @@ describe("edge cases", () => {
     for (const match of config.matchAll(/FROM app\.(\w+)(?: AS (\w+))?/g)) {
       const local = match[2] ?? match[1]!;
       named.add(local);
-      // Rewriting a row means rewriting the table the stream reads it from (M2 PR 13b moved legacy_member).
-      expect(SYNCED_TABLES[local]?.table, local).toBe(`app.${match[1]}`);
+      // Rewriting a row means rewriting the table the stream reads it from (M2 PR 13b moved legacy_member), or one
+      // whose trigger rewrites it (a name's copies on memberships, migration 0014).
+      const target = SYNCED_TABLES[local];
+      expect([target?.table, target?.copies], local).toContain(`app.${match[1]}`);
     }
     expect([...named].sort()).toEqual(Object.keys(SYNCED_TABLES).sort());
   });

@@ -112,13 +112,13 @@ PowerSync allows a user 1,000 parameter-query results, and over the limit the us
 
 - **Owners, admins and members, one stream.** Its queries all filter on `workspace_id IN (SELECT workspace_id FROM workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)`:
   - the `workspace`;
-  - `workspace_member` and `profile` for everyone in it;
+  - `workspace_member` and `profile` for everyone in it, the names read from memberships, which carry them (migration 0014), since a join on profiles cost one result per member ([decision 0044](../decisions/0044-share-workspace.md));
   - `legacy_member`, so mentions resolve legacy names;
   - its shared `page` rows;
-  - its `page_share` rows.
+  - its `page_share` rows, filtered on the workspace each share carries (migration 0013). Reached through a join on `page`, they cost one result per page, and a member of a workspace of more than 1,000 pages got nothing ([decision 0044](../decisions/0044-share-workspace.md)).
 - **Guests, one stream with the same pattern for `role = 'guest'`:**
   - the `workspace`;
-  - the members a guest may see, leaving out other guests.
+  - the members a guest may see, leaving out other guests, and their names, from memberships as above.
 - **Keyed on the user, one bucket each:**
   - `guest_page`;
   - the user's own `workspace_member` and `profile` rows;
@@ -336,7 +336,7 @@ PRs 1 and 2 are spikes and can run in parallel; 3 and 4 don't depend on them. Th
 - **Guest fan-out.** Large moves in workspaces with many guests write many rows and stall everyone's sync while they replicate. PR 2 measured it, and the plan caps it at 20,000 rows per change.
 - **Revocation timing.** Pending uploads delay removal (spike B, finding 3). The connector bounds how long, and the limit is documented, not hidden.
 - **Better Auth's security record.** It has shipped many advisories in 2026, including 12 in one release. It is pinned exactly, its feed is watched, its cookie cache is off, and we avoid the plugin most of them were in.
-- **PowerSync's limits** aren't fully documented. PR 2 found the parameter-query limit loses a user's whole sync, not just the excess. The streams cost one result per workspace, and memberships are capped at 500. PR 2 also confirmed that losing a workspace removes its rows from the device.
+- **PowerSync's limits** aren't fully documented. PR 2 found the parameter-query limit loses a user's whole sync, not just the excess. The streams cost one result per workspace, and memberships are capped at 500. A query that reaches the workspace through a join costs one result per joined row: shares and names did, until PR 14d found it ([decision 0044](../decisions/0044-share-workspace.md)). A new query that joins needs a stream test past 1,000 rows. PR 2 also confirmed that losing a workspace removes its rows from the device.
 - **Presence leaking to link viewers.** Hocuspocus can't filter outgoing presence per connection. PR 6b wraps the connection's send instead (built; see 6b), which depends on Hocuspocus's internals at the pinned version.
 - **Mail deliverability.** Sign-in now depends on mail arriving. A reputable transactional provider with SPF, DKIM and DMARC, and Google as a second way in.
 - **Read-only links on our own domain** could be abused to host phishing. They are unlisted, view-only and can be turned off per workspace; a separate domain for public pages is revisited if abuse appears.
