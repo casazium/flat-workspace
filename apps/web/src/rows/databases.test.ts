@@ -10,6 +10,7 @@ import {
   objectOf,
   PICKABLE_TYPES,
   randomPropertyId,
+  graphStatusOf,
   readDatabases,
   retyped,
   withOptions,
@@ -54,6 +55,11 @@ async function serverPage(id: string, over: Record<string, string | null> = {}) 
 async function guestRow(pageId: string, over: Record<string, string | null> = {}) {
   const row = { user_id: "u_g", page_id: pageId, workspace_id: "w_1", level: "edit", kind: "database", parent_id: null, title: "Shared", sort_key: "a0000", trashed_at: null, ...over };
   await db.execute(`INSERT INTO guest_page (id, ${Object.keys(row).join(", ")}) VALUES (?, ${Object.keys(row).map(() => "?").join(", ")})`, [`u_g:${pageId}`, ...Object.values(row)]);
+  await q.drain();
+}
+/** The server's graph status of a property, as it syncs to a guest. */
+async function serverStatus(propertyId: string, databaseId: string, state = "ok", effectiveVersion = 1, dateTarget = 0) {
+  await db.execute("INSERT INTO formula_graph_status (id, database_id, state, effective_version, date_target) VALUES (?, ?, ?, ?, ?)", [propertyId, databaseId, state, effectiveVersion, dateTarget]);
   await q.drain();
 }
 /** A database with one text property and one select, as the server sent them. */
@@ -192,6 +198,17 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("reads no graph status for a member's database, and drops a status this app can't read", async () => {
+    await serverDatabase("d_m");
+    await serverStatus("p_f1", "d_m");
+    expect((await reads().database("d_m"))!.guest).toBeUndefined();
+    expect(graphStatusOf({ id: "p", state: "lost", effectiveVersion: 1, dateTarget: 0 })).toBeUndefined();
+    expect(graphStatusOf({ id: "p", state: null, effectiveVersion: 1, dateTarget: 0 })).toBeUndefined();
+    expect(graphStatusOf({ id: "p", state: "ok", effectiveVersion: 0, dateTarget: 0 })).toBeUndefined();
+    expect(graphStatusOf({ id: "p", state: "ok", effectiveVersion: 1.5, dateTarget: 0 })).toBeUndefined();
+    expect(graphStatusOf({ id: "p", state: "ok", effectiveVersion: null, dateTarget: 0 })).toBeUndefined();
+  });
+
   it("reads no database from a guest's row for a plain page, a trashed database, or another workspace's", async () => {
     await guestRow("p_g", { kind: "page" });
     await guestRow("d_t", { trashed_at: "2026-12-10T00:00:00.000Z" });
@@ -266,6 +283,29 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("reads a guest's database with the server's graph status of it and of the databases it reaches, and no other", async () => {
+    await guestRow("d_g", { title: "Shared" });
+    await guestRow("d_t", { title: "Also shared" });
+    const rel = { id: "p_rel00000000000000000000", name: "Tasks", type: "relation", version: 0, deletedAt: null, targetDatabaseId: "d_t" };
+    await db.execute("INSERT INTO database_property (id, database_id, workspace_id, position, property) VALUES (?, 'd_g', 'w_1', 'a0', ?)", [rel.id, JSON.stringify(rel)]);
+    await q.drain();
+    await serverStatus("p_sum", "d_g", "cycle");
+    await serverStatus("p_late", "d_t", "ok", 2, 1);
+    await serverStatus("p_bad", "d_g", "strange");
+    await serverStatus("p_else", "d_other");
+    const data = await reads().database("d_g");
+    expect(data!.related.map((d) => d.id)).toEqual(["d_t"]);
+    expect(data!.guest).toEqual({
+      graphStatus: new Map([
+        ["p_sum", { state: "cycle", effectiveVersion: 1, dateTarget: false }],
+        ["p_late", { state: "ok", effectiveVersion: 2, dateTarget: true }],
+      ]),
+    });
+    // A guest database with no status yet still reads as a guest's.
+    await guestRow("d_new");
+    expect((await reads().database("d_new"))!.guest).toEqual({ graphStatus: new Map() });
+  });
+
   it("reads a database the device holds both as a page and as a guest's row once, from the page", async () => {
     await serverPage("d_1", { kind: "database", title: "From page", scope: "private" });
     await guestRow("d_1", { title: "From guest row" });

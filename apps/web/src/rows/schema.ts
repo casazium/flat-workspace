@@ -57,6 +57,8 @@ export const TABLES = {
   relation_edge: { database_id: column.text, workspace_id: column.text, property_id: column.text, from_row: column.text, to_row: column.text },
   // Formula sources of this person's that lost a race, for them alone; they dismiss them by deleting.
   property_conflicts: { workspace_id: column.text, property_id: column.text, source: column.text, language_version: column.integer, base_rev: column.integer, created_at: column.text },
+  /** The server's graph status of a shared database's formulas and rollups, for guests only (M3 PR 6c, decision 0053). */
+  formula_graph_status: { database_id: column.text, state: column.text, effective_version: column.integer, date_target: column.integer },
 } as const;
 
 /**
@@ -104,6 +106,7 @@ const OPTIONS = {
   row_values: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_database: ["database_id"] } },
   relation_edge: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_database: ["database_id"], by_from: ["from_row"], by_to: ["to_row"] } },
   property_conflicts: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_property: ["property_id"] } },
+  formula_graph_status: { indexes: { by_database: ["database_id"] } },
   unsaved: { localOnly: true },
   formula_chain: { localOnly: true },
 } as const;

@@ -10,8 +10,8 @@ export type { BinaryOp, Diagnostic, DiagnosticCode, Edit, ErrorCode, Fix, Node, 
 
 // The evaluator (design section 9a) and what views need to show, sort, group and filter its results (section 7).
 // Number rules, function tables, Unicode, fuel and work counters stay internal; `evaluate` applies the cost table.
-export { cellKey, evaluate } from "./eval/evaluate.ts";
-export type { CellKey, EvaluateInput, EvaluationResult, EvaluationState, RowSource, SchemaSnapshot, StoredValue } from "./eval/evaluate.ts";
+export { cellKey, evaluate, formulaGraphStatus } from "./eval/evaluate.ts";
+export type { CellKey, EvaluateInput, EvaluationResult, EvaluationState, GraphStatus, RowSource, SchemaSnapshot, StoredValue } from "./eval/evaluate.ts";
 export { groupRows, sortRows } from "./eval/compare.ts";
 export type { Group, SortRow } from "./eval/compare.ts";
 export type { DateContext } from "./eval/convert.ts";

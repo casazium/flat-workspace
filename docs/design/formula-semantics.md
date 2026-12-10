@@ -302,7 +302,7 @@ type ZoneData = { name: string; tzdataVersion: string; initialOffsetSec: number;
 ```
 
 - The evaluator runs on the latest complete sync checkpoint plus the local upload queue, never on a partly applied checkpoint.
-- A `databaseGuest` needs `graphStatus` and arrives in M3c. M3a evaluates members only. Stored source that fails to parse, which validation should prevent, is `#NAME?`.
+- A `databaseGuest` needs `graphStatus`, computed by the server with `formulaGraphStatus` (M3 PR 6c, [decision 0053](../decisions/0053-formula-graph-status.md)). A guest's rollup whose relation leads to a database outside their schema reads no rows. A property whose dependencies reach such a database takes a cycle, depth, deleted piece, newer version or date-typed target from the status, and is `calculating` until it arrives. Every other property is decided from the guest's own schema. Stored source that fails to parse, which validation should prevent, is `#NAME?`.
 - A relation's text comes from the target database's designated title property in `schema`. Every target's title is read, even after an Error, so a state on any target is noted whatever the edge order; the first Error in edge order is the result. A title that is itself a relation isn't followed and reads as Empty, so title reads never recurse.
 - Stored source names only its own database's properties. A reference to another database's property reads as `#REF!` with reason `deleted` and adds no graph edge.
 - A cell that reads a dependency in a non-value state and later runs out of fuel takes that state, since states outrank evaluation. Only reads evaluated before the abort count, so `[#X]&REPT(…)` and `REPT(…)&[#X]` can differ, as with any untaken branch.

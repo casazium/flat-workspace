@@ -1,4 +1,5 @@
 import { FormulaDefinition, Property, View, isValidPropertyName, MAX_PROPERTY_NAME_UNITS, type PropertyType } from "@workspace/schema";
+import type { GraphStatus } from "@workspace/formula";
 import type { Unconverted } from "@workspace/schema/cells";
 import { keyAfter } from "@workspace/schema/order";
 import type { GetAll } from "./queries.ts";
@@ -44,7 +45,19 @@ export type DatabaseContent = {
  * `related` holds every other database its relations reach, directly or through others, so rollups and relations can
  * be evaluated and shown on the device.
  */
-export type DatabaseData = DatabaseContent & { workspaceId: string; scope: string; views: ViewRow[]; related: DatabaseContent[]; conflicts: FormulaConflict[] };
+export type DatabaseData = DatabaseContent & {
+  workspaceId: string;
+  scope: string;
+  views: ViewRow[];
+  related: DatabaseContent[];
+  conflicts: FormulaConflict[];
+  /**
+   * Present when the device holds this database as a guest's (M3 PR 6c): formulas are evaluated as a database guest's,
+   * with the server's graph status of these databases' formulas and rollups, since related databases the guest can't
+   * read aren't on the device (formula semantics, section 12).
+   */
+  guest?: { graphStatus: ReadonlyMap<string, GraphStatus> };
+};
 /**
  * A formula edit of this person's that lost (M3 PR 5b): another edit reached the server first, so their source was
  * kept here rather than applied (write contract, section 5). Only its author's device holds it.
@@ -59,9 +72,12 @@ export type RowPage = { id: string; parentId: string; title: string; icon: strin
  * The database pages this device holds: a member's in `page`, a guest's in their own `guest_page` rows (M3 PR 6b),
  * which are always in the workspace section. A database's rows are in `page` for both.
  */
-export const DATABASE_PAGES = `(SELECT id, workspace_id, title, scope, trashed_at FROM page WHERE kind = 'database'
-  UNION ALL SELECT page_id, workspace_id, title, 'workspace', trashed_at FROM guest_page WHERE kind = 'database' AND page_id NOT IN (SELECT id FROM page))`;
-export const DATABASE_SQL = `SELECT workspace_id AS workspaceId, title, scope FROM ${DATABASE_PAGES} WHERE id = ?`;
+export const DATABASE_PAGES = `(SELECT id, workspace_id, title, scope, trashed_at, 0 AS guest FROM page WHERE kind = 'database'
+  UNION ALL SELECT page_id, workspace_id, title, 'workspace', trashed_at, 1 FROM guest_page WHERE kind = 'database' AND page_id NOT IN (SELECT id FROM page))`;
+export const DATABASE_SQL = `SELECT workspace_id AS workspaceId, title, scope, guest FROM ${DATABASE_PAGES} WHERE id = ?`;
+/** The server's graph status of the formulas and rollups of some databases, which reaches guests only (M3 PR 6c). */
+export const GRAPH_STATUS_SQL = `SELECT id, state, effective_version AS effectiveVersion, date_target AS dateTarget FROM formula_graph_status
+  WHERE database_id IN (SELECT value FROM json_each(?))`;
 /** A database's links, by edge id: the order formulas and rollups read them in (formula semantics, section 8). */
 export const EDGES_SQL = `SELECT id, property_id AS propertyId, from_row AS fromRow, to_row AS toRow FROM relation_edge WHERE database_id = ? ORDER BY id`;
 export const DEFINITIONS_SQL = `SELECT id, database_id AS databaseId, language_version AS languageVersion, source, rev, disabled, updated_by AS updatedBy, updated_at AS updatedAt
@@ -86,6 +102,13 @@ export const ROWS_SQL = `SELECT p.id AS id, p.title AS title, p.icon AS icon, p.
 export const ROW_PAGE_SQL = `SELECT r.id AS id, r.parent_id AS parentId, r.title AS title, r.icon AS icon, r.sort_key AS sortKey, d.title AS databaseTitle, d.scope = 'private' AS private
   FROM page r JOIN ${DATABASE_PAGES} AS d ON d.id = r.parent_id AND d.trashed_at IS NULL
   WHERE r.id = ? AND r.kind = 'row' AND r.trashed_at IS NULL`;
+
+const GRAPH_STATES: ReadonlySet<string> = new Set(["ok", "cycle", "depth", "deleted"]);
+/** A status row as the evaluator takes it, or undefined for one this app can't read, which leaves its property calculating. */
+export function graphStatusOf(row: { id: string; state: string | null; effectiveVersion: number | null; dateTarget: number | null }): [string, GraphStatus] | undefined {
+  if (row.state === null || !GRAPH_STATES.has(row.state) || row.effectiveVersion === null || !Number.isSafeInteger(row.effectiveVersion) || row.effectiveVersion < 1) return undefined;
+  return [row.id, { state: row.state as GraphStatus["state"], effectiveVersion: row.effectiveVersion, dateTarget: row.dateTarget === 1 }];
+}
 
 /** JSON from a text column, or `fallback` for null, bad JSON, or anything but an object. */
 export function objectOf<T extends object>(text: unknown, fallback: T): T {
@@ -123,8 +146,8 @@ function definitionOf(r: { id: string; databaseId: string; languageVersion: numb
 
 export function readDatabases(getAll: GetAll) {
   /** A database's content, or null when the device doesn't hold it (yet, or any more). */
-  const content = async (id: string): Promise<(DatabaseContent & { workspaceId: string; scope: string }) | null> => {
-    const [found] = await getAll<{ workspaceId: string; title: string | null; scope: string | null }>(DATABASE_SQL, [id]);
+  const content = async (id: string): Promise<(DatabaseContent & { workspaceId: string; scope: string; guest: boolean }) | null> => {
+    const [found] = await getAll<{ workspaceId: string; title: string | null; scope: string | null; guest: number | null }>(DATABASE_SQL, [id]);
     if (found === undefined) return null;
     const [props, rows, edges, definitions] = await Promise.all([
       getAll<{ position: string; property: string }>(PROPERTIES_SQL, [id]),
@@ -139,6 +162,7 @@ export function readDatabases(getAll: GetAll) {
       title: found.title ?? "",
       workspaceId: found.workspaceId,
       scope: found.scope ?? "workspace",
+      guest: found.guest === 1,
       properties: props.flatMap((r) => {
         const property = parsed<Property>(Property, r.property);
         return property === undefined ? [] : [{ property, position: r.position }];
@@ -175,8 +199,13 @@ export function readDatabases(getAll: GetAll) {
         related.push(...found);
         next = [...new Set(found.flatMap(targets))].filter((t) => !seen.has(t));
       }
+      const { guest, ...held } = main;
+      const statuses = guest
+        ? await getAll<{ id: string; state: string | null; effectiveVersion: number | null; dateTarget: number | null }>(GRAPH_STATUS_SQL, [JSON.stringify([id, ...related.map((d) => d.id)])])
+        : [];
       return {
-        ...main,
+        ...held,
+        ...(guest ? { guest: { graphStatus: new Map(statuses.flatMap((s) => { const entry = graphStatusOf(s); return entry === undefined ? [] : [entry]; })) } } : {}),
         views: views.flatMap((r) => {
           const view = parsed<View>(View, r.view);
           return view === undefined ? [] : [{ view, position: r.position }];

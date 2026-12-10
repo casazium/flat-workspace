@@ -422,12 +422,14 @@ It returns `(cell: FilterCell) => FilterResult`, with the same results as sectio
   - `cellValue(cell)`, which turns a `Cell` into a `Value` or reports its non-value state, so a view can show "calculating" or "update required" as a whole;
   - `prepareStoredReader(property)`;
   - `filterCellOf(property, raw)`, which builds the `FilterCell` filters need: option ids for select, item ids for multi-select, person and relation.
+  - `formulaGraphStatus(schema, definitions)`, added in M3 PR 6c for the server ([decision 0053](../decisions/0053-formula-graph-status.md)).
 - **Types:**
   - `EvaluateInput`, `EvaluationResult`, `EvaluationState`;
   - `RowSource`, `SchemaSnapshot`, `StoredValue`, `CellKey`, `Cell`, `Value`, `ReasonCode`;
   - `ZoneData`, `ZoneContext`, `DateContext`;
   - `SortRow`, `Group`;
   - `FilterCell`, `FilterResult`, `PreparedFilter`.
+  - `GraphStatus` (M3 PR 6c).
 
 `FormulaDefinition`, `Property`, `View` and the property id type come from `@workspace/schema`.
 

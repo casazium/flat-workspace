@@ -33,6 +33,7 @@ const schema = new Schema({
   row_values: new Table({ database_id: column.text, workspace_id: column.text, cells: column.text, unconverted: column.text }),
   relation_edge: new Table({ database_id: column.text, workspace_id: column.text, property_id: column.text, from_row: column.text, to_row: column.text }),
   property_conflicts: new Table({ property_id: column.text, source: column.text, base_rev: column.integer }),
+  formula_graph_status: new Table({ database_id: column.text, state: column.text, effective_version: column.integer, date_target: column.integer }),
 });
 
 const clients: Array<{ db: PowerSyncDatabase; dir: string }> = [];
@@ -88,6 +89,7 @@ const W = id("w");
 const [DB, PRIV, OTHER] = [id("db"), id("priv"), id("other")];
 const [R1, R2, PR, R3] = [id("r1"), id("r2"), id("pr"), id("r3")];
 const [TEXT, F, REL, XREL] = [pid("text"), pid("f"), pid("rel"), pid("xrel")];
+const [OF, XSUM] = [pid("of"), pid("xsum")];
 const XEDGE = id("xe");
 let owner: string, member: string, guest: string;
 
@@ -111,6 +113,10 @@ beforeAll(async () => {
     database(W, OTHER),
     ...row(W, OTHER, R3),
     addProp(DB, property(XREL, "relation", { targetDatabaseId: OTHER })),
+    // A formula in OTHER, and a rollup of it in DB: the server's graph status of each (M3 PR 6c).
+    addProp(OTHER, property(OF, "formula")),
+    { op: "PUT", table: "formula_definition", id: OF, data: { database_id: OTHER, language_version: 1, source: "2", rev: 0 } },
+    addProp(DB, property(XSUM, "rollup", { relationPropertyId: XREL, targetPropertyId: OF, aggregate: "count" })),
     ...row(W, DB, R1),
     ...row(W, DB, R2),
     { op: "PUT", table: "relation_edge", id: XEDGE, data: { property_id: XREL, from_row: R1, to_row: R3 } },
@@ -143,11 +149,13 @@ describe("positive", () => {
     expect(await db.getAll("SELECT id, kind FROM page WHERE workspace_id = ? AND parent_id IS NULL AND scope = 'workspace' ORDER BY id", [W])).toEqual(
       [DB, OTHER].sort().map((id) => ({ id, kind: "database" })),
     );
-    expect(await count(db, "database_property", "database_id = ?", [DB])).toBe(4);
+    expect(await count(db, "database_property", "database_id = ?", [DB])).toBe(5);
     expect(await db.getAll("SELECT source, rev FROM formula_definition WHERE id = ?", [F])).toEqual([{ source: "1", rev: 0 }]);
     expect(await count(db, "database_view", "database_id = ?", [DB])).toBe(1);
     const cells = await db.getAll<{ cells: string }>("SELECT cells FROM row_values WHERE id = ?", [R1]);
     expect(JSON.parse(cells[0]!.cells)).toEqual({ [TEXT]: "héllo 👋" });
+    // A member holds every database, and computes formulas' graph status themselves.
+    expect(await count(db, "formula_graph_status")).toBe(0);
   });
 
   it("gives an owner their Private database, and an author their conflicts", async () => {
@@ -163,11 +171,15 @@ describe("positive", () => {
     await until(db, "SELECT id FROM relation_edge", has(id("e")));
     expect(await db.getAll("SELECT page_id, kind FROM guest_page WHERE page_id = ?", [DB])).toEqual([{ page_id: DB, kind: "database" }]);
     expect(await db.getAll("SELECT id FROM page WHERE kind = 'row' ORDER BY id")).toEqual([R1, R2].sort().map((id) => ({ id })));
-    expect(await count(db, "database_property", "database_id = ?", [DB])).toBe(4);
+    expect(await count(db, "database_property", "database_id = ?", [DB])).toBe(5);
     expect(await db.getAll("SELECT source FROM formula_definition WHERE id = ?", [F])).toEqual([{ source: "1" }]);
     expect(await count(db, "database_view", "database_id = ?", [DB])).toBe(1);
     expect(JSON.parse((await db.getAll<{ cells: string }>("SELECT cells FROM row_values WHERE id = ?", [R1]))[0]!.cells)).toEqual({ [TEXT]: "héllo 👋" });
     expect(await until(db, "SELECT source FROM property_conflicts", (rows) => rows.length === 1)).toEqual([{ source: "3" }]);
+    // The server's graph status of the database's formula and rollup, which reaches OTHER's formula.
+    expect(await until(db, "SELECT id, database_id, state, effective_version, date_target FROM formula_graph_status ORDER BY id", (rows) => rows.length === 2)).toEqual(
+      [F, XSUM].sort().map((p) => ({ id: p, database_id: DB, state: "ok", effective_version: 1, date_target: 0 })),
+    );
   });
 });
 
@@ -191,6 +203,7 @@ describe("negative", () => {
     expect(await count(db, "relation_edge", "id = ?", [XEDGE])).toBe(0);
     expect(await count(db, "page", "id IN (?, ?, ?)", [OTHER, R3, PR])).toBe(0);
     expect(await count(db, "guest_page", "kind = 'row'")).toBe(0);
+    expect(await count(db, "formula_graph_status", "database_id <> ?", [DB])).toBe(0);
     // The member's conflict isn't theirs.
     expect(await db.getAll("SELECT source FROM property_conflicts")).toEqual([{ source: "3" }]);
   });
@@ -232,11 +245,12 @@ describe("edge cases", () => {
     expect(await upload(owner, [{ op: "PUT", table: "page_share", id: `${guest}:${OTHER}`, data: { level: "view" } }])).toEqual(["applied"]);
     await until(db, "SELECT id FROM relation_edge", has(XEDGE));
     expect(await count(db, "row_values", "id = ?", [R3])).toBe(1);
+    await until(db, "SELECT id FROM formula_graph_status WHERE database_id = ?", has(OF), [OTHER]);
     // A share revoked: the database, its rows and the guest's conflict on it leave; the other database stays.
     expect(await upload(owner, [{ op: "DELETE", table: "page_share", id: `${guest}:${DB}`, data: {} }])).toEqual(["applied"]);
     await until(db, "SELECT id FROM row_values WHERE database_id = ?", (rows) => rows.length === 0, [DB]);
     await until(db, "SELECT id FROM property_conflicts", (rows) => rows.length === 0);
-    for (const table of ["database_property", "formula_definition", "database_view", "relation_edge"]) {
+    for (const table of ["database_property", "formula_definition", "database_view", "relation_edge", "formula_graph_status"]) {
       await until(db, `SELECT id FROM ${table} WHERE database_id = ?`, (rows) => rows.length === 0, [DB]);
     }
     expect(await count(db, "page", "parent_id = ?", [DB])).toBe(0);

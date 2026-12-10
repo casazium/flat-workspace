@@ -70,6 +70,10 @@ streams:
       - SELECT id, database_id, workspace_id, property_id, from_row, to_row FROM app.relation_edge WHERE property_id IN (SELECT property_id FROM app.guest_relation WHERE user_id = auth.user_id())
       # Their formula edits that lost, while they can still read the database.
       - SELECT id, workspace_id, property_id, source, language_version, base_rev, created_at FROM app.property_conflicts WHERE author_id = auth.user_id() AND database_id IN (SELECT page_id FROM app.guest_page WHERE user_id = auth.user_id() AND kind = 'database')
+      # The server's graph status of the database's formulas and rollups, which a guest's evaluator needs where their
+      # dependencies reach a database the guest can't read (formula semantics, section 12; decision 0053). Members hold
+      # every database, so they compute it themselves.
+      - SELECT id, database_id, state, effective_version, date_target FROM app.formula_graph_status WHERE database_id IN (SELECT page_id FROM app.guest_page WHERE user_id = auth.user_id() AND kind = 'database')
 
   # Everyone, keyed on the user alone, one bucket each: the pages shared with them as a guest (one bucket however many
   # pages, so a guest isn't stopped at 1,000), their own memberships and profile, and their Private pages in workspaces

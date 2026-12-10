@@ -10,6 +10,7 @@ const SYNCED = [
   "app.database_property",
   "app.database_view",
   "app.formula_definition",
+  "app.formula_graph_status",
   "app.guest_page",
   "app.guest_relation",
   "app.legacy_member",
