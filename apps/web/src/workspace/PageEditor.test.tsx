@@ -4,7 +4,7 @@ import { jsonToYDoc } from "@workspace/editor";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { MAX_REOPENS, PageEditor, STATE_LABEL } from "./PageEditor.tsx";
-import { fakeConnector } from "./testing.ts";
+import { fakeConnector, typeInto } from "./testing.ts";
 
 afterEach(cleanup);
 
@@ -80,7 +80,7 @@ describe("negative", () => {
   it("recovers from a refused edit once, keeping the text; a second refusal soon after makes the editor read-only", async () => {
     const { connect, made } = fakeConnector();
     render(<PageEditor pageId="p_refused" connect={connect} />);
-    Y.applyUpdate(made[0]!.doc, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content: [{ type: "paragraph", attrs: { id: "b_1" }, content: [{ type: "text", text: "typed here" }] }] })));
+    typeInto(made[0]!.doc, "typed here");
     act(() => made[0]!.set("open", true));
     act(() => made[0]!.set("rejected"));
     await waitFor(() => expect(made).toHaveLength(2));

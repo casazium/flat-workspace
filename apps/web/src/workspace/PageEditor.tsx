@@ -29,6 +29,11 @@ export const STATE_LABEL: Record<EditorState, string> = {
 
 /** A token expiring mid-session closes the socket; reopen with a new one, but don't loop if every reopen fails. */
 export const MAX_REOPENS = 3;
+/**
+ * Quiet reconnects allowed for refusals of a page this device hasn't changed since it opened, before such a refusal is
+ * handled like any other (M2 PR 14c).
+ */
+export const MAX_STALE_REFUSALS = 3;
 /** Recoveries allowed within this many milliseconds of the last one, before the page stops and asks for a reload. */
 export const RECOVERY_WINDOW_MS = 60_000;
 
@@ -107,6 +112,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
     let editor: Editor | null = null;
     let disposed = false;
     let reopens = 0;
+    let staleRefusals = 0;
     let off = () => {};
     // Only a stored copy can hold edits after the page closes, so only it is marked.
     const mark = (unsent: boolean) => {
@@ -147,6 +153,19 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         setState("connecting");
         return;
       }
+      // A refusal of a page this device hasn't changed since it opened (its document holds no change of its own) can't
+      // be about it: the server is refusing edits an earlier connection to the page sent on the tab's shared socket,
+      // which arrived after the page reopened, say at view level. Reconnect the same document, keeping everything; a
+      // few times at most, in case it is about what the device holds after all, such as a copy from another session.
+      if (connection.status === "rejected" && !doc.store.clients.has(doc.clientID) && staleRefusals < MAX_STALE_REFUSALS) {
+        staleRefusals++;
+        off();
+        connection.close();
+        connection = connect(pageId, doc);
+        off = connection.onChange(update);
+        setState("connecting");
+        return;
+      }
       const refused = (connection.status === "rejected" || connection.status === "too-large") && Date.now() - lastRecovery.current > RECOVERY_WINDOW_MS;
       // Access moved between view and edit (M2 PR 6b): reopen at the new level. Text only if some was unsent.
       const changed = connection.status === "access-changed";
@@ -155,7 +174,9 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         // if any of it is at risk, drop the local copy, and start again from the server's body. A second refusal soon
         // after stops here instead of looping.
         if (refused) lastRecovery.current = Date.now();
-        const recovery: Recovery | null = refused ? { text: recoverText(doc), because: "refused" } : connection.unsent ? { text: recoverText(doc), because: "access-changed" } : null;
+        // Only text is offered back: an empty offer would replace, in the notice, text an earlier recovery still holds.
+        const text = refused || connection.unsent ? recoverText(doc) : "";
+        const recovery: Recovery | null = text.trim() === "" ? null : { text, because: refused ? "refused" : "access-changed" };
         disposed = true;
         off();
         connection.close();
