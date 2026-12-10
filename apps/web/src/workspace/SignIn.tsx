@@ -18,6 +18,13 @@ export type SignInProps = {
   returned?: string | null;
   /** Leaves for Google; tests replace it. */
   go?: (url: string) => void;
+  /**
+   * Runs before each code request and refuses it by throwing. The invite page checks its joining window here: the
+   * server mails nothing to a new address once the window has closed, and says nothing either, by design.
+   */
+  beforeCode?: () => Promise<void>;
+  /** What to say when no code arrives; the default suits signing in to an account. */
+  noCodeHint?: ReactNode;
 };
 
 /** The words for a Google sign-in that came back refused, by the code the server sent. */
@@ -42,7 +49,9 @@ export function codeProblem(error: unknown): string {
 /** Spaces and dashes are dropped, so a code pasted as "1234 5678" or "1234-5678" works. */
 export const cleanCode = (code: string): string => code.replace(/[\s-]/g, "");
 
-export function SignIn({ api, title, intro, onSignedIn, next, returned = null, go = (url) => location.assign(url) }: SignInProps) {
+const NO_CODE_HINT = "Nothing after a minute? Look in your spam folder. If you're new here, open the invite link you were sent, and ask for a code from there.";
+
+export function SignIn({ api, title, intro, onSignedIn, next, returned = null, go = (url) => location.assign(url), beforeCode, noCodeHint = NO_CODE_HINT }: SignInProps) {
   const [step, setStep] = useState<"email" | "code">("email");
   const [email, setEmail] = useState("");
   const [code, setCode] = useState("");
@@ -88,6 +97,7 @@ export function SignIn({ api, title, intro, onSignedIn, next, returned = null, g
     const address = email.trim();
     if (!/^[^\s@]+@[^\s@]+$/.test(address)) return setError("Enter your email address.");
     void run(async () => {
+      await beforeCode?.();
       await api.requestCode(address);
       setEmail(address);
       setCode("");
@@ -97,6 +107,7 @@ export function SignIn({ api, title, intro, onSignedIn, next, returned = null, g
 
   function resend() {
     void run(async () => {
+      await beforeCode?.();
       await api.requestCode(email);
       setCode("");
       setNotice("A new code is on its way.");
@@ -165,6 +176,7 @@ export function SignIn({ api, title, intro, onSignedIn, next, returned = null, g
         {problem}
         {notice === null ? null : <p role="status">{notice}</p>}
       </form>
+      <p className="hint">{noCodeHint}</p>
       <p>
         <button type="button" className="link" onClick={resend} disabled={busy}>
           Send a new code
