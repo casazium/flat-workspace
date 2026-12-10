@@ -3,7 +3,7 @@ import { Property } from "@workspace/schema";
 import { DocBuilder, safeHref, type LinkTarget } from "./build.ts";
 import { LIMITS } from "./limits.ts";
 import { basename, dirname, extension, normalizeImportPath, stem } from "./paths.ts";
-import { ParsePool } from "./pool.ts";
+import type { ParseRunner, PoolOptions } from "./workers.ts";
 import { because, type Reason } from "./reasons.ts";
 import { compareItems, Reporter } from "./report.ts";
 import { clean, decodeText, idOf, sha256 } from "./text.ts";
@@ -107,7 +107,7 @@ const overLimit = (entry: Entry): Reason | null => {
   return null;
 };
 
-async function parseAll(entries: readonly Entry[], workers: number, poolOptions: { deadlineMs?: number; memoryMb?: number }): Promise<Map<Entry, ParsedFile>> {
+async function parseAll(host: ImportHost, entries: readonly Entry[], workers: number, poolOptions: { deadlineMs?: number; memoryMb?: number }): Promise<Map<Entry, ParsedFile>> {
   const parsed = new Map<Entry, ParsedFile>();
   const jobs = entries.filter((e) => e.format !== null);
   const toRun: Entry[] = [];
@@ -117,7 +117,7 @@ async function parseAll(entries: readonly Entry[], workers: number, poolOptions:
     else toRun.push(entry);
   }
   if (toRun.length === 0) return parsed;
-  const pool = new ParsePool({ size: workers, ...poolOptions });
+  const pool = host.pool({ size: workers, ...poolOptions });
   // Results are admitted strictly in path order, so the output budget can't depend on which worker finished first.
   const results: (JobResult | undefined)[] = new Array(toRun.length);
   let nextJob = 0;
@@ -206,11 +206,17 @@ export function resolveRelative(from: string, href: string): { path: string; fra
 
 export type ImportOptions = { workers?: number; deadlineMs?: number; memoryMb?: number };
 
-/** Files in, intermediate form and report out (design sections 3 and 4). Never touches the network. */
-export async function importFiles(input: ImportInput, options: ImportOptions = {}): Promise<ImportBundle> {
+/**
+ * Where parsing runs: Node's worker threads (`./node.ts`) or a browser's Web Workers (`./browser.ts`). `memoryMb` is
+ * a limit only a host that can enforce it applies.
+ */
+export type ImportHost = { pool(options: PoolOptions & { memoryMb?: number }): ParseRunner };
+
+/** Files in, intermediate form and report out (design sections 3 and 4), on a host. Never touches the network. */
+export async function importWith(host: ImportHost, input: ImportInput, options: ImportOptions = {}): Promise<ImportBundle> {
   const reports: Reporter[] = [];
   const entries = admit(input, reports);
-  const parsed = await parseAll(entries, options.workers ?? 2, {
+  const parsed = await parseAll(host, entries, options.workers ?? 2, {
     ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
     ...(options.memoryMb === undefined ? {} : { memoryMb: options.memoryMb }),
   });

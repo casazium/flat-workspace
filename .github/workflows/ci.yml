@@ -128,7 +128,9 @@ jobs:
         with:
           fetch-depth: 0
       # The editor spike's browser benchmarks (in three browsers) only when the editor or the spike changed, or weekly.
-      - name: Decide whether the editor spike's benchmarks run
+      # Likewise the importer's parity test (Node against Chromium, WebKit and Firefox) when the importer, what it
+      # depends on or its browser build changed (docs/design/import-check.md, section 2).
+      - name: Decide whether the editor spike's benchmarks and the importer's parity test run
         id: scope
         env:
           EVENT: ${{ github.event_name }}
@@ -137,9 +139,12 @@ jobs:
         run: |
           bench=$(tools/ci/changed.sh '^(spikes/editor-bench/|packages/(editor|schema)/|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)')
           echo "bench=$bench" >> "$GITHUB_OUTPUT"
-          if [ "$bench" = true ]; then echo "browsers=chromium webkit firefox" >> "$GITHUB_OUTPUT"; else echo "browsers=chromium webkit" >> "$GITHUB_OUTPUT"; fi
+          parity=$(tools/ci/changed.sh '^(packages/(import|editor|schema)/|apps/web/(parity/|vite\.import\.ts$|playwright\.parity\.config\.ts$)|fixtures/open-formats/|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)')
+          echo "parity=$parity" >> "$GITHUB_OUTPUT"
+          if [ "$bench" = true ] || [ "$parity" = true ]; then echo "browsers=chromium webkit firefox" >> "$GITHUB_OUTPUT"; else echo "browsers=chromium webkit" >> "$GITHUB_OUTPUT"; fi
           echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
           if [ "$bench" = false ]; then echo "The editor and its spike didn't change; skipping the spike's benchmarks." >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$parity" = false ]; then echo "The importer and its browser build didn't change; skipping the parity test." >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: pnpm/action-setup@v6
       - uses: actions/setup-node@v7
         with:
@@ -180,6 +185,8 @@ jobs:
       - if: steps.scope.outputs.bench == 'true'
         run: pnpm --filter @spikes/editor-bench e2e
       - run: pnpm --filter @workspace/web e2e
+      - if: steps.scope.outputs.parity == 'true'
+        run: pnpm --filter @workspace/web parity
       # A failed run keeps its Playwright traces for a few days, so a failure on CI can be read rather than guessed.
       - if: failure()
         uses: actions/upload-artifact@v7

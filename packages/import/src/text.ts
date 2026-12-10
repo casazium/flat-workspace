@@ -1,6 +1,6 @@
-import { createHash } from "node:crypto";
+import { sha256 } from "#hash";
 
-export const sha256 = (data: string | Uint8Array): string => createHash("sha256").update(data).digest("hex");
+export { sha256 };
 
 /** Hash length-prefixed parts, so ("ab", "c") and ("a", "bc") differ. */
 export const idOf = (prefix: string, ...parts: (string | number)[]): string =>

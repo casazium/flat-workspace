@@ -2,7 +2,7 @@ import { parseDoc } from "@workspace/editor";
 import { describe, expect, it } from "vitest";
 import { because } from "./reasons.ts";
 import { safeHref } from "./build.ts";
-import { importFiles } from "./importer.ts";
+import { importFiles } from "./node.ts";
 import { LIMITS } from "./limits.ts";
 import { detectDelimiter, readCsv } from "./readers/csv.ts";
 import { inferColumn } from "./readers/infer.ts";
