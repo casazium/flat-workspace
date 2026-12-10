@@ -15,14 +15,16 @@ This page is for workspace owners and the people who review our product for them
 - **Private means private from owners and admins too.** Nobody else in the workspace receives a Private page: not in the sidebar, not by its address, and not by sharing it, since Private pages can't be shared or linked. Moving a shared page into Private stops its shares.
 - **Guests don't see other guests:** not in the member list, and not on a page, where two guests with the same shared page open never see each other's name or cursor.
 - **Guests can't make top-level pages**, and can't see the rest of the workspace by guessing a page's address: the server gives away nothing of a page that isn't shared with them, not even its title.
-- **Read-only links** need no account. A viewer sees the page live but sees nobody's presence, and nobody sees theirs. Links can be revoked one by one, or turned off for the whole workspace by an owner or admin. A link lasts as long as its maker's membership: when they leave, are removed or become a guest, their links stop working, unless the owner or admin removing them chooses to keep them.
+- **Databases follow the same rules as pages.** A database outside Private sections reaches every member, with its rows, properties, formulas and views. In a Private section it reaches nobody else, and no database outside can link to its rows. Shared with a guest, a database reaches them whole, at the share's level: its rows, its properties, the text of its formulas and its views.
+- **A guest gets no rows of a database that isn't shared with them, even through one that is.** A relation's links to it never reach them, and a rollup over it reads none of its rows, as if it had none. Results that only the whole workspace can decide come from our servers as fixed codes, with no names or values. They are: a formula that refers back to itself through databases the guest can't see, one that reads too many layers of other formulas, a piece that was deleted, and whether a rollup's target holds dates. A guest may learn that one of these exists beyond what they can see.
+- **Read-only links** need no account, and show a page's text only, never a database's rows. A viewer sees the page live but sees nobody's presence, and nobody sees theirs. Links can be revoked one by one, or turned off for the whole workspace by an owner or admin. A link lasts as long as its maker's membership: when they leave, are removed or become a guest, their links stop working, unless the owner or admin removing them chooses to keep them.
 
 ## What removing access does
 
 When you remove someone from a workspace, stop a share, lower someone from edit to view, revoke a link or turn links off:
 
 - **Open pages close or become read-only at once.** The server closes the affected connections as soon as the change is saved. Someone lowered from edit to view keeps the page open read-only. If they had typed something that wasn't saved yet, the app offers them that text to copy; it isn't saved to the page.
-- **The pages leave their devices.** The app keeps a copy of the workspace on each device, so it opens instantly and works offline. When the device next connects, the server tells it what it may no longer hold, and the app deletes those pages, their text and the people's names from the device. This also happens when the app was closed at the time: it deletes them the next time it opens and connects.
+- **The pages leave their devices,** and so do databases: their rows, values, links and formulas. The app keeps a copy of the workspace on each device, so it opens instantly and works offline. When the device next connects, the server tells it what it may no longer hold, and the app deletes those pages, their text, the databases' rows and the people's names from the device. This also happens when the app was closed at the time: it deletes them the next time it opens and connects.
 - **Signing in as someone else on the same browser** deletes the previous person's copies, except for edits they made in the last 30 days that never reached the server.
 
 ## What removing access can't do
@@ -37,4 +39,5 @@ A copy on someone's device can only be removed by that device. So there are limi
 ## Where to go next
 
 - [How removal and these limits were designed](design/m2-sync.md), and the decision behind them ([0006](decisions/0006-row-sync-powersync.md), condition 4).
-- [Which tests show each of these rules](design/m2-acceptance.md).
+- [Which tests show each of these rules](design/m2-acceptance.md), and [those for databases](design/m3-acceptance.md).
+- What a guest's formulas may learn: [decision 0053](decisions/0053-formula-graph-status.md) and [formula semantics](design/formula-semantics.md), section 12.

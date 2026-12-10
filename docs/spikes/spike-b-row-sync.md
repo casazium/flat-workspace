@@ -255,3 +255,45 @@ The tests also cover a bad value of each writable type, cells of formula, rollup
 4. **Row churn makes everyone's first sync slow until compaction.** Before compacting, a new device took 12 s to sync 100 rows: the spike's tests had truncated and reinserted rows until the workspace's member bucket held 1,097,787 operations, 513 MB, all of which a new device downloads. Compaction took 56 s and brought it to 30 ms. A database's rows share the workspace's bucket with its pages and members, so bulk row writes (an import, a type change converting every row, a large paste) cost every member of the workspace until the next compaction. PR 2 runs the compaction job (M2's, with defragmentation) after bulk row writes, not only on its schedule. A bucket per database would isolate the churn, but each would cost a parameter result per database, against the 1,000 a person may have (section 8, finding 6).
 
 **Limits.** One machine, Node client only, PowerSync and Postgres in Docker. The streams filter database tables by workspace alone, so a Private database's rows reach every member in the spike; PR 2 adds each table's scope and owner columns, as the plan says, and PR 6 tests them. No guests, relations, rollups, type conversions or views yet: those are PR 2 to PR 6.
+
+## 11. A 10,000-row database in the app (M3, PR 7, 2026-12-10)
+
+The M3 plan's target: **a 10,000-row database filters and sorts in under 200 ms**, in the browser on the real stack.
+
+**Harness.** `apps/web/bench/databases.bench.ts`, on the end-to-end stack, run with `pnpm --filter @workspace/web bench:databases`.
+- **The data.** A workspace holds two databases, made in Postgres as the server would hold them:
+  - **Projects:** 100 rows, with a number property.
+  - **Tasks:** 10,000 rows of ten properties: text, number, select, multi-select, date, checkbox, URL, a relation linking each task to a project, a rollup summing the projects' numbers through it, and a formula, `Points * 2 + IF(Done, 1, 0)`.
+- **Each run** is a new member joining from a fresh browser. Their first visit waits for the first sync and isn't timed.
+- **Timing.** Times are taken in Node, from the action until the page, polled on animation frames, shows its result: the table's row count (`aria-rowcount`) when it equals the expected number of matches, or the row that should sort first heading the table. The expected values are computed from the seed, so a wrong result never stops the clock; a bench with a wrong expected count times out.
+- **The measures:**
+  - **Open:** reopening Tasks from another database, until all 10,000 rows are counted and the first row's formula and rollup show their values.
+  - **Filter by select:** Status is Done, 2,000 rows.
+  - **Add a formula filter:** Score > 10,000, on top of the first.
+  - **Remove a filter,** then **the last filter**.
+  - **Sort by number,** then **by the formula**, descending.
+  - **Filter the sorted view.**
+
+**Setup.** As section 9: Chromium and WebKit (Playwright 1.65), PowerSync 1.29.1, Postgres 17, Apple M4 Pro, localhost. "Chromium 4×" throttles the page's CPU.
+
+**Results** (milliseconds, median / p95 of 5 runs, the first of 6 not counted):
+
+| Measure | Chromium | Chromium 4× | WebKit |
+| --- | --- | --- | --- |
+| Open, 10,000 rows with results | 189 / 193 | 312 / 329 | 185 / 221 |
+| Filter by select | 6 / 10 | 35 / 38 | 14 / 16 |
+| Add a formula filter | 10 / 10 | 36 / 39 | 15 / 17 |
+| Remove a filter | 35 / 37 | 154 / 190 | 44 / 49 |
+| Remove the last filter | 29 / 31 | 54 / 132 | 28 / 44 |
+| Sort by number | 17 / 19 | 65 / 71 | 24 / 26 |
+| Sort by formula | 15 / 16 | 63 / 68 | 22 / 34 |
+| Filter the sorted view | 8 / 8 | 39 / 64 | 18 / 23 |
+
+**Findings**
+
+1. **The target is met everywhere.** Every filter and sort shows its result in under 200 ms at the 95th percentile, throttled included: at most 49 ms in WebKit and 37 ms in Chromium.
+2. **Formulas aren't what costs time.** Filtering or sorting on the formula takes about as long as on a stored number. The view computes every row's results from the database's data (`computeDatabase`), apart from the filters and sorts (`applyView`), so a change to the view reuses them. So the formula warm pass ([its design](../design/formula-warm-pass.md), stage A) isn't built ([decision 0054](../decisions/0054-database-performance.md)).
+3. **Removing a filter is the slowest change,** 154 / 190 ms throttled. It isn't the row count: removing the last filter brings back more rows in less time (54 / 132 ms). Why it costs more hasn't been profiled. It is the measure closest to the target, so it is the one to watch as views gain features.
+4. **Opening the database** takes about 190 ms in Chromium and WebKit, and 312 ms throttled. This includes reading 10,000 rows and their 10,000 links from the device's SQLite and evaluating the formula and rollup for every row. The target doesn't cover opening, but a device four times slower is over 200 ms.
+
+**Limits.** One machine and localhost. Chromium's throttle doesn't reach PowerSync's worker, so it understates a slow phone's open time more than its filter and sort times, which run on the page. One view of one database; boards are drawn from the same filtered and sorted rows.
