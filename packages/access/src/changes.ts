@@ -1,7 +1,7 @@
 import { PageMap } from "./pagemap.ts";
 import { isWithin, pageAccess, subtree } from "./pages.ts";
 import { MAX_WORKSPACES_PER_USER, may, roleChange } from "./roles.ts";
-import type { Level, Link, Member, Page, Role, Scope, Share } from "./types.ts";
+import type { Level, Link, Member, Page, PageKind, Role, Scope, Share } from "./types.ts";
 import { OK, reject, type Verdict } from "./verdict.ts";
 import { roleOf, viewOf, type AccessView, type World } from "./view.ts";
 
@@ -18,6 +18,8 @@ export type NewPage = {
   readonly title: string;
   readonly icon?: string | null;
   readonly sortKey: string;
+  /** A page unless given: a database, or a row, whose parent must be a database. */
+  readonly kind?: PageKind;
 };
 
 export type Change =
@@ -49,9 +51,18 @@ function needEdit(view: AccessView, actor: string, pageId: string): Verdict {
   return access === "edit" ? OK : reject("forbidden", "you can view this page but not edit it");
 }
 
-/** Can `actor` put a page of `scope` in workspace `workspaceId` under `parentId` (null: at the top)? */
-function needParent(view: AccessView, actor: string, workspaceId: string, scope: Scope, parentId: string | null): Verdict {
+/**
+ * Can `actor` put a page of `scope` and `kind` in workspace `workspaceId` under `parentId` (null: at the top)? A row's
+ * parent is a database, and a database holds nothing but rows (M3).
+ */
+function needParent(view: AccessView, actor: string, workspaceId: string, scope: Scope, parentId: string | null, kind: PageKind = "page"): Verdict {
   const role = roleOf(view, workspaceId, actor);
+  if (kind === "row" && (parentId === null || view.page(parentId)?.kind !== "database")) {
+    return parentId !== null && pageAccess(view, actor, parentId) === "none" ? NOT_FOUND(parentId) : reject("invalid", "a row goes in a database");
+  }
+  if (kind !== "row" && parentId !== null && view.page(parentId)?.kind === "database" && pageAccess(view, actor, parentId) !== "none") {
+    return reject("invalid", "only rows go directly in a database");
+  }
   if (parentId === null) {
     if (scope === "workspace" && !may(role, "createTopLevel")) return reject("forbidden", "guests can't make top-level pages");
     return OK;
@@ -108,7 +119,9 @@ export function authorize(view: AccessView, actor: string, change: Change): Verd
       const role = roleOf(view, page.workspaceId, actor);
       if (role === undefined) return reject("not_found", "workspace not found");
       if (page.scope === "private" && !may(role, "privateSection")) return reject("forbidden", "guests have no Private section");
-      return needParent(view, actor, page.workspaceId, page.scope, page.parentId);
+      // Guests on shared databases arrive with M3 PR 6; until then they make neither databases nor rows.
+      if ((page.kind ?? "page") !== "page" && role === "guest") return reject("forbidden", "guests can't make databases or rows yet");
+      return needParent(view, actor, page.workspaceId, page.scope, page.parentId, page.kind);
     }
     case "updatePage": {
       const edit = needEdit(view, actor, change.id);
@@ -135,12 +148,14 @@ export function authorize(view: AccessView, actor: string, change: Change): Verd
       const page = view.page(change.id)!;
       if (page.trashedAt !== null) return reject("invalid", "restore the page before moving it");
       const scope = change.scope ?? page.scope;
+      // A row stays in its database: it moves only with it.
+      if (page.kind === "row" && (change.parentId !== page.parentId || scope !== page.scope)) return reject("invalid", "a row stays in its database");
       if (scope !== page.scope && !may(roleOf(view, page.workspaceId, actor), "privateSection")) return reject("forbidden", "guests have no Private section");
       if (scope === "private" && page.scope === "workspace") {
         const into = intoPrivate(view, actor, page.id);
         if (!into.ok) return into;
       }
-      const parent = needParent(view, actor, page.workspaceId, scope, change.parentId);
+      const parent = needParent(view, actor, page.workspaceId, scope, change.parentId, page.kind);
       if (!parent.ok) return parent;
       return change.parentId !== null && isWithin(view, change.parentId, page.id) ? reject("cycle", "a page can't move under itself") : OK;
     }
@@ -215,7 +230,19 @@ export function applyChange(world: World, actor: string, change: Change, now: st
   switch (change.kind) {
     case "createPage": {
       const p = change.page;
-      edits.set(p.id, { id: p.id, workspaceId: p.workspaceId, scope: p.scope, ownerId: p.scope === "private" ? actor : null, createdBy: actor, parentId: p.parentId, title: p.title, icon: p.icon ?? null, sortKey: p.sortKey, trashedAt: null });
+      edits.set(p.id, {
+        id: p.id,
+        workspaceId: p.workspaceId,
+        scope: p.scope,
+        ownerId: p.scope === "private" ? actor : null,
+        createdBy: actor,
+        parentId: p.parentId,
+        title: p.title,
+        icon: p.icon ?? null,
+        sortKey: p.sortKey,
+        trashedAt: null,
+        ...(p.kind === undefined || p.kind === "page" ? {} : { kind: p.kind }),
+      });
       break;
     }
     case "updatePage": {

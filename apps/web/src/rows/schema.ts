@@ -15,6 +15,8 @@ export const TABLES = {
     workspace_id: column.text,
     parent_id: column.text,
     scope: column.text,
+    // A page, a database or a row (M3 PR 2), fixed when it is made.
+    kind: column.text,
     title: column.text,
     icon: column.text,
     sort_key: column.text,
@@ -35,6 +37,24 @@ export const TABLES = {
   },
   // Read-only links (M2 PR 12a), revoked ones too. Their tokens' hashes are never sent to devices (see WRITE_ONLY).
   page_link: { page_id: column.text, workspace_id: column.text, created_by: column.text, created_at: column.text, revoked_at: column.text, last_viewed_at: column.text },
+  // Databases (M3 PR 2; docs/design/m3-databases.md). JSON columns are text on the device: a property, a view, and a
+  // row's cells keyed by property id, with what a type change set aside in `unconverted`.
+  database_property: { database_id: column.text, workspace_id: column.text, position: column.text, property: column.text },
+  formula_definition: {
+    database_id: column.text,
+    workspace_id: column.text,
+    language_version: column.integer,
+    source: column.text,
+    rev: column.integer,
+    disabled: column.integer,
+    updated_by: column.text,
+    updated_at: column.text,
+  },
+  database_view: { database_id: column.text, workspace_id: column.text, position: column.text, view: column.text },
+  row_values: { database_id: column.text, workspace_id: column.text, cells: column.text, unconverted: column.text },
+  relation_edge: { database_id: column.text, workspace_id: column.text, property_id: column.text, from_row: column.text, to_row: column.text },
+  // Formula sources of this person's that lost a race, for them alone; they dismiss them by deleting.
+  property_conflicts: { workspace_id: column.text, property_id: column.text, source: column.text, language_version: column.integer, base_rev: column.integer, created_at: column.text },
 } as const;
 
 /**
@@ -69,6 +89,13 @@ const OPTIONS = {
   guest_page: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "trashed_at"], by_page: ["page_id"], by_parent: ["workspace_id", "parent_id", "sort_key"] } },
   // Links are made and revoked on the device (M2 PR 12c).
   page_link: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_page: ["page_id"] } },
+  // Databases are written on the device (M3), each write with its metadata: a cell edit lists its properties in it.
+  database_property: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_database: ["database_id", "position"] } },
+  formula_definition: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_database: ["database_id"] } },
+  database_view: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_database: ["database_id", "position"] } },
+  row_values: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_database: ["database_id"] } },
+  relation_edge: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_database: ["database_id"], by_from: ["from_row"], by_to: ["to_row"] } },
+  property_conflicts: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_property: ["property_id"] } },
   unsaved: { localOnly: true },
 } as const;
 

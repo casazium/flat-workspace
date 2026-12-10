@@ -61,6 +61,9 @@ services:
       POWERSYNC_STORAGE_URL: postgresql://powersync_storage:${SERVICE_PASSWORD_64_POWERSYNCSTORAGE}@postgres:5432/powersync_storage
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: "4323"
+      # Written after bulk writes to databases, so powersync-compact compacts within a minute (M3 PR 2).
+      COMPACT_REQUEST_FILE: /var/lib/compact/requested
+    volumes: [compact_requests:/var/lib/compact]
     healthcheck:
       # /api/health answers 200 when the API is up and its database answers, and 503 when the database doesn't.
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4323/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
@@ -107,6 +110,9 @@ services:
     environment:
       <<: *powersync-env
       COMPACT_HOUR_UTC: "3"
+      # apps/server writes this after bulk writes to databases, and a compaction follows within a minute (M3 PR 2).
+      COMPACT_REQUEST_FILE: /var/lib/compact/requested
+    volumes: [compact_requests:/var/lib/compact]
 
   web:
     build: { context: ., dockerfile: deploy/staging/Dockerfile, target: proxy }
@@ -122,3 +128,4 @@ services:
 
 volumes:
   pgdata:
+  compact_requests:

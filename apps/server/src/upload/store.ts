@@ -1,6 +1,7 @@
 import { makeWorld, type GuestRow, type Link, type Member, type Page, type Share, type World } from "@workspace/access";
 import { notifyAccess } from "@workspace/db";
 import type pg from "pg";
+import type { DatabaseTable } from "./parse.ts";
 
 /**
  * The upload's reads and writes (M2 PR 8a). Under the workspaces' access locks, `loadWorld` reads everything access is
@@ -13,7 +14,7 @@ import type pg from "pg";
 const ISO = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
 
 const PAGE_COLUMNS = `id, workspace_id AS "workspaceId", scope, owner_id AS "ownerId", created_by AS "createdBy", parent_id AS "parentId",
-  title, icon, sort_key AS "sortKey", ${ISO("trashed_at")} AS "trashedAt"`;
+  title, icon, sort_key AS "sortKey", ${ISO("trashed_at")} AS "trashedAt", kind`;
 const GUEST_COLUMNS = `user_id AS "userId", page_id AS "pageId", workspace_id AS "workspaceId", level, title, icon, parent_id AS "parentId",
   sort_key AS "sortKey", ${ISO("trashed_at")} AS "trashedAt"`;
 
@@ -29,12 +30,18 @@ export async function scopeOf(
   pageIds: readonly string[],
   workspaceIds: readonly string[],
   linkIds: readonly string[] = [],
+  databaseRows: ReadonlyArray<readonly [DatabaseTable, string]> = [],
 ): Promise<{ workspaces: string[]; taken: Set<string> }> {
+  // Rows of a database's tables, by table: the names are the parser's, never the client's.
+  const byTable = new Map<DatabaseTable, string[]>();
+  for (const [table, id] of databaseRows) byTable.set(table, [...(byTable.get(table) ?? []), id]);
+  const tables = [...byTable.keys()].sort();
+  const more = tables.map((t, i) => ` UNION ALL SELECT NULL, workspace_id FROM app.${t} WHERE id = ANY($${i + 4})`).join("");
   const { rows } = await db.query<{ id: string | null; workspace_id: string }>(
     `SELECT p.id, p.workspace_id FROM app.page p WHERE p.id = ANY($1)
      UNION ALL SELECT NULL, w FROM unnest($2::text[]) AS w
-     UNION ALL SELECT NULL, l.workspace_id FROM app.page_link l WHERE l.id = ANY($3)`,
-    [pageIds, workspaceIds, linkIds],
+     UNION ALL SELECT NULL, l.workspace_id FROM app.page_link l WHERE l.id = ANY($3)${more}`,
+    [pageIds, workspaceIds, linkIds, ...tables.map((t) => byTable.get(t))],
   );
   const taken = new Set(rows.flatMap((r) => (r.id === null ? [] : [r.id])));
   const candidates = [...new Set(rows.map((r) => r.workspace_id))];
@@ -53,6 +60,9 @@ export async function lockWorkspaces(db: pg.ClientBase, workspaces: readonly str
 }
 
 /** Every row access is decided from in these workspaces. */
+/** Plain pages carry no kind in `packages/access`, as before M3. */
+const withKind = ({ kind, ...page }: Page): Page => (kind === undefined || kind === "page" ? page : { ...page, kind });
+
 export async function loadWorld(db: pg.ClientBase, workspaces: readonly string[]): Promise<World> {
   if (workspaces.length === 0) return makeWorld();
   const [pages, members, shares, links, linksOff] = await Promise.all([
@@ -70,7 +80,7 @@ export async function loadWorld(db: pg.ClientBase, workspaces: readonly string[]
     ),
     db.query<{ id: string }>("SELECT id FROM app.workspace WHERE id = ANY($1) AND NOT links_enabled", [workspaces]),
   ]);
-  return makeWorld({ pages: pages.rows, members: members.rows, shares: shares.rows, links: links.rows, linksOff: linksOff.rows.map((r) => r.id) });
+  return makeWorld({ pages: pages.rows.map(withKind), members: members.rows, shares: shares.rows, links: links.rows, linksOff: linksOff.rows.map((r) => r.id) });
 }
 
 /** Which of these link ids and token hashes are stored already, in any workspace. */
@@ -129,10 +139,11 @@ const pageJson = (p: Page) => ({
   icon: p.icon,
   sort_key: p.sortKey,
   trashed_at: p.trashedAt,
+  kind: p.kind ?? "page",
 });
 
-const COLUMNS = "id, workspace_id, scope, owner_id, created_by, parent_id, title, icon, sort_key, trashed_at";
-const RECORD = `id text, workspace_id text, scope text, owner_id text, created_by text, parent_id text, title text, icon text, sort_key text, trashed_at timestamptz`;
+const COLUMNS = "id, workspace_id, scope, owner_id, created_by, parent_id, title, icon, sort_key, trashed_at, kind";
+const RECORD = `id text, workspace_id text, scope text, owner_id text, created_by text, parent_id text, title text, icon text, sort_key text, trashed_at timestamptz, kind text`;
 
 /** Writes what changed, and tells apps/sync which pages to check again, in the caller's transaction. */
 export async function flush(db: pg.ClientBase, f: Flush): Promise<{ statements: number }> {

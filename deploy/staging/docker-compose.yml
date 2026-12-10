@@ -55,6 +55,9 @@ services:
       POWERSYNC_STORAGE_URL: postgresql://powersync_storage:${POWERSYNC_STORAGE_PASSWORD}@postgres:5432/powersync_storage
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: "4323"
+      # Written after bulk writes to databases, so powersync-compact compacts within a minute (M3 PR 2).
+      COMPACT_REQUEST_FILE: /var/lib/compact/requested
+    volumes: [compact_requests:/var/lib/compact]
 
   # Readies the database for PowerSync, once per start: migrates, gives powersync_role its login and makes PowerSync's
   # storage role and database (packages/db/src/powersync.ts). Every step can run again.
@@ -96,6 +99,9 @@ services:
     environment:
       <<: *powersync-env
       COMPACT_HOUR_UTC: "3"
+      # apps/server writes this after bulk writes to databases, and a compaction follows within a minute (M3 PR 2).
+      COMPACT_REQUEST_FILE: /var/lib/compact/requested
+    volumes: [compact_requests:/var/lib/compact]
 
   proxy:
     build: { context: ../.., dockerfile: deploy/staging/Dockerfile, target: proxy }
@@ -110,5 +116,6 @@ services:
 
 volumes:
   pgdata:
+  compact_requests:
   caddy_data:
   caddy_config:

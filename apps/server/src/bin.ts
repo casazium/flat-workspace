@@ -1,6 +1,6 @@
 import { migrate, newPool } from "@workspace/db";
 import { buildApp } from "./app.ts";
-import { startStorageJobs } from "./compaction.ts";
+import { requestCompaction, startStorageJobs } from "./compaction.ts";
 import { readConfig } from "./config.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
 import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
@@ -15,7 +15,10 @@ if (config.mail.kind === "file") console.log(`server: sign-in codes are written 
 if (config.google === null) console.log("server: Google sign-in is off (no GOOGLE_CLIENT_ID)");
 // PowerSync's storage, measured and defragmented around its nightly compaction (compaction.ts), when it's given.
 const storagePool = config.powersyncStorageUrl === null ? null : newPool(config.powersyncStorageUrl, 2);
-const storageJobs = storagePool === null ? null : startStorageJobs(pool, storagePool);
+// After bulk writes to databases, the server asks the compactor to run by writing a file the two share (M3 PR 2).
+const compactFile = config.compactRequestFile;
+const storageJobs =
+  storagePool === null ? null : startStorageJobs(pool, storagePool, compactFile === null ? {} : { compact: () => requestCompaction(compactFile) });
 if (storageJobs === null) console.log("server: PowerSync's storage isn't measured (no POWERSYNC_STORAGE_URL)");
 if (config.mail.kind === "off") console.warn("server: sign-in mail is off (no POSTMARK_SERVER_TOKEN); accounts can't sign in by code");
 const app = buildApp({
@@ -29,6 +32,7 @@ const app = buildApp({
   mail,
   google: config.google,
   storageHealth: () => storageJobs?.latest() ?? null,
+  onRowsWritten: (rows) => storageJobs?.rowsWritten(rows),
 });
 await app.listen({ host: config.host, port: config.port });
 console.log(`server: listening on http://${config.host}:${config.port}${config.production ? "" : " (development)"}`);

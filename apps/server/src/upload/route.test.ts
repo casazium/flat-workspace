@@ -19,8 +19,10 @@ const ORIGIN = "http://localhost:5173";
 const mail = memoryTransport();
 let app: FastifyInstance;
 const WS = "w_route";
+/** What the route reported of each upload's writes to databases (compaction.ts, M3 PR 2). */
+const written: number[] = [];
 beforeAll(async () => {
-  app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail });
+  app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, onRowsWritten: (n) => void written.push(n) });
   await ensureWorkspace(pool, WS, "Route");
 });
 afterAll(async () => {
@@ -63,6 +65,23 @@ const op = (o: Record<string, unknown>) => ({ table: "page", metadata: JSON.stri
 const newPage = (id: string, extra: Record<string, unknown> = {}) => op({ op: "PUT", id, data: { workspace_id: WS, sort_key: "a", title: id, ...extra } });
 
 describe("positive", () => {
+  it("reports each upload's applied writes to databases' rows, for a compaction after bulk writes", async () => {
+    const me = await signedIn("member");
+    written.length = 0;
+    const res = await me.call("POST", "/api/sync/upload", {
+      installId: "d_rows",
+      ops: [
+        newPage("r_db", { kind: "database" }),
+        newPage("r_row1", { kind: "row", parent_id: "r_db" }),
+        op({ op: "PUT", table: "row_values", id: "r_row1", data: { database_id: "r_db", cells: "{}" } }),
+        // Refused: a row's values in a database that isn't there. Not counted.
+        op({ op: "PUT", table: "row_values", id: "r_row2", data: { database_id: "r_none", cells: "{}" } }),
+      ],
+    });
+    expect(res.json().results.map((r: { status: string }) => r.status)).toEqual(["applied", "applied", "applied", "rejected:not_found"]);
+    expect(written).toEqual([2]);
+  });
+
   it("answers a member's upload with one result per operation", async () => {
     const me = await signedIn("member");
     const res = await me.call("POST", "/api/sync/upload", { installId: "d1", ops: [newPage("r_one"), op({ op: "PATCH", id: "r_one", data: { title: "renamed" } })] });
@@ -82,6 +101,13 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("reports nothing for an upload that writes no database rows", async () => {
+    const me = await signedIn("member");
+    written.length = 0;
+    expect((await me.call("POST", "/api/sync/upload", { installId: "d_plain", ops: [newPage("r_plain")] })).statusCode).toBe(200);
+    expect(written).toEqual([]);
+  });
+
   it("answers 401 without a session, whatever the body", async () => {
     const res = await app.inject({ method: "POST", url: "/api/sync/upload", payload: { installId: "d1", ops: [newPage("r_anon")] } });
     expect(res.statusCode).toBe(401);

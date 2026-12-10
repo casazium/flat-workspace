@@ -1,4 +1,4 @@
-import { ROLES, type Change, type Code, type Level, type Page, type Role } from "@workspace/access";
+import { ROLES, type Change, type Code, type Level, type Page, type PageKind, type Role } from "@workspace/access";
 import type { Op } from "./parse.ts";
 
 /**
@@ -22,7 +22,8 @@ export class Refusal extends Error {
 
 const invalid = (message: string) => new Refusal("invalid", message);
 
-const PAGE_COLUMNS = new Set(["workspace_id", "parent_id", "scope", "title", "icon", "sort_key", "trashed_at"]);
+const PAGE_COLUMNS = new Set(["workspace_id", "parent_id", "scope", "title", "icon", "sort_key", "trashed_at", "kind"]);
+const KINDS: readonly PageKind[] = ["page", "database", "row"];
 /** Columns of a guest row that the server derives; a guest's device sends them back unchanged, so they're ignored. */
 const DERIVED = new Set(["user_id", "page_id", "level"]);
 const ID = /^\S{1,200}$/;
@@ -49,6 +50,11 @@ function parent(value: unknown): string | null {
   if (value === null) return null;
   if (typeof value !== "string" || !ID.test(value)) throw invalid("a parent is a page id, or none");
   return value;
+}
+
+function kind(value: unknown): PageKind {
+  if (!KINDS.includes(value as PageKind)) throw invalid("a page is a page, a database or a row");
+  return value as PageKind;
 }
 
 function scope(value: unknown): "workspace" | "private" {
@@ -119,6 +125,7 @@ export function toChanges(actor: string, op: Op, current: Page | undefined): Cha
           title: title(data["title"] ?? null),
           icon: icon(data["icon"] ?? null),
           sortKey: sortKey(data["sort_key"]),
+          ...(data["kind"] === undefined || data["kind"] === null ? {} : { kind: kind(data["kind"]) }),
         },
       },
     ];
@@ -127,6 +134,7 @@ export function toChanges(actor: string, op: Op, current: Page | undefined): Cha
   // A PATCH. The page must exist for the writer; authorize says not_found in the same words whatever the reason.
   if (current === undefined) return [{ kind: "updatePage", id: pageId, title: "" }];
   if ("workspace_id" in data && data["workspace_id"] !== current.workspaceId) throw invalid("a page can't change workspace");
+  if ("kind" in data && kind(data["kind"]) !== (current.kind ?? "page")) throw invalid("a page's kind is fixed when it is made");
   const changes: Change[] = [];
   const trash = "trashed_at" in data ? data["trashed_at"] !== null : undefined;
   if (trash === false && current.trashedAt !== null) changes.push({ kind: "restorePage", id: pageId });

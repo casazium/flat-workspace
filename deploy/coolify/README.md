@@ -28,7 +28,7 @@ Both services run the database migrations when they start; a lock keeps them fro
 2. Make an invite (next section) and open its link.
 3. Open a page and type. The status should go to **Saved**. If it stays at "Connecting…", Coolify's proxy isn't passing the `/sync` WebSocket through: check the proxy logs in Coolify.
 4. Open `/powersync/probes/liveness` on the domain. It should answer with JSON. A sign-in page instead means Caddy isn't routing `/powersync/` (check the **web** service's logs); a 502 means PowerSync isn't up (check the **powersync-setup** and **powersync** logs).
-5. Open `/api/health`. It should answer `"ok": true` with a `powersync` figure; `opsPerRow` should stay near 1 from day to day. To compact now, run `/usr/local/bin/powersync.sh compact` in the **powersync-compact** container.
+5. Open `/api/health`. It should answer `"ok": true` with a `powersync` figure; `opsPerRow` should stay near 1 from day to day. To compact now, run `/usr/local/bin/powersync.sh compact` in the **powersync-compact** container. After bulk writes to databases (more than 1,000 rows), the server asks for a compaction through a file on the `compact_requests` volume, and one follows within a minute ([decision 0047](../../docs/decisions/0047-database-storage-and-writes.md)).
 
 ## Invite a partner and seed demo pages
 

@@ -38,3 +38,4 @@ Building it turned up how much defragmentation matters. Compaction folds a bucke
 - The schedule is by clock (02:30, 03:00, 04:00 UTC). If a deployment changes `COMPACT_HOUR_UTC`, it must move the server's times too; they are constants in `compaction.ts` today.
 - `GET /api/health` is public and shows storage totals. On staging that's acceptable. Before production, decide whether to put it behind the proxy's allowlist.
 - 13 mutations of the module were each caught by its tests.
+- Amended by [decision 0047](0047-database-storage-and-writes.md) (M3 PR 2): after more than 1,000 writes to databases, the server defragments five minutes later and asks for a compaction through a file shared with `powersync-compact`, which compacts within a minute, besides the nightly run.

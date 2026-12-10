@@ -13,8 +13,15 @@ export type OpKind = "PUT" | "PATCH" | "DELETE";
  * Shares and memberships (M2 PR 8b) are rows too, named `user_id:page_id` and `user_id:workspace_id`. So are
  * read-only links (`page_link`) and the workspace's switch for them (`workspace.links_enabled`), from M2 PR 12a.
  */
-export type Table = "page" | "guest_page" | "page_share" | "workspace_member" | "page_link" | "workspace";
-export const TABLES: readonly Table[] = ["page", "guest_page", "page_share", "workspace_member", "page_link", "workspace"];
+/**
+ * A database's tables (M3 PR 2, databases.ts): its properties, formula sources, views, rows' values and the edges
+ * between rows. A row is also a `page` of kind `row`. Conflicts kept for their author can only be dismissed.
+ */
+export type DatabaseTable = "database_property" | "formula_definition" | "database_view" | "row_values" | "relation_edge" | "property_conflicts";
+export const DATABASE_TABLES: readonly DatabaseTable[] = ["database_property", "formula_definition", "database_view", "row_values", "relation_edge", "property_conflicts"];
+export type Table = "page" | "guest_page" | "page_share" | "workspace_member" | "page_link" | "workspace" | DatabaseTable;
+export const TABLES: readonly Table[] = ["page", "guest_page", "page_share", "workspace_member", "page_link", "workspace", ...DATABASE_TABLES];
+export const isDatabaseTable = (table: Table): table is DatabaseTable => (DATABASE_TABLES as readonly string[]).includes(table);
 export type Op = {
   op: OpKind;
   table: Table;
@@ -28,6 +35,15 @@ export type Op = {
    * carries no columns, so this rides in the metadata, and counts in the hash.
    */
   keepLinks?: string[];
+  /**
+   * A `row_values` PATCH: the properties whose cells it changed. PowerSync sends the whole `cells` object, so the
+   * server applies only these keys, and two people's edits to different cells of a row both survive (decision 0046).
+   */
+  props?: string[];
+  /** A formula definition edit: the `rev` the device saw (formula-write-contract.md §3). */
+  baseRev?: number;
+  /** A formula definition edit: the device's previous queued write to the same definition, whose revision it continues. */
+  afterOpId?: string;
   /** sha-256 of the operation's canonical JSON without its metadata, but with keepLinks: a retry must send the same operation. */
   hash: string;
 };
@@ -55,15 +71,44 @@ export function canonical(value: unknown): string {
   return JSON.stringify(value) ?? "null";
 }
 
-export const hashOp = (op: { op: string; table: string; id: string; data: unknown; keepLinks?: readonly string[] }): string =>
+type Hashed = { op: string; table: string; id: string; data: unknown; keepLinks?: readonly string[]; props?: readonly string[]; baseRev?: number; afterOpId?: string };
+const EXTRA = ["keepLinks", "props", "baseRev", "afterOpId"] as const;
+
+/** Metadata that changes an operation's meaning counts in its hash, and only when present, so M2's hashes are unchanged. */
+export const hashOp = (op: Hashed): string =>
   createHash("sha256")
-    .update(canonical({ op: op.op, table: op.table, id: op.id, data: op.data, ...(op.keepLinks === undefined ? {} : { keepLinks: op.keepLinks }) }))
+    .update(canonical({ op: op.op, table: op.table, id: op.id, data: op.data, ...Object.fromEntries(EXTRA.flatMap((k) => (op[k] === undefined ? [] : [[k, op[k]]]))) }))
     .digest("hex");
 
 /** At most this many links kept in one removal: more than a person would choose one by one. */
 export const MAX_KEEP_LINKS = 1_000;
+/** At most this many properties in a database (M3 question 4), so at most this many in one cell edit's `props`. */
+export const MAX_PROPS = 200;
 
-function metadata(raw: unknown, at: string): { opId: string; createdAt: number; keepLinks?: string[] } {
+type Meta = { opId: string; createdAt: number; keepLinks?: string[]; props?: string[]; baseRev?: number; afterOpId?: string };
+
+/** The database metadata fields, each checked when present. */
+function databaseMeta(m: Record<string, unknown>, opId: string, at: string): Pick<Meta, "props" | "baseRev" | "afterOpId"> {
+  const out: Pick<Meta, "props" | "baseRev" | "afterOpId"> = {};
+  const { props, baseRev, afterOpId } = m;
+  if (props !== undefined) {
+    if (!Array.isArray(props) || props.length === 0 || props.length > MAX_PROPS || !props.every((p) => typeof p === "string" && ID.test(p)) || new Set(props).size !== props.length) {
+      throw new BadRequest(`${at}: metadata.props must list 1 to ${MAX_PROPS} different property ids`);
+    }
+    out.props = props as string[];
+  }
+  if (baseRev !== undefined) {
+    if (typeof baseRev !== "number" || !Number.isSafeInteger(baseRev) || baseRev < 0) throw new BadRequest(`${at}: metadata.baseRev must be a revision`);
+    out.baseRev = baseRev;
+  }
+  if (afterOpId !== undefined) {
+    if (typeof afterOpId !== "string" || !ID.test(afterOpId) || afterOpId === opId) throw new BadRequest(`${at}: metadata.afterOpId must name another operation`);
+    out.afterOpId = afterOpId;
+  }
+  return out;
+}
+
+function metadata(raw: unknown, at: string): Meta {
   if (typeof raw !== "string") throw new BadRequest(`${at}: metadata is required`);
   let parsed: unknown;
   try {
@@ -71,14 +116,16 @@ function metadata(raw: unknown, at: string): { opId: string; createdAt: number; 
   } catch {
     throw new BadRequest(`${at}: metadata must be JSON`);
   }
-  const { opId, createdAt, keepLinks } = (parsed ?? {}) as { opId?: unknown; createdAt?: unknown; keepLinks?: unknown };
+  const m = (parsed !== null && typeof parsed === "object" ? parsed : {}) as Record<string, unknown>;
+  const { opId, createdAt, keepLinks } = m;
   if (typeof opId !== "string" || !ID.test(opId)) throw new BadRequest(`${at}: metadata.opId is required`);
   if (typeof createdAt !== "number" || !Number.isSafeInteger(createdAt) || createdAt < 0) throw new BadRequest(`${at}: metadata.createdAt must be a time in ms`);
-  if (keepLinks === undefined) return { opId, createdAt };
+  const extra = databaseMeta(m, opId, at);
+  if (keepLinks === undefined) return { opId, createdAt, ...extra };
   if (!Array.isArray(keepLinks) || keepLinks.length > MAX_KEEP_LINKS || !keepLinks.every((id) => typeof id === "string" && ID.test(id)) || new Set(keepLinks).size !== keepLinks.length) {
     throw new BadRequest(`${at}: metadata.keepLinks must be at most ${MAX_KEEP_LINKS} different link ids`);
   }
-  return { opId, createdAt, keepLinks: keepLinks as string[] };
+  return { opId, createdAt, keepLinks: keepLinks as string[], ...extra };
 }
 
 /** Parses a request body. Throws BadRequest for anything malformed. */
@@ -101,10 +148,14 @@ export function parseUpload(body: unknown): Upload {
     if (typeof o.id !== "string" || !ID.test(o.id)) throw new BadRequest(`${at}: id is malformed`);
     const data = o.data ?? {};
     if (typeof data !== "object" || data === null || Array.isArray(data)) throw new BadRequest(`${at}: data must be an object`);
-    const { opId, createdAt, keepLinks } = metadata(o.metadata, at);
+    const { opId, createdAt, ...extra } = metadata(o.metadata, at);
     if (seen.has(opId)) throw new BadRequest(`${at}: opId ${opId} appears twice`);
     seen.add(opId);
-    const op = { op: kind as OpKind, table: table as Table, id: o.id, data: data as Record<string, unknown>, ...(keepLinks === undefined ? {} : { keepLinks }) };
+    if (extra.props !== undefined && !(table === "row_values" && kind === "PATCH")) throw new BadRequest(`${at}: metadata.props is for cell edits`);
+    if ((extra.baseRev !== undefined || extra.afterOpId !== undefined) && !(table === "formula_definition" && kind === "PATCH")) {
+      throw new BadRequest(`${at}: metadata.baseRev and afterOpId are for formula edits`);
+    }
+    const op = { op: kind as OpKind, table: table as Table, id: o.id, data: data as Record<string, unknown>, ...extra };
     return { ...op, opId, createdAt, hash: hashOp(op) };
   });
   return { installId, ops: parsed };
