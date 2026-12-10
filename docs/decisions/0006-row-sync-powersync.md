@@ -47,3 +47,7 @@ Condition 6 is met. `@powersync/web` 2.7.1 was measured in Chromium and WebKit o
 ## Amendment (2026-12-06): defragmentation and stream limits
 
 M2's PR 2 ([spike log, section 8](../spikes/spike-b-row-sync.md)) adds to condition 1. Compaction folds a bucket's history only from its start, so churn behind a row that never changes survives it: 800,000 operations stayed until the unchanged rows were rewritten. Production schedules **defragmentation** (rewriting the rows of buckets whose operations far outnumber their rows) as well as compaction. The same spike found that a user over PowerSync's 1,000 parameter-query results receives nothing at all. M2's streams therefore cost one result per workspace, and memberships are capped below the limit ([m2-sync.md](../design/m2-sync.md)). The decision stands.
+
+## Amendment (2026-12-10): the app at 10,000 pages
+
+M2's PR 14d measured the app itself on the real stack ([spike log, section 9](../spikes/spike-b-row-sync.md)): a new member's device lists 10,000 pages within 0.8–1.5 s, reopens them in 0.25–0.7 s, and a rename shows in 0.23–0.49 s. The decision stands. Two conditions are added. First, every stream query filters on the table's own columns, never through a join, since a join costs a parameter result per joined row ([decision 0044](0044-share-workspace.md)). Second, the device's queries must be able to use the local indexes on PowerSync's JSON views: a recursive step must name the workspace and start from the rows found so far, and `scale.test.ts` checks the plans.

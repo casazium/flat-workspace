@@ -9,7 +9,7 @@ import { LINK_AUDIENCE, TokenError, verifyToken } from "@workspace/tokens";
 import { CorruptPage, isValid, repair } from "./repair.ts";
 import { acquire, append, compact, createBody, Fenced, load, PageNotFound, recordRepair } from "./store.ts";
 import { listenForAccess, type NoticeListener } from "./notices.ts";
-import { keepPresenceFromUserless } from "./presence.ts";
+import { keepPresenceFromUserless, noteClient } from "./presence.ts";
 import { PageWriter } from "./writer.ts";
 import type { AccessNotice } from "@workspace/db";
 import type { LinkLevel } from "./access.ts";
@@ -46,6 +46,11 @@ export type ServerOptions = {
    * audience.
    */
   linkAccess?: (linkId: string, pageId: string) => LinkLevel | Promise<LinkLevel>;
+  /**
+   * Whether the user is a guest in the page's workspace (M2 PR 14d): a guest is sent no other guest's presence.
+   * Without it, nobody is taken for a guest.
+   */
+  isGuest?: (userId: string, pageId: string) => boolean | Promise<boolean>;
   /** At most this many link viewers on one page at once; more are refused with TOO_MANY. */
   maxLinkViewers?: number;
   port?: number;
@@ -80,7 +85,11 @@ export type ServerOptions = {
  * that applied to this user and page when access was last checked. A changed generation closes the connection; a
  * changed stamp checks access again.
  */
-type Context = { userId?: string; name?: string; exp?: number; generation?: number; stamp?: number; linkId?: string; root?: string | null };
+/**
+ * `guest` says the user is a guest in the page's workspace, and `clientId` is the Yjs client the connection publishes
+ * presence for: both decide what presence it is sent (presence.ts).
+ */
+type Context = { userId?: string; name?: string; exp?: number; generation?: number; stamp?: number; linkId?: string; root?: string | null; guest?: boolean; clientId?: number };
 
 /** A brand-new body: an empty Yjs document, which reads as a page with one empty paragraph. */
 const EMPTY_BODY = Y.encodeStateAsUpdate(new Y.Doc());
@@ -149,6 +158,7 @@ export async function startPageServer(options: ServerOptions) {
   let allNotices = 0;
   const stampFor = (context: Context, pageId: string) => (context.linkId !== undefined ? allNotices : stampOf(context.userId as string, pageId));
   const linkLevel = options.linkAccess;
+  const guestOf = async (userId: string, pageId: string) => (options.isGuest === undefined ? false : (await options.isGuest(userId, pageId)) === true);
   /** The connection's level on a page now: its user's, or its link's. */
   async function levelFor(context: Context, pageId: string): Promise<Access> {
     if (context.linkId === undefined) return access({ userId: context.userId as string }, pageId);
@@ -168,6 +178,12 @@ export async function startPageServer(options: ServerOptions) {
     const check = (async () => {
       const level = await levelFor(connection.context, pageId);
       if (level !== "edit" && level !== "view") return closing(REVOKED, "access revoked");
+      // A role may have changed with the notice: a member made a guest stops seeing other guests, and the reverse.
+      if (connection.context.linkId === undefined) {
+        const guest = await guestOf(connection.context.userId as string, pageId);
+        connection.context.guest = guest;
+        if (connection.context.clientId !== undefined) noteClient(connection.document, connection.context.clientId, guest);
+      }
       if ((level === "view") !== connection.readOnly) return closing(LEVEL_CHANGED, level === "view" ? "access changed to view only" : "access changed to edit");
       return null;
     })();
@@ -355,7 +371,8 @@ export async function startPageServer(options: ServerOptions) {
       const level = await access({ userId: claims.sub }, documentName);
       if (level !== "edit" && level !== "view") throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
       connectionConfig.readOnly = level === "view";
-      return { userId: claims.sub, name: claims.name, exp: claims.exp, generation: seen, stamp };
+      const guest = await guestOf(claims.sub, documentName);
+      return { userId: claims.sub, name: claims.name, exp: claims.exp, generation: seen, stamp, guest };
     },
 
     async onLoadDocument({ document, documentName }) {
@@ -533,7 +550,12 @@ export async function startPageServer(options: ServerOptions) {
       }
       for (const [clientId, state] of states) {
         const own = presenceOwner.get(connection) ?? clientId;
-        presenceOwner.set(connection, own);
+        if (!presenceOwner.has(connection)) {
+          presenceOwner.set(connection, own);
+          // Recorded before the state is applied and sent on, so no guest is ever sent it.
+          connection.context.clientId = own;
+          noteClient(connection.document, own, connection.context.guest === true);
+        }
         if (clientId !== own) {
           states.delete(clientId);
           continue;

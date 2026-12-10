@@ -1,0 +1,40 @@
+# Security: who sees what, and what removing access does
+
+This page is for workspace owners and the people who review our product for them. It says what the workspace shows to whom, and what happens on people's devices when access is taken away, including what we can't take back. The rules are enforced on our servers. The app only shows what the server has already decided.
+
+## Who sees what
+
+| Role | Sees | Can change |
+| --- | --- | --- |
+| Owner, admin | Every page outside other people's Private sections; everyone in the workspace; the workspace's read-only links | Everything they see; members, roles and invites; links for the whole workspace |
+| Member | Every page outside other people's Private sections; everyone in the workspace | Pages they see; links to pages they can edit |
+| Guest | Only the pages shared with them and the pages inside those; the workspace's owners, admins and members, never other guests | Shared pages at the level of the share: view or edit |
+| Anyone with a read-only link | The linked page and the pages inside it, read-only | Nothing |
+
+- **Every member sees every page outside Private sections.** There are no team-only areas yet. Put a page in your **Private** section to keep it to yourself.
+- **Private means private from owners and admins too.** Nobody else in the workspace receives a Private page: not in the sidebar, not by its address, and not by sharing it, since Private pages can't be shared or linked. Moving a shared page into Private stops its shares.
+- **Guests don't see other guests:** not in the member list, and not on a page, where two guests with the same shared page open never see each other's name or cursor.
+- **Guests can't make top-level pages**, and can't see the rest of the workspace by guessing a page's address: the server gives away nothing of a page that isn't shared with them, not even its title.
+- **Read-only links** need no account. A viewer sees the page live but sees nobody's presence, and nobody sees theirs. Links can be revoked one by one, or turned off for the whole workspace by an owner or admin. A link lasts as long as its maker's membership: when they leave, are removed or become a guest, their links stop working, unless the owner or admin removing them chooses to keep them.
+
+## What removing access does
+
+When you remove someone from a workspace, stop a share, lower someone from edit to view, revoke a link or turn links off:
+
+- **Open pages close or become read-only at once.** The server closes the affected connections as soon as the change is saved. Someone lowered from edit to view keeps the page open read-only. If they had typed something that wasn't saved yet, the app offers them that text to copy; it isn't saved to the page.
+- **The pages leave their devices.** The app keeps a copy of the workspace on each device, so it opens instantly and works offline. When the device next connects, the server tells it what it may no longer hold, and the app deletes those pages, their text and the people's names from the device. This also happens when the app was closed at the time: it deletes them the next time it opens and connects.
+- **Signing in as someone else on the same browser** deletes the previous person's copies, except for edits they made in the last 30 days that never reached the server.
+
+## What removing access can't do
+
+A copy on someone's device can only be removed by that device. So there are limits, and we would rather state them than hide them:
+
+1. **A device that never connects again keeps what it had.** If someone removed from your workspace never opens the app online again, or copies the files off their device, their copy stays with them. We can't reach into a device that doesn't connect. Treat anything a person could see as something they may keep.
+2. **Removal waits for the device's unsaved changes.** A device sends its own unsaved changes before it accepts anything new from the server, including the instruction to delete what it may no longer see. Changes the server refuses don't hold it up: the device tries a change the server won't accept three times, then sets it aside in its **Couldn't save** list and moves on. But while the device can't reach the server at all, or while its session has expired and nobody has signed in again, its changes wait, and so does the removal.
+3. **A read-only link's viewer keeps what is already on their screen.** Revoking a link closes the page in their browser, but anything they already saw, copied or saved stays with them.
+4. **Text someone typed but couldn't save** after losing edit access is shown back to them on their own screen, so their work isn't lost. It never reaches the page.
+
+## Where to go next
+
+- [How removal and these limits were designed](design/m2-sync.md), and the decision behind them ([0006](decisions/0006-row-sync-powersync.md), condition 4).
+- [Which tests show each of these rules](design/m2-acceptance.md).

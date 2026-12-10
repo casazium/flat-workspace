@@ -77,6 +77,20 @@ export async function loadPageAccess(pool: pg.Pool, userId: string, pageId: stri
   return bodyAccess(viewOf(makeWorld({ pages, members, shares: own })), userId, pageId);
 }
 
+/** Whether the user is a guest in the page's workspace, and not removed from it (M2 PR 14d: guests see no other guest). */
+export async function loadIsGuest(pool: pg.Pool, userId: string, pageId: string): Promise<boolean> {
+  const found = await pool.query(
+    "SELECT 1 FROM app.page p JOIN app.workspace_member m ON m.workspace_id = p.workspace_id WHERE p.id = $1 AND m.user_id = $2 AND m.role = 'guest' AND m.removed_at IS NULL",
+    [pageId, userId],
+  );
+  return (found.rowCount ?? 0) > 0;
+}
+
+/** The guest check `startPageServer` takes, over Postgres. */
+export function memberIsGuest(pool: pg.Pool): (userId: string, pageId: string) => Promise<boolean> {
+  return (userId, pageId) => loadIsGuest(pool, userId, pageId);
+}
+
 /** The access check `startPageServer` takes, over Postgres. */
 export function memberAccess(pool: pg.Pool): (identity: Identity, pageId: string) => Promise<Access> {
   return ({ userId }, pageId) => loadPageAccess(pool, userId, pageId);
