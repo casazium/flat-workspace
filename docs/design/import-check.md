@@ -1,6 +1,6 @@
 # The import check: a self-serve page
 
-Status: **draft for review (2026-12-10).** Phase 2 of [the partner demo](partner-demo.md), due live by week 6 (3 January 2027) in [the re-plan](replan-week-2.md). Phase 1, the local `check` command, is built ([decision 0013](../decisions/0013-import-check-report.md)).
+Status: **accepted (2026-12-10), with the recommended answer to every question below.** Phase 2 of [the partner demo](partner-demo.md), due live by week 6 (3 January 2027) in [the re-plan](replan-week-2.md). Phase 1, the local `check` command, is built ([decision 0013](../decisions/0013-import-check-report.md)).
 
 ## Goal
 
@@ -121,7 +121,16 @@ Each test file keeps the positive, negative and edge-case suites, and coverage s
 - No crash on any adversarial file; every refusal has a plain reason.
 - Clean-room, license audit, boundaries and the fidelity baseline unchanged.
 
-## Questions for the product owner
+## Decisions (2026-12-10)
+
+The product owner took the recommended answer to each question:
+1. **Browser-only.** Nothing is uploaded.
+2. **A mailto link** after the report, subject filled in, asking the team to attach the downloaded report. The address is a build setting (`VITE_CONTACT_EMAIL`), not in the repository; with none set, the page shows no contact link.
+3. **On the staging site** for now, at `/check`, moving with the pricing page to the marketing domain later.
+4. **Our fidelity score is shown** beside the team's result.
+5. **Firefox joins CI** for the parity test.
+
+## The questions, as asked
 
 1. **Browser-only, as phase 1 planned?** Recommended. The alternative, uploading to our server, is less work (no browser parity, no ZIP safety in the browser) but makes "nothing leaves your browser" impossible, and puts partners' data on our servers. The privacy claim is the pitch.
 2. **How does a team reach us after a check?**
