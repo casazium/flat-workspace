@@ -16,7 +16,7 @@ Staging data is for trying the product. Don't put real data in it.
    - Build pack: **Docker Compose**.
    - **Base Directory:** `/`
    - **Docker Compose Location:** `/deploy/coolify/docker-compose.yml`
-2. Under **Domains**, attach the domain to the **web** service with port 80, for example `https://staging.example.com:80`. The `:80` tells the proxy which container port to use; partners still open the plain https address.
+2. Under **Domains**, attach the domain to the **web** service with port 80. Older Coolify versions take it as one address, `https://staging.example.com:80`; newer ones have separate fields: **Protocol** `https`, **Domain** `staging.example.com` (without `https://`), **Port** `80`, and no **Path**. The port is the container's: partners still open the plain https address. Point the domain's DNS at the Coolify server, and if Cloudflare serves it, make the record **DNS only** so Coolify's proxy can get the certificate.
 3. Under **Environment Variables**, set `PUBLIC_URL` to the same https address without a port, for example `https://staging.example.com`. Coolify generates `SERVICE_PASSWORD_POSTGRES`, `SERVICE_PASSWORD_64_TOKEN`, `SERVICE_PASSWORD_64_AUTH` and PowerSync's three (`SERVICE_PASSWORD_64_POWERSYNCROLE`, `…STORAGE` and `…API`) itself; keep them. Set up sign-in too, as [sign-in.md](../sign-in.md) says: `POSTMARK_SERVER_TOKEN` and `MAIL_FROM` for codes by mail, and `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` for Google. With neither, nobody can sign in.
 4. Deploy.
 

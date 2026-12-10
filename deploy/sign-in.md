@@ -10,7 +10,11 @@ Below, `staging.example.com` stands for your site's address, and `example.com` f
 
 Without Postmark, sign-in mail is off. Code requests are answered "sign-in by code isn't set up", and only Google sign-in works.
 
-1. **Create a server.** In Postmark, create a server for this environment, with transactional mail only. Under **Settings**, set message retention to 7 days (decision 0018). Copy its **Server API token**.
+1. **Create a server.** In Postmark, create a server for this environment. The server sends through the **Default Transactional Stream** (ID `outbound`), which can't be archived; the broadcast and inbound streams go unused.
+   - In the server's **Settings** tab, turn **SMTP** off: the server sends only through Postmark's HTTP API. Leave open and link tracking off.
+   - Retention is not a server setting. Postmark keeps message bodies 45 days unless the account has the retention add-on, which allows 7 (decision 0018). Production needs the add-on; staging can do without it.
+   - Under **API Tokens**, copy the **Server API token** straight into the host's settings. If it is ever shown in a screenshot or a chat, generate a new one and delete the old.
+   - New accounts start in **test mode**, which sends only to addresses on a verified domain. Request approval (step 5) before inviting anyone.
 2. **Verify the sending domain.** Under **Sender Signatures**, add the domain, for example `example.com`. Postmark shows two DNS records; add both at your DNS host:
    - a `TXT` record for DKIM, named like `20261207._domainkey`;
    - a `CNAME` for the Return-Path, `pm-bounces` → `pm.mtasv.net`. This is what makes SPF pass and align, so no `include:` is needed in the domain's SPF record.
@@ -20,6 +24,9 @@ Without Postmark, sign-in mail is off. Code requests are answered "sign-in by co
 4. **Set the settings, then redeploy:**
    - `POSTMARK_SERVER_TOKEN`: the server API token;
    - `MAIL_FROM`: an address on the verified domain, for example `Flat Workspace <signin@example.com>`.
+5. **Request approval** from the Postmark dashboard. Describe the mail as it is: one-time sign-in codes, sent only to people with an account or an invite when they ask for one, with no marketing mail and tracking off.
+
+If the domain is on Cloudflare, every record here must be **DNS only**: a proxied `pm-bounces` CNAME never verifies. In Cloudflare's **Name** field, type only the part before the domain, for example `pm-bounces`. A domain that receives no mail can also publish `v=spf1 -all` at its root; it doesn't affect Postmark, whose SPF check is on `pm-bounces`.
 
 **Check it:**
 1. Ask for a sign-in code with an address that has an account, or while joining by invite. The code should arrive within a few seconds.
