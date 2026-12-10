@@ -60,11 +60,13 @@ describe("schemaExtensions", () => {
       }
     });
 
+    // This checks the schemas agree on a large page, not speed: a busy CI runner has taken over 5 s.
     it("accepts the 5,000-block benchmark page", () => {
       const json = generateDocument({ blocks: 5000 });
-      expect(() => tiptap.nodeFromJSON(json).check()).not.toThrow();
-      expect(tiptap.nodeFromJSON(json).toJSON()).toEqual(schema.nodeFromJSON(json).toJSON());
-    });
+      const node = tiptap.nodeFromJSON(json);
+      expect(() => node.check()).not.toThrow();
+      expect(node.toJSON()).toEqual(schema.nodeFromJSON(json).toJSON());
+    }, 60_000);
 
     it("keeps marks out of code blocks, as ours does", () => {
       expect(tiptap.nodes["code"]?.allowsMarkType(tiptap.marks.bold!)).toBe(false);
