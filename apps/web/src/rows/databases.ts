@@ -153,8 +153,8 @@ export function nameProblem(name: string, others: readonly string[]): string | n
 export type DatabaseWrites = {
   /** A new database, untitled, last among its siblings, with one table view. Returns its id. */
   create: (workspaceId: string, parentId: string | null, section?: Section) => Promise<string>;
-  /** A new, untitled row, last in the database's manual order, with no values. Returns its id. */
-  addRow: (databaseId: string) => Promise<string>;
+  /** A new, untitled row, last in the database's manual order, with `cells` (a board column's value, say). Returns its id. */
+  addRow: (databaseId: string, cells?: Readonly<Record<string, unknown>>) => Promise<string>;
   /**
    * Sets cells of a row (null clears one); the write lists them, so the server applies those cells alone. `newOptions`
    * names options to add to a select first, in the same transaction, so a later edit can't land between the two: a
@@ -167,6 +167,16 @@ export type DatabaseWrites = {
   setProperty: (property: Property) => Promise<void>;
   /** Swaps two properties' places. */
   swap: (a: string, b: string) => Promise<void>;
+  /** A new view, last. Returns its id. */
+  addView: (databaseId: string, view: Omit<View, "id" | "databaseId">) => Promise<string>;
+  /** Replaces a view's definition: its name, filters, sorts, grouping or hidden properties. */
+  setView: (view: View) => Promise<void>;
+  deleteView: (viewId: string) => Promise<void>;
+  /**
+   * Rows moved by hand: each placement is a row's new place in the manual order (views.ts's `placement`). `cells`
+   * changes one row's values with them, in the same transaction, as a card dropped in another board column does.
+   */
+  moveRows: (placements: ReadonlyArray<{ id: string; sortKey: string }>, cells?: { rowId: string; cells: Readonly<Record<string, unknown>> }) => Promise<void>;
 };
 
 /** The value with each option name in `made` replaced by the id it was given. */
@@ -206,6 +216,48 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
   };
   const writeProperty = (tx: WriteTx, property: Property) =>
     tx.execute("UPDATE database_property SET property = ?, _metadata = ? WHERE id = ?", [JSON.stringify(property), stamp(), property.id]);
+  /** Sets cells of a row in `tx`: see `DatabaseWrites.setCells`. */
+  const writeCells = async (tx: WriteTx, rowId: string, given: Readonly<Record<string, unknown>>, newOptions: Readonly<Record<string, readonly string[]>> = {}) => {
+    const props = Object.keys(given);
+    if (props.length === 0) return;
+    const changes: Record<string, unknown> = { ...given };
+    for (const [propertyId, names] of Object.entries(newOptions)) {
+      if (names.length === 0) continue;
+      const property = await propertyOf(tx, propertyId);
+      if (property.type !== "select" && property.type !== "multiSelect") throw new Error("Only a select has options.");
+      // A name an option already has (made elsewhere meanwhile) is that option.
+      const made = new Map(property.options.map((o) => [o.name, o.id]));
+      const added = names.filter((n) => !made.has(n)).map((name) => ({ id: newId("opt"), name }));
+      for (const o of added) made.set(o.name, o.id);
+      if (added.length > 0) await writeProperty(tx, { ...property, version: property.version + 1, options: [...property.options, ...added] });
+      if (propertyId in changes) changes[propertyId] = withOptions(changes[propertyId], made);
+    }
+    const [row] = await tx.getAll<{ databaseId: string; cells: string | null; unconverted: string | null }>(
+      "SELECT database_id AS databaseId, cells, unconverted FROM row_values WHERE id = ?",
+      [rowId],
+    );
+    const cells: Record<string, unknown> = { ...objectOf(row?.cells, {}) };
+    for (const [p, value] of Object.entries(changes)) {
+      if (value === null) delete cells[p];
+      else cells[p] = value;
+    }
+    if (row === undefined) {
+      // A row whose values the device doesn't hold, made where its values hadn't arrived: they're written whole.
+      const [page] = await tx.getAll<{ databaseId: string; workspaceId: string }>("SELECT parent_id AS databaseId, workspace_id AS workspaceId FROM page WHERE id = ? AND kind = 'row'", [rowId]);
+      if (page === undefined) throw new Error("This row isn't on this device.");
+      await tx.execute("INSERT INTO row_values (id, database_id, workspace_id, cells, _metadata) VALUES (?, ?, ?, ?, ?)", [rowId, page.databaseId, page.workspaceId, JSON.stringify(cells), stamp()]);
+      return;
+    }
+    // Writing a cell settles what a type change set aside for it, as the server does; the device shows it at once.
+    const unconverted: Record<string, unknown> = { ...objectOf(row.unconverted, {}) };
+    for (const p of props) delete unconverted[p];
+    await tx.execute("UPDATE row_values SET cells = ?, unconverted = ?, _metadata = ? WHERE id = ?", [
+      JSON.stringify(cells),
+      JSON.stringify(unconverted),
+      cellMetadata(newId("o"), now(), props),
+      rowId,
+    ]);
+  };
   return {
     create: (workspaceId, parentId, section = "workspace") =>
       db.writeTransaction(async (tx) => {
@@ -221,7 +273,7 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
         ]);
         // After the page, in the same transaction: the upload sends them in this order, and the server writes the page first.
         const viewId = newId("v");
-        const view: View = { id: viewId, databaseId: id, name: "Table", type: "table", filters: [], sorts: [] };
+        const view: View = { id: viewId, databaseId: id, name: "Table", type: "table", filters: [], sorts: [], hiddenPropertyIds: [] };
         await tx.execute("INSERT INTO database_view (id, database_id, workspace_id, position, view, _metadata) VALUES (?, ?, ?, ?, ?, ?)", [
           viewId,
           id,
@@ -232,7 +284,7 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
         ]);
         return id;
       }),
-    addRow: (databaseId) =>
+    addRow: (databaseId, cells = {}) =>
       db.writeTransaction(async (tx) => {
         const database = await databaseOf(tx, databaseId);
         const id = newId("p");
@@ -244,51 +296,10 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
           await lastKey(tx, "page", database.workspaceId, databaseId),
           stamp(),
         ]);
-        await tx.execute("INSERT INTO row_values (id, database_id, workspace_id, cells, _metadata) VALUES (?, ?, ?, '{}', ?)", [id, databaseId, database.workspaceId, stamp()]);
+        await tx.execute("INSERT INTO row_values (id, database_id, workspace_id, cells, _metadata) VALUES (?, ?, ?, ?, ?)", [id, databaseId, database.workspaceId, JSON.stringify(cells), stamp()]);
         return id;
       }),
-    setCells: (rowId, given, newOptions = {}) =>
-      db.writeTransaction(async (tx) => {
-        const props = Object.keys(given);
-        if (props.length === 0) return;
-        const changes: Record<string, unknown> = { ...given };
-        for (const [propertyId, names] of Object.entries(newOptions)) {
-          if (names.length === 0) continue;
-          const property = await propertyOf(tx, propertyId);
-          if (property.type !== "select" && property.type !== "multiSelect") throw new Error("Only a select has options.");
-          // A name an option already has (made elsewhere meanwhile) is that option.
-          const made = new Map(property.options.map((o) => [o.name, o.id]));
-          const added = names.filter((n) => !made.has(n)).map((name) => ({ id: newId("opt"), name }));
-          for (const o of added) made.set(o.name, o.id);
-          if (added.length > 0) await writeProperty(tx, { ...property, version: property.version + 1, options: [...property.options, ...added] });
-          if (propertyId in changes) changes[propertyId] = withOptions(changes[propertyId], made);
-        }
-        const [row] = await tx.getAll<{ databaseId: string; cells: string | null; unconverted: string | null }>(
-          "SELECT database_id AS databaseId, cells, unconverted FROM row_values WHERE id = ?",
-          [rowId],
-        );
-        const cells: Record<string, unknown> = { ...objectOf(row?.cells, {}) };
-        for (const [p, value] of Object.entries(changes)) {
-          if (value === null) delete cells[p];
-          else cells[p] = value;
-        }
-        if (row === undefined) {
-          // A row whose values the device doesn't hold, made where its values hadn't arrived: they're written whole.
-          const [page] = await tx.getAll<{ databaseId: string; workspaceId: string }>("SELECT parent_id AS databaseId, workspace_id AS workspaceId FROM page WHERE id = ? AND kind = 'row'", [rowId]);
-          if (page === undefined) throw new Error("This row isn't on this device.");
-          await tx.execute("INSERT INTO row_values (id, database_id, workspace_id, cells, _metadata) VALUES (?, ?, ?, ?, ?)", [rowId, page.databaseId, page.workspaceId, JSON.stringify(cells), stamp()]);
-          return;
-        }
-        // Writing a cell settles what a type change set aside for it, as the server does; the device shows it at once.
-        const unconverted: Record<string, unknown> = { ...objectOf(row.unconverted, {}) };
-        for (const p of props) delete unconverted[p];
-        await tx.execute("UPDATE row_values SET cells = ?, unconverted = ?, _metadata = ? WHERE id = ?", [
-          JSON.stringify(cells),
-          JSON.stringify(unconverted),
-          cellMetadata(newId("o"), now(), props),
-          rowId,
-        ]);
-      }),
+    setCells: (rowId, given, newOptions = {}) => db.writeTransaction((tx) => writeCells(tx, rowId, given, newOptions)),
     addProperty: (databaseId, name, type) =>
       db.writeTransaction(async (tx) => {
         const database = await databaseOf(tx, databaseId);
@@ -311,6 +322,38 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
         if (first === undefined || second === undefined || a === b) return;
         await tx.execute("UPDATE database_property SET position = ?, _metadata = ? WHERE id = ?", [second.position, stamp(), a]);
         await tx.execute("UPDATE database_property SET position = ?, _metadata = ? WHERE id = ?", [first.position, stamp(), b]);
+      }),
+    addView: (databaseId, given) =>
+      db.writeTransaction(async (tx) => {
+        const database = await databaseOf(tx, databaseId);
+        const id = newId("v");
+        const view: View = { ...given, id, databaseId };
+        await tx.execute("INSERT INTO database_view (id, database_id, workspace_id, position, view, _metadata) VALUES (?, ?, ?, ?, ?, ?)", [
+          id,
+          databaseId,
+          database.workspaceId,
+          await lastPosition(tx, "database_view", databaseId),
+          JSON.stringify(view),
+          stamp(),
+        ]);
+        return id;
+      }),
+    setView: (view) =>
+      db.writeTransaction(async (tx) => {
+        const [found] = await tx.getAll<{ id: string }>("SELECT id FROM database_view WHERE id = ?", [view.id]);
+        if (found === undefined) throw new Error("This view isn't on this device.");
+        await tx.execute("UPDATE database_view SET view = ?, _metadata = ? WHERE id = ?", [JSON.stringify(view), stamp(), view.id]);
+      }),
+    // A delete carries its opId in `_metadata`, like every write: one without would never be sent (upload.ts).
+    deleteView: (viewId) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE database_view SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), viewId]))),
+    moveRows: (placements, cells) =>
+      db.writeTransaction(async (tx) => {
+        for (const p of placements) {
+          const [row] = await tx.getAll<{ id: string }>("SELECT id FROM page WHERE id = ? AND kind = 'row'", [p.id]);
+          if (row === undefined) throw new Error("This row isn't on this device.");
+          await tx.execute("UPDATE page SET sort_key = ?, _metadata = ? WHERE id = ?", [p.sortKey, stamp(), p.id]);
+        }
+        if (cells !== undefined) await writeCells(tx, cells.rowId, cells.cells);
       }),
   };
 }

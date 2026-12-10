@@ -196,6 +196,22 @@ describe("positive", () => {
     expect((await pool.query("SELECT position, view->>'name' AS name FROM app.database_view WHERE id = 'v_1'")).rows).toEqual([{ position: "b", name: "Renamed" }]);
     expect(statuses(await upload(d.owner, [{ op: "DELETE", table: "database_view", id: "v_1" }]))).toEqual(["applied"]);
   });
+
+  it("keeps a view's filters and sorts on the row's name, and the properties it hides (M3 PR 4)", async () => {
+    const d = await setup();
+    const v = {
+      id: "v_named",
+      databaseId: d.database,
+      name: "By name",
+      type: "table",
+      filters: [{ propertyId: "title", operator: "contains", value: "plan" }],
+      sorts: [{ propertyId: "title", direction: "desc" }],
+      hiddenPropertyIds: [d.num, d.text],
+    };
+    expect(statuses(await upload(d.owner, [{ op: "PUT", table: "database_view", id: "v_named", data: { database_id: d.database, position: "a", view: JSON.stringify(v) } }]))).toEqual(["applied"]);
+    const stored = (await pool.query<{ view: typeof v }>("SELECT view FROM app.database_view WHERE id = 'v_named'")).rows[0]!.view;
+    expect(stored).toEqual(v);
+  });
 });
 
 describe("negative", () => {
@@ -332,6 +348,10 @@ describe("negative", () => {
       [{ op: "PUT", table: "database_view", id: "v_bad", data: { database_id: d.database, position: "a", view: v({ id: "v_other" }) } }, "rejected:invalid", /id and database/],
       [{ op: "PUT", table: "database_view", id: "v_bad", data: { database_id: d.database, position: "a", view: v({ sorts: [{ propertyId: pid("zz"), direction: "asc" }] }) } }, "rejected:invalid", /doesn't have/],
       [{ op: "PUT", table: "database_view", id: "v_bad", data: { database_id: d.database, position: "a", view: v({ type: "board", groupByPropertyId: d.text }) } }, "rejected:invalid", /groups by a select/],
+      [{ op: "PUT", table: "database_view", id: "v_bad", data: { database_id: d.database, position: "a", view: v({ hiddenPropertyIds: [pid("zz")] }) } }, "rejected:invalid", /doesn't have/],
+      [{ op: "PUT", table: "database_view", id: "v_bad", data: { database_id: d.database, position: "a", view: v({ hiddenPropertyIds: ["title"] }) } }, "rejected:invalid", /not a view/],
+      [{ op: "PUT", table: "database_view", id: "v_bad", data: { database_id: d.database, position: "a", view: v({ type: "board", groupByPropertyId: "title" }) } }, "rejected:invalid", /not a view/],
+      [{ op: "PUT", table: "database_view", id: "v_bad", data: { database_id: d.database, position: "a", view: v({ sorts: Array.from({ length: 21 }, () => ({ propertyId: "title", direction: "asc" })) }) } }, "rejected:invalid", /not a view/],
       [{ op: "PUT", table: "database_view", id: "v_taken", data: { database_id: d.database, position: "a", view: v({ id: "v_taken" }) } }, "rejected:invalid", /already exists/],
       [{ op: "PATCH", table: "database_view", id: "v_taken", data: { view: v({ id: "v_taken", name: " " }) } }, "rejected:invalid", /not a view/],
       [{ op: "PATCH", table: "row_values", id: r, data: { cells: "[]" }, meta: { props: [d.text] } }, "rejected:invalid", /cells must be an object/],

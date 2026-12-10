@@ -1,57 +1,12 @@
-import { expect, test, type Page } from "@playwright/test";
-import pg from "pg";
+import { expect, test } from "@playwright/test";
+import { cellsOf, grid, one, sidebar, tableWithStatus } from "./databases.ts";
 import { closeContexts, networkSwitch, newWorkspace, signIn } from "./helpers.ts";
-import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
  * Databases on the whole stack (M3 PR 3): a table made in the sidebar, its rows and cells reaching apps/server and
  * another member, edits made offline arriving when the network returns, and a cell the server refuses listed under
  * "Couldn't save" with its reason.
  */
-
-async function one<T>(text: string, values: unknown[]): Promise<T | undefined> {
-  const client = new pg.Client({ connectionString: E2E_DATABASE_URL });
-  await client.connect();
-  try {
-    return (await client.query(text, values)).rows[0] as T | undefined;
-  } finally {
-    await client.end();
-  }
-}
-
-const sidebar = (page: Page) => page.getByRole("navigation", { name: "Pages" });
-const grid = (page: Page) => page.getByRole("grid", { name: "Rows" });
-const pageIdOf = (page: Page) => decodeURIComponent(new URL(page.url()).pathname.slice("/p/".length));
-const cellsOf = async (rowId: string) => (await one<{ cells: Record<string, unknown> }>("SELECT cells FROM app.row_values WHERE id = $1", [rowId]))?.cells;
-
-/** Makes a database with one row and a select named Status, and returns its id and the row's. */
-async function tableWithStatus(page: Page): Promise<{ databaseId: string; rowId: string }> {
-  await page.getByRole("button", { name: "+ New database" }).click();
-  await page.waitForURL(/\/p\//);
-  const databaseId = pageIdOf(page);
-  await grid(page).waitFor();
-  await page.getByRole("button", { name: "+ New row" }).click();
-  await expect(grid(page).getByRole("rowheader")).toHaveCount(1);
-  await page.keyboard.type("First");
-  await page.keyboard.press("Enter");
-  await expect(grid(page).getByRole("rowheader")).toHaveText(/First/);
-  await page.getByRole("button", { name: "Add a property" }).click();
-  const menu = page.getByRole("dialog", { name: /^Property / });
-  await menu.getByLabel("Name").fill("Status");
-  await menu.getByRole("button", { name: "Save name" }).click();
-  await page.getByRole("button", { name: "Status", exact: true }).click();
-  const status = page.getByRole("dialog", { name: "Property Status" });
-  await status.getByLabel("Type").selectOption("select");
-  await expect(status.getByRole("region", { name: "Options" })).toBeVisible();
-  await status.getByRole("button", { name: "Close" }).click();
-  const rowId = (await waitForRow(databaseId)).id;
-  return { databaseId, rowId };
-}
-async function waitForRow(databaseId: string): Promise<{ id: string }> {
-  let found: { id: string } | undefined;
-  await expect.poll(async () => (found = await one<{ id: string }>("SELECT id FROM app.page WHERE parent_id = $1 AND kind = 'row'", [databaseId])), { timeout: 30_000 }).toBeTruthy();
-  return found!;
-}
 
 test.afterEach(closeContexts);
 

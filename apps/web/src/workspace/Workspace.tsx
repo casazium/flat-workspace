@@ -5,7 +5,7 @@ import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceLi
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { DatabaseTable } from "../database/DatabaseTable.tsx";
+import { DatabaseView } from "../database/DatabaseView.tsx";
 import { RowProperties } from "../database/RowProperties.tsx";
 import type { DatabaseData, RowPage } from "../rows/databases.ts";
 import { ApiError, type Api, type Me, type Page, type Role } from "./api.ts";
@@ -536,7 +536,8 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     database === null || database.id !== page.id ? (
       <p className="empty">Opening the database…</p>
     ) : (
-      <DatabaseTable
+      <DatabaseView
+        key={database.id}
         data={database}
         people={people}
         editable={writer && canEdit(page.id)}

@@ -14,6 +14,8 @@ type Props = {
   onChange: (property: Property) => void;
   onMove: (direction: -1 | 1) => void;
   onDelete: () => void;
+  /** Hides the property in the view it was opened from (M3 PR 4). */
+  onHide?: () => void;
   onClose: () => void;
 };
 
@@ -22,7 +24,7 @@ type Props = {
  * change keeps every value: the server converts what it can and sets aside the rest until the type changes back.
  * Relations, formulas and rollups are made and changed in a later version, so their type is fixed here.
  */
-export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onChange, onMove, onDelete, onClose }: Props) {
+export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onChange, onMove, onDelete, onHide, onClose }: Props) {
   const [name, setName] = useState(property.name);
   const [problem, setProblem] = useState<string | null>(null);
   const [option, setOption] = useState("");
@@ -125,6 +127,11 @@ export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onCh
         <button type="button" className="link" disabled={!canMoveRight} onClick={() => onMove(1)}>
           Move right
         </button>
+        {onHide === undefined ? null : (
+          <button type="button" className="link" onClick={onHide}>
+            Hide in this view
+          </button>
+        )}
         <button type="button" className="link danger" onClick={onDelete}>
           Delete property
         </button>

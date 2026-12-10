@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { pageAccess, roleOf, type AccessView, type Page } from "@workspace/access";
 import { validateStored, type PropertyContext } from "@workspace/formula";
-import { Property, PropertyNameInput, View } from "@workspace/schema";
+import { Property, PropertyNameInput, TITLE_REF, View } from "@workspace/schema";
 import type pg from "pg";
 import { cellProblem, convertOne, isWritable, type Unconverted } from "@workspace/schema/cells";
 import { Refusal } from "./changes.ts";
@@ -265,7 +265,13 @@ function parseView(raw: unknown, id: string, database: Page, props: Map<string, 
   if (!parsed.success) throw invalid(`not a view: ${parsed.error.issues[0]!.message}`);
   const v = parsed.data;
   if (v.id !== id || v.databaseId !== database.id) throw invalid("a view's id and database are its row's");
-  const named = [...v.filters.map((f) => f.propertyId), ...v.sorts.map((s) => s.propertyId), ...(v.groupByPropertyId === undefined ? [] : [v.groupByPropertyId])];
+  // A filter or sort on `title` is on the row's name, which every database has.
+  const named = [
+    ...v.filters.map((f) => f.propertyId),
+    ...v.sorts.map((s) => s.propertyId),
+    ...(v.groupByPropertyId === undefined ? [] : [v.groupByPropertyId]),
+    ...v.hiddenPropertyIds,
+  ].filter((p) => p !== TITLE_REF);
   for (const p of named) if (!props.has(p)) throw invalid(`the view names property ${p}, which this database doesn't have`);
   if (v.type === "board" && props.get(v.groupByPropertyId!)?.type !== "select") throw invalid("a board groups by a select property");
   return v;

@@ -1,9 +1,10 @@
-import type { Property } from "@workspace/schema";
+import type { Property, View } from "@workspace/schema";
 import { useEffect, useState } from "react";
 import { newProperty, type DatabaseData } from "../rows/databases.ts";
 import { sqliteRows, type FakeRows } from "../rows/testing.ts";
 import type { Person } from "./cells.ts";
 import { DatabaseTable } from "./DatabaseTable.tsx";
+import { DatabaseView } from "./DatabaseView.tsx";
 import { RowProperties } from "./RowProperties.tsx";
 
 /** Databases for tests (M3 PR 3): rows as the server would send them, and the table reading them as the app does. */
@@ -34,11 +35,18 @@ export const PROPS = {
  */
 export function seedDatabase(
   rows: FakeRows,
-  { properties = Object.values(PROPS), count = 3, cells = () => ({}), scope = "workspace" }: { properties?: Property[]; count?: number; cells?: (i: number) => Record<string, unknown>; scope?: string } = {},
+  {
+    properties = Object.values(PROPS),
+    count = 3,
+    cells = () => ({}),
+    scope = "workspace",
+    views = [],
+  }: { properties?: Property[]; count?: number; cells?: (i: number) => Record<string, unknown>; scope?: string; views?: Array<Omit<View, "databaseId">> } = {},
 ): void {
   rows.batch(() => {
     rows.put("page", { id: "d_1", workspace_id: "w_1", parent_id: null, scope, kind: "database", title: "Tasks", icon: null, sort_key: "a0000", trashed_at: null, created_by: "u_ada" });
     properties.forEach((p, i) => rows.put("database_property", { id: p.id, database_id: "d_1", workspace_id: "w_1", position: `a${String(i).padStart(3, "0")}`, property: JSON.stringify(p) }));
+    views.forEach((v, i) => rows.put("database_view", { id: v.id, database_id: "d_1", workspace_id: "w_1", position: `a${String(i).padStart(3, "0")}`, view: JSON.stringify({ ...v, databaseId: "d_1" }) }));
     for (let i = 0; i < count; i++) {
       const row = `r_${String(i + 1).padStart(5, "0")}`;
       rows.put("page", { id: row, workspace_id: "w_1", parent_id: "d_1", scope, kind: "row", title: `Row ${i + 1}`, icon: null, sort_key: `a${String(i).padStart(5, "0")}`, trashed_at: null, created_by: "u_ada" });
@@ -61,6 +69,65 @@ export function Table({ rows, editable = true, opened = [], errors = [] }: { row
       trashRow={(rowId) => rows.writes.trash(rowId)}
       openRow={(rowId) => opened.push(rowId)}
       onError={(e) => errors.push(e)}
+    />
+  );
+}
+
+/** A view to seed: a table or a board (grouped by Status) with no filters or sorts, `over` on top. */
+export const view = (id: string, over: Partial<View> = {}): Omit<View, "databaseId"> => ({
+  id,
+  name: id,
+  type: "table",
+  filters: [],
+  sorts: [],
+  hiddenPropertyIds: [],
+  ...(over.type === "board" ? { groupByPropertyId: PROPS.select.id } : {}),
+  ...over,
+});
+
+/** A memory `Storage` for the view last open, or one that refuses, as private browsing may. */
+export function memoryStorage(refuse = false): Pick<Storage, "getItem" | "setItem"> & { items: Map<string, string> } {
+  const items = new Map<string, string>();
+  return {
+    items,
+    getItem: (key) => {
+      if (refuse) throw new Error("storage is off");
+      return items.get(key) ?? null;
+    },
+    setItem: (key, value) => {
+      if (refuse) throw new Error("storage is off");
+      items.set(key, value);
+    },
+  };
+}
+
+/** The database `d_1` with its views, as the workspace shows it. */
+export function Views({
+  rows,
+  editable = true,
+  opened = [],
+  errors = [],
+  storage = memoryStorage(),
+}: {
+  rows: FakeRows;
+  editable?: boolean;
+  opened?: string[];
+  errors?: unknown[];
+  storage?: Pick<Storage, "getItem" | "setItem"> | null;
+}) {
+  const data = useDatabase(rows);
+  if (data === null) return <p>Loading</p>;
+  return (
+    <DatabaseView
+      data={data}
+      people={PEOPLE}
+      editable={editable}
+      writes={rows.databaseWrites}
+      renameRow={(rowId, title) => rows.writes.rename(rowId, title)}
+      trashRow={(rowId) => rows.writes.trash(rowId)}
+      openRow={(rowId) => opened.push(rowId)}
+      onError={(e) => errors.push(e)}
+      storage={storage}
     />
   );
 }
