@@ -92,8 +92,8 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [x] PR 14a: end-to-end tests for read-only links (no sign-in, read-only, live, no presence, revoked, switched off and on) and for an owner, an admin and a guest never getting a member's Private page; PR 14 split into 14a–14d
   - [x] PR 14b: end-to-end guest isolation: no unshared page by id through the API, `apps/sync` or PowerSync; no other guests; no top-level page; nothing left in IndexedDB after a share is removed, open or closed
   - [x] PR 14c: end-to-end offline convergence of two browsers, member removal with a poisoned upload queue, and edit-to-view recovery
-  - [ ] Shares carry their workspace and memberships their person's name, so workspaces of more than 1,000 pages or members sync (found by 14d's timings; migrations 0013 and 0014, decision 0044)
-  - [ ] PR 14d: 10,000-row timings on the real stack, the M2 demo script, the security page's revocation wording, and the acceptance-to-test list
+  - [x] Shares carry their workspace and memberships their person's name, so workspaces of more than 1,000 pages or members sync (found by 14d's timings; migrations 0013 and 0014, decision 0044)
+  - [x] PR 14d: 10,000-row timings on the real stack, the M2 demo script, the security page's revocation wording, and the acceptance-to-test list
   - [ ] Staging: set up Postmark and Google as [deploy/sign-in.md](../deploy/sign-in.md) says, and do its checks by hand (codes reach Gmail and Microsoft 365 with SPF, DKIM and DMARC passing; the five Google cases)
 - [ ] **M3: databases v1,** from [the plan](design/m3-databases.md) (draft 2026-12-10, awaiting review and answers to its five questions).
 - [x] **Re-plan at week 2** ([draft](design/replan-week-2.md)): keeps the beta at week 14 and go/no-go at week 20; adds M1b (uploads, link previews, favorites, search, templates, PWA); moves the import check ahead of the rest of M4; names partner recruiting as the critical path. Accepted 2026-12-07; the product owner runs partner recruiting; the cut order is still open

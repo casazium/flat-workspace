@@ -162,3 +162,37 @@ export async function networkSwitch(context: BrowserContext): Promise<{ off: () 
     },
   };
 }
+
+/** A sync message's type: it follows the document's name, a length-prefixed string. Presence (awareness) is type 1. */
+export function messageType(message: Uint8Array): number | null {
+  let at = 0;
+  const varUint = (): number | null => {
+    let value = 0;
+    for (let shift = 0; shift < 35; shift += 7) {
+      if (at >= message.length) return null;
+      const byte = message[at++]!;
+      value += (byte & 0x7f) * 2 ** shift;
+      if (byte < 0x80) return value;
+    }
+    return null;
+  };
+  const length = varUint();
+  if (length === null) return null;
+  at += length;
+  return varUint();
+}
+
+/**
+ * The presence messages a page receives on its sync socket, as text: the server writes each person's user id into
+ * their state, so a message names everyone whose presence it carries. Install before the page opens.
+ */
+export function presenceFrames(page: Page): string[] {
+  const frames: string[] = [];
+  page.on("websocket", (ws) => {
+    if (!new URL(ws.url()).pathname.startsWith("/sync")) return;
+    ws.on("framereceived", ({ payload }) => {
+      if (typeof payload !== "string" && messageType(payload) === 1) frames.push(Buffer.from(payload).toString("utf8"));
+    });
+  });
+  return frames;
+}

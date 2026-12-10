@@ -175,3 +175,38 @@ Rejections share one code for "not found", "forbidden" and "the id exists in ano
 9. **Compaction doesn't reclaim churn behind a long-lived row.** After the move in and out, compaction ran for 15.7 s and left all 804,422 operations: each guest's bucket kept 2,000 MOVEs and 2,000 REMOVEs behind the PUT of the shared page, which never changed. Compaction only folds a bucket's history into a CLEAR from the start of the bucket. Rewriting that one row per guest (`UPDATE guest_page SET trashed_at = trashed_at` for the shared page) moved its PUT to the end, and the next compaction took 6 s and left 4,622 operations. So production needs **defragmentation** as well as compaction: a job that rewrites the rows of buckets whose operations far outnumber their rows, then compacts. Clients re-download the rewritten rows. Spike B's finding 1 didn't show this, because reseeding rewrote every row.
 
 **Limits.** One machine, with Postgres and PowerSync in Docker on macOS, so the round-trip times are higher than on a server network. Shares and role changes are applied by server functions under the lock, not by uploads; PR 8 adds `page_share` and membership writes to the endpoint. The formula contract's revision checks, `afterOpId`, and dependencies across requests arrive with M3, and its spike with them. One run per fan-out size.
+
+## 9. The app on the real stack (M2, PR 14d, 2026-12-10)
+
+Section 7 measured `@powersync/web` on a spike page. This measures the app itself, with its own streams, tables, queries and sidebar, against a workspace of 10,000 pages: 100 top-level pages, each holding 99.
+
+**Harness.** `apps/web/bench/rows.bench.ts`, on the end-to-end stack (Postgres, PowerSync, `apps/server`, `apps/sync` and the built app), run with `pnpm --filter @workspace/web bench:rows`. Each run is a new member joining from a fresh browser context, as a new device would. Times are taken in Node, from the action until the page (polled on animation frames) or Postgres (polled every 5 ms) shows its result. Six runs per configuration; the first warms caches and isn't counted. The measures:
+
+- joining from an invite until the sidebar lists all 10,000 pages;
+- a rename until the sidebar shows it, and until Postgres has it;
+- an edit made on the server until the sidebar shows it;
+- reopening the app until all 10,000 are listed, online and (Chromium only) offline;
+- removing the member until the sidebar lists none.
+
+**Setup.** As section 7: Chromium 159 and WebKit 27.2 (Playwright 1.65), `@powersync/web` 2.7.1 with `IDBBatchAtomicVFS` and SQLite in a worker, PowerSync 1.29.1, Postgres 17, Apple M4 Pro, localhost. "Chromium 4×" throttles the page's CPU, which doesn't reach the worker (section 7, finding 2).
+
+**Results** (milliseconds, median / p95 of 5 runs):
+
+| Measure | Chromium | Chromium 4× | WebKit |
+| --- | --- | --- | --- |
+| Join until 10,000 pages are listed | 828 / 839 | 1,273 / 1,297 | 1,452 / 1,676 |
+| Rename on screen | 234 / 247 | 493 / 556 | 437 / 444 |
+| Rename in Postgres | 244 / 257 | 505 / 566 | 453 / 461 |
+| Server edit on screen | 392 / 408 | 470 / 489 | 376 / 492 |
+| Reopen until 10,000 are listed | 245 / 364 | 271 / 276 | 678 / 705 |
+| Reopen offline until 10,000 are listed | 273 / 283 | 337 / 347 | not measured |
+| Removal until none are listed | 248 / 266 | 375 / 398 | 195 / 207 |
+
+**Findings**
+
+1. **The first runs found two failures before any number:** a member of a workspace of more than 1,000 pages or members synced nothing at all, because the share and profile streams joined through tables and PowerSync counts one parameter result per joined row ([decision 0044](../decisions/0044-share-workspace.md)); and, once rows arrived, the sidebar took minutes to change. The second was the device's own queries: on PowerSync's JSON views, each step down a page tree scanned the whole table, 7 s per query on Node at 10,000 pages, and every change reran them. Steps now name the workspace and start from the tree found so far, so SQLite uses the `by_parent` index: 33 ms. Joining went from 125 s to 0.8 s. `apps/web/src/rows/scale.test.ts` checks every recursive query's plan on PowerSync itself, so the slow form fails CI.
+2. **Joining is under 1.5 s everywhere,** for 10,000 pages from a fresh device; offline reopen lists them in under 350 ms.
+3. **A rename takes 234 ms to show in Chromium and about 440–490 ms in WebKit or throttled,** and reaches Postgres about 10 ms after it shows. Most of that is the sidebar re-rendering 10,000 rows on each change, not SQLite or the network. It is above the 200 ms target used for views, which this measure isn't held to, but a sidebar that renders only what is on screen would cut it. Recorded as a follow-up for M3, whose table view needs virtualized rendering anyway.
+4. **WebKit's reopen is slower,** 678 ms against 245 ms, as section 7 found for IndexedDB in WebKit; OPFS was 2× faster there and waits on the iOS checks (decision 0017).
+
+**Limits.** One machine and localhost. Pages, not database rows: M3 measures its table view against the 200 ms filter-and-sort target. WebKit offline reopen isn't measured: offline loading needs the app's service worker, which Playwright's WebKit doesn't run.

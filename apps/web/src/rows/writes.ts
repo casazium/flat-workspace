@@ -55,6 +55,13 @@ export type PageWrites = {
 };
 
 /**
+ * A page and every page under it, in a workspace (for a guest, among their own rows). Written as queries.ts's GONE
+ * explains, so each step down uses the `by_parent` index on PowerSync's views (M2 PR 14d).
+ */
+export const BELOW_SQL = "WITH RECURSIVE down(id) AS (SELECT ?1 UNION SELECT p.id FROM down CROSS JOIN page p ON p.workspace_id = ?2 AND p.parent_id = down.id) SELECT id FROM down";
+export const GUEST_BELOW_SQL = "WITH RECURSIVE down(id) AS (SELECT ?1 UNION SELECT g.page_id FROM down CROSS JOIN guest_page g ON g.workspace_id = ?2 AND g.parent_id = down.id) SELECT id FROM down";
+
+/**
  * The section a page is in on the device: its top page's (see queries.ts). A page whose parents loop keeps its own:
  * a top page is at a depth of 0 or more, and a page in a loop counts as minus its depth, so the page itself wins.
  * Undefined when the device doesn't hold it.
@@ -143,7 +150,7 @@ export function pageWrites(db: WriteDb, { now = Date.now, newId = randomId }: Wr
           // A guest's pages are all in the workspace; whether they may put it there is the server's to say.
           if (parentId === page.parentId) return;
           const below = (
-            await tx.getAll<{ id: string }>("WITH RECURSIVE down(id) AS (SELECT ? UNION SELECT g.page_id FROM guest_page g JOIN down ON g.parent_id = down.id) SELECT id FROM down", [id])
+            await tx.getAll<{ id: string }>(GUEST_BELOW_SQL, [id, page.workspaceId])
           ).map((r) => r.id);
           if (parentId !== null && below.includes(parentId)) throw new Error("A page can't move inside itself.");
           const key = await lastKey(tx, "guest_page", page.workspaceId, parentId);
@@ -153,7 +160,7 @@ export function pageWrites(db: WriteDb, { now = Date.now, newId = randomId }: Wr
         const from = await sectionOf(tx, id);
         const to = (parentId === null ? undefined : await sectionOf(tx, parentId)) ?? section;
         if (parentId === page.parentId && to === from) return;
-        const below = (await tx.getAll<{ id: string }>("WITH RECURSIVE down(id) AS (SELECT ? UNION SELECT p.id FROM page p JOIN down ON p.parent_id = down.id) SELECT id FROM down", [id])).map((r) => r.id);
+        const below = (await tx.getAll<{ id: string }>(BELOW_SQL, [id, page.workspaceId])).map((r) => r.id);
         if (parentId !== null && below.includes(parentId)) throw new Error("A page can't move inside itself.");
         if (to === "private" && from !== "private") {
           const shares = await tx.getAll<{ id: string }>(`SELECT id FROM page_share WHERE page_id IN (${below.map(() => "?").join(", ")}) ORDER BY id`, below);
