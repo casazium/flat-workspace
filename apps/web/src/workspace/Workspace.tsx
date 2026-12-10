@@ -527,10 +527,10 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   // Members and above edit every workspace page; a guest only those shared with them to edit, through their own rows.
   const guest = load.role === "guest";
   const writer = !guest;
-  const canEdit = (id: string) => writer || editable.has(id);
+  // A database's rows aren't guest rows (M3 PR 6a): a guest edits the open row if they may edit its database.
+  const canEdit = (id: string) => writer || editable.has(id) || (openRow !== null && openRow !== undefined && openRow.id === id && editable.has(openRow.parentId));
   const openPrivate = selected === null ? undefined : (privatePages.find((p) => p.id === selected) ?? (openRow?.private === true ? openRow : undefined));
   const open: Page | undefined = selected === null ? undefined : (pages.find((p) => p.id === selected) ?? openPrivate ?? openRow ?? undefined);
-  // Guests can't change databases yet (M3 PR 6); the server refuses them, so their tables are read-only.
   const people = members.map((m) => ({ id: m.userId, name: m.name }));
   const databaseBody = (page: Page): ReactNode =>
     database === null || database.id !== page.id ? (
@@ -540,7 +540,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
         key={database.id}
         data={database}
         people={people}
-        editable={writer && canEdit(page.id)}
+        editable={canEdit(page.id)}
         writes={rows!.databaseWrites}
         renameRow={(id, title) => rows!.writes.rename(id, title)}
         trashRow={(id) => rows!.writes.trash(id)}
@@ -777,7 +777,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
                         </a>
                       </p>
                       {database === null || database.id !== openRow.parentId ? null : (
-                        <RowProperties rowId={open.id} data={database} people={people} editable={writer && canEdit(open.id)} writes={rows!.databaseWrites} onError={fail} />
+                        <RowProperties rowId={open.id} data={database} people={people} editable={canEdit(open.id)} writes={rows!.databaseWrites} onError={fail} />
                       )}
                     </>
                   ),

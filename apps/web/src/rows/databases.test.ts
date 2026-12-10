@@ -50,6 +50,12 @@ async function serverPage(id: string, over: Record<string, string | null> = {}) 
   await db.execute(`INSERT INTO page (id, ${Object.keys(row).join(", ")}) VALUES (?, ${Object.keys(row).map(() => "?").join(", ")})`, [id, ...Object.values(row)]);
   await q.drain();
 }
+/** A guest's own row for a page shared with them, as the server sent it (M3 PR 6b): no \`page\` row for it. */
+async function guestRow(pageId: string, over: Record<string, string | null> = {}) {
+  const row = { user_id: "u_g", page_id: pageId, workspace_id: "w_1", level: "edit", kind: "database", parent_id: null, title: "Shared", sort_key: "a0000", trashed_at: null, ...over };
+  await db.execute(`INSERT INTO guest_page (id, ${Object.keys(row).join(", ")}) VALUES (?, ${Object.keys(row).map(() => "?").join(", ")})`, [`u_g:${pageId}`, ...Object.values(row)]);
+  await q.drain();
+}
 /** A database with one text property and one select, as the server sent them. */
 async function serverDatabase(id = "d_1", scope = "workspace") {
   await serverPage(id, { kind: "database", scope });
@@ -170,9 +176,35 @@ describe("positive", () => {
     await serverPage("r_1", { kind: "row", parent_id: "d_p", scope: "private", title: "First" });
     expect(await reads().rowPage("r_1")).toEqual({ id: "r_1", parentId: "d_p", title: "First", icon: null, sortKey: "a0000", trashedAt: null, kind: "row", databaseTitle: "Tasks", private: true });
   });
+
+  it("reads, lists and writes a database a guest holds through their own row, with its rows in page", async () => {
+    await guestRow("d_g", { title: "Shared tasks" });
+    await serverPage("r_1", { kind: "row", parent_id: "d_g", title: "First" });
+    const data = await reads().database("d_g");
+    expect(data).toMatchObject({ id: "d_g", workspaceId: "w_1", title: "Shared tasks", scope: "workspace" });
+    expect(data!.rows.map((r) => r.title)).toEqual(["First"]);
+    expect(await reads().rowPage("r_1")).toMatchObject({ parentId: "d_g", databaseTitle: "Shared tasks", private: false });
+    expect((await reads().databases("w_1", "workspace")).map((d) => d.id)).toEqual(["d_g"]);
+    const row = await writes().addRow("d_g");
+    const [page] = await queued();
+    expect(page).toMatchObject({ op: "PUT", table: "page", id: row, data: { kind: "row", parent_id: "d_g", scope: "workspace", workspace_id: "w_1" } });
+  });
 });
 
 describe("negative", () => {
+  it("reads no database from a guest's row for a plain page, a trashed database, or another workspace's", async () => {
+    await guestRow("p_g", { kind: "page" });
+    await guestRow("d_t", { trashed_at: "2026-12-10T00:00:00.000Z" });
+    await serverPage("r_t", { kind: "row", parent_id: "d_t" });
+    await guestRow("d_w2", { workspace_id: "w_2" });
+    expect(await reads().database("p_g")).toBeNull();
+    expect(await reads().rowPage("r_t")).toBeNull();
+    await expect(writes().addRow("p_g")).rejects.toThrow("This database isn't on this device.");
+    expect((await reads().databases("w_1", "workspace")).map((d) => d.id)).toEqual([]);
+    expect((await reads().databases("w_2", "private")).map((d) => d.id)).toEqual([]);
+    expect(await queued()).toEqual([]);
+  });
+
   it("refuses writes to a database, row or property the device doesn't hold, and queues nothing", async () => {
     await serverDatabase();
     await serverPage("p_plain");
@@ -234,6 +266,14 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("reads a database the device holds both as a page and as a guest's row once, from the page", async () => {
+    await serverPage("d_1", { kind: "database", title: "From page", scope: "private" });
+    await guestRow("d_1", { title: "From guest row" });
+    expect(await reads().database("d_1")).toMatchObject({ title: "From page", scope: "private" });
+    expect((await reads().databases("w_1", "private")).map((d) => [d.id, d.title])).toEqual([["d_1", "From page"]]);
+    expect(await reads().databases("w_1", "workspace")).toEqual([]);
+  });
+
   it("queues nothing for a cell edit that changes nothing, or lists no cells", async () => {
     const { text } = await serverDatabase();
     const row = await writes().addRow("d_1");

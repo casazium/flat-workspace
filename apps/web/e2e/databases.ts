@@ -22,8 +22,10 @@ export const cellsOf = async (rowId: string) => (await one<{ cells: Record<strin
 
 /** Makes a database with one row and a select named Status, and returns its id and the row's. */
 export async function tableWithStatus(page: Page): Promise<{ databaseId: string; rowId: string }> {
+  // From a page already open, the address changes from one /p/ path to another.
+  const before = page.url();
   await page.getByRole("button", { name: "+ New database" }).click();
-  await page.waitForURL(/\/p\//);
+  await page.waitForURL((u) => u.href !== before && u.pathname.startsWith("/p/"));
   const databaseId = pageIdOf(page);
   await grid(page).waitFor();
   await page.getByRole("button", { name: "+ New row" }).click();
