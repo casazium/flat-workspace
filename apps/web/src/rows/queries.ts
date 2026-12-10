@@ -29,18 +29,24 @@ const GUEST_COLUMNS = `page_id AS id, parent_id AS parentId, title, icon, sort_k
  * A workspace's live pages, members' and guests' alike. The sidebar orders them; parents first keeps it simple to read.
  * A page under a trashed page is left out too: trashing on the device marks only the page itself (M2 PR 10b), and the
  * server's trash of its subpages arrives later. The same goes for a guest's own rows (11d). UNION, not UNION ALL, so a cycle in bad data still ends.
+ *
+ * Each step down a tree finds children through the `by_parent` index, and must be written so SQLite can use it: on
+ * PowerSync's views the columns are JSON expressions, and the index (workspace, parent) serves a step only when it
+ * names the workspace and starts from the tree found so far, which `CROSS JOIN` makes SQLite keep. Written plainly,
+ * each step scanned the whole table: 7 seconds at 10,000 pages on Node and far more in a browser, rerun on every
+ * change (M2 PR 14d). scale.test.ts checks the plans.
  */
 const GONE = `WITH RECURSIVE gone(id) AS (
     SELECT id FROM page WHERE workspace_id = ?1 AND trashed_at IS NOT NULL
-    UNION SELECT p.id FROM page p JOIN gone g ON p.parent_id = g.id
+    UNION SELECT p.id FROM gone g CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = g.id
   ),
   guest_gone(id) AS (
     SELECT page_id FROM guest_page WHERE workspace_id = ?1 AND trashed_at IS NOT NULL
-    UNION SELECT g.page_id FROM guest_page g JOIN guest_gone ON g.parent_id = guest_gone.id
+    UNION SELECT g.page_id FROM guest_gone CROSS JOIN guest_page g ON g.workspace_id = ?1 AND g.parent_id = guest_gone.id
   ),
   placed(id, scope) AS (
     SELECT id, scope FROM page WHERE workspace_id = ?1 AND (parent_id IS NULL OR parent_id NOT IN (SELECT id FROM page))
-    UNION SELECT p.id, placed.scope FROM page p JOIN placed ON p.parent_id = placed.id
+    UNION SELECT p.id, placed.scope FROM placed CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = placed.id
   )`;
 /**
  * A page's section is its top page's (M2 PR 11c): moving a page in or out of Private writes only that page on the
