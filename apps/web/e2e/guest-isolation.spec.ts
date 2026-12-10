@@ -1,8 +1,8 @@
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/provider";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import * as Y from "yjs";
-import { closeContexts, editor, needsAnotherLoad, saved, signIn, type } from "./helpers.ts";
-import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
+import { closeContexts, editor, needsAnotherLoad, presenceFrames, saved, signIn, type } from "./helpers.ts";
+import { inviteFrom, ownerAndGuest, query, shareWith, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
  * What a guest can reach (M2 PR 14b): only the pages shared with them, by any route. The checks go around the app, as
@@ -171,6 +171,38 @@ test.describe("negative", () => {
 });
 
 test.describe("edge cases", () => {
+  test("two guests on the same shared page never get each other's presence, though both get the owner's", async ({ browser }) => {
+    let gusFrames: string[] = [];
+    const { owner, gus, planId } = await ownerAndGuest(browser, (p) => {
+      gusFrames = presenceFrames(p);
+    });
+    let ginaFrames: string[] = [];
+    const gina = await signIn(browser, await inviteFrom(owner.page, "guest"), "Gina", undefined, (p) => {
+      ginaFrames = presenceFrames(p);
+    });
+    await visit(owner.page, `/p/${planId}`);
+    await shareWith(owner.page, "Gus", "edit");
+    const dialog = await shareWith(owner.page, "Gina", "edit");
+    await dialog.getByRole("button", { name: "Done" }).click();
+    const [oluId, gusId, ginaId] = await Promise.all([userId(owner.context), userId(gus.context), userId(gina.context)]);
+    for (const guest of [gus, gina]) await visit(guest.page, `/p/${planId}`);
+    // Each types, which sends their presence with the change, in turn: Gina's text reaching Gus shows her presence,
+    // sent first on the same socket, has been through the server; the owner's later presence then reaches them both.
+    await editor(gina.page).click();
+    await type(gina.page, " from Gina");
+    await expect(editor(gus.page)).toContainText("from Gina", { timeout: 30_000 });
+    await editor(gus.page).click();
+    await type(gus.page, " from Gus");
+    await expect(editor(gina.page)).toContainText("from Gus", { timeout: 30_000 });
+    const ownerSeen = gusFrames.filter((f) => f.includes(oluId)).length;
+    await editor(owner.page).click();
+    await type(owner.page, " from Olu");
+    await expect.poll(() => gusFrames.filter((f) => f.includes(oluId)).length, { timeout: 30_000 }).toBeGreaterThan(ownerSeen);
+    await expect.poll(() => ginaFrames.some((f) => f.includes(oluId)), { timeout: 30_000 }).toBe(true);
+    expect(gusFrames.some((f) => f.includes(ginaId))).toBe(false);
+    expect(ginaFrames.some((f) => f.includes(gusId))).toBe(false);
+  });
+
   test("stopping a share closes the guest's open page and leaves no copy of it on their device", async ({ browser }) => {
     const { gus, planId, dialog } = await workspace(browser);
     await sidebar(gus.page).getByRole("link", { name: "Plan" }).click();

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newContext, newWorkspace, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, messageType, newContext, newWorkspace, saved, signIn, type } from "./helpers.ts";
 import { query, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -52,23 +52,6 @@ function presenceSeen(page: Page): { messages: number; presence: number } {
     });
   });
   return seen;
-}
-function messageType(message: Uint8Array): number | null {
-  let at = 0;
-  const varUint = (): number | null => {
-    let value = 0;
-    for (let shift = 0; shift < 35; shift += 7) {
-      if (at >= message.length) return null;
-      const byte = message[at++]!;
-      value += (byte & 0x7f) * 2 ** shift;
-      if (byte < 0x80) return value;
-    }
-    return null;
-  };
-  const length = varUint();
-  if (length === null) return null;
-  at += length;
-  return varUint();
 }
 
 test.describe("positive", () => {

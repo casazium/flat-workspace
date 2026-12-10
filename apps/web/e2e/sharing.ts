@@ -64,11 +64,15 @@ export async function ownerAndGuest(browser: Parameters<typeof signIn>[0], gusBe
   return { workspaceId, owner, network, gus, planId };
 }
 export async function shareWithGus(owner: Page, level: "view" | "edit") {
-  await owner.getByRole("button", { name: "Share" }).click();
+  return shareWith(owner, "Gus", level);
+}
+/** Shares the open page, "Plan", with a guest by name, and leaves the dialog open. */
+export async function shareWith(owner: Page, guest: string, level: "view" | "edit") {
   const dialog = owner.getByRole("dialog", { name: "Share “Plan”" });
-  await dialog.getByLabel("Guest").selectOption({ label: "Gus" });
+  if (!(await dialog.isVisible())) await owner.getByRole("button", { name: "Share" }).click();
+  await dialog.getByLabel("Guest").selectOption({ label: guest });
   await dialog.getByLabel("Access", { exact: true }).selectOption(level);
   await dialog.getByRole("button", { name: "Share", exact: true }).click();
-  await expect(dialog.getByLabel("Access for Gus")).toHaveValue(level);
+  await expect(dialog.getByLabel(`Access for ${guest}`)).toHaveValue(level);
   return dialog;
 }

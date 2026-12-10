@@ -1,5 +1,5 @@
 import { migrate, newPool } from "@workspace/db";
-import { linkViewAccess, memberAccess } from "./access.ts";
+import { linkViewAccess, memberAccess, memberIsGuest } from "./access.ts";
 import { readConfig } from "./config.ts";
 import { startPageServer } from "./server.ts";
 
@@ -13,6 +13,7 @@ const server = await startPageServer({
   access: memberAccess(pool),
   // Read-only links' viewers (M2 PR 12b).
   linkAccess: linkViewAccess(pool),
+  isGuest: memberIsGuest(pool),
   port: config.port,
   address: config.host,
 });
