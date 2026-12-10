@@ -255,7 +255,7 @@ describe("edge cases", () => {
     await waitFor(() => expect(shown()).toHaveLength(4));
     expect(screen.getByText(/A filter isn't working as set/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "See filters" }));
-    expect(screen.getByText("Filter 1 isn't applied: its property was deleted, or isn't one views can filter on yet.")).toBeTruthy();
+    expect(screen.getByText("Filter 1 isn't applied: its property was deleted.")).toBeTruthy();
     expect((screen.getByLabelText("Filter 1 property") as HTMLSelectElement).value).toBe("");
     fireEvent.click(tab("None"));
     expect(await screen.findByText("No rows match this view's filters.")).toBeTruthy();

@@ -4,7 +4,8 @@ import { freeName } from "../rows/databases.ts";
 import { DatabaseBoard } from "./DatabaseBoard.tsx";
 import { DatabaseTable, type DatabaseTableProps } from "./DatabaseTable.tsx";
 import { ViewFilters, ViewSettings, ViewSorts } from "./ViewControls.tsx";
-import { applyView, boardColumns, placement, viewProperties } from "./views.ts";
+import { ComputedContext, computeDatabase } from "./computed.ts";
+import { applyView, boardColumns, placement, UTC, viewProperties } from "./views.ts";
 
 /** Where the view last open in each database is kept, so a database opens to it again on this device. */
 export const viewKey = (databaseId: string) => `fw1:view:${databaseId}`;
@@ -58,7 +59,9 @@ export function DatabaseView(props: DatabaseViewProps) {
   const view = views.find((v) => v.id === chosen) ?? views[0];
   const shape = view ?? NO_VIEW;
   const live = data.properties.map((p) => p.property).filter((p) => p.deletedAt === null);
-  const result = useMemo(() => applyView(data, shape, people), [data, shape, people]);
+  // Relations, rollups and formulas, evaluated once per read of the database: cells, filters and sorts all use them.
+  const computed = useMemo(() => computeDatabase(data, people), [data, people]);
+  const result = useMemo(() => applyView(data, shape, people, UTC, computed), [data, shape, people, computed]);
   const run = (work: () => Promise<unknown>) => void work().catch(onError);
 
   const choose = (id: string) => {
@@ -117,97 +120,107 @@ export function DatabaseView(props: DatabaseViewProps) {
 
   const toggle = (p: Exclude<Panel, null>) => setPanel(panel === p ? null : p);
   return (
-    <div className="database-view">
-      <div className="view-bar">
-        <div className="view-tabs" role="tablist" aria-label="Views">
-          {views.map((v) => (
-            <button key={v.id} type="button" role="tab" aria-selected={v.id === view?.id} onClick={() => choose(v.id)}>
-              {v.type === "board" ? "▥ " : "▦ "}
-              {v.name}
-            </button>
-          ))}
-          {editable ? (
-            <button type="button" className="link" aria-expanded={panel === "add"} onClick={() => toggle("add")}>
-              + Add a view
-            </button>
-          ) : null}
-        </div>
-        {view === undefined ? null : (
-          <div className="view-tools">
-            <button type="button" className="link" aria-expanded={panel === "filters"} onClick={() => toggle("filters")}>
-              Filter{view.filters.length === 0 ? "" : ` (${view.filters.length})`}
-            </button>
-            <button type="button" className="link" aria-expanded={panel === "sorts"} onClick={() => toggle("sorts")}>
-              Sort{view.sorts.length === 0 ? "" : ` (${view.sorts.length})`}
-            </button>
+    <ComputedContext.Provider value={computed}>
+      <div className="database-view">
+        <div className="view-bar">
+          <div className="view-tabs" role="tablist" aria-label="Views">
+            {views.map((v) => (
+              <button key={v.id} type="button" role="tab" aria-selected={v.id === view?.id} onClick={() => choose(v.id)}>
+                {v.type === "board" ? "▥ " : "▦ "}
+                {v.name}
+              </button>
+            ))}
             {editable ? (
-              <button type="button" className="link" aria-expanded={panel === "settings"} onClick={() => toggle("settings")}>
-                View settings
+              <button type="button" className="link" aria-expanded={panel === "add"} onClick={() => toggle("add")}>
+                + Add a view
               </button>
             ) : null}
           </div>
+          {view === undefined ? null : (
+            <div className="view-tools">
+              <button type="button" className="link" aria-expanded={panel === "filters"} onClick={() => toggle("filters")}>
+                Filter{view.filters.length === 0 ? "" : ` (${view.filters.length})`}
+              </button>
+              <button type="button" className="link" aria-expanded={panel === "sorts"} onClick={() => toggle("sorts")}>
+                Sort{view.sorts.length === 0 ? "" : ` (${view.sorts.length})`}
+              </button>
+              {editable ? (
+                <button type="button" className="link" aria-expanded={panel === "settings"} onClick={() => toggle("settings")}>
+                  View settings
+                </button>
+              ) : null}
+            </div>
+          )}
+        </div>
+        {panel === "add" ? (
+          <div className="view-panel" role="region" aria-label="Add a view">
+            <button type="button" className="link" onClick={() => addView("table")}>
+              ▦ Table
+            </button>
+            <button type="button" className="link" disabled={selects.length === 0} onClick={() => addView("board")}>
+              ▥ Board
+            </button>
+            {selects.length === 0 ? <p className="hint">A board groups rows by a select property. Add one to make a board.</p> : null}
+          </div>
+        ) : null}
+        {view !== undefined && panel === "filters" ? (
+          <ViewFilters
+            filters={view.filters}
+            properties={viewProperties(data)}
+            people={people}
+            related={[data, ...data.related]}
+            notes={result.notes}
+            editable={editable}
+            onChange={(filters) => change({ ...view, filters })}
+          />
+        ) : null}
+        {view !== undefined && panel === "sorts" ? <ViewSorts sorts={view.sorts} properties={viewProperties(data)} editable={editable} onChange={(sorts) => change({ ...view, sorts })} /> : null}
+        {view !== undefined && panel === "settings" && editable ? (
+          <ViewSettings key={view.id} view={view} properties={live} canDelete={views.length > 1} onChange={change} onDelete={() => deleteView(view.id)} />
+        ) : null}
+        {panel !== "filters" && result.notes.length > 0 ? (
+          <p className="hint warning">
+            {result.notes.length === 1 ? "A filter isn't working as set." : `${result.notes.length} filters aren't working as set.`}{" "}
+            <button type="button" className="link" onClick={() => setPanel("filters")}>
+              See filters
+            </button>
+          </p>
+        ) : null}
+        {view?.type === "board" ? (
+          group === undefined ? (
+            <p className="hint">
+              This board's grouping property was deleted or is no longer a select.{" "}
+              {editable ? (
+                <button type="button" className="link" onClick={() => setPanel("settings")}>
+                  Choose another
+                </button>
+              ) : null}
+            </p>
+          ) : (
+            <DatabaseBoard
+              columns={columns}
+              property={group}
+              shown={live.filter((p) => !view.hiddenPropertyIds.includes(p.id))}
+              people={people}
+              editable={editable}
+              canReorder={canReorder}
+              onMove={moveCard}
+              onAdd={(optionId) => writes.addRow(data.id, optionId === null ? {} : { [group.id]: optionId })}
+              renameRow={renameRow}
+              openRow={openRow}
+              onError={onError}
+            />
+          )
+        ) : (
+          <DatabaseTable
+            {...props}
+            rows={result.rows}
+            hidden={shape.hiddenPropertyIds}
+            {...(canReorder ? { onReorder: reorder } : {})}
+            {...(view === undefined || !editable ? {} : { onHide: (id: string) => change({ ...view, hiddenPropertyIds: [...view.hiddenPropertyIds, id] }) })}
+          />
         )}
       </div>
-      {panel === "add" ? (
-        <div className="view-panel" role="region" aria-label="Add a view">
-          <button type="button" className="link" onClick={() => addView("table")}>
-            ▦ Table
-          </button>
-          <button type="button" className="link" disabled={selects.length === 0} onClick={() => addView("board")}>
-            ▥ Board
-          </button>
-          {selects.length === 0 ? <p className="hint">A board groups rows by a select property. Add one to make a board.</p> : null}
-        </div>
-      ) : null}
-      {view !== undefined && panel === "filters" ? (
-        <ViewFilters filters={view.filters} properties={viewProperties(data)} people={people} notes={result.notes} editable={editable} onChange={(filters) => change({ ...view, filters })} />
-      ) : null}
-      {view !== undefined && panel === "sorts" ? <ViewSorts sorts={view.sorts} properties={viewProperties(data)} editable={editable} onChange={(sorts) => change({ ...view, sorts })} /> : null}
-      {view !== undefined && panel === "settings" && editable ? (
-        <ViewSettings key={view.id} view={view} properties={live} canDelete={views.length > 1} onChange={change} onDelete={() => deleteView(view.id)} />
-      ) : null}
-      {panel !== "filters" && result.notes.length > 0 ? (
-        <p className="hint warning">
-          {result.notes.length === 1 ? "A filter isn't working as set." : `${result.notes.length} filters aren't working as set.`}{" "}
-          <button type="button" className="link" onClick={() => setPanel("filters")}>
-            See filters
-          </button>
-        </p>
-      ) : null}
-      {view?.type === "board" ? (
-        group === undefined ? (
-          <p className="hint">
-            This board's grouping property was deleted or is no longer a select.{" "}
-            {editable ? (
-              <button type="button" className="link" onClick={() => setPanel("settings")}>
-                Choose another
-              </button>
-            ) : null}
-          </p>
-        ) : (
-          <DatabaseBoard
-            columns={columns}
-            property={group}
-            shown={live.filter((p) => !view.hiddenPropertyIds.includes(p.id))}
-            people={people}
-            editable={editable}
-            canReorder={canReorder}
-            onMove={moveCard}
-            onAdd={(optionId) => writes.addRow(data.id, optionId === null ? {} : { [group.id]: optionId })}
-            renameRow={renameRow}
-            openRow={openRow}
-            onError={onError}
-          />
-        )
-      ) : (
-        <DatabaseTable
-          {...props}
-          rows={result.rows}
-          hidden={shape.hiddenPropertyIds}
-          {...(canReorder ? { onReorder: reorder } : {})}
-          {...(view === undefined || !editable ? {} : { onHide: (id: string) => change({ ...view, hiddenPropertyIds: [...view.hiddenPropertyIds, id] }) })}
-        />
-      )}
-    </div>
+    </ComputedContext.Provider>
   );
 }

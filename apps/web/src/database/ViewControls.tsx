@@ -1,5 +1,6 @@
 import type { Property, View } from "@workspace/schema";
 import { useState } from "react";
+import type { DatabaseContent } from "../rows/databases.ts";
 import type { Person } from "./cells.ts";
 import { needsValue, newFilter, OPERATORS, type Filter, type FilterNote, type Sort } from "./views.ts";
 
@@ -9,7 +10,8 @@ import { needsValue, newFilter, OPERATORS, type Filter, type FilterNote, type So
  */
 
 const NOTES: Record<FilterNote["reason"], string> = {
-  gone: "isn't applied: its property was deleted, or isn't one views can filter on yet.",
+  gone: "isn't applied: its property was deleted.",
+  calculating: "isn't applied until every row's result is ready.",
   operator: "isn't applied: its condition doesn't fit the property's type any more.",
   incomplete: "isn't applied until it has a value.",
   undecodable: "matches no rows: its value doesn't fit the property's type any more.",
@@ -31,10 +33,12 @@ type FiltersProps = {
   notes: readonly FilterNote[];
   editable: boolean;
   onChange: (filters: Filter[]) => void;
+  /** The databases relations reach, for a relation filter's choice of row. */
+  related?: readonly DatabaseContent[];
 };
 
 /** A view's filters: rows must match every one. */
-export function ViewFilters({ filters, properties, people, notes, editable, onChange }: FiltersProps) {
+export function ViewFilters({ filters, properties, people, notes, editable, onChange, related = [] }: FiltersProps) {
   const set = (i: number, filter: Filter) => onChange(filters.map((f, j) => (j === i ? filter : f)));
   return (
     <div className="view-panel" role="region" aria-label="Filters">
@@ -78,6 +82,7 @@ export function ViewFilters({ filters, properties, people, notes, editable, onCh
                       property={property}
                       value={filter.value}
                       people={people}
+                      related={related}
                       editable={editable}
                       onChange={(value) => set(i, { ...filter, value })}
                     />
@@ -108,7 +113,23 @@ export function ViewFilters({ filters, properties, people, notes, editable, onCh
 }
 
 /** The value a filter compares with, edited as its property's type is: choices for selects, people and checkboxes. */
-function FilterValue({ label, property, value, people, editable, onChange }: { label: string; property: Property; value: unknown; people: readonly Person[]; editable: boolean; onChange: (value: unknown) => void }) {
+function FilterValue({
+  label,
+  property,
+  value,
+  people,
+  related,
+  editable,
+  onChange,
+}: {
+  label: string;
+  property: Property;
+  value: unknown;
+  people: readonly Person[];
+  related: readonly DatabaseContent[];
+  editable: boolean;
+  onChange: (value: unknown) => void;
+}) {
   const [text, setText] = useState(value === undefined || value === null ? "" : String(value));
   const [problem, setProblem] = useState<string | null>(null);
   const choose = (choices: ReadonlyArray<{ id: string; name: string }>, current: string) => (
@@ -123,6 +144,13 @@ function FilterValue({ label, property, value, people, editable, onChange }: { l
   );
   if (property.type === "select" || property.type === "multiSelect") return choose(property.options, typeof value === "string" ? value : "");
   if (property.type === "person") return choose(people, typeof value === "string" ? value : "");
+  if (property.type === "relation") {
+    const rows = related.find((d) => d.id === property.targetDatabaseId)?.rows ?? [];
+    return choose(
+      rows.map((r) => ({ id: r.id, name: r.title || "Untitled" })),
+      typeof value === "string" ? value : "",
+    );
+  }
   if (property.type === "checkbox") {
     return (
       <select aria-label={label} value={value === true ? "yes" : value === false ? "no" : ""} disabled={!editable} onChange={(e) => onChange(e.target.value === "" ? undefined : e.target.value === "yes")}>
@@ -135,6 +163,15 @@ function FilterValue({ label, property, value, people, editable, onChange }: { l
   const commit = () => {
     const typed = text.trim();
     if (typed === "") return onChange(undefined);
+    // A formula or rollup's value is a number when it reads as one, and text otherwise (a date as YYYY-MM-DD, say):
+    // each row's result decides how it compares (formula semantics, section 7).
+    if (property.type === "formula" || property.type === "rollup") {
+      setProblem(null);
+      const n = typed.replace(/[,\s]/g, "");
+      const number = /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(n) && Number.isFinite(Number(n)) ? Number(n) : null;
+      const next = number ?? typed;
+      return next === value ? undefined : onChange(next);
+    }
     if (property.type === "number") {
       const n = Number(typed.replace(/[,\s]/g, ""));
       if (!Number.isFinite(n) || !/^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(typed.replace(/[,\s]/g, ""))) return setProblem("Enter a number.");

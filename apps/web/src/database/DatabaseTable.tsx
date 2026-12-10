@@ -1,11 +1,13 @@
 import type { Property } from "@workspace/schema";
 import { isWritable } from "@workspace/schema/cells";
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { freeName, type DatabaseData, type DatabaseRow, type DatabaseWrites } from "../rows/databases.ts";
+import type { DatabaseChoice, DatabaseData, DatabaseRow, DatabaseWrites } from "../rows/databases.ts";
 import { CellEditor, CellValue, commitCell } from "./Cell.tsx";
 import type { Person } from "./cells.ts";
 import { COLUMN_WIDTH, DEFAULT_VIEWPORT, HEADER_HEIGHT, moved, ROW_HEIGHT, scrollTo, TITLE_WIDTH, windowOf, type Cell } from "./grid.ts";
+import { NewProperty } from "./NewProperty.tsx";
 import { PropertyMenu } from "./PropertyMenu.tsx";
+import { RelationPicker } from "./RelationPicker.tsx";
 
 /** The width of the column holding the "add a property" button. */
 const ADD_WIDTH = 48;
@@ -29,6 +31,8 @@ export type DatabaseTableProps = {
   onReorder?: (rowId: string, index: number) => void;
   /** Hides a property in this view. */
   onHide?: (propertyId: string) => void;
+  /** The databases a new relation may link to; only this one if not given. */
+  loadDatabases?: () => Promise<DatabaseChoice[]>;
 };
 
 const rowTitle = (row: DatabaseRow) => (row.title.trim() === "" ? "Untitled" : row.title);
@@ -39,13 +43,19 @@ const rowTitle = (row: DatabaseRow) => (row.title.trim() === "" ? "Untitled" : r
  * Enter or typing edits one, Escape cancels, and Delete clears it. Every change is written on the device and queued for
  * the server, so the table works offline; what the server refuses goes to "couldn't save".
  */
-export function DatabaseTable({ data, people, editable, writes, renameRow, trashRow, openRow, onError, rows: shown, hidden = [], onReorder, onHide }: DatabaseTableProps) {
+export function DatabaseTable(props: DatabaseTableProps) {
+  const { data, people, editable, writes, renameRow, trashRow, openRow, onError, rows: shown, hidden = [], onReorder, onHide } = props;
+  const loadDatabases = props.loadDatabases ?? (async () => [{ id: data.id, title: data.title, propertyNames: [] }]);
   const grid = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const [viewport, setViewport] = useState(DEFAULT_VIEWPORT);
   const [active, setActive] = useState<Cell | null>(null);
   const [editing, setEditing] = useState<(Cell & { typed?: string }) | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
+  /** The "New property" panel is open. */
+  const [adding, setAdding] = useState(false);
+  /** A relation cell whose links are being chosen, with what was typed to open it. */
+  const [picking, setPicking] = useState<{ rowId: string; propertyId: string; typed?: string } | null>(null);
   const [deleted, setDeleted] = useState<Property | null>(null);
   /** A row just added, to make active once it arrives, wherever the view puts it. */
   const [added, setAdded] = useState<string | null>(null);
@@ -94,6 +104,7 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
     if (!editable || row === undefined) return;
     const property = propertyAt(cell.column);
     if (property === undefined) return setEditing({ ...cell, ...(typed === undefined ? {} : { typed }) });
+    if (property.type === "relation") return setPicking({ rowId: row.id, propertyId: property.id, ...(typed === undefined ? {} : { typed }) });
     if (!isWritable(property)) return;
     if (property.type === "checkbox") return run(() => writes.setCells(row.id, { [property.id]: row.cells[property.id] !== true }));
     setEditing({ ...cell, ...(typed === undefined ? {} : { typed }) });
@@ -174,15 +185,10 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
     // The new row arrives with the next read, where the view's order puts it; it is made active then.
     return run(async () => setAdded(await writes.addRow(data.id)));
   };
-  const addProperty = () =>
-    run(async () => {
-      const id = await writes.addProperty(
-        data.id,
-        freeName(data.properties.filter((p) => p.property.deletedAt === null).map((p) => p.property.name)),
-        "text",
-      );
-      setMenu(id);
-    });
+  const addProperty = () => {
+    setMenu(null);
+    setAdding(true);
+  };
   const deleteProperty = (property: Property) =>
     run(async () => {
       await writes.setProperty({ ...property, deletedAt: new Date().toISOString(), version: property.version + 1 });
@@ -196,6 +202,9 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
     });
   const open = menu === null ? undefined : live.find((p) => p.id === menu);
   const openIndex = open === undefined ? -1 : live.indexOf(open);
+  const pickedProperty = picking === null ? undefined : all.find((p) => p.id === picking.propertyId);
+  const picked = pickedProperty?.type === "relation" ? pickedProperty : undefined;
+  const pickedRow = picking === null ? undefined : data.rows.find((r) => r.id === picking.rowId);
 
   return (
     <section className="database" aria-label="Database">
@@ -312,7 +321,7 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
                           }}
                         />
                       ) : (
-                        <CellValue property={p} value={row.cells[p.id] ?? null} kept={row.unconverted[p.id]} people={people} />
+                        <CellValue property={p} value={row.cells[p.id] ?? null} kept={row.unconverted[p.id]} people={people} rowId={row.id} />
                       )}
                     </div>
                   );
@@ -335,6 +344,40 @@ export function DatabaseTable({ data, people, editable, writes, renameRow, trash
           + New row
         </button>
       ) : null}
+      {adding ? (
+        <NewProperty
+          data={data}
+          writes={writes}
+          loadDatabases={loadDatabases}
+          onAdded={(id) => {
+            setAdding(false);
+            setMenu(id);
+          }}
+          onClose={() => {
+            setAdding(false);
+            focusGrid();
+          }}
+          onError={(e) => {
+            setAdding(false);
+            onError(e);
+          }}
+        />
+      ) : null}
+      {picked === undefined || pickedRow === undefined ? null : (
+        <RelationPicker
+          key={`${pickedRow.id} ${picked.id}`}
+          rowId={pickedRow.id}
+          rowTitle={pickedRow.title}
+          property={picked}
+          writes={writes}
+          typed={picking?.typed}
+          onError={onError}
+          onClose={() => {
+            setPicking(null);
+            focusGrid();
+          }}
+        />
+      )}
       {open === undefined ? null : (
         <PropertyMenu
           key={open.id}

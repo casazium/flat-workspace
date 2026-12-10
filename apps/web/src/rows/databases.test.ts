@@ -74,7 +74,18 @@ describe("positive", () => {
     expect(json(entries[1]!.data["view"])).toEqual({ id: entries[1]!.id, databaseId: id, name: "Table", type: "table", filters: [], sorts: [], hiddenPropertyIds: [] });
     expect(entries[1]!.data).toMatchObject({ database_id: id, workspace_id: "w_1" });
     for (const e of entries) expect(e.metadata).toEqual({ opId: expect.stringMatching(/^o_/), createdAt: 1_765_000_000_000 });
-    expect(await reads().database(id)).toEqual({ id, workspaceId: "w_1", properties: [], views: [{ view: expect.objectContaining({ name: "Table" }), position: "a0000" }], rows: [] });
+    expect(await reads().database(id)).toEqual({
+      id,
+      title: "",
+      workspaceId: "w_1",
+      scope: "workspace",
+      properties: [],
+      views: [{ view: expect.objectContaining({ name: "Table" }), position: "a0000" }],
+      rows: [],
+      edges: {},
+      definitions: [],
+      related: [],
+    });
   });
 
   it("adds rows last in the database, each with its values, in the database's section", async () => {

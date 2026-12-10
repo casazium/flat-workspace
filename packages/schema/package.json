@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./order": "./src/order.ts",
-    "./cells": "./src/cells.ts"
+    "./cells": "./src/cells.ts",
+    "./title": "./src/title.ts"
   },
   "scripts": {
     "test": "vitest run --coverage",

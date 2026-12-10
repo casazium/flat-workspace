@@ -102,16 +102,16 @@ describe("positive", () => {
     expect(placement(order, "z", 1)).toEqual([{ id: "z", sortKey: "a0000V" }]);
   });
 
-  it("offers the name and live properties of the types views use, and a new filter on each with its first operator", () => {
-    expect(viewProperties(data).map((p) => p.name)).toEqual(["Name", "Notes", "Cost", "Status", "Tags", "Due", "Shipped", "Owner", "Link"]);
+  it("offers the name and every live property, and a new filter on each with its first operator", () => {
+    expect(viewProperties(data).map((p) => p.name)).toEqual(["Name", "Notes", "Cost", "Status", "Tags", "Due", "Shipped", "Owner", "Link", "Total"]);
     expect(newFilter(P.number)).toEqual({ propertyId: P.number.id, operator: "equals" });
     expect(newFilter(TITLE_PROPERTY)).toEqual({ propertyId: "title", operator: "contains" });
-    expect(Object.keys(OPERATORS).sort()).toEqual(["checkbox", "date", "multiSelect", "number", "person", "select", "text", "url"]);
+    expect(Object.keys(OPERATORS).sort()).toEqual(["checkbox", "date", "formula", "multiSelect", "number", "person", "relation", "rollup", "select", "text", "url"]);
   });
 });
 
 describe("negative", () => {
-  it("leaves out, and notes, a filter whose property is gone or not filterable yet, whose operator doesn't fit, or with no value", () => {
+  it("leaves out, and notes, a filter whose property is gone or has no results to read, whose operator doesn't fit, or with no value", () => {
     const result = applyView(
       data,
       {
@@ -130,7 +130,8 @@ describe("negative", () => {
       { index: 5, reason: "gone" },
     ]);
     expect(viewProperty(data, P.gone.id)).toBeUndefined();
-    expect(viewProperty(data, P.formula.id)).toBeUndefined();
+    // A formula is a view property; with no results given (computed is null), its filter can't apply.
+    expect(viewProperty(data, P.formula.id)).toBe(P.formula);
   });
 
   it("matches nothing with a value that doesn't fit the property's type, and says so (semantics, section 7)", () => {

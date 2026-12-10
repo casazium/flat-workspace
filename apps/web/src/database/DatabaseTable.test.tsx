@@ -138,6 +138,8 @@ describe("positive", () => {
     const { rows } = setup({ properties: [PROPS.text, PROPS.number], count: 1 });
     await screen.findByRole("gridcell", { name: "Notes, Row 1" });
     fireEvent.click(screen.getByRole("button", { name: "Add a property" }));
+    const adding = await screen.findByRole("dialog", { name: "New property" });
+    fireEvent.click(within(adding).getByRole("button", { name: "Add property" }));
     const menu = await screen.findByRole("dialog", { name: "Property Property" });
     fireEvent.change(within(menu).getByLabelText("Name"), { target: { value: "Stage" } });
     fireEvent.click(within(menu).getByRole("button", { name: "Save name" }));
@@ -325,7 +327,7 @@ describe("edge cases", () => {
     fireEvent.click(screen.getByRole("button", { name: "Total" }));
     const menu = await screen.findByRole("dialog", { name: "Property Total" });
     expect((within(menu).getByLabelText("Type") as HTMLSelectElement).disabled).toBe(true);
-    expect(within(menu).getByText("This type can't change yet.")).toBeTruthy();
+    expect(within(menu).getByText("Relations, formulas and rollups keep their type.")).toBeTruthy();
     expect(within(menu).getByRole("button", { name: "Move left" }).hasAttribute("disabled")).toBe(true);
     expect(within(menu).getByRole("button", { name: "Move right" }).hasAttribute("disabled")).toBe(true);
     fireEvent.keyDown(menu, { key: "Escape" });
