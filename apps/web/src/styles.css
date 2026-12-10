@@ -200,3 +200,46 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .workspace-links .switch { display: block; margin: 0.5rem 0; font-weight: 600; }
 .keep-links { border: 0; padding: 0; margin: 0.5rem 0; }
 .keep-links label { display: block; margin: 0.25rem 0; }
+
+/* Databases (M3 PR 3): a page holding a table, wider than a page of text. */
+.page-view:has(.database) { max-width: none; }
+.new-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
+.database { margin-top: 16px; }
+.database .grid { position: relative; overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 6px; outline: none; }
+.database .grid:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.database .grid-inner { position: relative; }
+.database .grid-header { position: sticky; top: 0; z-index: 2; display: flex; background: var(--paper); border-bottom: 1px solid var(--line); font-weight: 600; font-size: 13px; color: var(--muted); }
+.database .grid-row { position: absolute; left: 0; display: flex; border-bottom: 1px solid var(--line); }
+.database .cell { box-sizing: border-box; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 8px; border-right: 1px solid var(--line); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; background: var(--paper); }
+.database .spacer { flex: none; }
+.database .title-cell { position: sticky; left: 0; z-index: 1; font-weight: 500; }
+.database .grid-header .title-cell { z-index: 3; }
+.database .cell.active { box-shadow: inset 0 0 0 2px var(--accent); }
+.database .row-title { flex: 1; overflow: hidden; text-overflow: ellipsis; }
+.database .title-cell .link { visibility: hidden; font-size: 12px; }
+.database .grid-row:hover .title-cell .link, .database .title-cell.active .link { visibility: visible; }
+.database .column-name { all: unset; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
+.database .column-name:disabled { cursor: default; }
+.database .cell-editor { display: flex; flex-direction: column; width: 100%; }
+.database .cell-editor input, .database .cell-editor select, .database .title-cell input { width: 100%; font: inherit; border: 0; background: transparent; color: inherit; outline: none; }
+.cell-editor .problem { font-size: 12px; white-space: normal; }
+.database .add-row { margin-top: 8px; }
+.kept { color: var(--muted); font-style: italic; }
+.chips { display: inline-flex; gap: 4px; overflow: hidden; }
+.chip { padding: 1px 6px; border-radius: 4px; background: color-mix(in srgb, var(--accent) 14%, transparent); font-size: 13px; }
+.check { display: inline-block; width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: 3px; }
+.check.on { background: var(--accent); border-color: var(--accent); }
+.property-menu { position: fixed; top: 96px; right: 48px; z-index: 10; width: 300px; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.15); }
+.property-menu label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+.property-menu .options { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.property-menu .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.link.danger { color: var(--warn); }
+.undo, .deleted-properties { font-size: 13px; color: var(--muted); }
+.crumb { margin: 0 0 8px; font-size: 13px; }
+.crumb a { color: var(--muted); text-decoration: none; }
+.row-properties { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 12px 0 20px; }
+.row-properties .row-property { display: contents; }
+.row-properties dt { color: var(--muted); font-size: 14px; padding: 4px 0; }
+.row-properties dd { margin: 0; }
+.row-properties .value { all: unset; display: flex; gap: 6px; min-height: 28px; align-items: center; cursor: pointer; padding: 0 4px; border-radius: 4px; }
+.row-properties .value:hover { background: color-mix(in srgb, var(--line) 50%, transparent); }

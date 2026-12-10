@@ -66,7 +66,7 @@ export const GUEST_BELOW_SQL = "WITH RECURSIVE down(id) AS (SELECT ?1 UNION SELE
  * a top page is at a depth of 0 or more, and a page in a loop counts as minus its depth, so the page itself wins.
  * Undefined when the device doesn't hold it.
  */
-async function sectionOf(tx: WriteTx, id: string): Promise<Section | undefined> {
+export async function sectionOf(tx: WriteTx, id: string): Promise<Section | undefined> {
   const [top] = await tx.getAll<{ scope: string }>(
     `WITH RECURSIVE up(id, parent_id, scope, depth) AS (
       SELECT id, parent_id, scope, 0 FROM page WHERE id = ?
@@ -80,7 +80,7 @@ async function sectionOf(tx: WriteTx, id: string): Promise<Section | undefined> 
 }
 
 /** The sort key after a parent's last page, trashed ones included: a restored page doesn't share a key. */
-async function lastKey(tx: WriteTx, table: "page" | "guest_page", workspaceId: string, parentId: string | null): Promise<string> {
+export async function lastKey(tx: WriteTx, table: "page" | "guest_page", workspaceId: string, parentId: string | null): Promise<string> {
   const [last] = await tx.getAll<{ key: string }>(`SELECT sort_key AS key FROM ${table} WHERE workspace_id = ? AND parent_id IS ? ORDER BY sort_key DESC LIMIT 1`, [workspaceId, parentId]);
   return keyAfter(last?.key ?? null);
 }
@@ -285,7 +285,18 @@ export function linkWrites(db: WriteDb, { now = Date.now, newId = randomId, newT
 }
 
 /** A change the server refused, as the "couldn't save" list shows it. */
-export type Unsaved = { id: string; table: string; rowId: string; op: string; data: Record<string, unknown>; status: string; reason: string | null; at: string };
+/**
+ * A change the server refused, as the "couldn't save" list shows it. `name`: for a change to a database's tables (M3
+ * PR 3), the row's title or the property's name as the device holds it now, since the change carries only ids.
+ */
+export type Unsaved = { id: string; table: string; rowId: string; op: string; data: Record<string, unknown>; status: string; reason: string | null; at: string; name?: string };
+
+/** Names a database change by what it changed: a row's title, or a property's name. */
+export const UNSAVED_SQL = `SELECT id, row_table, row_id, op, data, status, reason, at,
+    CASE WHEN row_table IN ('row_values', 'relation_edge') THEN (SELECT title FROM page WHERE page.id = unsaved.row_id)
+      WHEN row_table = 'database_property' THEN (SELECT json_extract(property, '$.name') FROM database_property WHERE database_property.id = unsaved.row_id)
+    END AS name
+  FROM unsaved ORDER BY at, id`;
 
 type Read = <T>(sql: string, params?: unknown[]) => Promise<T[]>;
 
@@ -307,10 +318,18 @@ export function readQueue(getAll: Read) {
     unsent: async (): Promise<number> => (await getAll<{ n: number }>("SELECT count(*) AS n FROM ps_crud"))[0]?.n ?? 0,
     unsaved: async (): Promise<Unsaved[]> =>
       (
-        await getAll<{ id: string; row_table: string; row_id: string; op: string; data: string | null; status: string; reason: string | null; at: string }>(
-          "SELECT id, row_table, row_id, op, data, status, reason, at FROM unsaved ORDER BY at, id",
-        )
-      ).map((r) => ({ id: r.id, table: r.row_table, rowId: r.row_id, op: r.op, data: parseData(r.data), status: r.status, reason: r.reason, at: r.at })),
+        await getAll<{ id: string; row_table: string; row_id: string; op: string; data: string | null; status: string; reason: string | null; at: string; name: string | null }>(UNSAVED_SQL)
+      ).map((r) => ({
+        id: r.id,
+        table: r.row_table,
+        rowId: r.row_id,
+        op: r.op,
+        data: parseData(r.data),
+        status: r.status,
+        reason: r.reason,
+        at: r.at,
+        ...(typeof r.name === "string" ? { name: r.name } : {}),
+      })),
   };
 }
 

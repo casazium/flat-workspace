@@ -4,7 +4,10 @@ import { localName, notSchema, ofUser, ofUserNotIn, purgeCopies, sweepOthers, ty
 import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { DatabaseTable } from "../database/DatabaseTable.tsx";
+import { RowProperties } from "../database/RowProperties.tsx";
+import type { DatabaseData, RowPage } from "../rows/databases.ts";
 import { ApiError, type Api, type Me, type Page, type Role } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
@@ -108,6 +111,11 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const [workspaceLinksOn, setWorkspaceLinksOn] = useState(true);
   // The page whose move dialog is open, and it with the pages under it (M2 PR 11c).
   const [moving, setMoving] = useState<string | null>(null);
+  // A database's row opened on its own (M3 PR 3): rows aren't in the sidebar's pages, so it is read by id.
+  // Undefined while it is being read; null when the device holds no such row.
+  const [openRow, setOpenRow] = useState<RowPage | null | undefined>(undefined);
+  // The open database, or the open row's: its properties, views and rows.
+  const [database, setDatabase] = useState<DatabaseData | null>(null);
   const [subtree, setSubtree] = useState<SubtreeRow[] | null>(null);
   const [synced, setSynced] = useState(false);
   // Still in the workspace, as the device's rows tell after each full sync.
@@ -313,6 +321,53 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     };
   }, [rows, sharing, workspaceId]);
 
+  // The open page, when it is a database's row, read again whenever PowerSync changes the rows (M3 PR 3).
+  const inSidebar = selected !== null && (pages.some((p) => p.id === selected) || privatePages.some((p) => p.id === selected));
+  useEffect(() => {
+    setOpenRow(undefined);
+    if (rows === null || selected === null || inSidebar) return;
+    let live = true;
+    const read = () =>
+      void rows.rowPage(selected).then(
+        (found) => {
+          if (live) setOpenRow(found);
+        },
+        () => {
+          if (live) setError("Can't read this row. Reload the page to try again.");
+        },
+      );
+    read();
+    const off = rows.onChange(read);
+    return () => {
+      live = false;
+      off();
+    };
+  }, [rows, selected, inSidebar]);
+
+  // The database open, or the one the open row is in.
+  const selectedPage = selected === null ? undefined : (pages.find((p) => p.id === selected) ?? privatePages.find((p) => p.id === selected));
+  const databaseId = selectedPage?.kind === "database" ? selectedPage.id : (openRow?.parentId ?? null);
+  useEffect(() => {
+    setDatabase(null);
+    if (rows === null || databaseId === null) return;
+    let live = true;
+    const read = () =>
+      void rows.database(databaseId).then(
+        (found) => {
+          if (live) setDatabase(found);
+        },
+        () => {
+          if (live) setError("Can't read this database. Reload the page to try again.");
+        },
+      );
+    read();
+    const off = rows.onChange(read);
+    return () => {
+      live = false;
+      off();
+    };
+  }, [rows, databaseId]);
+
   // What the open move dialog depends on, read again whenever PowerSync changes the rows.
   useEffect(() => {
     setSubtree(null);
@@ -344,6 +399,11 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     act(async () => {
       if (rows === null || workspaceId === null) return;
       navigate(pagePath(await rows.writes.create(workspaceId, parentId, section)));
+    });
+  const newDatabase = (parentId: string | null, section: Section = "workspace") =>
+    act(async () => {
+      if (rows === null || workspaceId === null) return;
+      navigate(pagePath(await rows.databaseWrites.create(workspaceId, parentId, section)));
     });
   // Opens another of this account's workspaces, from the device's rows; the next load opens it again.
   const switchTo = (id: string) => {
@@ -468,9 +528,26 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const guest = load.role === "guest";
   const writer = !guest;
   const canEdit = (id: string) => writer || editable.has(id);
-  const openPrivate = selected === null ? undefined : privatePages.find((p) => p.id === selected);
-  const open = selected === null ? undefined : (pages.find((p) => p.id === selected) ?? openPrivate);
-  const waiting = selected !== null && open === undefined && !synced;
+  const openPrivate = selected === null ? undefined : (privatePages.find((p) => p.id === selected) ?? (openRow?.private === true ? openRow : undefined));
+  const open: Page | undefined = selected === null ? undefined : (pages.find((p) => p.id === selected) ?? openPrivate ?? openRow ?? undefined);
+  // Guests can't change databases yet (M3 PR 6); the server refuses them, so their tables are read-only.
+  const people = members.map((m) => ({ id: m.userId, name: m.name }));
+  const databaseBody = (page: Page): ReactNode =>
+    database === null || database.id !== page.id ? (
+      <p className="empty">Opening the database…</p>
+    ) : (
+      <DatabaseTable
+        data={database}
+        people={people}
+        editable={writer && canEdit(page.id)}
+        writes={rows!.databaseWrites}
+        renameRow={(id, title) => rows!.writes.rename(id, title)}
+        trashRow={(id) => rows!.writes.trash(id)}
+        openRow={(id) => navigate(pagePath(id))}
+        onError={fail}
+      />
+    );
+  const waiting = selected !== null && open === undefined && (!synced || (!inSidebar && openRow === undefined));
   const manager = load.role === "owner" || load.role === "admin";
   const showingMembers = path === MEMBERS_PATH;
   const showingLinks = path === LINKS_PATH;
@@ -501,9 +578,14 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
           ) : null}
         </header>
         {writer ? (
-          <button type="button" onClick={newPage(null)}>
-            + New page
-          </button>
+          <div className="new-buttons">
+            <button type="button" onClick={newPage(null)}>
+              + New page
+            </button>
+            <button type="button" onClick={newDatabase(null)}>
+              + New database
+            </button>
+          </div>
         ) : null}
         {guest ? (
           <section className="shared" aria-label="Shared with you">
@@ -518,6 +600,9 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
               Private
               <button type="button" className="add" aria-label="New private page" onClick={newPage(null, "private")}>
                 +
+              </button>
+              <button type="button" className="add" aria-label="New private database" onClick={newDatabase(null, "private")}>
+                ▦
               </button>
             </h2>
             {privatePages.length === 0 ? <p className="hint">Pages here are yours alone: nobody else in the workspace sees them.</p> : null}
@@ -673,7 +758,30 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
               if (rows !== null) void reconcile(rows, local, load.me.user.id).catch(() => {});
             }}
             {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: local.markUnsent } })}
-            {...(writer && open !== openPrivate
+            {...(open.kind === "database" ? { body: databaseBody(open) } : {})}
+            {...(open.kind === "row" && openRow !== null && openRow !== undefined
+              ? {
+                  above: (
+                    <>
+                      <p className="crumb">
+                        <a
+                          href={pagePath(openRow.parentId)}
+                          onClick={(e) => {
+                            e.preventDefault();
+                            navigate(pagePath(openRow.parentId));
+                          }}
+                        >
+                          ← {openRow.databaseTitle.trim() === "" ? "Untitled" : openRow.databaseTitle}
+                        </a>
+                      </p>
+                      {database === null || database.id !== openRow.parentId ? null : (
+                        <RowProperties rowId={open.id} data={database} people={people} editable={writer && canEdit(open.id)} writes={rows!.databaseWrites} onError={fail} />
+                      )}
+                    </>
+                  ),
+                }
+              : {})}
+            {...(writer && open !== openPrivate && open.kind !== "row"
               ? {
                   onShare: () => {
                     setMoving(null);
@@ -681,7 +789,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
                   },
                 }
               : {})}
-            {...(canEdit(open.id)
+            {...(canEdit(open.id) && open.kind !== "row"
               ? {
                   onMove: () => {
                     setSharing(null);
@@ -785,7 +893,15 @@ function PageList({
                 navigate(pagePath(page.id));
               }}
             >
-              {page.icon === null ? null : <span className="icon">{page.icon}</span>}
+              {page.icon === null ? (
+                page.kind === "database" ? (
+                  <span className="icon" aria-hidden="true">
+                    ▦
+                  </span>
+                ) : null
+              ) : (
+                <span className="icon">{page.icon}</span>
+              )}
               {pageTitle(page)}
             </a>
             {onAdd === undefined || !canAdd(page.id) ? null : (
@@ -817,10 +933,14 @@ type PageViewProps = {
   onShare?: () => void;
   /** Opens the move dialog; absent where this person can't move the page. */
   onMove?: () => void;
+  /** What shows instead of the page's text: a database's table (M3 PR 3). */
+  body?: ReactNode;
+  /** What shows above the page's text: a row's database and properties. */
+  above?: ReactNode;
   onRename: (title: string) => void;
   onTrash: () => void;
 };
-function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash }: PageViewProps) {
+function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above }: PageViewProps) {
   const [title, setTitle] = useState(page.title);
   // A rename from elsewhere arrives through PowerSync; show it unless this field holds an edit of its own.
   const shown = useRef(page.title);
@@ -857,10 +977,13 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
       </header>
       {mine ? (
         <p className="private-note" role="note">
-          Private: only you can see this page.
+          Private: only you can see this {page.kind === "database" ? "database" : "page"}.
         </p>
       ) : null}
-      {creating ? (
+      {above}
+      {body !== undefined ? (
+        body
+      ) : creating ? (
         <p className="empty" role="status">
           Saving the new page. Its text opens once the server has it, which needs a connection.
         </p>

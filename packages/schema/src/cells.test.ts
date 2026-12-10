@@ -1,8 +1,7 @@
-import type { Property } from "@workspace/schema";
+import type { Property } from "./index.ts";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { cellProblem, convertCell, MAX_TEXT, MAX_URL, WRITABLE, type WritableType } from "./cells.ts";
-import { convertOne } from "./databases.ts";
+import { cellProblem, convertCell, convertOne, MAX_TEXT, MAX_URL, WRITABLE, type WritableType } from "./cells.ts";
 
 /** Cells checked and converted (cells.ts; M3 PR 2), by example and by property against every pair of writable types. */
 

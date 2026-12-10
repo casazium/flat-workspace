@@ -45,7 +45,8 @@ describe("positive", () => {
     expect(status().textContent).toBe("Opening the link…");
     await screen.findByRole("heading", { name: "Plans" });
     expect(t.asked).toEqual([TOKEN]);
-    expect(t.titles).toEqual(["Plans"]);
+    // The tab title is set by an effect, which may run just after the heading is drawn.
+    await waitFor(() => expect(t.titles).toEqual(["Plans"]));
     expect(t.made.map((c) => c.pageId)).toEqual(["p_top"]);
     expect(status().textContent).toBe(STATE_LABEL.connecting);
     t.made[0]!.readOnly = true;
@@ -117,7 +118,8 @@ describe("edge cases", () => {
   it("names an untitled page Untitled, and a link back to the linked page itself stays on it", async () => {
     const t = setup([{ ...OPENED, title: "  " }]);
     await screen.findByRole("heading", { name: "Untitled" });
-    expect(t.titles).toEqual(["Untitled"]);
+    // The tab title is set by an effect, which may run just after the heading is drawn.
+    await waitFor(() => expect(t.titles).toEqual(["Untitled"]));
     withPageLink(t.made[0]!.doc, "p_top");
     act(() => t.made[0]!.set("open", true));
     const before = t.made.length;

@@ -1,4 +1,4 @@
-import type { Property } from "@workspace/schema";
+import type { Property } from "./index.ts";
 
 /**
  * Database cells, checked and converted without touching the database (docs/design/m3-databases.md, "Writes"; M3 PR 2).
@@ -144,3 +144,18 @@ export function convertCell(from: Property, to: Property, value: unknown, member
   }
   return out !== undefined && cellProblem(to, out, members) === null ? { ok: true, value: out } : NO;
 }
+
+/** A value a type change set aside, with the property it was valid for, so it can come back. */
+export type Unconverted = { property: Property; value: unknown };
+
+/** One row's cell after a type change: its value now, and what it keeps aside. Pure, for the property tests. */
+export function convertOne(current: Property, next: Property, cell: unknown, kept: Unconverted | null, members: ReadonlySet<string>): { cell: unknown; kept: Unconverted | null } {
+  if (cell !== null) {
+    const c = convertCell(current, next, cell, members);
+    return c.ok ? { cell: c.value, kept: null } : { cell: null, kept: { property: current, value: cell } };
+  }
+  if (kept === null) return { cell: null, kept: null };
+  const back = convertCell(kept.property, next, kept.value, members);
+  return back.ok ? { cell: back.value, kept: null } : { cell: null, kept };
+}
+

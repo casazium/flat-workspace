@@ -25,8 +25,45 @@ const pageOfShare = (rowId: string): string => rowId.slice(rowId.indexOf(":") + 
  * What the change was. `titleOf` names a page the device still holds, and `nameOf` a person by their user id (M2 PR
  * 11a); one the device no longer holds is "a page" or "someone".
  */
+/** The tables of a database (M3 PR 3), whose changes carry ids and JSON rather than titles. */
+const DATABASE_TABLES = new Set(["database_property", "formula_definition", "database_view", "row_values", "relation_edge", "property_conflicts"]);
+
+/** The property a change carried, as JSON text (or the object itself), or undefined. */
+function propertyOf(u: Unsaved): { name?: unknown; deletedAt?: unknown } | undefined {
+  const raw = u.data["property"];
+  if (raw !== null && typeof raw === "object") return raw as { name?: unknown };
+  if (typeof raw !== "string") return undefined;
+  try {
+    const value: unknown = JSON.parse(raw);
+    return value !== null && typeof value === "object" ? (value as { name?: unknown }) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function describeDatabase(u: Unsaved): string {
+  const row = u.name === undefined ? "a row" : quoted(u.name);
+  switch (u.table) {
+    case "row_values":
+      return u.op === "PUT" ? `Values of the new row ${row}` : `Editing ${row}`;
+    case "database_property": {
+      const carried = propertyOf(u);
+      const named = typeof carried?.name === "string" ? carried.name : u.name;
+      const property = named === undefined ? "a property" : `the property ${quoted(named)}`;
+      if (u.op === "PUT") return `Adding ${property}`;
+      if (typeof carried?.deletedAt === "string") return `Deleting ${property}`;
+      return carried === undefined ? `Moving ${property}` : `Changing ${property}`;
+    }
+    case "relation_edge":
+      return `Linking ${row}`;
+    default:
+      return "A change to a database";
+  }
+}
+
 export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | undefined, nameOf: (userId: string) => string | undefined = () => undefined): string {
   if (u.table === "guest_page") return describeUnsaved(asPage(u), titleOf, nameOf);
+  if (DATABASE_TABLES.has(u.table)) return describeDatabase(u);
   const who = u.table === "workspace_member" || u.table === "page_share" ? nameOf(personOf(u.rowId)) : undefined;
   const person = who === undefined || who.trim() === "" ? "someone" : who;
   if (u.table === "page_share") {
@@ -45,7 +82,10 @@ export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | un
   const known = titleOf(u.rowId);
   const name = known === undefined ? "a page" : quoted(known);
   if (u.table !== "page") return `A change to ${name}`;
-  if (u.op === "PUT") return `New page ${quoted(typeof u.data["title"] === "string" ? u.data["title"] : "")}`;
+  if (u.op === "PUT") {
+    const title = quoted(typeof u.data["title"] === "string" ? u.data["title"] : "");
+    return u.data["kind"] === "database" ? `New database ${title}` : u.data["kind"] === "row" ? "New row" : `New page ${title}`;
+  }
   if (u.op === "DELETE") return `Deleting ${name}`;
   if (typeof u.data["title"] === "string") return `Renaming ${name} to ${quoted(u.data["title"])}`;
   if (u.data["scope"] === "private") return `Moving ${name} into Private`;
@@ -86,6 +126,12 @@ const isMove = (u: Unsaved): boolean => u.table === "page" && u.op === "PATCH" &
 /** Why the server refused it, in words; a status this app doesn't know says so. */
 export function unsavedReason(u: Unsaved): string {
   if (u.table === "guest_page") return unsavedReason(asPage(u));
+  // A database change is refused for a reason only the server's words say: which value, which limit (M3 PR 3).
+  if (DATABASE_TABLES.has(u.table)) {
+    if (u.status === "rejected:not_found") return "The database or row isn't here any more.";
+    if (u.status === "skipped:dependency") return "An earlier change to the same row or property wasn't saved.";
+    if (u.status.startsWith("rejected:") && u.status !== "rejected:request" && u.reason !== null && u.reason.trim() !== "") return sentence(u.reason);
+  }
   if (u.table === "workspace_member" && Object.hasOwn(MEMBER_REASONS, u.status)) return MEMBER_REASONS[u.status]!;
   if (u.table === "page_share" && Object.hasOwn(SHARE_REASONS, u.status)) return SHARE_REASONS[u.status]!;
   // A refused move has many possible reasons, and the server's own words say which (M2 PR 11c).

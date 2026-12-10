@@ -1,0 +1,384 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { Property } from "@workspace/schema";
+import { afterEach, describe, expect, it } from "vitest";
+import { newProperty } from "../rows/databases.ts";
+import { DEFAULT_VIEWPORT, HEADER_HEIGHT, OVERSCAN, ROW_HEIGHT } from "./grid.ts";
+import { cellsOf, PROPS, seedDatabase, sqliteRows, Table } from "./testing.tsx";
+
+/**
+ * The table (M3 PR 3): drawing only what is on screen, moving and editing with the keyboard, every type's editor, and
+ * changing properties. Writes go through the app's real SQL on node:sqlite; what reaches the queue is checked as
+ * PowerSync would record it.
+ */
+afterEach(cleanup);
+
+function setup(seed: Parameters<typeof seedDatabase>[1] = {}, editable = true) {
+  const rows = sqliteRows();
+  seedDatabase(rows, seed);
+  const opened: string[] = [];
+  const errors: unknown[] = [];
+  render(<Table rows={rows} editable={editable} opened={opened} errors={errors} />);
+  return { rows, opened, errors };
+}
+const grid = () => screen.getByRole("grid", { name: "Rows" });
+const shownRows = () => within(grid()).queryAllByRole("rowheader").map((c) => c.querySelector(".row-title")?.textContent);
+const cell = (property: string, row: string) => screen.getByRole("gridcell", { name: `${property}, ${row}` });
+const key = (k: string, target: Element = grid()) => fireEvent.keyDown(target, { key: k });
+const editor = (property: string) => screen.getByLabelText(`Edit ${property}`) as HTMLInputElement;
+/** Types `text` into the open editor and presses Enter. */
+function enter(property: string, text: string) {
+  fireEvent.change(editor(property), { target: { value: text } });
+  key("Enter", editor(property));
+}
+const selected = () => grid().querySelector(".cell.active")?.getAttribute("aria-label") ?? grid().querySelector(".title-cell.active .row-title")?.textContent;
+
+describe("positive", () => {
+  it("draws only the rows in view of 10,000, and the rows further down once scrolled there", async () => {
+    setup({ count: 10_000 });
+    await waitFor(() => expect(shownRows().length).toBeGreaterThan(0));
+    const inView = Math.ceil((DEFAULT_VIEWPORT.height - HEADER_HEIGHT) / ROW_HEIGHT);
+    expect(shownRows()).toHaveLength(inView + OVERSCAN);
+    expect(shownRows()[0]).toBe("Row 1");
+    expect(grid().getAttribute("aria-rowcount")).toBe("10001");
+    // Rows are placed where their index puts them, so the scroll height is the whole table's.
+    expect((grid().firstElementChild as HTMLElement).style.height).toBe(`${HEADER_HEIGHT + 10_000 * ROW_HEIGHT}px`);
+    fireEvent.scroll(grid(), { target: { scrollTop: 5000 * ROW_HEIGHT } });
+    await waitFor(() => expect(shownRows()).toContain("Row 5001"));
+    expect(shownRows()).not.toContain("Row 1");
+    expect(shownRows().length).toBeLessThanOrEqual(inView + 2 * OVERSCAN + 1);
+  });
+
+  it("edits each type from the keyboard, and queues one cell edit naming its property", async () => {
+    const { rows } = setup({ count: 1 });
+    await screen.findByRole("gridcell", { name: "Notes, Row 1" });
+    fireEvent.click(cell("Notes", "Row 1"));
+    // Typing starts an edit with what was typed.
+    key("C");
+    expect(editor("Notes").value).toBe("C");
+    enter("Notes", "Call back");
+    key("ArrowRight");
+    key("Enter");
+    enter("Cost", "1,250.5");
+    key("ArrowRight");
+    key("Enter");
+    enter("Status", "Done");
+    key("ArrowRight");
+    key("Enter");
+    enter("Tags", "Red");
+    key("ArrowRight");
+    key("Enter");
+    enter("Due", "2026-12-24");
+    key("ArrowRight");
+    key(" ");
+    key("ArrowRight");
+    key("Enter");
+    fireEvent.change(editor("Owner"), { target: { value: "Lin" } });
+    key("ArrowRight");
+    key("Enter");
+    enter("Link", "example.com");
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toHaveProperty(PROPS.url.id));
+    expect(cellsOf(rows, "r_00001")).toEqual({
+      [PROPS.text.id]: "Call back",
+      [PROPS.number.id]: 1250.5,
+      [PROPS.select.id]: "o_done",
+      [PROPS.multi.id]: ["o_red"],
+      [PROPS.date.id]: "2026-12-24",
+      [PROPS.checkbox.id]: true,
+      [PROPS.person.id]: "u_lin",
+      [PROPS.url.id]: "https://example.com",
+    });
+    expect(rows.queue.map((q) => [q.table, q.props])).toEqual(Object.values(PROPS).map((p) => ["row_values", [p.id]]));
+    // Each shows as a person reads it.
+    await waitFor(() => expect(cell("Cost", "Row 1").textContent).toBe("1,250.5"));
+    expect(cell("Status", "Row 1").textContent).toBe("Done");
+    expect(within(cell("Shipped", "Row 1")).getByRole("img", { name: "Checked" })).toBeTruthy();
+    expect(cell("Owner", "Row 1").textContent).toBe("Lin");
+    expect(within(cell("Link", "Row 1")).getByRole("link").getAttribute("href")).toBe("https://example.com");
+  });
+
+  it("adds a select's new option with the cell, in one change", async () => {
+    const { rows } = setup({ count: 1 });
+    fireEvent.doubleClick(await screen.findByRole("gridcell", { name: "Status, Row 1" }));
+    enter("Status", "Blocked");
+    await waitFor(() => expect(cell("Status", "Row 1").textContent).toBe("Blocked"));
+    expect(rows.queue.map((q) => q.table)).toEqual(["database_property", "row_values"]);
+    const status = JSON.parse((rows.db.prepare("SELECT property FROM database_property WHERE id = ?").get(PROPS.select.id) as { property: string }).property) as { options: Array<{ id: string; name: string }> };
+    expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.select.id]: status.options.find((o) => o.name === "Blocked")!.id });
+  });
+
+  it("adds rows, renames one in place, opens one, and moves one to the trash", async () => {
+    const { rows, opened } = setup({ count: 1 });
+    await screen.findByText("Row 1");
+    fireEvent.click(screen.getByRole("button", { name: "+ New row" }));
+    await waitFor(() => expect(shownRows()).toEqual(["Row 1", "Untitled"]));
+    // The new row is the active one, and the table has the keys: typing names it.
+    expect(document.activeElement).toBe(grid());
+    key("S", document.activeElement!);
+    const title = screen.getByLabelText("Row title") as HTMLInputElement;
+    expect(title.value).toBe("S");
+    fireEvent.change(title, { target: { value: "Ship it" } });
+    key("Enter", title);
+    await waitFor(() => expect(shownRows()).toEqual(["Row 1", "Ship it"]));
+    fireEvent.click(screen.getByRole("button", { name: "Open Ship it" }));
+    expect(opened).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Move Row 1 to the trash" }));
+    await waitFor(() => expect(shownRows()).toEqual(["Ship it"]));
+    expect(rows.queue.map((q) => [q.op, q.table ?? "page"])).toEqual([
+      ["PUT", "page"],
+      ["PUT", "row_values"],
+      ["PATCH", "page"],
+      ["PATCH", "page"],
+    ]);
+  });
+
+  it("adds a property and names it, changes its type, adds and removes options, and moves it", async () => {
+    const { rows } = setup({ properties: [PROPS.text, PROPS.number], count: 1 });
+    await screen.findByRole("gridcell", { name: "Notes, Row 1" });
+    fireEvent.click(screen.getByRole("button", { name: "Add a property" }));
+    const menu = await screen.findByRole("dialog", { name: "Property Property" });
+    fireEvent.change(within(menu).getByLabelText("Name"), { target: { value: "Stage" } });
+    fireEvent.click(within(menu).getByRole("button", { name: "Save name" }));
+    await screen.findByRole("button", { name: "Stage" });
+    fireEvent.click(screen.getByRole("button", { name: "Stage" }));
+    const stage = await screen.findByRole("dialog", { name: "Property Stage" });
+    fireEvent.change(within(stage).getByLabelText("Type"), { target: { value: "select" } });
+    const options = await screen.findByRole("region", { name: "Options" });
+    fireEvent.change(within(options).getByLabelText("New option"), { target: { value: "Draft" } });
+    fireEvent.click(within(options).getByRole("button", { name: "Add option" }));
+    await within(options).findByText("Draft");
+    fireEvent.change(within(options).getByLabelText("New option"), { target: { value: "Final" } });
+    fireEvent.click(within(options).getByRole("button", { name: "Add option" }));
+    await within(options).findByText("Final");
+    fireEvent.click(within(options).getByRole("button", { name: "Remove option Draft" }));
+    await waitFor(() => expect(within(options).queryByText("Draft")).toBeNull());
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Property Stage" })).getByRole("button", { name: "Move left" }));
+    await waitFor(() => expect(within(grid()).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Name", "Notes", "Stage", "Cost"]));
+    const stored = JSON.parse((rows.db.prepare("SELECT property FROM database_property WHERE json_extract(property, '$.name') = 'Stage'").get() as { property: string }).property) as Property;
+    expect(stored).toMatchObject({ type: "select", options: [{ name: "Final" }] });
+    expect(stored.version).toBe(5);
+  });
+
+  it("deletes a property, undoes it, and restores another from the deleted ones", async () => {
+    setup({ properties: [PROPS.text, PROPS.number, { ...PROPS.date, deletedAt: "2026-12-01T00:00:00.000Z" }], count: 1 });
+    fireEvent.click(await screen.findByRole("button", { name: "Notes" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "Property Notes" })).getByRole("button", { name: "Delete property" }));
+    const undo = await screen.findByRole("status");
+    expect(undo.textContent).toContain("Deleted “Notes”.");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Notes" })).toBeNull());
+    expect(screen.getByText("Deleted properties (2)")).toBeTruthy();
+    fireEvent.click(within(undo).getByRole("button", { name: "Undo" }));
+    await screen.findByRole("button", { name: "Notes" });
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Restore Due" }));
+    await screen.findByRole("button", { name: "Due" });
+    expect(screen.queryByText(/Deleted properties/)).toBeNull();
+  });
+});
+
+describe("negative", () => {
+  it("refuses a value the type can't hold, keeps the editor open with the reason, and writes nothing", async () => {
+    const { rows } = setup({ count: 1 });
+    fireEvent.doubleClick(await screen.findByRole("gridcell", { name: "Cost, Row 1" }));
+    enter("Cost", "twelve");
+    expect(screen.getByRole("alert").textContent).toBe("Enter a number.");
+    expect(editor("Cost").getAttribute("aria-invalid")).toBe("true");
+    // Leaving the field doesn't save it either.
+    fireEvent.blur(editor("Cost"));
+    expect(screen.getByRole("alert")).toBeTruthy();
+    // Escape gives up, and the value is as it was.
+    key("Escape", editor("Cost"));
+    expect(screen.queryByLabelText("Edit Cost")).toBeNull();
+    fireEvent.doubleClick(cell("Owner", "Row 1"));
+    expect((editor("Owner") as unknown as HTMLSelectElement).value).toBe("");
+    key("Escape", editor("Owner"));
+    expect(rows.queue).toEqual([]);
+    expect(cellsOf(rows, "r_00001")).toEqual({});
+  });
+
+  it("shows a viewer the table read-only: no editing, adding, trashing or property menus", async () => {
+    const { rows } = setup({ count: 2, cells: () => ({ [PROPS.checkbox.id]: false }) }, false);
+    await screen.findByText("Row 1");
+    expect(grid().getAttribute("aria-readonly")).toBe("true");
+    expect(screen.queryByRole("button", { name: "+ New row" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add a property" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /to the trash/ })).toBeNull();
+    expect((screen.getByRole("button", { name: "Notes" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(cell("Shipped", "Row 1"));
+    fireEvent.doubleClick(cell("Notes", "Row 1"));
+    key("Enter");
+    key("x");
+    key("Delete");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(rows.queue).toEqual([]);
+    // They can still open a row.
+    expect(screen.getByRole("button", { name: "Open Row 1" })).toBeTruthy();
+  });
+
+  it("won't name a property like another, or with a name the rules refuse", async () => {
+    setup({ properties: [PROPS.text, PROPS.number], count: 0 });
+    fireEvent.click(await screen.findByRole("button", { name: "Cost" }));
+    const menu = await screen.findByRole("dialog", { name: "Property Cost" });
+    const name = within(menu).getByLabelText("Name");
+    for (const [typed, problem] of [
+      ["Notes", "Another property has this name."],
+      [" Cost", "A name can't start or end with a space, or hold line breaks or invisible characters."],
+      ["", "A property needs a name."],
+    ]) {
+      fireEvent.change(name, { target: { value: typed } });
+      fireEvent.click(within(menu).getByRole("button", { name: "Save name" }));
+      expect(within(menu).getByRole("alert").textContent).toBe(problem);
+      expect(name.getAttribute("aria-invalid")).toBe("true");
+    }
+    expect(screen.getByRole("button", { name: "Cost" })).toBeTruthy();
+    expect(screen.getByText("No rows yet. Add one to start.")).toBeTruthy();
+  });
+
+  it("reports a write that fails on the device, and keeps the table as it was", async () => {
+    const { rows, errors } = setup({ count: 1 });
+    fireEvent.doubleClick(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
+    rows.failNextWrite();
+    enter("Notes", "lost");
+    await waitFor(() => expect(errors).toHaveLength(1));
+    expect((errors[0] as Error).message).toBe("the database is closed");
+    expect(cellsOf(rows, "r_00001")).toEqual({});
+    expect(cell("Notes", "Row 1").textContent).toBe("");
+  });
+});
+
+describe("edge cases", () => {
+  it("shows a value a type change set aside, and one not yet converted, greyed, with why", async () => {
+    setup({
+      count: 2,
+      cells: (i) => (i === 0 ? { [PROPS.number.id]: "12 apples" } : {}),
+    });
+    await screen.findByText("Row 1");
+    const waiting = cell("Cost", "Row 1").querySelector(".kept")!;
+    expect(waiting.textContent).toBe("12 apples");
+    expect(waiting.getAttribute("title")).toMatch(/Waiting for the server/);
+  });
+
+  it("shows a set-aside value until the cell is written, then only the new one", async () => {
+    const rows = sqliteRows();
+    seedDatabase(rows, { count: 1 });
+    rows.db.prepare("UPDATE row_values SET unconverted = ? WHERE id = 'r_00001'").run(JSON.stringify({ [PROPS.number.id]: { property: PROPS.text, value: "about ten" } }));
+    render(<Table rows={rows} />);
+    const kept = await waitFor(() => cell("Cost", "Row 1").querySelector(".kept")!);
+    expect(kept.textContent).toBe("about ten");
+    expect(kept.getAttribute("title")).toMatch(/Kept from when this was a text property/);
+    fireEvent.doubleClick(cell("Cost", "Row 1"));
+    enter("Cost", "10");
+    await waitFor(() => expect(cell("Cost", "Row 1").textContent).toBe("10"));
+    expect(cell("Cost", "Row 1").querySelector(".kept")).toBeNull();
+  });
+
+  it("clears a cell with Delete, toggles a checkbox with a click and Space, and leaves an empty cell alone", async () => {
+    const { rows } = setup({ count: 1, cells: () => ({ [PROPS.text.id]: "x" }) });
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
+    key("Delete");
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({}));
+    key("Backspace");
+    fireEvent.click(cell("Shipped", "Row 1"));
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.checkbox.id]: true }));
+    key(" ");
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.checkbox.id]: false }));
+    // Delete on the title column changes nothing: a row's title is renamed, not cleared.
+    key("Home");
+    key("Delete");
+    expect(rows.queue.map((q) => q.props)).toEqual([[PROPS.text.id], [PROPS.checkbox.id], [PROPS.checkbox.id]]);
+  });
+
+  it("moves to the first cell on the first arrow key, stays in the table at its edges, and ignores modifier keys", async () => {
+    setup({ properties: [PROPS.text], count: 2 });
+    await screen.findByText("Row 1");
+    key("Enter");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    key("ArrowUp");
+    expect(selected()).toBe("Row 1");
+    key("ArrowLeft");
+    key("End");
+    expect(selected()).toBe("Notes, Row 1");
+    key("PageDown");
+    expect(selected()).toBe("Notes, Row 2");
+    fireEvent.keyDown(grid(), { key: "c", ctrlKey: true });
+    fireEvent.keyDown(grid(), { key: "v", metaKey: true });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    key("F2");
+    expect(editor("Notes")).toBeTruthy();
+    // Keys inside an editor don't move the table.
+    key("ArrowDown", editor("Notes"));
+    key("Escape", editor("Notes"));
+    expect(selected()).toBe("Notes, Row 2");
+  });
+
+  it("shows relations, formulas and rollups as not yet editable, and keeps their type fixed", async () => {
+    const formula = { id: "p_formula000000000000000", name: "Total", version: 0, deletedAt: null, type: "formula" } as Property;
+    const { rows } = setup({ properties: [formula], count: 1, cells: () => ({ [formula.id]: 3 }) });
+    await screen.findByText("Row 1");
+    expect(cell("Total", "Row 1").textContent).toBe("—");
+    fireEvent.doubleClick(cell("Total", "Row 1"));
+    expect(screen.queryByLabelText("Edit Total")).toBeNull();
+    fireEvent.click(cell("Total", "Row 1"));
+    key("Delete");
+    fireEvent.click(screen.getByRole("button", { name: "Total" }));
+    const menu = await screen.findByRole("dialog", { name: "Property Total" });
+    expect((within(menu).getByLabelText("Type") as HTMLSelectElement).disabled).toBe(true);
+    expect(within(menu).getByText("This type can't change yet.")).toBeTruthy();
+    expect(within(menu).getByRole("button", { name: "Move left" }).hasAttribute("disabled")).toBe(true);
+    expect(within(menu).getByRole("button", { name: "Move right" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(rows.queue).toEqual([]);
+  });
+
+  it("closes a property menu without writing when nothing changed, and toggles it from its header", async () => {
+    const { rows } = setup({ properties: [PROPS.text], count: 0 });
+    const header = await screen.findByRole("button", { name: "Notes" });
+    fireEvent.click(header);
+    expect(header.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Property Notes" })).getByRole("button", { name: "Save name" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(header);
+    fireEvent.click(header);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(header);
+    const menu = screen.getByRole("dialog", { name: "Property Notes" });
+    // Choosing the type it already has, or an option it has, changes nothing.
+    fireEvent.change(within(menu).getByLabelText("Type"), { target: { value: "text" } });
+    fireEvent.click(within(menu).getByRole("button", { name: "Close" }));
+    expect(rows.queue).toEqual([]);
+    expect(document.activeElement).toBe(grid());
+  });
+
+  it("ignores a blank or repeated option name", async () => {
+    const { rows } = setup({ properties: [PROPS.select], count: 0 });
+    fireEvent.click(await screen.findByRole("button", { name: "Status" }));
+    const options = await screen.findByRole("region", { name: "Options" });
+    for (const name of ["   ", "Done"]) {
+      fireEvent.change(within(options).getByLabelText("New option"), { target: { value: name } });
+      fireEvent.click(within(options).getByRole("button", { name: "Add option" }));
+      expect((within(options).getByLabelText("New option") as HTMLInputElement).value).toBe("");
+    }
+    expect(rows.queue).toEqual([]);
+  });
+
+  it("keeps a typed date, a long text and an emoji title as typed", async () => {
+    const long = "€".repeat(10_000);
+    const extra = newProperty("p_more000000000000000000", "More", "text");
+    const { rows } = setup({ properties: [PROPS.text, extra], count: 1 });
+    fireEvent.doubleClick(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
+    enter("Notes", long);
+    fireEvent.doubleClick(screen.getByRole("rowheader"));
+    const title = screen.getByLabelText("Row title");
+    fireEvent.change(title, { target: { value: "Été 🌞" } });
+    fireEvent.blur(title);
+    await waitFor(() => expect(shownRows()).toEqual(["Été 🌞"]));
+    expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.text.id]: long });
+    // Escape in the title leaves it.
+    fireEvent.doubleClick(screen.getByRole("rowheader"));
+    fireEvent.change(screen.getByLabelText("Row title"), { target: { value: "Nope" } });
+    key("Escape", screen.getByLabelText("Row title"));
+    await act(async () => {});
+    expect(shownRows()).toEqual(["Été 🌞"]);
+  });
+});
