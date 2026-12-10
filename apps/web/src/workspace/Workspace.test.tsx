@@ -43,7 +43,8 @@ describe("positive", () => {
   it("opens a page from its path: title, editor connection and saved state", async () => {
     const { made } = setup(undefined, { path: "/p/p_b" });
     expect(((await screen.findByLabelText("Page title")) as HTMLInputElement).value).toBe("Beta");
-    expect(made.map((c) => c.pageId)).toEqual(["p_b"]);
+    // The editor connects in an effect after the title renders, so a loaded runner can see the title first.
+    await waitFor(() => expect(made.map((c) => c.pageId)).toEqual(["p_b"]));
     expect(within(sidebar()).getByRole("link", { name: "Beta" }).getAttribute("aria-current")).toBe("page");
     act(() => made[0]!.set("open", true));
     expect(screen.getByRole("status").textContent).toBe("Saved");
