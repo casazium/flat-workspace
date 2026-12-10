@@ -1,6 +1,6 @@
 # M3 plan: databases v1
 
-Status: **draft for review (2026-12-10). Not approved.** Written overnight from the proposal, the re-plan, the formula designs and what M2 built; nothing here is built yet. The questions at the end need the product owner's answers before PR 1 starts.
+Status: **approved (2026-12-10).** The product owner took the recommended answer to every question below; PR 1 is under way.
 
 ## Goal
 
@@ -24,7 +24,7 @@ In M3:
 - Views: table and board; several per database; filters, sorts, and a board's group by a select property; drag rows between board columns.
 - Relations between databases in one workspace, two-way when asked; rollups over them.
 - Formulas: editing a formula property's source with the existing display and stored forms; results evaluated on the device.
-- Permissions: members see every database outside Private sections; guests see databases shared with them (see question 1).
+- Permissions: members see every database outside Private sections; guests see databases shared with them (question 1: database guests only).
 - Offline: opened databases work offline, with edits queued and merged like page edits.
 
 Not in M3: calendar, timeline and gallery views; linked databases; automations; row-level comments (M5); CSV import into a database (M4, after this); server-computed formula results for row-only guests.
@@ -39,7 +39,7 @@ Following the proposal's data model: a database is a page row plus schema and vi
 - **`app.database_property`:** one row per property, holding the `Property` JSON, a position and the database's id.
 - **`app.formula_definition`:** one per formula property (`FormulaDefinition`), synced separately so its source can be withheld from those who may not read it.
 - **`app.database_view`:** one row per view (`View`), with a position.
-- **`app.row_values`:** one row per database row: the row's page id, its database and a `values` JSONB object keyed by property id. Typed, indexed columns for filtered properties wait until a measurement asks for them.
+- **`app.row_values`:** one row per database row: the row's page id, its database and a `cells` JSONB object keyed by property id (`values` in the first draft, a keyword in both Postgres and SQLite; decision 0046). Typed, indexed columns for filtered properties wait until a measurement asks for them.
 - **`app.relation_edge`:** one row per link between two rows through a relation property. A two-way relation's mirror edge is written by the server in the same transaction.
 
 **Every one of these tables carries `workspace_id`, kept by a trigger from its database's page, and the page's `scope` and owner where Private applies.** The streams filter each table on its own columns, never through a join: [decision 0044](../decisions/0044-share-workspace.md) found that a join costs a PowerSync parameter result per joined row, and a member of a workspace past 1,000 joined rows then syncs nothing. A stream test at more than 1,000 rows is part of every PR that adds a stream query.
@@ -55,7 +55,7 @@ Following the proposal's data model: a database is a page row plus schema and vi
 
 Through the existing upload endpoint and its per-operation results, with these additions:
 
-- **Cell edits merge per property.** A PowerSync `PATCH` of `values` carries the whole object, so two people editing different cells of one row offline would overwrite each other. The device records which properties it changed in the operation's metadata, and the server applies only those keys (`values || patch`), each last writer wins (decision 0006, condition 3, per cell rather than per row).
+- **Cell edits merge per property.** A PowerSync `PATCH` of `cells` carries the whole object, so two people editing different cells of one row offline would overwrite each other. The device records which properties it changed in the operation's metadata, and the server applies only those keys (`cells - cleared || set`), each last writer wins (decision 0006, condition 3, per cell rather than per row).
 - **Values are checked on the server** against the property's type and options: a select value must be one of its options, a person must be in the workspace, a URL must parse, a number must be finite. A rejected cell goes to "couldn't save" with its reason.
 - **Schema edits** (properties, views, formula sources) need edit access to the database. Formula definitions use the write contract's `rev` and `property_conflicts`, so a losing offline edit to a formula is kept for its author, not lost.
 - **Relations:** adding or removing an edge on a two-way relation writes or deletes its mirror in the same transaction; an edge is refused unless both rows are in the workspace and the writer can edit the source row.
@@ -77,8 +77,8 @@ The proposal's target: **a 10,000-row database filters and sorts in under 200 ms
 
 Larger than M2's, as agreed (2026-12-10); each leaves the app working and tested.
 
-1. **Spike and measure.** The write contract's spike (a definition table, a lost response, a concurrent retry, a batch with one rejected operation, two offline clients racing on `rev`), per-property merging of `values`, and first-sync timings for 10,000 rows of ten properties against the real PowerSync. Ends with the write contract approved or amended.
-2. **Storage, streams and writes on the server.** The migrations, triggers and streams above; the upload endpoint's checks for every new table; two-way relations; type conversion; stream tests past 1,000 rows; property tests of the per-property merge against a model.
+1. **Spike and measure.** The write contract's spike (a definition table, a lost response, a concurrent retry, a batch with one rejected operation, two offline clients racing on `rev`), per-property merging of `cells`, and first-sync timings for 10,000 rows of ten properties against the real PowerSync. Ends with the write contract approved or amended.
+2. **Storage, streams and writes on the server.** From PR 1 (spike log, section 10): run compaction after bulk row writes, since a database's rows share the workspace's bucket; give every table its scope and owner columns before Private databases sync. The migrations, triggers and streams above; the upload endpoint's checks for every new table; two-way relations; type conversion; stream tests past 1,000 rows; property tests of the per-property merge against a model.
 3. **Table view.** Creating a database, the virtualized table, editing every property type, adding and changing properties, rows as pages, offline edits and "couldn't save" for refused cells.
 4. **Views.** Several views per database; filters and sorts on every type; the board view with drag between columns; manual order.
 5. **Relations, rollups and formulas.** Relation pickers, two-way relations, rollups, the formula editor with its diagnostics, results in views, and `property_conflicts` for a losing formula edit.
@@ -88,12 +88,14 @@ Larger than M2's, as agreed (2026-12-10); each leaves the app working and tested
 ## Risks
 
 - **Row volume on devices.** A workspace with many large databases is many rows on every member's device. The cap (question 4) and the measurement in PR 1 decide whether databases need opening on demand before the beta.
-- **Per-property merge relies on metadata the device writes.** A device that sends a `values` patch without its property list is refused, not guessed at, and the tests cover it.
+- **Per-property merge relies on metadata the device writes.** A device that sends a `cells` patch without its property list is refused, not guessed at, and the tests cover it.
 - **Formula cost in views.** `evaluate` is bounded by fuel per cell, but 10,000 rows of several formulas may still miss 200 ms on a throttled phone. The warm pass is the planned fix, if measured.
 - **Board drag on touch screens** is new interaction code; it gets its own end-to-end test on a phone-sized viewport.
 - **Seven pull requests.** If M3 runs long, the board view's drag and manual order go first; filters, sorts and both views stay.
 
 ## Questions for the product owner
+
+Answered 2026-12-10: the recommendation, in all five.
 
 1. **Guests and databases.** Recommended: a guest shared on a database sees all of it, rows and formulas included ("database guest"); inviting a guest to single rows ("row-only guest", where formula and rollup results are hidden) waits until after the beta. Alternative: both in M3.
 2. **Rows in the trash.** Recommended: a deleted row goes to the trash like a page and can be restored with its values and relations. Alternative: rows are deleted for good, with undo only.
