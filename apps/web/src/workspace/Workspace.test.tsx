@@ -197,6 +197,8 @@ describe("positive, local copies", () => {
     await screen.findByLabelText("Page title");
     act(() => rows.latest().remove("page", "p_b"));
     local.stored.set(`fw1:u_1:${SCHEMA}:p_b`, EMPTY);
+    // The title can show before the page's connection is made, on a slow runner.
+    await waitFor(() => expect(made.length).toBeGreaterThan(0));
     act(() => made[0]!.set("revoked"));
     await waitFor(() => expect(local.stored.has(`fw1:u_1:${SCHEMA}:p_b`)).toBe(false));
   });
