@@ -58,6 +58,8 @@ describe("positive", () => {
       ["PATCH", "database_view", first],
       ["DELETE", "database_view", second],
     ]);
+    // Every change carries its opId, the delete too: the uploader sets aside a change without one, unsent.
+    expect(entries.map((e) => typeof e.metadata?.["opId"])).toEqual(["string", "string", "string", "string"]);
     expect(entries[0]!.data).toMatchObject({ database_id: "d_1", workspace_id: "w_1", position: "a0000" });
     expect(entries[1]!.data).toMatchObject({ position: "a0001" });
     expect(JSON.parse(String(entries[2]!.data["view"]))).toMatchObject({ id: first, databaseId: "d_1", sorts: [{ propertyId: "title", direction: "desc" }] });

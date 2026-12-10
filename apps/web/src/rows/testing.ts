@@ -142,12 +142,15 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
         work({
           ...tx,
           execute: async (sql, params = []) => {
-            const removal = /^DELETE FROM (\w+) WHERE id = \?$/.exec(sql);
+            // A DELETE without metadata would reach the uploader with no opId, which sets it aside unsent.
+            if (/^DELETE FROM/.test(sql)) throw new Error(`a synced delete must set _deleted and _metadata: ${sql}`);
+            const removal = deleting.exec(sql);
             if (removal !== null) {
-              const held = db.prepare(`SELECT 1 FROM ${removal[1]} WHERE id = ?`).get(String(params[0])) !== undefined;
-              const result = await tx.execute(sql, params);
+              const id = String(params[1]);
+              const held = db.prepare(`SELECT 1 FROM ${removal[1]} WHERE id = ?`).get(id) !== undefined;
+              const result = await tx.execute(`DELETE FROM ${removal[1]} WHERE id = ?`, [id]);
               if (held) {
-                queue.push({ op: "DELETE", id: String(params[0]), table: removal[1]! });
+                queue.push({ op: "DELETE", id, table: removal[1]! });
                 emit();
               }
               return result;

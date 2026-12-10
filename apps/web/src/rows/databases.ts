@@ -344,7 +344,8 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
         if (found === undefined) throw new Error("This view isn't on this device.");
         await tx.execute("UPDATE database_view SET view = ?, _metadata = ? WHERE id = ?", [JSON.stringify(view), stamp(), view.id]);
       }),
-    deleteView: (viewId) => db.writeTransaction(async (tx) => void (await tx.execute("DELETE FROM database_view WHERE id = ?", [viewId]))),
+    // A delete carries its opId in `_metadata`, like every write: one without would never be sent (upload.ts).
+    deleteView: (viewId) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE database_view SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), viewId]))),
     moveRows: (placements, cells) =>
       db.writeTransaction(async (tx) => {
         for (const p of placements) {
