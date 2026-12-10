@@ -86,11 +86,11 @@ export async function signIn(
   invite: string,
   name: string,
   email = newEmail(name),
-  before: (page: Page) => void = () => {},
+  before: (page: Page) => void | Promise<void> = () => {},
 ): Promise<{ context: BrowserContext; page: Page; email: string }> {
   const context = await newContext(browser);
   const page = await context.newPage();
-  before(page);
+  await before(page);
   await page.goto(invite);
   await signInWithCode(page, email);
   await page.getByLabel("Your name").fill(name);
@@ -131,7 +131,9 @@ export async function type(page: Page, text: string): Promise<void> {
 
 /**
  * A switch for one browser's network that also cuts its sync socket: Playwright's offline mode blocks new requests but
- * leaves an open WebSocket working. Install before the page opens.
+ * leaves an open WebSocket working. Install before the page loads (signIn's `before`), or load it again after: the
+ * app opens one sync socket per tab as it loads, and a socket opened before the switch can't be cut. Requests made
+ * over HTTP, such as row uploads, are cut whenever it's installed.
  */
 export async function networkSwitch(context: BrowserContext): Promise<{ off: () => Promise<void>; on: () => Promise<void> }> {
   let offline = false;

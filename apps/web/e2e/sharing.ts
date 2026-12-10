@@ -45,8 +45,11 @@ export async function inviteFrom(owner: Page, role: "owner" | "admin" | "member"
   return url.pathname + url.hash;
 }
 
-/** An owner with a page called "Plan", and Gus, a guest who joined with an invite the owner made. */
-export async function ownerAndGuest(browser: Parameters<typeof signIn>[0]) {
+/**
+ * An owner with a page called "Plan", and Gus, a guest who joined with an invite the owner made. `gusBefore` runs on
+ * Gus's page before it loads anything, as `signIn`'s `before` does.
+ */
+export async function ownerAndGuest(browser: Parameters<typeof signIn>[0], gusBefore?: Parameters<typeof signIn>[4]) {
   const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
   const owner = await signIn(browser, invite, "Olu");
   const network = await networkSwitch(owner.context);
@@ -55,7 +58,7 @@ export async function ownerAndGuest(browser: Parameters<typeof signIn>[0]) {
   await owner.page.getByLabel("Invite as").selectOption("guest");
   await owner.page.getByRole("button", { name: "Make an invite link" }).click();
   const url = new URL(await owner.page.getByLabel("Invite link").inputValue());
-  const gus = await signIn(browser, url.pathname + url.hash, "Gus");
+  const gus = await signIn(browser, url.pathname + url.hash, "Gus", undefined, gusBefore);
   await expect(owner.page.getByRole("list", { name: "Members" })).toContainText("Gus", { timeout: 30_000 });
   await visit(owner.page, `/p/${planId}`);
   return { workspaceId, owner, network, gus, planId };

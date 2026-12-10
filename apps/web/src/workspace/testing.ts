@@ -1,5 +1,5 @@
 import type { PageStatus } from "@workspace/sync/client";
-import type * as Y from "yjs";
+import * as Y from "yjs";
 import { ApiError, type Account, type Api, type Me, type Page } from "./api.ts";
 import type { Connect, PageConnection } from "./connection.ts";
 import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
@@ -31,6 +31,16 @@ export class FakeConnection implements PageConnection {
     this.closed = true;
     this.set("closed");
   }
+}
+
+/** Adds a paragraph holding `text` to `doc`'s body as the document's own change, as typing in the editor does. */
+export function typeInto(doc: Y.Doc, text: string, id = "b_typed"): void {
+  const paragraph = new Y.XmlElement("paragraph");
+  paragraph.setAttribute("id", id);
+  const run = new Y.XmlText();
+  run.insert(0, text);
+  paragraph.insert(0, [run]);
+  doc.getXmlFragment("body").push([paragraph]);
 }
 
 /** A connector that records every connection it makes. */
