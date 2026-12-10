@@ -175,3 +175,48 @@ Rejections share one code for "not found", "forbidden" and "the id exists in ano
 9. **Compaction doesn't reclaim churn behind a long-lived row.** After the move in and out, compaction ran for 15.7 s and left all 804,422 operations: each guest's bucket kept 2,000 MOVEs and 2,000 REMOVEs behind the PUT of the shared page, which never changed. Compaction only folds a bucket's history into a CLEAR from the start of the bucket. Rewriting that one row per guest (`UPDATE guest_page SET trashed_at = trashed_at` for the shared page) moved its PUT to the end, and the next compaction took 6 s and left 4,622 operations. So production needs **defragmentation** as well as compaction: a job that rewrites the rows of buckets whose operations far outnumber their rows, then compacts. Clients re-download the rewritten rows. Spike B's finding 1 didn't show this, because reseeding rewrote every row.
 
 **Limits.** One machine, with Postgres and PowerSync in Docker on macOS, so the round-trip times are higher than on a server network. Shares and role changes are applied by server functions under the lock, not by uploads; PR 8 adds `page_share` and membership writes to the endpoint. The formula contract's revision checks, `afterOpId`, and dependencies across requests arrive with M3, and its spike with them. One run per fan-out size.
+
+## 10. Databases: the write contract's spike (M3, PR 1, 2026-12-10)
+
+The [M3 plan](../design/m3-databases.md)'s storage and writes, built in `spikes/row-sync/src/m3` and run against Postgres and the PowerSync service:
+
+- `database_property`, `formula_definition`, `row_values` and `property_conflicts` (`db/03-m3.sql`, which the tests also run on an existing spike database, so a local stack needn't be recreated);
+- the upload endpoint for them (`apply.ts`, on M2's server and ledger), with `rev` checks, `afterOpId` chains, conflicts kept for their author, per-property merging of a row's `cells`, and type checks on every writable cell;
+- a Node device (`client.ts`) using M2's connector unchanged;
+- the M3 tables in the member stream, with the same subquery, and an author-only stream for conflicts (`powersync/sync-config.yaml`).
+
+Run the tests with `pnpm test`. A local stack whose PowerSync predates these streams needs that service restarted; `POWERSYNC_URL` points the tests at another. The timings are `node src/bench/m3/bin.ts [rows...]`.
+
+**What the contract needed, proven**
+
+| Case | Result |
+| --- | --- |
+| Two offline devices edit different cells of one row | Both edits survive, on the server and both devices. Each write lists the properties it changed; the object it carries is otherwise stale |
+| Two offline devices edit one formula from the same revision | The first upload applies (rev 1); the second is `conflict` with rev 1. Its source is in `property_conflicts`, which syncs to its author only; both devices converge on the winner |
+| One device edits a formula twice offline | The second write names the first in `afterOpId`: `applied` rev 1, `applied` rev 2, no conflict, in one request or two |
+| A chain whose first edit lost | `conflict`, then `skipped:dependency`; both sources are kept for their author |
+| A response lost after commit, twice | The retries return `duplicate` with the original status and rev; the definition's rev is 1 |
+| The same request sent twice at once | One applies, one is `duplicate`; one ledger row |
+| One local transaction of three writes, the middle one a bad select value | `applied`, `rejected:invalid`, `applied`; the transaction completes, the refusal goes to "couldn't save", and the device takes the server's value back at the next checkpoint |
+| A removed member's queued cell edits | `rejected:not_found` in a 200; the queue drains, and the workspace's rows leave the device |
+
+The tests also cover a bad value of each writable type, cells of formula, rollup, relation, deleted and unknown properties, the caps (property 201 and row 50,001 are `rejected:limit`), a non-member, a guest, another workspace's ids, someone else's Private database, a taken id, a changed payload under the same opId, clock skew and expiry. Mutating the merge to apply every key, or removing the revision check, fails them.
+
+**Findings**
+
+1. **The contract holds, with eight amendments** ([decision 0046](../decisions/0046-database-write-contract.md)). The ones the spike found rather than chose:
+   - **A new definition arrives with `rev`.** A PowerSync `PUT` carries every column the device wrote, and the device writes `rev = 0` so its first edit has a base; the first run refused every formula a device created. The server now accepts exactly 0.
+   - **A chain is per install.** `afterOpId` names a write in the ledger under the same person and install; anything else is `skipped:dependency`.
+   - **The ledger is enough for dependencies across requests**, so the contract's separate table of rejected keys isn't needed.
+2. **The device finds `afterOpId` in PowerSync's own queue.** `ps_crud.data` holds each queued write's metadata, so the device reads the opId of its latest queued edit of the same formula there; once it uploads, the row leaves the queue and the next edit starts a new chain from the synced `rev`. `ps_crud` is PowerSync's internal table (`@powersync/node` 1.3.1); if its shape changes, a local-only table of pending definition writes does the same job.
+3. **10,000 rows of ten properties reach a new device in about 0.3 s, and the 50,000-row cap in about 1.2 s.** Node client and service on this laptop, after compaction, 5 runs each, rows of about 400 bytes of JSON:
+
+   | Rows | Median ms | p95 ms |
+   | --- | --- | --- |
+   | 10,000 | 295 | 314 |
+   | 50,000 | 1,218 | 1,330 |
+
+   So the cap stands. Browser timings, with filtering and sorting, are PR 3's and PR 7's.
+4. **Row churn makes everyone's first sync slow until compaction.** Before compacting, a new device took 12 s to sync 100 rows: the spike's tests had truncated and reinserted rows until the workspace's member bucket held 1,097,787 operations, 513 MB, all of which a new device downloads. Compaction took 56 s and brought it to 30 ms. A database's rows share the workspace's bucket with its pages and members, so bulk row writes (an import, a type change converting every row, a large paste) cost every member of the workspace until the next compaction. PR 2 runs the compaction job (M2's, with defragmentation) after bulk row writes, not only on its schedule. A bucket per database would isolate the churn, but each would cost a parameter result per database, against the 1,000 a person may have (section 8, finding 6).
+
+**Limits.** One machine, Node client only, PowerSync and Postgres in Docker. The streams filter database tables by workspace alone, so a Private database's rows reach every member in the spike; PR 2 adds each table's scope and owner columns, as the plan says, and PR 6 tests them. No guests, relations, rollups, type conversions or views yet: those are PR 2 to PR 6.

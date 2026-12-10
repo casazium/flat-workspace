@@ -17,6 +17,8 @@
     "@powersync/shared-internals": "1.6.1",
     "@powersync/web": "2.7.1",
     "@workspace/editor": "workspace:*",
+    "@workspace/formula": "workspace:*",
+    "@workspace/schema": "workspace:*",
     "pg": "^8.23.1"
   },
   "devDependencies": {

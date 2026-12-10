@@ -12,7 +12,7 @@ services:
       POSTGRES_PASSWORD: spike-local-only
       POSTGRES_DB: app
     ports: ["127.0.0.1:54329:5432"]
-    volumes: ["./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro", "./db/02-app-storage.sql:/docker-entrypoint-initdb.d/02-app-storage.sql:ro"]
+    volumes: ["./db/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro", "./db/02-app-storage.sql:/docker-entrypoint-initdb.d/02-app-storage.sql:ro", "./db/03-m3.sql:/docker-entrypoint-initdb.d/03-m3.sql:ro"]
     healthcheck:
       # Over TCP: while the image runs its first-start scripts, Postgres listens on its socket only and then restarts,
       # so a socket check would call it ready before it is.

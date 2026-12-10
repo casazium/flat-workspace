@@ -15,6 +15,11 @@ streams:
       - SELECT * FROM member WHERE workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id() AND role != 'guest')
       - SELECT * FROM db_row WHERE workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id() AND role != 'guest')
       - SELECT * FROM page WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id() AND role != 'guest')
+      # M3 PR 1: databases' properties, formula sources and rows, each filtered on its own workspace_id (no joins,
+      # decision 0044), with the same subquery, so they add no parameter results.
+      - SELECT * FROM database_property WHERE workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id() AND role != 'guest')
+      - SELECT * FROM formula_definition WHERE workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id() AND role != 'guest')
+      - SELECT * FROM row_values WHERE workspace_id IN (SELECT workspace_id FROM member WHERE user_id = auth.user_id() AND role != 'guest')
 
   # Guests: the workspaces they are guests in, and one bucket of the pages shared with them.
   guest_workspaces:
@@ -29,3 +34,8 @@ streams:
   private_pages:
     auto_subscribe: true
     query: SELECT * FROM page WHERE scope = 'private' AND owner_id = auth.user_id()
+
+  # M3 PR 1: formula sources that lost a revision race, to their author only (formula-write-contract.md §5).
+  own_conflicts:
+    auto_subscribe: true
+    query: SELECT * FROM property_conflicts WHERE author_id = auth.user_id()
