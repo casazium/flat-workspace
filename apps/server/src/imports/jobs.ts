@@ -1,9 +1,9 @@
 import type { Role } from "@workspace/access";
 import { loadPageAccess } from "@workspace/db/access";
-import { checkReport, LIMITS, readingsFor, type CheckReport, type ImportBundle, type ImportDatabase, type ImportReport, type ReadingKey } from "@workspace/import";
+import { checkReport, folderDatabases, LIMITS, readingsFor, type CheckReport, type ImportBundle, type ImportDatabase, type ImportReport, type ReadingKey } from "@workspace/import";
 import { randomBytes } from "node:crypto";
 import type pg from "pg";
-import { databaseRefusal, defaultChoice, type Choices, type ColumnChoice, type DatabaseChoice, type Left, type Made } from "./plan.ts";
+import { databaseRefusal, defaultChoice, NO_EARLIER, type Choices, type ColumnChoice, type DatabaseChoice, type Earlier, type Left, type Made } from "./plan.ts";
 
 /**
  * Import jobs' records and rules (docs/design/m4-import.md, "Jobs" and "Permissions"; decision 0061). The routes and
@@ -44,8 +44,23 @@ export type PreviewColumn = {
   note?: string;
   readings?: ReadingKey[];
   samples?: string[];
+  /** On a re-import, the type a column already written has in the workspace: it's read as before (decision 0063). */
+  written?: string;
 };
-export type PreviewDatabase = { id: string; path: string; name: string; rows: number; columns: PreviewColumn[]; choice: DatabaseChoice; refused: string | null };
+/**
+ * A table, or a folder of pages that share front matter (`folder`, decision 0063), which `choice.as` makes a
+ * database or leaves as pages. `fixed` says a re-import keeps what the earlier import made of it.
+ */
+export type PreviewDatabase = { id: string; path: string; name: string; rows: number; columns: PreviewColumn[]; choice: DatabaseChoice; refused: string | null; folder?: boolean; fixed?: boolean };
+/** What a re-import will do (decision 0063), worked out from the export and what's in the workspace now. */
+export type Reimport = {
+  added: { pages: number; databases: number; rows: number };
+  changed: { pages: number; rows: number };
+  unchanged: number;
+  /** Changed pages edited in the workspace since: left as they are, unless imported again beside them. */
+  edited: { path: string; title: string }[];
+  left: Left[];
+};
 export type Preview = {
   readerVersion: string;
   counts: { pages: number; databases: number; attachments: number };
@@ -54,12 +69,17 @@ export type Preview = {
   /** The import check's report on the same bundle, as the screen shows it. */
   check?: CheckReport;
   ignored: { path: string; why: string }[];
+  /** Set when the export was imported before. */
+  reimport?: Reimport;
 };
 export type Result = {
   counts: { pages: number; databases: number; rows: number; attachments: number };
   left: Left[];
   /** What the job made straight under its destination; set when it's done. */
   top?: Made[];
+  /** On a re-import: pages whose bodies and rows whose cells it changed, and what it found unchanged. */
+  updated?: { pages: number; rows: number };
+  unchanged?: number;
 };
 
 export type Job = {
@@ -114,8 +134,6 @@ export async function createJob(pool: pg.Pool, input: NewJob): Promise<Job> {
   if (key.length === 0 || key.length > MAX_SOURCE_KEY) throw new ImportError(400, `name the export in 1 to ${MAX_SOURCE_KEY} characters`);
   if ((destination === "page") !== (parentId !== null)) throw new ImportError(400, "name a page as the destination exactly when importing under one");
   if (parentId !== null) await destinationPage(pool, userId, workspaceId, parentId);
-  const earlier = await pool.query("SELECT 1 FROM app.import_item WHERE workspace_id = $1 AND source_key = $2 LIMIT 1", [workspaceId, key]);
-  if ((earlier.rowCount ?? 0) > 0) throw new ImportError(409, "this export was imported before; importing it again comes in a later version");
   const id = `j_${randomBytes(18).toString("base64url")}`;
   try {
     await pool.query("INSERT INTO app.import_job (id, workspace_id, created_by, destination, parent_id, source_key) VALUES ($1, $2, $3, $4, $5, $6)", [
@@ -238,28 +256,61 @@ function samplesOf(database: ImportDatabase, index: number): string[] {
   return out;
 }
 
-export function previewOf(bundle: ImportBundle, ignored: readonly { path: string; why: string }[]): Preview {
-  return {
-    readerVersion: bundle.readerVersion,
-    counts: { pages: bundle.pages.length, databases: bundle.databases.length, attachments: bundle.attachments.length },
-    databases: bundle.databases.map((d) => ({
+/** A table's columns as the preview shows them; on a re-import, those written before say how. */
+function columnsOf(d: ImportDatabase, written: ReadonlyMap<string, string>): PreviewColumn[] {
+  return d.columns.map((c, index) => ({
+    index,
+    name: c.property.name,
+    type: c.property.type,
+    confidence: c.confidence,
+    candidates: c.candidates,
+    ...(c.note === undefined ? {} : { note: c.note }),
+    readings: readingsOf(d, index),
+    samples: samplesOf(d, index),
+    ...(written.has(c.property.name) ? { written: written.get(c.property.name)! } : {}),
+  }));
+}
+
+/**
+ * The preview the member confirms: the report, each table with the choices it starts with, and each folder of pages
+ * sharing front matter, offered as a database. On a re-import (`earlier`), what was written before stays as it was:
+ * a column keeps its type, and a folder stays a database or pages.
+ */
+export function previewOf(bundle: ImportBundle, ignored: readonly { path: string; why: string }[], earlier: Earlier = NO_EARLIER): Preview {
+  const writtenOf = (path: string) => {
+    const item = earlier.items[path];
+    const columns = item?.kind === "database" && item.columns !== null ? item.columns.columns : [];
+    return new Map(columns.map((c) => [c.name, earlier.properties[c.property]?.type ?? c.type]));
+  };
+  const tables = bundle.databases.map((d): PreviewDatabase => ({
+    id: d.id,
+    path: d.path,
+    name: d.name,
+    rows: d.rows.length,
+    columns: columnsOf(d, writtenOf(d.path)),
+    choice: defaultChoice(d),
+    refused: databaseRefusal(d),
+    ...(earlier.items[d.path] === undefined ? {} : { fixed: true }),
+  }));
+  const folders = folderDatabases(bundle).map((d): PreviewDatabase => {
+    const before = earlier.items[d.path];
+    const as = before === undefined ? "database" : before.kind === "database" ? "database" : "pages";
+    return {
       id: d.id,
       path: d.path,
       name: d.name,
       rows: d.rows.length,
-      columns: d.columns.map((c, index) => ({
-        index,
-        name: c.property.name,
-        type: c.property.type,
-        confidence: c.confidence,
-        candidates: c.candidates,
-        ...(c.note === undefined ? {} : { note: c.note }),
-        readings: readingsOf(d, index),
-        samples: samplesOf(d, index),
-      })),
-      choice: defaultChoice(d),
+      columns: columnsOf(d, writtenOf(d.path)),
+      choice: { title: null, columns: d.columns.map((): ColumnChoice => "inferred"), as },
       refused: databaseRefusal(d),
-    })),
+      folder: true,
+      ...(before === undefined ? {} : { fixed: true }),
+    };
+  });
+  return {
+    readerVersion: bundle.readerVersion,
+    counts: { pages: bundle.pages.length, databases: bundle.databases.length, attachments: bundle.attachments.length },
+    databases: [...tables, ...folders],
     report: bundle.report,
     check: checkReport(bundle),
     ignored: ignored.map((i) => ({ path: i.path, why: i.why })),
@@ -279,16 +330,24 @@ export function confirmChoices(preview: Preview, asked: unknown): Record<string,
   const out: Record<string, DatabaseChoice> = {};
   for (const database of preview.databases) {
     if (database.refused !== null) continue;
-    const raw = given[database.id] as { title?: unknown; columns?: unknown } | undefined;
-    const choice: DatabaseChoice = { title: database.choice.title, columns: [...database.choice.columns] };
+    const raw = given[database.id] as { title?: unknown; columns?: unknown; as?: unknown } | undefined;
+    const choice: DatabaseChoice = { title: database.choice.title, columns: [...database.choice.columns], ...(database.folder === true ? { as: database.choice.as ?? "database" } : {}) };
     if (raw !== undefined) {
       if (raw === null || typeof raw !== "object") throw new ImportError(400, `${database.name}: choices must be an object`);
+      if ("as" in raw) {
+        if (database.folder !== true) throw new ImportError(400, `${database.name} is a table: it's always a database`);
+        if (raw.as !== "database" && raw.as !== "pages") throw new ImportError(400, `${database.name}: as is "database" or "pages"`);
+        if (database.fixed === true && raw.as !== database.choice.as) throw new ImportError(400, `${database.name} was imported as ${database.choice.as === "database" ? "a database" : "pages"} before, and stays that way`);
+        choice.as = raw.as;
+      }
+      if (database.folder === true && "title" in raw) throw new ImportError(400, `${database.name}: a folder's rows are titled by their pages`);
       if ("columns" in raw) {
         const columns = raw.columns as Record<string, unknown>;
         if (columns === null || typeof columns !== "object" || Array.isArray(columns)) throw new ImportError(400, `${database.name}: columns must be an object`);
         for (const [index, type] of Object.entries(columns)) {
           const column = database.columns[Number(index)];
           if (column === undefined || String(column.index) !== index) throw new ImportError(400, `${database.name} has no column ${index}`);
+          if (column.written !== undefined) throw new ImportError(400, `${database.name}: ${column.name} was imported before, and is read as it was then`);
           const readings: string[] = column.readings ?? [];
           if (type !== column.type && type !== "text" && !readings.includes(type as string)) {
             const allowed = [...new Set([column.type, "text", ...readings])].join(", ");
@@ -297,6 +356,7 @@ export function confirmChoices(preview: Preview, asked: unknown): Record<string,
           choice.columns[column.index] = (type === column.type ? "inferred" : type) as ColumnChoice;
         }
       }
+      if ("title" in raw && database.fixed === true) throw new ImportError(400, `${database.name}: row titles come from the column they came from before`);
       if ("title" in raw) {
         const title = raw.title;
         if (title !== null && (typeof title !== "number" || !Number.isInteger(title) || database.columns[title] === undefined)) throw new ImportError(400, `${database.name}: the title is a column's index, or null`);
@@ -306,6 +366,15 @@ export function confirmChoices(preview: Preview, asked: unknown): Record<string,
     out[database.id] = choice;
   }
   return out;
+}
+
+/** The changed pages, edited since, the member asks to have imported again beside them: each one the preview names. */
+export function confirmBeside(preview: Preview, asked: unknown): string[] {
+  if (asked === undefined) return [];
+  if (!Array.isArray(asked) || !asked.every((p) => typeof p === "string")) throw new ImportError(400, "beside lists paths");
+  const edited = new Set((preview.reimport?.edited ?? []).map((e) => e.path));
+  for (const path of asked) if (!edited.has(path)) throw new ImportError(400, `${path} isn't a page changed both here and in the export`);
+  return [...new Set(asked as string[])];
 }
 
 /** Where a job's top-level pages go, read when it starts: the destination's scope and its last child's sort key. */

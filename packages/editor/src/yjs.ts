@@ -1,5 +1,5 @@
 import type { Node as PMNode } from "prosemirror-model";
-import { prosemirrorToYXmlFragment, yXmlFragmentToProsemirror } from "y-prosemirror";
+import { prosemirrorToYXmlFragment, updateYFragment, yXmlFragmentToProsemirror } from "y-prosemirror";
 import * as Y from "yjs";
 import { schema } from "./schema.ts";
 import { DocumentError, parseDoc } from "./validate.ts";
@@ -94,4 +94,14 @@ export function measureYjs(json: unknown, now: () => number = performance.now.bi
 
   if (!back.eq(doc)) throw new DocumentError("Yjs round trip changed the document");
   return { blocks: doc.childCount, encodedBytes: update.length, loadMs, encodeMs, decodeMs, readBackMs };
+}
+
+/**
+ * Makes a live body read as `json`, changing only the blocks that differ, in one transaction with `origin` (M4 PR 4:
+ * a re-imported page's new content sent through the sync service, so anyone with the page open sees it). Throws
+ * DocumentError for JSON that isn't a valid document, leaving the body as it was.
+ */
+export function replaceBody(ydoc: Y.Doc, json: unknown, origin: unknown = null): void {
+  const doc = parseDoc(json);
+  ydoc.transact(() => updateYFragment(ydoc, ydoc.getXmlFragment(BODY), doc, { mapping: new Map(), isOMark: new Map() }), origin);
 }

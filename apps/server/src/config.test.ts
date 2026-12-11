@@ -1,6 +1,6 @@
 import { DEV_SECRET } from "@workspace/tokens";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_ATTACHMENTS_DIR, DEFAULT_IP_HEADER, DEFAULT_MAIL_FILE, DEFAULT_PORT, DEFAULT_PUBLIC_URL, DEFAULT_STORAGE_GB, DEV_AUTH_SECRET, readConfig } from "./config.ts";
+import { DEFAULT_ATTACHMENTS_DIR, DEFAULT_IP_HEADER, DEFAULT_MAIL_FILE, DEFAULT_PORT, DEFAULT_PUBLIC_URL, DEFAULT_STORAGE_GB, DEFAULT_SYNC_URL, DEV_AUTH_SECRET, readConfig } from "./config.ts";
 
 const SECRET = "s".repeat(40);
 const AUTH = "a".repeat(40);
@@ -33,7 +33,14 @@ describe("positive", () => {
       compactRequestFile: null,
       attachmentsDir: DEFAULT_ATTACHMENTS_DIR,
       storageQuotaBytes: DEFAULT_STORAGE_GB * 1024 ** 3,
+      syncUrl: DEFAULT_SYNC_URL,
     });
+  });
+
+  it("reads where the page service is, for re-imports", () => {
+    expect(readConfig({ SYNC_URL: "ws://sync:4322" }).syncUrl).toBe("ws://sync:4322");
+    expect(readConfig({ SYNC_URL: "wss://example.test/sync" }).syncUrl).toBe("wss://example.test/sync");
+    expect(readConfig({ SYNC_URL: "" }).syncUrl).toBe(DEFAULT_SYNC_URL);
   });
 
   it("reads where attachments are kept and what a workspace may store", () => {
@@ -105,6 +112,7 @@ describe("negative, attachments", () => {
 
   it("refuses a storage limit that isn't a positive number of gigabytes", () => {
     for (const bad of ["0", "-1", "two", "1e3", "1.2345", "12345", ""]) expect(() => readConfig({ WORKSPACE_STORAGE_GB: bad }), bad).toThrow("WORKSPACE_STORAGE_GB");
+    for (const bad of ["http://sync:4322", "sync:4322", "ws://", "ws://a b", " ws://sync"]) expect(() => readConfig({ SYNC_URL: bad }), bad).toThrow("SYNC_URL");
   });
 });
 

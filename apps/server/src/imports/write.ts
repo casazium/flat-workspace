@@ -6,10 +6,11 @@ import { MAX_ATTACHMENT_BYTES } from "../attachments/attachments.ts";
 import type { FileStore, Received } from "../attachments/files.ts";
 import { mediaTypeOf, safeName } from "../attachments/kind.ts";
 import { applyUpload, type Result as OpResult } from "../upload/apply.ts";
+import { hashOp, type Op } from "../upload/parse.ts";
+import type { Bodies, Replaced } from "./bodies.ts";
 import { filesOf, transition, type Job, type Result } from "./jobs.ts";
-import { canonicalJson, planImport, type AttachmentWrite, type Batch, type Left, type Plan } from "./plan.ts";
+import { bodyHashOf, canonicalJson, planImport, type AttachmentWrite, type Batch, type Guard, type Left, type Plan } from "./plan.ts";
 import type { RawFiles } from "./raw.ts";
-import { createHash } from "node:crypto";
 
 /**
  * Writing a job (docs/design/m4-import.md, "Jobs" and "What gets written"; decision 0061): each batch of the plan is
@@ -29,6 +30,8 @@ export type WriteDeps = {
   renew?: () => Promise<void>;
   /** Checked before each batch: true leaves the job where it is, for this server's restart or another server. */
   stopping?: () => boolean;
+  /** Replaces re-imported pages' bodies (decision 0063); without it, a changed page is reported as not updated. */
+  bodies?: Bodies | null;
 };
 
 /** The job is no longer being written (cancelled, or another server took it over): stop without changing it. */
@@ -90,8 +93,6 @@ async function prepare(files: FileStore, sources: ReadonlyMap<string, Source>, w
   return out;
 }
 
-const sha256 = (value: string): string => createHash("sha256").update(value).digest("hex");
-
 /** A page whose body the gate refuses still gets one, saying so, and the result lists it. */
 function bodyFor(doc: unknown): { bytes: Uint8Array; doc: unknown; problem: string | null } {
   try {
@@ -102,78 +103,179 @@ function bodyFor(doc: unknown): { bytes: Uint8Array; doc: unknown; problem: stri
   }
 }
 
+const same = (a: unknown, b: unknown): boolean => canonicalJson(a ?? null) === canonicalJson(b ?? null);
+
+/**
+ * The batch's operations, less those the workspace changed since (decision 0063): a title whose page's body wasn't
+ * replaced, and each cell a member changed since the import wrote it, or in a row since trashed or deleted. Reports
+ * what it leaves out. Read just before the batch is written: a change made in the moment between is the one race.
+ */
+async function guarded(pool: pg.Pool, batch: Batch, outcomes: ReadonlyMap<string, Replaced>, left: Left[]): Promise<{ ops: Op[]; patched: number }> {
+  const byOp = new Map<string, Guard>(batch.guards.map((g) => [g.opId, g]));
+  const rowIds = batch.guards.flatMap((g) => (g.kind === "cells" ? [g.rowId] : []));
+  const rows =
+    rowIds.length === 0
+      ? new Map<string, { cells: Record<string, unknown>; trashed: boolean }>()
+      : new Map(
+          (
+            await pool.query<{ id: string; cells: Record<string, unknown>; trashed: boolean }>(
+              "SELECT v.id, v.cells, p.trashed_at IS NOT NULL AS trashed FROM app.row_values v JOIN app.page p ON p.id = v.id WHERE v.id = ANY($1)",
+              [rowIds],
+            )
+          ).rows.map((r) => [r.id, r]),
+        );
+  const ops: Op[] = [];
+  let patched = 0;
+  for (const op of batch.ops) {
+    const guard = byOp.get(op.opId);
+    if (guard === undefined) {
+      ops.push(op);
+    } else if (guard.kind === "replaced") {
+      const outcome = outcomes.get(guard.pageId)?.outcome;
+      if (outcome === "replaced" || outcome === "same") ops.push(op);
+    } else {
+      const now = rows.get(guard.rowId);
+      if (now === undefined || now.trashed) {
+        left.push({ path: guard.path, what: "database", why: `the row ${guard.label} was ${now === undefined ? "deleted" : "moved to the trash"} in the workspace; it's left as it is` });
+        continue;
+      }
+      const props = (op.props ?? []).filter((p) => {
+        if (same(now.cells[p], guard.written[p])) return true;
+        left.push({ path: guard.path, what: "database", why: `${guard.names[p] ?? "a cell"} of ${guard.label} was changed here and in the export; it's kept as it is here` });
+        return false;
+      });
+      if (props.length === 0) continue;
+      const cells = op.data["cells"] as Record<string, unknown>;
+      const data = { cells: Object.fromEntries(props.map((p) => [p, cells[p] ?? null])) };
+      const base = { op: op.op, table: op.table, id: op.id, data, props };
+      ops.push({ ...op, data, props, hash: hashOp(base) });
+      patched++;
+    }
+  }
+  return { ops, patched };
+}
+
+/** Replaces each changed page's body that wasn't edited since, through the sync service. */
+async function replaceBodies(deps: WriteDeps, actor: string, batch: Batch, left: Left[]): Promise<Map<string, Replaced>> {
+  const outcomes = new Map<string, Replaced>();
+  for (const r of batch.replaces) {
+    const outcome: Replaced =
+      deps.bodies === undefined || deps.bodies === null
+        ? { outcome: "refused", reason: "the page service isn't set up for imports" }
+        : await deps.bodies.replace({ pageId: r.pageId, userId: actor, expected: r.expected, doc: r.doc, hash: r.hash });
+    outcomes.set(r.pageId, outcome);
+    if (outcome.outcome === "edited") left.push({ path: r.path, what: "page", why: "it was changed here and in the export; it's left as it is" });
+    if (outcome.outcome === "refused") left.push({ path: r.path, what: "page", why: `it couldn't be updated: ${outcome.reason}` });
+  }
+  return outcomes;
+}
+
+
 /** Writes one batch, as `index` of the plan; throws Stopped or Refused, or whatever went wrong. */
 async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, sources: () => Promise<ReadonlyMap<string, Source>>): Promise<void> {
   const { pool, files, quotaBytes } = deps;
   const batch: Batch = plan.batches[index]!;
   const actor = job.createdBy;
   if (actor === null) throw new Refused([{ opId: "account", status: "rejected:not_found", reason: "the account that started the import is gone" }]);
+  // Before the batch's transaction: the bodies re-imported pages get, and the cells a member changed meanwhile.
+  const left: Left[] = [];
+  const outcomes = await replaceBodies(deps, actor, batch, left);
+  const { ops, patched } = await guarded(pool, batch, outcomes, left);
+  const replaced = [...outcomes.values()].filter((o) => o.outcome === "replaced").length;
   const prepared = batch.attachments.length === 0 ? [] : await prepare(files, await sources(), batch.attachments);
   const kept = new Set<Prepared>();
   const now = Date.now();
+  const record = async (db: pg.ClientBase, results: readonly OpResult[]) => {
+    const current = await db.query<{ state: string; cursor: number; result: Result | null }>("SELECT state, cursor, result FROM app.import_job WHERE id = $1 FOR UPDATE", [job.id]);
+    const row = current.rows[0];
+    if (row === undefined || row.state !== "writing" || row.cursor !== index) throw new Stopped();
+    const refused = results.filter((r) => r.status !== "applied" && r.status !== "duplicate");
+    if (refused.length > 0) throw new Refused(refused);
+    const applied = new Set(results.filter((r) => r.status === "applied").map((r) => r.opId));
+    const bodyHashes = new Map<string, string>();
+    for (const body of batch.bodies) {
+      if (!applied.has(`page.${body.pageId}`)) continue;
+      const written = bodyFor(body.doc);
+      if (written.problem !== null) {
+        const item = batch.items.find((i) => i.pageId === body.pageId);
+        left.push({ path: item?.path ?? body.pageId, what: "page", why: `its content broke a rule (${written.problem}); the page says so instead` });
+        bodyHashes.set(body.pageId, bodyHashOf(written.doc));
+      }
+      await db.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2) ON CONFLICT (page_id) DO NOTHING", [body.pageId, written.bytes]);
+    }
+    for (const r of batch.replaces) {
+      const outcome = outcomes.get(r.pageId)?.outcome;
+      if (outcome === "replaced" || outcome === "same") bodyHashes.set(r.pageId, r.hash);
+    }
+    if (prepared.length > 0) {
+      // As an upload does: the quota checked under the workspace's lock, each distinct file counted once.
+      await db.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [job.workspaceId]);
+      const stored = await db.query<{ bytes: string }>("SELECT app.workspace_attachment_bytes($1) + app.workspace_import_bytes($1, $2) AS bytes", [job.workspaceId, job.id]);
+      let bytes = Number(stored.rows[0]!.bytes);
+      for (const p of prepared) {
+        if (p.received === null) {
+          left.push({ path: p.write.path, what: "attachment", why: p.problem! });
+          continue;
+        }
+        const known = await db.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 LIMIT 1", [job.workspaceId, p.received.hash]);
+        if (known.rows.length === 0 && bytes + p.received.size > quotaBytes) {
+          left.push({ path: p.write.path, what: "attachment", why: "the workspace's storage is full" });
+          continue;
+        }
+        if (known.rows.length === 0) bytes += p.received.size;
+        await files.keep(p.received, job.workspaceId);
+        kept.add(p);
+        await db.query(
+          `INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+           ON CONFLICT (id) DO NOTHING`,
+          [p.write.id, job.workspaceId, p.write.pageId, p.received.hash, p.received.size, mediaTypeOf(p.received.head), safeName(p.write.name), actor],
+        );
+      }
+    }
+    // The records the next re-import reads. A page left as it was (edited here, or not reachable) keeps its record as
+    // it was, so the next re-import finds it changed and edited again, and offers to import it beside again.
+    for (const item of batch.items) {
+      const outcome = outcomes.get(item.pageId)?.outcome;
+      if (outcome === "edited" || outcome === "refused") continue;
+      await db.query(
+        `INSERT INTO app.import_item (workspace_id, source_key, path, kind, page_id, job_id, source_hash, output_hash, body_hash, columns) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+         ON CONFLICT (workspace_id, source_key, path) DO UPDATE SET kind = EXCLUDED.kind, page_id = EXCLUDED.page_id, job_id = EXCLUDED.job_id, source_hash = EXCLUDED.source_hash,
+           output_hash = EXCLUDED.output_hash, body_hash = EXCLUDED.body_hash, columns = EXCLUDED.columns`,
+        [job.workspaceId, job.sourceKey, item.path, item.kind, item.pageId, job.id, item.sourceHash, item.outputHash, bodyHashes.get(item.pageId) ?? item.bodyHash, item.columns ?? null],
+      );
+    }
+    for (const r of batch.rowRecords) {
+      await db.query(
+        `INSERT INTO app.import_row (workspace_id, source_key, path, page_id, position, title, cells) VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (page_id) DO UPDATE SET path = EXCLUDED.path, position = EXCLUDED.position, title = EXCLUDED.title, cells = EXCLUDED.cells`,
+        [job.workspaceId, job.sourceKey, r.path, r.pageId, r.position, r.title, JSON.stringify(r.cells)],
+      );
+    }
+    const before = row.result;
+    const result: Result = {
+      counts: before?.counts ?? plan.counts,
+      left: [...(before?.left ?? []), ...left],
+      updated: { pages: (before?.updated?.pages ?? 0) + replaced, rows: (before?.updated?.rows ?? 0) + patched },
+    };
+    await db.query("UPDATE app.import_job SET cursor = cursor + 1, result = $2, updated_at = now() WHERE id = $1", [job.id, result]);
+  };
   try {
-    const applied = await applyUpload(
-      pool,
-      actor,
-      { installId: `import.${job.id}`, ops: batch.ops.map((op) => ({ ...op, createdAt: now })) },
-      {
-        now,
-        within: async (db, results) => {
-          const current = await db.query<{ state: string; cursor: number; result: Result | null }>("SELECT state, cursor, result FROM app.import_job WHERE id = $1 FOR UPDATE", [job.id]);
-          const row = current.rows[0];
-          if (row === undefined || row.state !== "writing" || row.cursor !== index) throw new Stopped();
-          const refused = results.filter((r) => r.status !== "applied" && r.status !== "duplicate");
-          if (refused.length > 0) throw new Refused(refused);
-          const applied = new Set(results.filter((r) => r.status === "applied").map((r) => r.opId));
-          const left: Left[] = [];
-          const bodyHashes = new Map<string, string>();
-          for (const body of batch.bodies) {
-            if (!applied.has(`page.${body.pageId}`)) continue;
-            const written = bodyFor(body.doc);
-            if (written.problem !== null) {
-              const item = batch.items.find((i) => i.pageId === body.pageId)!;
-              left.push({ path: item.path, what: "page", why: `its content broke a rule (${written.problem}); the page says so instead` });
-              bodyHashes.set(body.pageId, sha256(canonicalJson(written.doc)));
-            }
-            await db.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2) ON CONFLICT (page_id) DO NOTHING", [body.pageId, written.bytes]);
-          }
-          if (prepared.length > 0) {
-            // As an upload does: the quota checked under the workspace's lock, each distinct file counted once.
-            await db.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [job.workspaceId]);
-            const stored = await db.query<{ bytes: string }>("SELECT app.workspace_attachment_bytes($1) + app.workspace_import_bytes($1, $2) AS bytes", [job.workspaceId, job.id]);
-            let bytes = Number(stored.rows[0]!.bytes);
-            for (const p of prepared) {
-              if (p.received === null) {
-                left.push({ path: p.write.path, what: "attachment", why: p.problem! });
-                continue;
-              }
-              const known = await db.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 LIMIT 1", [job.workspaceId, p.received.hash]);
-              if (known.rows.length === 0 && bytes + p.received.size > quotaBytes) {
-                left.push({ path: p.write.path, what: "attachment", why: "the workspace's storage is full" });
-                continue;
-              }
-              if (known.rows.length === 0) bytes += p.received.size;
-              await files.keep(p.received, job.workspaceId);
-              kept.add(p);
-              await db.query(
-                `INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                 ON CONFLICT (id) DO NOTHING`,
-                [p.write.id, job.workspaceId, p.write.pageId, p.received.hash, p.received.size, mediaTypeOf(p.received.head), safeName(p.write.name), actor],
-              );
-            }
-          }
-          for (const item of batch.items) {
-            await db.query(
-              `INSERT INTO app.import_item (workspace_id, source_key, path, kind, page_id, job_id, source_hash, output_hash, body_hash) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-               ON CONFLICT DO NOTHING`,
-              [job.workspaceId, job.sourceKey, item.path, item.kind, item.pageId, job.id, item.sourceHash, item.outputHash, bodyHashes.get(item.pageId) ?? item.bodyHash],
-            );
-          }
-          const result: Result = { counts: row.result?.counts ?? plan.counts, left: [...(row.result?.left ?? []), ...left] };
-          await db.query("UPDATE app.import_job SET cursor = cursor + 1, result = $2, updated_at = now() WHERE id = $1", [job.id, result]);
-        },
-      },
-    );
+    if (ops.length === 0) {
+      // Nothing for the upload (every change of the batch was left out): the records and the cursor still move.
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await record(client, []);
+        await client.query("COMMIT");
+      } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+      } finally {
+        client.release();
+      }
+      return;
+    }
+    const applied = await applyUpload(pool, actor, { installId: `import.${job.id}`, ops: ops.map((op) => ({ ...op, createdAt: now })) }, { now, within: record });
     if (applied.rowWrites > 0) deps.onRowsWritten?.(applied.rowWrites);
   } finally {
     // Files received but not kept (refused, over quota, or rolled back) go now; one kept and then rolled back is left
@@ -185,7 +287,7 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
 /** Writes a job from its cursor to the end, and finishes it. */
 export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
   const { pool, raw } = deps;
-  const plan = planImport(job.id, await raw.loadBundle(job.id), job.choices!);
+  const plan = planImport(job.id, await raw.loadBundle(job.id), job.choices!, await raw.loadEarlier(job.id));
   let opened: Promise<ReadonlyMap<string, Source>> | null = null;
   const sources = () => (opened ??= sourcesOf(pool, raw, job.id));
   for (let index = job.cursor; index < plan.batches.length; index++) {
@@ -206,5 +308,6 @@ export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
   const during = done.rows[0]?.result?.left ?? [];
   // Attachments the batches couldn't store aren't counted as imported.
   const counts = { ...plan.counts, attachments: plan.counts.attachments - during.filter((l) => l.what === "attachment").length };
-  await transition(pool, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during], top: plan.top } });
+  const updated = done.rows[0]?.result?.updated ?? { pages: 0, rows: 0 };
+  await transition(pool, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during], top: plan.top, updated, unchanged: plan.changes.unchanged } });
 }

@@ -61,6 +61,8 @@ services:
       POWERSYNC_STORAGE_URL: postgresql://powersync_storage:${SERVICE_PASSWORD_64_POWERSYNCSTORAGE}@postgres:5432/powersync_storage
       SERVER_HOST: 0.0.0.0
       SERVER_PORT: "4323"
+      # apps/sync on the internal network: re-imports replace changed pages' bodies through it (decision 0063).
+      SYNC_URL: ws://sync:4322
       # Written after bulk writes to databases, so powersync-compact compacts within a minute (M3 PR 2).
       COMPACT_REQUEST_FILE: /var/lib/compact/requested
       # Uploaded images and files (M4 PR 1; decision 0060): back this volume up with the database.

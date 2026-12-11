@@ -17,6 +17,12 @@ const forge = (payload: object, header: object = { alg: "HS256", typ: "JWT" }) =
 const valid = { ...alice, aud: AUDIENCE, iat: NOW / 1000, exp: NOW / 1000 + 900 };
 
 describe("positive", () => {
+  it("carries a page the token is limited to, and none unless asked", () => {
+    const limited = issueToken(alice, { secret, now: NOW, page: "p_1" });
+    expect(verify(limited)).toEqual({ ...valid, page: "p_1" });
+    expect(verify(issue())).not.toHaveProperty("page");
+  });
+
   it("round-trips the user, name, audience and times, and names no workspace", () => {
     expect(verify(issue())).toEqual(valid);
     expect(decode(issue().split(".")[1]!)).not.toHaveProperty("ws");
@@ -37,6 +43,13 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("won't issue or accept a page that isn't an id", () => {
+    expect(() => issueToken(alice, { secret, now: NOW, page: "two words" })).toThrow("page must be 1 to 200 characters with no whitespace");
+    expect(() => issueToken(alice, { secret, now: NOW, page: "" })).toThrow(RangeError);
+    expect(() => verify(forge({ ...valid, page: 7 }))).toThrow("malformed page");
+    expect(() => verify(forge({ ...valid, page: "" }))).toThrow("malformed page");
+  });
+
   it("rejects another secret, a tampered payload, another audience and an expired token", () => {
     expect(() => verify(issue(alice, { secret: "y".repeat(40) }))).toThrow("bad signature");
     const [h, , s] = issue().split(".");
@@ -90,6 +103,11 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("takes a page id of exactly 200 characters, and not 201", () => {
+    expect(verify(issueToken(alice, { secret, now: NOW, page: "p".repeat(200) })).page).toHaveLength(200);
+    expect(() => issueToken(alice, { secret, now: NOW, page: "p".repeat(201) })).toThrow(RangeError);
+  });
+
   it("accepts lifetimes of 1 second and of the 60-minute maximum, and refuses just over", () => {
     expect(verify(issue(alice, { lifetimeS: 1 })).exp).toBe(NOW / 1000 + 1);
     expect(verify(issue(alice, { lifetimeS: MAX_LIFETIME_S })).exp).toBe(NOW / 1000 + MAX_LIFETIME_S);

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { generateDocument } from "./fixtures.ts";
 import { DocumentError, parseDoc } from "./validate.ts";
-import { BODY, decodeDoc, docToYDoc, emptyDoc, encodeDoc, jsonToYDoc, measureYjs, yDocToDoc } from "./yjs.ts";
+import { BODY, decodeDoc, docToYDoc, emptyDoc, encodeDoc, jsonToYDoc, measureYjs, replaceBody, yDocToDoc } from "./yjs.ts";
 
 const para = (text: string, id: string) => ({ type: "paragraph", attrs: { id }, content: [{ type: "text", text }] });
 const simple = { type: "doc", content: [para("hello", "a"), para("world", "b")] };
@@ -20,6 +20,31 @@ function appendParagraph(ydoc: Y.Doc, text: string, id: string): void {
 
 describe("Yjs body", () => {
   describe("positive", () => {
+    it("replaces a body with another in one transaction, sent to another copy as one update", () => {
+      const live = jsonToYDoc(simple);
+      const copy = new Y.Doc();
+      Y.applyUpdate(copy, Y.encodeStateAsUpdate(live));
+      const updates: Uint8Array[] = [];
+      live.on("update", (u: Uint8Array, origin: unknown) => origin === "import" && updates.push(u));
+      const next = { type: "doc", content: [para("hello", "a"), para("there", "b"), para("new", "c")] };
+      replaceBody(live, next, "import");
+      expect(updates).toHaveLength(1);
+      Y.applyUpdate(copy, updates[0]!);
+      expect(yDocToDoc(copy).eq(parseDoc(next))).toBe(true);
+      expect(yDocToDoc(live).eq(parseDoc(next))).toBe(true);
+    });
+
+    it("leaves the blocks that don't change as they were, so an edit made meanwhile to one of them survives", () => {
+      const live = jsonToYDoc(simple);
+      const other = new Y.Doc();
+      Y.applyUpdate(other, Y.encodeStateAsUpdate(live));
+      // Someone else adds to the first paragraph while the replacement, which keeps that paragraph, is on its way.
+      const first = other.getXmlFragment(BODY).get(0) as Y.XmlElement;
+      (first.get(0) as Y.XmlText).insert(5, "!");
+      replaceBody(live, { type: "doc", content: [para("hello", "a"), para("changed", "b")] });
+      Y.applyUpdate(live, Y.encodeStateAsUpdate(other));
+      expect(yDocToDoc(live).toJSON().content.map((p: { content: { text: string }[] }) => p.content[0]!.text)).toEqual(["hello!", "changed"]);
+    });
     it("round-trips a small document exactly", () => {
       const back = yDocToDoc(jsonToYDoc(simple));
       expect(back.eq(parseDoc(simple))).toBe(true);
@@ -88,6 +113,12 @@ describe("Yjs body", () => {
   });
 
   describe("negative", () => {
+    it("refuses a replacement that isn't a valid document, leaving the body as it was", () => {
+      const live = jsonToYDoc(simple);
+      const before = Y.encodeStateVector(live);
+      expect(() => replaceBody(live, { type: "doc", content: [{ type: "nope" }] })).toThrow(DocumentError);
+      expect(Y.encodeStateVector(live)).toEqual(before);
+    });
     it("refuses to load an invalid document into Yjs", () => {
       expect(() => jsonToYDoc({ type: "doc", content: [] })).toThrow(DocumentError);
       expect(() => jsonToYDoc({ type: "doc", content: [{ type: "linkCard", attrs: { url: "javascript:x" } }] })).toThrow(
@@ -136,6 +167,14 @@ describe("Yjs body", () => {
   });
 
   describe("edge cases", () => {
+    it("replaces an empty body, and changes nothing when the content is the same", () => {
+      const empty = new Y.Doc();
+      replaceBody(empty, simple);
+      expect(yDocToDoc(empty).eq(parseDoc(simple))).toBe(true);
+      const before = Y.encodeStateVector(empty);
+      replaceBody(empty, simple);
+      expect(Y.encodeStateVector(empty)).toEqual(before);
+    });
     const roundTrip = (json: unknown) => yDocToDoc(decodeDoc(encodeDoc(jsonToYDoc(json))));
     /** A snapshot plus two deltas, where the second delta depends on the first. */
     function snapshotAndDeltas() {

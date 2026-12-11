@@ -1,0 +1,297 @@
+import { folderDatabases, importWith, type ImportBundle, type InputFile } from "@workspace/import";
+import { inlineHost } from "@workspace/import/testing/host";
+import type { Property } from "@workspace/schema";
+import { describe, expect, it } from "vitest";
+import { defaultChoice, NO_EARLIER, planImport, type Choices, type Earlier, type EarlierRow, type Plan } from "./plan.ts";
+
+/**
+ * The planner on a re-import (M4 PR 4; decision 0063): what an earlier import wrote keeps its ids, unchanged files are
+ * skipped, changed pages are replaced and changed cells patched under guards, and what can't be updated is reported.
+ * The earlier import is the plan of a first import, as the writer would have recorded it.
+ */
+
+const enc = (text: string) => new TextEncoder().encode(text);
+const file = (path: string, text: string): InputFile => ({ path, bytes: enc(text) });
+const bundleOf = (files: Record<string, string>): Promise<ImportBundle> => importWith(inlineHost, Object.entries(files).map(([p, t]) => file(p, t)));
+const DEST = { workspaceId: "w1", parentId: null, scope: "workspace" as const, afterKey: null };
+const choose = (bundle: ImportBundle, over: Partial<Choices> = {}): Choices => ({
+  databases: {
+    ...Object.fromEntries(bundle.databases.map((d) => [d.id, defaultChoice(d)])),
+    ...Object.fromEntries(folderDatabases(bundle).map((d) => [d.id, { title: null, columns: d.columns.map(() => "inferred" as const), as: "database" as const }])),
+  },
+  destination: DEST,
+  ...over,
+});
+const ops = (plan: Plan) => plan.batches.flatMap((b) => b.ops);
+const left = (plan: Plan) => plan.left.map((l) => `${l.path}: ${l.why}`);
+
+/** What the writer records for `plan`, as `loadEarlier` reads it back. */
+function earlierOf(plan: Plan): Earlier {
+  const pages = new Map(ops(plan).filter((o) => o.table === "page" && o.op === "PUT").map((o) => [o.id, o.data]));
+  const items: Earlier["items"] = {};
+  for (const item of plan.batches.flatMap((b) => b.items)) {
+    const page = pages.get(item.pageId)!;
+    items[item.path] = {
+      kind: item.kind,
+      pageId: item.pageId,
+      parentId: page["parent_id"] as string | null,
+      title: page["title"] as string,
+      trashed: false,
+      sourceHash: item.sourceHash,
+      outputHash: item.outputHash,
+      bodyHash: item.bodyHash,
+      columns: item.columns ?? null,
+    };
+  }
+  const rows: Record<string, EarlierRow[]> = {};
+  for (const r of plan.batches.flatMap((b) => b.rowRecords)) (rows[r.path] ??= []).push({ pageId: r.pageId, position: r.position, title: r.title, cells: r.cells });
+  const lastKeys: Record<string, string> = {};
+  for (const data of pages.values()) {
+    const parent = data["parent_id"] as string | null;
+    if (parent !== null && (lastKeys[parent] === undefined || (data["sort_key"] as string) > lastKeys[parent])) lastKeys[parent] = data["sort_key"] as string;
+  }
+  const lastPositions: Record<string, string> = {};
+  const properties: Record<string, Property> = {};
+  for (const o of ops(plan).filter((o) => o.table === "database_property")) {
+    const property = o.data["property"] as Property;
+    properties[property.id] = property;
+    const db = o.data["database_id"] as string;
+    if (lastPositions[db] === undefined || (o.data["position"] as string) > lastPositions[db]) lastPositions[db] = o.data["position"] as string;
+  }
+  return { items, rows, lastKeys, lastPositions, properties };
+}
+
+/** A first import of `files` as job j1, and a re-import of `next` as job j2 against it. */
+async function twice(files: Record<string, string>, next: Record<string, string>, change: (e: Earlier) => void = () => {}, over: (b: ImportBundle) => Partial<Choices> = () => ({})) {
+  const first = await bundleOf(files);
+  const plan1 = planImport("j1", first, choose(first));
+  const earlier = earlierOf(plan1);
+  change(earlier);
+  const second = await bundleOf(next);
+  const plan2 = planImport("j2", second, choose(second, over(second)), earlier);
+  return { plan1, plan2, earlier, second };
+}
+
+const BASE = {
+  "Notes/index.md": "# Notes\n\nIndex.",
+  "Notes/plan.md": "# Plan\n\nShip it.",
+  "Notes/people.csv": "Name,Age,Team\nAda,36,Core\nGrace,45,Infra\n",
+  "Welcome.md": "# Welcome",
+};
+const cellOps = (plan: Plan) => ops(plan).filter((o) => o.table === "row_values");
+
+describe("positive", () => {
+  it("plans nothing for an export imported again unchanged", async () => {
+    const { plan2 } = await twice(BASE, BASE);
+    expect(plan2.batches).toEqual([]);
+    expect(plan2.changes).toEqual({ unchanged: 4, pages: 0, rows: 0 });
+    expect(plan2.counts).toEqual({ pages: 0, databases: 0, rows: 0, attachments: 0 });
+    expect(plan2.left).toEqual([]);
+    // What it made at the top is still named, with the ids it has.
+    expect(plan2.top.map((t) => t.title).sort()).toEqual(["Notes", "Welcome"]);
+  });
+
+  it("replaces a changed page's body, expecting the body written before, and renames it under a guard", async () => {
+    const { plan1, plan2, earlier } = await twice(BASE, { ...BASE, "Notes/plan.md": "# Roadmap\n\nShip it twice." });
+    const item = earlier.items["Notes/plan.md"]!;
+    const replaces = plan2.batches.flatMap((b) => b.replaces);
+    expect(replaces).toHaveLength(1);
+    expect(replaces[0]).toMatchObject({ pageId: item.pageId, path: "Notes/plan.md", title: "Roadmap", expected: item.bodyHash });
+    expect(replaces[0]!.hash).not.toBe(item.bodyHash);
+    const rename = ops(plan2).find((o) => o.op === "PATCH" && o.table === "page")!;
+    expect(rename).toMatchObject({ id: item.pageId, data: { title: "Roadmap" } });
+    expect(plan2.batches.flatMap((b) => b.guards)).toEqual([{ opId: rename.opId, kind: "replaced", pageId: item.pageId }]);
+    expect(plan2.changes).toEqual({ unchanged: 3, pages: 1, rows: 0 });
+    // Same ids as before, no new pages.
+    expect(ops(plan2).filter((o) => o.op === "PUT")).toEqual([]);
+    expect(plan1.counts.pages).toBe(3);
+  });
+
+  it("doesn't rename a page whose title didn't change", async () => {
+    const { plan2 } = await twice(BASE, { ...BASE, "Notes/plan.md": "# Plan\n\nShip it twice." });
+    expect(plan2.batches.flatMap((b) => b.replaces)).toHaveLength(1);
+    expect(ops(plan2)).toEqual([]);
+    expect(plan2.batches.flatMap((b) => b.guards)).toEqual([]);
+  });
+
+  it("adds a new page under its folder's page, after what was there", async () => {
+    const { plan2, earlier } = await twice(BASE, { ...BASE, "Notes/zeta.md": "# Zeta" });
+    const notes = earlier.items["Notes/index.md"]!.pageId;
+    const zeta = ops(plan2).find((o) => o.table === "page" && o.data["title"] === "Zeta")!;
+    expect(Object.values(earlier.items).map((i) => i.pageId)).not.toContain(zeta.id);
+    expect(zeta.data["parent_id"]).toBe(notes);
+    expect((zeta.data["sort_key"] as string) > earlier.lastKeys[notes]!).toBe(true);
+    expect(plan2.counts.pages).toBe(1);
+  });
+
+  it("patches the cells the export changed, matching rows by position and title, then by title", async () => {
+    const { plan2, earlier } = await twice(BASE, { ...BASE, "Notes/people.csv": "Name,Age,Team\nGrace,46,Infra\nAda,36,Core\nLinus,50,Core\n" });
+    const rows = earlier.rows["Notes/people.csv"]!;
+    const [ada, grace] = [rows.find((r) => r.title === "Ada")!, rows.find((r) => r.title === "Grace")!];
+    const patches = cellOps(plan2).filter((o) => o.op === "PATCH");
+    expect(patches.map((o) => o.id)).toEqual([grace.pageId]);
+    const age = earlier.items["Notes/people.csv"]!.columns!.columns.find((c) => c.name === "Age")!.property;
+    expect(patches[0]!.props).toEqual([age]);
+    expect(patches[0]!.data).toEqual({ cells: { [age]: 46 } });
+    const guard = plan2.batches.flatMap((b) => b.guards).find((g) => g.kind === "cells")!;
+    expect(guard).toMatchObject({ rowId: grace.pageId, path: "Notes/people.csv", label: "Grace", written: { [age]: 45 }, names: { [age]: "Age" } });
+    // Linus is new: a row page and its cells, after the last row.
+    const linus = ops(plan2).find((o) => o.table === "page" && o.data["title"] === "Linus")!;
+    expect(linus.data["kind"]).toBe("row");
+    expect(cellOps(plan2).filter((o) => o.op === "PUT").map((o) => o.id)).toEqual([linus.id]);
+    expect(plan2.changes).toMatchObject({ rows: 1 });
+    // Every row's record moves to its new position.
+    expect(plan2.batches.flatMap((b) => b.rowRecords).map((r) => [r.title, r.position])).toEqual([
+      ["Grace", 0],
+      ["Ada", 1],
+      ["Linus", 2],
+    ]);
+    expect(ada.position).toBe(0);
+  });
+
+  it("adds a column new in the export after the database's last property, keeping the others", async () => {
+    const { plan2, earlier } = await twice(BASE, { ...BASE, "Notes/people.csv": "Name,Age,Team,Desk\nAda,36,Core,4\nGrace,45,Infra,7\n" });
+    const db = earlier.items["Notes/people.csv"]!;
+    const added = ops(plan2).filter((o) => o.table === "database_property");
+    expect(added).toHaveLength(1);
+    expect((added[0]!.data["position"] as string) > earlier.lastPositions[db.pageId]!).toBe(true);
+    const item = plan2.batches.flatMap((b) => b.items).find((i) => i.kind === "database")!;
+    expect(item.columns!.columns.map((c) => c.name)).toEqual(["Age", "Team", "Desk"]);
+    expect(item.columns!.columns.slice(0, 2).map((c) => c.property)).toEqual(db.columns!.columns.map((c) => c.property));
+    expect(cellOps(plan2).filter((o) => o.op === "PATCH")).toHaveLength(2);
+  });
+
+  it("imports a changed page beside the original when asked, under the same parent", async () => {
+    const { plan2, earlier } = await twice(BASE, { ...BASE, "Notes/plan.md": "# Plan\n\nNew." }, () => {}, () => ({ beside: ["Notes/plan.md"] }));
+    const item = earlier.items["Notes/plan.md"]!;
+    expect(plan2.batches.flatMap((b) => b.replaces)).toEqual([]);
+    const beside = ops(plan2).find((o) => o.table === "page")!;
+    expect(beside.data).toMatchObject({ title: "Plan (imported again)", parent_id: item.parentId, kind: "page" });
+    expect(beside.id).not.toBe(item.pageId);
+    // Not recorded: the original stays the export's page.
+    expect(plan2.batches.flatMap((b) => b.items)).toEqual([]);
+    expect(plan2.batches.flatMap((b) => b.bodies).map((b) => b.pageId)).toEqual([beside.id]);
+  });
+});
+
+describe("negative", () => {
+  it("leaves what was written as the other kind, or is in the trash, and what's inside it", async () => {
+    const { plan2 } = await twice(
+      BASE,
+      BASE,
+      (e) => {
+        e.items["Notes/index.md"] = { ...e.items["Notes/index.md"]!, kind: "database" };
+        e.items["Welcome.md"] = { ...e.items["Welcome.md"]!, trashed: true };
+        e.items["Notes/people.csv"] = { ...e.items["Notes/people.csv"]!, kind: "page" };
+      },
+    );
+    expect(left(plan2)).toEqual([
+      "Notes/index.md: it was imported as a database before; it's left as it is",
+      "Welcome.md: it's in the trash; it's left there",
+      "Notes/people.csv: it was imported as pages before; it's left as it is",
+      "Notes/plan.md: the page it's in was left out",
+    ]);
+    expect(plan2.batches).toEqual([]);
+  });
+
+  it("leaves a database in the trash", async () => {
+    const { plan2 } = await twice(BASE, { ...BASE, "Notes/people.csv": "Name,Age,Team\nAda,1,Core\n" }, (e) => {
+      e.items["Notes/people.csv"] = { ...e.items["Notes/people.csv"]!, trashed: true };
+    });
+    expect(left(plan2)).toEqual(["Notes/people.csv: it's in the trash; it's left there"]);
+    expect(cellOps(plan2)).toEqual([]);
+  });
+
+  it("keeps a column deleted or retyped here out, and the cells a column no longer reads", async () => {
+    const { plan2, earlier } = await twice(
+      BASE,
+      { ...BASE, "Notes/people.csv": "Name,Age,Team\nAda,old,Ops\nGrace,45,Infra\n" },
+      (e) => {
+        const team = e.items["Notes/people.csv"]!.columns!.columns.find((c) => c.name === "Team")!.property;
+        e.properties[team] = { ...e.properties[team]!, deletedAt: "2026-12-01T00:00:00.000Z" };
+      },
+    );
+    expect(left(plan2)).toEqual([
+      "Notes/people.csv: the column Team was deleted in the workspace; it's left out",
+      "Notes/people.csv: 1 cells no longer read as their columns did; they're left as they were",
+    ]);
+    expect(cellOps(plan2)).toEqual([]);
+    // Recorded still, so a later re-import doesn't take it for a new column.
+    const item = plan2.batches.flatMap((b) => b.items).find((i) => i.kind === "database")!;
+    expect(item.columns!.columns.map((c) => c.name).sort()).toEqual(["Age", "Team"]);
+    expect(earlier.rows["Notes/people.csv"]![0]!.cells).toEqual(plan2.batches.flatMap((b) => b.rowRecords)[0]!.cells);
+  });
+
+  it("reads a column retyped here by its plain reading only when the type is the one written", async () => {
+    const { plan2 } = await twice(BASE, { ...BASE, "Notes/people.csv": "Name,Age,Team\nAda,37,Core\nGrace,45,Infra\n" }, (e) => {
+      const columns = e.items["Notes/people.csv"]!.columns!.columns;
+      const age = columns.find((c) => c.name === "Age")!;
+      e.properties[age.property] = { ...e.properties[age.property]!, type: "text" } as Property;
+    });
+    expect(left(plan2)).toEqual(["Notes/people.csv: the column Age was changed to another type in the workspace; its cells are left as they are"]);
+    expect(cellOps(plan2)).toEqual([]);
+  });
+});
+
+describe("edge cases", () => {
+  it("reads a select column's cells by option name, and keeps a cell naming an option the column doesn't have", async () => {
+    const select = "Name,Status\n" + ["a,done", "b,todo", "c,done", "d,todo", "e,done", "f,todo"].join("\n") + "\n";
+    const { plan2, earlier } = await twice({ ...BASE, "Notes/s.csv": select }, { ...BASE, "Notes/s.csv": select.replace("b,todo", "b,done").replace("d,todo", "d,blocked") });
+    const column = earlier.items["Notes/s.csv"]!.columns!.columns[0]!;
+    expect(earlier.properties[column.property]!.type).toBe("select");
+    const options = (earlier.properties[column.property] as unknown as { options: { id: string; name: string }[] }).options;
+    const done = options.find((o) => o.name === "done")!.id;
+    const patches = cellOps(plan2).filter((o) => o.op === "PATCH");
+    expect(patches.map((o) => o.data)).toEqual([{ cells: { [column.property]: done } }]);
+    expect(left(plan2)).toEqual(["Notes/s.csv: 1 cells no longer read as their columns did; they're left as they were"]);
+  });
+
+  it("reads a column found as text this time by the plain reading of its type", async () => {
+    // The export now has a word in a number column, so the importer finds it text; the numbers still read.
+    const { plan2 } = await twice(BASE, { ...BASE, "Notes/people.csv": "Name,Age,Team\nAda,thirty,Core\nGrace,46,Infra\n" });
+    expect(cellOps(plan2).filter((o) => o.op === "PATCH").map((o) => Object.values(o.data["cells"] as object))).toEqual([[46]]);
+    expect(left(plan2)).toEqual(["Notes/people.csv: 1 cells no longer read as their columns did; they're left as they were"]);
+  });
+
+  it("matches rows with the same title in order, and reports rows gone from the export", async () => {
+    const { plan2, earlier } = await twice(
+      BASE,
+      { ...BASE, "Notes/people.csv": "Name,Age,Team\nAda,36,Core\nGrace,45,Infra\n".replace("Ada,36,Core\nGrace", "Grace,1,X\nAda,36,Core\nGrace") },
+    );
+    const rows = earlier.rows["Notes/people.csv"]!;
+    const records = plan2.batches.flatMap((b) => b.rowRecords);
+    // Ada keeps her row; the first Grace takes Grace's row, the second is new.
+    expect(records.find((r) => r.title === "Ada")!.pageId).toBe(rows[0]!.pageId);
+    expect(records.filter((r) => r.title === "Grace").map((r) => r.pageId)[0]).toBe(rows[1]!.pageId);
+    expect(plan2.counts.rows).toBe(1);
+    const gone = await twice(BASE, { ...BASE, "Notes/people.csv": "Name,Age,Team\nAda,36,Core\n" });
+    expect(left(gone.plan2)).toEqual(["Notes/people.csv: the row Grace is no longer in the export; it's kept"]);
+  });
+
+  it("reports what's no longer in the export, but not what's in the trash", async () => {
+    const { plan2 } = await twice(BASE, { "Welcome.md": "# Welcome", "Other.md": "# Other" }, (e) => {
+      e.items["Notes/plan.md"] = { ...e.items["Notes/plan.md"]!, trashed: true };
+    });
+    expect(left(plan2).sort()).toEqual(["Notes/index.md: it's no longer in the export; it's kept", "Notes/people.csv: it's no longer in the export; it's kept"]);
+  });
+
+  it("matches a folder database's rows by their pages, and skips it when nothing in it changed", async () => {
+    const folder = { "Books/a.md": "---\nk: 1\n---\n# A\n\nAy.", "Books/b.md": "---\nk: 2\n---\n# B", "Welcome.md": "# Welcome" };
+    const same = await twice(folder, folder);
+    expect(same.plan2.batches).toEqual([]);
+    expect(same.plan2.changes.unchanged).toBe(2);
+    const { plan2, earlier } = await twice(folder, { ...folder, "Books/a.md": "---\nk: 5\n---\n# A\n\nAy again.", "Books/c.md": "---\nk: 3\n---\n# C" });
+    const a = earlier.items["Books/a.md"]!;
+    expect(cellOps(plan2).filter((o) => o.op === "PATCH").map((o) => o.id)).toEqual([a.pageId]);
+    expect(plan2.batches.flatMap((b) => b.replaces).map((r) => [r.pageId, r.expected])).toEqual([[a.pageId, a.bodyHash]]);
+    const c = ops(plan2).find((o) => o.table === "page" && o.data["title"] === "C")!;
+    expect(c.data["parent_id"]).toBe(earlier.items["Books"]!.pageId);
+    expect(plan2.batches.flatMap((b) => b.bodies).map((b) => b.pageId)).toEqual([c.id]);
+  });
+
+  it("plans a first import the same with no earlier import as with an empty one", async () => {
+    const bundle = await bundleOf(BASE);
+    expect(planImport("j1", bundle, choose(bundle), NO_EARLIER)).toEqual(planImport("j1", bundle, choose(bundle)));
+    expect(planImport("j1", bundle, choose(bundle), { items: {}, rows: {}, lastKeys: {}, lastPositions: {}, properties: {} })).toEqual(planImport("j1", bundle, choose(bundle)));
+  });
+});

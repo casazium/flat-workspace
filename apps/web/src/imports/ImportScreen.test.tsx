@@ -33,6 +33,46 @@ const PREVIEW: Preview = {
   ignored: [],
 };
 
+/** A re-import's preview (decision 0063): the table imported before, a folder offered as a database, an edited page. */
+const AGAIN: Preview = {
+  counts: { pages: 4, databases: 1, attachments: 0 },
+  databases: [
+    {
+      ...PREVIEW.databases[0]!,
+      fixed: true,
+      columns: [
+        PREVIEW.databases[0]!.columns[0]!,
+        { ...PREVIEW.databases[0]!.columns[1]!, written: "number" },
+        { index: 3, name: "Desk", type: "text", confidence: "certain", candidates: [], readings: ["number"], samples: ["4"] },
+      ],
+    },
+    {
+      id: "f1",
+      path: "Books",
+      name: "Books",
+      rows: 2,
+      columns: [{ index: 0, name: "author", type: "text", confidence: "certain", candidates: [], readings: [], samples: ["Austen"] }],
+      choice: { title: null, columns: ["inferred"], as: "database" },
+      refused: null,
+      folder: true,
+    },
+  ],
+  ignored: [],
+  reimport: {
+    added: { pages: 1, databases: 0, rows: 2 },
+    changed: { pages: 2, rows: 0 },
+    unchanged: 5,
+    edited: [
+      { path: "Team/plan.md", title: "Plan" },
+      { path: "Team/blank.md", title: "" },
+    ],
+    left: [
+      { path: "Team/costs.csv", what: "database", why: "the row Tea is no longer in the export; it's kept" },
+      { path: "Team/costs.csv", what: "database", why: "the row Cake is no longer in the export; it's kept" },
+    ],
+  },
+};
+
 const view = (over: Partial<JobView> = {}): JobView => ({
   id: "j_1",
   mine: true,
@@ -80,7 +120,7 @@ function fake(existing: JobView[] = []) {
       return offset + piece.size;
     },
     read: async (id) => (calls.push(`read ${id}`), fail("read"), update(id, { state: "reading" })),
-    start: async (id, databases) => (calls.push(`start ${JSON.stringify(databases)}`), fail("start"), update(id, { state: "writing", progress: { batches: 2, done: 0 } })),
+    start: async (id, databases, beside = []) => (calls.push(`start ${JSON.stringify(databases)}${beside.length === 0 ? "" : ` beside ${JSON.stringify(beside)}`}`), fail("start"), update(id, { state: "writing", progress: { batches: 2, done: 0 } })),
     cancel: async (id) => (calls.push(`cancel ${id}`), fail("cancel"), update(id, { state: "cancelled", problem: "Cancelled by the member who started it." })),
   };
   return { imports, calls, failures, set: update, jobs };
@@ -216,7 +256,57 @@ describe("positive", () => {
   });
 });
 
+describe("positive", () => {
+  it("shows what importing an export again will do, and starts with the edited pages to import beside", async () => {
+    const s = setup([view({ state: "ready", preview: AGAIN })]);
+    expect((await screen.findByTestId("reimport-line")).textContent).toBe("This export was imported before: 2 pages changed, 1 new page, 2 new rows; 5 unchanged.");
+    const edited = screen.getByRole("list", { name: "Changed here and in the export" });
+    expect(within(edited).getAllByRole("checkbox")).toHaveLength(2);
+    expect(edited.textContent).toContain("Import Team/blank.md again beside it");
+    fireEvent.click(within(edited).getByLabelText(/Plan/));
+    fireEvent.click(within(edited).getByLabelText(/blank/));
+    fireEvent.click(within(edited).getByLabelText(/blank/));
+    // Two notes on the same file, both shown.
+    expect(within(screen.getByRole("list", { name: "Kept as they are" })).getAllByRole("listitem")).toHaveLength(2);
+    // The table imported before: row titles and its old columns as they were; the new column may be chosen.
+    const table = screen.getByRole("region", { name: "costs" });
+    expect(within(table).queryByLabelText("Row titles from")).toBeNull();
+    expect(table.textContent).toContain("Row titles: as before.");
+    expect(within(table).queryByLabelText("Price reads as")).toBeNull();
+    expect(within(table).getByRole("row", { name: /Price/ }).textContent).toContain("Number (as before)");
+    expect(within(table).queryByText("check")).toBeTruthy();
+    fireEvent.change(within(table).getByLabelText("Desk reads as"), { target: { value: "number" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start the import" }));
+    await screen.findByText(/Writing part/);
+    expect(s.calls.find((c) => c.startsWith("start"))).toBe('start {"d1":{"columns":{"0":"text","3":"number"}},"f1":{"columns":{"0":"text"},"as":"database"}} beside ["Team/plan.md"]');
+    s.set("j_1", { state: "done", result: { counts: { pages: 1, databases: 0, rows: 2, attachments: 0 }, left: [], updated: { pages: 2, rows: 1 }, unchanged: 5 } });
+    expect((await screen.findByTestId("import-updated")).textContent).toBe("Updated 2 pages and 1 row; 5 unchanged.");
+  });
+
+  it("offers a folder of pages sharing fields as a database or as pages", async () => {
+    const s = setup([view({ state: "ready", preview: { ...AGAIN, reimport: undefined as never, databases: [AGAIN.databases[1]!] } })]);
+    const folder = await screen.findByRole("region", { name: "Books" });
+    expect(folder.textContent).toContain("a folder of 2 pages");
+    expect(folder.textContent).toContain("Row titles: the pages' titles.");
+    expect(within(folder).getByLabelText(/author reads as/)).toBeTruthy();
+    fireEvent.click(within(folder).getByLabelText(/^pages/));
+    expect(within(folder).queryByLabelText(/author reads as/)).toBeNull();
+    expect(within(folder).queryByText(/Row titles/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start the import" }));
+    await screen.findByText(/Writing part/);
+    expect(s.calls.find((c) => c.startsWith("start"))).toBe('start {"f1":{"columns":{"0":"text"},"as":"pages"}}');
+  });
+});
+
 describe("negative", () => {
+  it("keeps a folder imported before as it was: its choice can't be changed", async () => {
+    setup([view({ state: "ready", preview: { ...AGAIN, databases: [{ ...AGAIN.databases[1]!, fixed: true, choice: { ...AGAIN.databases[1]!.choice, as: "pages" } }] } })]);
+    const folder = await screen.findByRole("region", { name: "Books" });
+    for (const radio of within(folder).getAllByRole("radio")) expect(radio).toHaveProperty("disabled", true);
+    expect(folder.textContent).toContain("Imported before: it stays pages");
+    expect(within(folder).queryByRole("table")).toBeNull();
+  });
+
   it("says why the server refused to make the import, and keeps the files picked", async () => {
     const s = setup();
     s.failures.set("create", new ImportError(409, "another import is open in this workspace; finish or cancel it first"));
@@ -289,6 +379,19 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("shows a re-import with nothing edited and nothing kept, and a result that updated nothing", async () => {
+    const quiet = { ...AGAIN, databases: [], reimport: { ...AGAIN.reimport!, edited: [], left: [], changed: { pages: 0, rows: 0 }, added: { pages: 0, databases: 0, rows: 0 } } };
+    const s = setup([view({ state: "ready", preview: quiet })]);
+    expect((await screen.findByTestId("reimport-line")).textContent).toBe("This export was imported before: nothing changed; 5 unchanged.");
+    expect(screen.queryByRole("list", { name: "Changed here and in the export" })).toBeNull();
+    expect(screen.queryByRole("list", { name: "Kept as they are" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Start the import" }));
+    await screen.findByText(/Writing part/);
+    expect(s.calls.at(-1)).toBe("start {}");
+    s.set("j_1", { state: "done", result: { counts: { pages: 0, databases: 0, rows: 0, attachments: 0 }, left: [], updated: { pages: 0, rows: 0 }, unchanged: 5 } });
+    expect((await screen.findByTestId("import-updated")).textContent).toBe("Updated nothing; 5 unchanged.");
+  });
+
   it("picks the import to show: an open one first, else the member's latest not put away", () => {
     const open = view({ id: "j_open", mine: false, state: "writing" });
     const mineDone = view({ id: "j_mine", state: "failed" });

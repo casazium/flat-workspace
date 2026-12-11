@@ -3,7 +3,9 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
 import type pg from "pg";
 import { memberSession } from "../accounts.ts";
+import { loadEarlier } from "./earlier.ts";
 import {
+  confirmBeside,
   confirmChoices,
   createJob,
   declareFile,
@@ -160,18 +162,22 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
     return show((await loadJob(pool, job.id))!, asker.userId);
   });
 
-  app.post<{ Params: { id: string }; Body: { databases?: unknown } }>(
+  app.post<{ Params: { id: string }; Body: { databases?: unknown; beside?: unknown } }>(
     "/api/imports/:id/start",
-    { schema: { params: id, body: { type: "object", additionalProperties: false, properties: { databases: { type: "object" } } } } },
+    { schema: { params: id, body: { type: "object", additionalProperties: false, properties: { databases: { type: "object" }, beside: { type: "array", maxItems: 10_000 } } } } },
     async (request) => {
       const files = store();
       const { job, asker } = await jobFor(request);
       own(job, asker);
       if (job.state !== "ready" || job.preview === null) throw new ImportError(409, `this import is ${job.state}; it can start once it has been read`);
       const databases = confirmChoices(job.preview, request.body.databases);
-      const choices = { databases, destination: await destinationOf(pool, job, asker.userId) };
-      // Planned now to count the batches, as the writer will plan it again from the same bundle and choices.
-      const plan = planImport(job.id, await files.loadBundle(job.id), choices);
+      const beside = confirmBeside(job.preview, request.body.beside);
+      const choices = { databases, destination: await destinationOf(pool, job, asker.userId), ...(beside.length === 0 ? {} : { beside }) };
+      // What's in the workspace from earlier imports of the export, read once: the writer plans against the same.
+      const earlier = await loadEarlier(pool, job.workspaceId, job.sourceKey);
+      await files.saveEarlier(job.id, earlier);
+      // Planned now to count the batches, as the writer will plan it again from the same bundle, choices and earlier.
+      const plan = planImport(job.id, await files.loadBundle(job.id), choices, earlier);
       if (!(await transition(pool, job.id, ["ready"], "writing", { choices, batches: plan.batches.length }))) throw new ImportError(409, "this import has already started or been cancelled");
       void runner?.kick();
       return show((await loadJob(pool, job.id))!, asker.userId);

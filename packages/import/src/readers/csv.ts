@@ -191,7 +191,8 @@ function columnNames(header: readonly string[], width: number, report: Reporter)
   return names;
 }
 
-function propertyFor(id: string, name: string, inferred: ReturnType<typeof inferColumn>, optionId: (v: string) => string): Property {
+/** A column's property from its inferred type; shared with folders read as databases (folders.ts). */
+export function propertyFor(id: string, name: string, inferred: ReturnType<typeof inferColumn>, optionId: (v: string) => string): Property {
   const base = { id, name, version: 0, deletedAt: null };
   switch (inferred.type) {
     case "number":

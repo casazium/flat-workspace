@@ -4,7 +4,9 @@
   "type": "module",
   "exports": {
     "./client": "./src/client.ts",
-    "./body": "./src/body.ts"
+    "./body": "./src/body.ts",
+    "./server": "./src/server.ts",
+    "./access": "./src/access.ts"
   },
   "scripts": {
     "dev": "node src/bin.ts",

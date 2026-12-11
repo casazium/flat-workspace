@@ -6,6 +6,7 @@ import { join } from "node:path";
 import type { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { TooLarge } from "../attachments/files.ts";
+import { NO_EARLIER, type Earlier } from "./plan.ts";
 
 /**
  * An import job's raw upload, on the deployment's volume beside the attachments (docs/design/m4-import.md, "Where the
@@ -110,6 +111,24 @@ export class RawFiles {
 
   async loadBundle(jobId: string): Promise<ImportBundle> {
     return JSON.parse(await readFile(join(this.folder(jobId), "bundle.json"), "utf8")) as ImportBundle;
+  }
+
+  /** What earlier imports of the export wrote, as read when the job started (decision 0063). */
+  async saveEarlier(jobId: string, earlier: Earlier): Promise<void> {
+    const target = join(this.folder(jobId), "earlier.json");
+    await mkdir(this.folder(jobId), { recursive: true });
+    await writeFile(`${target}.tmp`, JSON.stringify(earlier));
+    await rename(`${target}.tmp`, target);
+  }
+
+  /** The job's earlier imports; none for a job that has none, or started before re-imports existed. */
+  async loadEarlier(jobId: string): Promise<Earlier> {
+    try {
+      return JSON.parse(await readFile(join(this.folder(jobId), "earlier.json"), "utf8")) as Earlier;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return NO_EARLIER;
+      throw error;
+    }
   }
 
   /**

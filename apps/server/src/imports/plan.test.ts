@@ -214,7 +214,7 @@ describe("edge cases", () => {
 
   it("plans nothing for an empty bundle", () => {
     const plan = planImport("j1", { readerVersion: "3", pages: [], databases: [], attachments: [], report: { items: [] } }, { databases: {}, destination: DEST });
-    expect(plan).toEqual({ batches: [], left: [], counts: { pages: 0, databases: 0, rows: 0, attachments: 0 }, top: [] });
+    expect(plan).toEqual({ batches: [], left: [], counts: { pages: 0, databases: 0, rows: 0, attachments: 0 }, changes: { unchanged: 0, pages: 0, rows: 0 }, top: [] });
   });
 
   it("splits pages and rows into batches no larger than the limits, a row's page before its values", async () => {
