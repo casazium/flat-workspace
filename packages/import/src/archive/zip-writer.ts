@@ -125,3 +125,38 @@ export function writeZip(entries: readonly WriteEntry[], options: WriteOptions =
   out.put(comment);
   return out.done();
 }
+
+/**
+ * A DEFLATE stream of zeros, written directly rather than compressed: one fixed-Huffman block holding a literal zero,
+ * then `matches` copies of 258 bytes from one byte back. It inflates to 1 + 258 × matches zeros, about 160 times its
+ * own size, and costs next to nothing to build, where compressing megabytes is slow under coverage on CI.
+ */
+export function zerosStream(matches: number): Uint8Array {
+  const out: number[] = [];
+  let buffer = 0;
+  let bits = 0;
+  const put = (value: number, count: number) => {
+    for (let i = 0; i < count; i++) {
+      buffer |= ((value >>> i) & 1) << bits;
+      if (++bits === 8) {
+        out.push(buffer);
+        buffer = 0;
+        bits = 0;
+      }
+    }
+  };
+  // Huffman codes go most significant bit first.
+  const code = (value: number, count: number) => {
+    for (let i = count - 1; i >= 0; i--) put((value >>> i) & 1, 1);
+  };
+  put(1, 1); // the last block
+  put(1, 2); // fixed Huffman codes
+  code(0b00110000, 8); // literal 0
+  for (let i = 0; i < matches; i++) {
+    code(0b11000101, 8); // length 258 (code 285)
+    code(0, 5); // distance 1 (code 0)
+  }
+  code(0, 7); // end of block
+  if (bits > 0) out.push(buffer);
+  return Uint8Array.from(out);
+}

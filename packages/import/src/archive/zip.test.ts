@@ -1,11 +1,11 @@
-import { deflateSync, Inflate } from "fflate";
+import { deflateSync, Inflate, inflateSync } from "fflate";
 import { describe, expect, it, vi } from "vitest";
 import { LIMITS } from "../limits.ts";
 import { crc32 } from "./crc32.ts";
 import { CP437_HIGH } from "./cp437.ts";
 import { blobSource, bytesSource, type ByteSource } from "./source.ts";
 import { ArchiveError, INFLATE_CHUNK, readZip } from "./zip.ts";
-import { extraField, unicodePath, writeZip, type WriteEntry } from "./zip-writer.ts";
+import { extraField, unicodePath, writeZip, zerosStream, type WriteEntry } from "./zip-writer.ts";
 
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
 const list = (entries: WriteEntry[], options?: Parameters<typeof writeZip>[1]) => readZip(bytesSource(writeZip(entries, options)));
@@ -103,8 +103,8 @@ describe("negative", () => {
   });
 
   it("stops an entry that under-declares its size at the declared count, not after inflating it all", async () => {
-    const data = new Uint8Array(4 * 1024 * 1024);
-    const l = await list([{ name: "liar.md", data, size: 1000, crc: crc32(data.subarray(0, 1000)) }]);
+    // About 4 MB of zeros, declared as 1,000 bytes.
+    const l = await list([{ name: "liar.md", raw: zerosStream(16_000), size: 1000, crc: crc32(new Uint8Array(1000)) }]);
     expect(l.files[0]!.size).toBe(1000);
     expect(await refusal(l.files[0]!.read(BIG))).toBe("archive-damaged: damaged archive entry: more data than the archive declared");
   });
@@ -230,11 +230,13 @@ describe("edge cases", () => {
 
   it("keeps each push within one chunk, and stops a lying bomb after its first", async () => {
     expect(INFLATE_CHUNK).toBeLessThanOrEqual(16 * 1024);
-    // 32 MB of zeros deflates to about 32 KB: several chunks, each able to produce megabytes.
-    const data = new Uint8Array(32 * 1024 * 1024);
-    const packed = deflateSync(data, { level: 1 });
+    // A 32 KB stream that inflates to about 5 MB of zeros: several chunks, each producing over a megabyte.
+    const matches = 20_000;
+    const packed = zerosStream(matches);
     expect(packed.length).toBeGreaterThan(2 * INFLATE_CHUNK);
-    const l = await list([{ name: "bomb.md", data, raw: packed, size: 10, crc: 0 }]);
+    // Compared natively: an element-by-element toEqual over megabytes is itself slow.
+    expect(Buffer.from(inflateSync(packed)).equals(Buffer.alloc(1 + 258 * matches))).toBe(true);
+    const l = await list([{ name: "bomb.md", raw: packed, size: 10, crc: 0 }]);
     const push = vi.spyOn(Inflate.prototype, "push");
     try {
       expect(await refusal(l.files[0]!.read(BIG))).toContain("more data than the archive declared");
