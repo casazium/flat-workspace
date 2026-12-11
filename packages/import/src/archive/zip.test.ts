@@ -1,5 +1,5 @@
-import { deflateSync } from "fflate";
-import { describe, expect, it } from "vitest";
+import { deflateSync, Inflate } from "fflate";
+import { describe, expect, it, vi } from "vitest";
 import { LIMITS } from "../limits.ts";
 import { crc32 } from "./crc32.ts";
 import { CP437_HIGH } from "./cp437.ts";
@@ -228,15 +228,31 @@ describe("edge cases", () => {
     expect((await readZip(bytesSource(padded))).files.map((f) => f.path)).toEqual(["b.md"]);
   });
 
-  it("keeps each push within one chunk, so output past a limit stays a few megabytes", async () => {
+  it("keeps each push within one chunk, and stops a lying bomb after its first", async () => {
     expect(INFLATE_CHUNK).toBeLessThanOrEqual(16 * 1024);
-    // A bomb that lies about its size is stopped within one chunk's output of the lie: 256 MB of zeros, of which
-    // only a small part (one push, and the inflater's own buffers) may ever be held.
-    const data = new Uint8Array(256 * 1024 * 1024);
-    const l = await list([{ name: "bomb.md", data, raw: deflateSync(data, { level: 1 }), size: 10, crc: 0 }]);
-    const used = process.memoryUsage().arrayBuffers;
-    expect(await refusal(l.files[0]!.read(BIG))).toContain("more data than the archive declared");
-    expect(process.memoryUsage().arrayBuffers - used).toBeLessThan(64 * 1024 * 1024);
+    // 32 MB of zeros deflates to about 32 KB: several chunks, each able to produce megabytes.
+    const data = new Uint8Array(32 * 1024 * 1024);
+    const packed = deflateSync(data, { level: 1 });
+    expect(packed.length).toBeGreaterThan(2 * INFLATE_CHUNK);
+    const l = await list([{ name: "bomb.md", data, raw: packed, size: 10, crc: 0 }]);
+    const push = vi.spyOn(Inflate.prototype, "push");
+    try {
+      expect(await refusal(l.files[0]!.read(BIG))).toContain("more data than the archive declared");
+      const sizes = push.mock.calls.map(([chunk]) => chunk.length);
+      expect(sizes).toEqual([INFLATE_CHUNK]);
+    } finally {
+      push.mockRestore();
+    }
+    // An honest entry of the same data is pushed a chunk at a time, all the way through.
+    const honest = await list([{ name: "zeros.md", data, raw: packed }]);
+    const all = vi.spyOn(Inflate.prototype, "push");
+    try {
+      expect((await honest.files[0]!.read(BIG)).length).toBe(data.length);
+      expect(all.mock.calls.every(([chunk]) => chunk.length <= INFLATE_CHUNK)).toBe(true);
+      expect(all.mock.calls).toHaveLength(Math.ceil(packed.length / INFLATE_CHUNK));
+    } finally {
+      all.mockRestore();
+    }
   });
 
   it("refuses sizes past what JavaScript counts exactly, short reads, and a ZIP64 end that isn't there", async () => {
