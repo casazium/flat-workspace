@@ -122,7 +122,8 @@ jobs:
 
   e2e:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    # The web suite alone took about 16 of the old 20 minutes, before the editor benchmarks or a retry.
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
         with:
