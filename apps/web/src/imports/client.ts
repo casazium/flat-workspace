@@ -19,18 +19,47 @@ export type PreviewColumn = {
   note?: string;
   readings?: ReadingKey[];
   samples?: string[];
+  /** On a re-import, the type the column already has in the workspace: it reads as before (decision 0063). */
+  written?: string;
 };
-export type DatabaseChoice = { title: number | null; columns: string[] };
-export type PreviewDatabase = { id: string; path: string; name: string; rows: number; columns: PreviewColumn[]; choice: DatabaseChoice; refused: string | null };
+export type DatabaseChoice = { title: number | null; columns: string[]; as?: "database" | "pages" };
+/** A table, or a folder of pages sharing front matter (`folder`); `fixed`: imported before, and stays as it was. */
+export type PreviewDatabase = {
+  id: string;
+  path: string;
+  name: string;
+  rows: number;
+  columns: PreviewColumn[];
+  choice: DatabaseChoice;
+  refused: string | null;
+  folder?: boolean;
+  fixed?: boolean;
+};
+/** What importing an export again will do (decision 0063). */
+export type Reimport = {
+  added: { pages: number; databases: number; rows: number };
+  changed: { pages: number; rows: number };
+  unchanged: number;
+  edited: { path: string; title: string }[];
+  left: Left[];
+};
 export type Preview = {
   counts: { pages: number; databases: number; attachments: number };
   databases: PreviewDatabase[];
   check?: CheckReport;
   ignored: { path: string; why: string }[];
+  reimport?: Reimport;
 };
 export type Left = { path: string; what: "page" | "database" | "attachment"; why: string };
 export type Made = { id: string; title: string; kind: "page" | "database" };
-export type Result = { counts: { pages: number; databases: number; rows: number; attachments: number }; left: Left[]; top?: Made[] };
+export type Result = {
+  counts: { pages: number; databases: number; rows: number; attachments: number };
+  left: Left[];
+  top?: Made[];
+  /** On a re-import: what it changed, and how much it found unchanged. */
+  updated?: { pages: number; rows: number };
+  unchanged?: number;
+};
 export type JobView = {
   id: string;
   mine: boolean;
@@ -46,8 +75,13 @@ export type JobView = {
   createdAt: string;
   finishedAt: string | null;
 };
-/** For each database to write, its title column and each column's type: the inferred one, "text" or a reading. */
-export type StartChoices = Record<string, { title: number | null; columns: Record<number, string> }>;
+/**
+ * For each database to write, its title column and each column's type: the inferred one, "text" or a reading; and
+ * for a folder, whether it's a database or pages. `startBody` sends only what the server lets the member choose.
+ */
+export type StartChoices = Record<string, { title: number | null; columns: Record<number, string>; as?: "database" | "pages" }>;
+/** The choices as sent: without what a re-import or a folder doesn't let the member choose. */
+export type StartBody = Record<string, { title?: number | null; columns: Record<number, string>; as?: "database" | "pages" }>;
 
 export class ImportError extends Error {
   override name = "ImportError";
@@ -97,7 +131,7 @@ export function createImports(fetcher: typeof fetch = (...args) => fetch(...args
       return (await call<{ received: number }>("PUT", `${job(id)}/files?${query}`, piece, true)).received;
     },
     read: (id: string) => call<JobView>("POST", `${job(id)}/read`, {}),
-    start: (id: string, databases: StartChoices) => call<JobView>("POST", `${job(id)}/start`, { databases }),
+    start: (id: string, databases: StartBody, beside: readonly string[] = []) => call<JobView>("POST", `${job(id)}/start`, beside.length === 0 ? { databases } : { databases, beside }),
     cancel: (id: string) => call<JobView>("POST", `${job(id)}/cancel`, {}),
   };
 }

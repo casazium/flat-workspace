@@ -1,5 +1,5 @@
 import { readCell, type ReadingKey } from "@workspace/import/screen";
-import type { JobView, PreviewColumn, PreviewDatabase, StartChoices } from "./client.ts";
+import type { JobView, PreviewColumn, PreviewDatabase, Reimport, Result, StartBody, StartChoices } from "./client.ts";
 
 /**
  * What the import screen shows (M4 PR 3; decision 0062), worked out apart from React so each rule is tested on its
@@ -79,13 +79,58 @@ export function sampleAs(column: PreviewColumn, choice: string, cell: string): s
 /** Whether to point the member at a column: the readers weren't sure, or another reading fits it. */
 export const needsLook = (column: PreviewColumn): boolean => column.confidence !== "certain" || (column.readings ?? []).length > 0;
 
-/** The choices as the screen starts them: the server's defaults, each column as found. */
+/** The choices as the screen starts them: the server's defaults, each column as found, a folder as the server offers it. */
 export function initialChoices(databases: readonly PreviewDatabase[]): StartChoices {
   return Object.fromEntries(
     databases
       .filter((d) => d.refused === null)
-      .map((d) => [d.id, { title: d.choice.title, columns: Object.fromEntries(d.columns.map((c) => [c.index, d.choice.columns[c.index] === undefined || d.choice.columns[c.index] === "inferred" ? c.type : d.choice.columns[c.index]!])) }]),
+      .map((d) => [
+        d.id,
+        {
+          title: d.choice.title,
+          columns: Object.fromEntries(d.columns.map((c) => [c.index, d.choice.columns[c.index] === undefined || d.choice.columns[c.index] === "inferred" ? c.type : d.choice.columns[c.index]!])),
+          ...(d.choice.as === undefined ? {} : { as: d.choice.as }),
+        },
+      ]),
   );
+}
+
+/**
+ * What the start request sends for the choices: a database imported before keeps its row titles and the columns it
+ * had (decision 0063), and a folder's rows are titled by their pages, so those aren't sent.
+ */
+export function startBody(databases: readonly PreviewDatabase[], choices: StartChoices): StartBody {
+  const out: StartBody = {};
+  for (const d of databases) {
+    const choice = choices[d.id];
+    if (choice === undefined) continue;
+    const written = new Set(d.columns.filter((c) => c.written !== undefined).map((c) => c.index));
+    out[d.id] = {
+      ...(d.fixed === true || d.folder === true ? {} : { title: choice.title }),
+      columns: Object.fromEntries(Object.entries(choice.columns).filter(([index]) => !written.has(Number(index)))),
+      ...(choice.as === undefined ? {} : { as: choice.as }),
+    };
+  }
+  return out;
+}
+
+/** A re-import's preview in a sentence: "Imported before: 2 pages and 3 rows changed, 1 new page; 5 unchanged." */
+export function reimportLine(r: Reimport): string {
+  const changed = r.changed.pages + r.changed.rows === 0 ? "nothing changed" : `${[r.changed.pages > 0 ? count(r.changed.pages, "page", "pages") : null, r.changed.rows > 0 ? count(r.changed.rows, "row", "rows") : null].filter((x) => x !== null).join(" and ")} changed`;
+  const added = [
+    r.added.pages > 0 ? count(r.added.pages, "new page", "new pages") : null,
+    r.added.databases > 0 ? count(r.added.databases, "new database", "new databases") : null,
+    r.added.rows > 0 ? count(r.added.rows, "new row", "new rows") : null,
+  ].filter((x) => x !== null);
+  return `This export was imported before: ${[changed, ...added].join(", ")}; ${r.unchanged.toLocaleString("en-US")} unchanged.`;
+}
+
+/** What a re-import changed, for the result; null for a first import. */
+export function updatedLine(result: Result): string | null {
+  if (result.updated === undefined) return null;
+  const { pages, rows } = result.updated;
+  const parts = [pages > 0 ? count(pages, "page", "pages") : null, rows > 0 ? count(rows, "row", "rows") : null].filter((x) => x !== null);
+  return `${parts.length === 0 ? "Updated nothing" : `Updated ${parts.join(" and ")}`}; ${(result.unchanged ?? 0).toLocaleString("en-US")} unchanged.`;
 }
 
 export function progressLine(job: JobView): string {

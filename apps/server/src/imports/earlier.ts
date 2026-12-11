@@ -1,0 +1,73 @@
+import { decodeDoc, yDocToDoc } from "@workspace/editor";
+import type { JsonValue } from "@workspace/import";
+import type { Property } from "@workspace/schema";
+import type pg from "pg";
+import { bodyHashOf, type Earlier, type EarlierItem, type EarlierRow, type WrittenColumns } from "./plan.ts";
+
+/**
+ * What earlier imports of an export wrote, and how it stands now (M4 PR 4; docs/design/m4-import.md, "Re-imports";
+ * decision 0063): read for the preview, and once more when the job starts, kept beside the upload so the job plans
+ * the same way however often it resumes.
+ */
+
+/** Everything a re-import of `sourceKey` in the workspace plans against; nothing for an export imported first now. */
+export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: string, sourceKey: string): Promise<Earlier> {
+  const found = await db.query<{
+    path: string;
+    kind: "page" | "database";
+    page_id: string;
+    source_hash: string | null;
+    output_hash: string;
+    body_hash: string | null;
+    columns: WrittenColumns | null;
+    parent_id: string | null;
+    title: string;
+    trashed: boolean;
+  }>(
+    `SELECT i.path, i.kind, i.page_id, i.source_hash, i.output_hash, i.body_hash, i.columns, p.parent_id, p.title, p.trashed_at IS NOT NULL AS trashed
+     FROM app.import_item i JOIN app.page p ON p.id = i.page_id WHERE i.workspace_id = $1 AND i.source_key = $2`,
+    [workspaceId, sourceKey],
+  );
+  const items: Record<string, EarlierItem> = {};
+  for (const r of found.rows) {
+    items[r.path] = { kind: r.kind, pageId: r.page_id, parentId: r.parent_id, title: r.title, trashed: r.trashed, sourceHash: r.source_hash, outputHash: r.output_hash, bodyHash: r.body_hash, columns: r.columns };
+  }
+  if (found.rows.length === 0) return { items, rows: {}, lastKeys: {}, lastPositions: {}, properties: {} };
+  const rows: Record<string, EarlierRow[]> = {};
+  const written = await db.query<{ path: string; page_id: string; position: number; title: string; cells: Record<string, JsonValue> }>(
+    "SELECT path, page_id, position, title, cells FROM app.import_row WHERE workspace_id = $1 AND source_key = $2 ORDER BY path, position",
+    [workspaceId, sourceKey],
+  );
+  for (const r of written.rows) (rows[r.path] ??= []).push({ pageId: r.page_id, position: r.position, title: r.title, cells: r.cells });
+  const pageIds = found.rows.map((r) => r.page_id);
+  const parents = [...new Set([...pageIds, ...found.rows.flatMap((r) => (r.parent_id === null ? [] : [r.parent_id]))])];
+  const keys = await db.query<{ parent_id: string; key: string }>(`SELECT parent_id, max(sort_key COLLATE "C") AS key FROM app.page WHERE parent_id = ANY($1) GROUP BY parent_id`, [parents]);
+  const lastKeys = Object.fromEntries(keys.rows.map((r) => [r.parent_id, r.key]));
+  const databases = found.rows.filter((r) => r.kind === "database").map((r) => r.page_id);
+  const props = await db.query<{ database_id: string; position: string; property: Property }>("SELECT database_id, position, property FROM app.database_property WHERE database_id = ANY($1)", [databases]);
+  const lastPositions: Record<string, string> = {};
+  const properties: Record<string, Property> = {};
+  for (const r of props.rows) {
+    properties[r.property.id] = r.property;
+    const last = lastPositions[r.database_id];
+    if (last === undefined || r.position > last) lastPositions[r.database_id] = r.position;
+  }
+  return { items, rows, lastKeys, lastPositions, properties };
+}
+
+/** The hash of a page's body now, as `bodyHashOf` hashes a body written; null for a page with no body or one unreadable. */
+export async function bodyHashNow(db: pg.Pool | pg.ClientBase, pageId: string): Promise<string | null> {
+  const body = await db.query<{ snapshot: Buffer }>("SELECT snapshot FROM page_bodies.page_body WHERE page_id = $1", [pageId]);
+  if (body.rows[0] === undefined) return null;
+  const updates = await db.query<{ update: Buffer }>("SELECT update FROM page_bodies.page_update WHERE page_id = $1 ORDER BY seq", [pageId]);
+  try {
+    const ydoc = decodeDoc(new Uint8Array(body.rows[0].snapshot), ...updates.rows.map((u) => new Uint8Array(u.update)));
+    try {
+      return bodyHashOf(yDocToDoc(ydoc).toJSON());
+    } finally {
+      ydoc.destroy();
+    }
+  } catch {
+    return null;
+  }
+}

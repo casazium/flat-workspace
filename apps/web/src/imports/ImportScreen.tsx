@@ -2,8 +2,8 @@ import { pickedFiles, walkDropped, type CheckReport, type Dropped, type EntryLik
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { GroupView } from "../check/GroupView.tsx";
 import { groupsOf, headline, ignoredLine } from "../check/model.ts";
-import { ImportError, OPEN_STATES, uploadFiles, type Destination, type Imports, type JobView, type PreviewDatabase, type StartChoices } from "./client.ts";
-import { bytes, columnOptions, destinationLine, initialChoices, leftLabel, madeLine, needsLook, progressLine, sampleAs, sourceKeyOf } from "./model.ts";
+import { ImportError, OPEN_STATES, uploadFiles, type Destination, type Imports, type JobView, type Left, type PreviewDatabase, type StartBody, type StartChoices } from "./client.ts";
+import { bytes, columnOptions, destinationLine, initialChoices, leftLabel, madeLine, needsLook, progressLine, reimportLine, sampleAs, sourceKeyOf, startBody, TYPE_LABELS, updatedLine } from "./model.ts";
 
 /**
  * The import screen (M4 PR 3; docs/design/m4-import.md, "Scope"; decision 0062). A member drops an export, chooses
@@ -162,7 +162,7 @@ export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL
           titleOf={(id) => places.find((p) => p.id === id)?.title}
           openPage={openPage}
           onResume={(dropped) => send(job, dropped)}
-          onStart={(choices) => act(() => imports.start(job.id, choices))()}
+          onStart={(choices, beside) => act(() => imports.start(job.id, choices, beside))()}
           onCancel={cancel(job)}
           onAgain={() => (putAway.set(job.id), setJob(null), setProblem(null))}
         />
@@ -306,7 +306,7 @@ type PanelProps = {
   titleOf: (id: string) => string | undefined;
   openPage: (id: string) => void;
   onResume: (dropped: Dropped) => Promise<void>;
-  onStart: (choices: StartChoices) => Promise<void>;
+  onStart: (choices: StartBody, beside: readonly string[]) => Promise<void>;
   onCancel: () => Promise<void>;
   onAgain: () => void;
 };
@@ -373,14 +373,42 @@ function Report({ report }: { report: CheckReport }) {
   );
 }
 
-function Preview({ job, onStart }: { job: JobView; onStart: (choices: StartChoices) => Promise<void> }) {
+function Preview({ job, onStart }: { job: JobView; onStart: (choices: StartBody, beside: readonly string[]) => Promise<void> }) {
   const preview = job.preview!;
   const [choices, setChoices] = useState<StartChoices>(() => initialChoices(preview.databases));
+  const [beside, setBeside] = useState<readonly string[]>([]);
   const [busy, setBusy] = useState(false);
   const ignored = ignoredLine(preview.ignored as Parameters<typeof ignoredLine>[0]);
   const set = (id: string, change: (c: StartChoices[string]) => StartChoices[string]) => setChoices((all) => ({ ...all, [id]: change(all[id]!) }));
+  const reimport = preview.reimport;
   return (
     <>
+      {reimport === undefined ? null : (
+        <section aria-label="Imported before">
+          <p data-testid="reimport-line">{reimportLine(reimport)}</p>
+          {reimport.edited.length === 0 ? null : (
+            <>
+              <h2>Changed here and in the export</h2>
+              <p>These pages were edited in the workspace since they were imported, so they're left as they are. You can import the export's version as a new page beside each.</p>
+              <ul className="import-edited" aria-label="Changed here and in the export">
+                {reimport.edited.map((e) => (
+                  <li key={e.path}>
+                    <label>
+                      <input
+                        type="checkbox"
+                        checked={beside.includes(e.path)}
+                        onChange={(event) => setBeside((all) => (event.target.checked ? [...all, e.path] : all.filter((p) => p !== e.path)))}
+                      />{" "}
+                      Import <strong>{e.title === "" ? e.path : e.title}</strong> again beside it
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          <LeftList left={reimport.left} label="Kept as they are" />
+        </section>
+      )}
       {preview.check === undefined ? null : <Report report={preview.check} />}
       {ignored === null ? null : <p className="note">Not imported: {ignored}.</p>}
       {preview.databases.length === 0 ? null : (
@@ -398,12 +426,29 @@ function Preview({ job, onStart }: { job: JobView; onStart: (choices: StartChoic
           disabled={busy}
           onClick={() => {
             setBusy(true);
-            void onStart(choices).finally(() => setBusy(false));
+            void onStart(startBody(preview.databases, choices), beside).finally(() => setBusy(false));
           }}
         >
           Start the import
         </button>
       </p>
+    </>
+  );
+}
+
+/** What wasn't imported or updated, and why. Several entries may name one file (cells of one table). */
+function LeftList({ left, label }: { left: readonly Left[]; label: string }) {
+  if (left.length === 0) return null;
+  return (
+    <>
+      <h2>{label}</h2>
+      <ul className="import-left" aria-label={label}>
+        {left.map((l, i) => (
+          <li key={`${i}:${l.what}:${l.path}`}>
+            {leftLabel(l.what)} <strong>{l.path}</strong>: {l.why}
+          </li>
+        ))}
+      </ul>
     </>
   );
 }
@@ -419,66 +464,90 @@ function DatabaseChoices({ database, choice, onChange }: { database: PreviewData
         <p className="problem">This table won't be imported: {database.refused}.</p>
       </section>
     );
+  const fixed = database.fixed === true;
+  const folder = database.folder === true;
+  const asPages = folder && choice.as === "pages";
   return (
     <section className="import-table" aria-label={database.name}>
       <h3>
-        {database.name} <span className="note">({rows}, {database.path})</span>
+        {database.name} <span className="note">({folder ? `a folder of ${database.rows.toLocaleString("en-US")} pages` : rows}, {database.path})</span>
       </h3>
-      <label>
-        Row titles from{" "}
-        <select value={choice.title === null ? "" : String(choice.title)} onChange={(e) => onChange((c) => ({ ...c, title: e.target.value === "" ? null : Number(e.target.value) }))}>
-          <option value="">No column (rows have no title)</option>
-          {database.columns.map((c) => (
-            <option key={c.index} value={c.index}>
-              {c.name}
-            </option>
+      {folder ? (
+        <fieldset className="import-as">
+          <legend>Its pages share the same fields. Import it as</legend>
+          {(["database", "pages"] as const).map((as) => (
+            <label key={as}>
+              <input type="radio" name={`as-${database.id}`} value={as} checked={(choice.as ?? "database") === as} disabled={fixed} onChange={() => onChange((c) => ({ ...c, as }))} />{" "}
+              {as === "database" ? "a database: each page a row, its fields the columns" : "pages, each with its fields in a table at the top"}
+            </label>
           ))}
-        </select>
-      </label>
-      <table className="import-columns">
-        <thead>
-          <tr>
-            <th>Column</th>
-            <th>Reads as</th>
-            <th>For example</th>
-          </tr>
-        </thead>
-        <tbody>
-          {database.columns.map((column) => {
-            const chosen = choice.columns[column.index] ?? column.type;
-            const title = choice.title === column.index;
-            return (
-              <tr key={column.index} data-column={column.name}>
-                <td>
-                  {column.name}
-                  {needsLook(column) && !title && chosen === column.type ? <span className="tag">check</span> : null}
-                  {column.note === undefined ? null : <span className="note"> {column.note}</span>}
-                </td>
-                <td>
-                  {title ? (
-                    <span className="note">Row titles</span>
-                  ) : (
-                    <select aria-label={`${column.name} reads as`} value={chosen} onChange={(e) => onChange((c) => ({ ...c, columns: { ...c.columns, [column.index]: e.target.value } }))}>
-                      {columnOptions(column).map((o) => (
-                        <option key={o.value} value={o.value}>
-                          {o.label}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                </td>
-                <td className="samples">
-                  {(column.samples ?? []).map((s) => (
-                    <span key={s} className="sample">
-                      {s} {title || chosen === column.type ? null : <>→ {sampleAs(column, chosen, s)}</>}
-                    </span>
-                  ))}
-                </td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
+        </fieldset>
+      ) : null}
+      {fixed ? <p className="note">Imported before: it stays {asPages ? "pages" : "a database"}, and the columns it had read as they did then.</p> : null}
+      {asPages ? null : folder || fixed ? (
+        <p className="note">Row titles: {folder ? "the pages' titles" : "as before"}.</p>
+      ) : (
+        <label>
+          Row titles from{" "}
+          <select value={choice.title === null ? "" : String(choice.title)} onChange={(e) => onChange((c) => ({ ...c, title: e.target.value === "" ? null : Number(e.target.value) }))}>
+            <option value="">No column (rows have no title)</option>
+            {database.columns.map((c) => (
+              <option key={c.index} value={c.index}>
+                {c.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {asPages ? null : (
+        <table className="import-columns">
+          <thead>
+            <tr>
+              <th>Column</th>
+              <th>Reads as</th>
+              <th>For example</th>
+            </tr>
+          </thead>
+          <tbody>
+            {database.columns.map((column) => {
+              const chosen = choice.columns[column.index] ?? column.type;
+              const title = !folder && choice.title === column.index;
+              const written = column.written;
+              return (
+                <tr key={column.index} data-column={column.name}>
+                  <td>
+                    {column.name}
+                    {written === undefined && needsLook(column) && !title && chosen === column.type ? <span className="tag">check</span> : null}
+                    {column.note === undefined ? null : <span className="note"> {column.note}</span>}
+                  </td>
+                  <td>
+                    {title ? (
+                      <span className="note">Row titles</span>
+                    ) : written !== undefined ? (
+                      <span className="note">{TYPE_LABELS[written] ?? written} (as before)</span>
+                    ) : (
+                      <select aria-label={`${column.name} reads as`} value={chosen} onChange={(e) => onChange((c) => ({ ...c, columns: { ...c.columns, [column.index]: e.target.value } }))}>
+                        {columnOptions(column).map((o) => (
+                          <option key={o.value} value={o.value}>
+                            {o.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </td>
+                  <td className="samples">
+                    {(column.samples ?? []).map((s) => (
+                      <span key={s} className="sample">
+                        {s} {title || written !== undefined || chosen === column.type ? null : <>→ {sampleAs(column, chosen, s)}</>}
+                      </span>
+                    ))}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
     </section>
   );
 }
@@ -488,6 +557,7 @@ function Done({ job, openPage }: { job: JobView; openPage: (id: string) => void 
   return (
     <section aria-label="Imported">
       <p data-testid="import-made">Added {madeLine(result.counts)}.</p>
+      {updatedLine(result) === null ? null : <p data-testid="import-updated">{updatedLine(result)}</p>}
       {(result.top ?? []).length === 0 ? null : (
         <ul className="import-made">
           {result.top!.map((m) => (
@@ -506,18 +576,7 @@ function Done({ job, openPage }: { job: JobView; openPage: (id: string) => void 
           ))}
         </ul>
       )}
-      {result.left.length === 0 ? null : (
-        <>
-          <h2>Not imported</h2>
-          <ul className="import-left" aria-label="Not imported">
-            {result.left.map((l) => (
-              <li key={`${l.what}:${l.path}`}>
-                {leftLabel(l.what)} <strong>{l.path}</strong>: {l.why}
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
+      <LeftList left={result.left} label="Not imported" />
     </section>
   );
 }

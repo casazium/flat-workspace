@@ -6,7 +6,8 @@ import { closeContexts, editor, newWorkspace, signIn } from "./helpers.ts";
 /**
  * The import screen on the whole stack (M4 PR 3; decision 0062): a ZIP uploaded, read and previewed, a column read the
  * way the member chooses, pages, links, an image and a database written; a tab closed at each stage, another member's
- * import, and a large export.
+ * import, and a large export. Re-imports (M4 PR 4; decision 0063): changed pages and cells updated live, a page edited
+ * here imported beside it, and a folder of pages sharing fields as a database.
  */
 
 test.afterEach(closeContexts);
@@ -63,6 +64,102 @@ test.describe("positive", () => {
     await expect(grid(page).getByRole("gridcell", { name: "Price, Tea" })).toHaveText("1,234.5", { timeout: 30_000 });
     await expect(grid(page).getByRole("gridcell", { name: "Paid, Tea" })).toHaveText("Dec 25, 2024");
     await expect(grid(page).getByRole("gridcell", { name: "Price, Cake" })).toHaveText("");
+  });
+});
+
+/** The export again, with the plan rewritten, a price changed and a row added. */
+const CHANGED = Buffer.from(
+  writeZip([
+    { name: "Team/index.md", data: text("# Team\n\nSee [the plan](plan.md).\n\n![logo](logo.png)\n") },
+    { name: "Team/plan.md", data: text("# Plan\n\n- ship it twice\n") },
+    { name: "Team/logo.png", data: new Uint8Array(PIXEL) },
+    { name: "Team/costs.csv", data: text('Item,Price,Paid\nTea,"2.000,00 €",25/12/2024\nCake,n/a,01/02/2024\nPie,"3,00 €",03/02/2024\n') },
+  ]),
+);
+
+test.describe("positive", () => {
+  test("an export imported again updates an open page live and a table's cells, and adds the new row", async ({ browser }) => {
+    const { invite } = newWorkspace();
+    const { context, page } = await signIn(browser, invite, "Ada");
+    await openImport(page);
+    await uploadAndRead(page);
+    const table = page.getByRole("region", { name: "costs" });
+    await table.getByLabel("Price reads as").selectOption("number-comma");
+    await table.getByLabel("Paid reads as").selectOption("date-dmy");
+    await page.getByRole("button", { name: "Start the import" }).click();
+    await expect(page.getByTestId("import-made")).toHaveText(/^Added 2 pages/, { timeout: 60_000 });
+
+    // The plan open in another tab while the export is imported again.
+    const reader = await context.newPage();
+    await reader.goto("/");
+    await sidebar(reader).getByRole("link", { name: "Plan" }).click();
+    await expect(editor(reader)).toContainText("ship it", { timeout: 30_000 });
+
+    await page.getByRole("button", { name: "Import another export" }).click();
+    await uploadAndRead(page, CHANGED);
+    await expect(page.getByTestId("reimport-line")).toHaveText("This export was imported before: 1 page and 1 row changed, 1 new row; 2 unchanged.");
+    await expect(page.getByRole("region", { name: "costs" }).getByRole("row", { name: /Price/ })).toContainText("(as before)");
+    await page.getByRole("button", { name: "Start the import" }).click();
+    await expect(page.getByTestId("import-updated")).toHaveText("Updated 1 page and 1 row; 2 unchanged.", { timeout: 60_000 });
+    await expect(editor(reader)).toContainText("ship it twice", { timeout: 30_000 });
+
+    await sidebar(page).getByRole("link", { name: "costs" }).click();
+    await expect(grid(page).getByRole("gridcell", { name: "Price, Tea" })).toHaveText("2,000", { timeout: 30_000 });
+    await expect(grid(page).getByRole("gridcell", { name: "Price, Pie" })).toHaveText("3");
+    await expect(grid(page).getByRole("gridcell", { name: "Paid, Pie" })).toHaveText("Feb 3, 2024");
+  });
+
+  test("a page edited here is left alone, its export imported beside it; a folder sharing fields becomes a database", async ({ browser }) => {
+    const { invite } = newWorkspace();
+    const { page } = await signIn(browser, invite, "Ada");
+    const books = (author: string) =>
+      Buffer.from(
+        writeZip([
+          { name: "Shelf/Books/dune.md", data: text(`---\nauthor: ${author}\nyear: 1965\n---\n# Dune\n\nSand.\n`) },
+          { name: "Shelf/Books/emma.md", data: text("---\nauthor: Austen\nyear: 1815\n---\n# Emma\n\nMatchmaking.\n") },
+          { name: "Shelf/notes.md", data: text("# Notes\n\nFirst.\n") },
+        ]),
+      );
+    await openImport(page);
+    await uploadAndRead(page, books("Herbert"), "shelf.zip");
+    const folder = page.getByRole("region", { name: "Books" });
+    await expect(folder).toContainText("a folder of 2 pages");
+    await expect(folder.getByRole("radio", { name: /^a database/ })).toBeChecked();
+    await page.getByRole("button", { name: "Start the import" }).click();
+    await expect(page.getByTestId("import-made")).toHaveText("Added 1 page, 1 database with 2 rows and 0 files.", { timeout: 60_000 });
+    await sidebar(page).getByRole("link", { name: "Books" }).click();
+    await expect(grid(page).getByRole("gridcell", { name: "author, Dune" })).toHaveText("Herbert", { timeout: 30_000 });
+
+    // Notes edited here, then the export changes it too.
+    await sidebar(page).getByRole("link", { name: "Notes" }).click();
+    await editor(page).getByText("First.").click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" Mine.");
+    await expect(editor(page)).toContainText("First. Mine.");
+    await expect(page.locator(".save-state")).toHaveAttribute("data-state", "saved", { timeout: 30_000 });
+
+    const changed = Buffer.from(
+      writeZip([
+        { name: "Shelf/Books/dune.md", data: text("---\nauthor: F. Herbert\nyear: 1965\n---\n# Dune\n\nSand.\n") },
+        { name: "Shelf/Books/emma.md", data: text("---\nauthor: Austen\nyear: 1815\n---\n# Emma\n\nMatchmaking.\n") },
+        { name: "Shelf/notes.md", data: text("# Notes\n\nSecond.\n") },
+      ]),
+    );
+    await openImport(page);
+    await page.getByRole("button", { name: "Import another export" }).click();
+    await uploadAndRead(page, changed, "shelf.zip");
+    const edited = page.getByRole("list", { name: "Changed here and in the export" });
+    await edited.getByLabel(/Notes/).check();
+    await page.getByRole("button", { name: "Start the import" }).click();
+    await expect(page.getByTestId("import-updated")).toHaveText("Updated 1 row; 1 unchanged.", { timeout: 60_000 });
+    await expect(page.getByTestId("import-made")).toHaveText(/^Added 1 page,/);
+
+    await sidebar(page).getByRole("link", { name: "Notes (imported again)" }).click();
+    await expect(editor(page)).toContainText("Second.", { timeout: 30_000 });
+    await sidebar(page).getByRole("link", { name: "Notes", exact: true }).click();
+    await expect(editor(page)).toContainText("First. Mine.", { timeout: 30_000 });
+    await sidebar(page).getByRole("link", { name: "Books" }).click();
+    await expect(grid(page).getByRole("gridcell", { name: "author, Dune" })).toHaveText("F. Herbert", { timeout: 30_000 });
   });
 });
 

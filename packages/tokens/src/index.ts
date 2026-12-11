@@ -29,7 +29,11 @@ export const MAX_NAME_UNITS = 100;
 
 /** Who the token is for: a user, and the name others see in presence. */
 export type Identity = { sub: string; name: string };
-export type Claims = Identity & { aud: string; iat: number; exp: number };
+/**
+ * `page`, when present, limits the token to one page: the sync service refuses it for any other (M4 PR 4, the API's
+ * import jobs replacing a re-imported page's body). The person's access to that page is checked as for any token.
+ */
+export type Claims = Identity & { aud: string; iat: number; exp: number; page?: string };
 
 export class TokenError extends Error {
   override name = "TokenError";
@@ -53,15 +57,16 @@ export function checkSecret(secret: string | undefined, production: boolean): st
   return secret;
 }
 
-export type IssueOptions = { secret: string; audience?: string; lifetimeS?: number; now?: number };
+export type IssueOptions = { secret: string; audience?: string; lifetimeS?: number; now?: number; page?: string };
 
-export function issueToken(identity: Identity, { secret, audience = AUDIENCE, lifetimeS = 15 * 60, now = Date.now() }: IssueOptions): string {
+export function issueToken(identity: Identity, { secret, audience = AUDIENCE, lifetimeS = 15 * 60, now = Date.now(), page }: IssueOptions): string {
   if (!isId(identity.sub)) throw new RangeError("sub must be 1 to 200 characters with no whitespace");
   if (!isDisplayName(identity.name)) throw new RangeError(`name must be visible text of at most ${MAX_NAME_UNITS} UTF-16 units`);
   if (!Number.isInteger(lifetimeS) || lifetimeS < 1 || lifetimeS > MAX_LIFETIME_S) throw new RangeError(`lifetimeS must be 1 to ${MAX_LIFETIME_S}`);
+  if (page !== undefined && !isId(page)) throw new RangeError("page must be 1 to 200 characters with no whitespace");
   const iat = Math.floor(now / 1000);
   const header = b64(JSON.stringify({ alg: "HS256", typ: "JWT", kid: KID }));
-  const claims: Claims = { sub: identity.sub, name: identity.name, aud: audience, iat, exp: iat + lifetimeS };
+  const claims: Claims = { sub: identity.sub, name: identity.name, aud: audience, iat, exp: iat + lifetimeS, ...(page === undefined ? {} : { page }) };
   const payload = b64(JSON.stringify(claims));
   return `${header}.${payload}.${sign(`${header}.${payload}`, secret)}`;
 }
@@ -97,7 +102,8 @@ export function verifyToken(token: string, { secret, audience = AUDIENCE, now = 
   const nowS = Math.floor(now / 1000);
   if (claims.exp <= nowS) throw new TokenError("expired");
   if (claims.iat > nowS + 60) throw new TokenError("issued in the future");
-  return { sub: claims.sub, name: claims.name, aud: claims.aud, iat: claims.iat, exp: claims.exp };
+  if (claims.page !== undefined && !isId(claims.page)) throw new TokenError("malformed page");
+  return { sub: claims.sub, name: claims.name, aud: claims.aud, iat: claims.iat, exp: claims.exp, ...(claims.page === undefined ? {} : { page: claims.page }) };
 }
 
 /** "Bearer <token>" → token, or a TokenError. */

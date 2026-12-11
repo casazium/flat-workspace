@@ -9,6 +9,7 @@ import { ImportRunner, sweepImports } from "./imports/runner.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
 import { refreshMissingGraphStatus } from "./graph-status.ts";
 import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
+import { syncBodies } from "./imports/bodies.ts";
 import { pruneLedger } from "./upload/apply.ts";
 import { join } from "node:path";
 
@@ -37,6 +38,8 @@ const runner = new ImportRunner({
   files,
   quotaBytes: config.storageQuotaBytes,
   onRowsWritten: (rows) => storageJobs?.rowsWritten(rows),
+  // Re-imports replace changed pages' bodies through apps/sync, as the member importing (decision 0063).
+  bodies: syncBodies({ url: config.syncUrl, secret: config.tokenSecret }),
   log: (message, error) => console.error(`server: ${message}`, error ?? ""),
 });
 if (config.mail.kind === "off") console.warn("server: sign-in mail is off (no POSTMARK_SERVER_TOKEN); accounts can't sign in by code");

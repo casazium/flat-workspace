@@ -364,6 +364,8 @@ export async function startPageServer(options: ServerOptions) {
         connectionConfig.readOnly = true;
         return { linkId: link.sub, root, exp: link.exp, stamp };
       }
+      // A token limited to one page (M4 PR 4: an import replacing a re-imported page's body) opens only that page.
+      if (claims.page !== undefined && claims.page !== documentName) throw Object.assign(new TokenError("token is for another page"), { reason: `${REVOKED} token is for another page` });
       if (isBlocked(claims.sub, documentName)) throw Object.assign(new TokenError("too many rejected updates"), { reason: `${TOO_MANY} too many rejected updates` });
       // Taken before the access check: a revocation from here on is seen in beforeSync, before any content is sent.
       const seen = generation(claims.sub, documentName);

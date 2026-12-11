@@ -27,6 +27,7 @@ describe("package entry point", () => {
           "jsonToYDoc",
           "measureYjs",
           "parseDoc",
+          "replaceBody",
           "schema",
           "schemaFingerprint",
           "yDocToDoc",
@@ -59,6 +60,7 @@ describe("package entry point", () => {
       expect(editor.DocumentError).toBe(validateModule.DocumentError);
       expect(editor.schema).toBe(schemaModule.schema);
       expect(editor.yDocToDoc).toBe(yjsModule.yDocToDoc);
+      expect(editor.replaceBody).toBe(yjsModule.replaceBody);
     });
 
     it("exposes the exact constant values", () => {

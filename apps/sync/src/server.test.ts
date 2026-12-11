@@ -4,7 +4,7 @@ import * as Y from "yjs";
 import { closeCode, PageSocket, type PageHandle } from "./client.ts";
 import { addParagraph, bodyText, newPage, pageRow, sleep, storedText, token, until } from "./harness.ts";
 import { testDatabase } from "@workspace/db/testing";
-import { DEV_SECRET } from "@workspace/tokens";
+import { DEV_SECRET, issueToken } from "@workspace/tokens";
 import { startPageServer, type PageServer, type ServerOptions } from "./server.ts";
 import { acquire, append, createBody, history, load, logLength } from "./store.ts";
 import { paragraph } from "./testkit.ts";
@@ -185,6 +185,20 @@ describe("page server", () => {
       expect(bodyText(good.doc).replace(/<paragraph id="still-works">.*?<\/paragraph>/, "")).toBe(before);
       expect(await storedText(pool, id)).not.toContain("script");
       expect(server.metrics.rejected).toBe(1);
+    });
+
+    it("opens only the page a page-limited token names", async () => {
+      const [mine, other] = [await newPage(pool), await newPage(pool)];
+      const server = await start({ access: () => "edit" });
+      const limited = issueToken({ sub: "importer", name: "Import" }, { secret: DEV_SECRET, page: mine });
+      const socket = new PageSocket(server.url);
+      sockets.push(socket);
+      const refused = socket.open(other, limited);
+      await until(() => refused.status === "denied", "the refusal");
+      expect(refused.reason).toBe("4403 token is for another page");
+      expect(bodyText(refused.doc)).toBe("");
+      const opened = socket.open(mine, limited);
+      await until(() => opened.status === "open", "the page it names");
     });
 
     it("denies a forged token, an expired token and a user without access", async () => {

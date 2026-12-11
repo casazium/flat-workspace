@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JobView, PreviewColumn, PreviewDatabase } from "./client.ts";
-import { bytes, columnOptions, destinationLine, initialChoices, leftLabel, madeLine, needsLook, progressLine, READING_LABELS, sampleAs, sourceKeyOf, TYPE_LABELS } from "./model.ts";
+import { bytes, columnOptions, destinationLine, initialChoices, leftLabel, madeLine, needsLook, progressLine, READING_LABELS, reimportLine, sampleAs, sourceKeyOf, startBody, TYPE_LABELS, updatedLine } from "./model.ts";
 
 /** What the import screen shows (M4 PR 3; decision 0062). */
 
@@ -108,7 +108,37 @@ describe("positive", () => {
   });
 });
 
+describe("positive", () => {
+  it("sends only what a re-import or a folder lets the member choose (decision 0063)", () => {
+    const fresh = database();
+    const fixed = database({ id: "d2", fixed: true, columns: [column({ index: 0, name: "Name" }), column({ index: 1, type: "number", written: "number" }), column({ index: 2, name: "Note" })] });
+    const folder = database({ id: "d3", folder: true, choice: { title: null, columns: ["inferred", "inferred", "inferred"], as: "database" } });
+    const choices = initialChoices([fresh, fixed, folder]);
+    expect(choices["d3"]!.as).toBe("database");
+    expect(choices["d1"]!.as).toBeUndefined();
+    expect(startBody([fresh, fixed, folder], choices)).toEqual({
+      d1: { title: 0, columns: { 0: "text", 1: "number", 2: "text" } },
+      d2: { columns: { 0: "text", 2: "text" } },
+      d3: { columns: { 0: "text", 1: "number", 2: "text" }, as: "database" },
+    });
+  });
+
+  it("puts a re-import's preview and result in a sentence", () => {
+    const r = { added: { pages: 2, databases: 1, rows: 1 }, changed: { pages: 1, rows: 2 }, unchanged: 1200, edited: [], left: [] };
+    expect(reimportLine(r)).toBe("This export was imported before: 1 page and 2 rows changed, 2 new pages, 1 new database, 1 new row; 1,200 unchanged.");
+    expect(reimportLine({ ...r, changed: { pages: 0, rows: 1 }, added: { pages: 0, databases: 2, rows: 0 } })).toBe("This export was imported before: 1 row changed, 2 new databases; 1,200 unchanged.");
+    const counts = { pages: 0, databases: 0, rows: 0, attachments: 0 };
+    expect(updatedLine({ counts, left: [], updated: { pages: 0, rows: 3 }, unchanged: 1 })).toBe("Updated 3 rows; 1 unchanged.");
+    expect(updatedLine({ counts, left: [], updated: { pages: 1, rows: 0 } })).toBe("Updated 1 page; 0 unchanged.");
+  });
+});
+
 describe("negative", () => {
+  it("sends nothing for a table the member can't import, and no line for a first import", () => {
+    expect(startBody([database({ refused: "too many columns" })], initialChoices([database({ refused: "too many columns" })]))).toEqual({});
+    expect(updatedLine({ counts: { pages: 1, databases: 0, rows: 0, attachments: 0 }, left: [] })).toBeNull();
+  });
+
   it("shows a sample that doesn't fit a reading as such, never as a wrong value", () => {
     expect(sampleAs(column(), "number", "lots")).toBe("(doesn't fit)");
     expect(sampleAs(column(), "date-mdy", "25/12/2024")).toBe("(doesn't fit)");

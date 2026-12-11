@@ -350,15 +350,14 @@ describe("negative", () => {
     expect((await app.inject({ method: "POST", url: "/api/imports", payload: { destination: "top", sourceKey: "x" } })).statusCode).toBe(401);
   });
 
-  it("refuses a second open import in the workspace, and an export imported before", async () => {
+  it("refuses a second open import in the workspace", async () => {
     const w = await workspace();
     await uploaded(w.member, [{ path: "a.md", bytes: "a" }], { sourceKey: "First" });
     expect((await w.owner.call("POST", "/api/imports", { destination: "top", sourceKey: "Other" })).statusCode).toBe(409);
+    // An export imported before may be imported again (decision 0063).
     const done = await workspace();
     expect((await imported(done.member, [{ path: "a.md", bytes: "a" }], { sourceKey: "Same" }))["state"]).toBe("done");
-    const again = await done.member.call("POST", "/api/imports", { destination: "top", sourceKey: " Same " });
-    expect(again.statusCode).toBe(409);
-    expect(json(again)["error"]).toMatch(/imported before/);
+    expect((await done.member.call("POST", "/api/imports", { destination: "top", sourceKey: " Same " })).statusCode).toBe(201);
   });
 
   it("refuses pieces out of order, too large, past the quota, or not as bytes", async () => {
