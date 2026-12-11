@@ -24,6 +24,9 @@ ENV NODE_ENV=production
 # The compaction requests volume, shared with powersync-compact, whose image runs as another user (M3 PR 2). A new
 # named volume takes this directory's mode, so each side can write its own file there.
 RUN mkdir -p /var/lib/compact && chmod 1777 /var/lib/compact
+# Uploaded attachments (M4 PR 1; decision 0060): a new named volume takes this directory's owner, so the server can
+# write there.
+RUN mkdir -p /var/lib/attachments && chown node:node /var/lib/attachments && chmod 700 /var/lib/attachments
 USER node
 CMD ["node", "apps/server/src/bin.ts"]
 

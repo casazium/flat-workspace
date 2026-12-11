@@ -1,5 +1,7 @@
 import { migrate, newPool } from "@workspace/db";
 import { buildApp } from "./app.ts";
+import { fileUsed, MAX_ATTACHMENT_BYTES } from "./attachments/attachments.ts";
+import { DiskFiles } from "./attachments/files.ts";
 import { requestCompaction, startStorageJobs } from "./compaction.ts";
 import { readConfig } from "./config.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
@@ -21,6 +23,9 @@ const compactFile = config.compactRequestFile;
 const storageJobs =
   storagePool === null ? null : startStorageJobs(pool, storagePool, compactFile === null ? {} : { compact: () => requestCompaction(compactFile) });
 if (storageJobs === null) console.log("server: PowerSync's storage isn't measured (no POWERSYNC_STORAGE_URL)");
+// Attachments' bytes (M4 PR 1), on the deployment's volume.
+const files = new DiskFiles(config.attachmentsDir);
+if (!config.production) console.log(`server: attachments are kept in ${config.attachmentsDir}`);
 if (config.mail.kind === "off") console.warn("server: sign-in mail is off (no POSTMARK_SERVER_TOKEN); accounts can't sign in by code");
 const app = buildApp({
   pool,
@@ -34,6 +39,8 @@ const app = buildApp({
   google: config.google,
   storageHealth: () => storageJobs?.latest() ?? null,
   onRowsWritten: (rows) => storageJobs?.rowsWritten(rows),
+  files,
+  attachmentLimits: { maxBytes: MAX_ATTACHMENT_BYTES, quotaBytes: config.storageQuotaBytes },
 });
 await app.listen({ host: config.host, port: config.port });
 console.log(`server: listening on http://${config.host}:${config.port}${config.production ? "" : " (development)"}`);
@@ -46,6 +53,11 @@ const prune = () =>
     pruneLedger(pool).then(
       (n) => n > 0 && console.log(`server: pruned ${n} old ledger entries`),
       (error: unknown) => console.error("server: pruning the ledger failed", error),
+    ),
+    // Files no attachment names any more (their pages were deleted for good) and abandoned uploads, a day after.
+    files.sweep((workspaceId, hash) => fileUsed(pool, workspaceId, hash), 24 * 60 * 60 * 1000).then(
+      (n) => n > 0 && console.log(`server: deleted ${n} unused attachment files`),
+      (error: unknown) => console.error("server: sweeping attachment files failed", error),
     ),
     purgeRemovedPrivate(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} Private pages of members removed over ${PRIVATE_KEEP_DAYS} days ago`),

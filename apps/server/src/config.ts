@@ -31,6 +31,10 @@ export type Config = {
    * databases (M3 PR 2); null leaves compaction to its nightly run.
    */
   compactRequestFile: string | null;
+  /** The folder attachments' bytes are kept in (M4 PR 1): on a volume the deployment keeps. */
+  attachmentsDir: string;
+  /** What one workspace may store in attachments, in bytes. */
+  storageQuotaBytes: number;
 };
 
 export const DEFAULT_PORT = 4323;
@@ -39,6 +43,8 @@ export const DEFAULT_PUBLIC_URL = "http://localhost:4320";
 export const DEV_AUTH_SECRET = "development-only-auth-secret-never-in-production";
 export const DEFAULT_IP_HEADER = "x-real-ip";
 export const DEFAULT_MAIL_FILE = join(tmpdir(), "flat-workspace-mail.log");
+export const DEFAULT_ATTACHMENTS_DIR = join(tmpdir(), "flat-workspace-attachments");
+export const DEFAULT_STORAGE_GB = 2;
 
 export function readConfig(env: Record<string, string | undefined>): Config {
   const production = env["NODE_ENV"] === "production";
@@ -69,7 +75,14 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   if (storage !== null && !/^postgres(ql)?:\/\/\S+$/.test(storage)) throw new RangeError("POWERSYNC_STORAGE_URL must be a postgres:// address");
   const compactFile = env["COMPACT_REQUEST_FILE"] || null;
   if (compactFile !== null && !compactFile.startsWith("/")) throw new RangeError("COMPACT_REQUEST_FILE must be an absolute path");
+  const attachmentsDir = env["ATTACHMENTS_DIR"] || (production ? undefined : DEFAULT_ATTACHMENTS_DIR);
+  if (attachmentsDir === undefined) throw new RangeError("ATTACHMENTS_DIR is required in production: a folder on a volume the deployment keeps");
+  if (!attachmentsDir.startsWith("/")) throw new RangeError("ATTACHMENTS_DIR must be an absolute path");
+  const quotaText = env["WORKSPACE_STORAGE_GB"] ?? String(DEFAULT_STORAGE_GB);
+  if (!/^[0-9]{1,4}(\.[0-9]{1,3})?$/.test(quotaText) || Number(quotaText) <= 0) throw new RangeError(`WORKSPACE_STORAGE_GB must be a number of gigabytes, not ${JSON.stringify(quotaText)}`);
   return {
+    attachmentsDir,
+    storageQuotaBytes: Math.round(Number(quotaText) * 1024 ** 3),
     powersyncStorageUrl: storage,
     compactRequestFile: compactFile,
     authSecret,

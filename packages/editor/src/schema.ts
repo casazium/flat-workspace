@@ -154,7 +154,7 @@ const nodes: Record<string, NodeSpec> = {
     toDOM: (node): DOMOutputSpec => ["hr", withId(node)],
   },
 
-  // An image is an uploaded attachment or, until uploads exist (M1), an http or https URL: exactly one of the two.
+  // An image is an uploaded attachment (M4 PR 1) or an http or https URL: exactly one of the two.
   // A URL image loads with no referrer, so the host never learns which page showed it.
   image: {
     group: "block",

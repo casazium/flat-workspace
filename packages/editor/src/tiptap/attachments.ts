@@ -1,0 +1,302 @@
+import { Extension, type Editor } from "@tiptap/core";
+import type { Node as PMNode } from "@tiptap/pm/model";
+import { Plugin, PluginKey, type Transaction } from "@tiptap/pm/state";
+import type { EditorView, NodeView } from "@tiptap/pm/view";
+import { setSlash, slashState } from "./slash.ts";
+
+/**
+ * Images and files in the editor (M4 PR 1; decision 0060). Our schema already stores an uploaded file as a block naming
+ * an attachment by id (`image` with `attachmentId`, or `file`); this adds how they look and how they get there.
+ *
+ * The app supplies an `AttachmentSource`: where an attachment's bytes are read from (a same-origin URL for people
+ * signed in, a fetched copy for a read-only link's viewer) and, where the reader may edit, how a file is uploaded.
+ * Pasting or dropping files uploads them and inserts a block for each once it's stored; nothing is inserted for a file
+ * that fails, and the app is told why.
+ */
+
+/** What the server says about a stored file. */
+export type StoredFile = { id: string; name: string; size: number; mediaType: string };
+
+export type AttachmentSource = {
+  /** Where the attachment's bytes can be read from: a URL, or one that's ready later. */
+  url(id: string): string | Promise<string>;
+  /** Stores a file; absent where the reader can't add files. */
+  upload?: (file: File) => Promise<StoredFile>;
+  /** Told why an upload failed, to show it. */
+  onError?: (message: string, file: File) => void;
+};
+
+export const NO_SOURCE: AttachmentSource = { url: () => "" };
+
+/** The block a stored file becomes: an image for the image types the server shows inline, otherwise a file. */
+export function blockFor(editor: Editor, stored: StoredFile): PMNode {
+  const n = editor.schema.nodes;
+  if (stored.mediaType.startsWith("image/")) return n["image"]!.create({ attachmentId: stored.id, url: null, alt: stored.name });
+  return n["file"]!.create({ attachmentId: stored.id, name: stored.name, size: stored.size });
+}
+
+/** "12 KB", "3.4 MB": sizes as people read them. */
+export function formatSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KB", "MB", "GB"];
+  let value = bytes / 1024;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit++;
+  }
+  return `${value < 10 ? value.toFixed(1).replace(/\.0$/, "") : Math.round(value)} ${units[unit]}`;
+}
+
+function setId(dom: HTMLElement, node: PMNode): void {
+  const id = node.attrs["id"] as string | null;
+  if (id === null) delete dom.dataset["id"];
+  else dom.dataset["id"] = id;
+}
+
+/** Calls `use` with the URL, now or when it's ready, unless `current` says the view has moved on. */
+function resolve(source: AttachmentSource, id: string, current: () => boolean, use: (url: string) => void, fail: () => void): void {
+  let got: string | Promise<string>;
+  try {
+    got = source.url(id);
+  } catch {
+    fail();
+    return;
+  }
+  if (typeof got === "string") {
+    if (got === "") fail();
+    else use(got);
+    return;
+  }
+  got.then(
+    (url) => {
+      if (current()) use(url);
+    },
+    () => {
+      if (current()) fail();
+    },
+  );
+}
+
+/**
+ * An image: from the web by URL, loaded with no referrer, or an attachment from the source. One that can't be loaded
+ * shows its description instead of a broken picture.
+ */
+export function imageView(initial: PMNode, source: AttachmentSource = NO_SOURCE): NodeView {
+  let node = initial;
+  let shown = "";
+  const dom = document.createElement("figure");
+  dom.dataset["type"] = "image";
+  dom.contentEditable = "false";
+  const render = () => {
+    setId(dom, node);
+    const url = node.attrs["url"] as string | null;
+    const attachment = node.attrs["attachmentId"] as string | null;
+    const alt = String(node.attrs["alt"] ?? "");
+    const key = `${url}|${attachment}|${alt}|${String(node.attrs["width"])}`;
+    if (key === shown) return;
+    shown = key;
+    delete dom.dataset["url"];
+    delete dom.dataset["attachment"];
+    delete dom.dataset["missing"];
+    const img = document.createElement("img");
+    img.alt = alt;
+    img.loading = "lazy";
+    img.decoding = "async";
+    img.referrerPolicy = "no-referrer";
+    if (node.attrs["width"] !== null) img.width = Number(node.attrs["width"]);
+    const missing = () => {
+      dom.dataset["missing"] = "true";
+      const note = document.createElement("span");
+      note.className = "image-missing";
+      note.textContent = alt === "" ? "Image unavailable" : `Image unavailable: ${alt}`;
+      dom.replaceChildren(note);
+    };
+    img.addEventListener("error", () => {
+      if (shown === key) missing();
+    });
+    dom.replaceChildren(img);
+    if (url !== null) {
+      dom.dataset["url"] = url;
+      img.src = url;
+    } else if (attachment !== null) {
+      dom.dataset["attachment"] = attachment;
+      resolve(
+        source,
+        attachment,
+        () => shown === key,
+        (src) => (img.src = src),
+        missing,
+      );
+    } else missing();
+  };
+  render();
+  return {
+    dom,
+    update(next) {
+      if (next.type !== node.type) return false;
+      node = next;
+      render();
+      return true;
+    },
+    ignoreMutation: () => true,
+  };
+}
+
+/** A file: its name and size, as a link that downloads it once its URL is known. */
+export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE): NodeView {
+  let node = initial;
+  let shown = "";
+  const dom = document.createElement("div");
+  dom.dataset["type"] = "file";
+  dom.contentEditable = "false";
+  const render = () => {
+    setId(dom, node);
+    const id = node.attrs["attachmentId"] as string;
+    const name = String(node.attrs["name"]);
+    const size = node.attrs["size"] as number | null;
+    const key = `${id}|${name}|${String(size)}`;
+    if (key === shown) return;
+    shown = key;
+    dom.dataset["attachment"] = id;
+    const a = document.createElement("a");
+    a.className = "file-block";
+    a.download = name;
+    a.rel = "noopener";
+    const label = document.createElement("span");
+    label.className = "file-name";
+    label.textContent = name;
+    a.append(label);
+    if (size !== null) {
+      const bytes = document.createElement("span");
+      bytes.className = "file-size";
+      bytes.textContent = formatSize(size);
+      a.append(bytes);
+    }
+    dom.replaceChildren(a);
+    resolve(
+      source,
+      id,
+      () => shown === key,
+      (href) => (a.href = href),
+      () => (dom.dataset["missing"] = "true"),
+    );
+  };
+  render();
+  return {
+    dom,
+    update(next) {
+      if (next.type !== node.type) return false;
+      node = next;
+      render();
+      return true;
+    },
+    // Clicking the link downloads; the editor doesn't treat it as a selection.
+    stopEvent: (event) => event.type === "click",
+    ignoreMutation: () => true,
+  };
+}
+
+/**
+ * Uploads files and inserts a block for each at `at` (a position between blocks, mapped through edits made while they
+ * upload), or after the selection's block. Files are stored one after another, in order; a failed one is skipped and
+ * reported. Resolves with how many were inserted.
+ */
+export async function insertFiles(editor: Editor, files: readonly File[], source: AttachmentSource, at?: number): Promise<number> {
+  if (source.upload === undefined || files.length === 0) return 0;
+  // The insertion point rides along with the document, so edits made during the upload don't misplace the blocks.
+  let pos = at ?? afterSelectionBlock(editor);
+  const follow = ({ transaction }: { transaction: Transaction }) => {
+    pos = transaction.mapping.map(pos);
+  };
+  editor.on("transaction", follow);
+  let inserted = 0;
+  try {
+    for (const file of files) {
+      let stored: StoredFile;
+      try {
+        stored = await source.upload(file);
+      } catch (error) {
+        source.onError?.(error instanceof Error ? error.message : String(error), file);
+        continue;
+      }
+      if (editor.isDestroyed) break;
+      const block = blockFor(editor, stored);
+      const target = Math.min(pos, editor.state.doc.content.size);
+      editor.view.dispatch(editor.state.tr.insert(target, block));
+      inserted++;
+    }
+  } finally {
+    editor.off("transaction", follow);
+  }
+  return inserted;
+}
+
+/**
+ * The slash menu's Upload: removes the "/query" text, closes the menu and uploads the files, putting their blocks where
+ * the paragraph was (before it, so the cursor stays in the now empty paragraph below them). False when the menu isn't
+ * open or nothing can be uploaded.
+ */
+export function uploadFromSlash(editor: Editor, files: readonly File[], source: AttachmentSource): boolean {
+  const menu = slashState(editor.state);
+  if (!menu.active || source.upload === undefined || files.length === 0) return false;
+  const tr = editor.state.tr.delete(menu.from, menu.to);
+  const before = tr.doc.resolve(menu.from).before();
+  editor.view.dispatch(tr);
+  setSlash(editor, { close: true });
+  void insertFiles(editor, files, source, before);
+  return true;
+}
+
+/** The position just after the top-level block holding the selection. */
+function afterSelectionBlock(editor: Editor): number {
+  const { $to } = editor.state.selection;
+  return $to.depth === 0 ? $to.pos : $to.after(1);
+}
+
+/** The position between top-level blocks nearest a drop. */
+function dropTarget(view: EditorView, event: DragEvent): number | undefined {
+  const found = view.posAtCoords({ left: event.clientX, top: event.clientY });
+  if (found === null) return undefined;
+  const $pos = view.state.doc.resolve(found.pos);
+  return $pos.depth === 0 ? $pos.pos : $pos.after(1);
+}
+
+const filesOf = (list: FileList | null | undefined): File[] => (list === null || list === undefined ? [] : Array.from(list));
+
+export const attachmentsKey = new PluginKey("attachments");
+
+/**
+ * Pasting or dropping files uploads them when the source can (and the editor is editable); the views for images and
+ * files are registered here unless partial mounting registers them (editing.ts).
+ */
+export const Attachments = Extension.create<{ source: AttachmentSource; views: boolean }>({
+  name: "attachments",
+  addOptions: () => ({ source: NO_SOURCE, views: true }),
+  addProseMirrorPlugins() {
+    const { source, views } = this.options;
+    const editor = this.editor;
+    return [
+      new Plugin({
+        key: attachmentsKey,
+        props: {
+          ...(views ? { nodeViews: { image: (node: PMNode) => imageView(node, source), file: (node: PMNode) => fileView(node, source) } } : {}),
+          handlePaste: (view, event) => {
+            const files = filesOf(event.clipboardData?.files);
+            if (files.length === 0 || source.upload === undefined || !view.editable) return false;
+            event.preventDefault();
+            void insertFiles(editor, files, source);
+            return true;
+          },
+          handleDrop: (view, event) => {
+            const files = filesOf(event.dataTransfer?.files);
+            if (files.length === 0 || source.upload === undefined || !view.editable) return false;
+            event.preventDefault();
+            void insertFiles(editor, files, source, dropTarget(view, event));
+            return true;
+          },
+        },
+      }),
+    ];
+  },
+});

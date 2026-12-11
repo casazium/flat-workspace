@@ -1,0 +1,140 @@
+import { describe, expect, it } from "vitest";
+import { attachmentUrl, linkAttachments, MAX_ATTACHMENT_BYTES, memberAttachments, OFFLINE_TEXT, TOO_LARGE_TEXT } from "./source.ts";
+
+/** Where the app reads and stores attachments (M4 PR 1; decision 0060): members by cookie, link viewers by token. */
+
+type Call = { url: string; init: RequestInit };
+function fake(answer: (call: Call) => Response | Promise<Response>) {
+  const calls: Call[] = [];
+  const fetcher = (async (url: string, init: RequestInit) => {
+    const call = { url, init };
+    calls.push(call);
+    return answer(call);
+  }) as unknown as typeof fetch;
+  return { calls, fetcher };
+}
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+const stored = { id: "a_stored0000000000001", name: "a.png", size: 4, mediaType: "image/png" };
+const file = (name = "a.png", size = 4) => new File([new Uint8Array(size)], name);
+/** Object URLs handed out and released, without a browser. */
+function urls() {
+  let n = 0;
+  const live = new Set<string>();
+  return { live, createObjectURL: () => (live.add(`blob:${++n}`), `blob:${n}`), revokeObjectURL: (url: string) => void live.delete(url) };
+}
+
+describe("positive", () => {
+  it("reads a member's attachments at their API address", () => {
+    expect(memberAttachments("p_1").url("a_x0000000000000000001")).toBe("/api/attachments/a_x0000000000000000001");
+    expect(attachmentUrl("a/b")).toBe("/api/attachments/a%2Fb");
+  });
+
+  it("uploads a file's bytes to the page it's on, named, as a plain byte stream", async () => {
+    const { calls, fetcher } = fake(() => json(201, stored));
+    const source = memberAttachments("p_plan", { fetcher, online: () => true });
+    const f = file("Résumé 1.png");
+    expect(await source.upload!(f)).toEqual(stored);
+    expect(calls).toHaveLength(1);
+    const url = new URL(calls[0]!.url, "http://localhost");
+    expect(url.pathname).toBe("/api/attachments");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ page: "p_plan", name: "Résumé 1.png" });
+    expect(calls[0]!.init).toMatchObject({ method: "POST", credentials: "same-origin", headers: { "content-type": "application/octet-stream" } });
+    expect(calls[0]!.init.body).toBe(f);
+  });
+
+  it("fetches a link viewer's file with the link's token and no cookie, once, and releases it when closed", async () => {
+    const { calls, fetcher } = fake(() => new Response(new Blob(["png"])));
+    const made = urls();
+    const source = linkAttachments(async () => "sync-token", { fetcher, urls: made });
+    const first = await source.url("a_link00000000000001");
+    expect(first).toBe("blob:1");
+    expect(await source.url("a_link00000000000001")).toBe("blob:1");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.url).toBe("/api/attachments/a_link00000000000001");
+    expect(calls[0]!.init).toMatchObject({ credentials: "omit", headers: { authorization: "Bearer sync-token" } });
+    expect(source.upload).toBeUndefined();
+    source.dispose();
+    expect(made.live.size).toBe(0);
+  });
+});
+
+describe("negative", () => {
+  it("refuses to upload offline, or a file over the limit, without asking the server", async () => {
+    const { calls, fetcher } = fake(() => json(201, stored));
+    await expect(memberAttachments("p", { fetcher, online: () => false }).upload!(file())).rejects.toThrow(OFFLINE_TEXT);
+    await expect(memberAttachments("p", { fetcher, online: () => true }).upload!(file("big.bin", MAX_ATTACHMENT_BYTES + 1))).rejects.toThrow(TOO_LARGE_TEXT);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("says why the server refused, in the person's words", async () => {
+    const cases: Array<[number, unknown, RegExp]> = [
+      [413, { error: "this workspace's storage is full" }, /storage is full/],
+      [413, { error: "files may be at most 26214400 bytes" }, /at most 25 MB/],
+      [403, { error: "you can only view this page" }, /only view this page/],
+      [404, { error: "page not found" }, /isn't available/],
+      [401, {}, /Sign in again/],
+      [503, { error: "x" }, /isn't set up to store files/],
+      [500, "oops", /answered 500/],
+      [200, stored, /answered 200/],
+      [201, { id: "a_x" }, /answered 201/],
+    ];
+    for (const [status, body, message] of cases) {
+      const { fetcher } = fake(() => json(status, body));
+      await expect(memberAttachments("p", { fetcher, online: () => true }).upload!(file()), String(status)).rejects.toThrow(message);
+    }
+  });
+
+  it("says so when the server can't be reached, or answers with something that isn't JSON", async () => {
+    const down = fake(() => Promise.reject(new TypeError("Failed to fetch")));
+    await expect(memberAttachments("p", { fetcher: down.fetcher, online: () => true }).upload!(file())).rejects.toThrow("Can't reach the server");
+    const html = fake(() => new Response("<html>", { status: 502 }));
+    await expect(memberAttachments("p", { fetcher: html.fetcher, online: () => true }).upload!(file())).rejects.toThrow("answered 502");
+  });
+
+  it("fails a link viewer's file the server refuses, or once the link stops working, and tries again next time", async () => {
+    let status = 404;
+    const { calls, fetcher } = fake(() => new Response("x", { status }));
+    const source = linkAttachments(async () => "t", { fetcher, urls: urls() });
+    await expect(source.url("a_gone00000000000001")).rejects.toThrow("answered 404");
+    status = 200;
+    await expect(source.url("a_gone00000000000001")).resolves.toBe("blob:1");
+    expect(calls).toHaveLength(2);
+    const stopped = linkAttachments(async () => "", { fetcher, urls: urls() });
+    await expect(stopped.url("a_any000000000000001")).rejects.toThrow("stopped working");
+    expect(calls).toHaveLength(2);
+  });
+});
+
+describe("edge cases", () => {
+  it("takes an empty file, and one of exactly the limit", async () => {
+    const { calls, fetcher } = fake(() => json(201, stored));
+    const source = memberAttachments("p", { fetcher, online: () => true });
+    await source.upload!(file("empty", 0));
+    await source.upload!(file("max", MAX_ATTACHMENT_BYTES));
+    expect(calls).toHaveLength(2);
+  });
+
+  it("passes an error handler through, and leaves it out when none is given", () => {
+    const seen: string[] = [];
+    const source = memberAttachments("p", { onError: (m) => seen.push(m) });
+    source.onError!("x", file());
+    expect(seen).toEqual(["x"]);
+    expect("onError" in memberAttachments("p")).toBe(false);
+  });
+
+  it("makes no blob URL for a file that arrives after the page closed", async () => {
+    let release!: () => void;
+    const { fetcher } = fake(async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return new Response(new Blob(["x"]));
+    });
+    const made = urls();
+    const source = linkAttachments(async () => "t", { fetcher, urls: made });
+    const pending = source.url("a_late00000000000001");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    source.dispose();
+    release();
+    await expect(pending).rejects.toThrow("closed");
+    expect(made.live.size).toBe(0);
+  });
+});

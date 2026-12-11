@@ -1,4 +1,5 @@
 import type { AnyExtension } from "@tiptap/core";
+import { Attachments, fileView, imageView, NO_SOURCE, type AttachmentSource } from "./attachments.ts";
 import { BlockIds } from "./block-ids.ts";
 import { DragHandle } from "./drag.ts";
 import { EditingKeymap } from "./keymap.ts";
@@ -14,13 +15,20 @@ import { SlashCommands } from "./slash.ts";
  * `partial`: render long pages partially (step 9; docs/design/partial-mounting.md). Off by default here; `apps/web` turns
  * it on with `{}`. Pass a budget to change how many blocks render in full at mount.
  */
-export type EditingOptions = { refs?: RefStore; openPage?: (pageId: string) => void; now?: () => Date; partial?: false | { budget?: number; margin?: string } };
+/** `attachments`: where uploaded images and files are read from and, where the reader may edit, how files are uploaded. */
+export type EditingOptions = {
+  refs?: RefStore;
+  openPage?: (pageId: string) => void;
+  now?: () => Date;
+  partial?: false | { budget?: number; margin?: string };
+  attachments?: AttachmentSource;
+};
 
 /**
  * Everything the app's editor adds on top of our schema. The menus come first so their keys win while open; ids come
  * last, so they see every other change. `refs` supplies page titles and member names for links and mentions.
  */
-export function editingExtensions({ refs = new RefStore(), openPage = () => {}, now = () => new Date(), partial = false }: EditingOptions = {}): AnyExtension[] {
+export function editingExtensions({ refs = new RefStore(), openPage = () => {}, now = () => new Date(), partial = false, attachments = NO_SOURCE }: EditingOptions = {}): AnyExtension[] {
   const refOptions = { refs, openPage };
   // With partial mounting on, it decides every block's view and hands awake blocks to ours, so the plugins that would
   // otherwise register those views are left out: two plugins claiming one node type would depend on plugin order.
@@ -37,12 +45,15 @@ export function editingExtensions({ refs = new RefStore(), openPage = () => {}, 
               pageLink: (node) => pageLinkView(node, refOptions),
               mention: (node) => mentionView(node, refOptions),
               linkCard: (node) => linkCardView(node),
+              image: (node) => imageView(node, attachments),
+              file: (node) => fileView(node, attachments),
             },
           }),
         ];
   return [
     ...partialMount,
-    SlashCommands,
+    SlashCommands.configure({ uploads: attachments.upload !== undefined }),
+    Attachments.configure({ source: attachments, views: partial === false }),
     Mentions.configure({ refs, now }),
     EditingKeymap,
     DragHandle,

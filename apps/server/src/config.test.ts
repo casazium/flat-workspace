@@ -1,6 +1,6 @@
 import { DEV_SECRET } from "@workspace/tokens";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_IP_HEADER, DEFAULT_MAIL_FILE, DEFAULT_PORT, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET, readConfig } from "./config.ts";
+import { DEFAULT_ATTACHMENTS_DIR, DEFAULT_IP_HEADER, DEFAULT_MAIL_FILE, DEFAULT_PORT, DEFAULT_PUBLIC_URL, DEFAULT_STORAGE_GB, DEV_AUTH_SECRET, readConfig } from "./config.ts";
 
 const SECRET = "s".repeat(40);
 const AUTH = "a".repeat(40);
@@ -12,6 +12,7 @@ const prod = {
   AUTH_SECRET: AUTH,
   POSTMARK_SERVER_TOKEN: "pm-token",
   MAIL_FROM: "Sign-in <signin@mail.example.test>",
+  ATTACHMENTS_DIR: "/var/lib/attachments",
 };
 
 describe("positive", () => {
@@ -30,7 +31,14 @@ describe("positive", () => {
       google: null,
       powersyncStorageUrl: null,
       compactRequestFile: null,
+      attachmentsDir: DEFAULT_ATTACHMENTS_DIR,
+      storageQuotaBytes: DEFAULT_STORAGE_GB * 1024 ** 3,
     });
+  });
+
+  it("reads where attachments are kept and what a workspace may store", () => {
+    expect(readConfig({ ...prod, WORKSPACE_STORAGE_GB: "10" })).toMatchObject({ attachmentsDir: "/var/lib/attachments", storageQuotaBytes: 10 * 1024 ** 3 });
+    expect(readConfig({ ATTACHMENTS_DIR: "/data/files", WORKSPACE_STORAGE_GB: "0.5" })).toMatchObject({ attachmentsDir: "/data/files", storageQuotaBytes: 512 * 1024 ** 2 });
   });
 
   it("reads Google sign-in's client", () => {
@@ -84,6 +92,19 @@ describe("negative", () => {
     expect(() => readConfig({ MAIL_TRANSPORT: "smtp" })).toThrow("postmark, file or off");
     for (const header of ["X-Forwarded-For", "forwarded"]) expect(() => readConfig({ CLIENT_IP_HEADER: header })).toThrow("one a client can append to");
     for (const header of ["", "x real ip", "x".repeat(65), "x_ip"]) expect(() => readConfig({ CLIENT_IP_HEADER: header })).toThrow("CLIENT_IP_HEADER must be a header name");
+  });
+});
+
+describe("negative, attachments", () => {
+  it("refuses production without a folder for attachments, and a relative one anywhere", () => {
+    const { ATTACHMENTS_DIR: _dir, ...noDir } = prod;
+    expect(() => readConfig(noDir)).toThrow("ATTACHMENTS_DIR is required in production");
+    expect(() => readConfig({ ...prod, ATTACHMENTS_DIR: "" })).toThrow("ATTACHMENTS_DIR is required in production");
+    expect(() => readConfig({ ATTACHMENTS_DIR: "data/files" })).toThrow("absolute path");
+  });
+
+  it("refuses a storage limit that isn't a positive number of gigabytes", () => {
+    for (const bad of ["0", "-1", "two", "1e3", "1.2345", "12345", ""]) expect(() => readConfig({ WORKSPACE_STORAGE_GB: bad }), bad).toThrow("WORKSPACE_STORAGE_GB");
   });
 });
 

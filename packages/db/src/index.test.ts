@@ -32,6 +32,7 @@ describe("positive", () => {
     expect(ran[0]).toBe("0001_page_bodies");
     expect(await tables("page_bodies")).toEqual(["page_body", "page_history", "page_update"]);
     expect(await tables("app")).toEqual([
+      "attachment",
       "code_request",
       "database_property",
       "database_view",

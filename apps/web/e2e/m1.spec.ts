@@ -1,3 +1,5 @@
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
 import { expect, test } from "@playwright/test";
 import { closeContexts, editor, needsAnotherLoad, networkSwitch, newPage, newWorkspace, saved, signIn, type } from "./helpers.ts";
 
@@ -13,13 +15,40 @@ async function slash(page: import("@playwright/test").Page, query: string): Prom
   await page.keyboard.press("Enter");
 }
 
+/**
+ * A web image for the image block: a one-pixel PNG from a small server of the test's own, on another origin than the
+ * app. (A Playwright route would be simpler, but WebKit doesn't route a page's requests while a service worker controls it.)
+ */
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64");
+
+const imageServers: Server[] = [];
+
+/** Starts the image server, closed after the test; returns the image's address. */
+async function serveTestImage(): Promise<string> {
+  const server = createServer((request, response) => {
+    if (request.url !== "/test-image.png") return void response.writeHead(404).end();
+    response.writeHead(200, { "content-type": "image/png", "content-length": PIXEL.length }).end(PIXEL);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  imageServers.push(server);
+  return `http://127.0.0.1:${port}/test-image.png`;
+}
+
 test.afterEach(closeContexts);
+test.afterEach(async () => {
+  for (const server of imageServers.splice(0)) {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
 
 test.describe("positive", () => {
   test("signs in with an invite, makes every kind of block, and reads them all back after a reload", async ({ browser }) => {
     needsAnotherLoad();
     const { invite } = newWorkspace();
     const { page } = await signIn(browser, invite, "Ada");
+    const picture = await serveTestImage();
     await newPage(page);
     await editor(page).click();
     const leave = async () => {
@@ -44,7 +73,7 @@ test.describe("positive", () => {
     await type(page, "summary");
     await leave();
     await slash(page, "image");
-    await page.getByLabel("Image link").fill("http://localhost:4321/missing-test-image.png");
+    await page.getByLabel("Image link").fill(picture);
     await page.getByRole("button", { name: "Add image" }).click();
     await slash(page, "card");
     await page.getByLabel("Link").fill("https://docs.example.test/guide");
@@ -63,8 +92,10 @@ test.describe("positive", () => {
     for (const selector of ["h1", "ul li", "ol li", '[data-type="todo"]', "blockquote", "hr", "aside", '[data-type="toggle"]', "a.link-card", "table td", 'pre[data-language="ts"]']) {
       await expect(body.locator(selector).first(), selector).toBeVisible();
     }
-    // The test image's address doesn't exist, so it has no size: check it is there, loaded without a referrer.
-    await expect(body.locator('figure img[referrerpolicy="no-referrer"]')).toBeAttached();
+    // The image loaded from its link, without a referrer.
+    const image = body.locator('figure[data-type="image"] img[referrerpolicy="no-referrer"]');
+    await expect(image).toBeVisible();
+    await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1);
     await expect(body).toContainText("const x = 1;");
   });
 

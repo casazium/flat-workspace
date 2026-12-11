@@ -8,9 +8,9 @@ import { isWebUrl } from "../validate.ts";
  * follows. This plugin keeps the menu's state and runs the choice; the app draws the menu from `slashKey`'s state.
  * Every item makes only nodes and attributes from our schema, and a test checks each against parseDoc.
  */
-/** `asks` names what the menu must ask before making the block: a web link, or a page of this workspace. */
-export type SlashItem = { id: SlashItemId; label: string; hint: string; keywords: string[]; asks?: "url" | "page" };
-export type SlashItemId = "text" | "h1" | "h2" | "h3" | "bullets" | "numbers" | "todo" | "toggle" | "quote" | "callout" | "code" | "divider" | "table" | "image" | "linkCard" | "pageLink";
+/** `asks` names what the menu must ask before making the block: a web link, a page of this workspace, or files to upload. */
+export type SlashItem = { id: SlashItemId; label: string; hint: string; keywords: string[]; asks?: "url" | "page" | "file" };
+export type SlashItemId = "upload" | "text" | "h1" | "h2" | "h3" | "bullets" | "numbers" | "todo" | "toggle" | "quote" | "callout" | "code" | "divider" | "table" | "image" | "linkCard" | "pageLink";
 
 export const SLASH_ITEMS: readonly SlashItem[] = [
   { id: "text", label: "Text", hint: "A plain paragraph", keywords: ["paragraph", "plain"] },
@@ -31,11 +31,15 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
   { id: "pageLink", label: "Link to page", hint: "Link another page here", keywords: ["page", "reference", "subpage"], asks: "page" },
 ];
 
+/** Uploading files (M4 PR 1): listed only where the editor can upload, after Image. */
+export const UPLOAD_ITEM: SlashItem = { id: "upload", label: "Upload", hint: "An image or file from your computer", keywords: ["file", "attachment", "image", "picture", "photo", "pdf"], asks: "file" };
+
 /** Items whose label or keywords start with the query, ignoring case; the order stays fixed. */
-export function filterSlashItems(query: string): SlashItem[] {
+export function filterSlashItems(query: string, uploads = false): SlashItem[] {
+  const all = uploads ? SLASH_ITEMS.flatMap((item) => (item.id === "image" ? [item, UPLOAD_ITEM] : [item])) : SLASH_ITEMS;
   const q = query.trim().toLowerCase();
-  if (q === "") return [...SLASH_ITEMS];
-  return SLASH_ITEMS.filter((item) => item.label.toLowerCase().split(/\s+/).some((word) => word.startsWith(q)) || item.label.toLowerCase().startsWith(q) || item.keywords.some((k) => k.startsWith(q)));
+  if (q === "") return [...all];
+  return all.filter((item) => item.label.toLowerCase().split(/\s+/).some((word) => word.startsWith(q)) || item.label.toLowerCase().startsWith(q) || item.keywords.some((k) => k.startsWith(q)));
 }
 
 export type SlashState =
@@ -56,12 +60,12 @@ function trigger(state: EditorState): { from: number; to: number; query: string 
   return match === null ? null : { from: $from.start(), to: $from.pos, query: match[1]! };
 }
 
-function next(prev: SlashState, meta: SlashMeta | undefined, state: EditorState): SlashState {
+function next(prev: SlashState, meta: SlashMeta | undefined, state: EditorState, uploads: boolean): SlashState {
   const found = trigger(state);
   if (found === null) return INACTIVE;
   if (meta !== undefined && "close" in meta) return { active: false, dismissedAt: found.from };
   if (!prev.active && prev.dismissedAt === found.from) return prev;
-  const items = filterSlashItems(found.query);
+  const items = filterSlashItems(found.query, uploads);
   const same = prev.active && prev.from === found.from && prev.query === found.query;
   let index = same ? prev.index : 0;
   let asking = prev.active && prev.from === found.from ? prev.asking : null;
@@ -147,20 +151,26 @@ export function runSlashItem(editor: Editor, id: SlashItemId, options: { url?: s
       return replaceWith([n["linkCard"]!.create({ url: options.url, title: null }), paragraph()], 2);
     case "pageLink":
       return replaceWith([n["pageLink"]!.create({ pageId: options.pageId }), paragraph()], 2);
+    case "upload":
+      // Files come from a picker and take a while to store: attachments.ts's uploadFromSlash makes their blocks.
+      return false;
   }
 }
 
-export const SlashCommands = Extension.create({
+/** `uploads`: list the Upload item; the app turns it on where the reader can add files. */
+export const SlashCommands = Extension.create<{ uploads: boolean }>({
   name: "slashCommands",
+  addOptions: () => ({ uploads: false }),
 
   addProseMirrorPlugins() {
     const editor = this.editor;
+    const { uploads } = this.options;
     return [
       new Plugin<SlashState>({
         key: slashKey,
         state: {
           init: () => INACTIVE,
-          apply: (tr, prev, _old, state) => next(prev, tr.getMeta(slashKey) as SlashMeta | undefined, state),
+          apply: (tr, prev, _old, state) => next(prev, tr.getMeta(slashKey) as SlashMeta | undefined, state, uploads),
         },
         props: {
           handleKeyDown(view, event) {

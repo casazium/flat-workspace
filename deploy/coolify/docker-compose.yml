@@ -63,7 +63,11 @@ services:
       SERVER_PORT: "4323"
       # Written after bulk writes to databases, so powersync-compact compacts within a minute (M3 PR 2).
       COMPACT_REQUEST_FILE: /var/lib/compact/requested
-    volumes: [compact_requests:/var/lib/compact]
+      # Uploaded images and files (M4 PR 1; decision 0060): back this volume up with the database.
+      ATTACHMENTS_DIR: /var/lib/attachments
+      # What each workspace may store, in GB; 2 unless set.
+      WORKSPACE_STORAGE_GB: ${WORKSPACE_STORAGE_GB:-2}
+    volumes: [compact_requests:/var/lib/compact, attachments:/var/lib/attachments]
     healthcheck:
       # /api/health answers 200 when the API is up and its database answers, and 503 when the database doesn't.
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4323/api/health').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
@@ -131,3 +135,4 @@ services:
 volumes:
   pgdata:
   compact_requests:
+  attachments:

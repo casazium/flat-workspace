@@ -17,6 +17,8 @@ import { ShareDialog } from "./ShareDialog.tsx";
 import { LinkSection } from "../links/LinkSection.tsx";
 import { linkUrl } from "../links/token.ts";
 import { WorkspaceLinks } from "../links/WorkspaceLinks.tsx";
+import { claimAttachmentCache, clearAttachmentCache } from "../attachments/cache.ts";
+import { memberAttachments } from "../attachments/source.ts";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 import { describeUnsaved, unsavedReason } from "./unsaved.ts";
@@ -187,6 +189,8 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       local?.keepRows(null);
       // So are other people's page copies, M1's included, except those holding edits not yet saved (M2 PR 13d).
       if (local !== undefined) void sweepOthers(local, account.user.id).catch(() => {});
+      // Kept attachments may be someone else's: they go unless they're this person's (M4 PR 1).
+      void claimAttachmentCache(account.user.id).catch(() => {});
       if (chosen === undefined) {
         // In no workspace, so nothing of this person's should stay on the device: removed while the app was closed.
         sweep(null);
@@ -451,6 +455,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       setRows(null);
       if (local !== undefined) await purgeCopies(local, ofUser(load.me.user.id));
     }
+    await clearAttachmentCache().catch(() => {});
     api.useWorkspace(null);
     // Chosen, so nothing is kept for later.
     local?.keepRows(null);
@@ -943,6 +948,7 @@ type PageViewProps = {
   onTrash: () => void;
 };
 function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above }: PageViewProps) {
+  const attachments = useMemo(() => memberAttachments(page.id), [page.id]);
   const [title, setTitle] = useState(page.title);
   // A rename from elsewhere arrives through PowerSync; show it unless this field holds an edit of its own.
   const shown = useRef(page.title);
@@ -990,7 +996,7 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
           Saving the new page. Its text opens once the server has it, which needs a connection.
         </p>
       ) : (
-        <PageEditor pageId={page.id} connect={connect} refs={refs} openPage={openPage} onNoAccess={onNoAccess} {...(local === undefined ? {} : { local })} />
+        <PageEditor pageId={page.id} connect={connect} refs={refs} openPage={openPage} onNoAccess={onNoAccess} attachments={attachments} {...(local === undefined ? {} : { local })} />
       )}
     </article>
   );

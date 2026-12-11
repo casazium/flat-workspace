@@ -57,7 +57,11 @@ services:
       SERVER_PORT: "4323"
       # Written after bulk writes to databases, so powersync-compact compacts within a minute (M3 PR 2).
       COMPACT_REQUEST_FILE: /var/lib/compact/requested
-    volumes: [compact_requests:/var/lib/compact]
+      # Uploaded images and files (M4 PR 1; decision 0060): back this volume up with the database.
+      ATTACHMENTS_DIR: /var/lib/attachments
+      # What each workspace may store, in GB; 2 unless set.
+      WORKSPACE_STORAGE_GB: ${WORKSPACE_STORAGE_GB:-2}
+    volumes: [compact_requests:/var/lib/compact, attachments:/var/lib/attachments]
 
   # Readies the database for PowerSync, once per start: migrates, gives powersync_role its login and makes PowerSync's
   # storage role and database (packages/db/src/powersync.ts). Every step can run again.
@@ -117,5 +121,6 @@ services:
 volumes:
   pgdata:
   compact_requests:
+  attachments:
   caddy_data:
   caddy_config:
