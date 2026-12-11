@@ -236,7 +236,9 @@ describe("CSV", () => {
       const t = performance.now();
       scanCsv(quotes, ",");
       scanCsv(`${'"a'.repeat(500_000)}`, ",");
-      expect(performance.now() - t).toBeLessThan(3_000);
+      // About 30 ms on a developer machine; a loaded shared CI runner has taken over 3 s. A quadratic scan of 2 million
+      // quotes would take hours, so 10 s still tells linear from quadratic.
+      expect(performance.now() - t).toBeLessThan(10_000);
     });
   });
 });
