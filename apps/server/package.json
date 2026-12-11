@@ -11,8 +11,11 @@
   "dependencies": {
     "@workspace/access": "workspace:*",
     "@workspace/db": "workspace:*",
+    "@workspace/editor": "workspace:*",
     "@workspace/formula": "workspace:*",
+    "@workspace/import": "workspace:*",
     "@workspace/schema": "workspace:*",
+    "@workspace/sync": "workspace:*",
     "@workspace/tokens": "workspace:*",
     "better-auth": "1.7.29",
     "fastify": "5.12.8",

@@ -58,7 +58,8 @@ export async function saveAttachment(pool: pg.Pool, files: FileStore, { userId, 
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [workspaceId]);
     const stored = await client.query<{ bytes: string; known: boolean }>(
-      "SELECT app.workspace_attachment_bytes($1) AS bytes, EXISTS (SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2) AS known",
+      // An open import's upload counts too (M4 PR 2), so the two can't both squeeze under the quota.
+      "SELECT app.workspace_attachment_bytes($1) + app.workspace_import_bytes($1) AS bytes, EXISTS (SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2) AS known",
       [workspaceId, received.hash],
     );
     const { bytes, known } = stored.rows[0]!;

@@ -17,6 +17,10 @@ import { LinkLimiter, openLink } from "./links.ts";
 import { ATTACHMENT_ID, AttachmentError, DEFAULT_QUOTA_BYTES, MAX_ATTACHMENT_BYTES, readAttachment, saveAttachment, type Reader } from "./attachments/attachments.ts";
 import { TooLarge, type FileStore } from "./attachments/files.ts";
 import { disposition } from "./attachments/kind.ts";
+import { ImportError } from "./imports/jobs.ts";
+import { OutOfOrder, type RawFiles } from "./imports/raw.ts";
+import { registerImports } from "./imports/routes.ts";
+import type { ImportRunner } from "./imports/runner.ts";
 
 /**
  * The API (docs/design/m2-sync.md): accounts and invites, sync tokens for `apps/sync` and PowerSync, the upload
@@ -51,6 +55,8 @@ export type AppOptions = {
   files?: FileStore | null;
   /** The largest file one upload may be, and what one workspace may store. */
   attachmentLimits?: { maxBytes: number; quotaBytes: number };
+  /** Import jobs' uploads (M4 PR 2), beside the attachments; null answers the import routes with 503. */
+  imports?: { raw: RawFiles; runner: ImportRunner | null } | null;
 };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
@@ -101,6 +107,7 @@ export function buildApp({
   onRowsWritten = () => {},
   files = null,
   attachmentLimits = { maxBytes: MAX_ATTACHMENT_BYTES, quotaBytes: DEFAULT_QUOTA_BYTES },
+  imports = null,
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
@@ -117,6 +124,8 @@ export function buildApp({
     if (error instanceof HttpError) return reply.status(error.statusCode).send({ error: error.message });
     if (error instanceof AttachmentError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof TooLarge) return reply.status(413).send({ error: error.message });
+    if (error instanceof ImportError) return reply.status(error.status).send({ error: error.message });
+    if (error instanceof OutOfOrder) return reply.status(409).send({ error: error.message, received: error.received });
     // Our own RangeErrors are bad input; Fastify's (a body over the limit) carry their own status.
     if (error instanceof RangeError && error.statusCode === undefined) return reply.status(400).send({ error: error.message });
     const status = error.statusCode ?? 500;
@@ -429,6 +438,9 @@ export function buildApp({
     reply.type(attachment.mediaType).header("content-length", String(attachment.size));
     return reply.send(await open());
   });
+
+  /** Import jobs (M4 PR 2; docs/design/m4-import.md, "Jobs"; decision 0061). */
+  registerImports(app, { pool, raw: imports?.raw ?? null, runner: imports?.runner ?? null, quotaBytes: attachmentLimits.quotaBytes, account: accountOf, session });
 
   return app;
 }

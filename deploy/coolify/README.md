@@ -90,6 +90,8 @@ Checked this way on 2026-12-10, with M3: every service healthy, `/api/health` wi
 
 Images and files people add to pages (M4 PR 1; [decision 0060](../../docs/decisions/0060-attachments.md)) are kept on the `attachments` volume, named by their SHA-256 under a folder per workspace; Postgres records which page each belongs to. Back the volume up with the database: restoring one without the other leaves pages showing "Image unavailable", or files nothing uses, which the server's daily sweep deletes a day later. `WORKSPACE_STORAGE_GB` sets what each workspace may store (2 unless set).
 
+Imports (M4 PR 2; [decision 0061](../../docs/decisions/0061-import-jobs.md)) keep their uploads on the same volume under `imports/`, counted toward the workspace's storage while the import is open, and deleted when it ends; the daily sweep deletes any left behind. They don't need backing up.
+
 ## Reset all data
 
 Delete the resource's `pgdata` and `attachments` volumes in Coolify, then redeploy. This deletes every page, every uploaded file and every invite.

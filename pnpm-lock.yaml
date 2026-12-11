@@ -32,12 +32,21 @@ importers:
       '@workspace/db':
         specifier: workspace:*
         version: link:../../packages/db
+      '@workspace/editor':
+        specifier: workspace:*
+        version: link:../../packages/editor
       '@workspace/formula':
         specifier: workspace:*
         version: link:../../packages/formula
+      '@workspace/import':
+        specifier: workspace:*
+        version: link:../../packages/import
       '@workspace/schema':
         specifier: workspace:*
         version: link:../../packages/schema
+      '@workspace/sync':
+        specifier: workspace:*
+        version: link:../sync
       '@workspace/tokens':
         specifier: workspace:*
         version: link:../../packages/tokens
