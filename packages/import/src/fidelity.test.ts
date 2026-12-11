@@ -2,7 +2,8 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { importFiles } from "./node.ts";
 import { outlinePages } from "./fidelity/outline.ts";
-import { BASELINE_PATH, constructScores, csvFileCorrect, formatOfFile, formatScore, labelCounts, loadFixtures, weightOf } from "./fidelity/score.ts";
+import { PUBLISHED } from "./check/published.ts";
+import { BASELINE_PATH, constructScores, csvFileCorrect, formatOfFile, formatScore, labelCounts, loadFixtures, PUBLISHED_PATH, publishedModule, publishedScores, weightOf } from "./fidelity/score.ts";
 import type { ImportBundle, ReportItem } from "./types.ts";
 
 const fixtures = loadFixtures();
@@ -43,6 +44,14 @@ describe("golden files", () => {
   });
 
   describe("negative", () => {
+    it("the scores the import check publishes are this build's, written as the fidelity tool writes them", async () => {
+      const runs = await Promise.all(fixtures.map(async (fixture) => ({ fixture, bundle: await bundle(fixture.id) })));
+      const current = publishedScores(runs);
+      expect(PUBLISHED, "run `pnpm --filter @workspace/import fidelity --write-baseline`").toEqual(current);
+      expect(readFileSync(PUBLISHED_PATH, "utf8")).toBe(publishedModule(current));
+      expect(current.formats.csv.fixtures + current.formats.markdown.fixtures + current.formats.html.fixtures).toBe(fixtures.length);
+    }, 60_000);
+
     it("no construct falls below its committed baseline, and none disappears", async () => {
       const baseline = JSON.parse(readFileSync(BASELINE_PATH, "utf8")) as Record<string, Record<string, number>>;
       expect(Object.keys(baseline).sort()).toEqual(fixtures.map((f) => f.id).sort());

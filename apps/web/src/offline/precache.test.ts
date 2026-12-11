@@ -1,9 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { manifestFor, precache } from "./precache.ts";
+import { CHECK_SHELL, manifestFor, precache } from "./precache.ts";
 
 type Bundle = Record<string, { fileName: string; type: "chunk" | "asset"; code?: string }>;
-function generate(bundle: Bundle) {
-  const plugin = precache();
+function generate(bundle: Bundle, plugin = precache()) {
   (plugin.generateBundle as unknown as (o: unknown, b: Bundle) => void).call({}, {}, bundle);
   return bundle;
 }
@@ -23,10 +22,23 @@ describe("positive", () => {
 
   it("puts the manifest in front of the worker's code, and builds the worker as sw.js", () => {
     const bundle = generate({ "sw.js": { fileName: "sw.js", type: "chunk", code: "work();" }, "assets/a.js": { fileName: "assets/a.js", type: "chunk", code: "" } });
-    expect(bundle["sw.js"]!.code).toMatch(/^self\.__PRECACHE__ = \{"version":"[0-9a-f]{12}","files":\["\/assets\/a\.js"\]\};\nwork\(\);$/);
+    expect(bundle["sw.js"]!.code).toMatch(/^self\.__PRECACHE__ = \{"version":"[0-9a-f]{12}","files":\["\/assets\/a\.js"\],"shell":"\/","cache":"fw-shell-"\};\nwork\(\);$/);
     const config = (precache().config as unknown as () => { build: { rollupOptions: { output: { entryFileNames: (c: { name: string }) => string } } } })();
     expect(config.build.rollupOptions.output.entryFileNames({ name: "sw" })).toBe("sw.js");
     expect(config.build.rollupOptions.output.entryFileNames({ name: "main" })).toBe("assets/[name]-[hash].js");
+  });
+});
+
+describe("positive, the import check's shell", () => {
+  it("serves its files under /check/, keeps its own cache prefix, and builds from its own page", () => {
+    const m = manifestFor(["index.html", "sw.js", "assets/a.js"], CHECK_SHELL);
+    expect(m).toMatchObject({ files: ["/check/assets/a.js"], shell: "/check/", cache: "fw-check-" });
+    expect(m.version).not.toBe(manifestFor(["index.html", "sw.js", "assets/a.js"]).version);
+    const bundle = generate({ "sw.js": { fileName: "sw.js", type: "chunk", code: "" }, "assets/a.js": { fileName: "assets/a.js", type: "chunk", code: "" } }, precache(CHECK_SHELL));
+    expect(bundle["sw.js"]!.code).toContain('"files":["/check/assets/a.js"],"shell":"/check/","cache":"fw-check-"');
+    const config = (precache(CHECK_SHELL, "check.html").config as unknown as () => { build: { rollupOptions: { input: Record<string, string> } } })();
+    expect(config.build.rollupOptions.input.main).toBe("check.html");
+    expect(config.build.rollupOptions.input.sw).toMatch(/\/src\/offline\/sw\.ts$/);
   });
 });
 

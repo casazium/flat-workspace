@@ -43,7 +43,7 @@ describe("positive", () => {
     const input = [f("a.md", "# A\n\n[b](b.md)\n"), f("b.md", "B"), f("t.csv", "x,y\n1,2\n")];
     expect(JSON.stringify(await inBrowser(input))).toBe(JSON.stringify(await inNode(input, { workers: 1 })));
     expect(made).toHaveLength(1);
-    expect(made[0]!.url).toMatch(/\/worker\/browser\.ts$/);
+    expect(made[0]!.url).toMatch(/\/worker\/import-worker\.ts$/);
     expect(made[0]!.options).toEqual({ type: "module" });
     expect(made[0]!.jobs.sort()).toEqual(["a.md", "b.md", "t.csv"]);
     expect(made[0]!.terminated).toBe(true);

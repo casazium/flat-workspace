@@ -13,6 +13,9 @@ COPY . .
 RUN pnpm install --frozen-lockfile
 
 FROM deps AS web
+# The import check's "send us the report" address, built into the page (docs/design/import-check.md, decision 2).
+# Empty: the page shows no contact link.
+ARG VITE_CONTACT_EMAIL=""
 RUN pnpm --filter @workspace/web build
 
 FROM base AS app

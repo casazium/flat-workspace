@@ -1,50 +1,11 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import { extension } from "../paths.ts";
-import type { ImportBundle, ImportInput, Outcome, ReportItem } from "../types.ts";
+import type { ImportBundle, ImportInput, Outcome } from "../types.ts";
+import { scoresByFormat, type Published } from "./scores.ts";
+
+export { constructScores, formatOfFile, formatScore, scoresByFormat, weightOf, type ConstructScores, type FormatScores, type Published } from "./scores.ts";
 
 /** Fidelity scoring (design section 10). Scores come from labels that the golden match has verified. */
-
-const VALUE: Record<Outcome, number> = { exact: 1, approximate: 0.5, skipped: 0, failed: 0 };
-export const weightOf = (construct: string): number => (construct.startsWith("column:") ? 5 : 1);
-
-export const formatOfFile = (file: string): "markdown" | "html" | "csv" | "other" => {
-  const ext = extension(file);
-  if (ext === "md" || ext === "markdown") return "markdown";
-  if (ext === "html" || ext === "htm") return "html";
-  if (ext === "csv" || ext === "tsv") return "csv";
-  return "other";
-};
-
-export type ConstructScores = Record<string, number>;
-
-/** Score per construct: exact 1, approximate 0.5, skipped or failed 0, averaged over occurrences. */
-export function constructScores(items: readonly ReportItem[]): ConstructScores {
-  const totals = new Map<string, { value: number; count: number }>();
-  for (const item of items) {
-    const t = totals.get(item.construct) ?? { value: 0, count: 0 };
-    t.value += VALUE[item.outcome] * item.count;
-    t.count += item.count;
-    totals.set(item.construct, t);
-  }
-  const out: ConstructScores = {};
-  for (const key of [...totals.keys()].sort()) {
-    const t = totals.get(key)!;
-    out[key] = Math.round((t.value / t.count) * 10_000) / 10_000;
-  }
-  return out;
-}
-
-/** Weighted mean over constructs: 1 for blocks and inline constructs, 5 for database columns. */
-export function formatScore(scores: ConstructScores): number {
-  let value = 0;
-  let weight = 0;
-  for (const [construct, score] of Object.entries(scores)) {
-    value += score * weightOf(construct);
-    weight += weightOf(construct);
-  }
-  return weight === 0 ? 0 : Math.round((value / weight) * 10_000) / 10_000;
-}
 
 export const FIXTURE_ROOT = new URL("../../../../fixtures/open-formats/", import.meta.url).pathname;
 export const BASELINE_PATH = join(FIXTURE_ROOT, "fidelity-baseline.json");
@@ -106,3 +67,20 @@ export function csvFileCorrect(bundle: ImportBundle, expected: Expected): boolea
     });
   });
 }
+
+/**
+ * Per-format scores over every golden workspace, by file extension as `scoresByFormat` gives a team's own, so the two
+ * are measured the same way.
+ */
+export function publishedScores(runs: readonly { fixture: Fixture; bundle: ImportBundle }[]): Published {
+  const byFormat = scoresByFormat(runs.flatMap((r) => r.bundle.report.items));
+  const formats = {} as Published["formats"];
+  for (const format of ["markdown", "html", "csv"] as const) formats[format] = { score: byFormat[format] ?? 0, fixtures: runs.filter((r) => r.fixture.format === format).length };
+  const csv = runs.filter((r) => r.fixture.format === "csv");
+  return { formats, csvColumns: { right: csv.filter((r) => csvFileCorrect(r.bundle, r.fixture.expected)).length, total: csv.length } };
+}
+
+/** The generated module the web app imports, so the page shows the scores of the build it ships in. */
+export const PUBLISHED_PATH = new URL("../check/published.ts", import.meta.url).pathname;
+export const publishedModule = (published: Published): string =>
+  `// Written by \`pnpm --filter @workspace/import fidelity --write-baseline\`; the fidelity test fails when it's out of date.\nimport type { Published } from "../fidelity/scores.ts";\n\nexport const PUBLISHED: Published = ${JSON.stringify(published, null, 2)};\n`;

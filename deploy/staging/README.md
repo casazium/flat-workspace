@@ -8,6 +8,12 @@ M1's staging copy runs on one Linux host ([decision 0015](../../docs/decisions/0
 
 Staging data is for trying the product. It is not backed up for keeps, so don't put real data in it.
 
+The import check at `/check/` ([decision 0059](../../docs/decisions/0059-the-check-page.md)) is the exception: it reads a team's own export in their browser and sends nothing to the host, so a real export is safe there. Caddy sends it a stricter policy than the rest of the site; `CONTACT_EMAIL` in `.env` sets its "Send us the report" address (none: no link). To check what a host sends, run the page's browser tests against it; they upload nothing:
+
+```bash
+CHECK_URL=https://staging.example.com pnpm --filter @workspace/web e2e:check
+```
+
 ## Set up a host
 
 1. Create a small Linux VM, for example 2 vCPU and 4 GB, with Docker Engine and the Compose plugin. Open ports 80 and 443.

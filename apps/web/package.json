@@ -4,14 +4,16 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && vite build --config check/vite.config.ts",
+    "dev:check": "vite --config check/vite.config.ts",
     "preview": "vite preview",
     "test": "vitest run --coverage",
     "typecheck": "tsc --noEmit -p .",
     "e2e": "playwright test",
     "bench:rows": "playwright test -c playwright.bench.config.ts rows",
     "bench:databases": "playwright test -c playwright.bench.config.ts databases",
-    "parity": "playwright test -c playwright.parity.config.ts"
+    "parity": "playwright test -c playwright.parity.config.ts",
+    "e2e:check": "playwright test -c playwright.check.config.ts"
   },
   "dependencies": {
     "@hocuspocus/provider": "4.9.0",

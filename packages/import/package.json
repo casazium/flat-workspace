@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./browser": "./src/browser.ts",
-    "./testing/zip": "./src/archive/zip-writer.ts"
+    "./testing/zip": "./src/archive/zip-writer.ts",
+    "./testing/host": "./src/inline-host.ts"
   },
   "scripts": {
     "test": "vitest run --coverage --test-timeout=20000",

@@ -187,6 +187,8 @@ jobs:
       - run: pnpm --filter @workspace/web e2e
       - if: steps.scope.outputs.parity == 'true'
         run: pnpm --filter @workspace/web parity
+      # The import check page: its own build, its policy and no requests, in Chromium and WebKit. Quick, and needs no stack.
+      - run: pnpm --filter @workspace/web e2e:check
       # A failed run keeps its Playwright traces for a few days, so a failure on CI can be read rather than guessed.
       - if: failure()
         uses: actions/upload-artifact@v7

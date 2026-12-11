@@ -23,6 +23,8 @@
     "playwright.bench.config.ts",
     "parity",
     "vite.import.ts",
-    "playwright.parity.config.ts"
+    "playwright.parity.config.ts",
+    "check",
+    "playwright.check.config.ts"
   ]
 }

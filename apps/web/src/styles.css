@@ -299,3 +299,18 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .formula-conflicts .conflict { display: flex; flex-direction: column; gap: 4px; padding: 8px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
 .formula-conflict-notice { margin: 0 0 8px; font-size: 14px; }
 .notice { padding: 6px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, transparent); font-size: 13px; }
+
+/* The import check (docs/design/import-check.md, section 5). No inline styles: its policy allows only our stylesheet. */
+.drop-zone { border: 2px dashed var(--line); border-radius: 12px; padding: 32px 24px; margin: 24px 0; text-align: center; }
+.drop-zone.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.drop-zone .drop-title { font-size: 20px; font-weight: 600; margin: 0 0 4px; }
+.drop-zone label.button { position: relative; display: inline-block; margin-top: 12px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.drop-zone label.button:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.drop-zone input[type="file"] { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
+.check-progress { margin: 24px 0; padding: 24px; border: 1px solid var(--line); border-radius: 12px; }
+.check-progress progress { width: 100%; }
+.check-progress .current-file { overflow-wrap: anywhere; }
+.check-group h3 { margin-bottom: 4px; }
+.check-group.lost h3 { color: var(--warn); }
+.check-group .files { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+.check-page .privacy { margin-top: 48px; }
