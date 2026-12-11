@@ -23,6 +23,15 @@ export const REASONS = {
   "import-output-too-large": fixed("import output is too large", "The export holds more content than one import can keep; this file wasn't read."),
   "import-too-many-cells": fixed("import has too many database cells", "The tables in the export have more cells than one import can take; this one wasn't read."),
 
+  // Archives and the check's own reading (import-check plan, sections 3 and 4).
+  "archive-not-zip": fixed("not a ZIP archive", "This file isn't a ZIP archive the check can open."),
+  "archive-damaged": { text: ({ detail }: { detail: string }) => `damaged archive entry: ${detail}`, plain: "This part of the archive is damaged, so it wasn't read." },
+  "archive-encrypted": fixed("encrypted archive entry", "This file is password-protected inside the archive, so it wasn't read."),
+  "archive-link": fixed("symbolic link in the archive", "This is a link to another file rather than a file, so it wasn't read."),
+  "archive-method": { text: ({ method }: { method: number }) => `compression method ${method} isn't supported`, plain: "This file is compressed in a way the check can't read, so it wasn't read." },
+  "archive-too-many-entries": fixed("archive has too many entries", "The archive holds more files than one import can take; the rest weren't read."),
+  "check-stopped-here": fixed("skipped: the check stopped on this file last time", "The check stopped on this file last time, so it was skipped this time."),
+
   // Whole files that couldn't be read normally.
   "parse-out-of-memory": fixed("ran out of memory", "Reading this file needed too much memory."),
   "parse-crashed": { text: ({ message }: { message: string }) => `parser crashed: ${message}`, plain: "The reader stopped unexpectedly on this file." },

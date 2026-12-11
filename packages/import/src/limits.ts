@@ -36,3 +36,13 @@ export const LIMITS = {
   workerStackMb: 8,
   workerDeadlineMs: 10_000,
 } as const;
+
+/**
+ * How much a host takes on (import-check plan, section 3). A browser can't stop a runaway parse the way a Node worker's
+ * memory limit can, so it reads less, holds less, parses in one worker and never reads attachments.
+ */
+export type SizeProfile = { totalBytes: number; outputBytes: number; workers: number; readAttachments: boolean };
+export const PROFILES = {
+  node: { totalBytes: LIMITS.totalBytes, outputBytes: LIMITS.importOutputCost, workers: 2, readAttachments: true },
+  browser: { totalBytes: 200 * 1024 * 1024, outputBytes: 100 * 1024 * 1024, workers: 1, readAttachments: false },
+} as const satisfies Record<string, SizeProfile>;

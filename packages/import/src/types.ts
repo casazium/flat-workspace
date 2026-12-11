@@ -5,7 +5,13 @@ import type { Property, PropertyType } from "@workspace/schema";
 
 export type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue };
 
-export type ImportInput = { path: string; bytes: Uint8Array }[];
+/**
+ * A file to import: its bytes, or, for a file the host chose not to read (the browser counts attachments by size and
+ * never reads them, import-check plan section 3), only its size. A page or table must be read; an unread one is
+ * reported as not read.
+ */
+export type InputFile = { path: string; bytes: Uint8Array; size?: never } | { path: string; size: number; bytes?: never };
+export type ImportInput = InputFile[];
 
 export type Outcome = "exact" | "approximate" | "skipped" | "failed";
 
@@ -58,7 +64,8 @@ export type ImportDatabase = {
   rows: ImportRow[];
 };
 
-export type ImportAttachment = { id: string; path: string; bytes: number; contentHash: string };
+/** `contentHash` is null for an attachment the host counted by size without reading it. */
+export type ImportAttachment = { id: string; path: string; bytes: number; contentHash: string | null };
 
 export type ImportBundle = {
   readerVersion: string;

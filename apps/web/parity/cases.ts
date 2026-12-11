@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 
 /** Inputs for the parity test: the golden workspaces, and cases written for the places engines differ. */
-export type Case = { id: string; files: { path: string; bytes: Uint8Array }[] };
+export type Case = { id: string; files: { path: string; bytes: Uint8Array }[]; /** Imports cleanly: nothing to fall back on. */ clean?: true };
 
 const FIXTURES = new URL("../../../fixtures/open-formats/", import.meta.url).pathname;
 
@@ -75,4 +75,23 @@ export const ENGINE_CASES: Case[] = [
       text("emphasis.md", `${"*".repeat(2_000)}x${"*".repeat(2_000)}\n`),
     ],
   },
+];
+
+const LONG = 200_000;
+const table = `|${" a |".repeat(300)}\n|${"-|".repeat(300)}\n${"| x |\n".repeat(300)}\n`;
+/**
+ * The importer's adversarial regression inputs (packages/import/src/regressions.test.ts), run through the browser
+ * host (import-check plan, section 3): each must give a reported fallback, as on Node, and never take the tab down.
+ */
+export const ADVERSARIAL_CASES: Case[] = [
+  { id: "many wide tables on one small page", files: [text("t.md", table.repeat(20)), text("ok.md", "fine")] },
+  {
+    id: "a long reference URL and title repeated many times",
+    files: [text("r.md", `[r]: https://e.com/${"a".repeat(LONG)}\n\n${"[r] ".repeat(3_000)}\n`), text("t.md", `[r]: https://e.com "${"t".repeat(LONG)}"\n\n${"[r] ".repeat(3_000)}\n`), text("ok.md", "fine")],
+  },
+  { id: "a long YAML string repeated through aliases", files: [text("y.md", `---\na: &a "${"x".repeat(LONG)}"\nb: [${Array(3_000).fill("*a").join(",")}]\n---\nbody\n`)] },
+  { id: "paths too deep and too long", files: [text(`${"a/".repeat(20_000)}x.md`, "deep"), text(`${"b".repeat(1_025)}.md`, "long"), text(`${"c/".repeat(63)}ok.md`, "fits"), text("ok.md", "fine")] },
+  { id: "one link's URL copied onto many text nodes", files: [text("l.md", `[${"**a** b ".repeat(1_000)}](https://e.com/${"x".repeat(LONG)})\n`), text("ok.md", "fine")] },
+  { id: "prototype keys in front matter", clean: true, files: [text("p.md", "---\n__proto__: {polluted: true}\nm:\n  __proto__: {x: 1}\n---\nbody\n")] },
+  { id: "a file and a folder of the same name", clean: true, files: [text("x.md", "file"), text("x.md/y.md", "child"), text("a.md/x.md", "child"), text("dir:a.md", "x")] },
 ];

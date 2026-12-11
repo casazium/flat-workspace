@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { importFiles as inBrowser, browserHost, checkReport, LIMITS, READER_VERSION, toMarkdown } from "./browser.ts";
+import { importFiles as inBrowser, browserHost, checkDrop, checkReport, LIMITS, READER_VERSION, toMarkdown } from "./browser.ts";
 import { importFiles as inNode } from "./node.ts";
 import { because } from "./reasons.ts";
 import type { ParseJob } from "./types.ts";
@@ -54,6 +54,18 @@ describe("positive", () => {
     expect(typeof toMarkdown).toBe("function");
     expect(READER_VERSION).toBeTruthy();
     expect(LIMITS.workerDeadlineMs).toBeGreaterThan(0);
+  });
+});
+
+describe("positive, the check", () => {
+  it("checks a drop under the browser profile in one worker, journalling and then clearing", async () => {
+    const begun: string[] = [];
+    const record = { begin: (p: string) => begun.push(p), end: () => begun.push("end"), interrupted: () => null };
+    const result = await checkDrop([{ path: "a.md", file: new Blob(["# A"]) }, { path: "p.png", file: new Blob(["png"]) }], { journal: record });
+    expect(result.bundle.pages.map((p) => p.title)).toEqual(["A"]);
+    expect(result.bundle.attachments).toEqual([expect.objectContaining({ path: "p.png", contentHash: null })]);
+    expect(begun).toEqual(["a.md", "a.md", "end"]);
+    expect(made).toHaveLength(1);
   });
 });
 

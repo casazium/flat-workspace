@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./browser": "./src/browser.ts"
+    "./browser": "./src/browser.ts",
+    "./testing/zip": "./src/archive/zip-writer.ts"
   },
   "scripts": {
     "test": "vitest run --coverage --test-timeout=20000",
@@ -16,6 +17,7 @@
     "@noble/hashes": "2.5.0",
     "@workspace/editor": "workspace:*",
     "@workspace/schema": "workspace:*",
+    "fflate": "0.8.4",
     "parse5": "8.1.1",
     "remark-frontmatter": "5.0.0",
     "remark-gfm": "4.0.1",
