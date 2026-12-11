@@ -380,6 +380,16 @@ describe("parseDoc", () => {
       rejects(doc(table), /doc\/0\/0\/0 \(tableCell\): header must be a boolean/);
     });
 
+    it.each([["middle"], ["LEFT"], [1], [""]])("rejects table-cell align %j", (align) => {
+      const table = { type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", attrs: { align }, content: [p()] }] }] };
+      rejects(doc(table), /doc\/0\/0\/0 \(tableCell\): align must be null, left, center or right/);
+    });
+
+    it.each([["left"], ["center"], ["right"], [null]])("accepts table-cell align %j", (align) => {
+      const table = { type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", attrs: { align }, content: [p()] }] }] };
+      expect(parseDoc(doc(table)).firstChild?.firstChild?.firstChild?.attrs["align"]).toBe(align);
+    });
+
     it("accepts a one-cell table and a rectangular 3 x 2 table", () => {
       const cell = { type: "tableCell", content: [p()] };
       const row = (n: number) => ({ type: "tableRow", content: Array.from({ length: n }, () => cell) });

@@ -1,5 +1,5 @@
 import type { Node as PMNode } from "prosemirror-model";
-import { HEADING_LEVELS, MAX_LIST_START, MENTION_KINDS, schema } from "./schema.ts";
+import { HEADING_LEVELS, MAX_LIST_START, MENTION_KINDS, schema, TABLE_ALIGNS } from "./schema.ts";
 import { isSafeUrl } from "./url.ts";
 
 export { isSafeUrl };
@@ -80,6 +80,9 @@ export function checkNodeLocal(node: PMNode, at = node.type.name): void {
       break;
     case "tableCell":
       if (typeof attrs["header"] !== "boolean") throw new DocumentError(`${at}: header must be a boolean`);
+      if (attrs["align"] !== null && !(TABLE_ALIGNS as readonly unknown[]).includes(attrs["align"])) {
+        throw new DocumentError(`${at}: align must be null, left, center or right`);
+      }
       break;
     case "text":
       if (!(node.text as string).isWellFormed()) throw new DocumentError(`${at}: text must be well-formed UTF-16 (no lone surrogates)`);

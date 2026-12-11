@@ -32,6 +32,14 @@ const parseListStart = (raw: string | null): number => {
   return Math.min(Math.max(Number(raw), 1), MAX_LIST_START);
 };
 
+/** How a table column's cells are aligned, when the source said. */
+export const TABLE_ALIGNS = ["left", "center", "right"] as const;
+export type TableAlign = (typeof TABLE_ALIGNS)[number];
+const alignFrom = (dom: unknown): TableAlign | null => {
+  const value = attr(dom, "data-align");
+  return (TABLE_ALIGNS as readonly (string | null)[]).includes(value) ? (value as TableAlign) : null;
+};
+
 const nodes: Record<string, NodeSpec> = {
   doc: { content: "block+" },
 
@@ -195,12 +203,20 @@ const nodes: Record<string, NodeSpec> = {
     toDOM: (): DOMOutputSpec => ["tr", 0],
   },
 
+  // `align` is a column's alignment as an imported table had it (M4 PR 5): null, or left, center or right.
   tableCell: {
     content: "paragraph+",
     isolating: true,
-    attrs: { header: { default: false } },
-    parseDOM: [{ tag: "td" }, { tag: "th", attrs: { header: true } }],
-    toDOM: (node): DOMOutputSpec => [node.attrs["header"] === true ? "th" : "td", 0],
+    attrs: { header: { default: false }, align: { default: null as TableAlign | null } },
+    parseDOM: [
+      { tag: "td", getAttrs: (dom) => ({ header: false, align: alignFrom(dom) }) },
+      { tag: "th", getAttrs: (dom) => ({ header: true, align: alignFrom(dom) }) },
+    ],
+    toDOM: (node): DOMOutputSpec => {
+      const tag = node.attrs["header"] === true ? "th" : "td";
+      const align = node.attrs["align"] as TableAlign | null;
+      return align === null ? [tag, 0] : [tag, { "data-align": align, style: `text-align: ${align}` }, 0];
+    },
   },
 
   pageLink: {

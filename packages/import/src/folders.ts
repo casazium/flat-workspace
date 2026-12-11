@@ -36,6 +36,29 @@ function keysOf(pages: readonly ImportPage[]): string[] {
   return keys.filter((key) => !(key.toLowerCase() === "title" && pages.every((p) => p.properties[key] === undefined || cellText(p.properties[key]) === p.title)));
 }
 
+/**
+ * A key whose values are YAML lists of plain values on every page that has it, at least one with something in it,
+ * becomes a multi-select (M4 PR 5): each page's items, as option names. Null when the key isn't one.
+ */
+function listsOf(pages: readonly ImportPage[], key: string): string[][] | null {
+  const out: string[][] = [];
+  let any = false;
+  for (const page of pages) {
+    const value = page.properties[key]?.value ?? null;
+    if (value === null) {
+      out.push([]);
+      continue;
+    }
+    if (!Array.isArray(value) || value.some((v) => v === null || typeof v === "object")) return null;
+    const names = value.map((v) => clean(String(v)).trim()).filter((v) => v !== "");
+    // An option name with ", " in it would read back as two, so such a list stays text.
+    if (names.some((name) => name.includes(", "))) return null;
+    if (names.length > 0) any = true;
+    out.push(names);
+  }
+  return any ? out : null;
+}
+
 function qualifies(pages: readonly ImportPage[]): boolean {
   if (pages.length < MIN_FOLDER_ROWS) return false;
   if (pages.some((p) => Object.keys(p.properties).length === 0)) return false;
@@ -61,16 +84,21 @@ export function folderDatabases(bundle: Pick<ImportBundle, "pages" | "databases"
     const cells = pages.map((p) => keys.map((key) => cellText(p.properties[key])));
     const inferred = keys.map((key, c) => inferColumn(key, cells.map((row) => row[c]!)));
     const optionId = (column: number) => (value: string) => idOf("opt", folder.path, column, value);
-    const columns: ImportColumn[] = inferred.map((inf, c) => ({
-      property: propertyFor(idOf("p", folder.path, c), keys[c]!, inf, optionId(c)),
-      confidence: inf.confidence,
-      candidates: inf.candidates,
-      ...(inf.note ? { note: inf.note } : {}),
-    }));
+    const lists = keys.map((key) => listsOf(pages, key));
+    const columns: ImportColumn[] = inferred.map((inf, c) => {
+      const list = lists[c];
+      if (list) {
+        const options = [...new Set(list.flat())].map((name) => ({ id: optionId(c)(name), name }));
+        return { property: { id: idOf("p", folder.path, c), name: clean(keys[c]!), version: 0, deletedAt: null, type: "multiSelect", options }, confidence: "certain", candidates: [] };
+      }
+      return { property: propertyFor(idOf("p", folder.path, c), keys[c]!, inf, optionId(c)), confidence: inf.confidence, candidates: inf.candidates, ...(inf.note ? { note: inf.note } : {}) };
+    });
     const rows: ImportRow[] = pages.map((page, r) => ({
       id: page.id,
       raw: cells[r]!,
       values: inferred.map((inf, c): JsonValue | null => {
+        const list = lists[c]?.[r];
+        if (list) return list.length === 0 ? null : [...new Set(list)].map(optionId(c));
         const cell = cells[r]![c]!;
         if (cell === "") return null;
         return inf.type === "select" ? optionId(c)(cell) : inf.convert(cell);

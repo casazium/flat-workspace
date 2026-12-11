@@ -1,0 +1,26 @@
+{
+  "pages": {
+    "notes.md": {
+      "title": "Notes",
+      "parent": null,
+      "outline": [
+        "h1 Notes",
+        "p First the second note[1], then the first[2], then the second again[1].",
+        "h2 Notes",
+        "ol 1",
+        "  li",
+        "    p Note B.",
+        "    p With a second paragraph.",
+        "  li",
+        "    p Note A, which points at [3].",
+        "  li",
+        "    p Note C, reached only from A.",
+        "  li",
+        "    p Nothing refers to this."
+      ]
+    }
+  },
+  "approximate": {
+    "footnoteDefinition": 1
+  }
+}

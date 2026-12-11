@@ -158,10 +158,60 @@ describe("readers and builder", () => {
       expect(JSON.stringify(doc)).not.toContain("evil");
     });
 
-    it("keeps Markdown raw HTML only as inert text", () => {
-      const { doc } = docOf(md('<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n'));
-      expect(types(doc)).toEqual(["paragraph", "paragraph"]);
-      expect(doc.content![0]!.content![0]).toEqual({ type: "text", text: "<script>alert(1)</script>" });
+    it("reads Markdown raw HTML as the HTML reader does: a script is dropped and reported, no handler is kept", () => {
+      const { doc, items } = docOf(md('<script>alert(1)</script>\n\n<img src=x onerror=alert(1)>\n\nan <img src="https://e.com/a.png" onerror=alert(2)> inline\n'));
+      expect(JSON.stringify(doc)).not.toContain("alert");
+      expect(items.find((i) => i.construct === "script")).toMatchObject({ outcome: "skipped", code: "element-dropped" });
+      expect(items.filter((i) => i.construct === "html" && i.outcome === "approximate").map((i) => i.code)).toContain("raw-html-changed");
+      expect(types(doc)).toContain("image");
+    });
+
+    it("numbers a footnote defined twice once, and reports the second definition", () => {
+      const { doc, items } = docOf(md("A[^a].\n\n[^a]: one\n\n[^a]: two\n"));
+      expect(flat(doc)).toContain("A[1].");
+      expect(flat(doc)).toContain("one");
+      expect(items.find((i) => i.construct === "footnoteDefinition" && i.outcome === "approximate")?.code).toBe("definition-repeated");
+    });
+
+    it("keeps a quote whose marker has text after it on the same line, or names an unknown kind, as a quote", () => {
+      expect(types(docOf(md("> [!NOTE] same line\n")).doc)).toEqual(["quote"]);
+      expect(types(docOf(md("> [!NOTES]\n> x\n")).doc)).toEqual(["quote"]);
+      expect(types(docOf(md("> **[!NOTE]**\n> x\n")).doc)).toEqual(["quote"]);
+    });
+
+    it("reads a container nested in one of its own kind, and Markdown between, into the outer one", () => {
+      const { doc } = docOf(md("<details>\n\nouter\n\n<details>\n\ninner\n\n</details>\n\n</details>\n\nafter\n"));
+      expect(types(doc)).toEqual(["toggle", "paragraph"]);
+      expect(types(doc.content![0]!)).toEqual(["paragraph", "paragraph", "toggle"]);
+      expect(flat(doc.content![0]!.content![2]!)).toContain("inner");
+      expect(JSON.stringify(doc)).not.toContain("</details>");
+    });
+
+    it("leaves a container closed on its own line alone, even with a stray closing tag later", () => {
+      const { doc } = docOf(md("<details><summary>A</summary>in</details>\n\nbetween\n\n</details>\n"));
+      expect(types(doc)).toEqual(["toggle", "paragraph"]);
+      expect(flat(doc.content![1]!)).toContain("between");
+    });
+
+    it("drops a hard line break right after an alert's marker", () => {
+      const { doc } = docOf(md("> [!NOTE]\\\n> text\n"));
+      expect(types(doc)).toEqual(["callout"]);
+      expect(doc.content![0]!.content![0]!.content![0]).toEqual({ type: "text", text: "text" });
+    });
+
+    it("reads <br/> as a line break and an <img> with no source as text", () => {
+      expect(JSON.stringify(docOf(md("a<br/>b\n")).doc)).toContain("hardBreak");
+      const { doc, items } = docOf(md('a <img alt="no source"> b\n'));
+      expect(flat(doc)).toContain('<img alt="no source">');
+      expect(items.find((i) => i.construct === "html")?.code).toBe("raw-html");
+    });
+
+    it("keeps inline HTML it can't pair or read as text, and an unclosed container as its own block", () => {
+      const { doc, items } = docOf(md("a <b>never closed and <sup>2</sup>\n\n<details>\n\nno end\n"));
+      expect(flat(doc)).toContain("<b>never closed");
+      expect(flat(doc)).toContain("<sup>2</sup>");
+      expect(items.filter((i) => i.construct === "html" && i.code === "raw-html").reduce((n, i) => n + i.count, 0)).toBe(3);
+      expect(types(doc)).toEqual(["paragraph", "toggle", "paragraph"]);
     });
 
     it("refuses Markdown that would overflow or go quadratic, before parsing", () => {
@@ -259,7 +309,8 @@ describe("readers and builder", () => {
       ["bold across a hard break", "**a  \nb**\n", "paragraph"],
       ["nested identical marks", "**a **b** c**\n", "paragraph"],
       ["an empty link", "[](https://e.com)\n", "paragraph"],
-      ["an empty image", "![](https://e.com/a.png)\n", "paragraph"],
+      ["an empty image", "![](https://e.com/a.png)\n", "image"],
+      ["an empty image with a mailto address", "![](mailto:a@e.com)\n", "paragraph"],
       ["an empty heading", "#\n", "heading"],
       ["an empty quote", ">\n", "quote"],
       ["an empty code block", "```\n```\n", "code"],
@@ -397,7 +448,7 @@ describe("readers and builder", () => {
       expect(flat(docOf(html("<select><option>one</option></select>")).doc)).toContain("one");
       expect(flat(docOf(html('<img alt="only alt">')).doc)).toContain("only alt");
       expect(flat(docOf(html('<a href="https://e.com"><img alt="in link"></a>')).doc)).toContain("in link");
-      expect(types(docOf(html('<a href="https://e.com"><img src="https://e.com/a.png"></a>')).doc)).toEqual(["paragraph"]);
+      expect(types(docOf(html('<a href="https://e.com"><img src="https://e.com/a.png"></a>')).doc)).toEqual(["image", "paragraph"]);
     });
 
     it("reports hidden content and styling once per file", () => {

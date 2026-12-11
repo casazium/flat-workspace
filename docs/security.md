@@ -21,6 +21,18 @@ This page is for workspace owners and the people who review our product for them
 - **Imports write as the member who imports.** Only members can import, and only where they can add pages. Every batch goes through the same access checks as their own edits, so an import stops when they lose access or someone cancels it. The uploaded export is kept only while the import runs, counted against the workspace's storage, and deleted when it ends. The member who started an import, and the workspace's owners and admins, can see it; nobody else can tell it exists. Importing an export again never overwrites what someone changed in the workspace since: a page edited since is left as it is, and so is a cell changed since. Pages it does update are changed through the same connection an editor uses, as the member importing, with a pass that opens only that page.
 - **Read-only links** need no account, and show a page's text only, never a database's rows. A viewer sees the page live but sees nobody's presence, and nobody sees theirs. Links can be revoked one by one, or turned off for the whole workspace by an owner or admin. A link lasts as long as its maker's membership: when they leave, are removed or become a guest, their links stop working, unless the owner or admin removing them chooses to keep them.
 
+## Uploads and imports
+
+What the workspace accepts, where it keeps it, and what an imported file can and can't do.
+
+- **Who can upload.** People who can edit a page can add images and files to it: members, and guests with edit access to it. Only members can import, and an import writes as them, through the same checks as their own edits.
+- **How much.** A file is at most 25 MB, and a workspace holds 2 GB of files unless its operator sets another limit; the same file uploaded twice counts once. An export to import is at most 500 MB and 5,000 files. It counts against the same storage while the import runs, and is deleted when the import ends, whether it finished, failed or was cancelled.
+- **Where files live.** On the server's disk, under a folder per workspace named by a hash of the workspace, by each file's content hash. Workspaces never share a stored file, so one can't learn what another holds. Files no page uses any more are deleted by a daily sweep.
+- **What an uploaded file can do.** Nothing as our site. Images are shown only when their content is PNG, JPEG, GIF or WebP, whatever their name says. Every other file, SVG and HTML included, is only ever downloaded, with headers that stop the browser running it or guessing its type.
+- **What an imported page can carry.** Only what our pages can hold. HTML, and HTML inside a Markdown file, is read element by element into our own blocks: scripts, styles, frames, embedded objects, SVG, forms' hidden values, event handlers and comments are dropped, and the import's report counts each one. Links keep only http, https and mailto addresses; a link to anything else stays as text.
+- **Images on the web.** An imported page can show an image by its web address, as one pasted into the editor can. Our servers never fetch it, during the import or after; a reader's browser does, with no referrer, so the image's host doesn't learn which page showed it. It does learn that someone opened a page with that image, as with any web page. Images inside the export are copied in and served by us.
+- **Importing again** never overwrites what someone changed in the workspace since (see above), and changes a page's text only through the same connection an editor uses, with a pass that opens that one page.
+
 ## What removing access does
 
 When you remove someone from a workspace, stop a share, lower someone from edit to view, revoke a link or turn links off:

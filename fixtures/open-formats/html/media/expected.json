@@ -1,0 +1,46 @@
+{
+  "pages": {
+    "index.html": {
+      "title": "Media",
+      "parent": null,
+      "outline": [
+        "image files/logo.png alt=Logo",
+        "image https://example.com/photo.jpg alt=Photo",
+        "p Text with",
+        "image files/logo.png alt=inline",
+        "p  an image inside.",
+        "image files/logo.png alt=Linked",
+        "p (link: https://example.com)",
+        "p Embedded",
+        "file report.pdf",
+        "pagelink other.html",
+        "p See @other.html for more, or @other.html this one.",
+        "table",
+        "  tr",
+        "    th left",
+        "      p Item",
+        "    th right",
+        "      p Cost",
+        "  tr",
+        "    td left",
+        "      p Tea",
+        "    td right",
+        "      p 4"
+      ]
+    },
+    "other.html": {
+      "title": "Other page",
+      "parent": null,
+      "outline": [
+        "p Back to @index.html."
+      ]
+    }
+  },
+  "approximate": {
+    "image": 2,
+    "link": 2
+  },
+  "skipped": {
+    "image": 1
+  }
+}

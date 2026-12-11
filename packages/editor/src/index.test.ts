@@ -30,6 +30,7 @@ describe("package entry point", () => {
           "replaceBody",
           "schema",
           "schemaFingerprint",
+          "TABLE_ALIGNS",
           "yDocToDoc",
         ].sort(),
       );
@@ -66,6 +67,7 @@ describe("package entry point", () => {
     it("exposes the exact constant values", () => {
       expect(editor.BODY).toBe("body");
       expect(editor.HEADING_LEVELS).toEqual([1, 2, 3]);
+      expect(editor.TABLE_ALIGNS).toEqual(["left", "center", "right"]);
       expect(editor.MENTION_KINDS).toEqual(["user", "page", "date"]);
     });
 

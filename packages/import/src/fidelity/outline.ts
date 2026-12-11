@@ -33,7 +33,7 @@ function lines(node: ProseMirrorJson, names: ReadonlyMap<string, string>, indent
     case "divider":
       return [`${indent}hr`];
     case "image":
-      return [`${indent}image ${names.get(String(a["attachmentId"])) ?? "?"} alt=${String(a["alt"] ?? "")}`.trimEnd()];
+      return [`${indent}image ${a["url"] ? String(a["url"]) : (names.get(String(a["attachmentId"])) ?? "?")} alt=${String(a["alt"] ?? "")}`.trimEnd()];
     case "file":
       return [`${indent}file ${String(a["name"])}`];
     case "pageLink":
@@ -49,7 +49,9 @@ function lines(node: ProseMirrorJson, names: ReadonlyMap<string, string>, indent
     case "tableRow":
       return [`${indent}tr`, ...nested()];
     case "tableCell":
-      return [`${indent}${a["header"] === true ? "th" : "td"}`, ...nested()];
+      return [`${indent}${a["header"] === true ? "th" : "td"}${a["align"] ? ` ${String(a["align"])}` : ""}`, ...nested()];
+    case "callout":
+      return [`${indent}callout${a["icon"] ? ` ${String(a["icon"])}` : ""}`, ...nested()];
     default:
       return [`${indent}${node.type}`, ...nested()];
   }

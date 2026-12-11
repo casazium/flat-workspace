@@ -157,9 +157,16 @@ const cellsOf = async (databaseId: string) => {
     `SELECT p.title, v.cells FROM app.row_values v JOIN app.page p ON p.id = v.id WHERE v.database_id = $1 ORDER BY p.sort_key COLLATE "C"`,
     [databaseId],
   );
-  const props = await pool.query<{ property: { id: string; name: string } }>("SELECT property FROM app.database_property WHERE database_id = $1", [databaseId]);
-  const names = new Map(props.rows.map((p) => [p.property.id, p.property.name]));
-  return found.rows.map((r) => ({ title: r.title, ...Object.fromEntries(Object.entries(r.cells).map(([k, v]) => [names.get(k) ?? k, v])) }));
+  const props = await pool.query<{ property: { id: string; name: string; options?: { id: string; name: string }[] } }>("SELECT property FROM app.database_property WHERE database_id = $1", [databaseId]);
+  const byId = new Map(props.rows.map((p) => [p.property.id, p.property]));
+  // Select and multi-select cells as their options' names, so a test reads what a person sees.
+  const shown = (k: string, v: unknown) => {
+    const options = byId.get(k)?.options;
+    if (!options) return v;
+    const name = (id: unknown) => options.find((o) => o.id === id)?.name ?? "?";
+    return Array.isArray(v) ? v.map(name) : name(v);
+  };
+  return found.rows.map((r) => ({ title: r.title, ...Object.fromEntries(Object.entries(r.cells).map(([k, v]) => [byId.get(k)?.name ?? k, shown(k, v)])) }));
 };
 
 /** Edits a page's body as `b`, through the page service, as their editor would. */
@@ -275,8 +282,8 @@ describe("positive", () => {
   it("imports a folder of pages sharing front matter as a database, and updates its rows' cells and bodies later", async () => {
     const w = await workspace();
     const folder: Files = {
-      "Books/dune.md": "---\nauthor: Herbert\nyear: 1965\n---\n# Dune\n\nSand.",
-      "Books/emma.md": "---\nauthor: Austen\nyear: 1815\n---\n# Emma\n\nMatchmaking.",
+      "Books/dune.md": "---\nauthor: Herbert\nyear: 1965\ntags: [classic, sf]\n---\n# Dune\n\nSand.",
+      "Books/emma.md": "---\nauthor: Austen\nyear: 1815\ntags: [classic]\n---\n# Emma\n\nMatchmaking.",
       "Welcome.md": "# Welcome",
     };
     const { id, preview } = await ready(w.member, folder);
@@ -287,15 +294,15 @@ describe("positive", () => {
     const books = await page(w.id, "Books");
     expect(books.kind).toBe("database");
     expect(await cellsOf(books.id)).toEqual([
-      { title: "Dune", author: "Herbert", year: 1965 },
-      { title: "Emma", author: "Austen", year: 1815 },
+      { title: "Dune", author: "Herbert", year: 1965, tags: ["classic", "sf"] },
+      { title: "Emma", author: "Austen", year: 1815, tags: ["classic"] },
     ]);
     const dune = await page(w.id, "Dune");
     expect(dune.kind).toBe("row");
     expect(await textOf(dune.id)).toBe("Dune\nSand.");
-    const again = await imported(w.member, { ...folder, "Books/dune.md": "---\nauthor: F. Herbert\nyear: 1965\n---\n# Dune\n\nMore sand." });
+    const again = await imported(w.member, { ...folder, "Books/dune.md": "---\nauthor: F. Herbert\nyear: 1965\ntags: [sf, classic]\n---\n# Dune\n\nMore sand." });
     expect(again["result"]).toMatchObject({ updated: { pages: 1, rows: 1 }, unchanged: 2 });
-    expect((await cellsOf(books.id))[0]).toEqual({ title: "Dune", author: "F. Herbert", year: 1965 });
+    expect((await cellsOf(books.id))[0]).toEqual({ title: "Dune", author: "F. Herbert", year: 1965, tags: ["sf", "classic"] });
     expect(await textOf(dune.id)).toBe("Dune\nMore sand.");
   });
 

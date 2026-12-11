@@ -7,6 +7,29 @@
     "text": 1,
     "thematicBreak": 1
   },
+  "markdown/callouts": {
+    "blockquote": 1,
+    "heading": 1,
+    "list": 1,
+    "listItem": 1,
+    "paragraph": 1,
+    "text": 1
+  },
+  "markdown/folder-database": {
+    "folder": 1,
+    "heading": 1,
+    "link": 1,
+    "paragraph": 1,
+    "text": 1,
+    "yaml": 1
+  },
+  "markdown/footnotes": {
+    "footnoteDefinition": 0.875,
+    "footnoteReference": 1,
+    "heading": 1,
+    "paragraph": 1,
+    "text": 1
+  },
   "markdown/frontmatter": {
     "heading": 1,
     "paragraph": 1,
@@ -30,7 +53,7 @@
     "definition": 0.8333,
     "folder": 1,
     "heading": 1,
-    "image": 0.625,
+    "image": 0.75,
     "link": 0.5909,
     "paragraph": 1,
     "text": 1
@@ -44,15 +67,26 @@
   },
   "markdown/raw-and-notes": {
     "code": 0.5,
-    "footnoteDefinition": 0.5,
-    "footnoteReference": 0.5,
-    "html": 0.5,
+    "footnoteDefinition": 1,
+    "footnoteReference": 1,
+    "html": 0.875,
+    "paragraph": 1,
+    "script": 0,
+    "text": 1
+  },
+  "markdown/raw-html": {
+    "attachment": 1,
+    "comment": 0,
+    "emphasis": 1,
+    "heading": 1,
+    "html": 0.9231,
+    "image": 0.75,
     "paragraph": 1,
     "text": 1
   },
   "markdown/tables": {
     "strong": 1,
-    "table": 0.75,
+    "table": 1,
     "tableCell": 1,
     "tableRow": 1,
     "text": 1
@@ -120,6 +154,18 @@
     "ol": 1,
     "title": 1,
     "ul": 0.9
+  },
+  "html/media": {
+    "attachment": 1,
+    "image": 0.6,
+    "link": 0.8333,
+    "p": 1,
+    "table": 1,
+    "tbody": 1,
+    "td": 1,
+    "th": 1,
+    "title": 1,
+    "tr": 1
   },
   "html/tables": {
     "caption": 0.5,

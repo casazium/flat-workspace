@@ -66,7 +66,7 @@ export const REASONS = {
   "image-title": fixed("image title or link kept as text", "An image's title or link was kept as text."),
   "image-moved": fixed("image moved out of its text", "An image inside a paragraph was moved to its own line."),
   "image-in-table": fixed("tables hold only text; image kept as a reference", "Table cells hold only text, so an image in a table became a link to it."),
-  "image-remote": fixed("remote images aren't fetched", "An image on the web was kept as a link, not copied in."),
+  "image-remote": fixed("image address isn't http or https", "An image whose address isn't a web address was kept as a link."),
   "image-missing": fixed("image file not found", "An image the page refers to isn't in the export."),
 
   // Front matter.
@@ -83,12 +83,12 @@ export const REASONS = {
   "kept-as-text-too-deep": fixed("nested too deeply; kept as text", "Content nested very deeply was kept as plain text."),
   "reference-undefined": fixed("reference has no definition", "A link or image refers to a definition that doesn't exist, so it was kept as text."),
   "raw-html": fixed("raw HTML kept as text", "HTML inside a Markdown page was kept as text."),
-  "footnote": fixed("footnote kept as text", "Footnotes were kept as text."),
+  "raw-html-changed": fixed("raw HTML read with changes", "HTML inside a Markdown page was read, but not all of it could be kept as it was."),
+  "footnote-unused": fixed("footnote nothing refers to", "A footnote nothing in the text refers to was kept at the end of the page's notes."),
   "unknown-construct": fixed("unknown construct kept as text", "Something we don't recognize was kept as text."),
   "heading-level": { text: ({ level }: { level: number }) => `level ${level} became level 3`, plain: "Headings deeper than three levels became level-3 headings." },
   "code-fence-info": fixed("code fence info after the language isn't stored", "Extra settings on a code block, after its language, were left out."),
   "list-split": fixed("list with tasks was split or lost its numbers", "A list mixing to-dos with other items was split, or lost its numbering."),
-  "table-alignment": fixed("column alignment isn't stored", "Table column alignment was left out."),
   "definition-unused": fixed("unused reference definition kept as text", "A link definition nothing uses was kept as text."),
   "definition-repeated": fixed("repeated reference definition kept as text", "A link definition given twice was kept as text."),
 
@@ -102,6 +102,7 @@ export const REASONS = {
   "noscript": fixed("noscript content kept", "Content meant for browsers without scripts was kept."),
   "code-block-text": fixed("code blocks hold only text", "Formatting inside a code block was left out."),
 
+  "highlight-as-bold": fixed("highlighted text became bold", "Highlighted text became bold, since pages have no highlight."),
   "unknown-element": fixed("unknown element; its content is kept", "An HTML element we don't recognize was dropped, but its content was kept."),
   "anchor-without-href": fixed("anchor without href kept as text", "A link with no destination was kept as text."),
   "image-no-source": fixed("image has no source", "An image with no file was kept as its description."),
