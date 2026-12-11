@@ -1,4 +1,4 @@
-import { percentExact, type CheckReport, type FormatScores, type Ignored, type Progress, type Published } from "@workspace/import/browser";
+import { percentExact, type CheckReport, type FormatScores, type Ignored, type Progress, type Published } from "@workspace/import/screen";
 
 /**
  * What the import check page shows (docs/design/import-check.md, section 5), worked out apart from React so each rule

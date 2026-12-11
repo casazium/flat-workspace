@@ -23,6 +23,8 @@ const userId = async (email: string) => (await sql<{ id: string }>(`SELECT id FR
 /** IndexedDB's databases on this page's origin: page copies (fw1:) and synced rows (fw-rows:). */
 const databases = (page: Page) => page.evaluate(async () => (await indexedDB.databases()).map((d) => d.name ?? "").sort());
 const sidebar = (page: Page) => page.getByRole("navigation", { name: "Pages" });
+/** The sidebar's links to pages, without the footer's links to screens such as Import (M4 PR 3). */
+const pageLinks = (page: Page) => sidebar(page).locator('a[href^="/p/"]');
 
 test.afterEach(closeContexts);
 
@@ -31,7 +33,7 @@ test.describe("positive", () => {
     const { invite } = newWorkspace();
     const a = await signIn(browser, invite, "Ada");
     const b = await signIn(browser, invite, "Grace");
-    await expect(sidebar(b.page).getByRole("link")).toHaveCount(0);
+    await expect(pageLinks(b.page)).toHaveCount(0);
     await newPage(a.page);
     await expect(sidebar(b.page).getByRole("link", { name: "Untitled" })).toBeVisible();
     await a.page.getByLabel("Page title").fill("Roadmap");
@@ -84,7 +86,7 @@ test.describe("edge cases", () => {
     await a.page.getByLabel("Your name").fill("Grace");
     await a.page.getByRole("button", { name: "Join" }).click();
     await expect(sidebar(a.page)).toContainText("Second Lab");
-    await expect(sidebar(a.page).getByRole("link")).toHaveCount(0);
+    await expect(pageLinks(a.page)).toHaveCount(0);
     const grace = await userId(email);
     await expect.poll(async () => (await databases(a.page)).filter((n) => n.startsWith("fw-rows:"))).toEqual([expect.stringMatching(new RegExp(`^fw-rows:${grace}:`))]);
   });

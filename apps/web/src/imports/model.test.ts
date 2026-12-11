@@ -1,0 +1,169 @@
+import { describe, expect, it } from "vitest";
+import type { JobView, PreviewColumn, PreviewDatabase } from "./client.ts";
+import { bytes, columnOptions, destinationLine, initialChoices, leftLabel, madeLine, needsLook, progressLine, READING_LABELS, sampleAs, sourceKeyOf, TYPE_LABELS } from "./model.ts";
+
+/** What the import screen shows (M4 PR 3; decision 0062). */
+
+const column = (over: Partial<PreviewColumn> = {}): PreviewColumn => ({ index: 1, name: "Price", type: "text", confidence: "certain", candidates: [], readings: [], samples: [], ...over });
+const database = (over: Partial<PreviewDatabase> = {}): PreviewDatabase => ({
+  id: "d1",
+  path: "t.csv",
+  name: "t",
+  rows: 2,
+  columns: [column({ index: 0, name: "Name" }), column({ index: 1, type: "number" }), column({ index: 2, name: "Note" })],
+  choice: { title: 0, columns: ["inferred", "inferred", "text"] },
+  refused: null,
+  ...over,
+});
+const job = (over: Partial<JobView> = {}): JobView => ({
+  id: "j_1",
+  mine: true,
+  state: "uploading",
+  destination: "top",
+  parentId: null,
+  sourceKey: "Export",
+  problem: null,
+  files: { count: 1, bytes: 2048, received: 1024, incomplete: [] },
+  progress: { batches: null, done: 0 },
+  preview: null,
+  result: null,
+  createdAt: "",
+  finishedAt: null,
+  ...over,
+});
+
+describe("positive", () => {
+  it("names an export by its ZIP, its one folder, or its first telling file", () => {
+    expect(sourceKeyOf(["Team export.zip"])).toBe("Team export");
+    expect(sourceKeyOf(["Team/a.md", "Team/b/c.csv"])).toBe("Team");
+    expect(sourceKeyOf(["index.md", "plan.md", "costs.csv"])).toBe("costs");
+    expect(sourceKeyOf(["notes.md"])).toBe("notes");
+  });
+
+  it("offers a column as found, as text, and each reading that fits it", () => {
+    expect(columnOptions(column({ type: "text", readings: ["number-comma", "date-dmy"] }))).toEqual([
+      { value: "text", label: "Text (as found)" },
+      { value: "number-comma", label: READING_LABELS["number-comma"] },
+      { value: "date-dmy", label: READING_LABELS["date-dmy"] },
+    ]);
+    expect(columnOptions(column({ type: "number", readings: ["number-comma"] }))).toEqual([
+      { value: "number", label: "Number (as found)" },
+      { value: "text", label: "Text, as written" },
+      { value: "number-comma", label: READING_LABELS["number-comma"] },
+    ]);
+  });
+
+  it("shows a sample as the chosen reading makes it", () => {
+    const c = column({ type: "text" });
+    expect(sampleAs(c, "number-comma", "1.234,50 €")).toBe("1,234.5");
+    expect(sampleAs(c, "date-dmy", "25/12/2024")).toBe("2024-12-25");
+    expect(sampleAs(c, "number", "n/a")).toBe("(empty)");
+    expect(sampleAs(c, "text", "as is")).toBe("as is");
+  });
+
+  it("points at a column the readers weren't sure of, or that reads another way", () => {
+    expect(needsLook(column())).toBe(false);
+    expect(needsLook(column({ confidence: "needs-confirmation" }))).toBe(true);
+    expect(needsLook(column({ readings: ["date-dmy"] }))).toBe(true);
+  });
+
+  it("starts from the server's defaults, each column as found or as text", () => {
+    expect(initialChoices([database()])).toEqual({ d1: { title: 0, columns: { 0: "text", 1: "number", 2: "text" } } });
+  });
+
+  it("says where a job is, in each state", () => {
+    expect(progressLine(job())).toBe("Uploaded 1.0 KB of 2.0 KB");
+    expect(progressLine(job({ state: "reading" }))).toBe("Reading your export…");
+    expect(progressLine(job({ state: "ready" }))).toMatch(/start the import/);
+    expect(progressLine(job({ state: "writing", progress: { batches: 12, done: 3 } }))).toBe("Writing part 4 of 12");
+    expect(progressLine(job({ state: "done" }))).toBe("Imported.");
+    expect(progressLine(job({ state: "failed" }))).toBe("The import stopped.");
+    expect(progressLine(job({ state: "cancelled" }))).toBe("The import was cancelled.");
+  });
+
+  it("counts what was made in a sentence", () => {
+    expect(madeLine({ pages: 3, databases: 1, rows: 20, attachments: 2 })).toBe("3 pages, 1 database with 20 rows and 2 files");
+    expect(madeLine({ pages: 1, databases: 2, rows: 1, attachments: 1 })).toBe("1 page, 2 databases with 1 row and 1 file");
+  });
+
+  it("says where the import goes", () => {
+    expect(destinationLine({ destination: "top", parentId: null }, () => undefined)).toBe("at the top level of the workspace");
+    expect(destinationLine({ destination: "private", parentId: null }, () => undefined)).toBe("in your Private pages");
+    expect(destinationLine({ destination: "page", parentId: "p1" }, () => "Projects")).toBe("under “Projects”");
+  });
+
+  it("sizes uploads in bytes, KB, MB and GB", () => {
+    expect(bytes(0)).toBe("0 bytes");
+    expect(bytes(1)).toBe("1 byte");
+    expect(bytes(1023)).toBe("1,023 bytes");
+    expect(bytes(1536)).toBe("1.5 KB");
+    expect(bytes(20 * 1024 * 1024)).toBe("20 MB");
+    expect(bytes(3 * 1024 ** 3)).toBe("3.0 GB");
+    expect(bytes(5000 * 1024 ** 3)).toBe("5000 GB");
+  });
+
+  it("labels what wasn't imported and every type", () => {
+    expect(["page", "database", "attachment"].map((w) => leftLabel(w as "page"))).toEqual(["Page", "Table", "File"]);
+    expect(Object.keys(TYPE_LABELS)).toContain("multiSelect");
+  });
+});
+
+describe("negative", () => {
+  it("shows a sample that doesn't fit a reading as such, never as a wrong value", () => {
+    expect(sampleAs(column(), "number", "lots")).toBe("(doesn't fit)");
+    expect(sampleAs(column(), "date-mdy", "25/12/2024")).toBe("(doesn't fit)");
+  });
+
+  it("names a type it doesn't know by its own name", () => {
+    expect(columnOptions(column({ type: "mystery" }))[0]).toEqual({ value: "mystery", label: "mystery (as found)" });
+  });
+
+  it("leaves out a refused database's choices", () => {
+    expect(initialChoices([database({ refused: "too many rows" })])).toEqual({});
+  });
+
+  it("says “under a page” for a page it can't name", () => {
+    expect(destinationLine({ destination: "page", parentId: "gone" }, () => undefined)).toBe("under a page");
+    expect(destinationLine({ destination: "page", parentId: "p1" }, () => "")).toBe("under a page");
+    expect(destinationLine({ destination: "page", parentId: null }, () => "x")).toBe("under a page");
+  });
+});
+
+describe("edge cases", () => {
+  it("names an export of no files, of generic names only, and of mixed folders", () => {
+    expect(sourceKeyOf([])).toBe("");
+    expect(sourceKeyOf(["index.md", "README.md"])).toBe("Import");
+    expect(sourceKeyOf(["a/x.md", "b/y.md"])).toBe("x");
+    expect(sourceKeyOf(["a/x.md", "top.md"])).toBe("top");
+    expect(sourceKeyOf(["Archive.ZIP"])).toBe("Archive");
+    expect(sourceKeyOf(["one.zip", "two.zip"])).toBe("one");
+    expect(sourceKeyOf(["Ünïcode 日本/a.md"])).toBe("Ünïcode 日本");
+  });
+
+  it("doesn't repeat text for a text column, nor list text twice from readings", () => {
+    expect(columnOptions(column({ type: "text", readings: ["text"] })).map((o) => o.value)).toEqual(["text"]);
+    const { readings: _none, ...bare } = column();
+    expect(columnOptions(bare).map((o) => o.value)).toEqual(["text"]);
+  });
+
+  it("writes large and fractional sample numbers in full", () => {
+    expect(sampleAs(column(), "number", "123,456,789,012.125")).toBe("123,456,789,012.125");
+  });
+
+  it("keeps a database's default without a choice for a column, as found", () => {
+    expect(initialChoices([database({ choice: { title: null, columns: [] } })])).toEqual({ d1: { title: null, columns: { 0: "text", 1: "number", 2: "text" } } });
+    expect(initialChoices([database({ choice: { title: null, columns: ["inferred", "number-comma", "inferred"] } })])["d1"]!.columns).toEqual({ 0: "text", 1: "number-comma", 2: "text" });
+  });
+
+  it("shows the first and last parts of a write, and a write not yet counted", () => {
+    expect(progressLine(job({ state: "writing", progress: { batches: null, done: 0 } }))).toBe("Writing…");
+    expect(progressLine(job({ state: "writing", progress: { batches: 0, done: 0 } }))).toBe("Writing…");
+    expect(progressLine(job({ state: "writing", progress: { batches: 1, done: 0 } }))).toBe("Writing part 1 of 1");
+    expect(progressLine(job({ state: "writing", progress: { batches: 3, done: 3 } }))).toBe("Writing part 3 of 3");
+    expect(progressLine(job({ state: "writing", progress: { batches: 1200, done: 999 } }))).toBe("Writing part 1,000 of 1,200");
+  });
+
+  it("counts nothing made", () => {
+    expect(madeLine({ pages: 0, databases: 0, rows: 0, attachments: 0 })).toBe("0 pages, 0 databases and 0 files");
+  });
+});

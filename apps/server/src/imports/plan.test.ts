@@ -96,6 +96,34 @@ describe("positive", () => {
     expect(props.map((p) => (p.data["property"] as Property).name)).toEqual(["Name"]);
   });
 
+  it("writes a column read the way the member chose: grouped numbers with a comma for decimals, dates day first", async () => {
+    const bundle = await bundleOf(file("t.csv", "Name,Price,When\nAda,\"1.234,50 €\",25/12/2024\nGrace,n/a,1/2/24\n"));
+    const d = bundle.databases[0]!;
+    expect(d.columns.map((c) => c.property.type)).toEqual(["text", "text", "text"]);
+    const plan = planImport("j1", bundle, choose(bundle, { databases: { [d.id]: { title: 0, columns: ["inferred", "number-comma", "date-dmy"] } } }));
+    const props = ops(plan).filter((o) => o.table === "database_property").map((p) => p.data["property"] as Property);
+    expect(props.map((p) => [p.name, p.type])).toEqual([
+      ["Price", "number"],
+      ["When", "date"],
+    ]);
+    expect(props[0]).toMatchObject({ format: "plain" });
+    const cells = ops(plan)
+      .filter((o) => o.table === "row_values")
+      .map((o) => Object.values(o.data["cells"] as object));
+    expect(cells).toEqual([[1234.5, "2024-12-25"], ["2024-02-01"]]);
+  });
+
+  it("lists the pages and databases it puts straight under the destination, for the result's links", async () => {
+    const bundle = await bundleOf(file("Notes/a.md", "# A"), file("top.md", "# Top"), file("t.csv", "x\n1\n"), file("Notes/n.csv", "y\n2\n"));
+    const plan = planImport("j1", bundle, choose(bundle));
+    expect(plan.top.map((m) => [m.title, m.kind])).toEqual([
+      ["Notes", "page"],
+      ["Top", "page"],
+      ["t", "database"],
+    ]);
+    expect(plan.top.every((m) => pageOps(plan).some((o) => o.id === m.id && o.data["parent_id"] === null))).toBe(true);
+  });
+
   it("keeps front matter as a two-column table at the top of the page", async () => {
     const bundle = await bundleOf(file("a.md", "---\nowner: Ada\ntags: [x, y]\n---\n# Body"));
     const doc = bodies(planImport("j1", bundle, choose(bundle)))[0]!.doc;
@@ -153,6 +181,24 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("refuses to write a reading a cell doesn't fit, as when the bundle isn't the one the member saw", async () => {
+    const bundle = await bundleOf(file("t.csv", "Name,Price\nAda,lots\n"));
+    const d = bundle.databases[0]!;
+    expect(() => planImport("j1", bundle, choose(bundle, { databases: { [d.id]: { title: 0, columns: ["inferred", "number"] } } }))).toThrow(/row 1 doesn't fit the reading chosen for column 2/);
+  });
+
+  it("writes text read as text cut to what a cell holds, and an empty cell as no value", async () => {
+    const long = "é".repeat(20_000);
+    const bundle = await bundleOf(file("t.csv", `Name,Note\nAda,${long}\nGrace,\n`));
+    const d = bundle.databases[0]!;
+    const plan = planImport("j1", bundle, choose(bundle, { databases: { [d.id]: { title: null, columns: ["text", "text"] } } }));
+    const cells = ops(plan)
+      .filter((o) => o.table === "row_values")
+      .map((o) => Object.values(o.data["cells"] as Record<string, string>));
+    expect(cells[0]![1]!.length).toBeLessThan(long.length);
+    expect(cells[1]).toEqual(["Grace"]);
+  });
+
   it("is deterministic for a job, and different for another job", async () => {
     const bundle = await bundleOf(file("a.md", "[b](b.md)"), file("b.md", "b"), file("t.csv", "n,v\nx,1\n"));
     const one = planImport("j1", bundle, choose(bundle));
@@ -168,7 +214,7 @@ describe("edge cases", () => {
 
   it("plans nothing for an empty bundle", () => {
     const plan = planImport("j1", { readerVersion: "3", pages: [], databases: [], attachments: [], report: { items: [] } }, { databases: {}, destination: DEST });
-    expect(plan).toEqual({ batches: [], left: [], counts: { pages: 0, databases: 0, rows: 0, attachments: 0 } });
+    expect(plan).toEqual({ batches: [], left: [], counts: { pages: 0, databases: 0, rows: 0, attachments: 0 }, top: [] });
   });
 
   it("splits pages and rows into batches no larger than the limits, a row's page before its values", async () => {

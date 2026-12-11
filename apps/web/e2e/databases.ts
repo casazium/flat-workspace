@@ -16,6 +16,8 @@ export async function one<T>(text: string, values: unknown[]): Promise<T | undef
 }
 
 export const sidebar = (page: Page) => page.getByRole("navigation", { name: "Pages" });
+/** The sidebar's links to pages, without the footer's links to screens such as Import (M4 PR 3). */
+export const pageLinks = (page: Page) => sidebar(page).locator('a[href^="/p/"]');
 export const grid = (page: Page) => page.getByRole("grid", { name: "Rows" });
 export const pageIdOf = (page: Page) => decodeURIComponent(new URL(page.url()).pathname.slice("/p/".length));
 export const cellsOf = async (rowId: string) => (await one<{ cells: Record<string, unknown> }>("SELECT cells FROM app.row_values WHERE id = $1", [rowId]))?.cells;

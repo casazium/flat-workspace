@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { cellsOf, grid, one, sidebar, tableWithStatus } from "./databases.ts";
+import { cellsOf, grid, one, pageLinks, sidebar, tableWithStatus } from "./databases.ts";
 import { closeContexts, networkSwitch, newWorkspace, signIn } from "./helpers.ts";
 
 /**
@@ -26,7 +26,7 @@ test.describe("positive", () => {
     expect(Object.values((await cellsOf(rowId))!)).toEqual([status!.property.options.find((o) => o.name === "Doing")!.id]);
     // The other member sees the database, not its rows, in the sidebar, and the same cell in the table.
     await expect(sidebar(b.page).getByRole("link", { name: /Untitled/ })).toBeVisible({ timeout: 30_000 });
-    await expect(sidebar(b.page).getByRole("link")).toHaveCount(1);
+    await expect(pageLinks(b.page)).toHaveCount(1);
     await sidebar(b.page).getByRole("link", { name: /Untitled/ }).click();
     await expect(grid(b.page).getByRole("gridcell", { name: "Status, First" })).toHaveText("Doing", { timeout: 30_000 });
     // Opening the row shows its properties above its page.

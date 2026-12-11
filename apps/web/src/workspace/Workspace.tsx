@@ -19,6 +19,8 @@ import { linkUrl } from "../links/token.ts";
 import { WorkspaceLinks } from "../links/WorkspaceLinks.tsx";
 import { claimAttachmentCache, clearAttachmentCache } from "../attachments/cache.ts";
 import { memberAttachments } from "../attachments/source.ts";
+import { createImports, type Imports } from "../imports/client.ts";
+import { ImportScreen } from "../imports/ImportScreen.tsx";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 import { describeUnsaved, unsavedReason } from "./unsaved.ts";
@@ -51,6 +53,8 @@ export type WorkspaceProps = {
   local?: LocalServices;
   signInError?: string | null;
   origin?: string;
+  /** Import jobs on apps/server (M4 PR 3); made from `api`'s workspace when not given. */
+  imports?: Imports;
 };
 
 /** Local copies are keyed by this, so a copy made under an older schema is never mounted. */
@@ -72,6 +76,8 @@ export const pagePath = (id: string) => `/p/${encodeURIComponent(id)}`;
 export const MEMBERS_PATH = "/members";
 /** The workspace's links and their switch, for owners and admins (M2 PR 12d). */
 export const LINKS_PATH = "/links";
+/** The import screen, for members (M4 PR 3). */
+export const IMPORT_PATH = "/import";
 export function pageIdOf(path: string): string | null {
   if (!path.startsWith("/p/")) return null;
   try {
@@ -91,7 +97,8 @@ export async function reconcile(rows: Rows, local: LocalServices | undefined, us
   return purgeCopies(local, ofUserNotIn(userId, await rows.pageIds()));
 }
 
-export function Workspace({ api, connect, rows: rowService, path, navigate, local, signInError = null, origin = location.origin }: WorkspaceProps) {
+export function Workspace({ api, connect, rows: rowService, path, navigate, local, signInError = null, origin = location.origin, imports: givenImports }: WorkspaceProps) {
+  const imports = useMemo(() => givenImports ?? createImports(undefined, () => api.workspace()), [givenImports, api]);
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [rows, setRows] = useState<Rows | null>(null);
   const [pages, setPages] = useState<Page[]>([]);
@@ -558,6 +565,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const manager = load.role === "owner" || load.role === "admin";
   const showingMembers = path === MEMBERS_PATH;
   const showingLinks = path === LINKS_PATH;
+  const showingImport = path === IMPORT_PATH;
   const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name;
   const titleOf = (id: string) => (pages.find((p) => p.id === id) ?? privatePages.find((p) => p.id === id) ?? trash?.find((p) => p.id === id))?.title;
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
@@ -631,6 +639,19 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
               }}
             >
               Members
+            </a>
+          ) : null}
+          {writer ? (
+            <a
+              href={IMPORT_PATH}
+              className="link"
+              aria-current={showingImport ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(IMPORT_PATH);
+              }}
+            >
+              Import
             </a>
           ) : null}
           {manager ? (
@@ -734,6 +755,19 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
               onRevoke={(id) => act(async () => void (await rows?.linkWrites.revoke(id)))()}
               openPage={(id) => navigate(pagePath(id))}
             />
+          )
+        ) : showingImport ? (
+          writer && load.offline !== true ? (
+            <ImportScreen
+              imports={imports}
+              manager={manager}
+              places={[...pages.map((p) => ({ p, private: false })), ...privatePages.map((p) => ({ p, private: true }))]
+                .filter(({ p }) => p.kind === undefined && p.trashedAt === null)
+                .map(({ p, private: inPrivate }) => ({ id: p.id, title: pageTitle(p), private: inPrivate }))}
+              openPage={(id) => navigate(pagePath(id))}
+            />
+          ) : (
+            <p className="empty">{guest ? "Only the workspace's members can import." : "Importing needs a connection to the server."}</p>
           )
         ) : selected === null ? (
           <p className="empty">

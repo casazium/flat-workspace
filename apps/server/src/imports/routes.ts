@@ -60,7 +60,7 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
     return { job: visible(job, asker), asker };
   }
 
-  const show = async (job: Job) => jobView(job, await filesOf(pool, job.id));
+  const show = async (job: Job, userId: string) => jobView(job, await filesOf(pool, job.id), userId);
 
   app.post<{ Body: { destination: "page" | "top" | "private"; parentId?: string; sourceKey: string } }>(
     "/api/imports",
@@ -79,7 +79,7 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
       const me = await session(request);
       const job = await createJob(pool, { userId: me.userId, role: me.role, workspaceId: me.workspaceId, destination: request.body.destination, parentId: request.body.parentId ?? null, sourceKey: request.body.sourceKey });
       reply.status(201);
-      return show(job);
+      return show(job, me.userId);
     },
   );
 
@@ -93,10 +93,13 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
       [me.workspaceId, all, me.userId],
     );
     const jobs = await Promise.all(found.rows.map((r) => loadJob(pool, r.id)));
-    return { imports: await Promise.all(jobs.filter((j): j is Job => j !== null).map(show)) };
+    return { imports: await Promise.all(jobs.filter((j): j is Job => j !== null).map((j) => show(j, me.userId))) };
   });
 
-  app.get<{ Params: { id: string } }>("/api/imports/:id", { schema: { params: id } }, async (request) => show((await jobFor(request)).job));
+  app.get<{ Params: { id: string } }>("/api/imports/:id", { schema: { params: id } }, async (request) => {
+    const { job, asker } = await jobFor(request);
+    return show(job, asker.userId);
+  });
 
   // A piece at a time, each in order, so a dropped connection resumes where it stopped.
   const appending = new Map<string, Promise<unknown>>();
@@ -154,7 +157,7 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
     if (missing.length > 0) throw new ImportError(409, `${missing.length} files haven't arrived whole yet, the first ${missing[0]!.path}`);
     if (!(await transition(pool, job.id, ["uploading"], "reading"))) throw new ImportError(409, `this import is ${job.state}, not taking files`);
     void runner?.kick();
-    return show((await loadJob(pool, job.id))!);
+    return show((await loadJob(pool, job.id))!, asker.userId);
   });
 
   app.post<{ Params: { id: string }; Body: { databases?: unknown } }>(
@@ -171,7 +174,7 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
       const plan = planImport(job.id, await files.loadBundle(job.id), choices);
       if (!(await transition(pool, job.id, ["ready"], "writing", { choices, batches: plan.batches.length }))) throw new ImportError(409, "this import has already started or been cancelled");
       void runner?.kick();
-      return show((await loadJob(pool, job.id))!);
+      return show((await loadJob(pool, job.id))!, asker.userId);
     },
   );
 
@@ -182,6 +185,6 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
       throw new ImportError(409, `this import has already ${job.state === "done" ? "finished" : job.state === "failed" ? "stopped" : "been cancelled"}`);
     }
     if (raw !== null) await removeIfIdle(pool, raw, job.id);
-    return show((await loadJob(pool, job.id))!);
+    return show((await loadJob(pool, job.id))!, asker.userId);
   });
 }

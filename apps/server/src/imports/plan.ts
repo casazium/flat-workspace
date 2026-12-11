@@ -1,4 +1,4 @@
-import type { ImportBundle, ImportColumn, ImportDatabase, ImportPage, JsonValue, ProseMirrorJson } from "@workspace/import";
+import { readCell, readingType, type ImportBundle, type ImportColumn, type ImportDatabase, type ImportPage, type JsonValue, type ProseMirrorJson, type ReadingKey } from "@workspace/import";
 import type { Property, View } from "@workspace/schema";
 import { MAX_TEXT } from "@workspace/schema/cells";
 import { keyAfter } from "@workspace/schema/order";
@@ -22,7 +22,8 @@ export const BATCH_OPS = 500;
 export const BATCH_PAGES = 200;
 
 /** A table's column, as the member confirmed it: its inferred type, or text. Other readings come with M4 PR 3. */
-export type ColumnChoice = "inferred" | "text";
+/** A column as the readers typed it, or read again one of the ways the member may choose (decision 0062). */
+export type ColumnChoice = "inferred" | ReadingKey;
 export type DatabaseChoice = { title: number | null; columns: ColumnChoice[] };
 /** Where the import's top-level pages go, and the sort key of the last page already there (null if none). */
 export type Destination = { workspaceId: string; parentId: string | null; scope: "workspace" | "private"; afterKey: string | null };
@@ -35,7 +36,9 @@ export type ItemWrite = { path: string; kind: "page" | "database"; pageId: strin
 export type Batch = { ops: Op[]; bodies: BodyWrite[]; attachments: AttachmentWrite[]; items: ItemWrite[]; rows: number };
 /** Something the bundle had that this job won't write, and why, for the result report. */
 export type Left = { path: string; what: "page" | "database" | "attachment"; why: string };
-export type Plan = { batches: Batch[]; left: Left[]; counts: { pages: number; databases: number; rows: number; attachments: number } };
+/** A page or database the job puts straight under its destination, for the result's links. */
+export type Made = { id: string; title: string; kind: "page" | "database" };
+export type Plan = { batches: Batch[]; left: Left[]; counts: { pages: number; databases: number; rows: number; attachments: number }; top: Made[] };
 
 const hashed = (jobId: string, id: string, length: number): string => createHash("sha256").update(`${jobId}\u0000${id}`).digest("base64url").slice(0, length);
 /** Ids in the workspace for the importer's ids: pages and rows like the app's own, properties as the schema requires. */
@@ -131,18 +134,22 @@ const op = (table: Table, id: string, data: Record<string, unknown>, opId: strin
 /** The property a column becomes, with the job's id. */
 function propertyFor(jobId: string, column: ImportColumn, choice: ColumnChoice): Property {
   const id = propertyIdFor(jobId, column.property.id);
-  if (choice === "text") return { id, name: column.property.name, type: "text", version: 0, deletedAt: null };
-  return { ...column.property, id } as Property;
+  if (choice === "inferred") return { ...column.property, id } as Property;
+  const base = { id, name: column.property.name, version: 0, deletedAt: null };
+  const type = readingType(choice);
+  return type === "number" ? { ...base, type, format: "plain" } : { ...base, type };
 }
 
-/** A row's cell for a column, as written: the importer's value, or for text, the cell's own text. */
+/**
+ * A row's cell for a column, as written: the importer's value, or the cell's own text read the chosen way. The
+ * preview offers only readings that fit every cell, so one that doesn't means the bundle isn't the one the member saw.
+ */
 function cellFor(database: ImportDatabase, row: number, column: number, choice: ColumnChoice): JsonValue | null {
   const r = database.rows[row]!;
-  if (choice === "text") {
-    const text = (r.raw[column] ?? "").trim();
-    return text === "" ? null : cut(text, MAX_TEXT);
-  }
-  return r.values[column] ?? null;
+  if (choice === "inferred") return r.values[column] ?? null;
+  const read = readCell(choice, r.raw[column] ?? "");
+  if (!read.ok) throw new Error(`${database.path}: row ${row + 1} doesn't fit the reading chosen for column ${column + 1}`);
+  return typeof read.value === "string" ? cut(read.value, MAX_TEXT) : read.value;
 }
 
 /** The plan for a job. `choices.databases` names every database to write; one it leaves out isn't written. */
@@ -177,6 +184,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
     batch = { ops: [], bodies: [], attachments: [], items: [], rows: 0 };
   };
   const counts = { pages: 0, databases: 0, rows: 0, attachments: 0 };
+  const top: Made[] = [];
   const stored = new Set<string>();
   const pageRow = (id: string, parentId: string | null, title: string, sortKey: string, kind: "page" | "database" | "row") =>
     op("page", id, { workspace_id: workspaceId, parent_id: parentId, scope, title: cut(title, MAX_TITLE), sort_key: sortKey, kind }, `page.${id}`);
@@ -191,6 +199,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
     const doc: ProseMirrorJson = table === null ? remapped : { ...remapped, content: [table, ...(remapped.content ?? [])] };
     const bodyHash = sha256(canonicalJson(doc));
     batch.ops.push(pageRow(id, parentFor(page.parentId), page.title, keyFor(page.parentId), "page"));
+    if (page.parentId === null) top.push({ id, title: cut(page.title, MAX_TITLE), kind: "page" });
     batch.bodies.push({ pageId: id, doc, hash: bodyHash });
     batch.items.push({ path: page.path, kind: "page", pageId: id, sourceHash: page.sourceHash, outputHash: page.outputHash, bodyHash });
     counts.pages++;
@@ -211,6 +220,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
     const choice = choices.databases[database.id]!;
     const id = pageIdFor(jobId, database.id);
     batch.ops.push(pageRow(id, parentFor(database.parentId), database.name, keyFor(database.parentId), "database"));
+    if (database.parentId === null) top.push({ id, title: cut(database.name, MAX_TITLE), kind: "database" });
     const columns = database.columns.map((column, c) => ({ c, column, choice: choice.columns[c] ?? "inferred" })).filter(({ c }) => c !== choice.title);
     let position: string | null = null;
     const properties = columns.map(({ column, choice: pick }) => propertyFor(jobId, column, pick));
@@ -248,5 +258,5 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
     }
   }
   flush();
-  return { batches, left, counts };
+  return { batches, left, counts, top };
 }

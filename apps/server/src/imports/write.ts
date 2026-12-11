@@ -206,5 +206,5 @@ export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
   const during = done.rows[0]?.result?.left ?? [];
   // Attachments the batches couldn't store aren't counted as imported.
   const counts = { ...plan.counts, attachments: plan.counts.attachments - during.filter((l) => l.what === "attachment").length };
-  await transition(pool, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during] } });
+  await transition(pool, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during], top: plan.top } });
 }
