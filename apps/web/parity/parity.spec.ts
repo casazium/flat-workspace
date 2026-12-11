@@ -111,12 +111,15 @@ test.describe("edge cases", () => {
   test("after the tab goes down on a file, the next check names it and can leave it out", async ({ page }) => {
     const c: Case = { id: "crash", files: ["a.md", "crash.md", "z.md"].map((path) => ({ path, bytes: new TextEncoder().encode(`# ${path}`) })) };
     const zip = zipped(c);
-    // The page reloads as crash.md starts, so this evaluate never returns normally.
+    // The page reloads as crash.md starts, so this evaluate never returns normally. Wait for the new page's own load:
+    // the old page is still "loaded" until the reload takes it away, later in some engines (WebKit) than others.
+    await page.evaluate(() => Object.assign(window, { beforeCrash: true }));
+    const reloaded = page.waitForEvent("load");
     await harness(page)
       .runCheck(zip, { reloadOn: "crash.md" })
       .catch(() => {});
-    await page.waitForLoadState("load");
-    await expect(page.locator("body[data-ready=true]")).toBeAttached();
+    await reloaded;
+    await page.waitForFunction(() => !("beforeCrash" in window) && document.body.dataset["ready"] === "true");
     expect(await harness(page).interrupted()).toBe("crash.md");
     const browser = await harness(page).runCheck(zip, { skip: "crash.md" });
     expect(browser).toBe(await checkInNode(zip, "crash.md"));

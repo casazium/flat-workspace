@@ -9,7 +9,6 @@ const enc = new TextEncoder();
 const f = (path: string, text: string) => ({ path, bytes: enc.encode(text) });
 const fileItems = (b: ImportBundle, file: string, construct = "file") => b.report.items.filter((i) => i.file === file && i.construct === construct).map((i) => `${i.outcome} ${i.code}`);
 const reasons = (b: ImportBundle, file: string) => b.report.items.filter((i) => i.file === file).map((i) => i.reason ?? "");
-const MB = 1024 * 1024;
 
 describe("positive", () => {
   it("keeps an attachment counted by size alone, with no content hash", async () => {
@@ -51,8 +50,9 @@ describe("negative", () => {
   });
 
   it("holds a profile's lower output budget", async () => {
-    const page = "word ".repeat(200_000);
-    const b = await importFiles([f("a.md", page), f("b.md", page)], { workers: 1, outputBytes: 3 * MB });
+    // Each 250 KB page costs a little under 500 KB parsed (measured), so one fits in 600 KB and two don't.
+    const page = "word ".repeat(50_000);
+    const b = await importFiles([f("a.md", page), f("b.md", page)], { workers: 1, outputBytes: 600 * 1024 });
     expect(reasons(b, "b.md")).toEqual(["import output is too large; too large to keep as text"]);
     expect(reasons(b, "a.md")).not.toContain("import output is too large; too large to keep as text");
     const roomy = await importFiles([f("a.md", page), f("b.md", page)], { workers: 1, outputBytes: LIMITS.importOutputCost * 2 });

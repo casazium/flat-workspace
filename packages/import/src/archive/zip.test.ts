@@ -103,15 +103,16 @@ describe("negative", () => {
   });
 
   it("stops an entry that under-declares its size at the declared count, not after inflating it all", async () => {
-    const data = new Uint8Array(64 * 1024 * 1024);
+    const data = new Uint8Array(4 * 1024 * 1024);
     const l = await list([{ name: "liar.md", data, size: 1000, crc: crc32(data.subarray(0, 1000)) }]);
     expect(l.files[0]!.size).toBe(1000);
     expect(await refusal(l.files[0]!.read(BIG))).toBe("archive-damaged: damaged archive entry: more data than the archive declared");
   });
 
   it("refuses a bomb that declares its size before inflating any of it", async () => {
-    const data = new Uint8Array(300 * 1024 * 1024);
-    const source = counting(writeZip([{ name: "bomb.md", data }]));
+    // Declared at 300 MB against a 200 MB limit; the data needn't really be 300 MB for the refusal to come first.
+    const data = new Uint8Array(1024);
+    const source = counting(writeZip([{ name: "bomb.md", data, size: 300 * 1024 * 1024 }]));
     const l = await readZip(source);
     const before = source.readBytes;
     expect(await refusal(l.files[0]!.read(200 * 1024 * 1024))).toBe("import-too-large: import is too large");
@@ -229,9 +230,10 @@ describe("edge cases", () => {
 
   it("keeps each push within one chunk, so output past a limit stays a few megabytes", async () => {
     expect(INFLATE_CHUNK).toBeLessThanOrEqual(16 * 1024);
-    // A bomb that lies about its size is stopped within one chunk's output of the lie.
-    const data = new Uint8Array(512 * 1024 * 1024);
-    const l = await list([{ name: "bomb.md", data, size: 10, crc: 0 }]);
+    // A bomb that lies about its size is stopped within one chunk's output of the lie: 256 MB of zeros, of which
+    // only a small part (one push, and the inflater's own buffers) may ever be held.
+    const data = new Uint8Array(256 * 1024 * 1024);
+    const l = await list([{ name: "bomb.md", data, raw: deflateSync(data, { level: 1 }), size: 10, crc: 0 }]);
     const used = process.memoryUsage().arrayBuffers;
     expect(await refusal(l.files[0]!.read(BIG))).toContain("more data than the archive declared");
     expect(process.memoryUsage().arrayBuffers - used).toBeLessThan(64 * 1024 * 1024);
