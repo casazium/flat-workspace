@@ -43,7 +43,41 @@ describe("positive", () => {
   });
 });
 
+describe("positive, progress", () => {
+  it("reports each file as it's read and as it's checked, counting done of total", async () => {
+    const seen: string[] = [];
+    await runCheck(nodeHost, zipDrop([{ name: "b.md", data: "b" }, { name: "a.md", data: "a" }, { name: "t.csv", data: "x\n1\n" }, { name: "p.png", data: "p" }]), {
+      profile: PROFILES.browser,
+      journal: journal(memory()),
+      progress: (p) => seen.push(`${p.phase} ${p.done}/${p.total} ${p.file}`),
+    });
+    expect(seen).toEqual(["reading 0/4 a.md", "reading 1/4 b.md", "reading 2/4 t.csv", "checking 0/3 a.md", "checking 1/3 b.md", "checking 2/3 t.csv"]);
+  });
+});
+
 describe("negative", () => {
+  it("stops when cancelled, between files, and clears the journal: a cancel is not a crash", async () => {
+    const storage = memory();
+    const controller = new AbortController();
+    const drop = zipDrop([{ name: "a.md", data: "a" }, { name: "b.md", data: "b" }, { name: "c.md", data: "c" }]);
+    const started: string[] = [];
+    const run = runCheck(nodeHost, drop, {
+      profile: PROFILES.browser,
+      journal: journal(storage),
+      signal: controller.signal,
+      progress: (p) => {
+        started.push(p.file);
+        if (p.phase === "checking" && p.file === "b.md") controller.abort(new Error("cancelled"));
+      },
+    });
+    await expect(run).rejects.toThrow("cancelled");
+    expect(started).toEqual(["a.md", "b.md", "c.md", "a.md", "b.md"]);
+    expect(journal(storage).interrupted()).toBeNull();
+    const early = new AbortController();
+    early.abort(new Error("before"));
+    await expect(runCheck(nodeHost, drop, { profile: PROFILES.browser, journal: journal(storage), signal: early.signal })).rejects.toThrow("before");
+  });
+
   it("reports refused archive entries with plain reasons beside what was read", async () => {
     const { bundle } = await runCheck(nodeHost, zipDrop([{ name: "a.md", data: "fine" }, { name: "locked.md", data: "x", flags: 1 }, { name: "odd.md", data: "x", method: 14, raw: new Uint8Array([1]) }]), {
       profile: PROFILES.browser,

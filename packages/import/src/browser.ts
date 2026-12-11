@@ -1,5 +1,4 @@
-import { runCheck, type CheckResult } from "./archive/check.ts";
-import type { Journal } from "./archive/journal.ts";
+import { runCheck, type CheckOptions, type CheckResult } from "./archive/check.ts";
 import type { BlobLike } from "./archive/source.ts";
 import { BrowserParsePool, type WebWorkerLike } from "./browser-pool.ts";
 import { importWith, type ImportHost, type ImportOptions } from "./importer.ts";
@@ -13,7 +12,7 @@ import type { ImportBundle, ImportInput } from "./types.ts";
 // The package is typed for Node; this is the one Web Worker it makes. Written as `new Worker(new URL(…, import.meta.url))`
 // so bundlers find the worker and build it with the same settings.
 declare const Worker: new (url: URL, options: { type: "module" }) => WebWorkerLike;
-const createWorker = (): WebWorkerLike => new Worker(new URL("./worker/browser.ts", import.meta.url), { type: "module" });
+const createWorker = (): WebWorkerLike => new Worker(new URL("./worker/import-worker.ts", import.meta.url), { type: "module" });
 
 export const browserHost: ImportHost = { pool: ({ memoryMb: _memoryMb, ...options }) => new BrowserParsePool(createWorker, options) };
 
@@ -24,13 +23,17 @@ export const importFiles = (input: ImportInput, options: ImportOptions = {}): Pr
   importWith(browserHost, input, { workers: PROFILE.workers, totalBytes: PROFILE.totalBytes, outputBytes: PROFILE.outputBytes, ...options });
 
 /** The import check: what was dropped, opened, gathered and imported under the browser profile, with crash recovery. */
-export const checkDrop = (dropped: readonly { path: string; file: BlobLike }[], options: { journal: Journal; skip?: string | null }): Promise<CheckResult> =>
+export const checkDrop = (dropped: readonly { path: string; file: BlobLike }[], options: Omit<CheckOptions, "profile">): Promise<CheckResult> =>
   runCheck(browserHost, dropped, { profile: PROFILE, ...options });
 
 export { pickedFiles, walkDropped, type Dropped, type EntryLike, type FileLike } from "./archive/dropped.ts";
 export { journal, type Journal, type StorageLike } from "./archive/journal.ts";
 export type { Ignored } from "./archive/noise.ts";
-export type { CheckResult } from "./archive/check.ts";
+export type { CheckOptions, CheckResult, Progress } from "./archive/check.ts";
+export { PUBLISHED } from "./check/published.ts";
+export { scoresByFormat, type FormatScores, type Published } from "./fidelity/scores.ts";
+export { percentExact } from "./check/markdown.ts";
+export type { Change, CheckReport, Summary } from "./check/report.ts";
 
 export { checkReport } from "./check/report.ts";
 export { toMarkdown } from "./check/markdown.ts";

@@ -69,7 +69,7 @@ A ZIP inside the ZIP is counted as an attachment, not opened.
 
 ### 5. The page
 
-`/check` in `apps/web`, a public route like `/pricing`: no sign-in, no socket, no workspace code loaded.
+`/check/` (`/check` redirects there), built from `apps/web` on its own, so it loads no workspace code: no sign-in, no socket. [Decision 0059](../decisions/0059-the-check-page.md) records how.
 
 1. **Drop zone:** "Drop your export here: a ZIP, a folder or files. Nothing leaves your browser." With a short list of where to find the export in common tools, written generically ("Markdown and CSV export", "HTML export"), naming no product.
 2. **Progress:** files checked of total, the current file, and a cancel button.
@@ -84,14 +84,14 @@ The page works offline once loaded, has no analytics, and uses no third-party fo
 
 ### 6. Privacy, enforced
 
-- `/check` gets its own Content-Security-Policy in Caddy: `default-src 'self'`, `connect-src 'none'`, `worker-src 'self'`, `form-action 'none'`, `frame-ancestors 'none'`. Scripts and the worker still load from our origin, but no script on the page can send a request (`fetch`, XHR, WebSocket, beacons), so a check can't send anything anywhere, even by mistake.
-- A Playwright test fails on any network request made between dropping files and showing the report.
+- `/check/` gets its own Content-Security-Policy in Caddy: `default-src 'self'`, `connect-src 'none'`, `worker-src 'self'`, `form-action 'none'`, `frame-ancestors 'none'`. Scripts and the worker still load from our origin, but no script on the page can send a request (`fetch`, XHR, WebSocket, beacons), so a check can't send anything anywhere, even by mistake. The page's own service worker, which keeps its files for offline use, may fetch from our origin and nothing else.
+- A Playwright test fails on any network request made between dropping files and showing the report, except the importer's own worker script from our origin, and on any request the policy blocks in that time.
 - The page says so plainly, and says what the download contains.
 - Partner exports we receive (question 2) are handled as decision 0013 says: with permission, never committed, deleted after use.
 
 ### 7. Where it runs
 
-On the staging site for now, `https://staging.nevergoingto.work/check`. Nothing is uploaded, so it is safe there despite "staging data is for trying the product". It moves to the marketing domain with the pricing page once there is one (question 3).
+On the staging site for now, `https://staging.nevergoingto.work/check/`. Nothing is uploaded, so it is safe there despite "staging data is for trying the product". It moves to the marketing domain with the pricing page once there is one (question 3).
 
 ## Pull requests
 

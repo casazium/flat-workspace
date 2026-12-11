@@ -115,7 +115,7 @@ services:
     volumes: [compact_requests:/var/lib/compact]
 
   web:
-    build: { context: ., dockerfile: deploy/staging/Dockerfile, target: proxy }
+    build: { context: ., dockerfile: deploy/staging/Dockerfile, target: proxy, args: { VITE_CONTACT_EMAIL: "${CONTACT_EMAIL:-}" } }
     restart: unless-stopped
     depends_on: [sync, server, powersync]
     environment:

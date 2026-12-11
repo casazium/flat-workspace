@@ -92,6 +92,13 @@ describe("the import check report as Markdown", () => {
   });
 
   describe("edge cases", () => {
+    it("says how to get the names in the caller's words, and only when they're left out", () => {
+      const hint = "Download the report with names to include them.";
+      expect(toMarkdown(REPORT, { date: "2026-11-25", namesHint: hint })).toContain(`excerpts are left out of this report. ${hint}\n`);
+      expect(toMarkdown(REPORT, { date: "2026-11-25", namesHint: hint })).not.toContain("--details");
+      expect(toMarkdown(REPORT, { date: "2026-11-25", namesHint: hint, details: true })).not.toContain(hint);
+    });
+
     it("says so when everything carries over, or nothing does", () => {
       const clean = toMarkdown({ ...REPORT, changes: [], databases: [] }, { date: "2026-11-25" });
       expect(clean).toContain("Everything carries over exactly.");

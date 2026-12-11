@@ -43,4 +43,4 @@ The saved report leaves out file, table and column names and excerpts (tables an
 
 - Is anything in "What changes" a deal-breaker?
 - Which of their databases would they move first?
-- Would they run this themselves on a web page, with nothing uploaded? (Phase 2.)
+- Would they run this themselves on a web page, with nothing uploaded? (Phase 2 is that page: [its demo](import-check.md).)

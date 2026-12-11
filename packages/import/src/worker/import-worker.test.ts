@@ -9,7 +9,7 @@ async function load() {
   vi.stubGlobal("onmessage", null);
   vi.stubGlobal("postMessage", scope.postMessage);
   vi.resetModules();
-  await import("./browser.ts");
+  await import("./import-worker.ts");
   return { posted, onmessage: (globalThis as unknown as { onmessage: (event: { data: ParseJob }) => void }).onmessage };
 }
 const job = (path: string, text: string, format: ParseJob["format"] = "markdown"): ParseJob => ({ path, format, bytes: new TextEncoder().encode(text) });

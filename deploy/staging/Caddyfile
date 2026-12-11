@@ -20,8 +20,10 @@
 		# Sent as a header, not only as index.html's <meta>, because a <meta> policy doesn't reach workers, and PowerSync's
 		# client compiles SQLite's WebAssembly in one. 'wasm-unsafe-eval' allows that and nothing else: eval stays blocked.
 		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self'"
-		-Server
 	}
+	# On its own: a header block that deletes a header is applied as the response is written, after everything else,
+	# and would put the site's policy back over the stricter ones /s/ and /check/ set below.
+	header -Server
 
 	handle /api/* {
 		reverse_proxy server:4323 {
@@ -40,6 +42,23 @@
 		reverse_proxy powersync:8080 {
 			flush_interval -1
 		}
+	}
+
+	# The import check (docs/design/import-check.md, sections 5 and 6): its own build under /check/, sent with a policy
+	# that blocks every request a script could make (connect-src 'none'), so a check can't send a file anywhere. Its
+	# service worker alone may fetch, to keep the page's own files for offline use. apps/web/src/check/csp.ts holds the
+	# same policies, and a test keeps them equal.
+	redir /check /check/ 308
+	handle /check/sw.js {
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
+		root * /srv
+		file_server
+	}
+	handle /check/* {
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; worker-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
+		root * /srv
+		try_files {path} /check/index.html
+		file_server
 	}
 
 	# A read-only link's page (M2 PR 12c): the app's index.html, for anyone holding the link. Not indexed (robots.txt

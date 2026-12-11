@@ -3,7 +3,12 @@
  * navigations from the network first and the cached shell when offline, and serves built assets from the cache.
  * It never caches /api or /sync, so no workspace data is kept here; page bodies have their own local copy.
  */
-export type Manifest = { version: string; files: string[] };
+/**
+ * `shell` is the page answered for navigations when offline, and `cache` the prefix of this worker's caches. Both default
+ * to the workspace app's; the import check's worker (at /check/, with its own scope) has its own, so neither deletes
+ * the other's cache when it activates.
+ */
+export type Manifest = { version: string; files: string[]; shell?: string; cache?: string };
 export type Route = "shell" | "asset" | "network";
 export const CACHE_PREFIX = "fw-shell-";
 export const SHELL = "/";
@@ -27,16 +32,18 @@ type WaitEvent = { waitUntil(work: Promise<unknown>): void };
 
 /** Wires the worker's install, activate and fetch handlers. Separate from the global, so tests can drive it. */
 export function installHandlers(scope: Scope, manifest: Manifest, cacheStorage: CacheStorage, fetcher: typeof fetch): void {
-  const name = `${CACHE_PREFIX}${manifest.version}`;
+  const shell = manifest.shell ?? SHELL;
+  const prefix = manifest.cache ?? CACHE_PREFIX;
+  const name = `${prefix}${manifest.version}`;
   const files = new Set(manifest.files);
   scope.addEventListener("install", (event: WaitEvent) => {
-    event.waitUntil(cacheStorage.open(name).then((cache) => cache.addAll([SHELL, ...manifest.files])).then(() => scope.skipWaiting()));
+    event.waitUntil(cacheStorage.open(name).then((cache) => cache.addAll([shell, ...manifest.files])).then(() => scope.skipWaiting()));
   });
   scope.addEventListener("activate", (event: WaitEvent) => {
     event.waitUntil(
       cacheStorage
         .keys()
-        .then((keys) => Promise.all(keys.filter((k) => k.startsWith(CACHE_PREFIX) && k !== name).map((k) => cacheStorage.delete(k))))
+        .then((keys) => Promise.all(keys.filter((k) => k.startsWith(prefix) && k !== name).map((k) => cacheStorage.delete(k))))
         .then(() => scope.clients.claim()),
     );
   });
@@ -44,7 +51,7 @@ export function installHandlers(scope: Scope, manifest: Manifest, cacheStorage: 
     if (event.request.method !== "GET") return;
     const kind = route(new URL(event.request.url), event.request.mode, scope.location.origin, files);
     if (kind === "shell") {
-      event.respondWith(fetcher(event.request).catch(async () => (await cacheStorage.match(SHELL, { cacheName: name, ignoreVary: true })) ?? Response.error()));
+      event.respondWith(fetcher(event.request).catch(async () => (await cacheStorage.match(shell, { cacheName: name, ignoreVary: true })) ?? Response.error()));
     } else if (kind === "asset") {
       // ignoreVary: servers often send "Vary: Origin", and module scripts are requested with an Origin header that the
       // install-time fetch didn't send. These files are content-hashed, so their bodies never vary.

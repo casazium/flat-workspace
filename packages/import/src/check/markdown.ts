@@ -11,6 +11,8 @@ export type MarkdownOptions = {
   details?: boolean;
   /** The date shown on the report, ISO yyyy-mm-dd; passed in so the output is reproducible. */
   date: string;
+  /** How to get the names, said when they're left out; the CLI's flag by default. */
+  namesHint?: string;
 };
 
 /** Text from an export, safe inside a Markdown line or table cell: no markup, no line breaks, no control characters. */
@@ -89,6 +91,6 @@ export function toMarkdown(report: CheckReport, options: MarkdownOptions): strin
   lines.push("## Carries over exactly", "");
   if (report.exact.length === 0) lines.push("Nothing carried over exactly.", "");
   else lines.push(...report.exact.map((item) => `- ${escapeInline(item.label)}: ${item.count.toLocaleString("en-US")}`), "");
-  if (!details) lines.push("File, table and column names and excerpts are left out of this report. Run with `--details` to include them.", "");
+  if (!details) lines.push(`File, table and column names and excerpts are left out of this report. ${options.namesHint ?? "Run with `--details` to include them."}`, "");
   return `${lines.join("\n").trimEnd()}\n`;
 }

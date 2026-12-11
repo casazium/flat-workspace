@@ -77,6 +77,21 @@ describe("positive", () => {
   });
 });
 
+describe("positive, a second shell", () => {
+  it("caches and serves its own shell, and leaves the other shell's caches alone when it activates", async () => {
+    const check: Manifest = { version: "c1", files: ["/check/assets/a.js"], shell: "/check/", cache: "fw-check-" };
+    const online = setup(check);
+    await online.wait("install");
+    expect([...online.stored.get("fw-check-c1")!.keys()]).toEqual(["/check/", "/check/assets/a.js"]);
+    online.stored.set("fw-check-c0", new Map());
+    await online.wait("activate");
+    expect([...online.stored.keys()].sort()).toEqual(["fw-check-c1", "fw-shell-v1", "other-cache"]);
+    const offline = setup(check, false);
+    await offline.wait("install");
+    expect(await offline.request("/check/", "navigate")).toBe("cached /check/");
+  });
+});
+
 describe("negative", () => {
   it("never answers API or sync requests, other origins, or anything but GET", async () => {
     for (const path of ["/api/pages", "/api", "/sync", "/sync/x"]) expect(route(at(path), "navigate", ORIGIN, files), path).toBe("network");
