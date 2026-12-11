@@ -1,6 +1,7 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { LIMITS } from "../limits.ts";
+import { isSystem, type Ignored } from "../archive/noise.ts";
 import type { ImportInput } from "../types.ts";
 
 /**
@@ -10,11 +11,8 @@ import type { ImportInput } from "../types.ts";
  * forward slashes; the importer's own rules judge them.
  */
 
-export type Ignored = { path: string; why: "system file" | "link" | "too large" | "not a file" };
+export type { Ignored };
 export type FolderInput = { input: ImportInput; ignored: Ignored[]; truncated: boolean };
-
-const SYSTEM_FILES = new Set([".ds_store", "thumbs.db", "desktop.ini"]);
-const isSystem = (name: string, isDirectory: boolean): boolean => name.startsWith("._") || (isDirectory ? name === "__MACOSX" : SYSTEM_FILES.has(name.toLowerCase()));
 
 export function readFolder(root: string): FolderInput {
   const input: ImportInput = [];

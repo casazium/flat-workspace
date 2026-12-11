@@ -8,7 +8,7 @@ import { because, type Reason } from "./reasons.ts";
 import { compareItems, Reporter } from "./report.ts";
 import { clean, compareBytes, decodeText, idOf, sha256 } from "./text.ts";
 import type { JobResult } from "./worker/handler.ts";
-import type { Block, Format, FrontMatterValue, ImportAttachment, ImportBundle, ImportDatabase, ImportInput, ImportPage, ParsedFile, ParsedPage, ReportItem } from "./types.ts";
+import type { Block, Format, FrontMatterValue, ImportAttachment, ImportBundle, ImportDatabase, ImportInput, ImportPage, InputFile, ParsedFile, ParsedPage, ReportItem } from "./types.ts";
 
 /** Bumped whenever a mapping changes, so a later re-import knows the output may differ. */
 export const READER_VERSION = "3";
@@ -17,7 +17,7 @@ const INDEX_NAMES = ["index.md", "index.markdown", "index.html", "index.htm", "r
 
 const cmp = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
-const formatOf = (path: string): Format | null => {
+export const formatOf = (path: string): Format | null => {
   const ext = extension(path);
   if (ext === "md" || ext === "markdown") return "markdown";
   if (ext === "html" || ext === "htm") return "html";
@@ -25,10 +25,13 @@ const formatOf = (path: string): Format | null => {
   return null;
 };
 
-type Entry = { raw: string; path: string; idParts: string[]; bytes: Uint8Array; format: Format | null; hash: string };
+/** `bytes` is empty and `read` false for an attachment counted by size only; `size` is the file's size either way. */
+type Entry = { raw: string; path: string; idParts: string[]; bytes: Uint8Array; size: number; read: boolean; format: Format | null; hash: string };
+const sizeOf = (file: InputFile): number => (file.bytes === undefined ? file.size : file.bytes.length);
+const NOT_READ = new Uint8Array(0);
 
 /** Paths are validated, and anything refused is reported. Exact duplicates are all refused, so order can't matter. */
-function admit(input: ImportInput, report: Reporter[]): Entry[] {
+function admit(input: ImportInput, report: Reporter[], totalBytes: number): Entry[] {
   const fileReport = (file: string) => {
     const r = new Reporter(clean(file));
     report.push(r);
@@ -36,7 +39,7 @@ function admit(input: ImportInput, report: Reporter[]): Entry[] {
   };
   const counts = new Map<string, number>();
   for (const f of input) counts.set(f.path, (counts.get(f.path) ?? 0) + 1);
-  const sorted = [...input].sort((a, b) => cmp(a.path, b.path) || compareBytes(a.bytes, b.bytes));
+  const sorted = [...input].sort((a, b) => cmp(a.path, b.path) || sizeOf(a) - sizeOf(b) || compareBytes(a.bytes ?? NOT_READ, b.bytes ?? NOT_READ));
   const entries: Entry[] = [];
   let total = 0;
   const seen = new Map<string, number>();
@@ -62,14 +65,16 @@ function admit(input: ImportInput, report: Reporter[]): Entry[] {
       fileReport(normal.path).add("path", "skipped", { reason: because("import-too-many-folders") });
       continue;
     }
-    if (entries.length >= LIMITS.files || total + file.bytes.length > LIMITS.totalBytes) {
+    const size = sizeOf(file);
+    // A page or table the host didn't read is one it stopped reading at its size limit.
+    if (entries.length >= LIMITS.files || total + size > totalBytes || (file.bytes === undefined && format !== null)) {
       fileReport(normal.path).add("file", "skipped", { reason: because("import-too-large") });
       continue;
     }
     for (const d of newFolders) folderNames.add(d);
-    total += file.bytes.length;
+    total += size;
     seen.set(normal.path, (seen.get(normal.path) ?? 0) + 1);
-    entries.push({ raw: file.path, path: normal.path, idParts: ["file", normal.path], bytes: file.bytes, format, hash: sha256(file.bytes) });
+    entries.push({ raw: file.path, path: normal.path, idParts: ["file", normal.path], bytes: file.bytes ?? NOT_READ, size, read: file.bytes !== undefined, format, hash: file.bytes === undefined ? "" : sha256(file.bytes) });
   }
   for (const entry of entries) {
     if ((seen.get(entry.path) ?? 0) > 1) {
@@ -107,7 +112,9 @@ const overLimit = (entry: Entry): Reason | null => {
   return null;
 };
 
-async function parseAll(host: ImportHost, entries: readonly Entry[], workers: number, poolOptions: { deadlineMs?: number; memoryMb?: number }): Promise<Map<Entry, ParsedFile>> {
+type ParseSettings = { workers: number; outputBytes: number; onParse: ((path: string) => void) | undefined; pool: { deadlineMs?: number; memoryMb?: number } };
+
+async function parseAll(host: ImportHost, entries: readonly Entry[], { workers, outputBytes, onParse, pool: poolOptions }: ParseSettings): Promise<Map<Entry, ParsedFile>> {
   const parsed = new Map<Entry, ParsedFile>();
   const jobs = entries.filter((e) => e.format !== null);
   const toRun: Entry[] = [];
@@ -133,7 +140,7 @@ async function parseAll(host: ImportHost, entries: readonly Entry[], workers: nu
       results[nextAdmit] = undefined;
       const cost = result.ok ? result.cost : Math.min(entry.bytes.length, LIMITS.fallbackBytes) * 2;
       buffered -= result.ok ? result.cost : 0;
-      if (exhausted || held + cost > LIMITS.importOutputCost) {
+      if (exhausted || held + cost > outputBytes) {
         exhausted = true;
         parsed.set(entry, fallbackPage(entry, because("import-output-too-large"), false)!);
       } else {
@@ -148,7 +155,7 @@ async function parseAll(host: ImportHost, entries: readonly Entry[], workers: nu
   const runner = async () => {
     while (nextJob < toRun.length && !exhausted) {
       // Don't let finished work pile up behind one slow file.
-      if (buffered > LIMITS.importOutputCost && nextJob > nextAdmit) {
+      if (buffered > outputBytes && nextJob > nextAdmit) {
         await new Promise<void>((resolve) => {
           wake = resolve;
         });
@@ -156,6 +163,7 @@ async function parseAll(host: ImportHost, entries: readonly Entry[], workers: nu
       }
       const index = nextJob++;
       const entry = toRun[index]!;
+      onParse?.(entry.path);
       const result = await pool.run({ path: entry.path, format: entry.format as Format, bytes: entry.bytes });
       if (result.ok) buffered += result.cost;
       results[index] = result;
@@ -204,7 +212,19 @@ export function resolveRelative(from: string, href: string): { path: string; fra
   return normal.ok ? { path: normal.path, fragment } : null;
 }
 
-export type ImportOptions = { workers?: number; deadlineMs?: number; memoryMb?: number };
+export type ImportOptions = {
+  workers?: number;
+  deadlineMs?: number;
+  memoryMb?: number;
+  /** A host's size profile (import-check plan, section 3) may lower these; they can't go above LIMITS. */
+  totalBytes?: number;
+  outputBytes?: number;
+  /** Files the host refused before the import saw them (an encrypted ZIP entry, say), reported as not read. */
+  refused?: readonly Refused[];
+  /** Called as each page or table starts parsing, so a host can record where a crash happened. */
+  onParse?: (path: string) => void;
+};
+export type Refused = { path: string; reason: Reason };
 
 /**
  * Where parsing runs: Node's worker threads (`./node.ts`) or a browser's Web Workers (`./browser.ts`). `memoryMb` is
@@ -215,10 +235,20 @@ export type ImportHost = { pool(options: PoolOptions & { memoryMb?: number }): P
 /** Files in, intermediate form and report out (design sections 3 and 4), on a host. Never touches the network. */
 export async function importWith(host: ImportHost, input: ImportInput, options: ImportOptions = {}): Promise<ImportBundle> {
   const reports: Reporter[] = [];
-  const entries = admit(input, reports);
-  const parsed = await parseAll(host, entries, options.workers ?? 2, {
-    ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
-    ...(options.memoryMb === undefined ? {} : { memoryMb: options.memoryMb }),
+  for (const { path, reason } of options.refused ?? []) {
+    const r = new Reporter(clean(path));
+    r.add("file", "skipped", { reason });
+    reports.push(r);
+  }
+  const entries = admit(input, reports, Math.min(options.totalBytes ?? LIMITS.totalBytes, LIMITS.totalBytes));
+  const parsed = await parseAll(host, entries, {
+    workers: options.workers ?? 2,
+    outputBytes: Math.min(options.outputBytes ?? LIMITS.importOutputCost, LIMITS.importOutputCost),
+    onParse: options.onParse,
+    pool: {
+      ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+      ...(options.memoryMb === undefined ? {} : { memoryMb: options.memoryMb }),
+    },
   });
 
   // Attachments
@@ -226,7 +256,7 @@ export async function importWith(host: ImportHost, input: ImportInput, options: 
   const attachmentByPath = new Map<string, ImportAttachment>();
   for (const entry of entries) {
     if (entry.format !== null) continue;
-    const a: ImportAttachment = { id: idOf("att", ...entry.idParts), path: entry.path, bytes: entry.bytes.length, contentHash: entry.hash };
+    const a: ImportAttachment = { id: idOf("att", ...entry.idParts), path: entry.path, bytes: entry.size, contentHash: entry.read ? entry.hash : null };
     attachments.push(a);
     if (!attachmentByPath.has(entry.path)) attachmentByPath.set(entry.path, a);
     const r = new Reporter(entry.path);
