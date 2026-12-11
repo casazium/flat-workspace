@@ -42,7 +42,7 @@ function setup(manifest: Manifest = { version: "v2", files: ["/assets/main-1.js"
   };
   const request = async (path: string, mode = "cors", method = "GET") => {
     let answer: Promise<Response> | null = null;
-    listeners.get("fetch")!({ request: { url: `${ORIGIN}${path}`, mode, method }, respondWith: (r: Promise<Response>) => (answer = r) } as never);
+    listeners.get("fetch")!({ request: { url: `${ORIGIN}${path}`, mode, method, headers: new Headers() }, respondWith: (r: Promise<Response>) => (answer = r) } as never);
     return answer === null ? null : (await (answer as Promise<Response>)).text();
   };
   return { stored, calls, wait, request };

@@ -86,6 +86,10 @@ docker compose -p fwstg --project-directory . --env-file local.env -f deploy/coo
 
 Checked this way on 2026-12-10, with M3: every service healthy, `/api/health` with its PowerSync figure, `/powersync/probes/liveness`, sign-in by code and joining by invite, a seeded page's text saved over `/sync`, a database with a row and a formula made in Chromium, stored in Postgres, and computed for a second member in WebKit, and the demo databases' table, board, relation, rollup and formula.
 
+## Uploaded files
+
+Images and files people add to pages (M4 PR 1; [decision 0060](../../docs/decisions/0060-attachments.md)) are kept on the `attachments` volume, named by their SHA-256 under a folder per workspace; Postgres records which page each belongs to. Back the volume up with the database: restoring one without the other leaves pages showing "Image unavailable", or files nothing uses, which the server's daily sweep deletes a day later. `WORKSPACE_STORAGE_GB` sets what each workspace may store (2 unless set).
+
 ## Reset all data
 
-Delete the resource's `pgdata` volume in Coolify, then redeploy. This deletes every page and every invite.
+Delete the resource's `pgdata` and `attachments` volumes in Coolify, then redeploy. This deletes every page, every uploaded file and every invite.

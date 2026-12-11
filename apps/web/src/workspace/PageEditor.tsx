@@ -1,5 +1,5 @@
-import { editingExtensions, mountEditor, RefStore } from "@workspace/editor/tiptap";
-import { useEffect, useRef, useState } from "react";
+import { editingExtensions, mountEditor, RefStore, type AttachmentSource } from "@workspace/editor/tiptap";
+import { useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
 import { hasContent, isValidBody, paintPreview, recoverText, type LocalCopy, type OpenLocal } from "../offline/local.ts";
 import type { Connect, PageConnection } from "./connection.ts";
@@ -79,12 +79,14 @@ export type PageEditorProps = {
   local?: LocalOption;
   onNoAccess?: () => void;
   labels?: Partial<Record<EditorState, string>>;
+  /** Where images and files are read from and, where the reader may add them, uploaded to (M4 PR 1). */
+  attachments?: AttachmentSource;
 };
 
 const NO_REFS = new RefStore();
 const isOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
 
-export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels }: PageEditorProps) {
+export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels, attachments }: PageEditorProps) {
   const noAccess = useRef(onNoAccess);
   noAccess.current = onNoAccess;
   // Read through a ref, so a new navigate function on each render doesn't remount the editor.
@@ -104,6 +106,31 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
   // Through a ref, so a new function on each render doesn't remount the editor.
   const marker = useRef(local?.mark);
   marker.current = local?.mark;
+  // The editor keeps the source it mounted with; this one reads the latest prop, so a new object on each render doesn't
+  // remount the page. Only whether there is one, and whether it uploads, decides what the editor offers.
+  const files = useRef(attachments);
+  files.current = attachments;
+  const [uploadProblem, setUploadProblem] = useState<string | null>(null);
+  const hasSource = attachments !== undefined;
+  const canUpload = attachments?.upload !== undefined;
+  const source = useMemo<AttachmentSource | undefined>(() => {
+    if (!hasSource) return undefined;
+    return {
+      url: (id) => files.current?.url(id) ?? "",
+      ...(canUpload
+        ? {
+            upload: (file: File) => {
+              const upload = files.current?.upload;
+              return upload === undefined ? Promise.reject(new Error("Files can't be added here.")) : upload(file);
+            },
+          }
+        : {}),
+      onError: (message, file) => {
+        setUploadProblem(`${file.name}: ${message}`);
+        files.current?.onError?.(message, file);
+      },
+    };
+  }, [hasSource, canUpload]);
 
   useEffect(() => {
     let doc = new Y.Doc();
@@ -127,7 +154,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
     const mount = (): boolean => {
       if (editor !== null || host.current === null) return true;
       try {
-        show(mountEditor({ element: host.current, ydoc: doc, extensions: editingExtensions({ refs, openPage: (id) => opener.current(id), partial: {} }) }));
+        show(mountEditor({ element: host.current, ydoc: doc, extensions: editingExtensions({ refs, openPage: (id) => opener.current(id), partial: {}, ...(source === undefined ? {} : { attachments: source }) }) }));
         clearPreview();
         return true;
       } catch {
@@ -259,7 +286,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
       const closed = doc;
       void (closing === null ? Promise.resolve() : closing.destroy()).finally(() => closed.destroy());
     };
-  }, [pageId, connect, refs, localName, openLocal, generation]);
+  }, [pageId, connect, refs, localName, openLocal, generation, source]);
 
   const problem = state === "no-access" || state === "rejected" || state === "signed-out" || state === "invalid";
   return (
@@ -267,12 +294,20 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
       <p className={problem ? "save-state problem" : state === "offline" ? "save-state offline" : "save-state"} role="status" aria-live="polite" data-state={state}>
         {labels?.[state] ?? STATE_LABEL[state]}
       </p>
+      {uploadProblem === null ? null : (
+        <p className="problem upload-problem" role="alert">
+          {uploadProblem}{" "}
+          <button type="button" className="link" onClick={() => setUploadProblem(null)}>
+            Dismiss
+          </button>
+        </p>
+      )}
       {recovered === null ? null : <Recovered {...recovered} pageId={pageId} onDismiss={() => setRecovered(null)} />}
       <div ref={host} className="editor" hidden={state === "no-access" || state === "invalid"} />
       <div ref={preview} className="editor preview" aria-hidden="true" hidden={state === "no-access" || state === "invalid"} />
       {editor === null ? null : (
         <>
-          <SlashMenu editor={editor} refs={refs} />
+          <SlashMenu editor={editor} refs={refs} {...(source === undefined ? {} : { attachments: source })} />
           <MentionMenu editor={editor} />
         </>
       )}

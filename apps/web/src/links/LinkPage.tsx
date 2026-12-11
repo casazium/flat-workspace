@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { linkAttachments } from "../attachments/source.ts";
 import type { Connect } from "../workspace/connection.ts";
 import { PageEditor, type EditorState } from "../workspace/PageEditor.tsx";
 import { LinkGone, linkTokens, type OpenedLink, type OpenLink } from "./session.ts";
@@ -53,6 +54,9 @@ export function LinkPage({ token, open, connector, setTitle = (t) => void (docum
   // One socket for the link's pages, made once the link has opened, with its first sync token.
   const socket = useMemo(() => (opened === null ? null : connector(linkTokens(token, open, opened))), [opened, connector, token, open]);
   useEffect(() => () => socket?.destroy(), [socket]);
+  // Files on the link's pages, fetched with its token (M4 PR 1); their blob URLs are released when the link closes.
+  const files = useMemo(() => (opened === null ? null : linkAttachments(linkTokens(token, open, opened))), [opened, token, open]);
+  useEffect(() => () => files?.dispose(), [files]);
   useEffect(() => {
     if (opened !== null) setTitle(titled(opened.title));
   }, [opened, setTitle]);
@@ -95,6 +99,7 @@ export function LinkPage({ token, open, connector, setTitle = (t) => void (docum
         pageId={below ?? opened.pageId}
         connect={socket.connect}
         labels={LINK_LABELS}
+        {...(files === null ? {} : { attachments: files })}
         openPage={(id) => setBelow(id === opened.pageId ? null : id)}
         // The linked page itself is gone, so the link is: say so plainly. A page under it just shows "doesn't open".
         onNoAccess={() => {

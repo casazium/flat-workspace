@@ -1,0 +1,120 @@
+import { loadLinkAccess, loadPageAccess } from "@workspace/db/access";
+import { randomBytes } from "node:crypto";
+import type { ReadStream } from "node:fs";
+import type { Readable } from "node:stream";
+import type pg from "pg";
+import type { FileStore } from "./files.ts";
+import { mediaTypeOf, safeName, type MediaType } from "./kind.ts";
+
+/**
+ * Attachments (M4 PR 1; docs/design/m4-import.md, "Attachments"; decision 0060): files uploaded to a page, read by
+ * whoever may read that page.
+ *
+ * Uploading needs edit access to the page, checked before the body is read and again before the upload is recorded,
+ * so a share revoked mid-upload stops it. Each workspace may store `quotaBytes`, counting each distinct file once; the
+ * check and the insert happen under a lock per workspace, so two uploads at once can't both squeeze under the limit.
+ */
+
+/** 25 MB a file (the plan's question 5). */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+/** 2 GB a workspace, the free plan's storage in the proposal's pricing. */
+export const DEFAULT_QUOTA_BYTES = 2 * 1024 * 1024 * 1024;
+export const ATTACHMENT_ID = /^a_[A-Za-z0-9_-]{16,64}$/;
+
+export class AttachmentError extends Error {
+  override name = "AttachmentError";
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export type Attachment = { id: string; workspaceId: string; pageId: string; hash: string; size: number; mediaType: MediaType; name: string };
+export type Saved = Pick<Attachment, "id" | "size" | "mediaType" | "name">;
+
+const NOT_FOUND = () => new AttachmentError(404, "attachment not found");
+
+/** The page's workspace, if the person may edit the page; otherwise the refusal they get. */
+async function editablePage(pool: pg.Pool, userId: string, pageId: string): Promise<string> {
+  const level = await loadPageAccess(pool, userId, pageId);
+  if (level === "none") throw new AttachmentError(404, "page not found");
+  if (level !== "edit") throw new AttachmentError(403, "you can only view this page");
+  const page = await pool.query<{ workspace_id: string }>("SELECT workspace_id FROM app.page WHERE id = $1", [pageId]);
+  return page.rows[0]!.workspace_id;
+}
+
+export type UploadOptions = { userId: string; pageId: string; name: string | undefined; body: Readable; maxBytes: number; quotaBytes: number };
+
+/** Stores an upload and records it, or refuses it and keeps nothing. Access is checked before the body is read. */
+export async function saveAttachment(pool: pg.Pool, files: FileStore, { userId, pageId, name, body, maxBytes, quotaBytes }: UploadOptions): Promise<Saved> {
+  await editablePage(pool, userId, pageId);
+  const received = await files.receive(body, maxBytes);
+  const client = await pool.connect();
+  let kept = false;
+  try {
+    // Again, now that the file is here: a share revoked during the upload stops it.
+    const workspaceId = await editablePage(pool, userId, pageId);
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [workspaceId]);
+    const stored = await client.query<{ bytes: string; known: boolean }>(
+      "SELECT app.workspace_attachment_bytes($1) AS bytes, EXISTS (SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2) AS known",
+      [workspaceId, received.hash],
+    );
+    const { bytes, known } = stored.rows[0]!;
+    if (!known && Number(bytes) + received.size > quotaBytes) {
+      throw new AttachmentError(413, `this workspace's storage is full: it holds ${Number(bytes)} of ${quotaBytes} bytes`);
+    }
+    const saved: Saved = { id: `a_${randomBytes(18).toString("base64url")}`, size: received.size, mediaType: mediaTypeOf(received.head), name: safeName(name) };
+    // Kept before the row commits: a failed commit leaves an unrecorded file, which the sweep removes, never a row
+    // without its file.
+    await files.keep(received, workspaceId);
+    kept = true;
+    await client.query(
+      "INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+      [saved.id, workspaceId, pageId, received.hash, saved.size, saved.mediaType, saved.name, userId],
+    );
+    await client.query("COMMIT");
+    return saved;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    if (!kept) await files.discard(received);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+/** Who is asking to read: a signed-in person, or a read-only link's viewer. */
+export type Reader = { kind: "user"; userId: string } | { kind: "link"; linkId: string };
+
+/**
+ * The attachment and its bytes, if the reader may read its page. A missing attachment, a missing file and one the
+ * reader may not read all get the same 404, so the answer says nothing about what exists.
+ */
+export async function readAttachment(pool: pg.Pool, files: FileStore, reader: Reader, id: string): Promise<{ attachment: Attachment; open: () => Promise<ReadStream> }> {
+  if (!ATTACHMENT_ID.test(id)) throw NOT_FOUND();
+  const found = await pool.query<{ workspace_id: string; page_id: string; content_hash: string; size: string; media_type: MediaType; name: string }>(
+    "SELECT workspace_id, page_id, content_hash, size, media_type, name FROM app.attachment WHERE id = $1",
+    [id],
+  );
+  const row = found.rows[0];
+  if (row === undefined) throw NOT_FOUND();
+  const level = reader.kind === "user" ? await loadPageAccess(pool, reader.userId, row.page_id) : (await loadLinkAccess(pool, reader.linkId, row.page_id)).level;
+  if (level === "none") throw NOT_FOUND();
+  const attachment: Attachment = { id, workspaceId: row.workspace_id, pageId: row.page_id, hash: row.content_hash, size: Number(row.size), mediaType: row.media_type, name: row.name };
+  return {
+    attachment,
+    open: async () => {
+      const stream = await files.open(row.workspace_id, row.content_hash);
+      if (stream === null) throw NOT_FOUND();
+      return stream;
+    },
+  };
+}
+
+/** Whether any attachment row still names this file, for the file store's sweep. */
+export async function fileUsed(pool: pg.Pool, workspaceId: string, hash: string): Promise<boolean> {
+  const found = await pool.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 LIMIT 1", [workspaceId, hash]);
+  return (found.rowCount ?? 0) > 0;
+}

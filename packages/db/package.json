@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./testing": "./src/testing.ts"
+    "./testing": "./src/testing.ts",
+    "./access": "./src/access.ts"
   },
   "scripts": {
     "test": "vitest run --coverage --no-file-parallelism",
@@ -12,6 +13,7 @@
     "migrate": "node src/bin.ts"
   },
   "dependencies": {
+    "@workspace/access": "workspace:*",
     "pg": "^8.23.1"
   },
   "devDependencies": {

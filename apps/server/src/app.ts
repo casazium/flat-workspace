@@ -1,7 +1,8 @@
 import { canInvite, ROLES, type Role } from "@workspace/access";
-import { issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
+import { bearer, issueToken, LINK_AUDIENCE, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "@workspace/tokens";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import { isIP } from "node:net";
+import type { Readable } from "node:stream";
 import type pg from "pg";
 import { account, AccountError, allowCodeRequest, memberSession, pendingRedemption, redeem, REDEMPTION_MINUTES, startRedemption, type Session } from "./accounts.ts";
 import { createInvite, InviteError, MAX_INVITE_DAYS, WORKSPACE_ID } from "./invites.ts";
@@ -13,6 +14,9 @@ import { applyUpload } from "./upload/apply.ts";
 import { BadRequest, MAX_BODY_BYTES, parseUpload } from "./upload/parse.ts";
 import type { StorageSummary } from "./compaction.ts";
 import { LinkLimiter, openLink } from "./links.ts";
+import { ATTACHMENT_ID, AttachmentError, DEFAULT_QUOTA_BYTES, MAX_ATTACHMENT_BYTES, readAttachment, saveAttachment, type Reader } from "./attachments/attachments.ts";
+import { TooLarge, type FileStore } from "./attachments/files.ts";
+import { disposition } from "./attachments/kind.ts";
 
 /**
  * The API (docs/design/m2-sync.md): accounts and invites, sync tokens for `apps/sync` and PowerSync, the upload
@@ -43,6 +47,10 @@ export type AppOptions = {
   linkLimiter?: LinkLimiter;
   /** Told how many rows of databases each upload wrote, for a compaction after bulk writes (compaction.ts, M3 PR 2). */
   onRowsWritten?: (rows: number) => void;
+  /** Where attachments' bytes are kept (M4 PR 1); null answers attachment routes with 503. */
+  files?: FileStore | null;
+  /** The largest file one upload may be, and what one workspace may store. */
+  attachmentLimits?: { maxBytes: number; quotaBytes: number };
 };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
@@ -91,6 +99,8 @@ export function buildApp({
   storageHealth = () => null,
   linkLimiter = new LinkLimiter(),
   onRowsWritten = () => {},
+  files = null,
+  attachmentLimits = { maxBytes: MAX_ATTACHMENT_BYTES, quotaBytes: DEFAULT_QUOTA_BYTES },
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
@@ -105,6 +115,8 @@ export function buildApp({
     if (error instanceof AccountError) return reply.status(error.status).send({ error: error.message });
     // Our own refusals say what they mean, a 503 included; only unexpected errors become "internal error".
     if (error instanceof HttpError) return reply.status(error.statusCode).send({ error: error.message });
+    if (error instanceof AttachmentError) return reply.status(error.status).send({ error: error.message });
+    if (error instanceof TooLarge) return reply.status(413).send({ error: error.message });
     // Our own RangeErrors are bad input; Fastify's (a body over the limit) carry their own status.
     if (error instanceof RangeError && error.statusCode === undefined) return reply.status(400).send({ error: error.message });
     const status = error.statusCode ?? 500;
@@ -343,6 +355,79 @@ export function buildApp({
     const { results, rowWrites } = await applyUpload(pool, me.id, parseUpload(request.body));
     if (rowWrites > 0) onRowsWritten(rowWrites);
     return { results };
+  });
+
+  /**
+   * Attachments (M4 PR 1; docs/design/m4-import.md, "Attachments"; decision 0060). An upload is the file's bytes as
+   * `application/octet-stream`, a type no cross-site form can send, to a page the person may edit; its name travels in
+   * the query. Reading needs a session that may read the page, or a read-only link's sync token in the Authorization
+   * header for a link's viewer, never a token in the URL.
+   */
+  const fileStore = (): FileStore => {
+    if (files === null) throw new HttpError(503, "file uploads aren't set up on this server");
+    return files;
+  };
+
+  app.register(async (scope) => {
+    // The body is streamed to the file store as it arrives; nothing buffers it whole. No other type is parsed here, so
+    // JSON and form bodies get a 415.
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
+    scope.post<{ Querystring: { page: string; name?: string } }>(
+      "/api/attachments",
+      {
+        bodyLimit: attachmentLimits.maxBytes + 1,
+        schema: { querystring: { type: "object", additionalProperties: false, required: ["page"], properties: { page: text(200, 1), name: text(1000) } } },
+      },
+      async (request, reply) => {
+        const store = fileStore();
+        const me = await accountOf(request);
+        const declared = Number(request.headers["content-length"]);
+        if (Number.isFinite(declared) && declared > attachmentLimits.maxBytes) throw new TooLarge(`files may be at most ${attachmentLimits.maxBytes} bytes`);
+        const saved = await saveAttachment(pool, store, {
+          userId: me.id,
+          pageId: request.query.page,
+          name: request.query.name,
+          body: request.body as Readable,
+          ...attachmentLimits,
+        });
+        reply.status(201);
+        return saved;
+      },
+    );
+  });
+
+  app.get<{ Params: { id: string } }>("/api/attachments/:id", async (request, reply) => {
+    const store = fileStore();
+    let reader: Reader;
+    const header = request.headers.authorization;
+    if (header !== undefined) {
+      try {
+        reader = { kind: "link", linkId: verifyToken(bearer(header), { secret: tokenSecret, audience: LINK_AUDIENCE }).sub };
+      } catch (error) {
+        if (error instanceof TokenError) throw new HttpError(401, "the link has expired; open it again");
+        throw error;
+      }
+    } else {
+      reader = { kind: "user", userId: (await accountOf(request)).id };
+    }
+    if (!ATTACHMENT_ID.test(request.params.id)) throw new AttachmentError(404, "attachment not found");
+    const { attachment, open } = await readAttachment(pool, store, reader, request.params.id);
+    const etag = `"${attachment.hash}"`;
+    reply.headers({
+      // Checked with the server every time, so a revoked share or a trashed page stops it at once; an unchanged file
+      // costs a 304.
+      "cache-control": "private, no-cache",
+      vary: "Cookie, Authorization",
+      etag,
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      "cross-origin-resource-policy": "same-origin",
+      "content-disposition": disposition(attachment.mediaType, attachment.name),
+    });
+    if (request.headers["if-none-match"] === etag) return reply.status(304).send();
+    reply.type(attachment.mediaType).header("content-length", String(attachment.size));
+    return reply.send(await open());
   });
 
   return app;

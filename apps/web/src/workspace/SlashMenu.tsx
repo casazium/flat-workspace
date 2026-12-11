@@ -1,6 +1,6 @@
 import { isSafeUrl } from "@workspace/editor";
-import { pageLabel, RefStore, runSlashItem, setSlash, slashState, type SlashItemId, type SlashState } from "@workspace/editor/tiptap";
-import { useEffect, useState, type FormEvent } from "react";
+import { pageLabel, RefStore, runSlashItem, setSlash, slashState, uploadFromSlash, type AttachmentSource, type SlashItemId, type SlashState } from "@workspace/editor/tiptap";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 type Editor = Parameters<typeof runSlashItem>[0];
 
@@ -11,7 +11,7 @@ type Editor = Parameters<typeof runSlashItem>[0];
  * The slash menu's list (M1 plan, step 7). The editor plugin holds its state and handles the keys; this draws it under
  * the "/" and takes clicks. Choosing Image asks for a link: http or https, loaded with no referrer.
  */
-export function SlashMenu({ editor, refs = new RefStore() }: { editor: Editor; refs?: RefStore }) {
+export function SlashMenu({ editor, refs = new RefStore(), attachments }: { editor: Editor; refs?: RefStore; attachments?: AttachmentSource }) {
   const [menu, setMenu] = useState<SlashState>(() => slashState(editor.state));
   useEffect(() => {
     const update = () => setMenu(slashState(editor.state));
@@ -23,6 +23,7 @@ export function SlashMenu({ editor, refs = new RefStore() }: { editor: Editor; r
   const at = safeCoords(editor, menu.from);
   const style = { top: at.bottom + 4, left: at.left };
   if (menu.asking === "pageLink") return <PagePicker editor={editor} refs={refs} style={style} />;
+  if (menu.asking === "upload") return attachments === undefined ? null : <FilePicker editor={editor} source={attachments} style={style} />;
   if (menu.asking !== null) return <LinkForm editor={editor} item={menu.asking} style={style} />;
   if (menu.items.length === 0) {
     return (
@@ -101,6 +102,34 @@ function LinkForm({ editor, item, style }: { editor: Editor; item: SlashItemId; 
         </p>
       )}
     </form>
+  );
+}
+
+/** Picks files to upload (M4 PR 1): they're stored one by one and appear where the menu was. */
+function FilePicker({ editor, source, style }: { editor: Editor; source: AttachmentSource; style: Style }) {
+  const input = useRef<HTMLInputElement>(null);
+  // Open the system's picker straight away; the button is there if it was dismissed.
+  useEffect(() => input.current?.click(), []);
+  return (
+    <div className="slash-menu file-picker" style={style} onKeyDown={(e) => e.key === "Escape" && cancel(editor)}>
+      <label>
+        Files to add
+        <input
+          ref={input}
+          type="file"
+          multiple
+          onChange={(e) => {
+            const picked = Array.from(e.target.files ?? []);
+            if (picked.length > 0 && uploadFromSlash(editor, picked, source)) editor.view.focus();
+          }}
+        />
+      </label>
+      <div className="actions">
+        <button type="button" className="link" onClick={() => cancel(editor)}>
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }
 
