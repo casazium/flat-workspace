@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./client": "./src/client.ts"
+    "./client": "./src/client.ts",
+    "./body": "./src/body.ts"
   },
   "scripts": {
     "dev": "node src/bin.ts",

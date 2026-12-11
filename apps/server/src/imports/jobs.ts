@@ -1,0 +1,289 @@
+import type { Role } from "@workspace/access";
+import { loadPageAccess } from "@workspace/db/access";
+import { LIMITS, type ImportBundle, type ImportReport } from "@workspace/import";
+import { randomBytes } from "node:crypto";
+import type pg from "pg";
+import { databaseRefusal, defaultChoice, type Choices, type ColumnChoice, type DatabaseChoice, type Left } from "./plan.ts";
+
+/**
+ * Import jobs' records and rules (docs/design/m4-import.md, "Jobs" and "Permissions"; decision 0061). The routes and
+ * the runner both go through here; every refusal is an ImportError with the status and words the member sees.
+ */
+
+export class ImportError extends Error {
+  override name = "ImportError";
+  readonly status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export type State = "uploading" | "reading" | "ready" | "writing" | "done" | "failed" | "cancelled";
+export const OPEN_STATES: readonly State[] = ["uploading", "reading", "ready", "writing"];
+export type DestinationKind = "page" | "top" | "private";
+
+/** A piece of a file is at most 8 MB, so a dropped connection costs at most that much again. */
+export const MAX_PIECE_BYTES = 8 * 1024 * 1024;
+/** An unfinished job's upload is deleted after 7 days, a finished job's record after 30. */
+export const OPEN_DAYS = 7;
+export const KEEP_DAYS = 30;
+export const MAX_SOURCE_KEY = 300;
+
+/** A column in the preview, with what the member may choose for it. */
+export type PreviewColumn = { index: number; name: string; type: string; confidence: "certain" | "needs-confirmation"; candidates: string[]; note?: string };
+export type PreviewDatabase = { id: string; path: string; name: string; rows: number; columns: PreviewColumn[]; choice: DatabaseChoice; refused: string | null };
+export type Preview = {
+  readerVersion: string;
+  counts: { pages: number; databases: number; attachments: number };
+  databases: PreviewDatabase[];
+  report: ImportReport;
+  ignored: { path: string; why: string }[];
+};
+export type Result = {
+  counts: { pages: number; databases: number; rows: number; attachments: number };
+  left: Left[];
+};
+
+export type Job = {
+  id: string;
+  workspaceId: string;
+  createdBy: string | null;
+  destination: DestinationKind;
+  parentId: string | null;
+  sourceKey: string;
+  state: State;
+  problem: string | null;
+  preview: Preview | null;
+  choices: Choices | null;
+  cursor: number;
+  batches: number | null;
+  result: Result | null;
+  createdAt: string;
+  finishedAt: string | null;
+};
+
+const COLUMNS = `id, workspace_id AS "workspaceId", created_by AS "createdBy", destination, parent_id AS "parentId", source_key AS "sourceKey", state,
+  problem, preview, choices, cursor, batches, result, created_at AS "createdAt", finished_at AS "finishedAt"`;
+
+export async function loadJob(db: pg.Pool | pg.ClientBase, id: string, lock = false): Promise<Job | null> {
+  const found = await db.query<Job>(`SELECT ${COLUMNS} FROM app.import_job WHERE id = $1${lock ? " FOR UPDATE" : ""}`, [id]);
+  return found.rows[0] ?? null;
+}
+
+/** Who is asking about a job: the member who started it, or an owner or admin of its workspace. */
+export type Asker = { userId: string; role: Role | null };
+const manages = (role: Role | null) => role === "owner" || role === "admin";
+
+/** The job, if the asker may see it; otherwise the same 404 whether it exists or not. */
+export function visible(job: Job | null, asker: Asker): Job {
+  if (job === null || asker.role === null || asker.role === "guest" || (job.createdBy !== asker.userId && !manages(asker.role))) throw new ImportError(404, "import not found");
+  return job;
+}
+
+/** Only the member who started a job uploads to it and starts it; owners and admins may only look and cancel. */
+export function own(job: Job, asker: Asker): Job {
+  if (job.createdBy !== asker.userId) throw new ImportError(403, "only the member who started this import can change it");
+  return job;
+}
+
+export type NewJob = { userId: string; role: Role; workspaceId: string; destination: DestinationKind; parentId: string | null; sourceKey: string };
+
+/** Makes a job, if the member may import there and the workspace has no import open. */
+export async function createJob(pool: pg.Pool, input: NewJob): Promise<Job> {
+  const { userId, role, workspaceId, destination, parentId, sourceKey } = input;
+  if (role === "guest") throw new ImportError(403, "guests can't import");
+  const key = sourceKey.trim();
+  if (key.length === 0 || key.length > MAX_SOURCE_KEY) throw new ImportError(400, `name the export in 1 to ${MAX_SOURCE_KEY} characters`);
+  if ((destination === "page") !== (parentId !== null)) throw new ImportError(400, "name a page as the destination exactly when importing under one");
+  if (parentId !== null) await destinationPage(pool, userId, workspaceId, parentId);
+  const earlier = await pool.query("SELECT 1 FROM app.import_item WHERE workspace_id = $1 AND source_key = $2 LIMIT 1", [workspaceId, key]);
+  if ((earlier.rowCount ?? 0) > 0) throw new ImportError(409, "this export was imported before; importing it again comes in a later version");
+  const id = `j_${randomBytes(18).toString("base64url")}`;
+  try {
+    await pool.query("INSERT INTO app.import_job (id, workspace_id, created_by, destination, parent_id, source_key) VALUES ($1, $2, $3, $4, $5, $6)", [
+      id,
+      workspaceId,
+      userId,
+      destination,
+      parentId,
+      key,
+    ]);
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") throw new ImportError(409, "another import is open in this workspace; finish or cancel it first");
+    throw error;
+  }
+  return (await loadJob(pool, id))!;
+}
+
+/** A page the member can put new pages under: one they can edit, in the workspace, a page (not a database), not trashed. */
+async function destinationPage(pool: pg.Pool, userId: string, workspaceId: string, pageId: string): Promise<{ scope: "workspace" | "private" }> {
+  const level = await loadPageAccess(pool, userId, pageId);
+  const found = await pool.query<{ workspace_id: string; kind: string; scope: "workspace" | "private"; trashed: boolean }>(
+    "SELECT workspace_id, kind, scope, trashed_at IS NOT NULL AS trashed FROM app.page WHERE id = $1",
+    [pageId],
+  );
+  const page = found.rows[0];
+  if (level === "none" || page === undefined || page.workspace_id !== workspaceId) throw new ImportError(404, "the destination page wasn't found");
+  if (level !== "edit") throw new ImportError(403, "you can view the destination page but not add pages to it");
+  if (page.kind !== "page") throw new ImportError(400, "import under a page, not a database or a row");
+  if (page.trashed) throw new ImportError(400, "restore the destination page first");
+  return { scope: page.scope };
+}
+
+/** What a job's upload holds: its files, and whether each has arrived whole. */
+export async function filesOf(db: pg.Pool | pg.ClientBase, jobId: string): Promise<{ path: string; size: number; received: number }[]> {
+  const found = await db.query<{ path: string; size: string; received: string }>("SELECT path, size, received FROM app.import_file WHERE job_id = $1 ORDER BY path", [jobId]);
+  return found.rows.map((r) => ({ path: r.path, size: Number(r.size), received: Number(r.received) }));
+}
+
+/**
+ * Declares a file at its first piece, within the importer's limits and the workspace's storage, under the same lock
+ * attachment uploads take, so an import and an upload can't both squeeze under the quota.
+ */
+export async function declareFile(pool: pg.Pool, job: Job, path: string, size: number, quotaBytes: number): Promise<void> {
+  if (path.length === 0 || path.length > LIMITS.pathChars || !path.isWellFormed()) throw new ImportError(400, `a path is 1 to ${LIMITS.pathChars} characters`);
+  if (!Number.isSafeInteger(size) || size < 0) throw new ImportError(400, "a file's size is a whole number of bytes");
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [job.workspaceId]);
+    const now = await loadJob(client, job.id, true);
+    if (now?.state !== "uploading") throw new ImportError(409, "this import isn't taking files any more");
+    const known = await client.query<{ size: string }>("SELECT size FROM app.import_file WHERE job_id = $1 AND path = $2", [job.id, path]);
+    if (known.rows[0] !== undefined) {
+      if (Number(known.rows[0].size) !== size) throw new ImportError(409, `${path} was declared with another size`);
+      await client.query("COMMIT");
+      return;
+    }
+    const totals = await client.query<{ files: number; bytes: string; stored: string }>(
+      `SELECT count(*)::int AS files, coalesce(sum(size), 0) AS bytes,
+              app.workspace_attachment_bytes($2) + app.workspace_import_bytes($2) AS stored
+       FROM app.import_file WHERE job_id = $1`,
+      [job.id, job.workspaceId],
+    );
+    const { files, bytes, stored } = totals.rows[0]!;
+    if (files >= LIMITS.files) throw new ImportError(413, `an import holds at most ${LIMITS.files} files`);
+    if (Number(bytes) + size > LIMITS.totalBytes) throw new ImportError(413, `an import holds at most ${LIMITS.totalBytes} bytes`);
+    if (Number(stored) + size > quotaBytes) throw new ImportError(413, `this workspace's storage is full: it holds ${Number(stored)} of ${quotaBytes} bytes`);
+    await client.query("INSERT INTO app.import_file (job_id, path, size) VALUES ($1, $2, $3)", [job.id, path, size]);
+    await client.query("UPDATE app.import_job SET updated_at = now() WHERE id = $1", [job.id]);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function recordReceived(pool: pg.Pool, jobId: string, path: string, received: number): Promise<void> {
+  await pool.query("UPDATE app.import_file SET received = $3 WHERE job_id = $1 AND path = $2", [jobId, path, received]);
+}
+
+/** Moves a job from one state to another, if it is still in `from`; returns whether it moved. */
+export async function transition(db: pg.Pool | pg.ClientBase, jobId: string, from: readonly State[], to: State, set: { problem?: string; preview?: Preview; choices?: Choices; batches?: number; result?: Result } = {}): Promise<boolean> {
+  const ended = to === "done" || to === "failed" || to === "cancelled";
+  const moved = await db.query(
+    `UPDATE app.import_job SET state = $3, updated_at = now(), lease_until = NULL,
+       problem = coalesce($4, problem), preview = coalesce($5, preview), choices = coalesce($6, choices), batches = coalesce($7, batches),
+       result = coalesce($8, result), finished_at = CASE WHEN $9 THEN now() ELSE finished_at END
+     WHERE id = $1 AND state = ANY($2)`,
+    [jobId, from, to, set.problem ?? null, set.preview ?? null, set.choices ?? null, set.batches ?? null, set.result ?? null, ended],
+  );
+  return (moved.rowCount ?? 0) > 0;
+}
+
+/** The preview the member confirms: the report, and each database with the choices it starts with. */
+export function previewOf(bundle: ImportBundle, ignored: readonly { path: string; why: string }[]): Preview {
+  return {
+    readerVersion: bundle.readerVersion,
+    counts: { pages: bundle.pages.length, databases: bundle.databases.length, attachments: bundle.attachments.length },
+    databases: bundle.databases.map((d) => ({
+      id: d.id,
+      path: d.path,
+      name: d.name,
+      rows: d.rows.length,
+      columns: d.columns.map((c, index) => ({
+        index,
+        name: c.property.name,
+        type: c.property.type,
+        confidence: c.confidence,
+        candidates: c.candidates,
+        ...(c.note === undefined ? {} : { note: c.note }),
+      })),
+      choice: defaultChoice(d),
+      refused: databaseRefusal(d),
+    })),
+    report: bundle.report,
+    ignored: ignored.map((i) => ({ path: i.path, why: i.why })),
+  };
+}
+
+/**
+ * The member's choices, checked against the preview: for each database, a title column (or none) and each column's
+ * type, the inferred one or text. A database left out keeps its defaults; one past the row cap can't be chosen.
+ */
+export function confirmChoices(preview: Preview, asked: unknown): Record<string, DatabaseChoice> {
+  const given = (asked ?? {}) as Record<string, unknown>;
+  if (typeof given !== "object" || Array.isArray(given)) throw new ImportError(400, "databases must be an object");
+  const byId = new Map(preview.databases.map((d) => [d.id, d]));
+  for (const id of Object.keys(given)) if (!byId.has(id)) throw new ImportError(400, `no database ${id} in this import`);
+  const out: Record<string, DatabaseChoice> = {};
+  for (const database of preview.databases) {
+    if (database.refused !== null) continue;
+    const raw = given[database.id] as { title?: unknown; columns?: unknown } | undefined;
+    const choice: DatabaseChoice = { title: database.choice.title, columns: [...database.choice.columns] };
+    if (raw !== undefined) {
+      if (raw === null || typeof raw !== "object") throw new ImportError(400, `${database.name}: choices must be an object`);
+      if ("columns" in raw) {
+        const columns = raw.columns as Record<string, unknown>;
+        if (columns === null || typeof columns !== "object" || Array.isArray(columns)) throw new ImportError(400, `${database.name}: columns must be an object`);
+        for (const [index, type] of Object.entries(columns)) {
+          const column = database.columns[Number(index)];
+          if (column === undefined || String(column.index) !== index) throw new ImportError(400, `${database.name} has no column ${index}`);
+          if (type !== column.type && type !== "text") throw new ImportError(400, `${database.name}: ${column.name} can be ${column.type === "text" ? "text" : `${column.type} or text`}`);
+          choice.columns[column.index] = (type === column.type ? "inferred" : "text") satisfies ColumnChoice;
+        }
+      }
+      if ("title" in raw) {
+        const title = raw.title;
+        if (title !== null && (typeof title !== "number" || !Number.isInteger(title) || database.columns[title] === undefined)) throw new ImportError(400, `${database.name}: the title is a column's index, or null`);
+        choice.title = title;
+      }
+    }
+    out[database.id] = choice;
+  }
+  return out;
+}
+
+/** Where a job's top-level pages go, read when it starts: the destination's scope and its last child's sort key. */
+export async function destinationOf(pool: pg.Pool, job: Job, userId: string): Promise<Choices["destination"]> {
+  const scope = job.destination === "private" ? "private" : job.destination === "top" ? "workspace" : (await destinationPage(pool, userId, job.workspaceId, job.parentId ?? "")).scope;
+  const last =
+    job.parentId === null
+      ? await pool.query<{ key: string | null }>(
+          `SELECT max(sort_key COLLATE "C") AS key FROM app.page WHERE workspace_id = $1 AND parent_id IS NULL AND scope = $2 AND (scope = 'workspace' OR owner_id = $3)`,
+          [job.workspaceId, scope, userId],
+        )
+      : await pool.query<{ key: string | null }>(`SELECT max(sort_key COLLATE "C") AS key FROM app.page WHERE parent_id = $1`, [job.parentId]);
+  return { workspaceId: job.workspaceId, parentId: job.parentId, scope, afterKey: last.rows[0]?.key ?? null };
+}
+
+/** A job as the app shows it: never the raw files' contents, only their names and progress. */
+export function jobView(job: Job, files: readonly { path: string; size: number; received: number }[]) {
+  return {
+    id: job.id,
+    state: job.state,
+    destination: job.destination,
+    parentId: job.parentId,
+    sourceKey: job.sourceKey,
+    problem: job.problem,
+    files: { count: files.length, bytes: files.reduce((n, f) => n + f.size, 0), received: files.reduce((n, f) => n + f.received, 0), incomplete: files.filter((f) => f.received < f.size).map((f) => ({ path: f.path, size: f.size, received: f.received })) },
+    progress: { batches: job.batches, done: job.cursor },
+    preview: job.preview,
+    result: job.result,
+    createdAt: job.createdAt,
+    finishedAt: job.finishedAt,
+  };
+}

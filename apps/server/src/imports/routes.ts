@@ -1,0 +1,187 @@
+import type { Role } from "@workspace/access";
+import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { Readable } from "node:stream";
+import type pg from "pg";
+import { memberSession } from "../accounts.ts";
+import {
+  confirmChoices,
+  createJob,
+  declareFile,
+  destinationOf,
+  filesOf,
+  ImportError,
+  jobView,
+  loadJob,
+  MAX_PIECE_BYTES,
+  MAX_SOURCE_KEY,
+  own,
+  recordReceived,
+  transition,
+  visible,
+  type Asker,
+  type Job,
+} from "./jobs.ts";
+import { planImport } from "./plan.ts";
+import { JOB_ID, type RawFiles } from "./raw.ts";
+import { removeIfIdle, type ImportRunner } from "./runner.ts";
+
+/**
+ * The import routes (docs/design/m4-import.md, "Jobs"; decision 0061). JSON in and out, except the file pieces, which
+ * are `application/octet-stream`, a type no cross-site form can send. A job is named by its id; whoever asks must be
+ * its member, or an owner or admin of its workspace to look or cancel. Everything else gets the same 404.
+ */
+export type ImportRouteOptions = {
+  pool: pg.Pool;
+  /** null when the server keeps no files: the routes answer 503. */
+  raw: RawFiles | null;
+  runner: ImportRunner | null;
+  quotaBytes: number;
+  account: (request: FastifyRequest) => Promise<{ id: string }>;
+  /** The signed-in member in the workspace the request's header names. */
+  session: (request: FastifyRequest) => Promise<{ userId: string; workspaceId: string; role: Role }>;
+};
+
+const text = (maxLength: number, minLength = 0) => ({ type: "string", minLength, maxLength });
+const id = { type: "object", additionalProperties: false, required: ["id"], properties: { id: text(80, 1) } };
+
+export function registerImports(app: FastifyInstance, { pool, raw, runner, quotaBytes, account, session }: ImportRouteOptions): void {
+  const store = (): RawFiles => {
+    if (raw === null) throw new ImportError(503, "imports aren't set up on this server");
+    return raw;
+  };
+
+  /** The job the request names, if the signed-in account may see it, and who they are in its workspace. */
+  async function jobFor(request: FastifyRequest<{ Params: { id: string } }>): Promise<{ job: Job; asker: Asker }> {
+    const me = await account(request);
+    if (!JOB_ID.test(request.params.id)) throw new ImportError(404, "import not found");
+    const job = await loadJob(pool, request.params.id);
+    const member = job === null ? null : await memberSession(pool, me.id, job.workspaceId);
+    const asker: Asker = { userId: me.id, role: member?.role ?? null };
+    return { job: visible(job, asker), asker };
+  }
+
+  const show = async (job: Job) => jobView(job, await filesOf(pool, job.id));
+
+  app.post<{ Body: { destination: "page" | "top" | "private"; parentId?: string; sourceKey: string } }>(
+    "/api/imports",
+    {
+      schema: {
+        body: {
+          type: "object",
+          additionalProperties: false,
+          required: ["destination", "sourceKey"],
+          properties: { destination: { enum: ["page", "top", "private"] }, parentId: text(200, 1), sourceKey: text(MAX_SOURCE_KEY, 1) },
+        },
+      },
+    },
+    async (request, reply) => {
+      store();
+      const me = await session(request);
+      const job = await createJob(pool, { userId: me.userId, role: me.role, workspaceId: me.workspaceId, destination: request.body.destination, parentId: request.body.parentId ?? null, sourceKey: request.body.sourceKey });
+      reply.status(201);
+      return show(job);
+    },
+  );
+
+  /** The workspace's imports: your own, or every one for an owner or admin. */
+  app.get("/api/imports", async (request) => {
+    const me = await session(request);
+    if (me.role === "guest") throw new ImportError(403, "guests can't import");
+    const all = me.role === "owner" || me.role === "admin";
+    const found = await pool.query<{ id: string }>(
+      `SELECT id FROM app.import_job WHERE workspace_id = $1 AND ($2 OR created_by = $3) ORDER BY created_at DESC LIMIT 50`,
+      [me.workspaceId, all, me.userId],
+    );
+    const jobs = await Promise.all(found.rows.map((r) => loadJob(pool, r.id)));
+    return { imports: await Promise.all(jobs.filter((j): j is Job => j !== null).map(show)) };
+  });
+
+  app.get<{ Params: { id: string } }>("/api/imports/:id", { schema: { params: id } }, async (request) => show((await jobFor(request)).job));
+
+  // A piece at a time, each in order, so a dropped connection resumes where it stopped.
+  const appending = new Map<string, Promise<unknown>>();
+  app.register(async (scope) => {
+    scope.removeAllContentTypeParsers();
+    scope.addContentTypeParser("application/octet-stream", (_request, payload, done) => done(null, payload));
+    scope.put<{ Params: { id: string }; Querystring: { path: string; offset: number; size: number } }>(
+      "/api/imports/:id/files",
+      {
+        bodyLimit: MAX_PIECE_BYTES + 1,
+        schema: {
+          params: id,
+          querystring: {
+            type: "object",
+            additionalProperties: false,
+            required: ["path", "offset", "size"],
+            properties: { path: text(1024, 1), offset: { type: "integer", minimum: 0 }, size: { type: "integer", minimum: 0 } },
+          },
+        },
+        // Numbers arrive as text in a query; only these two are converted, and only from digits.
+        preValidation: async (request) => {
+          const q = request.query as Record<string, unknown>;
+          for (const k of ["offset", "size"]) if (typeof q[k] === "string" && /^\d{1,15}$/.test(q[k])) q[k] = Number(q[k]);
+        },
+      },
+      async (request) => {
+        const files = store();
+        const { job, asker } = await jobFor(request);
+        own(job, asker);
+        const { path, offset, size } = request.query;
+        if (offset > size) throw new ImportError(400, "the piece starts past the end of the file");
+        await declareFile(pool, job, path, size, quotaBytes);
+        const key = `${job.id}\u0000${path}`;
+        if (appending.has(key)) throw new ImportError(409, "a piece of this file is already arriving; send the next when it's done");
+        const work = files.append(job.id, path, offset, size, request.body as Readable, MAX_PIECE_BYTES);
+        appending.set(key, work);
+        try {
+          const received = await work;
+          await recordReceived(pool, job.id, path, received);
+          return { path, size, received };
+        } finally {
+          appending.delete(key);
+        }
+      },
+    );
+  });
+
+  app.post<{ Params: { id: string } }>("/api/imports/:id/read", { schema: { params: id } }, async (request) => {
+    store();
+    const { job, asker } = await jobFor(request);
+    own(job, asker);
+    const files = await filesOf(pool, job.id);
+    if (files.length === 0) throw new ImportError(400, "upload the export's files first");
+    const missing = files.filter((f) => f.received < f.size);
+    if (missing.length > 0) throw new ImportError(409, `${missing.length} files haven't arrived whole yet, the first ${missing[0]!.path}`);
+    if (!(await transition(pool, job.id, ["uploading"], "reading"))) throw new ImportError(409, `this import is ${job.state}, not taking files`);
+    void runner?.kick();
+    return show((await loadJob(pool, job.id))!);
+  });
+
+  app.post<{ Params: { id: string }; Body: { databases?: unknown } }>(
+    "/api/imports/:id/start",
+    { schema: { params: id, body: { type: "object", additionalProperties: false, properties: { databases: { type: "object" } } } } },
+    async (request) => {
+      const files = store();
+      const { job, asker } = await jobFor(request);
+      own(job, asker);
+      if (job.state !== "ready" || job.preview === null) throw new ImportError(409, `this import is ${job.state}; it can start once it has been read`);
+      const databases = confirmChoices(job.preview, request.body.databases);
+      const choices = { databases, destination: await destinationOf(pool, job, asker.userId) };
+      // Planned now to count the batches, as the writer will plan it again from the same bundle and choices.
+      const plan = planImport(job.id, await files.loadBundle(job.id), choices);
+      if (!(await transition(pool, job.id, ["ready"], "writing", { choices, batches: plan.batches.length }))) throw new ImportError(409, "this import has already started or been cancelled");
+      void runner?.kick();
+      return show((await loadJob(pool, job.id))!);
+    },
+  );
+
+  app.post<{ Params: { id: string } }>("/api/imports/:id/cancel", { schema: { params: id } }, async (request) => {
+    const { job, asker } = await jobFor(request);
+    const by = job.createdBy === asker.userId ? "the member who started it" : "an owner or admin";
+    if (!(await transition(pool, job.id, ["uploading", "reading", "ready", "writing"], "cancelled", { problem: `Cancelled by ${by}. Anything written before it stopped is kept.` }))) {
+      throw new ImportError(409, `this import has already ${job.state === "done" ? "finished" : job.state === "failed" ? "stopped" : "been cancelled"}`);
+    }
+    if (raw !== null) await removeIfIdle(pool, raw, job.id);
+    return show((await loadJob(pool, job.id))!);
+  });
+}

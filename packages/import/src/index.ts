@@ -3,4 +3,10 @@ export { importFiles, nodeHost } from "./node.ts";
 export { LIMITS, PROFILES, type SizeProfile } from "./limits.ts";
 export type * from "./types.ts";
 export { runCheck, type CheckResult } from "./archive/check.ts";
+// For the API's import jobs (M4 PR 2), which open an upload as the check does and find its attachments again to store them.
+export { openDrop } from "./archive/gather.ts";
+export { stripRoot } from "./archive/root.ts";
+export { normalizeImportPath } from "./paths.ts";
+export type { BlobLike } from "./archive/source.ts";
+export type { Ignored } from "./archive/noise.ts";
 export { journal, type Journal, type StorageLike } from "./archive/journal.ts";

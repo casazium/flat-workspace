@@ -4,10 +4,13 @@ import { fileUsed, MAX_ATTACHMENT_BYTES } from "./attachments/attachments.ts";
 import { DiskFiles } from "./attachments/files.ts";
 import { requestCompaction, startStorageJobs } from "./compaction.ts";
 import { readConfig } from "./config.ts";
+import { RawFiles } from "./imports/raw.ts";
+import { ImportRunner, sweepImports } from "./imports/runner.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
 import { refreshMissingGraphStatus } from "./graph-status.ts";
 import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
 import { pruneLedger } from "./upload/apply.ts";
+import { join } from "node:path";
 
 /** The API server. Settings come from the environment (see config.ts). */
 const config = readConfig(process.env);
@@ -26,6 +29,16 @@ if (storageJobs === null) console.log("server: PowerSync's storage isn't measure
 // Attachments' bytes (M4 PR 1), on the deployment's volume.
 const files = new DiskFiles(config.attachmentsDir);
 if (!config.production) console.log(`server: attachments are kept in ${config.attachmentsDir}`);
+// Import jobs (M4 PR 2): uploads beside the attachments, on the same volume, run in this process.
+const raw = new RawFiles(join(config.attachmentsDir, "imports"));
+const runner = new ImportRunner({
+  pool,
+  raw,
+  files,
+  quotaBytes: config.storageQuotaBytes,
+  onRowsWritten: (rows) => storageJobs?.rowsWritten(rows),
+  log: (message, error) => console.error(`server: ${message}`, error ?? ""),
+});
 if (config.mail.kind === "off") console.warn("server: sign-in mail is off (no POSTMARK_SERVER_TOKEN); accounts can't sign in by code");
 const app = buildApp({
   pool,
@@ -41,8 +54,11 @@ const app = buildApp({
   onRowsWritten: (rows) => storageJobs?.rowsWritten(rows),
   files,
   attachmentLimits: { maxBytes: MAX_ATTACHMENT_BYTES, quotaBytes: config.storageQuotaBytes },
+  imports: { raw, runner },
 });
 await app.listen({ host: config.host, port: config.port });
+// Jobs a stopped server left reading or writing are taken up again.
+runner.start();
 console.log(`server: listening on http://${config.host}:${config.port}${config.production ? "" : " (development)"}`);
 
 // The write ledger keeps entries LEDGER_DAYS, and a removed member's Private pages are kept PRIVATE_KEEP_DAYS; older
@@ -58,6 +74,11 @@ const prune = () =>
     files.sweep((workspaceId, hash) => fileUsed(pool, workspaceId, hash), 24 * 60 * 60 * 1000).then(
       (n) => n > 0 && console.log(`server: deleted ${n} unused attachment files`),
       (error: unknown) => console.error("server: sweeping attachment files failed", error),
+    ),
+    // Imports left open for a week, uploads no open import owns, and ended imports' records after 30 days.
+    sweepImports(pool, raw).then(
+      (n) => n.expired + n.folders + n.records > 0 && console.log(`server: imports: ${n.expired} expired, ${n.folders} upload folders and ${n.records} old records deleted`),
+      (error: unknown) => console.error("server: sweeping imports failed", error),
     ),
     purgeRemovedPrivate(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} Private pages of members removed over ${PRIVATE_KEEP_DAYS} days ago`),
@@ -80,6 +101,7 @@ const shutdown = async (signal: string) => {
   console.log(`server: ${signal}, closing`);
   clearInterval(pruning);
   storageJobs?.stop();
+  await runner.stop();
   await app.close();
   await pool.end();
   await storagePool?.end();

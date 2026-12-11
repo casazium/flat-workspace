@@ -1,7 +1,5 @@
-import { jsonToYDoc } from "@workspace/editor";
 import type pg from "pg";
-import * as Y from "yjs";
-import { fullCheck } from "../gate.ts";
+import { storedBody } from "../body.ts";
 
 /**
  * Demo pages for staging (M1 plan, step 6). Page rows and bodies go straight into Postgres, in one transaction. Each
@@ -57,15 +55,7 @@ export const DEMO_PAGES: SeedPage[] = [
 export type SeedOptions = { pool: pg.Pool; workspaceId: string; pages?: SeedPage[] };
 
 /** A page's body as the server stores it, checked as the gate checks a whole document; throws if it breaks a rule. */
-export function seedBody(body: Block[]): Uint8Array {
-  const doc = jsonToYDoc({ type: "doc", content: body });
-  try {
-    fullCheck(doc);
-    return Y.encodeStateAsUpdate(doc);
-  } finally {
-    doc.destroy();
-  }
-}
+export const seedBody = (body: Block[]): Uint8Array => storedBody({ type: "doc", content: body });
 
 /** Seeds a workspace that has no pages yet, and returns the new page ids in the order they were written. */
 export async function seedWorkspace({ pool, workspaceId, pages = DEMO_PAGES }: SeedOptions): Promise<string[]> {

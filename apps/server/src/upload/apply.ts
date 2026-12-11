@@ -45,7 +45,12 @@ export const MAX_AGE_MS = 30 * 86_400_000;
 /** A client clock this far ahead of the server's is wrong, and its operations are refused rather than trusted. */
 export const MAX_SKEW_MS = 5 * 60_000;
 
-export type ApplyOptions = { now?: number };
+/**
+ * `within`: more work for the same transaction, run once every operation has been decided and written, before the
+ * ledger records the results and the transaction commits. An import job (M4 PR 2) writes the bodies of the pages a
+ * batch made this way, so a page never exists without its body. Throwing rolls everything back, the ledger included.
+ */
+export type ApplyOptions = { now?: number; within?: (db: pg.ClientBase, results: readonly Result[]) => Promise<void> };
 
 /**
  * What an upload did, for the route's logs and the query-count test. `rowWrites`: operations applied to databases'
@@ -318,7 +323,7 @@ const touchesFailed = (op: Op, failed: ReadonlySet<string>): boolean => failed.h
  * Applies an upload for a user. Always returns one result per operation; throws only for errors the client should
  * retry (the transaction rolls back, the ledger with it).
  */
-export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, { now = Date.now() }: ApplyOptions = {}): Promise<Applied> {
+export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, { now = Date.now(), within }: ApplyOptions = {}): Promise<Applied> {
   const client = await pool.connect();
   const { db, count } = counting(client);
   try {
@@ -388,6 +393,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
     const reshapes = (op: Op) =>
       op.table === "database_property" || op.table === "formula_definition" || ((op.table === "page" || op.table === "guest_page") && (op.data["kind"] === "database" || databasePages.has(namedPage(op) ?? "")));
     if (upload.ops.some((op, i) => (results[i]!.status === "applied" || results[i]!.status === "conflict") && reshapes(op))) await refreshGraphStatus(db, workspaces);
+    if (within !== undefined) await within(db, results);
     const settled = results.filter((r) => fresh.has(r.opId));
     if (settled.length > 0) {
       await db.query(
