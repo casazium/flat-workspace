@@ -597,8 +597,10 @@ describe("edge cases", () => {
   it("leaves out a file the server went down reading last time, and says so", async () => {
     const w = await workspace();
     const id = await uploaded(w.member, [{ path: "ok.md", bytes: "# OK" }, { path: "crash.md", bytes: "# Crash" }]);
-    await w.member.call("POST", `/api/imports/${id}/read`, {});
+    // The journal says the last read stopped in crash.md. Written before the read is asked for: the route starts the
+    // runner itself, which may read the whole export before the test's next line.
     raw.journal(id).begin("crash.md");
+    await w.member.call("POST", `/api/imports/${id}/read`, {});
     await runner.kick();
     const view = json<{ state: string; preview: { counts: { pages: number }; report: { items: { file: string; code?: string }[] } } }>(await w.member.call("GET", `/api/imports/${id}`));
     expect(view.state).toBe("ready");
