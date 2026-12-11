@@ -243,13 +243,24 @@ describe("edge cases", () => {
     } finally {
       push.mockRestore();
     }
-    // An honest entry of the same data is pushed a chunk at a time, all the way through.
-    const honest = await list([{ name: "zeros.md", data, raw: packed }]);
+    // An honest entry is pushed a chunk at a time, all the way through. 64 KB that barely compresses spans eight
+    // chunks and stays cheap to checksum (a CRC over megabytes is slow under coverage on CI).
+    let x = 2463534242;
+    const noise = Uint8Array.from({ length: 64 * 1024 }, () => {
+      // xorshift32: deterministic, and close enough to random that deflate can't shrink it.
+      x ^= x << 13;
+      x ^= x >>> 17;
+      x ^= x << 5;
+      return x & 0xff;
+    });
+    const honestPacked = deflateSync(noise);
+    const honest = await list([{ name: "noise.md", data: noise, raw: honestPacked }]);
     const all = vi.spyOn(Inflate.prototype, "push");
     try {
-      expect((await honest.files[0]!.read(BIG)).length).toBe(data.length);
+      expect(await honest.files[0]!.read(BIG)).toEqual(noise);
       expect(all.mock.calls.every(([chunk]) => chunk.length <= INFLATE_CHUNK)).toBe(true);
-      expect(all.mock.calls).toHaveLength(Math.ceil(packed.length / INFLATE_CHUNK));
+      expect(all.mock.calls.length).toBe(Math.ceil(honestPacked.length / INFLATE_CHUNK));
+      expect(all.mock.calls.length).toBeGreaterThan(2);
     } finally {
       all.mockRestore();
     }
