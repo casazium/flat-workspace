@@ -1,6 +1,6 @@
 # M4 plan: importing open formats into a workspace
 
-Status: **draft for review (2026-12-10). Not approved.** Milestone M4 of [proposal v3](../research/proposal-v3.md) ("Import from open formats"). It builds on [the readers](open-format-readers.md) ([0008](../decisions/0008-import-parsers.md)), [the import check](import-check.md) ([0057](../decisions/0057-importer-in-the-browser.md)–[0059](../decisions/0059-the-check-page.md)), M2's sync and permissions ([m2-sync.md](m2-sync.md)) and M3's databases ([m3-databases.md](m3-databases.md)).
+Status: **approved (2026-12-10).** The product owner took the recommended answer to every question below. Milestone M4 of [proposal v3](../research/proposal-v3.md) ("Import from open formats"). It builds on [the readers](open-format-readers.md) ([0008](../decisions/0008-import-parsers.md)), [the import check](import-check.md) ([0057](../decisions/0057-importer-in-the-browser.md)–[0059](../decisions/0059-the-check-page.md)), M2's sync and permissions ([m2-sync.md](m2-sync.md)) and M3's databases ([m3-databases.md](m3-databases.md)).
 
 ## Goal
 
@@ -119,6 +119,8 @@ Larger PRs, as agreed (2026-12-10); each leaves the app working and tested, with
 - **Five pull requests.** If M4 runs long, folders as databases (question 4) and the editor's own uploads go last; import, attachments for imports and re-imports stay.
 
 ## Questions for the product owner
+
+Answered 2026-12-10: the recommendation, in all six.
 
 1. **Where the export is read.** Recommended: on the server, in a job, with the upload deleted when the job ends; full limits, attachments included, and the job survives a closed tab. Alternative: read in the browser like the check, uploading only the result and the attachments. That keeps raw text off our servers, but caps imports at the browser's 200 MB without attachments' bytes counted, and the server must re-check everything a browser sends anyway.
 2. **Attachment storage in M4.** Recommended: yes, on a disk volume behind an interface, which also gives the editor image and file upload. Alternative: no storage yet; local images in exports become placeholders naming the file, and partners re-add them by hand (most exports have images, so this is a poor first move).
