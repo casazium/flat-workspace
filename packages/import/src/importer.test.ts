@@ -1,6 +1,7 @@
 import { parseDoc } from "@workspace/editor";
 import { describe, expect, it, vi } from "vitest";
-import { importFiles, READER_VERSION, resolveRelative } from "./importer.ts";
+import { READER_VERSION, resolveRelative } from "./importer.ts";
+import { importFiles } from "./node.ts";
 import { LIMITS } from "./limits.ts";
 import { ParsePool } from "./pool.ts";
 import type { ImportInput } from "./types.ts";

@@ -1,6 +1,6 @@
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { importFiles } from "../importer.ts";
+import { importFiles } from "../node.ts";
 import { because } from "../reasons.ts";
 import type { ImportBundle, ReportItem } from "../types.ts";
 import { readFolder } from "./folder.ts";

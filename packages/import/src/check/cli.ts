@@ -1,5 +1,5 @@
 import { existsSync, statSync, writeFileSync } from "node:fs";
-import { importFiles } from "../importer.ts";
+import { importFiles } from "../node.ts";
 import { readFolder, type Ignored } from "./folder.ts";
 import { escapeInline, toMarkdown } from "./markdown.ts";
 import { checkReport } from "./report.ts";

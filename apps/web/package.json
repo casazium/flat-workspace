@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit -p .",
     "e2e": "playwright test",
     "bench:rows": "playwright test -c playwright.bench.config.ts rows",
-    "bench:databases": "playwright test -c playwright.bench.config.ts databases"
+    "bench:databases": "playwright test -c playwright.bench.config.ts databases",
+    "parity": "playwright test -c playwright.parity.config.ts"
   },
   "dependencies": {
     "@hocuspocus/provider": "4.9.0",
@@ -19,6 +20,7 @@
     "@powersync/web": "2.7.1",
     "@workspace/editor": "workspace:*",
     "@workspace/formula": "workspace:*",
+    "@workspace/import": "workspace:*",
     "@workspace/schema": "workspace:*",
     "@workspace/sync": "workspace:*",
     "prosemirror-model": "^1.25.13",

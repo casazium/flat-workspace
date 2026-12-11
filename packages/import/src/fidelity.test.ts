@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { importFiles } from "./importer.ts";
+import { importFiles } from "./node.ts";
 import { outlinePages } from "./fidelity/outline.ts";
 import { BASELINE_PATH, constructScores, csvFileCorrect, formatOfFile, formatScore, labelCounts, loadFixtures, weightOf } from "./fidelity/score.ts";
 import type { ImportBundle, ReportItem } from "./types.ts";

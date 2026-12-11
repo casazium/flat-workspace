@@ -1,5 +1,5 @@
 import { writeFileSync } from "node:fs";
-import { importFiles } from "../importer.ts";
+import { importFiles } from "../node.ts";
 import { BASELINE_PATH, constructScores, csvFileCorrect, formatScore, loadFixtures } from "./score.ts";
 
 // Prints the fidelity report over the golden files. `--write-baseline` records the current scores.
