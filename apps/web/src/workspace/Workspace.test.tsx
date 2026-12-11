@@ -26,7 +26,12 @@ function setup(pages: Page[] = ALPHA_BETA(), { path = "/", account = ACCOUNT, sy
   return { api, rows, made, visited, go, rendered };
 }
 const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
-const links = () => within(sidebar()).queryAllByRole("link").map((a) => a.textContent);
+/** The sidebar's pages: its links to pages, not the footer's to screens such as Import. */
+const links = () =>
+  within(sidebar())
+    .queryAllByRole("link")
+    .filter((a) => a.getAttribute("href")?.startsWith("/p/") === true)
+    .map((a) => a.textContent);
 
 describe("positive", () => {
   it("lists the workspace's pages from the synced rows, and who is signed in", async () => {

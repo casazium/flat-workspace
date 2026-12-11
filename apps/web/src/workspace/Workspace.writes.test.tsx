@@ -24,7 +24,12 @@ function setup(pages: Page[] = ALPHA_BETA(), { path = "/", account = ACCOUNT, lo
   return { api, rows, visited, rendered, rerender: () => rendered.rerender(view(path)) };
 }
 const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
-const links = () => within(sidebar()).queryAllByRole("link").map((a) => a.textContent);
+/** The sidebar's pages: its links to pages, not the footer's to screens such as Import. */
+const links = () =>
+  within(sidebar())
+    .queryAllByRole("link")
+    .filter((a) => a.getAttribute("href")?.startsWith("/p/") === true)
+    .map((a) => a.textContent);
 const unsavedList = () => screen.queryByRole("region", { name: "Couldn't save" });
 const refusal = (over: Partial<Unsaved> = {}): Unsaved => ({
   id: "o_1",

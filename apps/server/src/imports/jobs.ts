@@ -1,9 +1,9 @@
 import type { Role } from "@workspace/access";
 import { loadPageAccess } from "@workspace/db/access";
-import { LIMITS, type ImportBundle, type ImportReport } from "@workspace/import";
+import { checkReport, LIMITS, readingsFor, type CheckReport, type ImportBundle, type ImportDatabase, type ImportReport, type ReadingKey } from "@workspace/import";
 import { randomBytes } from "node:crypto";
 import type pg from "pg";
-import { databaseRefusal, defaultChoice, type Choices, type ColumnChoice, type DatabaseChoice, type Left } from "./plan.ts";
+import { databaseRefusal, defaultChoice, type Choices, type ColumnChoice, type DatabaseChoice, type Left, type Made } from "./plan.ts";
 
 /**
  * Import jobs' records and rules (docs/design/m4-import.md, "Jobs" and "Permissions"; decision 0061). The routes and
@@ -31,18 +31,35 @@ export const KEEP_DAYS = 30;
 export const MAX_SOURCE_KEY = 300;
 
 /** A column in the preview, with what the member may choose for it. */
-export type PreviewColumn = { index: number; name: string; type: string; confidence: "certain" | "needs-confirmation"; candidates: string[]; note?: string };
+/**
+ * A column as the preview shows it: its inferred type, the other readings that fit every cell (`readings`, decision
+ * 0062), and a few of its cells as written, so the screen can show what each reading makes of them.
+ */
+export type PreviewColumn = {
+  index: number;
+  name: string;
+  type: string;
+  confidence: "certain" | "needs-confirmation";
+  candidates: string[];
+  note?: string;
+  readings?: ReadingKey[];
+  samples?: string[];
+};
 export type PreviewDatabase = { id: string; path: string; name: string; rows: number; columns: PreviewColumn[]; choice: DatabaseChoice; refused: string | null };
 export type Preview = {
   readerVersion: string;
   counts: { pages: number; databases: number; attachments: number };
   databases: PreviewDatabase[];
   report: ImportReport;
+  /** The import check's report on the same bundle, as the screen shows it. */
+  check?: CheckReport;
   ignored: { path: string; why: string }[];
 };
 export type Result = {
   counts: { pages: number; databases: number; rows: number; attachments: number };
   left: Left[];
+  /** What the job made straight under its destination; set when it's done. */
+  top?: Made[];
 };
 
 export type Job = {
@@ -195,6 +212,32 @@ export async function transition(db: pg.Pool | pg.ClientBase, jobId: string, fro
 }
 
 /** The preview the member confirms: the report, and each database with the choices it starts with. */
+export const SAMPLES = 3;
+const SAMPLE_CHARS = 40;
+
+/**
+ * The readings a member may choose for a column besides its inferred type and text: those that read every cell,
+ * leaving out the one that would give the inferred values again (a plain number column read as "number", an ISO date
+ * column as "date-ymd").
+ */
+function readingsOf(database: ImportDatabase, index: number): ReadingKey[] {
+  const column = database.columns[index]!;
+  const same: ReadingKey | null = column.property.type === "number" && column.property.format === "plain" ? "number" : column.property.type === "date" ? "date-ymd" : null;
+  return readingsFor(database.rows.map((r) => r.raw[index] ?? "")).filter((key) => key !== same);
+}
+
+/** The column's first few different cells, as written, cut short. */
+function samplesOf(database: ImportDatabase, index: number): string[] {
+  const out: string[] = [];
+  for (const row of database.rows) {
+    const cell = (row.raw[index] ?? "").trim();
+    if (cell === "" || out.includes(cell.slice(0, SAMPLE_CHARS))) continue;
+    out.push(cell.slice(0, SAMPLE_CHARS));
+    if (out.length === SAMPLES) break;
+  }
+  return out;
+}
+
 export function previewOf(bundle: ImportBundle, ignored: readonly { path: string; why: string }[]): Preview {
   return {
     readerVersion: bundle.readerVersion,
@@ -211,18 +254,22 @@ export function previewOf(bundle: ImportBundle, ignored: readonly { path: string
         confidence: c.confidence,
         candidates: c.candidates,
         ...(c.note === undefined ? {} : { note: c.note }),
+        readings: readingsOf(d, index),
+        samples: samplesOf(d, index),
       })),
       choice: defaultChoice(d),
       refused: databaseRefusal(d),
     })),
     report: bundle.report,
+    check: checkReport(bundle),
     ignored: ignored.map((i) => ({ path: i.path, why: i.why })),
   };
 }
 
 /**
  * The member's choices, checked against the preview: for each database, a title column (or none) and each column's
- * type, the inferred one or text. A database left out keeps its defaults; one past the row cap can't be chosen.
+ * type: the inferred one, text, or one of the readings the preview offers for it, each of which reads every cell
+ * (decision 0062). A database left out keeps its defaults; one past the row cap can't be chosen.
  */
 export function confirmChoices(preview: Preview, asked: unknown): Record<string, DatabaseChoice> {
   const given = (asked ?? {}) as Record<string, unknown>;
@@ -242,8 +289,12 @@ export function confirmChoices(preview: Preview, asked: unknown): Record<string,
         for (const [index, type] of Object.entries(columns)) {
           const column = database.columns[Number(index)];
           if (column === undefined || String(column.index) !== index) throw new ImportError(400, `${database.name} has no column ${index}`);
-          if (type !== column.type && type !== "text") throw new ImportError(400, `${database.name}: ${column.name} can be ${column.type === "text" ? "text" : `${column.type} or text`}`);
-          choice.columns[column.index] = (type === column.type ? "inferred" : "text") satisfies ColumnChoice;
+          const readings: string[] = column.readings ?? [];
+          if (type !== column.type && type !== "text" && !readings.includes(type as string)) {
+            const allowed = [...new Set([column.type, "text", ...readings])].join(", ");
+            throw new ImportError(400, `${database.name}: ${column.name} can be ${allowed}`);
+          }
+          choice.columns[column.index] = (type === column.type ? "inferred" : type) as ColumnChoice;
         }
       }
       if ("title" in raw) {
@@ -271,9 +322,11 @@ export async function destinationOf(pool: pg.Pool, job: Job, userId: string): Pr
 }
 
 /** A job as the app shows it: never the raw files' contents, only their names and progress. */
-export function jobView(job: Job, files: readonly { path: string; size: number; received: number }[]) {
+export function jobView(job: Job, files: readonly { path: string; size: number; received: number }[], userId: string | null = null) {
   return {
     id: job.id,
+    /** Whether the asker started it: only they can upload to it and start it. */
+    mine: userId !== null && job.createdBy === userId,
     state: job.state,
     destination: job.destination,
     parentId: job.parentId,

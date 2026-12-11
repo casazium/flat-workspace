@@ -353,7 +353,7 @@ export function mirror(rows: FakeRows, account: Account, pages: readonly Page[],
     }
     const guest = account.workspaces.find((w) => w.id === workspaceId)?.role === "guest";
     for (const p of pages) {
-      const common = { workspace_id: workspaceId, parent_id: p.parentId, title: p.title, icon: p.icon, sort_key: p.sortKey, trashed_at: p.trashedAt };
+      const common = { workspace_id: workspaceId, parent_id: p.parentId, title: p.title, icon: p.icon, sort_key: p.sortKey, trashed_at: p.trashedAt, ...(p.kind === undefined ? {} : { kind: p.kind }) };
       if (guest) rows.put("guest_page", { id: `${account.user.id}:${p.id}`, page_id: p.id, user_id: account.user.id, level: edit.has(p.id) ? "edit" : "view", ...common });
       else rows.put("page", { id: p.id, scope: "workspace", created_by: account.user.id, ...common });
     }

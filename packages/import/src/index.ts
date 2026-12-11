@@ -10,3 +10,5 @@ export { normalizeImportPath } from "./paths.ts";
 export type { BlobLike } from "./archive/source.ts";
 export type { Ignored } from "./archive/noise.ts";
 export { journal, type Journal, type StorageLike } from "./archive/journal.ts";
+export { NULL_TOKEN, READING_KEYS, readCell, readingsFor, readingType, type Read, type ReadingKey } from "./readers/readings.ts";
+export { checkReport, type CheckReport } from "./check/report.ts";

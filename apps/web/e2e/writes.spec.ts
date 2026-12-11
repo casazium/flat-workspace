@@ -20,6 +20,8 @@ async function sql<T = unknown>(text: string, values: unknown[]): Promise<T[]> {
 }
 
 const sidebar = (page: Page) => page.getByRole("navigation", { name: "Pages" });
+/** The sidebar's links to pages, without the footer's links to screens such as Import (M4 PR 3). */
+const pageLinks = (page: Page) => sidebar(page).locator('a[href^="/p/"]');
 const pageIdOf = (page: Page) => decodeURIComponent(new URL(page.url()).pathname.slice("/p/".length));
 async function rename(page: Page, title: string) {
   await page.getByLabel("Page title").fill(title);
@@ -42,7 +44,7 @@ test.describe("positive", () => {
     await expect(a.page.getByRole("status").filter({ hasText: "Saving the new page" })).toBeVisible();
     await rename(a.page, "Offline plan");
     await expect(sidebar(a.page).getByRole("link", { name: "Offline plan" })).toBeVisible();
-    await expect(sidebar(b.page).getByRole("link")).toHaveCount(0);
+    await expect(pageLinks(b.page)).toHaveCount(0);
     await network.on();
     await expect(sidebar(b.page).getByRole("link", { name: "Offline plan" })).toBeVisible({ timeout: 30_000 });
     await editor(a.page).waitFor({ timeout: 30_000 });
@@ -75,7 +77,7 @@ test.describe("negative", () => {
     await expect(list).toContainText("The page isn't in the workspace any more.", { timeout: 30_000 });
     await expect(list).toContainText("“Lost rename”");
     // The server's state replaces the device's: the page leaves the sidebar.
-    await expect(sidebar(a.page).getByRole("link")).toHaveCount(0);
+    await expect(pageLinks(a.page)).toHaveCount(0);
     await list.getByRole("button", { name: /^Dismiss/ }).click();
     await expect(list).toHaveCount(0);
   });

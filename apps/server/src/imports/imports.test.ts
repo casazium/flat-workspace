@@ -246,6 +246,52 @@ describe("positive", () => {
     expect(await readdir(raw.root).catch(() => [])).not.toContain(id);
   });
 
+  it("offers readings that fit every cell, with samples, and writes the one the member chooses", async () => {
+    const w = await workspace();
+    const { id, view } = await ready(w.member, [{ path: "money.csv", bytes: 'Item,Price,Paid\nTea,"1.234,50 €",25/12/2024\nCake,n/a,01/02/2024\nJam,"2,00 €",\n' }]);
+    const db = view["preview"]["databases"][0] as { id: string; columns: { index: number; type: string; readings: string[]; samples: string[] }[] };
+    expect(db.columns.map((c) => [c.type, c.readings])).toEqual([
+      ["text", []],
+      ["text", ["number-comma"]],
+      // 25/12 can't be month first.
+      ["text", ["date-dmy"]],
+    ]);
+    expect(db.columns[1]!.samples).toEqual(["1.234,50 €", "n/a", "2,00 €"]);
+    expect(view["preview"]["check"]["summary"]["databases"]).toHaveLength(1);
+    expect(view["mine"]).toBe(true);
+    const start = (columns: object) => w.member.call("POST", `/api/imports/${id}/start`, { databases: { [db.id]: { columns } } });
+    // A reading the column's cells don't all fit isn't offered, so it's refused.
+    const refused = await start({ 1: "number" });
+    expect(refused.statusCode).toBe(400);
+    expect(json(refused)["error"]).toBe("money: Price can be text, number-comma");
+    expect((await start({ 1: "number-comma", 2: "date-dmy" })).statusCode).toBe(200);
+    await runner.kick();
+    const done = json<{ state: string; result: { top: { id: string; title: string; kind: string }[] } }>(await w.member.call("GET", `/api/imports/${id}`));
+    expect(done.state).toBe("done");
+    const database = (await pagesOf(w.id)).find((p) => p.kind === "database")!;
+    expect(done.result.top).toEqual([{ id: database.id, title: "money", kind: "database" }]);
+    const props = await pool.query<{ property: { id: string; name: string; type: string } }>("SELECT property FROM app.database_property WHERE database_id = $1 ORDER BY position", [database.id]);
+    expect(props.rows.map((r) => [r.property.name, r.property.type])).toEqual([
+      ["Price", "number"],
+      ["Paid", "date"],
+    ]);
+    const [price, paid] = props.rows.map((r) => r.property.id);
+    const cells = await pool.query<{ title: string; cells: Record<string, unknown> }>("SELECT p.title, v.cells FROM app.row_values v JOIN app.page p ON p.id = v.id WHERE v.database_id = $1 ORDER BY p.sort_key", [database.id]);
+    expect(cells.rows.map((r) => [r.title, r.cells[price!] ?? null, r.cells[paid!] ?? null])).toEqual([
+      ["Tea", 1234.5, "2024-12-25"],
+      ["Cake", null, "2024-02-01"],
+      ["Jam", 2, null],
+    ]);
+  });
+
+  it("tells an owner looking at a member's import that it isn't theirs", async () => {
+    const w = await workspace();
+    const id = await uploaded(w.member, [{ path: "a.md", bytes: "a" }]);
+    expect(json(await w.owner.call("GET", `/api/imports/${id}`))["mine"]).toBe(false);
+    expect(json<{ imports: { mine: boolean }[] }>(await w.owner.call("GET", "/api/imports")).imports.map((j) => j.mine)).toEqual([false]);
+    expect(json<{ imports: { mine: boolean }[] }>(await w.member.call("GET", "/api/imports")).imports.map((j) => j.mine)).toEqual([true]);
+  });
+
   it("writes a column as text and another as the title when the member chooses so", async () => {
     const w = await workspace();
     const { id, view } = await ready(w.member, [{ path: "scores.csv", bytes: "Name,Score\nAda,7.50\nGrace,42\n" }]);
@@ -502,6 +548,19 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("doesn't offer a reading that would make what the column already is", async () => {
+    const w = await workspace();
+    // ISO dates already read as dates, so year-first isn't offered again; whole numbers read the same with a decimal
+    // comma, which stays on offer (with 1,234 among them, the two readings differ).
+    const { view } = await ready(w.member, [{ path: "plain.csv", bytes: "Name,When,Count\nA,2024-12-25,3\nB,2024-01-02,4\n" }]);
+    const db = view["preview"]["databases"][0] as { columns: { type: string; readings: string[] }[] };
+    expect(db.columns.map((c) => [c.type, c.readings])).toEqual([
+      ["text", []],
+      ["date", []],
+      ["number", ["number-comma"]],
+    ]);
+  });
+
   it("writes the same workspace however often the server stops between batches", async () => {
     const snapshot = async (w: string, toCommon: (id: string) => string) => {
       const pages = (await pagesOf(w)).map((p) => ({ ...p, id: toCommon(p.id), parent_id: p.parent_id === null ? null : toCommon(p.parent_id), created_by: null }));
@@ -538,8 +597,10 @@ describe("edge cases", () => {
   it("leaves out a file the server went down reading last time, and says so", async () => {
     const w = await workspace();
     const id = await uploaded(w.member, [{ path: "ok.md", bytes: "# OK" }, { path: "crash.md", bytes: "# Crash" }]);
-    await w.member.call("POST", `/api/imports/${id}/read`, {});
+    // The journal says the last read stopped in crash.md. Written before the read is asked for: the route starts the
+    // runner itself, which may read the whole export before the test's next line.
     raw.journal(id).begin("crash.md");
+    await w.member.call("POST", `/api/imports/${id}/read`, {});
     await runner.kick();
     const view = json<{ state: string; preview: { counts: { pages: number }; report: { items: { file: string; code?: string }[] } } }>(await w.member.call("GET", `/api/imports/${id}`));
     expect(view.state).toBe("ready");

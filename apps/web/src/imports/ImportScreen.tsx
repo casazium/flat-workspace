@@ -1,0 +1,523 @@
+import { pickedFiles, walkDropped, type CheckReport, type Dropped, type EntryLike } from "@workspace/import/screen";
+import { useEffect, useRef, useState, type DragEvent } from "react";
+import { GroupView } from "../check/GroupView.tsx";
+import { groupsOf, headline, ignoredLine } from "../check/model.ts";
+import { ImportError, OPEN_STATES, uploadFiles, type Destination, type Imports, type JobView, type PreviewDatabase, type StartChoices } from "./client.ts";
+import { bytes, columnOptions, destinationLine, initialChoices, leftLabel, madeLine, needsLook, progressLine, sampleAs, sourceKeyOf } from "./model.ts";
+
+/**
+ * The import screen (M4 PR 3; docs/design/m4-import.md, "Scope"; decision 0062). A member drops an export, chooses
+ * where it goes, and uploads it; the server reads it, the screen shows the report and each table's columns to
+ * confirm, and the server writes it. Once uploaded, the import doesn't need this tab: coming back shows it as it is.
+ */
+
+/** A page the member may put the import under. */
+export type Place = { id: string; title: string; private: boolean };
+
+export type ImportScreenProps = {
+  imports: Imports;
+  places: readonly Place[];
+  /** Owners and admins may cancel another member's import. */
+  manager: boolean;
+  openPage: (id: string) => void;
+  pollMs?: number;
+  /** Passed to uploads; tests pass one that doesn't wait. */
+  wait?: (ms: number) => Promise<void>;
+  /** The finished import the member last put away, so it isn't shown again; kept on the device. */
+  putAway?: Remembered;
+};
+
+/** Somewhere to keep one value between visits. */
+export type Remembered = { get: () => string | null; set: (value: string) => void };
+
+const PUT_AWAY_KEY = "import:put-away";
+/** The device's storage, or nothing kept where it can't be used. */
+export const deviceMemory = (storage: Pick<Storage, "getItem" | "setItem"> | null = globalThis.localStorage ?? null): Remembered => ({
+  get: () => {
+    try {
+      return storage?.getItem(PUT_AWAY_KEY) ?? null;
+    } catch {
+      return null;
+    }
+  },
+  set: (value) => {
+    try {
+      storage?.setItem(PUT_AWAY_KEY, value);
+    } catch {
+      // Private browsing may refuse; the result shows again next time, which is harmless.
+    }
+  },
+});
+
+/**
+ * The import to show on opening the screen: one open in the workspace, else the member's latest, finished while they
+ * were away, until they put it away. Jobs come newest first.
+ */
+export function shownJob(jobs: readonly JobView[], putAway: string | null): JobView | null {
+  const open = jobs.find(isOpen);
+  if (open !== undefined) return open;
+  const latest = jobs.find((j) => j.mine);
+  return latest !== undefined && latest.id !== putAway ? latest : null;
+}
+
+const POLL_MS = 1000;
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+const isOpen = (job: JobView) => OPEN_STATES.includes(job.state);
+
+export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL_MS, wait, putAway = deviceMemory() }: ImportScreenProps) {
+  // undefined while the workspace's imports are being read; null when there's none to show.
+  const [job, setJob] = useState<JobView | null | undefined>(undefined);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [uploading, setUploading] = useState<{ sent: number; total: number } | null>(null);
+  const controller = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    imports.list().then(
+      (all) => live && setJob(shownJob(all, putAway.get())),
+      (error: unknown) => live && (setJob(null), setProblem(message(error))),
+    );
+    return () => {
+      live = false;
+      controller.current?.abort();
+    };
+  }, [imports]);
+
+  // While the server reads or writes, look again every second.
+  useEffect(() => {
+    if (job == null || (job.state !== "reading" && job.state !== "writing")) return;
+    const timer = setTimeout(() => {
+      imports.get(job.id).then(setJob, (error: unknown) => setProblem(message(error)));
+    }, pollMs);
+    return () => clearTimeout(timer);
+  }, [imports, job, pollMs]);
+
+  const act = (work: () => Promise<JobView>) => async () => {
+    setProblem(null);
+    try {
+      setJob(await work());
+    } catch (error) {
+      setProblem(message(error));
+    }
+  };
+
+  /** Uploads the files to the job (resuming what the server holds), then asks it to read them. */
+  const send = async (target: JobView, dropped: Dropped) => {
+    const abort = new AbortController();
+    controller.current = abort;
+    setProblem(null);
+    setJob(target);
+    setUploading({ sent: 0, total: dropped.files.reduce((n, f) => n + f.file.size, 0) });
+    try {
+      await uploadFiles(
+        imports,
+        target.id,
+        // Dropped and picked files are the browser's own File objects, so each is sent as it is.
+        dropped.files.map((f) => ({ path: f.path, file: f.file as unknown as Blob })),
+        { signal: abort.signal, onProgress: (sent, total) => setUploading({ sent, total }), ...(wait === undefined ? {} : { wait }) },
+      );
+      setJob(await imports.read(target.id));
+    } catch (error) {
+      if (!abort.signal.aborted) {
+        setProblem(error instanceof ImportError && error.status === 409 && /files haven't arrived/.test(error.message) ? `Some files are still missing: ${error.message}. Drop the same export again to send them.` : message(error));
+        imports.get(target.id).then(setJob, () => {});
+      }
+    } finally {
+      controller.current = null;
+      setUploading(null);
+    }
+  };
+
+  const cancel = (target: JobView) => async () => {
+    controller.current?.abort();
+    await act(() => imports.cancel(target.id))();
+  };
+
+  if (job === undefined) return <p className="empty">Loading imports…</p>;
+  return (
+    <section className="import-screen" aria-label="Import">
+      <h1>Import</h1>
+      {problem === null ? null : (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+      {job === null ? (
+        <NewImport
+          places={places}
+          onStart={async (to, dropped) => {
+            setProblem(null);
+            try {
+              await send(await imports.create(to), dropped);
+            } catch (error) {
+              setProblem(message(error));
+            }
+          }}
+        />
+      ) : (
+        <JobPanel
+          job={job}
+          uploading={uploading}
+          manager={manager}
+          titleOf={(id) => places.find((p) => p.id === id)?.title}
+          openPage={openPage}
+          onResume={(dropped) => send(job, dropped)}
+          onStart={(choices) => act(() => imports.start(job.id, choices))()}
+          onCancel={cancel(job)}
+          onAgain={() => (putAway.set(job.id), setJob(null), setProblem(null))}
+        />
+      )}
+    </section>
+  );
+}
+
+/** Drop a ZIP, a folder or files, or pick them. */
+function DropZone({ onDropped, note }: { onDropped: (dropped: Dropped) => void; note: string }) {
+  const [over, setOver] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const take = (dropped: Dropped) => {
+    if (dropped.files.length === 0) setProblem("Nothing to import there: drop a ZIP, a folder or files.");
+    else (setProblem(null), onDropped(dropped));
+  };
+  const onDrop = (event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    setOver(false);
+    // Entries must be taken while the event lasts; they're needed only to walk a folder.
+    const entries = [...event.dataTransfer.items].map((item) => item.webkitGetAsEntry?.() ?? null).filter((entry) => entry !== null);
+    const files = [...event.dataTransfer.files];
+    const folder = entries.some((entry) => entry.isDirectory);
+    void (folder ? walkDropped(entries as unknown as EntryLike[]) : Promise.resolve(pickedFiles(files))).then(take, (error: unknown) => setProblem(message(error)));
+  };
+  const onPick = (list: FileList | null) => {
+    if (list !== null && list.length > 0) take(pickedFiles([...list]));
+  };
+  return (
+    <div
+      className={over ? "drop-zone over" : "drop-zone"}
+      data-testid="import-drop"
+      onDragOver={(event) => {
+        event.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={onDrop}
+    >
+      <p className="drop-title">Drop your export here: a ZIP, a folder or files.</p>
+      <p>{note}</p>
+      <label className="button">
+        Choose a ZIP or files
+        <input type="file" multiple onChange={(event) => onPick(event.target.files)} data-testid="import-files" />
+      </label>{" "}
+      <label className="button">
+        Choose a folder
+        <input type="file" {...{ webkitdirectory: "" }} onChange={(event) => onPick(event.target.files)} data-testid="import-folder" />
+      </label>
+      {problem === null ? null : (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
+  );
+}
+
+const UPLOAD_NOTE = "The files are uploaded to read them, and deleted when the import ends.";
+
+function NewImport({ places, onStart }: { places: readonly Place[]; onStart: (to: { destination: Destination; parentId?: string; sourceKey: string }, dropped: Dropped) => Promise<void> }) {
+  const [destination, setDestination] = useState<Destination>("top");
+  const [parentId, setParentId] = useState(places[0]?.id ?? "");
+  const [dropped, setDropped] = useState<Dropped | null>(null);
+  const [sourceKey, setSourceKey] = useState("");
+  const [busy, setBusy] = useState(false);
+  const ready = dropped !== null && sourceKey.trim() !== "" && (destination !== "page" || parentId !== "");
+  const ignored = dropped === null ? null : ignoredLine(dropped.ignored);
+  return (
+    <>
+      <p className="lead">Bring in pages and tables exported as Markdown, CSV or HTML. You'll see how they come across and confirm each table's columns before anything is added.</p>
+      <fieldset className="import-destination">
+        <legend>Where should the pages go?</legend>
+        <label>
+          <input type="radio" name="destination" checked={destination === "top"} onChange={() => setDestination("top")} /> At the top level of the workspace
+        </label>
+        <label>
+          <input type="radio" name="destination" checked={destination === "private"} onChange={() => setDestination("private")} /> In my Private pages
+        </label>
+        <label>
+          <input type="radio" name="destination" checked={destination === "page"} disabled={places.length === 0} onChange={() => setDestination("page")} /> Under a page
+        </label>
+        {destination === "page" ? (
+          <select aria-label="Page to import under" value={parentId} onChange={(e) => setParentId(e.target.value)}>
+            {places.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.title === "" ? "Untitled" : p.title}
+                {p.private ? " (Private)" : ""}
+              </option>
+            ))}
+          </select>
+        ) : null}
+      </fieldset>
+      {dropped === null ? (
+        <DropZone
+          note={UPLOAD_NOTE}
+          onDropped={(d) => {
+            setDropped(d);
+            setSourceKey(sourceKeyOf(d.files.map((f) => f.path)));
+          }}
+        />
+      ) : (
+        <div className="import-picked" data-testid="import-picked">
+          <p>
+            {dropped.files.length === 1 ? dropped.files[0]!.path : `${dropped.files.length.toLocaleString("en-US")} files`}, {bytes(dropped.files.reduce((n, f) => n + f.file.size, 0))}
+            {dropped.truncated ? ". There were more files than one import takes; the rest are left out." : ""}
+          </p>
+          {ignored === null ? null : <p className="note">Left out: {ignored}.</p>}
+          <label>
+            Name of this export{" "}
+            <input value={sourceKey} maxLength={300} onChange={(e) => setSourceKey(e.target.value)} aria-describedby="source-key-note" />
+          </label>
+          <p className="note" id="source-key-note">
+            Importing an export with the same name again is how a later version will update what this one adds.
+          </p>
+          <p>
+            <button
+              type="button"
+              disabled={!ready || busy}
+              onClick={() => {
+                setBusy(true);
+                void onStart({ destination, ...(destination === "page" ? { parentId } : {}), sourceKey: sourceKey.trim() }, dropped).finally(() => setBusy(false));
+              }}
+            >
+              Upload and read
+            </button>{" "}
+            <button type="button" className="link" onClick={() => setDropped(null)} disabled={busy}>
+              Choose other files
+            </button>
+          </p>
+        </div>
+      )}
+    </>
+  );
+}
+
+type PanelProps = {
+  job: JobView;
+  uploading: { sent: number; total: number } | null;
+  manager: boolean;
+  titleOf: (id: string) => string | undefined;
+  openPage: (id: string) => void;
+  onResume: (dropped: Dropped) => Promise<void>;
+  onStart: (choices: StartChoices) => Promise<void>;
+  onCancel: () => Promise<void>;
+  onAgain: () => void;
+};
+
+function JobPanel({ job, uploading, manager, titleOf, openPage, onResume, onStart, onCancel, onAgain }: PanelProps) {
+  const canCancel = isOpen(job) && (job.mine || manager);
+  const where = destinationLine(job, titleOf);
+  const progress = job.state === "writing" && job.progress.batches !== null ? { max: job.progress.batches, value: job.progress.done } : uploading !== null ? { max: uploading.total, value: uploading.sent } : null;
+  return (
+    <div className="import-job" data-state={job.state}>
+      <p>
+        <strong>{job.sourceKey}</strong>, {where}
+        {job.mine ? "" : ", started by another member"}.
+      </p>
+      <p aria-live="polite" data-testid="import-progress">
+        {uploading !== null ? `Uploading ${bytes(uploading.sent)} of ${bytes(uploading.total)}. Keep this tab open until the upload is done; after that, the import carries on without it.` : progressLine(job)}
+      </p>
+      {progress === null ? null : <progress max={Math.max(progress.max, 1)} value={progress.value} />}
+      {job.problem === null || job.state === "done" ? null : (
+        <p className={job.state === "cancelled" ? "note" : "problem"} role={job.state === "failed" ? "alert" : undefined}>
+          {job.problem}
+        </p>
+      )}
+
+      {job.state === "uploading" && uploading === null && job.mine ? (
+        <>
+          <p>
+            {job.files.count === 0 ? "No files have arrived yet." : `${bytes(job.files.received)} of ${bytes(job.files.bytes)} arrived.`} Drop or choose the same export to send the rest: what arrived already
+            isn't sent again.
+          </p>
+          <DropZone note={UPLOAD_NOTE} onDropped={(d) => void onResume(d)} />
+        </>
+      ) : null}
+      {job.state === "ready" && job.preview !== null ? job.mine ? <Preview job={job} onStart={onStart} /> : <p>Waiting for the member who started it to check it and start it.</p> : null}
+      {job.state === "done" && job.result !== null ? <Done job={job} openPage={openPage} /> : null}
+
+      <p>
+        {canCancel ? (
+          <button type="button" className="link danger" onClick={() => void onCancel()}>
+            Cancel the import
+          </button>
+        ) : null}
+        {isOpen(job) ? null : (
+          <button type="button" onClick={onAgain}>
+            Import another export
+          </button>
+        )}
+      </p>
+    </div>
+  );
+}
+
+function Report({ report }: { report: CheckReport }) {
+  const head = headline(report);
+  return (
+    <section className="check-report" aria-label="What we found">
+      <h2>What we found</h2>
+      <p className="amount">{head.exact}</p>
+      <p>Found {head.found}.</p>
+      {groupsOf(report).map((group) => (
+        <GroupView key={group.key} group={group} />
+      ))}
+    </section>
+  );
+}
+
+function Preview({ job, onStart }: { job: JobView; onStart: (choices: StartChoices) => Promise<void> }) {
+  const preview = job.preview!;
+  const [choices, setChoices] = useState<StartChoices>(() => initialChoices(preview.databases));
+  const [busy, setBusy] = useState(false);
+  const ignored = ignoredLine(preview.ignored as Parameters<typeof ignoredLine>[0]);
+  const set = (id: string, change: (c: StartChoices[string]) => StartChoices[string]) => setChoices((all) => ({ ...all, [id]: change(all[id]!) }));
+  return (
+    <>
+      {preview.check === undefined ? null : <Report report={preview.check} />}
+      {ignored === null ? null : <p className="note">Not imported: {ignored}.</p>}
+      {preview.databases.length === 0 ? null : (
+        <section aria-label="Tables">
+          <h2>Tables</h2>
+          <p>Each table becomes a database. Check what kind of values each column holds: a column marked “check” may read better another way.</p>
+          {preview.databases.map((d) => (
+            <DatabaseChoices key={d.id} database={d} choice={choices[d.id]} onChange={(change) => set(d.id, change)} />
+          ))}
+        </section>
+      )}
+      <p>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void onStart(choices).finally(() => setBusy(false));
+          }}
+        >
+          Start the import
+        </button>
+      </p>
+    </>
+  );
+}
+
+function DatabaseChoices({ database, choice, onChange }: { database: PreviewDatabase; choice: StartChoices[string] | undefined; onChange: (change: (c: StartChoices[string]) => StartChoices[string]) => void }) {
+  const rows = `${database.rows.toLocaleString("en-US")} ${database.rows === 1 ? "row" : "rows"}`;
+  if (database.refused !== null || choice === undefined)
+    return (
+      <section className="import-table refused" aria-label={database.name}>
+        <h3>
+          {database.name} <span className="note">({rows})</span>
+        </h3>
+        <p className="problem">This table won't be imported: {database.refused}.</p>
+      </section>
+    );
+  return (
+    <section className="import-table" aria-label={database.name}>
+      <h3>
+        {database.name} <span className="note">({rows}, {database.path})</span>
+      </h3>
+      <label>
+        Row titles from{" "}
+        <select value={choice.title === null ? "" : String(choice.title)} onChange={(e) => onChange((c) => ({ ...c, title: e.target.value === "" ? null : Number(e.target.value) }))}>
+          <option value="">No column (rows have no title)</option>
+          {database.columns.map((c) => (
+            <option key={c.index} value={c.index}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <table className="import-columns">
+        <thead>
+          <tr>
+            <th>Column</th>
+            <th>Reads as</th>
+            <th>For example</th>
+          </tr>
+        </thead>
+        <tbody>
+          {database.columns.map((column) => {
+            const chosen = choice.columns[column.index] ?? column.type;
+            const title = choice.title === column.index;
+            return (
+              <tr key={column.index} data-column={column.name}>
+                <td>
+                  {column.name}
+                  {needsLook(column) && !title && chosen === column.type ? <span className="tag">check</span> : null}
+                  {column.note === undefined ? null : <span className="note"> {column.note}</span>}
+                </td>
+                <td>
+                  {title ? (
+                    <span className="note">Row titles</span>
+                  ) : (
+                    <select aria-label={`${column.name} reads as`} value={chosen} onChange={(e) => onChange((c) => ({ ...c, columns: { ...c.columns, [column.index]: e.target.value } }))}>
+                      {columnOptions(column).map((o) => (
+                        <option key={o.value} value={o.value}>
+                          {o.label}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </td>
+                <td className="samples">
+                  {(column.samples ?? []).map((s) => (
+                    <span key={s} className="sample">
+                      {s} {title || chosen === column.type ? null : <>→ {sampleAs(column, chosen, s)}</>}
+                    </span>
+                  ))}
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
+function Done({ job, openPage }: { job: JobView; openPage: (id: string) => void }) {
+  const result = job.result!;
+  return (
+    <section aria-label="Imported">
+      <p data-testid="import-made">Added {madeLine(result.counts)}.</p>
+      {(result.top ?? []).length === 0 ? null : (
+        <ul className="import-made">
+          {result.top!.map((m) => (
+            <li key={m.id}>
+              <a
+                href={`/p/${encodeURIComponent(m.id)}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  openPage(m.id);
+                }}
+              >
+                {m.title === "" ? "Untitled" : m.title}
+              </a>
+              {m.kind === "database" ? <span className="tag">Database</span> : null}
+            </li>
+          ))}
+        </ul>
+      )}
+      {result.left.length === 0 ? null : (
+        <>
+          <h2>Not imported</h2>
+          <ul className="import-left" aria-label="Not imported">
+            {result.left.map((l) => (
+              <li key={`${l.what}:${l.path}`}>
+                {leftLabel(l.what)} <strong>{l.path}</strong>: {l.why}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </section>
+  );
+}

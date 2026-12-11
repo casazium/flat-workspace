@@ -5,6 +5,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./browser": "./src/browser.ts",
+    "./screen": "./src/screen.ts",
     "./testing/zip": "./src/archive/zip-writer.ts",
     "./testing/host": "./src/inline-host.ts"
   },

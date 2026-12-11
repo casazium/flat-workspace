@@ -27,7 +27,12 @@ function setup(path = "/", { account = ACCOUNT, seed = {} as Parameters<typeof s
   return { rows, visited, made, seeded, go: (at: string) => rendered.rerender(view(at)) };
 }
 const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
-const links = () => within(sidebar()).queryAllByRole("link").map((a) => a.textContent);
+/** The sidebar's pages: its links to pages, not the footer's to screens such as Import. */
+const links = () =>
+  within(sidebar())
+    .queryAllByRole("link")
+    .filter((a) => a.getAttribute("href")?.startsWith("/p/") === true)
+    .map((a) => a.textContent);
 
 describe("positive", () => {
   it("opens a database shared with a guest to edit as a database: they add a row, and edit a row's properties", async () => {

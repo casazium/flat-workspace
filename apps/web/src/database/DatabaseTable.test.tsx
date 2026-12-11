@@ -34,6 +34,7 @@ function enter(property: string, text: string) {
 const selected = () => grid().querySelector(".cell.active")?.getAttribute("aria-label") ?? grid().querySelector(".title-cell.active .row-title")?.textContent;
 
 describe("positive", () => {
+  // Under 0.2 s on a developer machine; a loaded shared CI runner has taken over 5 s, vitest's default limit.
   it("draws only the rows in view of 10,000, and the rows further down once scrolled there", async () => {
     setup({ count: 10_000 });
     await waitFor(() => expect(shownRows().length).toBeGreaterThan(0));
@@ -47,7 +48,7 @@ describe("positive", () => {
     await waitFor(() => expect(shownRows()).toContain("Row 5001"));
     expect(shownRows()).not.toContain("Row 1");
     expect(shownRows().length).toBeLessThanOrEqual(inView + 2 * OVERSCAN + 1);
-  });
+  }, 20_000);
 
   it("edits each type from the keyboard, and queues one cell edit naming its property", async () => {
     const { rows } = setup({ count: 1 });

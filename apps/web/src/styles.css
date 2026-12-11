@@ -167,6 +167,9 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .members .confirm { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .members .confirm p { margin: 0; flex-basis: 100%; }
 .sidebar footer a.link { flex: initial; padding: 0; color: var(--muted); }
+/* Five links since the import screen (M4 PR 3): they wrap rather than cut their names short. */
+.sidebar footer { flex-wrap: wrap; row-gap: 6px; }
+.sidebar footer > * { white-space: nowrap; overflow: visible; text-overflow: clip; }
 
 /* The share dialog (M2 PR 11b). */
 .share-dialog { max-width: 640px; margin: 16px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
@@ -314,3 +317,22 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .check-group.lost h3 { color: var(--warn); }
 .check-group .files { font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
 .check-page .privacy { margin-top: 48px; }
+
+/* The import screen (M4 PR 3). */
+.import-screen { max-width: 760px; }
+.import-screen h2 { font-size: 16px; margin: 24px 0 8px; }
+.import-destination { border: 0; padding: 0; margin: 16px 0; display: grid; gap: 6px; }
+.import-destination legend { font-weight: 600; margin-bottom: 6px; }
+.import-destination select, .import-table select, .import-picked input { font: inherit; }
+.import-picked input { width: min(100%, 360px); }
+.import-job progress { width: 100%; }
+.import-table { margin: 16px 0 24px; }
+.import-table h3 { font-size: 15px; margin: 0 0 6px; }
+.import-columns { border-collapse: collapse; width: 100%; margin-top: 8px; }
+.import-columns th, .import-columns td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.import-columns .tag { margin-left: 6px; }
+.import-columns .samples .sample { display: block; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
+.import-made, .import-left { padding-left: 18px; }
+.import-made .tag { margin-left: 6px; }
+.link.danger { color: var(--warn); }
+.import-screen .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }

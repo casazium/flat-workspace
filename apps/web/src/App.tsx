@@ -6,7 +6,7 @@ import type { LocalServices } from "./offline/local.ts";
 import type { RowService } from "./rows/store.ts";
 import type { Connect } from "./workspace/connection.ts";
 import { InvitePage } from "./workspace/InvitePage.tsx";
-import { LINKS_PATH, MEMBERS_PATH, Workspace } from "./workspace/Workspace.tsx";
+import { IMPORT_PATH, LINKS_PATH, MEMBERS_PATH, Workspace } from "./workspace/Workspace.tsx";
 
 /** What the workspace routes talk to: apps/server through `api`, apps/sync through `connect`, PowerSync through `rows`. */
 export type Services = { api: Api; connect: Connect; rows: RowService; local?: LocalServices };
@@ -44,7 +44,7 @@ export function App({ path, search, hash = "", navigate = () => {}, services, li
       const params = new URLSearchParams(search);
       return <InvitePage api={api} secret={hash.replace(/^#/, "")} onJoined={onJoined} resume={params.has("resume")} returned={params.get("error")} />;
     }
-    if (path === "/" || path === MEMBERS_PATH || path === LINKS_PATH || path.startsWith("/p/")) {
+    if (path === "/" || path === MEMBERS_PATH || path === LINKS_PATH || path === IMPORT_PATH || path.startsWith("/p/")) {
       const { api, connect, rows, local } = services();
       // Google sign-in that failed comes back to "/" with ?error=<code> (M2 PR 7).
       const signInError = path === "/" ? new URLSearchParams(search).get("error") : null;
