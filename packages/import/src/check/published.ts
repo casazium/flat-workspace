@@ -4,12 +4,12 @@ import type { Published } from "../fidelity/scores.ts";
 export const PUBLISHED: Published = {
   "formats": {
     "markdown": {
-      "score": 0.8412,
-      "fixtures": 8
+      "score": 0.8514,
+      "fixtures": 12
     },
     "html": {
-      "score": 0.723,
-      "fixtures": 5
+      "score": 0.7396,
+      "fixtures": 6
     },
     "csv": {
       "score": 0.8309,

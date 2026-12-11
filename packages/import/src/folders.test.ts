@@ -12,6 +12,16 @@ const read = async (files: { path: string; bytes: Uint8Array }[]) => {
 };
 
 describe("positive", () => {
+  it("reads a key whose values are lists as a multi-select: options in first use, each once, an empty list no cell", async () => {
+    const { databases } = await read([f("A/a.md", md("tags: [x, y, x]")), f("A/b.md", md("tags:\n  - y\n  - 3")), f("A/c.md", md("tags: []"))]);
+    const column = databases[0]!.columns[0]!;
+    expect(column).toMatchObject({ confidence: "certain", candidates: [], property: { name: "tags", type: "multiSelect" } });
+    const options = column.property.type === "multiSelect" ? column.property.options : [];
+    expect(options.map((o) => o.name)).toEqual(["x", "y", "3"]);
+    const id = (name: string) => options.find((o) => o.name === name)!.id;
+    expect(databases[0]!.rows.map((r) => r.values[0])).toEqual([[id("x"), id("y")], [id("y"), id("3")], null]);
+  });
+
   it("offers a folder of pages with the same keys as a database: its rows the pages, its columns the keys, typed", async () => {
     const { bundle, databases } = await read([
       f("Books/dune.md", md("title: Dune\nyear: 1965\nread: 2024-01-05\nstatus: done", "# Dune\n\nSand.")),
@@ -47,6 +57,20 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it.each([
+    ["a list holding a map", "tags: [x, {a: 1}]"],
+    ["a list item with a comma and space in it", "tags: ['x, y']"],
+    ["a plain value beside the lists", "tags: x"],
+  ])("keeps a key as text when one page has %s", async (_name, other) => {
+    const { databases } = await read([f("A/a.md", md("tags: [x, y]")), f("A/b.md", md(other))]);
+    expect(databases[0]!.columns[0]!.property.type).toBe("text");
+  });
+
+  it("keeps a key as text when every list is empty", async () => {
+    const { databases } = await read([f("A/a.md", md("tags: []\nk: 1")), f("A/b.md", md("tags: []\nk: 2"))]);
+    expect(databases[0]!.columns[0]!.property).toMatchObject({ name: "tags", type: "text" });
+  });
+
   it("doesn't offer a folder where a page has no front matter, or keys are mostly not shared", async () => {
     expect((await read([f("A/a.md", md("k: 1")), f("A/b.md", "# no front matter")])).databases).toEqual([]);
     expect((await read([f("B/a.md", md("one: 1")), f("B/b.md", md("two: 2")), f("B/c.md", md("three: 3"))])).databases).toEqual([]);
@@ -71,14 +95,14 @@ describe("edge cases", () => {
     expect((await read([f("A/a.md", md("k: 1")), f("A/b.md", md("k: 2"))])).databases).toHaveLength(1);
   });
 
-  it("takes keys used by exactly half the pages as shared, and reads lists, maps and Unicode as text", async () => {
+  it("takes keys used by exactly half the pages as shared, reads lists as multi-selects and maps and Unicode as text", async () => {
     const { databases } = await read([
       f("Ü/a.md", md("tags: [x, y]\nwho: Zoë")),
       f("Ü/b.md", md("tags: [z]\nmeta: {a: 1}")),
     ]);
     expect(databases).toHaveLength(1);
     expect(databases[0]!.columns.map((c) => [c.property.name, c.property.type])).toEqual([
-      ["tags", "text"],
+      ["tags", "multiSelect"],
       ["who", "text"],
       ["meta", "text"],
     ]);

@@ -8,8 +8,9 @@ import { LIMITS } from "../limits.ts";
 import { stem } from "../paths.ts";
 import { Reporter } from "../report.ts";
 import { clean } from "../text.ts";
-import { ReaderLimit, type Block, type FrontMatterValue, type Inline, type LinkRef, type MarkName, type ParsedPage } from "../types.ts";
+import { ReaderLimit, type Block, type FrontMatterValue, type Inline, type LinkRef, type MarkName, type ParsedPage, type TableCell } from "../types.ts";
 import { readFrontMatter } from "./frontmatter.ts";
+import { htmlFragmentBlocks } from "./html.ts";
 
 type Md = {
   type: string;
@@ -33,6 +34,20 @@ type Md = {
 const processor = unified().use(remarkParse).use(remarkGfm).use(remarkFrontmatter, ["yaml"]);
 /** For a file whose opening `---` block turned out not to be front matter. */
 const bodyProcessor = unified().use(remarkParse).use(remarkGfm);
+
+/** Inline HTML tags that pair up around Markdown text and mean a mark, as the HTML reader reads them. */
+const HTML_MARKS: Record<string, MarkName> = { b: "bold", strong: "bold", i: "italic", em: "italic", u: "underline", s: "strike", del: "strike", strike: "strike", code: "inlineCode" };
+const OPEN_TAG = /^<([a-z][a-z0-9]*)(?:\s[^<>]*)?>$/i;
+/** HTML containers whose content can be Markdown, between an opening and a closing tag on lines of their own. */
+const CONTAINER_OPEN = /^<(details|aside|blockquote|div|section)\b[^<>]*>/i;
+const CLOSE_TAG = /^<\/([a-z][a-z0-9]*)\s*>$/i;
+
+/**
+ * GitHub's alert syntax: a quote whose first line is `[!NOTE]` and the like becomes a callout with the kind's icon
+ * (M4 PR 5). The kinds are the five GitHub documents; anything else stays a quote.
+ */
+export const ALERT_ICONS: Record<string, string> = { NOTE: "ℹ️", TIP: "💡", IMPORTANT: "❗", WARNING: "⚠️", CAUTION: "🛑" };
+const ALERT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n|$)/i;
 
 /** Deterministic checks for input the parser handles badly: deep containers and long delimiter runs. */
 export function preCheckMarkdown(text: string): void {
@@ -85,6 +100,8 @@ class MarkdownReader {
   readonly report: Reporter;
   private readonly definitions = new Map<string, { node: Md; used: boolean }>();
   private readonly footnotes: Md[] = [];
+  /** Footnote numbers, in the order the text first refers to them. */
+  private readonly noteNumbers = new Map<string, number>();
   private readonly duplicates: Md[] = [];
   private expanded = 0;
 
@@ -123,10 +140,15 @@ class MarkdownReader {
   inlines(nodes: readonly Md[], marks: readonly MarkName[], link: LinkRef | undefined, depth: number): Inline[] {
     const out: Inline[] = [];
     const withLink = <T extends Inline>(item: T): T => (link ? { ...item, link } : item);
-    for (const node of nodes) {
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i]!;
       if (depth > LIMITS.walkDepth) {
         this.addSubtree(node);
         out.push(withLink({ k: "text", text: nodeText(node), marks: [...marks] }));
+        continue;
+      }
+      if (node.type === "html") {
+        i = this.inlineHtml(nodes, i, out, marks, link, depth);
         continue;
       }
       switch (node.type) {
@@ -174,20 +196,79 @@ class MarkdownReader {
           }
           break;
         }
-        case "html":
-          this.add(node, "approximate", because("raw-html"));
-          out.push(withLink({ k: "text", text: node.value ?? "", marks: [...marks] }));
+        case "footnoteReference": {
+          // GFM reads `[^x]` as a reference only when a definition of x exists, so every one has a note.
+          const id = node.identifier ?? "";
+          this.add(node);
+          if (!this.noteNumbers.has(id)) this.noteNumbers.set(id, this.noteNumbers.size + 1);
+          out.push(withLink({ k: "text", text: `[${this.noteNumbers.get(id)!}]`, marks: [...marks] }));
           break;
-        case "footnoteReference":
-          this.add(node, "approximate", because("footnote"));
-          out.push(withLink({ k: "text", text: `[^${node.label ?? node.identifier ?? ""}]`, marks: [...marks] }));
-          break;
+        }
         default:
           this.add(node, "approximate", because("unknown-construct"));
           out.push(withLink({ k: "text", text: nodeText(node), marks: [...marks] }));
       }
     }
     return out;
+  }
+
+  /**
+   * One inline HTML node at `nodes[i]`, and its closing tag when it opens a mark: returns the index of the last node
+   * used. `<br>` is a line break, `<img>` an image, `<b>…</b>` and the other mark tags a mark over the Markdown
+   * between them. Anything else is kept as text, as before.
+   */
+  private inlineHtml(nodes: readonly Md[], i: number, out: Inline[], marks: readonly MarkName[], link: LinkRef | undefined, depth: number): number {
+    const node = nodes[i]!;
+    const value = (node.value ?? "").trim();
+    const withLink = <T extends Inline>(item: T): T => (link ? { ...item, link } : item);
+    if (/^<br\s*\/?>$/i.test(value)) {
+      this.add(node);
+      out.push(withLink({ k: "break" }));
+      return i;
+    }
+    if (/^<img\b[^<>]*>$/i.test(value)) {
+      const sub = new Reporter(this.report.file);
+      const blocks = htmlFragmentBlocks(value, sub, depth + 1);
+      const only = blocks.length === 1 && blocks[0]!.k === "paragraph" ? blocks[0]!.children : null;
+      if (only && only.every((item) => item.k === "image")) {
+        this.addFrom(node, sub);
+        out.push(...only.map(withLink));
+        return i;
+      }
+    }
+    const open = OPEN_TAG.exec(value);
+    const mark = open ? HTML_MARKS[open[1]!.toLowerCase()] : undefined;
+    if (open && mark) {
+      const tag = open[1]!.toLowerCase();
+      let level = 0;
+      for (let j = i + 1; j < nodes.length; j++) {
+        const other = nodes[j]!;
+        if (other.type !== "html") continue;
+        const text = (other.value ?? "").trim();
+        if (OPEN_TAG.exec(text)?.[1]!.toLowerCase() === tag) level++;
+        else if (CLOSE_TAG.exec(text)?.[1]!.toLowerCase() === tag && level-- === 0) {
+          this.add(node);
+          this.add(other);
+          out.push(...this.inlines(nodes.slice(i + 1, j), marks.includes(mark) ? marks : [...marks, mark], link, depth + 1));
+          return j;
+        }
+      }
+    }
+    this.add(node, "approximate", because("raw-html"));
+    out.push(withLink({ k: "text", text: node.value ?? "", marks: [...marks] }));
+    return i;
+  }
+
+  /** Counts an HTML node as exact when the HTML reader read all of it exactly; otherwise reports what it changed. */
+  private addFrom(node: Md, sub: Reporter): void {
+    const items = sub.toItems().filter((item) => item.outcome !== "exact");
+    if (items.length === 0) {
+      this.add(node);
+      return;
+    }
+    this.add(node, "approximate", because("raw-html-changed"));
+    const line = node.position?.start.line;
+    this.report.merge(items.map((item) => ({ ...item, sampleLines: line === undefined ? [] : [line] })));
   }
 
   private definition(node: Md): Md | undefined {
@@ -209,7 +290,15 @@ class MarkdownReader {
 
   blocks(nodes: readonly Md[], depth: number): Block[] {
     const out: Block[] = [];
-    for (const node of nodes) {
+    for (let i = 0; i < nodes.length; i++) {
+      const node = nodes[i]!;
+      if (node.type === "html" && depth <= LIMITS.walkDepth) {
+        const end = this.htmlContainer(nodes, i, out, depth);
+        if (end !== null) {
+          i = end;
+          continue;
+        }
+      }
       if (depth > LIMITS.walkDepth) {
         this.addSubtree(node);
         const text = nodeText(node);
@@ -234,8 +323,7 @@ class MarkdownReader {
       case "list":
         return this.list(node, depth);
       case "blockquote":
-        this.add(node);
-        return [{ k: "quote", children: this.blocks(node.children ?? [], depth + 1) }];
+        return this.quote(node, depth);
       case "code":
         if (node.meta) this.add(node, "approximate", because("code-fence-info"), node.meta);
         else this.add(node);
@@ -245,9 +333,12 @@ class MarkdownReader {
         return [{ k: "divider" }];
       case "table":
         return this.table(node, depth);
-      case "html":
-        this.add(node, "approximate", because("raw-html"));
-        return [{ k: "paragraph", children: [{ k: "text", text: node.value ?? "", marks: [] }] }];
+      case "html": {
+        const sub = new Reporter(this.report.file);
+        const blocks = htmlFragmentBlocks(node.value ?? "", sub, depth + 1);
+        this.addFrom(node, sub);
+        return blocks;
+      }
       case "definition":
         return [];
       case "footnoteDefinition":
@@ -261,6 +352,54 @@ class MarkdownReader {
     }
   }
 
+  /**
+   * An HTML block that opens a container and leaves it open, with Markdown before its closing tag, as GitHub pages
+   * write `<details>`: the Markdown between is read as Markdown, into the container. Returns the index of the
+   * closing tag, or null when `nodes[i]` isn't such an opening.
+   */
+  private htmlContainer(nodes: readonly Md[], i: number, out: Block[], depth: number): number | null {
+    const value = (nodes[i]!.value ?? "").trim();
+    const tag = CONTAINER_OPEN.exec(value)?.[1]?.toLowerCase();
+    if (tag === undefined || new RegExp(`</${tag}\\s*>`, "i").test(value)) return null;
+    const close = new RegExp(`^</${tag}\\s*>$`, "i");
+    const open = new RegExp(`^<${tag}\\b`, "i");
+    let level = 0;
+    for (let j = i + 1; j < nodes.length; j++) {
+      const other = nodes[j]!;
+      if (other.type !== "html") continue;
+      const text = (other.value ?? "").trim();
+      if (open.test(text) && !new RegExp(`</${tag}\\s*>`, "i").test(text)) level++;
+      else if (close.test(text) && level-- === 0) {
+        const sub = new Reporter(this.report.file);
+        const outer = htmlFragmentBlocks(`${value}</${tag}>`, sub, depth + 1);
+        this.addFrom(nodes[i]!, sub);
+        this.add(other);
+        const inner = this.blocks(nodes.slice(i + 1, j), depth + 1);
+        const last = outer.at(-1);
+        if (last && (last.k === "toggle" || last.k === "callout" || last.k === "quote")) last.children.push(...inner);
+        else outer.push(...inner);
+        out.push(...outer);
+        return j;
+      }
+    }
+    return null;
+  }
+
+  /** A quote, or a callout when it starts with an alert marker such as `[!NOTE]`. */
+  private quote(node: Md, depth: number): Block[] {
+    const first = node.children?.[0];
+    const lead = first?.type === "paragraph" ? first.children?.[0] : undefined;
+    const alert = lead?.type === "text" ? ALERT.exec(lead.value ?? "") : null;
+    this.add(node);
+    if (!alert || !first || !lead) return [{ k: "quote", children: this.blocks(node.children ?? [], depth + 1) }];
+    const rest = (lead.value ?? "").slice(alert[0].length);
+    const firstChildren = [...(rest === "" ? [] : [{ ...lead, value: rest }]), ...(first.children ?? []).slice(1)];
+    // A soft break right after the marker is part of the marker line.
+    if (firstChildren[0]?.type === "break") firstChildren.shift();
+    const children = [...(firstChildren.length > 0 ? [{ ...first, children: firstChildren }] : []), ...(node.children ?? []).slice(1)];
+    return [{ k: "callout", icon: ALERT_ICONS[alert[1]!.toUpperCase()]!, children: this.blocks(children, depth + 1) }];
+  }
+
   private list(node: Md, depth: number): Block[] {
     const entries: ListEntry[] = (node.children ?? []).map((item) => {
       this.add(item);
@@ -272,27 +411,64 @@ class MarkdownReader {
   }
 
   private table(node: Md, depth: number): Block[] {
-    const aligned = (node.align ?? []).some((a) => a !== null);
-    this.add(node, aligned ? "approximate" : "exact", aligned ? because("table-alignment") : undefined);
+    this.add(node);
+    const aligns = node.align ?? [];
     const rows = (node.children ?? []).map((row, r) => {
       this.add(row);
-      return (row.children ?? []).map((cell) => {
+      return (row.children ?? []).map((cell, c) => {
         this.add(cell);
-        return { header: r === 0, blocks: [{ k: "paragraph" as const, children: this.inlines(cell.children ?? [], [], undefined, depth + 3) }] };
+        const align = aligns[c];
+        const blocks: Block[] = [{ k: "paragraph" as const, children: this.inlines(cell.children ?? [], [], undefined, depth + 3) }];
+        const cellOut: TableCell = align === "left" || align === "center" || align === "right" ? { header: r === 0, blocks, align } : { header: r === 0, blocks };
+        return cellOut;
       });
     });
     return [{ k: "table", rows }];
   }
 
-  /** What belongs at the end of the page: footnote definitions and reference definitions nothing used. */
+  /**
+   * Footnotes as a "Notes" heading and a numbered list, in the order the text first refers to them, so each `[n]` in
+   * the text is item n (M4 PR 5). A definition nothing refers to comes after, numbered on, and is reported.
+   * Definitions are read after the text, and a note can refer to a later one, so numbering continues as they're read.
+   */
+  private notes(depth: number): Block[] {
+    if (this.footnotes.length === 0) return [];
+    const byId = new Map<string, Md>();
+    for (const note of this.footnotes) if (!byId.has(note.identifier ?? "")) byId.set(note.identifier ?? "", note);
+    const items: Block[][] = [];
+    const done = new Set<string>();
+    const read = (id: string, note: Md) => {
+      done.add(id);
+      items.push(this.blocks(note.children ?? [], depth + 2));
+    };
+    // Reading a note can number a later one, so walk the numbers as they grow.
+    for (let n = 1; n <= this.noteNumbers.size; n++) {
+      const id = [...this.noteNumbers].find(([, number]) => number === n)![0];
+      const note = byId.get(id);
+      if (note) {
+        this.add(note);
+        read(id, note);
+      }
+    }
+    for (const note of this.footnotes) {
+      const id = note.identifier ?? "";
+      if (done.has(id)) {
+        if (byId.get(id) !== note) {
+          this.add(note, "approximate", because("definition-repeated"));
+          items.push(this.blocks(note.children ?? [], depth + 2));
+        }
+        continue;
+      }
+      this.add(note, "approximate", because("footnote-unused"));
+      read(id, note);
+    }
+    return [{ k: "heading", level: 2, children: [{ k: "text", text: "Notes", marks: [] }] }, { k: "list", ordered: true, start: 1, items }];
+  }
+
+  /** What belongs at the end of the page: footnotes, and reference definitions nothing used. */
   tail(depth: number): Block[] {
     const out: Block[] = [];
-    for (let i = 0; i < this.footnotes.length; i++) {
-      const note = this.footnotes[i]!;
-      this.add(note, "approximate", because("footnote"));
-      out.push({ k: "paragraph", children: [{ k: "text", text: `[^${note.label ?? note.identifier ?? ""}]:`, marks: [] }] });
-      out.push(...this.blocks(note.children ?? [], depth));
-    }
+    out.push(...this.notes(depth));
     for (const { node, used } of this.definitions.values()) {
       if (used) {
         this.add(node);

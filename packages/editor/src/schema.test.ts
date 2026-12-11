@@ -93,7 +93,8 @@ describe("schema", () => {
       expect(getAttrs("callout", "aside", { "data-icon": "warn" })).toEqual({ id: null, icon: "warn" });
       expect(getAttrs("divider", "hr")).toEqual({ id: null });
       expect(getAttrs("table", "table")).toEqual({ id: null });
-      expect(getAttrs("tableCell", "th")).toEqual({ header: true });
+      expect(getAttrs("tableCell", "th")).toEqual({ header: true, align: null });
+      expect(getAttrs("tableCell", "td", { "data-align": "right" })).toEqual({ header: false, align: "right" });
       const link = (schema.marks.link?.spec.parseDOM ?? [])[0] as TagParseRule;
       expect(link.getAttrs?.(el({ href: "https://e.com" }) as never)).toEqual({ href: "https://e.com" });
     });
@@ -203,10 +204,14 @@ describe("schema", () => {
       expect(() => node({ type: "tableCell", content: [] }).check()).toThrow(/tableCell/);
     });
 
-    it("parses <td> with no attrs (header falls back to the default)", () => {
-      const td = rules("tableCell").find((r) => r.tag === "td");
-      expect(td?.attrs).toBeUndefined();
-      expect(td?.getAttrs).toBeUndefined();
+    it("parses <td> with no attrs as a plain cell with no alignment", () => {
+      expect(getAttrs("tableCell", "td")).toEqual({ header: false, align: null });
+    });
+
+    it("renders an aligned cell with its alignment, and an unaligned one without attributes", () => {
+      expect(toDOM({ type: "tableCell", attrs: { align: "center" }, content: [p()] })).toEqual(["td", { "data-align": "center", style: "text-align: center" }, 0]);
+      expect(toDOM({ type: "tableCell", attrs: { header: true, align: "left" }, content: [p()] })).toEqual(["th", { "data-align": "left", style: "text-align: left" }, 0]);
+      expect(toDOM({ type: "tableCell", attrs: { align: null }, content: [p()] })).toEqual(["td", 0]);
     });
 
     it("renders an ordered list starting at 1 the same as one with start omitted", () => {

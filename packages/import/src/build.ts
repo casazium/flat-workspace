@@ -145,7 +145,8 @@ export class DocBuilder {
       case "quote":
       case "callout": {
         const content = this.renderAll(block.children, "flow", depth + 1);
-        return [{ type: block.k, content: content.length > 0 ? content : [{ type: "paragraph" }] }];
+        const icon = block.k === "callout" && block.icon !== undefined ? { attrs: { icon: block.icon } } : {};
+        return [{ type: block.k, ...icon, content: content.length > 0 ? content : [{ type: "paragraph" }] }];
       }
       case "code": {
         const text = clean(block.text);
@@ -175,7 +176,8 @@ export class DocBuilder {
       content: Array.from({ length: width }, (_, i) => {
         const cell = row[i];
         const paragraphs = cell ? this.renderAll(cell.blocks, "cell", depth + 3) : [];
-        return { type: "tableCell", attrs: { header: cell?.header ?? false }, content: paragraphs.length > 0 ? paragraphs : [{ type: "paragraph" }] };
+        const attrs = cell?.align ? { header: cell.header, align: cell.align } : { header: cell?.header ?? false };
+        return { type: "tableCell", attrs, content: paragraphs.length > 0 ? paragraphs : [{ type: "paragraph" }] };
       }),
     }));
     return [{ type: "table", content }];
@@ -272,17 +274,20 @@ export class DocBuilder {
     const alt = clean(item.alt);
     const extras = [item.title ? ` (${item.title})` : "", item.link ? ` (link: ${item.link.href})` : ""].join("");
     if (item.link) this.noteLink(item.link, "approximate", because("image-link"));
-    if (target.kind === "attachment" && mode === "flow") {
+    // An image on the web is kept as a URL image, which loads from its host with no referrer (M4 PR 5); never mailto.
+    const web = target.kind === "external" && /^https?:/i.test(target.href) ? target.href : null;
+    if ((target.kind === "attachment" || web !== null) && mode === "flow") {
       const exact = alone && !item.title && !item.link;
       this.ctx.report.add("image", exact ? "exact" : "approximate", exact ? {} : { reason: alone ? because("image-title") : because("image-moved") });
-      return { block: { type: "image", attrs: { attachmentId: target.id, alt } }, text: "", href: null, after: extras.trim() };
+      const attrs = target.kind === "attachment" ? { attachmentId: target.id, alt } : { url: web, alt };
+      return { block: { type: "image", attrs }, text: "", href: null, after: extras.trim() };
     }
     if (target.kind === "attachment") {
       this.ctx.report.add("image", "approximate", { reason: because("image-in-table") });
       return { text: `[image: ${alt}] (${target.path})`, href: null, after: extras };
     }
     const href = target.kind === "external" ? target.href : null;
-    this.ctx.report.add("image", "approximate", { reason: target.kind === "external" ? because("image-remote") : because("image-missing") });
+    this.ctx.report.add("image", "approximate", { reason: web !== null ? because("image-in-table") : target.kind === "external" ? because("image-remote") : because("image-missing") });
     const shown = target.kind === "external" ? target.href : item.src;
     return { text: alt === "" ? shown : `${alt} (${shown})`, href, after: extras };
   }
@@ -303,14 +308,19 @@ export class DocBuilder {
         writeLabel(target.href);
         this.noteLink(link, title ? "approximate" : "exact", title ? because("link-title") : undefined);
         break;
-      case "page":
+      case "page": {
         run.atom({ type: "mention", attrs: { kind: "page", targetId: target.id } });
-        if (label.trim() !== "" && label.trim() !== target.title) {
+        const relabelled = label.trim() !== "" && label.trim() !== target.title;
+        if (relabelled) {
           run.text(" ", []);
           writeLabel(null);
         }
-        this.noteLink(link, "approximate", because("link-became-mention"), target.fragment ?? undefined);
+        // A mention shows the page's title, so a link whose text is that title, to the whole page, loses nothing.
+        const extra = this.linkExtras(link, target.fragment, items);
+        if (!relabelled && label.trim() !== "" && !extra.reason) this.noteLink(link, "exact");
+        else this.noteLink(link, "approximate", extra.reason ?? because("link-became-mention"), target.fragment ?? undefined);
         break;
+      }
       case "attachment":
         writeLabel(null);
         run.text(` (${target.path})`, []);

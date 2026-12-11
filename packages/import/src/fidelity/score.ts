@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
-import type { ImportBundle, ImportInput, Outcome } from "../types.ts";
+import { folderDatabases } from "../folders.ts";
+import type { ImportBundle, ImportInput, JsonValue, Outcome } from "../types.ts";
 import { scoresByFormat, type Published } from "./scores.ts";
 
 export { constructScores, formatOfFile, formatScore, scoresByFormat, weightOf, type ConstructScores, type FormatScores, type Published } from "./scores.ts";
@@ -14,6 +15,8 @@ export type Fixture = { id: string; format: string; input: ImportInput; expected
 export type Expected = {
   pages?: Record<string, { title: string; parent: string | null; outline: string[] }>;
   databases?: Record<string, { columns: { name: string; type: string; confidence: string; format?: string }[]; rows?: number }>;
+  /** Folders offered as databases (M4 PR 4), with each row's cells as a person reads them. */
+  folders?: Record<string, FolderOutline>;
   /** Everything not listed here must be exact. Keys are "construct"; values are occurrence counts. */
   approximate?: Record<string, number>;
   skipped?: Record<string, number>;
@@ -53,6 +56,25 @@ export function labelCounts(bundle: ImportBundle, outcome: Outcome): Record<stri
     if (item.outcome === outcome) out[item.construct] = (out[item.construct] ?? 0) + item.count;
   }
   return Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : 1)));
+}
+
+export type FolderOutline = { columns: { name: string; type: string; confidence: string }[]; rows: Record<string, (JsonValue | null)[]> };
+
+/** The folders `folderDatabases` offers, readably: option ids become their names, rows are keyed by page path. */
+export function folderOutlines(bundle: ImportBundle): Record<string, FolderOutline> {
+  const out: Record<string, FolderOutline> = {};
+  const paths = new Map(bundle.pages.map((p) => [p.id, p.path]));
+  for (const db of folderDatabases(bundle)) {
+    const name = (c: number, id: JsonValue | null) => {
+      const property = db.columns[c]!.property;
+      return property.type === "select" || property.type === "multiSelect" ? (property.options.find((o) => o.id === id)?.name ?? "?") : id;
+    };
+    out[db.path] = {
+      columns: db.columns.map((c) => ({ name: c.property.name, type: c.property.type, confidence: c.confidence })),
+      rows: Object.fromEntries(db.rows.map((row) => [paths.get(row.id) ?? "?", row.values.map((v, c) => (Array.isArray(v) ? v.map((id) => name(c, id)) : v === null ? null : name(c, v)))])),
+    };
+  }
+  return out;
 }
 
 /** Columns whose inferred type, format and confidence are all as expected. */

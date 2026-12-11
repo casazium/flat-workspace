@@ -1,5 +1,5 @@
 import { because, type Reason } from "../reasons.ts";
-import { defaultTreeAdapter, parse, type DefaultTreeAdapterMap, type TreeAdapter } from "parse5";
+import { defaultTreeAdapter, parse, parseFragment, type DefaultTreeAdapterMap, type TreeAdapter } from "parse5";
 import { listBlocks, type ListEntry } from "../ir.ts";
 import { LIMITS } from "../limits.ts";
 import { stem } from "../paths.ts";
@@ -186,6 +186,11 @@ class HtmlReader {
         return;
       case "input":
         this.input(node, inlineText);
+        return;
+      case "mark":
+        // No highlight mark in our format: the text keeps its emphasis as bold.
+        this.report.add(tag, "approximate", { reason: because("highlight-as-bold") });
+        for (const child of children(node)) this.visit(child, frame, marks.includes("bold") ? marks : [...marks, "bold"], link, depth + 1);
         return;
       case "span":
         this.report.add(tag, "exact");
@@ -425,7 +430,9 @@ class HtmlReader {
           const rowspan = clampSpan(attr(cellNode, "rowspan"));
           if (colspan > 1 || rowspan > 1) spanned = true;
           const column = row.length;
-          place(row, { header: cellNode.tagName === "th", blocks: this.blocksOf(cellNode, marks, link, depth + 3) });
+          const align = cellAlign(cellNode);
+          const blocks = this.blocksOf(cellNode, marks, link, depth + 3);
+          place(row, align === null ? { header: cellNode.tagName === "th", blocks } : { header: cellNode.tagName === "th", blocks, align });
           for (let k = 1; k < colspan; k++) place(row, { header: false, blocks: [] });
           for (let k = 0; k < colspan; k++) pending[column + k] = rowspan - 1;
         }
@@ -451,6 +458,12 @@ class HtmlReader {
 }
 
 class TableTooLarge extends Error {}
+
+/** A cell's alignment from its `align` attribute or its style's `text-align`, when it's left, center or right. */
+function cellAlign(cell: Element5): "left" | "center" | "right" | null {
+  const value = (attr(cell, "align") ?? /(?:^|;)\s*text-align\s*:\s*([a-z]+)/i.exec(attr(cell, "style") ?? "")?.[1] ?? "").trim().toLowerCase();
+  return value === "left" || value === "center" || value === "right" ? value : null;
+}
 
 function clampSpan(value: string | null): number {
   const parsed = value === null ? 1 : Number.parseInt(value, 10);
@@ -507,4 +520,13 @@ export function readHtml(text: string, path: string): ParsedPage {
   }
   const properties = Object.create(null) as Record<string, FrontMatterValue>;
   return { kind: "page", path, title: clean(titleText || stem(path)), properties, blocks, report: report.toItems() };
+}
+
+/**
+ * Raw HTML inside a Markdown page, read as the HTML reader reads a page's body (M4 PR 5), so a `<details>` there is
+ * a toggle and a `<script>` is dropped and reported rather than kept as text. Items go to `report`.
+ */
+export function htmlFragmentBlocks(text: string, report: Reporter, depth: number): Block[] {
+  const fragment = parseFragment(text, { scriptingEnabled: false, treeAdapter: countingAdapter(LIMITS.htmlElements) });
+  return new HtmlReader(report).blocksOf(fragment, [], undefined, depth);
 }

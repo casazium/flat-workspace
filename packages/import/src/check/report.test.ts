@@ -125,7 +125,7 @@ describe("the import check report", () => {
     });
 
     it("orders equal counts by label, so the report doesn't depend on reading order", () => {
-      const items = [item("a", "table", "approximate", 1, { reason: "r", code: "table-alignment" }), item("a", "code", "approximate", 1, { reason: "s", code: "code-fence-info" })];
+      const items = [item("a", "table", "approximate", 1, { reason: "r", code: "table-merged-cells" }), item("a", "code", "approximate", 1, { reason: "s", code: "code-fence-info" })];
       const forward = checkReport({ ...BUNDLE, report: { items } }).changes.map((c) => c.label);
       const backward = checkReport({ ...BUNDLE, report: { items: [...items].reverse() } }).changes.map((c) => c.label);
       expect(forward).toEqual(["code blocks", "tables"]);

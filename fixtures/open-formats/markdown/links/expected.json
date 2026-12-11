@@ -19,7 +19,7 @@
         "p Before",
         "image files/logo.png alt=Logo",
         "p  after",
-        "p [Remote (https://example.com/x.png)](https://example.com/x.png)",
+        "image https://example.com/x.png alt=Remote",
         "p bad (javascript:alert(1))",
         "p [ref link](https://example.com/ref) (Ref title) and",
         "image files/logo.png alt=ref image",
@@ -45,7 +45,7 @@
   },
   "approximate": {
     "definition": 1,
-    "image": 3,
+    "image": 2,
     "link": 9
   }
 }

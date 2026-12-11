@@ -221,6 +221,12 @@ function cellAgain(database: ImportDatabase, row: number, column: number, choice
     if (raw === "" || NULL_TOKEN.test(raw)) return null;
     return property.options.find((o) => o.name === raw)?.id;
   }
+  if (property.type === "multiSelect") {
+    // A folder's list, as its cell's text: names joined by ", " (an option with ", " in its name is never made).
+    if (raw === "" || NULL_TOKEN.test(raw)) return null;
+    const ids = raw.split(", ").map((name) => property.options.find((o) => o.name === name.trim())?.id);
+    return ids.every((id) => id !== undefined) ? [...new Set(ids)] : undefined;
+  }
   if (choice !== "inferred" || found.type === property.type) {
     try {
       return cellFor(database, row, column, choice);

@@ -246,6 +246,19 @@ describe("edge cases", () => {
     expect(left(plan2)).toEqual(["Notes/s.csv: 1 cells no longer read as their columns did; they're left as they were"]);
   });
 
+  it("reads a folder's multi-select cells by option name, and keeps a cell naming an option the column doesn't have", async () => {
+    const page = (name: string, tags: string) => `---\ntags: ${tags}\nk: 1\n---\n# ${name}`;
+    const folder = { "Books/a.md": page("A", "[x, y]"), "Books/b.md": page("B", "[y]"), "Books/c.md": page("C", "[]"), "Welcome.md": "# Welcome" };
+    const { plan2, earlier } = await twice(folder, { ...folder, "Books/a.md": page("A", "[y, x, y]"), "Books/b.md": page("B", "[x]"), "Books/c.md": page("C", "[z]") });
+    const column = earlier.items["Books"]!.columns!.columns[0]!;
+    const property = earlier.properties[column.property] as unknown as { type: string; options: { id: string; name: string }[] };
+    expect(property.type).toBe("multiSelect");
+    const id = (name: string) => property.options.find((o) => o.name === name)!.id;
+    const patches = cellOps(plan2).filter((o) => o.op === "PATCH");
+    expect(patches.map((o) => o.data)).toEqual([{ cells: { [column.property]: [id("y"), id("x")] } }, { cells: { [column.property]: [id("x")] } }]);
+    expect(left(plan2)).toEqual(["Books: 1 cells no longer read as their columns did; they're left as they were"]);
+  });
+
   it("reads a column found as text this time by the plain reading of its type", async () => {
     // The export now has a word in a number column, so the importer finds it text; the numbers still read.
     const { plan2 } = await twice(BASE, { ...BASE, "Notes/people.csv": "Name,Age,Team\nAda,thirty,Core\nGrace,46,Infra\n" });

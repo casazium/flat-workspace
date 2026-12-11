@@ -22,19 +22,16 @@
         "      p",
         "table",
         "  tr",
-        "    th",
+        "    th left",
         "      p L",
-        "    th",
+        "    th right",
         "      p R",
         "  tr",
-        "    td",
+        "    td left",
         "      p a",
-        "    td",
+        "    td right",
         "      p b"
       ]
     }
-  },
-  "approximate": {
-    "table": 1
   }
 }

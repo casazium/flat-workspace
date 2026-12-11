@@ -12,6 +12,7 @@
     "e2e": "playwright test",
     "bench:rows": "playwright test -c playwright.bench.config.ts rows",
     "bench:databases": "playwright test -c playwright.bench.config.ts databases",
+    "bench:import": "playwright test -c playwright.bench.config.ts import --project chromium",
     "parity": "playwright test -c playwright.parity.config.ts",
     "e2e:check": "playwright test -c playwright.check.config.ts"
   },

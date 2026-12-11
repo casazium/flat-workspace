@@ -1,0 +1,39 @@
+{
+  "pages": {
+    "page.md": {
+      "title": "Raw HTML",
+      "parent": null,
+      "outline": [
+        "h1 Raw HTML",
+        "p Some <u>underlined</u> and **bold **_**mixed**_ text.⏎Next line.",
+        "p An",
+        "image files/logo.png alt=Logo",
+        "p  inline image and an unpaired <b> tag.",
+        "toggle",
+        "  p More",
+        "  p Hidden text.",
+        "callout",
+        "  p A note set apart.",
+        "table",
+        "  tr",
+        "    th right",
+        "      p Qty",
+        "    th center",
+        "      p Name",
+        "  tr",
+        "    td right",
+        "      p 3",
+        "    td center",
+        "      p Apples",
+        "image https://example.com/banner.png alt=Banner"
+      ]
+    }
+  },
+  "approximate": {
+    "html": 2,
+    "image": 1
+  },
+  "skipped": {
+    "comment": 1
+  }
+}

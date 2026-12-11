@@ -4,7 +4,7 @@
       "title": "Inline",
       "parent": null,
       "outline": [
-        "p Plain **b** **b2** _i_ _i2_ <u>u</u> ~~s~~ ~~d~~ `c` span mark⏎next",
+        "p Plain **b** **b2** _i_ _i2_ <u>u</u> ~~s~~ ~~d~~ `c` span **mark**⏎next",
         "p [link](https://example.com/x) bad (javascript:alert(1)) no href"
       ]
     }

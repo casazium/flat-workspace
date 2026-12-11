@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { importFiles } from "./node.ts";
 import { outlinePages } from "./fidelity/outline.ts";
 import { PUBLISHED } from "./check/published.ts";
-import { BASELINE_PATH, constructScores, csvFileCorrect, formatOfFile, formatScore, labelCounts, loadFixtures, PUBLISHED_PATH, publishedModule, publishedScores, weightOf } from "./fidelity/score.ts";
+import { BASELINE_PATH, constructScores, folderOutlines, csvFileCorrect, formatOfFile, formatScore, labelCounts, loadFixtures, PUBLISHED_PATH, publishedModule, publishedScores, weightOf } from "./fidelity/score.ts";
 import type { ImportBundle, ReportItem } from "./types.ts";
 
 const fixtures = loadFixtures();
@@ -20,6 +20,7 @@ describe("golden files", () => {
       const fixture = fixtures.find((f) => f.id === id)!;
       const b = await bundle(id);
       expect(outlinePages(b)).toEqual(fixture.expected.pages);
+      expect(folderOutlines(b)).toEqual(fixture.expected.folders ?? {});
       expect(labelCounts(b, "approximate")).toEqual(fixture.expected.approximate ?? {});
       expect(labelCounts(b, "skipped")).toEqual(fixture.expected.skipped ?? {});
       expect(labelCounts(b, "failed")).toEqual(fixture.expected.failed ?? {});

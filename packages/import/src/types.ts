@@ -83,7 +83,8 @@ export type Inline =
   | { k: "break"; link?: LinkRef }
   | { k: "image"; src: string; alt: string; title: string | null; link?: LinkRef };
 
-export type TableCell = { header: boolean; blocks: Block[] };
+/** `align` is the column alignment the source gave the cell, if any. */
+export type TableCell = { header: boolean; blocks: Block[]; align?: "left" | "center" | "right" };
 
 /** Blocks before links are resolved. Readers produce these; build.ts turns them into valid documents. */
 export type Block =
@@ -93,7 +94,7 @@ export type Block =
   | { k: "todo"; checked: boolean; children: Block[] }
   | { k: "toggle"; children: Block[] }
   | { k: "quote"; children: Block[] }
-  | { k: "callout"; children: Block[] }
+  | { k: "callout"; children: Block[]; icon?: string }
   | { k: "code"; language: string | null; text: string }
   | { k: "divider" }
   | { k: "table"; rows: TableCell[][] };

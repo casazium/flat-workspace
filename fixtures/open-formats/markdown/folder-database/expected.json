@@ -1,0 +1,146 @@
+{
+  "pages": {
+    "Tasks": {
+      "title": "Tasks",
+      "parent": null,
+      "outline": [
+        "p"
+      ]
+    },
+    "Welcome.md": {
+      "title": "Welcome",
+      "parent": null,
+      "outline": [
+        "h1 Welcome",
+        "p The tasks are in @Tasks."
+      ]
+    },
+    "Tasks/Build the importer.md": {
+      "title": "Build the importer",
+      "parent": "Tasks",
+      "outline": [
+        "h1 Build the importer",
+        "p Reading files."
+      ]
+    },
+    "Tasks/Review.md": {
+      "title": "Review",
+      "parent": "Tasks",
+      "outline": [
+        "h1 Review",
+        "p Read it twice."
+      ]
+    },
+    "Tasks/Ship it.md": {
+      "title": "Ship it",
+      "parent": "Tasks",
+      "outline": [
+        "h1 Ship it"
+      ]
+    },
+    "Tasks/Write the plan.md": {
+      "title": "Write the plan",
+      "parent": "Tasks",
+      "outline": [
+        "h1 Write the plan",
+        "p The plan is written."
+      ]
+    }
+  },
+  "folders": {
+    "Tasks": {
+      "columns": [
+        {
+          "name": "status",
+          "type": "select",
+          "confidence": "needs-confirmation"
+        },
+        {
+          "name": "priority",
+          "type": "number",
+          "confidence": "certain"
+        },
+        {
+          "name": "done",
+          "type": "checkbox",
+          "confidence": "certain"
+        },
+        {
+          "name": "due",
+          "type": "date",
+          "confidence": "certain"
+        },
+        {
+          "name": "tags",
+          "type": "multiSelect",
+          "confidence": "certain"
+        },
+        {
+          "name": "link",
+          "type": "url",
+          "confidence": "certain"
+        },
+        {
+          "name": "owner",
+          "type": "text",
+          "confidence": "certain"
+        },
+        {
+          "name": "progress",
+          "type": "number",
+          "confidence": "certain"
+        }
+      ],
+      "rows": {
+        "Tasks/Build the importer.md": [
+          "In progress",
+          2,
+          false,
+          "2026-12-15",
+          [
+            "code",
+            "docs"
+          ],
+          "https://example.com/importer",
+          "Ben",
+          40
+        ],
+        "Tasks/Review.md": [
+          "Done",
+          4,
+          true,
+          "2026-12-20",
+          [
+            "review"
+          ],
+          "https://example.com/review",
+          "Cy",
+          100
+        ],
+        "Tasks/Ship it.md": [
+          "In progress",
+          3,
+          false,
+          "2027-01-10",
+          null,
+          "https://example.com/ship",
+          "Ana",
+          0
+        ],
+        "Tasks/Write the plan.md": [
+          "Done",
+          1,
+          true,
+          "2026-12-01",
+          [
+            "planning",
+            "docs"
+          ],
+          "https://example.com/plan",
+          "Ana",
+          100
+        ]
+      }
+    }
+  }
+}

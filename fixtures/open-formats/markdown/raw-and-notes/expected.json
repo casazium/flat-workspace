@@ -4,19 +4,21 @@
       "title": "notes",
       "parent": null,
       "outline": [
-        "p Text with a note[^1] and <b>inline html</b>.",
-        "p <div>block html</div>",
-        "p <script>alert(1)</script>",
+        "p Text with a note[1] and **inline html**.",
+        "p block html",
         "code[js] let a",
-        "p [^1]:",
-        "p The note."
+        "h2 Notes",
+        "ol 1",
+        "  li",
+        "    p The note."
       ]
     }
   },
   "approximate": {
     "code": 1,
-    "footnoteDefinition": 1,
-    "footnoteReference": 1,
-    "html": 4
+    "html": 1
+  },
+  "skipped": {
+    "script": 1
   }
 }

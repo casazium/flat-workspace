@@ -1,0 +1,29 @@
+{
+  "pages": {
+    "alerts.md": {
+      "title": "Alerts",
+      "parent": null,
+      "outline": [
+        "h1 Alerts",
+        "callout ℹ️",
+        "  p Useful information.",
+        "callout 💡",
+        "  p A helpful hint\nover two lines.",
+        "callout ❗",
+        "  p Lower case kinds count too.",
+        "callout ⚠️",
+        "  ul",
+        "    li",
+        "      p a list",
+        "    li",
+        "      p inside",
+        "callout 🛑",
+        "  p",
+        "quote",
+        "  p [!FOO]\nNot a kind, so a quote.",
+        "quote",
+        "  p Just a quote with [!NOTE] later."
+      ]
+    }
+  }
+}
