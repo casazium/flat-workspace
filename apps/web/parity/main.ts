@@ -16,15 +16,21 @@ Object.assign(window, {
    */
   runCheck: async (files: Sent[], options: { skip?: string | null; reloadOn?: string } = {}): Promise<string> => {
     const stored = journal(sessionStorage);
+    // Once the "crash" starts, nothing on this page may touch the journal, as in a tab that really went down: runCheck
+    // clears it however a check ends, and the throw that stops this one is such an end.
+    let down = false;
     const watched = {
       ...stored,
       begin: (path: string) => {
         stored.begin(path);
         if (path === options.reloadOn) {
+          down = true;
           location.reload();
-          // Nothing after the "crash" may run on this page.
           throw new Error("reloading");
         }
+      },
+      end: () => {
+        if (!down) stored.end();
       },
     };
     const dropped = files.map((f) => ({ path: f.path, file: new Blob([fromBase64(f.base64) as Uint8Array<ArrayBuffer>]) }));
