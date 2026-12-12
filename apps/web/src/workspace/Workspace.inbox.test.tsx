@@ -20,13 +20,13 @@ afterEach(() => {
 const as = (role: Account["workspaces"][number]["role"]): Account => ({ ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role }] });
 const BODY = { type: "doc", content: [{ type: "paragraph", attrs: { id: "b_1" }, content: [{ type: "text", text: "First" }] }, { type: "paragraph", attrs: { id: "b_2" }, content: [{ type: "text", text: "Second" }] }] };
 
-async function setup(path = "/inbox", account: Account = as("member")) {
+async function setup(path = "/inbox", account: Account = as("member"), wanted: string | null = null) {
   const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" }), page({ id: "p_b", title: "Beta" })], account);
   const connector = fakeConnector();
   const visited: string[] = [];
   const view = (at: string) => {
     const [pathname, hash] = at.split("#");
-    return <Workspace api={api} connect={connector.connect} rows={rows} path={pathname!} hash={hash === undefined ? "" : `#${hash}`} navigate={(p) => visited.push(p)} />;
+    return <Workspace api={api} connect={connector.connect} rows={rows} path={pathname!} hash={hash === undefined ? "" : `#${hash}`} navigate={(p) => visited.push(p)} wanted={wanted} />;
   };
   const rendered = render(view(path));
   await waitFor(() => expect(rows.made).toHaveLength(1));
@@ -39,7 +39,7 @@ async function setup(path = "/inbox", account: Account = as("member")) {
       }
     }),
   );
-  return { device, visited, connector, go: (at: string) => rendered.rerender(view(at)) };
+  return { api, device, visited, connector, go: (at: string) => rendered.rerender(view(at)) };
 }
 const note = (device: FakeRows, over: Record<string, string | null> & { id: string }) =>
   act(() => device.put("notification", { workspace_id: "w_1", page_id: "p_a", kind: "mention", thread_id: null, block_id: "b_2", actor_id: "u_b", excerpt: "Hello @Ada", created_at: "2026-12-12T10:00:00Z", read_at: null, ...over }));
@@ -140,7 +140,61 @@ describe("positive", () => {
   });
 });
 
+describe("positive, email (M5 PR 3)", () => {
+  const box = () => screen.getByRole("checkbox", { name: /Email me/ }) as HTMLInputElement;
+  it("shows email as on, and turns it off and on", async () => {
+    const { device } = await setup();
+    await waitFor(() => expect(box().checked).toBe(true));
+    fireEvent.click(box());
+    await waitFor(() => expect(box().checked).toBe(false));
+    fireEvent.click(box());
+    await waitFor(() => expect(box().checked).toBe(true));
+    expect(device.queue).toEqual([{ op: "PUT", table: "notification_setting", id: "u_1:w_1" }, { op: "PATCH", table: "notification_setting", id: "u_1:w_1" }]);
+    // Stopped from an email, on the server.
+    act(() => device.put("notification_setting", { id: "u_1:w_1", workspace_id: "w_1", email: 0 }));
+    await waitFor(() => expect(box().checked).toBe(false));
+  });
+
+  it("marks read what was told about the thread or block an email's link opens, and nothing else", async () => {
+    const { device, go } = await setup("/p/p_a#thread=t_1");
+    note(device, { id: "n_thread", kind: "reply", thread_id: "t_1" });
+    note(device, { id: "n_same_block", kind: "reply", thread_id: "t_2" });
+    note(device, { id: "n_block" });
+    note(device, { id: "n_other_page", page_id: "p_b", kind: "reply", thread_id: "t_1" });
+    await waitFor(() => expect(device.queue.map((q) => q.id)).toEqual(["n_thread"]));
+    go("/p/p_a#block=b_2");
+    await waitFor(() => expect(device.queue.map((q) => q.id)).toEqual(["n_thread", "n_block"]));
+    go("/p/p_a");
+    await waitFor(() => expect(link().textContent).toBe("Inbox2 unread"));
+    expect(device.queue).toHaveLength(2);
+  });
+
+  it("opens the workspace the link is in, if they're in it, rather than the first", async () => {
+    const two: Account = { ...as("member"), workspaces: [{ id: "w_1", name: "Studio", role: "member" }, { id: "w_2", name: "Lab", role: "member" }] };
+    expect((await setup("/inbox", two, "w_2")).api.workspace()).toBe("w_2");
+    cleanup();
+    expect((await setup("/inbox", two, "w_gone")).api.workspace()).toBe("w_1");
+  });
+});
+
 describe("negative", () => {
+  it("leaves unread what arrives after the page was opened there, which they may not have seen", async () => {
+    const { device } = await setup("/p/p_a#thread=t_1");
+    note(device, { id: "n_later", kind: "reply", thread_id: "t_1", created_at: new Date(Date.now() + 60_000).toISOString() });
+    note(device, { id: "n_before", kind: "reply", thread_id: "t_1" });
+    await waitFor(() => expect(device.queue.map((q) => q.id)).toEqual(["n_before"]));
+    await waitFor(() => expect(link().textContent).toBe("Inbox1 unread"));
+  });
+
+  it("counts from when each place was opened, not from when the app was", async () => {
+    const { device, go } = await setup("/p/p_b");
+    const told = Date.now() + 5;
+    note(device, { id: "n_1", kind: "reply", thread_id: "t_1", created_at: new Date(told).toISOString() });
+    await waitFor(() => expect(Date.now()).toBeGreaterThan(told + 5));
+    go("/p/p_a#thread=t_1");
+    await waitFor(() => expect(device.queue.map((q) => q.id)).toEqual(["n_1"]));
+  });
+
   it("shows an empty inbox, and no count, with nothing to read or another workspace's only", async () => {
     const { device } = await setup();
     note(device, { id: "n_1", workspace_id: "w_2" });

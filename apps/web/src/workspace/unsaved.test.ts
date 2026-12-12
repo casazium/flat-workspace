@@ -45,6 +45,7 @@ describe("positive", () => {
       "Reopening a comment thread",
     ]);
     expect([c("comment", "PUT"), c("comment", "PATCH", { body: "{}" }), c("comment", "DELETE")]).toEqual(["Adding a comment", "Editing a comment", "Deleting a comment"]);
+    expect([c("notification_setting", "PUT", { email: 0 }), c("notification_setting", "PATCH", { email: 1 })]).toEqual(["Turning email from the inbox off", "Turning email from the inbox on"]);
     expect([c("notification", "PATCH", { read_at: "2026-12-12" }), c("notification", "PATCH", { read_at: null })]).toEqual(["Marking a notification read", "Marking a notification unread"]);
   });
 });

@@ -23,6 +23,13 @@ export type Config = {
   /** The header the proxy sets from the connection's address; the only one read as the client's IP. */
   ipHeader: string;
   mail: MailConfig;
+  /**
+   * Postmark's stream for email about unread notifications (M5 PR 3), apart from sign-in codes'. null sends none through
+   * Postmark; development writes them to the mail file beside the codes.
+   */
+  notificationStream: string | null;
+  /** How often unread notifications are looked over for email, in seconds. */
+  notificationMailEveryS: number;
   google: GoogleConfig | null;
   /** PowerSync's bucket storage, read to measure and defragment it (M2 PR 9c); null turns that off. */
   powersyncStorageUrl: string | null;
@@ -48,6 +55,7 @@ export const DEFAULT_MAIL_FILE = join(tmpdir(), "flat-workspace-mail.log");
 export const DEFAULT_ATTACHMENTS_DIR = join(tmpdir(), "flat-workspace-attachments");
 export const DEFAULT_STORAGE_GB = 2;
 export const DEFAULT_SYNC_URL = "ws://127.0.0.1:4322";
+export const DEFAULT_NOTIFICATION_MAIL_EVERY_S = 60;
 
 export function readConfig(env: Record<string, string | undefined>): Config {
   const production = env["NODE_ENV"] === "production";
@@ -85,7 +93,14 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   if (!/^wss?:\/\/[^\s/]+(\/\S*)?$/.test(syncUrl)) throw new RangeError(`SYNC_URL must be a ws:// or wss:// address, not ${JSON.stringify(syncUrl)}`);
   const quotaText = env["WORKSPACE_STORAGE_GB"] ?? String(DEFAULT_STORAGE_GB);
   if (!/^[0-9]{1,4}(\.[0-9]{1,3})?$/.test(quotaText) || Number(quotaText) <= 0) throw new RangeError(`WORKSPACE_STORAGE_GB must be a number of gigabytes, not ${JSON.stringify(quotaText)}`);
+  const stream = env["POSTMARK_NOTIFICATION_STREAM"] || null;
+  if (stream !== null && !/^[a-z0-9][a-z0-9-]{0,29}$/.test(stream)) throw new RangeError(`POSTMARK_NOTIFICATION_STREAM must be a Postmark stream's id, not ${JSON.stringify(stream)}`);
+  if (stream === "outbound") throw new RangeError("POSTMARK_NOTIFICATION_STREAM must be a stream of its own: sign-in codes go through outbound");
+  const everyText = env["NOTIFICATION_MAIL_EVERY_S"] || String(DEFAULT_NOTIFICATION_MAIL_EVERY_S);
+  if (!/^[0-9]{1,4}$/.test(everyText) || Number(everyText) < 1 || Number(everyText) > 3600) throw new RangeError(`NOTIFICATION_MAIL_EVERY_S must be 1 to 3600 seconds, not ${JSON.stringify(everyText)}`);
   return {
+    notificationStream: stream,
+    notificationMailEveryS: Number(everyText),
     attachmentsDir,
     syncUrl,
     storageQuotaBytes: Math.round(Number(quotaText) * 1024 ** 3),

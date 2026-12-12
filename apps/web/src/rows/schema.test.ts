@@ -62,7 +62,7 @@ describe("positive", () => {
   it("tracks metadata on the tables the device writes, pages (10b), memberships (11a), shares (11b), guests' own rows (11d), links (12c), the workspace's switch (12d), comments and notifications (M5), and keeps the couldn't-save list on the device", () => {
     const table = (name: string) => AppSchema.tables.find((t) => t.name === name)!;
     const databases = ["database_property", "formula_definition", "database_view", "row_values", "relation_edge", "property_conflicts"];
-    const written = ["page", "workspace_member", "page_share", "guest_page", "page_link", "workspace", ...databases, "comment_thread", "comment", "notification"];
+    const written = ["page", "workspace_member", "page_share", "guest_page", "page_link", "workspace", ...databases, "comment_thread", "comment", "notification", "notification_setting"];
     for (const name of written) {
       expect(table(name).trackMetadata, name).toBe(true);
       expect(table(name).ignoreEmptyUpdates, name).toBe(true);

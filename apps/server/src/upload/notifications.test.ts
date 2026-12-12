@@ -107,6 +107,21 @@ describe("positive", () => {
     expect((await notes(page)).map((x) => [x.user_id, x.kind, x.excerpt]).sort()).toEqual([[ann, "new_thread", "See @Cy"], [cy, "comment_mention", "See @Cy"]].sort());
   });
 
+  it("turns a person's email for a workspace off and on, the row made by the first choice (M5 PR 3)", async () => {
+    const { ws, ben, gus } = await setup();
+    const choose = (who: string, email: unknown, op: "PUT" | "PATCH" = "PUT"): RawOp => ({ op, table: "notification_setting", id: `${who}:${ws}`, data: op === "PUT" ? { workspace_id: ws, email } : { email } });
+    const chosen = async () => Object.fromEntries((await pool.query<{ user_id: string; email: boolean }>("SELECT user_id, email FROM app.notification_setting WHERE workspace_id = $1", [ws])).rows.map((r) => [r.user_id, r.email]));
+    await applied(ben, choose(ben, 0));
+    await applied(gus, choose(gus, 1));
+    expect(await chosen()).toEqual({ [ben]: false, [gus]: true });
+    await applied(ben, choose(ben, 1, "PATCH"));
+    // Another device made the row too, offline; and one whose row the server never got.
+    await applied(gus, choose(gus, 0));
+    expect(await chosen()).toEqual({ [ben]: true, [gus]: false });
+    await applied(ben, { op: "PATCH", table: "notification_setting", id: `${ben}:${ws}`, data: {} });
+    expect(await chosen()).toEqual({ [ben]: true, [gus]: false });
+  });
+
   it("deletes old notifications, in batches", async () => {
     const { page, ben } = await setup();
     for (const days of [1, NOTIFICATION_DAYS - 1, NOTIFICATION_DAYS + 1, NOTIFICATION_DAYS + 2, 400])
@@ -172,6 +187,28 @@ describe("negative", () => {
     expect((await notes(page))[0]).toMatchObject({ id: note!.id, excerpt: "Hi", read: false });
   });
 
+  it("refuses a setting that is someone else's, for a workspace they aren't in, malformed or deleted (M5 PR 3)", async () => {
+    const { ws, ben, cy } = await setup();
+    const other = (await setup()).ws;
+    const gone = await person(ws);
+    await pool.query("UPDATE app.workspace_member SET removed_at = now() WHERE user_id = $1", [gone]);
+    const put = (rowId: string, data: Record<string, unknown>): RawOp => ({ op: "PUT", table: "notification_setting", id: rowId, data });
+    const answers = await upload(
+      ben,
+      put(`${cy}:${ws}`, { email: 0 }),
+      put(`${ben}:${other}`, { email: 0 }),
+      put(`${ben}:nowhere`, { email: 0 }),
+      put(`${ben}:${ws}`, { email: 2 }),
+    );
+    expect(answers.map((r) => r.status)).toEqual(["rejected:forbidden", "rejected:forbidden", "rejected:forbidden", "rejected:invalid"]);
+    const alone = async (op: RawOp) => (await upload(ben, op))[0]!.status;
+    const mine = `${ben}:${ws}`;
+    for (const data of [{ email: "0" }, { email: true }, {}, { email: 0, updated_at: "x" }, { email: 0, workspace_id: other }, { email: 0, user_id: cy }]) expect(await alone(put(mine, data)), JSON.stringify(data)).toBe("rejected:invalid");
+    expect(await alone({ op: "DELETE", table: "notification_setting", id: mine })).toBe("rejected:invalid");
+    expect((await upload(gone, put(`${gone}:${ws}`, { email: 0 })))[0]!.status).toBe("rejected:forbidden");
+    expect((await pool.query("SELECT 1 FROM app.notification_setting WHERE workspace_id = ANY($1)", [[ws, other]])).rowCount).toBe(0);
+  });
+
   it("tells nobody of a comment that is refused", async () => {
     const { page, ann, ben } = await setup();
     const [t, c] = [id("t"), id("c")];
@@ -198,6 +235,8 @@ describe("edge cases", () => {
     await applied(ann, { op: "PATCH", table: "notification", id: note!.id, data: { read_at: "2026-12-12T00:00:00Z" } });
     await applied(ben, edits(c, "Yes, ", { user: ann }));
     expect(await notes(page)).toEqual([{ ...note, kind: "comment_mention", excerpt: "Yes, @Ann", read: false }]);
+    // Email waits from when they were told of this, not of the reply (M5 PR 3).
+    expect((await pool.query<{ again: boolean }>("SELECT told_at > created_at AS again FROM app.notification WHERE id = $1", [note!.id])).rows).toEqual([{ again: true }]);
     // Editing again without naming anyone new leaves what they've read alone.
     await applied(ann, { op: "PATCH", table: "notification", id: note!.id, data: { read_at: "2026-12-12T00:00:00Z" } });
     await applied(ben, edits(c, "Yes!! ", { user: ann }));

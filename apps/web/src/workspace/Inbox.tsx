@@ -11,6 +11,9 @@ export type InboxProps = {
   nameOf: (userId: string) => string | undefined;
   onOpen: (notification: Notification) => void;
   onMark: (ids: string[], read: boolean) => void;
+  /** Whether what goes unread here is emailed to the reader (M5 PR 3). */
+  email: boolean;
+  onEmail: (on: boolean) => void;
 };
 
 const WHAT: Record<Notification["kind"], string> = {
@@ -40,7 +43,7 @@ export function byPage(notifications: readonly Notification[]): Array<{ pageId: 
   return [...groups.values()];
 }
 
-export function Inbox({ notifications, nameOf, onOpen, onMark }: InboxProps) {
+export function Inbox({ notifications, nameOf, onOpen, onMark, email, onEmail }: InboxProps) {
   const unread = notifications.filter((n) => !n.read).map((n) => n.id);
   return (
     <section className="inbox" aria-label="Inbox">
@@ -52,6 +55,9 @@ export function Inbox({ notifications, nameOf, onOpen, onMark }: InboxProps) {
           </button>
         )}
       </header>
+      <label className="email">
+        <input type="checkbox" checked={email} onChange={(e) => onEmail(e.target.checked)} /> Email me about what I haven't read after 10 minutes
+      </label>
       {notifications.length === 0 ? <p className="empty">Nothing here yet. You'll see it here when someone mentions you, replies to you, or comments on a page you made.</p> : null}
       {byPage(notifications).map((group) => (
         <section key={group.pageId} aria-label={group.title}>

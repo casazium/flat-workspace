@@ -58,6 +58,8 @@ export type WorkspaceProps = {
   path: string;
   /** The place in the page to open at: a thread or a block (M5 PR 2). */
   hash?: string;
+  /** The workspace a link from an email is in, to open instead of the last one used here (M5 PR 3). */
+  wanted?: string | null;
   navigate: (path: string) => void;
   local?: LocalServices;
   signInError?: string | null;
@@ -108,7 +110,7 @@ export async function reconcile(rows: Rows, local: LocalServices | undefined, us
   return purgeCopies(local, ofUserNotIn(userId, await rows.pageIds()));
 }
 
-export function Workspace({ api, connect, rows: rowService, path, hash = "", navigate, local, signInError = null, origin = location.origin, imports: givenImports }: WorkspaceProps) {
+export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, origin = location.origin, imports: givenImports }: WorkspaceProps) {
   const imports = useMemo(() => givenImports ?? createImports(undefined, () => api.workspace()), [givenImports, api]);
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [rows, setRows] = useState<Rows | null>(null);
@@ -121,6 +123,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", nav
   const [members, setMembers] = useState<MemberRow[]>([]);
   // The reader's notifications in this workspace (M5 PR 2).
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  // Whether what goes unread here is emailed to the reader (M5 PR 3).
+  const [email, setEmail] = useState(true);
   const [trash, setTrash] = useState<TrashedPage[] | null>(null);
   // The page whose share dialog is open, and its shares (M2 PR 11b).
   const [sharing, setSharing] = useState<string | null>(null);
@@ -198,10 +202,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", nav
       setRows(opened);
       return opened;
     };
-    // The workspace opened last on this device, if the account is still in it; otherwise the first.
+    // The one a link asks for, else the one opened last on this device, if the account is in it; otherwise the first.
     const choose = <W extends { id: string }>(id: string, workspaces: W[]): W | undefined => {
       const last = local?.lastWorkspace(id);
-      return workspaces.find((w) => w.id === last) ?? workspaces[0];
+      return workspaces.find((w) => w.id === wanted) ?? workspaces.find((w) => w.id === last) ?? workspaces[0];
     };
     (async () => {
       const account = await api.account();
@@ -248,7 +252,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", nav
     if (rows === null || userId === null || workspaceId === null) return;
     let live = true;
     const read = async () => {
-      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told] = await Promise.all([
+      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told, emailed] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
         rows.people(workspaceId),
@@ -260,6 +264,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", nav
         rows.editable(workspaceId),
         rows.commentable(workspaceId),
         rows.notifications(workspaceId),
+        rows.emailOn(workspaceId),
       ]);
       if (!live) return;
       const current = all.find((w) => w.id === workspaceId);
@@ -268,6 +273,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", nav
       if (current !== undefined) setLoad((l) => (l.state === "ready" && l.me.workspace.id === workspaceId && l.role !== current.role ? { ...l, role: current.role } : l));
       setMembers(everyone);
       setNotifications(told);
+      setEmail(emailed);
       setPages(list);
       setPrivatePages(mine);
       setWorkspaces(all);
@@ -299,6 +305,15 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", nav
       offSynced();
     };
   }, [rows, userId, workspaceId, showingTrash, refs, local]);
+
+  // Opening a thread or block from its address, as an email's link does, reads what was told about it until then.
+  const arrived = useMemo(() => Date.now(), [path, hash]);
+  useEffect(() => {
+    const target = targetOf(hash);
+    if (rows === null || selected === null || target === null) return;
+    const seen = notifications.filter((n) => !n.read && n.pageId === selected && (target.kind === "thread" ? n.threadId === target.id : n.threadId === null && n.blockId === target.id) && !(Date.parse(n.createdAt) > arrived));
+    if (seen.length > 0) void rows.notificationWrites.mark(seen.map((n) => n.id), true).catch(() => {});
+  }, [rows, selected, hash, notifications, arrived]);
 
   // The workspace's links and switch, while the links or members screen is open (M2 PR 12d).
   const linksScreen = path === LINKS_PATH || path === MEMBERS_PATH;
@@ -446,6 +461,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", nav
     setPrivatePages([]);
     setMembers([]);
     setNotifications([]);
+    setEmail(true);
     setTrash(null);
     setMember(true);
     api.useWorkspace(to.id);
@@ -771,6 +787,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", nav
             notifications={notifications}
             nameOf={nameOf}
             onMark={mark}
+            email={email}
+            onEmail={(on) => act(async () => void (await rows?.notificationWrites.setEmail(load.me.user.id, load.me.workspace.id, on)))()}
             onOpen={(n) => {
               if (!n.read) mark([n.id], true);
               navigate(`${pagePath(n.pageId)}${hashOf(placeOf(n))}`);

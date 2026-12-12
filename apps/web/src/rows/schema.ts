@@ -86,6 +86,8 @@ export const TABLES = {
     created_at: column.text,
     read_at: column.text,
   },
+  // What the reader chose about a workspace's notifications (M5 PR 3), by `user:workspace`; no row, the defaults.
+  notification_setting: { workspace_id: column.text, email: column.integer },
 } as const;
 
 /**
@@ -137,6 +139,7 @@ const OPTIONS = {
   comment_thread: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_page: ["page_id", "created_at"] } },
   comment: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_thread: ["thread_id", "created_at"], by_page: ["page_id"] } },
   notification: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "created_at"] } },
+  notification_setting: { trackMetadata: true, ignoreEmptyUpdates: true },
   unsaved: { localOnly: true },
   formula_chain: { localOnly: true },
 } as const;

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newContext, newWorkspace, saved, signIn, signInWithCode, type } from "./helpers.ts";
+import { closeContexts, editor, newContext, newWorkspace, notificationMail, saved, signIn, signInWithCode, type } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage } from "./sharing.ts";
 
 /**
@@ -14,11 +14,10 @@ const panel = (page: Page) => page.getByRole("complementary", { name: "Comments"
 const notified = (pageId: string) =>
   query<{ email: string; kind: string }>(`SELECT u.email, n.kind FROM app.notification n JOIN auth."user" u ON u.id = n.user_id WHERE n.page_id = $1 ORDER BY n.created_at, u.email`, [pageId]);
 
-/** Types `before`, then mentions someone by picking them from the "@" list, with the keyboard: at the window's end the list opens below it. */
+/** Types `before`, then mentions someone by picking them from the "@" list, with the mouse: at the window's end the list opens above the line (M5 PR 3). */
 async function mention(page: Page, before: string, name: string) {
   await type(page, `${before} @${name}`);
-  await page.getByRole("listbox", { name: "Mention" }).getByRole("option", { name, selected: true }).waitFor();
-  await page.keyboard.press("Enter");
+  await page.getByRole("listbox", { name: "Mention" }).getByRole("option", { name, selected: true }).click();
 }
 
 test.afterEach(closeContexts);
@@ -92,6 +91,58 @@ test.describe("positive", () => {
       { email: gus.email, kind: "comment_mention" },
       { email: owner.email, kind: "reply" },
     ]);
+  });
+});
+
+/** Makes everything told about a page eleven minutes older, as if its people hadn't looked; the server mails within seconds. */
+const elevenMinutesPass = (pageId: string) => query("UPDATE app.notification SET told_at = told_at - interval '11 minutes' WHERE page_id = $1 RETURNING id", [pageId]);
+
+test.describe("positive, email (M5 PR 3)", () => {
+  test("what goes unread is emailed once; its link opens the thread and reads it; unsubscribing stops the next", async ({ browser }) => {
+    const { owner, gus, planId } = await ownerAndGuest(browser);
+    await editor(owner.page).click();
+    await type(owner.page, "Budget is final");
+    await saved(owner.page);
+    await (await shareWithGus(owner.page, "comment")).getByRole("button", { name: "Done" }).click();
+    await editor(owner.page).locator("p", { hasText: "Budget is final" }).selectText();
+    await panel(owner.page).getByRole("button", { name: "Comment", exact: true }).click();
+    const box = panel(owner.page).getByLabel("New comment on “Budget is final”");
+    await box.pressSequentially("Is it, @Gu");
+    await panel(owner.page).getByRole("option", { name: "Gus" }).click();
+    await panel(owner.page).getByRole("button", { name: "Comment", exact: true }).last().click();
+    await expect(inboxLink(gus.page)).toHaveText("Inbox1 unread", { timeout: 30_000 });
+    expect(notificationMail(gus.email)).toEqual([]);
+
+    expect(await elevenMinutesPass(planId)).toHaveLength(1);
+    await expect.poll(() => notificationMail(gus.email).length, { timeout: 30_000 }).toBe(1);
+    const [mail] = notificationMail(gus.email);
+    expect(mail!.subject).toContain("mentioned you in a comment on Plan");
+    expect(mail!.text).toContain("Is it, @Gus");
+    const link = /https?:\/\/\S+#thread=\S+/.exec(mail!.text)![0];
+    const [path, stop] = [new URL(link), new URL(/<(.+)>/.exec(mail!.headers["List-Unsubscribe"]!)![1]!)];
+
+    await gus.page.goto(`${path.pathname}${path.search}${path.hash}`);
+    await expect(panel(gus.page).getByRole("listitem", { name: "Thread on “Budget is final”" })).toHaveClass(/active/, { timeout: 30_000 });
+    await expect(inboxLink(gus.page)).toHaveText("Inbox", { timeout: 30_000 });
+
+    // Opened in a browser with no one signed in, as a mail app's would be.
+    await inboxLink(gus.page).click();
+    const setting = inbox(gus.page).getByRole("checkbox", { name: /Email me/ });
+    await expect(setting).toBeChecked();
+    const elsewhere = await (await newContext(browser)).newPage();
+    await elsewhere.goto(`${stop.pathname}${stop.search}`);
+    await expect(elsewhere.getByText(/E2E/)).toBeVisible();
+    await expect(setting).toBeChecked();
+    await elsewhere.getByRole("button", { name: "Stop emails" }).click();
+    await expect(elsewhere.getByText("Emails stopped")).toBeVisible();
+    await expect(setting).not.toBeChecked({ timeout: 30_000 });
+
+    // Told again, with email off: the owner, who is told too, is emailed and Gus isn't.
+    await query("UPDATE app.notification SET read_at = NULL, told_at = now() - interval '11 minutes' WHERE page_id = $1 RETURNING id", [planId]);
+    const thread = await query<{ id: string }>("SELECT id FROM app.comment_thread WHERE page_id = $1", [planId]);
+    await query("INSERT INTO app.notification (user_id, workspace_id, page_id, kind, block_id, actor_id, excerpt, told_at) SELECT u.id, t.workspace_id, t.page_id, 'mention', t.block_id, u.id, 'marker', now() - interval '11 minutes' FROM app.comment_thread t, auth.\"user\" u WHERE t.id = $1 AND u.email = $2 RETURNING id", [thread[0]!.id, owner.email]);
+    await expect.poll(() => notificationMail(owner.email).length, { timeout: 30_000 }).toBe(1);
+    expect(notificationMail(gus.email)).toHaveLength(1);
   });
 });
 

@@ -21,6 +21,7 @@ import { ImportError } from "./imports/jobs.ts";
 import { OutOfOrder, type RawFiles } from "./imports/raw.ts";
 import { registerImports } from "./imports/routes.ts";
 import type { ImportRunner } from "./imports/runner.ts";
+import { registerUnsubscribe } from "./unsubscribe.ts";
 
 /**
  * The API (docs/design/m2-sync.md): accounts and invites, sync tokens for `apps/sync` and PowerSync, the upload
@@ -441,6 +442,9 @@ export function buildApp({
 
   /** Import jobs (M4 PR 2; docs/design/m4-import.md, "Jobs"; decision 0061). */
   registerImports(app, { pool, raw: imports?.raw ?? null, runner: imports?.runner ?? null, quotaBytes: attachmentLimits.quotaBytes, account: accountOf, session });
+
+  /** The unsubscribe link in notification emails (M5 PR 3; decision 0067): no session, only its own signed token. */
+  registerUnsubscribe(app, { pool, secret: authSecret });
 
   return app;
 }

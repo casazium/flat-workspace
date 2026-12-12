@@ -23,6 +23,7 @@ const TRACKED = new Set([
   "comment_thread",
   "comment",
   "notification",
+  "notification_setting",
 ]);
 
 /** A change queued on the device: its row, and for a database write (M3 PR 3) its table and a cell edit's properties. */
