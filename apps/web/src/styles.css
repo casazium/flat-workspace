@@ -385,3 +385,29 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .cant-see { border: 1px solid var(--warn); border-radius: 6px; padding: 8px 12px; margin: 8px 0; font-size: 14px; }
 .cant-see p { margin: 0 0 6px; }
 .cant-see button { margin-right: 10px; }
+/* Page history (M5 PR 4): the versions beside the page, and one of them in its place. */
+.history { position: sticky; top: 16px; font-size: 14px; max-height: calc(100vh - 32px); overflow-y: auto; }
+.history header { display: flex; align-items: baseline; justify-content: space-between; }
+.history h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 8px; }
+.history .empty { color: var(--muted); }
+.history .versions { list-style: none; margin: 0 0 8px; padding: 0; }
+.history .versions button { display: grid; gap: 1px; width: 100%; text-align: left; font: inherit; color: inherit; background: none; border: 0; border-left: 3px solid transparent; padding: 6px 8px; cursor: pointer; }
+.history .versions button:hover { background: color-mix(in srgb, var(--line) 40%, transparent); }
+.history .versions button[aria-current] { border-left-color: var(--accent); background: color-mix(in srgb, var(--line) 60%, transparent); }
+.history .versions button[aria-busy="true"] { opacity: 0.6; }
+.history .kind, .history .authors { color: var(--muted); font-size: 12px; }
+.page-text { min-width: 0; }
+.version-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; font-size: 14px; }
+.version-bar p { margin: 0; flex: 1 1 240px; }
+.version-title { color: var(--muted); font-size: 14px; }
+/* A bar beside each block that differs from the page now, and a word saying how: never color alone. */
+.editor .since { position: relative; box-shadow: inset 3px 0 0 var(--since); padding-left: 10px; background: color-mix(in srgb, var(--since) 10%, transparent); }
+.editor .since::after { position: absolute; right: 4px; top: 0; font: 11px/1.6 system-ui, sans-serif; color: var(--muted); pointer-events: none; }
+.editor .since-changed { --since: #c98a00; }
+.editor .since-changed::after { content: "Changed"; }
+.editor .since-moved { --since: #7a6fd0; }
+.editor .since-moved::after { content: "Moved"; }
+.editor .since-removed { --since: #1f7a5c; }
+.editor .since-removed::after { content: "Removed since"; }
+.editor .since-added { --since: #b3261e; opacity: 0.6; }
+.editor .since-added::after { content: "Added since"; }

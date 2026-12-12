@@ -9,7 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { DatabaseView } from "../database/DatabaseView.tsx";
 import { RowProperties } from "../database/RowProperties.tsx";
 import type { DatabaseData, RowPage } from "../rows/databases.ts";
-import { ApiError, type Api, type Me, type Page, type Role } from "./api.ts";
+import { ApiError, type Api, type Me, type Page, type Role, type VersionBody } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { Members } from "./Members.tsx";
@@ -23,6 +23,7 @@ import { memberAttachments } from "../attachments/source.ts";
 import { createImports, type Imports } from "../imports/client.ts";
 import { ImportScreen } from "../imports/ImportScreen.tsx";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
+import { HistoryPanel, VersionView, type HistoryApi } from "./HistoryPanel.tsx";
 import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
 import type { CommentWrites } from "../rows/comments.ts";
 import { CantSee, useShares, type Audience, type Mentioned, type ShareSource } from "./CantSee.tsx";
@@ -189,7 +190,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     },
     [local, sweep],
   );
-  const fail = useCallback((e: unknown) => setError((e as Error).message), []);
+  const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
 
   // Bumped to load again, after signing in.
   const [attempt, setAttempt] = useState(0);
@@ -885,6 +886,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                     onError: fail,
                   },
                 })}
+            {...(canEdit(open.id) && load.offline !== true ? { history: api } : {})}
             {...(open.kind === "row" && openRow !== null && openRow !== undefined
               ? {
                   above: (
@@ -1067,13 +1069,40 @@ type PageViewProps = {
   target?: Target | null;
   /** The page's comments, beside its text (M5 PR 1); absent where the page has no text to comment on. */
   comments?: PageComments;
+  /** The page's old versions (M5 PR 4); absent where this person can't edit the page or there's no server to ask. */
+  history?: HistoryApi;
   onRename: (title: string) => void;
   onTrash: () => void;
 };
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
 type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
-function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, target = null }: PageViewProps) {
+function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, target = null }: PageViewProps) {
+  // The history panel, and the version shown in the page's place.
+  const [inHistory, setInHistory] = useState(false);
+  const [version, setVersion] = useState<VersionBody | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const show = (next: VersionBody | null) => {
+    setRefusal(null);
+    setVersion(next);
+  };
+  const [restored, setRestored] = useState(0);
+  const browsing = inHistory && history !== undefined && comments !== undefined;
+  const restore = async () => {
+    if (history === undefined || version === null) return;
+    setRestoring(true);
+    setRefusal(null);
+    try {
+      await history.restoreVersion(page.id, version.id);
+      show(null);
+    } catch (error) {
+      setRefusal(error instanceof Error ? error.message : String(error));
+    }
+    // After a failure too: the page as it was may have been kept.
+    setRestored((n) => n + 1);
+    setRestoring(false);
+  };
   const attachments = useMemo(() => memberAttachments(page.id), [page.id]);
   const [editor, setEditor] = useState<CommentsPanelProps["editor"]>(null);
   const [selected, setSelected] = useState<string | null>(null);
@@ -1101,6 +1130,19 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
     <article className="page-view">
       <header>
         <input className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} readOnly={!writer} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
+        {history === undefined || comments === undefined || creating ? null : (
+          <button
+            type="button"
+            className="link"
+            aria-expanded={inHistory}
+            onClick={() => {
+              setInHistory(!inHistory);
+              show(null);
+            }}
+          >
+            History
+          </button>
+        )}
         {onMove === undefined ? null : (
           <button type="button" className="link" onClick={onMove}>
             Move
@@ -1140,17 +1182,40 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
         </p>
       ) : (
         <div className={comments === undefined ? "page-body" : "page-body with-comments"}>
-          <PageEditor
-            pageId={page.id}
-            connect={connect}
-            refs={refs}
-            openPage={openPage}
-            onNoAccess={onNoAccess}
-            attachments={attachments}
-            {...(local === undefined ? {} : { local })}
-            {...(comments === undefined ? {} : { comments: { onEditor: setEditor, onSelect: setSelected }, onMention: (id: string) => mention([id], false) })}
-          />
-          {comments === undefined ? null : <PageCommentsPanel pageId={page.id} comments={comments} editor={editor} selected={selected} onSelected={setSelected} focus={target?.kind === "thread" ? target.id : null} onMentioned={(ids) => mention(ids, true)} />}
+          <div className="page-text">
+            {/* Kept open under a version, so it goes on receiving what others write. */}
+            <div hidden={browsing && version !== null}>
+              <PageEditor
+                pageId={page.id}
+                connect={connect}
+                refs={refs}
+                openPage={openPage}
+                onNoAccess={onNoAccess}
+                attachments={attachments}
+                {...(local === undefined ? {} : { local })}
+                {...(comments === undefined ? {} : { comments: { onEditor: setEditor, onSelect: setSelected }, onMention: (id: string) => mention([id], false) })}
+              />
+            </div>
+            {browsing && version !== null ? (
+              <VersionView version={version} title={page.title} editor={editor} refs={refs} openPage={openPage} attachments={attachments} restoring={restoring} problem={refusal} onRestore={() => void restore()} />
+            ) : null}
+          </div>
+          {comments === undefined ? null : browsing ? (
+            <HistoryPanel
+              pageId={page.id}
+              me={comments.me}
+              api={history}
+              shown={version}
+              onShow={show}
+              restored={restored}
+              onClose={() => {
+                setInHistory(false);
+                show(null);
+              }}
+            />
+          ) : (
+            <PageCommentsPanel pageId={page.id} comments={comments} editor={editor} selected={selected} onSelected={setSelected} focus={target?.kind === "thread" ? target.id : null} onMentioned={(ids) => mention(ids, true)} />
+          )}
         </div>
       )}
     </article>

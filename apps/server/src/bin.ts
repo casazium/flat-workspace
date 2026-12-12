@@ -11,6 +11,7 @@ import { startNotificationMail } from "./notification-mail.ts";
 import { refreshMissingGraphStatus } from "./graph-status.ts";
 import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
 import { syncBodies } from "./imports/bodies.ts";
+import { pruneHistory } from "@workspace/sync/history";
 import { pruneLedger } from "./upload/apply.ts";
 import { pruneNotifications } from "./upload/notifications.ts";
 import { join } from "node:path";
@@ -36,6 +37,8 @@ if (storageJobs === null) console.log("server: PowerSync's storage isn't measure
 const files = new DiskFiles(config.attachmentsDir);
 if (!config.production) console.log(`server: attachments are kept in ${config.attachmentsDir}`);
 // Import jobs (M4 PR 2): uploads beside the attachments, on the same volume, run in this process.
+// Page bodies are replaced through apps/sync, as the person asking: by re-imports (decision 0063) and restores (0068).
+const bodies = syncBodies({ url: config.syncUrl, secret: config.tokenSecret });
 const raw = new RawFiles(join(config.attachmentsDir, "imports"));
 const runner = new ImportRunner({
   pool,
@@ -43,8 +46,7 @@ const runner = new ImportRunner({
   files,
   quotaBytes: config.storageQuotaBytes,
   onRowsWritten: (rows) => storageJobs?.rowsWritten(rows),
-  // Re-imports replace changed pages' bodies through apps/sync, as the member importing (decision 0063).
-  bodies: syncBodies({ url: config.syncUrl, secret: config.tokenSecret }),
+  bodies,
   log: (message, error) => console.error(`server: ${message}`, error ?? ""),
 });
 if (config.mail.kind === "off") console.warn("server: sign-in mail is off (no POSTMARK_SERVER_TOKEN); accounts can't sign in by code");
@@ -63,6 +65,7 @@ const app = buildApp({
   files,
   attachmentLimits: { maxBytes: MAX_ATTACHMENT_BYTES, quotaBytes: config.storageQuotaBytes },
   imports: { raw, runner },
+  bodies,
 });
 await app.listen({ host: config.host, port: config.port });
 // Jobs a stopped server left reading or writing are taken up again.
@@ -85,6 +88,11 @@ const prune = () =>
     pruneNotifications(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} old notifications`),
       (error: unknown) => console.error("server: deleting old notifications failed", error),
+    ),
+    // Versions of pages past the days they are kept (HISTORY_DAYS on the page service).
+    pruneHistory(pool).then(
+      (n) => n > 0 && console.log(`server: deleted ${n} expired page versions`),
+      (error: unknown) => console.error("server: deleting expired page versions failed", error),
     ),
     // Files no attachment names any more (their pages were deleted for good) and abandoned uploads, a day after.
     files.sweep((workspaceId, hash) => fileUsed(pool, workspaceId, hash), 24 * 60 * 60 * 1000).then(

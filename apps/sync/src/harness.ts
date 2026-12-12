@@ -16,6 +16,15 @@ export async function until(condition: () => boolean | Promise<boolean>, label: 
   }
 }
 
+/** Everything kept of a page's history, oldest first. */
+export async function history(pool: pg.Pool, pageId: string) {
+  const { rows } = await pool.query<{ id: string; taken_at: Date; expires_at: Date; kind: string; title: string | null; authors: string[]; note: unknown; snapshot: Buffer }>(
+    "SELECT id, taken_at, expires_at, kind, title, authors, note, snapshot FROM page_bodies.page_history WHERE page_id = $1 ORDER BY taken_at",
+    [pageId],
+  );
+  return rows.map((r) => ({ ...r, snapshot: new Uint8Array(r.snapshot) }));
+}
+
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 export const WORKSPACE = "w_test";
 /** A token for a user, signed with the development secret the test servers use. It names no workspace. */

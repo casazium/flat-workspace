@@ -2,7 +2,7 @@
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { jsonToYDoc, schema } from "../index.ts";
+import { jsonToYDoc, replaceBody, schema } from "../index.ts";
 import { anchorFromSelection, Comments, commentsState, findBlock, MAX_QUOTE, placeThreads, setActiveThread, setThreads, threadAt, type ThreadAnchor } from "./comments.ts";
 import { editingExtensions } from "./editing.ts";
 import { mountEditor } from "./mount.ts";
@@ -123,6 +123,19 @@ describe("positive", () => {
     expect(findBlock(state.doc, "b_two")?.pos).toBe(state.doc.child(0).nodeSize);
     expect(findBlock(state.doc, "b_one")?.node.textContent).toBe("The quick brown fox");
   });
+
+  it("finds a thread's words again once they are written back, as restoring a version does", () => {
+    const ydoc = jsonToYDoc({ type: "doc", content: PAGE });
+    const editor = mount(ydoc);
+    const thread = { ...threadOn(editor, "brown"), quote: "brown" };
+    setThreads(editor, [thread]);
+    replaceBody(ydoc, { type: "doc", content: [PAGE[1]] });
+    expect(highlighted(editor)).toEqual([]);
+    replaceBody(ydoc, { type: "doc", content: PAGE });
+    expect(highlighted(editor)).toEqual(["brown"]);
+    const from = at(editor, "brown");
+    expect(commentsState(editor.state).placed.get("t_1")).toEqual({ from, to: from + 5, block: false });
+  });
 });
 
 describe("negative", () => {
@@ -177,6 +190,23 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("doesn't guess where a thread's words went when they are there twice, in another block, or were none", () => {
+    const placed = (content: object[], quote?: string) => {
+      const state = mount(jsonToYDoc({ type: "doc", content })).state;
+      // Positions from some other document: they lead nowhere here.
+      const gone = threadOn(mount(jsonToYDoc({ type: "doc", content: PAGE })), "quick");
+      return placeThreads(state, [{ ...gone, ...(quote === undefined ? {} : { quote }) }]).get("t_1");
+    };
+    expect(placed([para("b_one", "so quick")], "quick")).toEqual({ from: 4, to: 9, block: false });
+    expect(placed([para("b_one", "quick, quick")], "quick")).toBeNull();
+    expect(placed([para("b_one", "slow"), para("b_two", "quick")], "quick")).toBeNull();
+    expect(placed([para("b_one", "so quick")])).toBeNull();
+    expect(placed([para("b_one", "a b")], " ")).toBeNull();
+    expect(placed([{ type: "toggle", attrs: { id: "b_one" }, content: [para("b_in", "quick")] }], "quick")).toBeNull();
+    // A mention before the words is one position, like one character.
+    expect(placed([{ type: "paragraph", attrs: { id: "b_one" }, content: [{ type: "mention", attrs: { kind: "user", targetId: "u" } }, { type: "text", text: " quick" }] }], "quick")).toEqual({ from: 3, to: 8, block: false });
+  });
+
   it("draws nothing with no threads, and leaves its state alone through edits", () => {
     const { first } = pair();
     const before = commentsState(first.state);

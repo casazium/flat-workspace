@@ -3,3 +3,4 @@ export { schemaFingerprint } from "./fingerprint.ts";
 export { checkDepth, checkNodeLocal, checkTableWidths, DocumentError, isSafeUrl, MAX_DEPTH, parseDoc } from "./validate.ts";
 export { BODY, decodeDoc, docToYDoc, emptyDoc, encodeDoc, jsonToYDoc, measureYjs, replaceBody, yDocToDoc } from "./yjs.ts";
 export { commentFromText, commentLength, commentMentions, commentSchema, commentText, commentToText, MAX_COMMENT_CHARS, MAX_COMMENT_PARAGRAPHS, parseComment, type DraftMention } from "./comment.ts";
+export { diffVersion, type BlockChange, type BlockMark, type VersionDiff } from "./diff.ts";

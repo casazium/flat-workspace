@@ -6,7 +6,7 @@ import * as Y from "yjs";
 import { Authors } from "./authors.ts";
 import { edit } from "./capture.ts";
 import { copyDoc, GateRejection, REJECTED, RESYNC, UpdateGate, type GateOptions } from "./gate.ts";
-import { LINK_AUDIENCE, TokenError, verifyToken } from "@workspace/tokens";
+import { LINK_AUDIENCE, TokenError, verifyToken, type KeepKind } from "@workspace/tokens";
 import { mentionsIn, recordMentions } from "./mentions.ts";
 import { CorruptPage, isValid, repair } from "./repair.ts";
 import { acquire, append, compact, createBody, Fenced, load, PageNotFound, recordRepair } from "./store.ts";
@@ -93,10 +93,12 @@ export type ServerOptions = {
  * changed stamp checks access again.
  */
 /**
+ * `keep`: the page is kept as a version just before this connection first changes it (M5 PR 4), by a restore, whose
+ * mentions are nobody's news, or a re-import; `kept` once it has been.
  * `guest` says the user is a guest in the page's workspace, and `clientId` is the Yjs client the connection publishes
  * presence for: both decide what presence it is sent (presence.ts).
  */
-type Context = { userId?: string; name?: string; exp?: number; generation?: number; stamp?: number; linkId?: string; root?: string | null; guest?: boolean; clientId?: number };
+type Context = { keep?: KeepKind; kept?: boolean; userId?: string; name?: string; exp?: number; generation?: number; stamp?: number; linkId?: string; root?: string | null; guest?: boolean; clientId?: number };
 
 /** A brand-new body: an empty Yjs document, which reads as a page with one empty paragraph. */
 const EMPTY_BODY = Y.encodeStateAsUpdate(new Y.Doc());
@@ -141,6 +143,7 @@ export async function startPageServer(options: ServerOptions) {
   const compactEvery = options.compactEvery ?? 100;
   const idleMs = options.idleMs ?? 5 * 60 * 1000;
   const mentionQuietMs = options.mentionQuietMs ?? 2_000;
+  const keeping = { historyIntervalMs: options.historyIntervalMs, retentionMs: options.retentionMs };
   const selfCheckEvery = options.selfCheckEvery ?? 100;
   const limit = options.rejectLimit ?? { max: 3, windowMs: 60_000, blockMs: 5 * 60_000 };
   const appendRow = options.appendRow ?? append;
@@ -283,10 +286,7 @@ export async function startPageServer(options: ServerOptions) {
       }
       const rowsAtStart = state.writer.rows;
       try {
-        await compact(pool, state.pageId, state.epoch, () => Y.encodeStateAsUpdate(state.document), {
-          ...(options.historyIntervalMs === undefined ? {} : { historyIntervalMs: options.historyIntervalMs }),
-          ...(options.retentionMs === undefined ? {} : { retentionMs: options.retentionMs }),
-        });
+        await compact(pool, state.pageId, state.epoch, () => Y.encodeStateAsUpdate(state.document), keeping);
         state.compactedRows = rowsAtStart;
         metrics.compactions++;
       } catch (error) {
@@ -390,16 +390,20 @@ export async function startPageServer(options: ServerOptions) {
   /** Applies a connection's update if the gate accepts it, as its user's: what it adds is theirs whatever it claims. */
   function checkFrom(state: PageState, payload: Uint8Array, connection: Connection<Context>) {
     const user = connection.context.userId as string;
+    const keep = connection.context.keep;
     let claimed: ReturnType<Authors["claims"]> = [];
     try {
-      claimed = state.authors.claims(state.document, payload, user);
+      // What a restore brings back isn't written by whoever restored it: its mentions tell nobody.
+      if (keep !== "restore") claimed = state.authors.claims(state.document, payload, user);
     } catch {
       // Not an update Yjs can read: the gate says so below.
     }
-    state.incoming = { author: user, spans: claimed };
+    state.incoming = { author: user, spans: claimed, ...(keep === undefined || connection.context.kept === true ? {} : { before: { kind: keep, snapshot: Y.encodeStateAsUpdate(state.document) } }) };
     try {
       const result = state.gate.check(payload, { source: "connection", connection });
       state.authors.credit(user, claimed);
+      // Taken by the change it came before. A handshake that changed nothing leaves it for the next.
+      if (state.incoming.before === undefined && keep !== undefined) connection.context.kept = true;
       return result;
     } finally {
       state.incoming = null;
@@ -451,7 +455,7 @@ export async function startPageServer(options: ServerOptions) {
       if (!opens(level)) throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
       connectionConfig.readOnly = level !== "edit";
       const guest = await guestOf(claims.sub, documentName);
-      return { userId: claims.sub, name: claims.name, exp: claims.exp, generation: seen, stamp, guest };
+      return { userId: claims.sub, name: claims.name, exp: claims.exp, generation: seen, stamp, guest, ...(claims.keep === undefined ? {} : { keep: claims.keep }) };
     },
 
     async onLoadDocument({ document, documentName }) {
@@ -485,7 +489,7 @@ export async function startPageServer(options: ServerOptions) {
           console.error(`refusing page ${documentName}: it can't be repaired`, error);
           throw Object.assign(error as Error, { reason: `${UNREADABLE} page can't be read` });
         }
-        await recordRepair(pool, documentName, Y.encodeStateAsUpdate(document), repaired.note);
+        await recordRepair(pool, documentName, Y.encodeStateAsUpdate(document), repaired.note, keeping);
         Y.applyUpdate(document, repaired.update);
         repairUpdate = repaired.update;
         metrics.repairs++;
@@ -507,7 +511,7 @@ export async function startPageServer(options: ServerOptions) {
         unloadQueued: false,
         messages: 0,
         writer: new PageWriter({
-          append: (update, credit) => appendRow(pool, documentName, epoch, update, credit),
+          append: (update, credit) => appendRow(pool, documentName, epoch, update, credit, keeping),
           ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
           onPersisted: (n) => document.broadcastStateless(JSON.stringify({ t: "persisted", n } satisfies ServerNote)),
           onRow: () => {
@@ -522,6 +526,8 @@ export async function startPageServer(options: ServerOptions) {
       };
       document.on("update", (update: Uint8Array) => {
         state.writer.push(update, gate.revision, state.incoming ?? undefined);
+        // Only the first change of an update carries the page before it.
+        if (state.incoming?.before !== undefined) state.incoming = { author: state.incoming.author, spans: state.incoming.spans };
         touch(state);
         touchMentions(state);
       });

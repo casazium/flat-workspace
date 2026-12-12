@@ -19,6 +19,12 @@ export type SignInMethods = { code: boolean; google: boolean };
 /** Where Google sends the person back to: the workspace, or the invite they were joining (M2 PR 7). */
 export type GoogleNext = "workspace" | "invite";
 
+/** Why a version was kept: while people were editing, or just before something replaced the page (M5 PR 4). */
+export type VersionKind = "edits" | "restore" | "import" | "repair";
+/** A version of a page: who edited since the one before, without names this person may not know. */
+export type PageVersion = { id: string; takenAt: string; kind: VersionKind; title: string | null; authors: Array<{ id: string | null; name: string | null }> };
+export type VersionBody = PageVersion & { doc: object };
+
 export const WORKSPACE_HEADER = "x-workspace-id";
 /** Digits in an emailed sign-in code (apps/server's CODE_DIGITS). */
 export const CODE_DIGITS = 8;
@@ -34,6 +40,8 @@ export class ApiError extends Error {
     this.code = code;
   }
 }
+
+const historyPath = (pageId: string) => `/api/pages/${encodeURIComponent(pageId)}/history`;
 
 export type Api = ReturnType<typeof createApi>;
 
@@ -85,6 +93,11 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
      * passed on can't let in more. Needs the network.
      */
     createInvite: (role: Role) => scoped<Invite>("POST", "/api/invites", { role, uses: 1 }),
+    /** A page's versions, newest first, after the one given; only for people who can edit the page. */
+    versions: (pageId: string, after?: string) => call<{ versions: PageVersion[]; more: boolean }>("GET", `${historyPath(pageId)}${after === undefined ? "" : `?after=${encodeURIComponent(after)}`}`),
+    version: (pageId: string, id: string) => call<VersionBody>("GET", `${historyPath(pageId)}/${encodeURIComponent(id)}`),
+    /** Puts a version back, for everyone who has the page open too. */
+    restoreVersion: (pageId: string, id: string) => call<{ outcome: "restored" | "same" }>("POST", `${historyPath(pageId)}/${encodeURIComponent(id)}/restore`, {}),
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */
     powersyncToken: () => call<{ token: string; expiresAt: string }>("POST", "/api/powersync/token"),
   };

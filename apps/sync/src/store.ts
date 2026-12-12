@@ -1,4 +1,5 @@
 import pg from "pg";
+import { HISTORY_INTERVAL_MS, keepVersion, leaveUnkept, type KeepOptions } from "./history.ts";
 import type { Credit, Span } from "./writer.ts";
 
 /**
@@ -111,11 +112,13 @@ export async function checkEpoch(c: pg.PoolClient, pageId: string, epoch: number
  * Append one update to the page's log with who sent it, if the caller still holds the page. Returns the row's seq. The
  * Yjs clients its sender is newly the author of are recorded with it, so a stored item's author is always known.
  */
-export async function append(pool: pg.Pool, pageId: string, epoch: number, update: Uint8Array, credit: Credit = { author: null, spans: [] }): Promise<number> {
+export async function append(pool: pg.Pool, pageId: string, epoch: number, update: Uint8Array, credit: Credit = { author: null, spans: [] }, keep: KeepOptions = {}): Promise<number> {
   requireId(pageId);
   if (!(update instanceof Uint8Array) || update.length === 0) throw new RangeError("update must be non-empty bytes");
   return tx(pool, "READ COMMITTED", async (c) => {
-    await checkEpoch(c, pageId, epoch, "SHARE");
+    await checkEpoch(c, pageId, epoch, credit.before === undefined ? "SHARE" : "UPDATE");
+    // The page as it was before this update goes into its history with it, or neither does (M5 PR 4).
+    if (credit.before !== undefined) await keepVersion(c, pageId, credit.before.kind, credit.before.snapshot, keep);
     const res = await c.query<{ seq: string }>("INSERT INTO page_bodies.page_update (page_id, update, author_id) VALUES ($1, $2, $3) RETURNING seq", [pageId, update, credit.author]);
     if (credit.spans.length > 0) {
       await c.query(
@@ -128,10 +131,8 @@ export async function append(pool: pg.Pool, pageId: string, epoch: number, updat
   });
 }
 
-export type CompactOptions = { historyIntervalMs?: number; retentionMs?: number };
+export type CompactOptions = KeepOptions;
 export type Compaction = { rowsMerged: number; snapshotBytes: number; historyTaken: boolean };
-
-const DAY = 24 * 60 * 60 * 1000;
 
 /**
  * Replace the page's snapshot and delete exactly the log rows that existed when compaction started.
@@ -141,53 +142,33 @@ const DAY = 24 * 60 * 60 * 1000;
  */
 export async function compact(pool: pg.Pool, pageId: string, epoch: number, snapshot: () => Uint8Array, opts: CompactOptions = {}): Promise<Compaction> {
   requireId(pageId);
-  const historyIntervalMs = opts.historyIntervalMs ?? 10 * 60 * 1000;
-  const retentionMs = opts.retentionMs ?? 30 * DAY;
+  const historyIntervalMs = opts.historyIntervalMs ?? HISTORY_INTERVAL_MS;
   return tx(pool, "READ COMMITTED", async (c) => {
     await checkEpoch(c, pageId, epoch, "UPDATE");
     const rows = await c.query<{ seq: string }>("SELECT seq FROM page_bodies.page_update WHERE page_id = $1", [pageId]);
     const seqs = rows.rows.map((r) => r.seq);
     const bytes = snapshot();
-    await c.query("UPDATE page_bodies.page_body SET snapshot = $2, compacted_at = now() WHERE page_id = $1", [pageId, bytes]);
-    if (seqs.length > 0) await c.query("DELETE FROM page_bodies.page_update WHERE seq = ANY($1::bigint[])", [seqs]);
     const recent = await c.query(
-      "SELECT 1 FROM page_bodies.page_history WHERE page_id = $1 AND NOT repaired AND taken_at > clock_timestamp() - make_interval(secs => $2::double precision / 1000)",
+      "SELECT 1 FROM page_bodies.page_history WHERE page_id = $1 AND kind <> 'repair' AND taken_at > clock_timestamp() - make_interval(secs => $2::double precision / 1000)",
       [pageId, historyIntervalMs],
     );
     const historyTaken = recent.rowCount === 0;
-    if (historyTaken) {
-      await c.query(
-        "INSERT INTO page_bodies.page_history (page_id, snapshot, expires_at) VALUES ($1, $2, clock_timestamp() + make_interval(secs => $3::double precision / 1000))",
-        [pageId, bytes, retentionMs],
-      );
-    }
+    // Before the snapshot is replaced: what it held may be due a version of its own.
+    if (historyTaken) await keepVersion(c, pageId, "edits", bytes, opts);
+    else if (seqs.length > 0) await leaveUnkept(c, pageId);
+    await c.query("UPDATE page_bodies.page_body SET snapshot = $2, compacted_at = now() WHERE page_id = $1", [pageId, bytes]);
+    if (seqs.length > 0) await c.query("DELETE FROM page_bodies.page_update WHERE seq = ANY($1::bigint[])", [seqs]);
     return { rowsMerged: seqs.length, snapshotBytes: bytes.length, historyTaken };
   });
 }
 
 /** Keep a copy of the page as it was before a repair, with what the repair did. */
-export async function recordRepair(pool: pg.Pool, pageId: string, original: Uint8Array, note: object, retentionMs = 90 * DAY): Promise<void> {
+export async function recordRepair(pool: pg.Pool, pageId: string, original: Uint8Array, note: object, opts: KeepOptions = {}): Promise<void> {
   requireId(pageId);
-  await pool.query(
-    "INSERT INTO page_bodies.page_history (page_id, snapshot, expires_at, repaired, note) VALUES ($1, $2, clock_timestamp() + make_interval(secs => $3::double precision / 1000), true, $4)",
-    [pageId, original, retentionMs, JSON.stringify(note)],
-  );
-}
-
-export type HistoryEntry = { takenAt: Date; expiresAt: Date; repaired: boolean; note: unknown; snapshot: Uint8Array };
-
-export async function history(pool: pg.Pool, pageId: string): Promise<HistoryEntry[]> {
-  const res = await pool.query<{ taken_at: Date; expires_at: Date; repaired: boolean; note: unknown; snapshot: Buffer }>(
-    "SELECT taken_at, expires_at, repaired, note, snapshot FROM page_bodies.page_history WHERE page_id = $1 ORDER BY taken_at",
-    [pageId],
-  );
-  return res.rows.map((r) => ({ takenAt: r.taken_at, expiresAt: r.expires_at, repaired: r.repaired, note: r.note, snapshot: new Uint8Array(r.snapshot) }));
-}
-
-/** Delete expired history. Returns the number of rows removed. */
-export async function pruneHistory(pool: pg.Pool): Promise<number> {
-  const res = await pool.query("DELETE FROM page_bodies.page_history WHERE expires_at <= clock_timestamp()");
-  return res.rowCount ?? 0;
+  await tx(pool, "READ COMMITTED", async (c) => {
+    await c.query("SELECT 1 FROM page_bodies.page_body WHERE page_id = $1 FOR UPDATE", [pageId]);
+    await keepVersion(c, pageId, "repair", original, opts, note);
+  });
 }
 
 /** Rows currently in a page's log (for tests and monitoring). */

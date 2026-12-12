@@ -10,6 +10,7 @@ export { editingExtensions, type EditingOptions } from "./editing.ts";
 export { DragHandle, moveBlock, startDrag, topBlockAt } from "./drag.ts";
 export { EditingKeymap } from "./keymap.ts";
 export { BlockViews, blockViewsKey, todoView, toggleView } from "./nodeviews.ts";
+export { CHANGE_LABELS, mountVersion, type VersionViewOptions } from "./version.ts";
 export { mountEditor, type MountOptions } from "./mount.ts";
 export { insertMention, Mentions, mentionState, setMention, suggestMentions, type MentionItem, type MentionState } from "./mentions.ts";
 export { dateLabel, localDate, pageLabel, RefStore, type MemberRef, type PageRef } from "./refs.ts";

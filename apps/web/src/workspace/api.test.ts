@@ -20,6 +20,21 @@ describe("positive", () => {
     expect(seen[0]!.init).toMatchObject({ method: "POST", credentials: "same-origin", body: '{"invite":"SECRET"}', headers: { "content-type": "application/json" } });
   });
 
+  it("asks for a page's versions, one of them, and to put one back", async () => {
+    const seen: Seen[] = [];
+    const api = server(200, { versions: [], more: false, outcome: "restored" }, seen);
+    expect(await api.versions("p/1")).toEqual({ versions: [], more: false, outcome: "restored" });
+    await api.versions("p_1", "v&1");
+    await api.version("p_1", "v1");
+    await api.restoreVersion("p_1", "v1");
+    expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")} ${s.init.body ?? ""}`)).toEqual([
+      "GET /api/pages/p%2F1/history ",
+      "GET /api/pages/p_1/history?after=v%261 ",
+      "GET /api/pages/p_1/history/v1 ",
+      "POST /api/pages/p_1/history/v1/restore {}",
+    ]);
+  });
+
   it("calls each endpoint with the right method, path and body", async () => {
     const seen: Seen[] = [];
     const api = server(200, { pages: [], ids: [], page: {}, token: "t", expiresAt: "x", members: [], user: {}, workspaces: [], workspace: {}, role: "member" }, seen);

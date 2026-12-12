@@ -23,6 +23,11 @@ describe("positive", () => {
     expect(verify(issue())).not.toHaveProperty("page");
   });
 
+  it("carries why the page is kept first, and nothing unless asked", () => {
+    for (const keep of ["restore", "import"] as const) expect(verify(issueToken(alice, { secret, now: NOW, page: "p_1", keep })).keep).toBe(keep);
+    expect(verify(issueToken(alice, { secret, now: NOW, page: "p_1" }))).not.toHaveProperty("keep");
+  });
+
   it("round-trips the user, name, audience and times, and names no workspace", () => {
     expect(verify(issue())).toEqual(valid);
     expect(decode(issue().split(".")[1]!)).not.toHaveProperty("ws");
@@ -43,6 +48,13 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("won't issue or accept a reason to keep the page that it doesn't know, or one for no page", () => {
+    expect(() => issueToken(alice, { secret, now: NOW, page: "p_1", keep: "edits" as "import" })).toThrow("keep must be restore or import, for one page");
+    expect(() => issueToken(alice, { secret, now: NOW, keep: "import" })).toThrow(RangeError);
+    expect(() => verify(forge({ ...valid, page: "p_1", keep: "edits" }))).toThrow("malformed keep");
+    expect(() => verify(forge({ ...valid, keep: "import" }))).toThrow("malformed keep");
+  });
+
   it("won't issue or accept a page that isn't an id", () => {
     expect(() => issueToken(alice, { secret, now: NOW, page: "two words" })).toThrow("page must be 1 to 200 characters with no whitespace");
     expect(() => issueToken(alice, { secret, now: NOW, page: "" })).toThrow(RangeError);

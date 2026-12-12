@@ -16,6 +16,7 @@ const server = await startPageServer({
   isGuest: memberIsGuest(pool),
   port: config.port,
   address: config.host,
+  retentionMs: config.historyDays * 24 * 60 * 60 * 1000,
 });
 console.log(`sync: listening on ${config.host}:${server.port}${config.production ? "" : " (development)"}`);
 

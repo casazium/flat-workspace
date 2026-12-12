@@ -100,7 +100,7 @@ page_history (page_id text, taken_at timestamptz, snapshot bytea NOT NULL, expir
 If the stored page is invalid, it is **repaired, not refused**. A refusal would make the page permanently unusable:
 - Blocks that fail validation are removed.
 - Duplicate ids are given fresh ids.
-- The original state goes into `page_history`, flagged `repaired`.
+- The original state goes into `page_history`, flagged `repaired` (since M5 PR 4, of the kind `repair`).
 - An alert is logged.
 - The repair is applied as one server update, written through the normal path.
 

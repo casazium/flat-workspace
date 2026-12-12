@@ -84,6 +84,25 @@ describe("PageWriter", () => {
       expect(writer.persisted).toBe(5);
     });
 
+    it("starts a row with each update that keeps the page before it, and merges what follows into it", async () => {
+      const rows: Array<{ author: string | null; before: string | undefined }> = [];
+      let release = () => {};
+      const held = new Promise<void>((r) => (release = r));
+      const writer = new PageWriter({
+        append: async (_u, credit) => {
+          await held;
+          return rows.push({ author: credit.author, before: credit.before?.kind });
+        },
+      });
+      const doc = page(3);
+      const before = { kind: "restore" as const, snapshot: Y.encodeStateAsUpdate(doc) };
+      [undefined, undefined, before, undefined, before].forEach((b, i) => writer.push(edit(doc, (body) => body.insert(0, [paragraph(`k${i}`)])), i + 1, { author: "ann", spans: [], ...(b === undefined ? {} : { before: b }) }));
+      release();
+      await writer.idle();
+      // The first is written at once, alone; the rest waited for it.
+      expect(rows).toEqual([{ author: "ann", before: undefined }, { author: "ann", before: undefined }, { author: "ann", before: "restore" }, { author: "ann", before: "restore" }]);
+    });
+
     it("merges updates that arrive while a write is in flight into one row", async () => {
       const store = fakeStore();
       const writer = new PageWriter({ append: store.append });

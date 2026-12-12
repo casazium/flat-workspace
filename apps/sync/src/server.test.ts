@@ -2,11 +2,11 @@ import { BODY } from "@workspace/editor";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { closeCode, PageSocket, type PageHandle } from "./client.ts";
-import { addParagraph, bodyText, newPage, pageRow, sleep, storedText, token, until } from "./harness.ts";
+import { addParagraph, bodyText, history, newPage, pageRow, sleep, storedText, token, until } from "./harness.ts";
 import { testDatabase } from "@workspace/db/testing";
 import { DEV_SECRET, issueToken } from "@workspace/tokens";
 import { startPageServer, type PageServer, type ServerOptions } from "./server.ts";
-import { acquire, append, createBody, history, load, logLength } from "./store.ts";
+import { acquire, append, createBody, load, logLength } from "./store.ts";
 import { paragraph } from "./testkit.ts";
 
 const db = await testDatabase();
@@ -377,7 +377,7 @@ describe("page server", () => {
       expect(server.metrics.repairs).toBe(1);
       expect(bodyText(a.doc)).not.toContain("script");
       await until(async () => !(await storedText(pool, id)).includes("script"), "the repair to be stored");
-      const [entry] = (await history(pool, id)).filter((h) => h.repaired);
+      const [entry] = (await history(pool, id)).filter((h) => h.kind === "repair");
       const original = new Y.Doc();
       Y.applyUpdate(original, entry!.snapshot);
       expect(bodyText(original)).toContain("script");

@@ -34,6 +34,8 @@ services:
       TOKEN_SECRET: ${TOKEN_SECRET:?set TOKEN_SECRET in .env}
       SYNC_HOST: 0.0.0.0
       SYNC_PORT: "4322"
+      # How many days a page's old versions are kept (M5 PR 4); 30 unless set.
+      HISTORY_DAYS: ${HISTORY_DAYS:-30}
 
   server:
     <<: *app
