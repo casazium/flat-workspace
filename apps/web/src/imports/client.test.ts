@@ -120,6 +120,13 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("takes an answer cut off on the way for no answer", async () => {
+    const { fetcher } = server(() => ({ status: 200 }));
+    const error = await createImports(fetcher).get("j_1").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ImportError);
+    expect(error).toMatchObject({ status: 0, message: "Can't reach the server." });
+  });
+
   it("throws the server's reason with its status", async () => {
     const { fetcher } = server(() => ({ status: 409, body: { error: "another import is open in this workspace; finish or cancel it first" } }));
     const error = await createImports(fetcher).create({ destination: "top", sourceKey: "x" }).catch((e: unknown) => e);
