@@ -155,6 +155,23 @@ describe("positive, email (M5 PR 3)", () => {
     await waitFor(() => expect(box().checked).toBe(false));
   });
 
+  it("offers Slack only where the workspace is connected to it, and turns it off apart from email (M5 PR 5)", async () => {
+    const { device } = await setup();
+    const slack = () => screen.queryByRole("checkbox", { name: /Message me in Slack/ }) as HTMLInputElement | null;
+    await waitFor(() => expect(box().checked).toBe(true));
+    expect(slack()).toBeNull();
+    act(() => device.put("workspace", { id: "w_1", name: "Studio", links_enabled: 1, slack_team: "Acme" }));
+    await waitFor(() => expect(slack()?.checked).toBe(true));
+    expect(slack()!.closest("label")!.textContent).toContain("in Acme");
+    fireEvent.click(slack()!);
+    await waitFor(() => expect(slack()!.checked).toBe(false));
+    expect(box().checked).toBe(true);
+    expect(device.queue).toEqual([{ op: "PUT", table: "notification_setting", id: "u_1:w_1" }]);
+    // Disconnected by an admin.
+    act(() => device.put("workspace", { id: "w_1", name: "Studio", links_enabled: 1, slack_team: null }));
+    await waitFor(() => expect(slack()).toBeNull());
+  });
+
   it("marks read what was told about the thread or block an email's link opens, and nothing else", async () => {
     const { device, go } = await setup("/p/p_a#thread=t_1");
     note(device, { id: "n_thread", kind: "reply", thread_id: "t_1" });

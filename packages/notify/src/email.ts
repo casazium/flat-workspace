@@ -1,24 +1,15 @@
 import type { NotificationKind } from "./index.ts";
+import { byPage, headline, line, titleOf, who, workspaceOf, type Told } from "./words.ts";
 
 /**
  * The email a person gets for what they haven't read (docs/design/m5-comments.md, "Email"; M5 PR 3): one message for a
  * workspace, grouped by page, in text and HTML. Every value from a person (names, titles, excerpts) is put on one line
  * and escaped, so nothing in a comment or a title can become markup, a header or a line of its own.
  */
-export type EmailItem = {
-  readonly kind: NotificationKind;
-  /** Who did it, or null where the reader isn't told (another guest, a deleted account). */
-  readonly actor: string | null;
-  readonly pageId: string;
-  readonly pageTitle: string;
-  readonly excerpt: string;
-  /** Where it opens in the app. */
-  readonly url: string;
-};
 export type EmailInput = {
   readonly workspace: string;
   /** Newest first. */
-  readonly items: readonly EmailItem[];
+  readonly items: readonly Told[];
   /** How many there are in all, when there are more than `items`. */
   readonly total?: number;
   readonly inboxUrl: string;
@@ -28,42 +19,14 @@ export type EmailContent = { readonly subject: string; readonly text: string; re
 
 /** The most notifications listed in one email; the rest are counted, and wait in the inbox. */
 export const MAX_EMAIL_ITEMS = 20;
-/** The longest a name or title gets in an email. */
-const MAX_NAME = 80;
-
 const WHAT: Record<NotificationKind, string> = {
   mention: "mentioned you on the page",
   comment_mention: "mentioned you in a comment",
   reply: "replied in a thread you're in",
   new_thread: "commented on a page you made",
 };
-const SUBJECT: Record<NotificationKind, string> = { mention: "mentioned you on", comment_mention: "mentioned you in a comment on", reply: "replied on", new_thread: "commented on" };
-
-/** On one line, with no control characters, cut to `max` without splitting a character. */
-function line(text: string, max = Infinity): string {
-  const flat = text.replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, " ").trim();
-  if (flat.length <= max) return flat;
-  return `${flat.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, "").trimEnd()}…`;
-}
-const named = (text: string | null, otherwise: string) => {
-  const name = line(text ?? "", MAX_NAME);
-  return name === "" ? otherwise : name;
-};
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const escapeHtml = (text: string): string => text.replace(/[&<>"']/g, (c) => ESCAPES[c]!);
-
-const who = (item: EmailItem) => named(item.actor, "Someone");
-const titleOf = (item: EmailItem) => named(item.pageTitle, "Untitled");
-
-function byPage(items: readonly EmailItem[]): EmailItem[][] {
-  const pages = new Map<string, EmailItem[]>();
-  for (const item of items) {
-    const page = pages.get(item.pageId);
-    if (page === undefined) pages.set(item.pageId, [item]);
-    else page.push(item);
-  }
-  return [...pages.values()];
-}
 
 export function notificationEmail(input: EmailInput): EmailContent {
   const items = input.items.slice(0, MAX_EMAIL_ITEMS);
@@ -72,9 +35,8 @@ export function notificationEmail(input: EmailInput): EmailContent {
   const total = Math.max(input.total ?? 0, input.items.length);
   const more = total - items.length;
   const pages = byPage(items);
-  const workspace = named(input.workspace, "your workspace");
-  const subject =
-    total === 1 ? `${who(first)} ${SUBJECT[first.kind]} ${titleOf(first)}` : pages.length === 1 && more === 0 ? `${total} updates for you on ${titleOf(first)}` : `${total} updates for you in ${workspace}`;
+  const workspace = workspaceOf(input.workspace);
+  const subject = headline(items, total, workspace);
   const rest = more === 0 ? null : `And ${more.toLocaleString("en-US")} more in your inbox.`;
   const why = `You're getting this because you haven't read ${total === 1 ? "it" : "them"} in ${workspace} yet. Replies to this email aren't read: answer on the page.`;
 

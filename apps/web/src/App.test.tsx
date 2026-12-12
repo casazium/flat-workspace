@@ -45,6 +45,22 @@ describe("positive", () => {
     expect(api.workspace()).toBe("w_2");
   });
 
+  it("says on the members screen how connecting Slack went, and nothing for an outcome it doesn't know (M5 PR 5)", async () => {
+    const owner = { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role: "owner" as const }] };
+    const open = (search: string) => {
+      const { api, rows } = fakeWorld([page({ id: "p_1", title: "One" })], owner);
+      api.slack = async () => ({ available: true, connection: null });
+      return render(<App path="/members" search={search} services={() => ({ api, connect: fakeConnector().connect, rows })} />);
+    };
+    open("?w=w_1&slack=declined");
+    expect((await screen.findByText(/turned down/)).getAttribute("role")).toBe("status");
+    cleanup();
+    open("?slack=owned");
+    await screen.findByRole("button", { name: "Connect Slack" });
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("navigates in place: a sidebar link pushes the path and shows the page", async () => {
     const pushed: string[] = [];
     const where = { pathname: "/", search: "", hash: "" } as Location;

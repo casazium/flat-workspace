@@ -2,7 +2,7 @@ import { schemaFingerprint } from "@workspace/editor";
 import { findBlock, RefStore } from "@workspace/editor/tiptap";
 import { localName, notSchema, ofUser, ofUserNotIn, purgeCopies, sweepOthers, type LocalServices } from "../offline/local.ts";
 import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
-import type { Notification } from "../rows/notifications.ts";
+import { ELSEWHERE_DEFAULT, type Notification } from "../rows/notifications.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -13,6 +13,7 @@ import { ApiError, type Api, type Me, type Page, type Role, type VersionBody } f
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { Members } from "./Members.tsx";
+import { SlackConnection, type SlackOutcome } from "./SlackConnection.tsx";
 import { MoveDialog } from "./MoveDialog.tsx";
 import { ShareDialog } from "./ShareDialog.tsx";
 import { LinkSection } from "../links/LinkSection.tsx";
@@ -64,6 +65,8 @@ export type WorkspaceProps = {
   navigate: (path: string) => void;
   local?: LocalServices;
   signInError?: string | null;
+  /** How connecting Slack went, just back from there (M5 PR 5). */
+  slackOutcome?: SlackOutcome | null;
   origin?: string;
   /** Import jobs on apps/server (M4 PR 3); made from `api`'s workspace when not given. */
   imports?: Imports;
@@ -111,7 +114,7 @@ export async function reconcile(rows: Rows, local: LocalServices | undefined, us
   return purgeCopies(local, ofUserNotIn(userId, await rows.pageIds()));
 }
 
-export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, origin = location.origin, imports: givenImports }: WorkspaceProps) {
+export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, slackOutcome = null, origin = location.origin, imports: givenImports }: WorkspaceProps) {
   const imports = useMemo(() => givenImports ?? createImports(undefined, () => api.workspace()), [givenImports, api]);
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [rows, setRows] = useState<Rows | null>(null);
@@ -125,7 +128,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // The reader's notifications in this workspace (M5 PR 2).
   const [notifications, setNotifications] = useState<Notification[]>([]);
   // Whether what goes unread here is emailed to the reader (M5 PR 3).
-  const [email, setEmail] = useState(true);
+  const [elsewhere, setElsewhere] = useState(ELSEWHERE_DEFAULT);
   const [trash, setTrash] = useState<TrashedPage[] | null>(null);
   // The page whose share dialog is open, and its shares (M2 PR 11b).
   const [sharing, setSharing] = useState<string | null>(null);
@@ -253,7 +256,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     if (rows === null || userId === null || workspaceId === null) return;
     let live = true;
     const read = async () => {
-      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told, emailed] = await Promise.all([
+      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told, toldElsewhere] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
         rows.people(workspaceId),
@@ -265,7 +268,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         rows.editable(workspaceId),
         rows.commentable(workspaceId),
         rows.notifications(workspaceId),
-        rows.emailOn(workspaceId),
+        rows.elsewhere(workspaceId),
       ]);
       if (!live) return;
       const current = all.find((w) => w.id === workspaceId);
@@ -274,7 +277,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       if (current !== undefined) setLoad((l) => (l.state === "ready" && l.me.workspace.id === workspaceId && l.role !== current.role ? { ...l, role: current.role } : l));
       setMembers(everyone);
       setNotifications(told);
-      setEmail(emailed);
+      setElsewhere(toldElsewhere);
       setPages(list);
       setPrivatePages(mine);
       setWorkspaces(all);
@@ -462,7 +465,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setPrivatePages([]);
     setMembers([]);
     setNotifications([]);
-    setEmail(true);
+    setElsewhere(ELSEWHERE_DEFAULT);
     setTrash(null);
     setMember(true);
     api.useWorkspace(to.id);
@@ -788,8 +791,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             notifications={notifications}
             nameOf={nameOf}
             onMark={mark}
-            email={email}
-            onEmail={(on) => act(async () => void (await rows?.notificationWrites.setEmail(load.me.user.id, load.me.workspace.id, on)))()}
+            elsewhere={elsewhere}
+            onElsewhere={(what, on) => act(async () => void (await rows?.notificationWrites.setElsewhere(load.me.user.id, load.me.workspace.id, what, on)))()}
             onOpen={(n) => {
               if (!n.read) mark([n.id], true);
               navigate(`${pagePath(n.pageId)}${hashOf(placeOf(n))}`);
@@ -797,16 +800,26 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           />
         ) : showingMembers ? (
           manager ? (
-            <Members
-              workspaceName={load.me.workspace.name}
-              members={members}
-              me={{ id: load.me.user.id, role: load.role }}
-              onSetRole={(id, role, keep) => act(async () => void (await rows?.memberWrites.setRole(id, role, keep)))()}
-              onRemove={(id, keep) => act(async () => void (await rows?.memberWrites.remove(id, keep)))()}
-              links={workspaceLinks ?? []}
-              createInvite={(role) => api.createInvite(role)}
-              {...(typeof navigator !== "undefined" && navigator.clipboard !== undefined ? { copy: (text: string) => navigator.clipboard.writeText(text) } : {})}
-            />
+            <>
+              <Members
+                workspaceName={load.me.workspace.name}
+                members={members}
+                me={{ id: load.me.user.id, role: load.role }}
+                onSetRole={(id, role, keep) => act(async () => void (await rows?.memberWrites.setRole(id, role, keep)))()}
+                onRemove={(id, keep) => act(async () => void (await rows?.memberWrites.remove(id, keep)))()}
+                links={workspaceLinks ?? []}
+                createInvite={(role) => api.createInvite(role)}
+                {...(typeof navigator !== "undefined" && navigator.clipboard !== undefined ? { copy: (text: string) => navigator.clipboard.writeText(text) } : {})}
+              />
+              <SlackConnection
+                key={load.me.workspace.id}
+                workspaceName={load.me.workspace.name}
+                status={api.slack}
+                connectUrl={api.connectSlack}
+                disconnect={api.disconnectSlack}
+                outcome={slackOutcome}
+              />
+            </>
           ) : (
             <p className="empty">Only the workspace's owners and admins manage its members.</p>
           )

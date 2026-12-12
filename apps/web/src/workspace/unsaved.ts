@@ -98,7 +98,10 @@ export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | un
     return "resolved_at" in u.data ? (u.data["resolved_at"] === null ? "Reopening a comment thread" : "Resolving a comment thread") : "A change to a comment thread";
   }
   if (u.table === "notification") return u.data["read_at"] === null ? "Marking a notification unread" : "Marking a notification read";
-  if (u.table === "notification_setting") return u.data["email"] === 0 ? "Turning email from the inbox off" : "Turning email from the inbox on";
+  if (u.table === "notification_setting") {
+    const [what, value] = typeof u.data["slack"] === "number" ? ["Slack messages", u.data["slack"]] : ["email", u.data["email"]];
+    return `Turning ${what} from the inbox ${value === 0 ? "off" : "on"}`;
+  }
   if (u.table === "comment") return u.op === "PUT" ? "Adding a comment" : u.op === "DELETE" ? "Deleting a comment" : "Editing a comment";
   const who = u.table === "workspace_member" || u.table === "page_share" ? nameOf(personOf(u.rowId)) : undefined;
   const person = who === undefined || who.trim() === "" ? "someone" : who;

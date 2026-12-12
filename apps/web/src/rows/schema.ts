@@ -7,7 +7,8 @@ import { column, Schema, Table } from "@powersync/web";
  * fails a test rather than reading as null.
  */
 export const TABLES = {
-  workspace: { name: column.text, links_enabled: column.integer },
+  // `slack_team`: the Slack team it's connected to, while messages can be sent there (M5 PR 5); the server writes it.
+  workspace: { name: column.text, links_enabled: column.integer, slack_team: column.text },
   workspace_member: { workspace_id: column.text, user_id: column.text, role: column.text },
   profile: { name: column.text },
   legacy_member: { workspace_id: column.text, name: column.text, account_id: column.text },
@@ -86,8 +87,9 @@ export const TABLES = {
     created_at: column.text,
     read_at: column.text,
   },
-  // What the reader chose about a workspace's notifications (M5 PR 3), by `user:workspace`; no row, the defaults.
-  notification_setting: { workspace_id: column.text, email: column.integer },
+  // What the reader chose about a workspace's notifications (M5 PRs 3 and 5), by `user:workspace`; no row, or no
+  // value, is on.
+  notification_setting: { workspace_id: column.text, email: column.integer, slack: column.integer },
 } as const;
 
 /**

@@ -3,11 +3,13 @@ import { writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
+import { SLACK_ENV, startSlack } from "./slack-stand-in.ts";
 
 /**
  * The stack for end-to-end tests (M1 plan, step 10): a fresh database, its own PowerSync (M2 PR 10a), apps/sync,
  * apps/server and the built web app, as one process Playwright starts and stops. Ports: web 4321 (with /api, /sync
- * and /powersync/ proxied), sync 4322, API 4323, PowerSync 8091 (`powersync-e2e` in spikes/row-sync's compose file).
+ * and /powersync/ proxied), sync 4322, API 4323, PowerSync 8091 (`powersync-e2e` in spikes/row-sync's compose file), and a
+ * stand-in for Slack 4324 (M5 PR 5).
  */
 export const E2E_DATABASE = "flat_e2e";
 const base = process.env["E2E_BASE_DATABASE_URL"] ?? "postgres://spike:spike-local-only@127.0.0.1:54329/app";
@@ -48,7 +50,7 @@ async function freshDatabases(): Promise<void> {
 
 const children: ChildProcess[] = [];
 function start(name: string, command: string, args: string[], cwd: string): void {
-  const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321", MAIL_TRANSPORT: "file", MAIL_FILE: E2E_MAIL_FILE, POWERSYNC_PORT: "8091", NOTIFICATION_MAIL_EVERY_S: "2" };
+  const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321", MAIL_TRANSPORT: "file", MAIL_FILE: E2E_MAIL_FILE, POWERSYNC_PORT: "8091", NOTIFICATION_MAIL_EVERY_S: "2", ...SLACK_ENV };
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"] });
   child.on("exit", (code) => {
     if (code !== 0 && code !== null) console.error(`e2e stack: ${name} exited with ${code}`);
@@ -70,6 +72,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   // PowerSync replicates from the publication the migrations make, so they run before it starts.
   run("node", ["src/bin.ts"], { cwd: `${root}packages/db`, env: { ...process.env, DATABASE_URL: E2E_DATABASE_URL } });
   run("docker", [...COMPOSE, "up", "--detach", "--wait", "powersync-e2e"]);
+  startSlack();
   start("sync", "node", ["src/bin.ts"], `${root}apps/sync`);
   start("server", "node", ["src/bin.ts"], `${root}apps/server`);
   start("web", "pnpm", ["exec", "vite", "preview"], `${root}apps/web`);

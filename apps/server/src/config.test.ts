@@ -30,6 +30,7 @@ describe("positive", () => {
       mail: { kind: "file", path: DEFAULT_MAIL_FILE },
       notificationStream: null,
       notificationMailEveryS: 60,
+      slack: null,
       google: null,
       powersyncStorageUrl: null,
       compactRequestFile: null,
@@ -145,7 +146,39 @@ describe("negative, Google", () => {
   });
 });
 
+const KEY = Buffer.alloc(32, 7).toString("base64");
+const SLACK = { SLACK_CLIENT_ID: "123.456", SLACK_CLIENT_SECRET: "0123456789abcdef", SLACK_TOKEN_KEY: KEY };
+
+describe("positive, Slack", () => {
+  it("reads the Slack app's client and the key its tokens are kept under, production included", () => {
+    expect(readConfig({ ...prod, ...SLACK }).slack).toEqual({ clientId: "123.456", clientSecret: "0123456789abcdef", tokenKey: Buffer.alloc(32, 7), url: "https://slack.com" });
+    expect(readConfig({ ...SLACK, SLACK_URL: "http://127.0.0.1:4399" }).slack!.url).toBe("http://127.0.0.1:4399");
+  });
+});
+
+describe("negative, Slack", () => {
+  it("refuses some of the settings without the others", () => {
+    for (const name of Object.keys(SLACK)) expect(() => readConfig({ ...SLACK, [name]: undefined }), name).toThrow("or none");
+  });
+
+  it("refuses values that aren't a client's, or a key that isn't 32 bytes, and doesn't repeat a secret", () => {
+    for (const id of ["abc", "123", "1.2.3", "1.2 "]) expect(() => readConfig({ ...SLACK, SLACK_CLIENT_ID: id }), id).toThrow("SLACK_CLIENT_ID must be");
+    expect(() => readConfig({ ...SLACK, SLACK_CLIENT_SECRET: "short" })).toThrow("SLACK_CLIENT_SECRET must be");
+    for (const bad of ["short", Buffer.alloc(31).toString("base64"), Buffer.alloc(33).toString("base64"), `${KEY}!`, "a".repeat(64)]) {
+      expect(() => readConfig({ ...SLACK, SLACK_TOKEN_KEY: bad }), bad).toThrow(/^SLACK_TOKEN_KEY must be 32 random bytes in base64: openssl rand -base64 32$/);
+    }
+  });
+
+  it("sends tokens nowhere but Slack in production", () => {
+    expect(() => readConfig({ ...prod, ...SLACK, SLACK_URL: "https://slack.example" })).toThrow("SLACK_URL is for tests");
+  });
+});
+
 describe("edge cases", () => {
+  it("treats empty Slack settings as unset", () => {
+    expect(readConfig({ SLACK_CLIENT_ID: "", SLACK_CLIENT_SECRET: "", SLACK_TOKEN_KEY: "" }).slack).toBeNull();
+  });
+
   it("treats empty Google settings as unset", () => {
     expect(readConfig({ GOOGLE_CLIENT_ID: "", GOOGLE_CLIENT_SECRET: "" }).google).toBeNull();
   });

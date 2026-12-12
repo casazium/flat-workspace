@@ -35,6 +35,16 @@ describe("positive", () => {
     ]);
   });
 
+  it("asks about, connects and disconnects Slack for the workspace in use", async () => {
+    const seen: Seen[] = [];
+    const api = server(200, { available: true, connection: null, url: "https://slack.com/x" }, seen);
+    api.useWorkspace("w_9");
+    expect(await api.slack()).toMatchObject({ available: true, connection: null });
+    expect(await api.connectSlack()).toBe("https://slack.com/x");
+    expect(await api.disconnectSlack()).toBeUndefined();
+    expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")} ${s.init.body ?? ""} ${headers(s)[WORKSPACE_HEADER]}`)).toEqual(["GET /api/slack  w_9", "POST /api/slack/connect {} w_9", "DELETE /api/slack  w_9"]);
+  });
+
   it("calls each endpoint with the right method, path and body", async () => {
     const seen: Seen[] = [];
     const api = server(200, { pages: [], ids: [], page: {}, token: "t", expiresAt: "x", members: [], user: {}, workspaces: [], workspace: {}, role: "member" }, seen);

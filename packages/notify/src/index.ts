@@ -1,9 +1,11 @@
 /**
  * Who is told about what (docs/design/m5-comments.md, "Notifications"; M5 PR 2). Pure code with no UI, framework or
  * database imports: apps/server calls it for comments and apps/sync for mentions in a page, each with the facts it has
- * loaded. The email about what went unread is built in email.ts (PR 3); Slack's messages will be here too (PR 5).
+ * loaded. The messages about what went unread are built in email.ts (PR 3) and slack.ts (PR 5).
  */
-export { escapeHtml, MAX_EMAIL_ITEMS, notificationEmail, type EmailContent, type EmailInput, type EmailItem } from "./email.ts";
+export { escapeHtml, MAX_EMAIL_ITEMS, notificationEmail, type EmailContent, type EmailInput } from "./email.ts";
+export { escapeSlack, MAX_SLACK_ITEMS, slackMessage, type SlackBlock, type SlackContent, type SlackElement, type SlackInput } from "./slack.ts";
+export type { Told } from "./words.ts";
 
 /** What a notification is about, strongest first: a person told twice about one event keeps the first of these. */
 export const NOTIFICATION_KINDS = ["mention", "comment_mention", "reply", "new_thread"] as const;

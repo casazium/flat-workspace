@@ -88,40 +88,49 @@ export async function applyNotificationOp(db: pg.ClientBase, actor: string, op: 
   await db.query(`UPDATE app.notification SET read_at = ${op.data["read_at"] === null ? "NULL" : "COALESCE(read_at, now())"} WHERE id = $1 AND user_id = $2`, [op.id, actor]);
 }
 
+/** Where else a person is told of what they haven't read (decisions 0067 and 0069): each a column of their setting, and a record of how far they've been told. */
+const ELSEWHERE = { email: "notification_email", slack: "notification_slack" } as const;
+export type Elsewhere = keyof typeof ELSEWHERE;
+
 /**
- * A person turns a workspace's email on or off for themself (M5 PR 3): the row `<user>:<workspace>`, made by the first
- * choice. Only for a workspace they're in. Email turned on again starts from now, with nothing told while it was off.
+ * A person turns a workspace's email or Slack messages on or off for themself (M5 PRs 3 and 5): the row
+ * `<user>:<workspace>`, made by the first choice. Only for a workspace they're in. One turned on again starts from now,
+ * with nothing told while it was off.
  */
 export async function applySettingOp(db: pg.ClientBase, actor: string, op: Op): Promise<void> {
   if (op.op === "DELETE") throw new Refusal("invalid", "a notification setting can't be deleted");
   if (!op.id.startsWith(`${actor}:`)) throw new Refusal("forbidden", "a person's notification settings are their own");
   const workspaceId = op.id.slice(actor.length + 1);
-  const { user_id = actor, workspace_id = workspaceId, email, ...extra } = op.data;
+  const { user_id = actor, workspace_id = workspaceId, email, slack, ...extra } = op.data;
   const [unknown] = Object.keys(extra);
   if (unknown !== undefined) throw new Refusal("invalid", `column ${unknown} can't be written`);
   if (user_id !== actor || workspace_id !== workspaceId) throw new Refusal("invalid", "the setting's id names its person and workspace");
-  if (email === undefined && op.op === "PATCH") return;
-  if (email !== 0 && email !== 1) throw new Refusal("invalid", "email must be 0 or 1");
+  // Only what was chosen is written: a device that hasn't yet heard of an unsubscribe must not undo it by changing the other.
+  const chosen = Object.entries({ email, slack }).filter((c): c is [Elsewhere, unknown] => c[1] !== undefined && c[1] !== null);
+  if (chosen.length === 0 && op.op === "PATCH") return;
+  if (chosen.length === 0) throw new Refusal("invalid", "a notification setting needs email or slack");
+  for (const [what, value] of chosen) if (value !== 0 && value !== 1) throw new Refusal("invalid", `${what} must be 0 or 1`);
   const { rowCount } = await db.query("SELECT 1 FROM app.workspace_member WHERE user_id = $1 AND workspace_id = $2 AND removed_at IS NULL", [actor, workspaceId]);
   if (rowCount === 0) throw new Refusal("forbidden", "not in this workspace");
-  await setEmail(db, actor, workspaceId, email === 1);
+  for (const [what, value] of chosen) await setElsewhere(db, what, actor, workspaceId, value === 1);
 }
 
 /** Writes the choice. The unsubscribe link in an email comes here too. */
-export async function setEmail(db: pg.ClientBase | pg.Pool, userId: string, workspaceId: string, on: boolean): Promise<void> {
+export async function setElsewhere(db: pg.ClientBase | pg.Pool, what: Elsewhere, userId: string, workspaceId: string, on: boolean): Promise<void> {
   await db.query(
-    `WITH before AS (SELECT email FROM app.notification_setting WHERE user_id = $1 AND workspace_id = $2),
+    `WITH before AS (SELECT 1 FROM app.notification_setting WHERE user_id = $1 AND workspace_id = $2),
      put AS (
-       INSERT INTO app.notification_setting (id, user_id, workspace_id, email)
+       INSERT INTO app.notification_setting (id, user_id, workspace_id, ${what})
        SELECT u.id || ':' || w.id, u.id, w.id, $3 FROM auth."user" u, app.workspace w WHERE u.id = $1 AND w.id = $2
-       ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, updated_at = now() WHERE notification_setting.email <> EXCLUDED.email
+       ON CONFLICT (id) DO UPDATE SET ${what} = EXCLUDED.${what}, updated_at = now() WHERE notification_setting.${what} <> EXCLUDED.${what}
        RETURNING 1
      )
-     INSERT INTO app.notification_email (user_id, workspace_id, sent_until) SELECT $1, $2, now() FROM before WHERE $3 AND EXISTS (SELECT 1 FROM put)
+     INSERT INTO app.${ELSEWHERE[what]} (user_id, workspace_id, sent_until) SELECT $1, $2, now() FROM before WHERE $3 AND EXISTS (SELECT 1 FROM put)
      ON CONFLICT (user_id, workspace_id) DO UPDATE SET sent_until = EXCLUDED.sent_until`,
     [userId, workspaceId, on],
   );
 }
+export const setEmail = (db: pg.ClientBase | pg.Pool, userId: string, workspaceId: string, on: boolean): Promise<void> => setElsewhere(db, "email", userId, workspaceId, on);
 
 /** Deletes notifications older than NOTIFICATION_DAYS, a batch at a time. Returns how many went. */
 export async function pruneNotifications(pool: pg.Pool, { batch = 10_000 } = {}): Promise<number> {

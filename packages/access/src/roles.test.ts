@@ -9,7 +9,7 @@ const ids = (ms: readonly Member[]) => ms.map((m) => m.userId).sort();
 describe("positive", () => {
   it("gives owners everything, admins all but owners and deleting the workspace, members page work, guests nothing", () => {
     const all = [...ROLE_TABLE.owner];
-    expect(all).toHaveLength(10);
+    expect(all).toHaveLength(11);
     expect(all.filter((c) => !may("admin", c))).toEqual(["manageOwners", "deleteWorkspace"]);
     expect(all.filter((c) => may("member", c))).toEqual(["editWorkspacePages", "createTopLevel", "privateSection", "share", "createLink"]);
     expect(all.filter((c) => may("guest", c))).toEqual([]);
