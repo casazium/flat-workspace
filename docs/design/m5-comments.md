@@ -1,6 +1,6 @@
 # M5 plan: comments, notifications and page history
 
-Status: **draft, for review.** Milestone M5 of [proposal v3](../research/proposal-v3.md) ("Comments and notifications"), weeks 8–12, with page history from [the week-2 re-plan](replan-week-2.md). It builds on M1's page bodies and block ids ([m1-editor.md](m1-editor.md), decision 0007), M2's sync, permissions and revocation ([m2-sync.md](m2-sync.md)), M3's write path for rows ([m3-databases.md](m3-databases.md)) and M4's body replacement through the page service ([decision 0063](../decisions/0063-reimports.md)).
+Status: **approved (2026-12-11).** The product owner took the recommended answer to every question below. Milestone M5 of [proposal v3](../research/proposal-v3.md) ("Comments and notifications"), weeks 8–12, with page history from [the week-2 re-plan](replan-week-2.md). It builds on M1's page bodies and block ids ([m1-editor.md](m1-editor.md), decision 0007), M2's sync, permissions and revocation ([m2-sync.md](m2-sync.md)), M3's write path for rows ([m3-databases.md](m3-databases.md)) and M4's body replacement through the page service ([decision 0063](../decisions/0063-reimports.md)).
 
 ## Goal
 
@@ -142,6 +142,8 @@ Each PR leaves the app working; 3, 4 and 5 don't depend on each other once 2 is 
 - **Mail reputation**: notification mail is sent from the same domain as sign-in codes. A separate Postmark stream keeps a spike in one from delaying the other.
 
 ## Questions for the product owner
+
+Answered 2026-12-11: the recommendation, in all seven.
 
 1. **A `comment` share level.** Recommended: yes, between view and edit, offered for guests; members can always comment. Alternative: anyone who can view can comment (simpler, but a view-only guest could then write on a client's page).
 2. **What guests see.** Recommended: guests see every thread on pages shared with them, as members do. Alternative: internal threads members can mark hidden from guests (more to build and to get wrong; after the beta if partners ask).
