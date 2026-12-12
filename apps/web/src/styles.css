@@ -336,3 +336,30 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .import-made .tag { margin-left: 6px; }
 .link.danger { color: var(--warn); }
 .import-screen .tag { font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; }
+/* Comments (M5 PR 1): a column beside the page's text, under it on narrow screens. */
+.page-view:has(.with-comments) { max-width: 1080px; }
+.page-body.with-comments { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 32px; align-items: start; }
+@media (max-width: 1000px) { .page-body.with-comments { grid-template-columns: minmax(0, 1fr); } }
+.comments { position: sticky; top: 16px; font-size: 14px; max-height: calc(100vh - 32px); overflow-y: auto; }
+.comments header { display: flex; align-items: baseline; justify-content: space-between; }
+.comments h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 8px; }
+.comments .hint, .comments .empty { color: var(--muted); margin: 4px 0; }
+.comments .threads, .comments .thread-comments { list-style: none; margin: 0; padding: 0; }
+.comments .thread { border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; margin-bottom: 10px; }
+.comments .thread.active { border-color: var(--accent); }
+.comments .thread.resolved { opacity: 0.7; }
+.comments .quote { display: block; width: 100%; text-align: left; background: none; border: 0; border-left: 3px solid #e8b931; padding: 0 0 0 8px; color: var(--muted); font: inherit; cursor: pointer; }
+.comments .tag { display: inline-block; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; margin-right: 6px; }
+.comments .comment { margin-top: 8px; }
+.comments .byline { margin: 0; font-size: 13px; }
+.comments .byline time, .comments .edited { color: var(--muted); font-size: 12px; }
+.comments .body { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.comments .comment-actions, .comments .thread-actions { display: flex; gap: 10px; align-items: center; margin: 4px 0 0; font-size: 12px; }
+.comments .thread-actions .composer { flex: 1; }
+.comments .composer { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+.comments .composer textarea { flex: 1 1 100%; font: inherit; color: inherit; background: transparent; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; resize: vertical; }
+.comments .composer.compact textarea { flex: 1 1 auto; }
+.comments .show-resolved { display: block; color: var(--muted); font-size: 13px; margin-top: 8px; }
+.editor .comment-anchor { background: color-mix(in srgb, #e8b931 30%, transparent); border-bottom: 2px solid #e8b931; cursor: pointer; }
+.editor .comment-anchor.comment-active { background: color-mix(in srgb, #e8b931 55%, transparent); }
+.editor .comment-block { box-shadow: inset 3px 0 0 #e8b931; padding-left: 8px; }

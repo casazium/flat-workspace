@@ -3,8 +3,10 @@
  * camelCase here; the services map them to and from SQL.
  */
 export type Role = "owner" | "admin" | "member" | "guest";
-export type Level = "view" | "edit";
-/** What a person may do with a page: read it, edit it, or nothing (it doesn't exist for them). */
+/** Share levels, lowest first: read; read and comment (M5); read, comment and edit. */
+export const LEVELS = ["view", "comment", "edit"] as const;
+export type Level = (typeof LEVELS)[number];
+/** What a person may do with a page: read it, comment on it, edit it, or nothing (it doesn't exist for them). */
 export type Access = Level | "none";
 /** A page is in the workspace, or in one member's Private section. */
 export type Scope = "workspace" | "private";

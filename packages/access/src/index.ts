@@ -11,4 +11,5 @@ export * from "./pages.ts";
 export * from "./links.ts";
 export * from "./guest.ts";
 export * from "./changes.ts";
+export * from "./comments.ts";
 export { oracleGuestRows } from "./oracle.ts";

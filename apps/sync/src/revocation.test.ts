@@ -145,9 +145,42 @@ describe("positive", () => {
     addParagraph(again.doc, "b_now");
     await until(() => again.saved, "the reopened page saves");
   });
+
+  it("opens the comment level view only, closes it with 4430 for edit, and refuses its edits meanwhile (M5 PR 1)", async () => {
+    const t = levels("comment");
+    const page = newId("p_rev");
+    await pageRow(pool, page);
+    const server = await serve({ access: t.access });
+    const refused = await opened(server, page, "bob");
+    expect(refused.readOnly).toBe(true);
+    addParagraph(refused.doc, "b_refused");
+    const a = await opened(server, page, "alice");
+    expect(a.readOnly).toBe(true);
+    t.set("alice", page, "edit");
+    await notifyAccess(pool, { pages: [page] });
+    await until(() => a.status === "access-changed", "the upgrade closes the page");
+    const again = await opened(server, page, "alice");
+    expect(again.readOnly).toBe(false);
+    expect(await storedText(pool, page)).not.toContain("b_refused");
+  });
 });
 
 describe("negative", () => {
+  it("keeps a connection open from view to comment: both are view only to the page's text", async () => {
+    const t = levels("view");
+    const page = newId("p_rev");
+    await pageRow(pool, page);
+    const server = await serve({ access: t.access });
+    const a = await opened(server, page, "alice");
+    t.set("alice", page, "comment");
+    const before = t.checks.length;
+    await notifyAccess(pool, { pages: [page] });
+    await until(() => t.checks.length > before, "the access check runs again");
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(a.status).toBe("open");
+    expect(a.readOnly).toBe(true);
+  });
+
   it("leaves a connection open when the check finds its access unchanged", async () => {
     const t = levels();
     const page = newId("p_rev");

@@ -1,5 +1,6 @@
 import type { AbstractPowerSyncDatabase, PowerSyncBackendConnector, SyncStatus } from "@powersync/common";
 import { ApiError } from "../workspace/api.ts";
+import { commentWrites, readComments, type CommentWrites } from "./comments.ts";
 import { databaseWrites, readDatabases, type DatabaseWrites } from "./databases.ts";
 import { readRows, type GetAll, type RowReads } from "./queries.ts";
 import { SYNCED_TABLES } from "./schema.ts";
@@ -10,7 +11,8 @@ import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, shareW
  * written here and reach apps/server through PowerSync's upload queue (10b; writes.ts and upload.ts).
  */
 export type Rows = RowReads &
-  ReturnType<typeof readDatabases> & {
+  ReturnType<typeof readDatabases> &
+  ReturnType<typeof readComments> & {
   /** Whether a full sync has completed on this device, ever. Until then an empty list means "not here yet". */
   synced: () => boolean;
   /** Called after any synced table changes. Returns the unsubscribe. */
@@ -29,6 +31,8 @@ export type Rows = RowReads &
   workspaceWrites: WorkspaceWrites;
   /** Makes databases, their rows, properties and cells (M3 PR 3); each change is queued for the server. */
   databaseWrites: DatabaseWrites;
+  /** Starts threads, replies, edits, deletes and resolves comments (M5 PR 1); each change is queued for the server. */
+  commentWrites: CommentWrites;
   /** Pages created here whose creation hasn't reached the server yet. */
   creating: () => Promise<Set<string>>;
   /** How many changes are waiting to upload. */
@@ -139,6 +143,7 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
   return {
     ...readRows(getAll),
     ...readDatabases(getAll),
+    ...readComments(getAll),
     ...readQueue(getAll),
     writes: pageWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     memberWrites: memberWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
@@ -146,6 +151,7 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
     linkWrites: linkWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     workspaceWrites: workspaceWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     databaseWrites: databaseWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
+    commentWrites: commentWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     dismiss: (id) => dismissUnsaved((sql, params) => db.execute(sql, params), id),
     synced: () => db.currentStatus.hasSynced === true,
     onChange: subscribe(changed),

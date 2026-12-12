@@ -7,10 +7,14 @@ import { testDatabase, type TestDatabase } from "./testing.ts";
  */
 
 const SYNCED = [
+  "app.comment",
+  "app.comment_thread",
   "app.database_property",
   "app.database_view",
   "app.formula_definition",
   "app.formula_graph_status",
+  "app.guest_comment",
+  "app.guest_comment_thread",
   "app.guest_page",
   "app.guest_relation",
   "app.legacy_member",

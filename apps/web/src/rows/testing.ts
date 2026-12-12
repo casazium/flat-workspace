@@ -1,5 +1,6 @@
 import { DatabaseSync } from "node:sqlite";
 import type { Account, Page } from "../workspace/api.ts";
+import { commentWrites, readComments } from "./comments.ts";
 import { databaseWrites, readDatabases } from "./databases.ts";
 import { readRows } from "./queries.ts";
 import { LOCAL_TABLES, SYNCED_TABLES, TABLES, WRITE_ONLY } from "./schema.ts";
@@ -18,6 +19,8 @@ const TRACKED = new Set([
   "row_values",
   "relation_edge",
   "property_conflicts",
+  "comment_thread",
+  "comment",
 ]);
 
 /** A change queued on the device: its row, and for a database write (M3 PR 3) its table and a cell edit's properties. */
@@ -186,7 +189,9 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   return {
     ...reads,
     ...readDatabases(getAll),
+    ...readComments(getAll),
     databaseWrites: databaseWrites(recorded),
+    commentWrites: commentWrites(recorded),
     unsaved: queueReads.unsaved,
     // New pages only: a share's PUT is queued here too, under its own `user:page` id, and a guest's new page under its guest row's.
     creating: async () =>

@@ -1,7 +1,7 @@
 import { makeWorld, type GuestRow, type Link, type Member, type Page, type Share, type World } from "@workspace/access";
 import { notifyAccess } from "@workspace/db";
 import type pg from "pg";
-import type { DatabaseTable } from "./parse.ts";
+import type { CommentTable, DatabaseTable } from "./parse.ts";
 
 /**
  * The upload's reads and writes (M2 PR 8a). Under the workspaces' access locks, `loadWorld` reads everything access is
@@ -30,10 +30,10 @@ export async function scopeOf(
   pageIds: readonly string[],
   workspaceIds: readonly string[],
   linkIds: readonly string[] = [],
-  databaseRows: ReadonlyArray<readonly [DatabaseTable, string]> = [],
+  databaseRows: ReadonlyArray<readonly [DatabaseTable | CommentTable, string]> = [],
 ): Promise<{ workspaces: string[]; taken: Set<string> }> {
-  // Rows of a database's tables, by table: the names are the parser's, never the client's.
-  const byTable = new Map<DatabaseTable, string[]>();
+  // Rows of a database's tables or of comments, by table: the names are the parser's, never the client's.
+  const byTable = new Map<DatabaseTable | CommentTable, string[]>();
   for (const [table, id] of databaseRows) byTable.set(table, [...(byTable.get(table) ?? []), id]);
   const tables = [...byTable.keys()].sort();
   const more = tables.map((t, i) => ` UNION ALL SELECT NULL, workspace_id FROM app.${t} WHERE id = ANY($${i + 4})`).join("");

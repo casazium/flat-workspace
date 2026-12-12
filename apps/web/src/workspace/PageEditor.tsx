@@ -1,4 +1,4 @@
-import { editingExtensions, mountEditor, RefStore, type AttachmentSource } from "@workspace/editor/tiptap";
+import { Comments, editingExtensions, mountEditor, RefStore, type AttachmentSource } from "@workspace/editor/tiptap";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
 import { hasContent, isValidBody, paintPreview, recoverText, type LocalCopy, type OpenLocal } from "../offline/local.ts";
@@ -81,12 +81,16 @@ export type PageEditorProps = {
   labels?: Partial<Record<EditorState, string>>;
   /** Where images and files are read from and, where the reader may add them, uploaded to (M4 PR 1). */
   attachments?: AttachmentSource;
+  /** The page's comments (M5 PR 1): told of the editor as it mounts and goes, and of a highlight clicked in the page. */
+  comments?: { onEditor: (editor: Editor | null) => void; onSelect: (threadId: string) => void };
 };
 
 const NO_REFS = new RefStore();
 const isOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
 
-export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels, attachments }: PageEditorProps) {
+export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels, attachments, comments }: PageEditorProps) {
+  const commentHooks = useRef(comments);
+  commentHooks.current = comments;
   const noAccess = useRef(onNoAccess);
   noAccess.current = onNoAccess;
   // Read through a ref, so a new navigate function on each render doesn't remount the editor.
@@ -154,7 +158,16 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
     const mount = (): boolean => {
       if (editor !== null || host.current === null) return true;
       try {
-        show(mountEditor({ element: host.current, ydoc: doc, extensions: editingExtensions({ refs, openPage: (id) => opener.current(id), partial: {}, ...(source === undefined ? {} : { attachments: source }) }) }));
+        show(
+          mountEditor({
+            element: host.current,
+            ydoc: doc,
+            extensions: [
+              ...editingExtensions({ refs, openPage: (id) => opener.current(id), partial: {}, ...(source === undefined ? {} : { attachments: source }) }),
+              Comments.configure({ onSelect: (id) => commentHooks.current?.onSelect(id) }),
+            ],
+          }),
+        );
         clearPreview();
         return true;
       } catch {
@@ -287,6 +300,10 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
       void (closing === null ? Promise.resolve() : closing.destroy()).finally(() => closed.destroy());
     };
   }, [pageId, connect, refs, localName, openLocal, generation, source]);
+
+  useEffect(() => {
+    commentHooks.current?.onEditor(editor);
+  }, [editor]);
 
   const problem = state === "no-access" || state === "rejected" || state === "signed-out" || state === "invalid";
   return (

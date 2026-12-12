@@ -1,4 +1,5 @@
 import type { Page, Role } from "../workspace/api.ts";
+import type { ShareLevel } from "./writes.ts";
 
 /**
  * What the workspace reads from the device's synced rows (M2 PR 10a): its workspaces, a workspace's pages and trash,
@@ -70,6 +71,8 @@ export const PAGES_SQL = `${GONE}
  * The pages a guest may edit in a workspace (M2 PR 11d): their own rows at the edit level, which the server sets from
  * the nearest share above each page. A member's pages aren't here; members edit every workspace page.
  */
+/** The pages a guest may comment on (M5 PR 1): their own rows at the comment level or above. */
+export const COMMENTABLE_SQL = `SELECT page_id AS id FROM guest_page WHERE workspace_id = ?1 AND level IN ('comment', 'edit') AND page_id NOT IN (SELECT id FROM page)`;
 export const EDITABLE_SQL = `SELECT page_id AS id FROM guest_page WHERE workspace_id = ?1 AND level = 'edit' AND page_id NOT IN (SELECT id FROM page)`;
 
 /** The reader's live Private pages in a workspace (M2 PR 10c), left out under a trashed page as above. */
@@ -117,7 +120,7 @@ export const MEMBERS_SQL = `SELECT m.id AS id, m.user_id AS userId, p.name AS na
  * names the page the share is on (`fromId`, `fromTitle`), so the dialog can tell a share it can change from one it
  * can only point to. Nearest page first, then by name. UNION, not UNION ALL, so a cycle in bad data still ends.
  */
-export type ShareRow = { id: string; userId: string; name: string; role: Role | null; level: "view" | "edit"; fromId: string; fromTitle: string; depth: number };
+export type ShareRow = { id: string; userId: string; name: string; role: Role | null; level: ShareLevel; fromId: string; fromTitle: string; depth: number };
 export const SHARES_SQL = `WITH RECURSIVE up(id, parent_id, title, depth) AS (
     SELECT id, parent_id, title, 0 FROM page WHERE id = ?1
     UNION SELECT p.id, p.parent_id, p.title, up.depth + 1 FROM page p JOIN up ON p.id = up.parent_id WHERE up.depth < 1000
@@ -231,9 +234,10 @@ export function readRows(getAll: GetAll) {
       (await getAll<MemberRow>(MEMBERS_SQL, [workspaceId])).filter((m) => ROLES.includes(m.role)).map((m) => ({ id: m.id, userId: m.userId, name: m.name ?? "", role: m.role })),
     shares: async (pageId: string): Promise<ShareRow[]> =>
       (await getAll<ShareRow>(SHARES_SQL, [pageId]))
-        .filter((s) => s.level === "view" || s.level === "edit")
+        .filter((s) => s.level === "view" || s.level === "comment" || s.level === "edit")
         .map((s) => ({ ...s, name: s.name ?? "", role: ROLES.includes(s.role as Role) ? s.role : null, fromTitle: s.fromTitle ?? "" })),
     editable: async (workspaceId: string): Promise<Set<string>> => new Set((await getAll<{ id: string }>(EDITABLE_SQL, [workspaceId])).map((r) => r.id)),
+    commentable: async (workspaceId: string): Promise<Set<string>> => new Set((await getAll<{ id: string }>(COMMENTABLE_SQL, [workspaceId])).map((r) => r.id)),
     subtree: async (pageId: string): Promise<SubtreeRow[]> =>
       (await getAll<SubtreeRow>(SUBTREE_SQL, [pageId])).map((r) => ({ id: r.id, createdBy: r.createdBy, shares: Number(r.shares) })),
     links: async (pageId: string): Promise<LinkRow[]> =>

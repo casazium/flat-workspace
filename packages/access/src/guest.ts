@@ -1,4 +1,4 @@
-import { ancestry } from "./pages.ts";
+import { ancestry, rank } from "./pages.ts";
 import { guestRowId, type GuestRow, type Level } from "./types.ts";
 import type { Verdict } from "./verdict.ts";
 import { roleOf, type AccessView } from "./view.ts";
@@ -33,7 +33,8 @@ export function guestRowsFor(view: AccessView, pageIds: Iterable<string>): Guest
     const levels = new Map<string, Level>();
     for (const at of ancestry(view, page.id)) {
       for (const s of view.sharesOn(at.id)) {
-        if (levels.get(s.userId) === "edit" || roleOf(view, page.workspaceId, s.userId) !== "guest") continue;
+        const now = levels.get(s.userId);
+        if ((now !== undefined && rank(now) >= rank(s.level)) || roleOf(view, page.workspaceId, s.userId) !== "guest") continue;
         levels.set(s.userId, s.level);
       }
     }

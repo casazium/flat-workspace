@@ -2,3 +2,4 @@ export { HEADING_LEVELS, MAX_LIST_START, MENTION_KINDS, schema, TABLE_ALIGNS, ty
 export { schemaFingerprint } from "./fingerprint.ts";
 export { checkDepth, checkNodeLocal, checkTableWidths, DocumentError, isSafeUrl, MAX_DEPTH, parseDoc } from "./validate.ts";
 export { BODY, decodeDoc, docToYDoc, emptyDoc, encodeDoc, jsonToYDoc, measureYjs, replaceBody, yDocToDoc } from "./yjs.ts";
+export { commentFromText, commentLength, commentMentions, commentSchema, commentText, MAX_COMMENT_CHARS, MAX_COMMENT_PARAGRAPHS, parseComment } from "./comment.ts";

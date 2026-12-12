@@ -1,4 +1,4 @@
-import type { Access, Page } from "./types.ts";
+import { LEVELS, type Access, type Page } from "./types.ts";
 import { roleOf, type AccessView } from "./view.ts";
 
 /** The page and its ancestors, nearest first. Stops at a missing parent, and at a cycle rather than looping. */
@@ -32,7 +32,7 @@ export function subtree(view: AccessView, rootId: string): string[] {
 
 /**
  * A guest's level on a workspace page: the highest level shared with them on the page or any ancestor,
- * so edit beats view. The caller has checked they are a guest in the page's workspace.
+ * so edit beats comment and comment beats view. The caller has checked they are a guest in the page's workspace.
  */
 export function guestLevel(view: AccessView, userId: string, page: Page): Access {
   if (page.scope !== "workspace") return "none";
@@ -41,11 +41,18 @@ export function guestLevel(view: AccessView, userId: string, page: Page): Access
     for (const s of view.sharesOn(at.id)) {
       if (s.userId !== userId) continue;
       if (s.level === "edit") return "edit";
-      level = "view";
+      level = higher(level, s.level);
     }
   }
   return level;
 }
+
+/** Where an access stands: none, then each level in LEVELS' order. */
+export const rank = (access: Access): number => (access === "none" ? 0 : LEVELS.indexOf(access) + 1);
+/** The higher of two accesses. */
+export const higher = <A extends Access>(a: A, b: A): A => (rank(b) > rank(a) ? b : a);
+/** Whether an access lets someone comment: comment or edit. */
+export const mayComment = (access: Access): boolean => rank(access) >= rank("comment");
 
 /**
  * What `userId` may do with a page's row: owners, admins and members edit every workspace page; a

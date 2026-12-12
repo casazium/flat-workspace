@@ -4,6 +4,7 @@
  */
 export { BlockIds, blockIdsKey, mayAddBlocks, newBlockId, type BlockIdsOptions } from "./block-ids.ts";
 export { schemaExtensions } from "./extensions.ts";
+export { anchorFromSelection, Comments, commentsKey, commentsState, findBlock, MAX_QUOTE, placeThreads, setActiveThread, setThreads, threadAt, type CommentsOptions, type NewAnchor, type Placement, type ThreadAnchor } from "./comments.ts";
 export { Attachments, attachmentsKey, blockFor, fileView, formatSize, imageView, insertFiles, NO_SOURCE, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
 export { editingExtensions, type EditingOptions } from "./editing.ts";
 export { DragHandle, moveBlock, startDrag, topBlockAt } from "./drag.ts";

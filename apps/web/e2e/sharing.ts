@@ -63,11 +63,11 @@ export async function ownerAndGuest(browser: Parameters<typeof signIn>[0], gusBe
   await visit(owner.page, `/p/${planId}`);
   return { workspaceId, owner, network, gus, planId };
 }
-export async function shareWithGus(owner: Page, level: "view" | "edit") {
+export async function shareWithGus(owner: Page, level: "view" | "comment" | "edit") {
   return shareWith(owner, "Gus", level);
 }
 /** Shares the open page, "Plan", with a guest by name, and leaves the dialog open. */
-export async function shareWith(owner: Page, guest: string, level: "view" | "edit") {
+export async function shareWith(owner: Page, guest: string, level: "view" | "comment" | "edit") {
   const dialog = owner.getByRole("dialog", { name: "Share “Plan”" });
   if (!(await dialog.isVisible())) await owner.getByRole("button", { name: "Share" }).click();
   await dialog.getByLabel("Guest").selectOption({ label: guest });

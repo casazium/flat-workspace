@@ -35,6 +35,17 @@ describe("positive", () => {
   it("gives a request the server refused whole in the connector's own words, as a sentence", () => {
     expect(unsavedReason(u({ status: "rejected:request", reason: "the server refused the request (400)" }))).toBe("The server refused the request (400).");
   });
+
+  it("says what each comment change was", () => {
+    const c = (table: string, op: string, data: Record<string, unknown> = {}) => describeUnsaved(u({ table, rowId: "x", op, data }), titleOf);
+    expect([c("comment_thread", "PUT"), c("comment_thread", "DELETE"), c("comment_thread", "PATCH", { resolved_at: "2026-12-11" }), c("comment_thread", "PATCH", { resolved_at: null })]).toEqual([
+      "Starting a comment thread",
+      "Deleting a comment thread",
+      "Resolving a comment thread",
+      "Reopening a comment thread",
+    ]);
+    expect([c("comment", "PUT"), c("comment", "PATCH", { body: "{}" }), c("comment", "DELETE")]).toEqual(["Adding a comment", "Editing a comment", "Deleting a comment"]);
+  });
 });
 
 describe("positive, members (M2 PR 11a)", () => {
@@ -70,6 +81,8 @@ describe("positive, shares (M2 PR 11b)", () => {
     expect(describeUnsaved(sh({ data: { level: "edit" } }), titleOf, nameOf)).toBe("Sharing “Alpha” with Gus (can edit)");
     expect(describeUnsaved(sh({ op: "PATCH", data: { level: "edit" } }), titleOf, nameOf)).toBe("Letting Gus edit “Alpha”");
     expect(describeUnsaved(sh({ op: "PATCH", data: { level: "view" } }), titleOf, nameOf)).toBe("Letting Gus only view “Alpha”");
+    expect(describeUnsaved(sh({ op: "PATCH", data: { level: "comment" } }), titleOf, nameOf)).toBe("Letting Gus comment on “Alpha”");
+    expect(describeUnsaved(sh({ data: { level: "comment" } }), titleOf, nameOf)).toBe("Sharing “Alpha” with Gus (can comment)");
     expect(describeUnsaved(sh({ op: "DELETE", data: {} }), titleOf, nameOf)).toBe("Stopping sharing “Alpha” with Gus");
   });
 
@@ -107,7 +120,7 @@ describe("negative", () => {
 
   it("calls a page the device no longer holds \"a page\", and a change to another table a change", () => {
     expect(describeUnsaved(u({ rowId: "p_gone", data: { title: "x" } }), titleOf)).toBe("Renaming a page to “x”");
-    expect(describeUnsaved(u({ table: "comment", rowId: "c_1" }), titleOf)).toBe("A change to a page");
+    expect(describeUnsaved(u({ table: "attachment", rowId: "c_1" }), titleOf)).toBe("A change to a page");
     expect(describeUnsaved(u({ data: { icon: "🧪" } }), titleOf)).toBe("A change to “Alpha”");
   });
 });
@@ -149,6 +162,10 @@ describe("edge cases", () => {
     expect(unsavedReason(u({ status: "rejected:request", reason: null }))).toBe("The server refused the request.");
     expect(unsavedReason(u({ status: "rejected:request", reason: "  " }))).toBe("The server refused the request.");
     expect(unsavedReason(u({ status: "rejected:request", reason: "é" }))).toBe("É.");
+  });
+
+  it("names a thread change that isn't a resolve as a change", () => {
+    expect(describeUnsaved(u({ table: "comment_thread", rowId: "x", op: "PATCH", data: {} }), titleOf)).toBe("A change to a comment thread");
   });
 });
 

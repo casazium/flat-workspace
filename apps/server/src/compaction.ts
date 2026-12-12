@@ -63,6 +63,10 @@ export const SYNCED_TABLES: Record<string, { table: string; key: string; touch: 
   row_values: { table: "app.row_values", key: "id", touch: "cells" },
   relation_edge: { table: "app.relation_edge", key: "id", touch: "created_at" },
   property_conflicts: { table: "app.property_conflicts", key: "id", touch: "created_at" },
+  // Comments (M5 PR 1, migration 0021). Writing a thread or comment rewrites guests' copies of it, so touching it
+  // rewrites those too.
+  comment_thread: { table: "app.comment_thread", key: "id", touch: "created_at", copies: "app.guest_comment_thread" },
+  comment: { table: "app.comment", key: "id", touch: "created_at", copies: "app.guest_comment" },
 };
 
 /**
