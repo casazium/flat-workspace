@@ -106,7 +106,8 @@ function fake(existing: JobView[] = []) {
   };
   const imports: Imports = {
     list: async () => (calls.push("list"), fail("list"), [...jobs.values()]),
-    get: async (id) => (calls.push(`get ${id}`), fail("get"), jobs.get(id)!),
+    // A new object each time, as from the network: React takes the same one for no change, and the screen would stop polling.
+    get: async (id) => (calls.push(`get ${id}`), fail("get"), { ...jobs.get(id)! }),
     create: async (to) => {
       calls.push(`create ${JSON.stringify(to)}`);
       fail("create");
