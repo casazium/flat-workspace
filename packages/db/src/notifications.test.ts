@@ -72,7 +72,35 @@ describe("positive", () => {
   });
 });
 
+describe("positive, email (M5 PR 3, migration 0023)", () => {
+  it("counts a person as told when the notification is made, and has no setting until they choose", async () => {
+    await tell("mel", "p1");
+    expect((await q("SELECT told_at = created_at AS same FROM app.notification")).rows).toEqual([{ same: true }]);
+    await q("INSERT INTO app.notification_setting (id, user_id, workspace_id) VALUES ('mel:w1', 'mel', 'w1')");
+    expect((await q("SELECT email FROM app.notification_setting")).rows).toEqual([{ email: true }]);
+    await q("DELETE FROM app.notification_setting");
+  });
+
+  it("keeps a setting when its person leaves, and drops it with the account or workspace", async () => {
+    await q("INSERT INTO app.workspace (id, name) VALUES ('w9', 'Nine')");
+    await q(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('tmp', 'T', 'tmp@example.test', true)`);
+    for (const [u, w] of [["tmp", "w1"], ["mel", "w9"], ["mel", "w1"]]) {
+      await q("INSERT INTO app.notification_setting (id, user_id, workspace_id, email) VALUES ($1 || ':' || $2, $1, $2, false)", [u, w]);
+      await q("INSERT INTO app.notification_email (user_id, workspace_id) VALUES ($1, $2)", [u, w]);
+    }
+    await q("UPDATE app.workspace_member SET removed_at = now() WHERE user_id = 'mel'");
+    await q("DELETE FROM app.workspace WHERE id = 'w9'");
+    await q(`DELETE FROM auth."user" WHERE id = 'tmp'`);
+    expect((await q("SELECT id FROM app.notification_setting")).rows).toEqual([{ id: "mel:w1" }]);
+    expect((await q("SELECT user_id, workspace_id FROM app.notification_email")).rows).toEqual([{ user_id: "mel", workspace_id: "w1" }]);
+  });
+});
+
 describe("negative", () => {
+  it("refuses a setting whose id isn't its person and workspace", async () => {
+    await expect(q("INSERT INTO app.notification_setting (id, user_id, workspace_id) VALUES ('olu:w1', 'olu', 'w2')")).rejects.toThrow(/check/);
+  });
+
   it("refuses a kind it doesn't know, a comment's without its comment, a mention with one, and a long excerpt", async () => {
     const put = (columns: string, values: string) => q(`INSERT INTO app.notification (user_id, workspace_id, page_id, ${columns}) VALUES ('mel', 'w1', 'p1', ${values})`);
     await expect(put("kind", "'reply'")).rejects.toThrow(/check/);

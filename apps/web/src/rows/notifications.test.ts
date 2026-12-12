@@ -46,7 +46,27 @@ describe("positive", () => {
   });
 });
 
+describe("positive, email (M5 PR 3)", () => {
+  it("is on until they say no, for that workspace alone, each choice queued", async () => {
+    const { rows } = setup();
+    expect(await rows.emailOn("w_1")).toBe(true);
+    await rows.notificationWrites.setEmail("u_1", "w_1", false);
+    expect([await rows.emailOn("w_1"), await rows.emailOn("w_2")]).toEqual([false, true]);
+    await rows.notificationWrites.setEmail("u_1", "w_1", true);
+    expect(await rows.emailOn("w_1")).toBe(true);
+    expect(rows.queue).toEqual([{ op: "PUT", table: "notification_setting", id: "u_1:w_1" }, { op: "PATCH", table: "notification_setting", id: "u_1:w_1" }]);
+    expect(rows.db.prepare("SELECT workspace_id, email FROM notification_setting").all()).toEqual([{ workspace_id: "w_1", email: 1 }]);
+  });
+});
+
 describe("negative", () => {
+  it("queues nothing for the choice already made", async () => {
+    const { rows } = setup();
+    rows.put("notification_setting", { id: "u_1:w_1", workspace_id: "w_1", email: 0 });
+    await rows.notificationWrites.setEmail("u_1", "w_1", false);
+    expect(rows.queue).toEqual([]);
+  });
+
   it("leaves out ones whose page is in the trash or not on the device, and kinds it doesn't know", async () => {
     const { rows, page } = setup();
     page("p_t", { trashed_at: "2026-12-12" });

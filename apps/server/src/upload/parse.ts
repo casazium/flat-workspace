@@ -22,10 +22,13 @@ export const DATABASE_TABLES: readonly DatabaseTable[] = ["database_property", "
 /** Comments (M5 PR 1, comments.ts): threads on a page's blocks, and the comments in them. */
 export type CommentTable = "comment_thread" | "comment";
 export const COMMENT_TABLES: readonly CommentTable[] = ["comment_thread", "comment"];
-export type Table = "page" | "guest_page" | "page_share" | "workspace_member" | "page_link" | "workspace" | DatabaseTable | CommentTable | "notification";
-// `notification` (M5 PR 2, notifications.ts): a person marks their own read.
-export const TABLES: readonly Table[] = ["page", "guest_page", "page_share", "workspace_member", "page_link", "workspace", ...DATABASE_TABLES, ...COMMENT_TABLES, "notification"];
+/** A person's own notifications, which they mark read (M5 PR 2), and what they chose about them (PR 3); notifications.ts. */
+export type NotificationTable = "notification" | "notification_setting";
+export const NOTIFICATION_TABLES: readonly NotificationTable[] = ["notification", "notification_setting"];
+export type Table = "page" | "guest_page" | "page_share" | "workspace_member" | "page_link" | "workspace" | DatabaseTable | CommentTable | NotificationTable;
+export const TABLES: readonly Table[] = ["page", "guest_page", "page_share", "workspace_member", "page_link", "workspace", ...DATABASE_TABLES, ...COMMENT_TABLES, ...NOTIFICATION_TABLES];
 export const isDatabaseTable = (table: Table): table is DatabaseTable => (DATABASE_TABLES as readonly string[]).includes(table);
+export const isNotificationTable = (table: Table): table is NotificationTable => (NOTIFICATION_TABLES as readonly string[]).includes(table);
 export const isCommentTable = (table: Table): table is CommentTable => (COMMENT_TABLES as readonly string[]).includes(table);
 export type Op = {
   op: OpKind;

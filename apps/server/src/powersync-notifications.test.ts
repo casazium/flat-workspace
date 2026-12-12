@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applyUpload } from "./upload/apply.ts";
+import { setEmail } from "./upload/notifications.ts";
 import { parseUpload } from "./upload/parse.ts";
 
 /**
@@ -21,7 +22,7 @@ const pool = newPool(databaseUrl(), 4);
 const run = randomBytes(4).toString("hex");
 const id = (name: string) => `${name}_${run}`;
 const COLUMNS = ["workspace_id", "page_id", "kind", "thread_id", "block_id", "actor_id", "excerpt", "created_at", "read_at"];
-const schema = new Schema({ notification: new Table(Object.fromEntries(COLUMNS.map((c) => [c, column.text]))) });
+const schema = new Schema({ notification: new Table(Object.fromEntries(COLUMNS.map((c) => [c, column.text]))), notification_setting: new Table({ workspace_id: column.text, email: column.integer }) });
 
 const clients: Array<{ db: PowerSyncDatabase; dir: string }> = [];
 async function device(userId: string): Promise<AbstractPowerSyncDatabase> {
@@ -115,6 +116,25 @@ describe("positive", () => {
     await until(two, on(p));
     await upload(max, { op: "PATCH", table: "notification", id: row.id, data: { read_at: "2026-12-12T00:00:00Z" } });
     await until(two, (rows) => rows.some((r) => r.id === row.id && r.read_at !== null));
+  }, 60_000);
+});
+
+describe("positive, email settings (M5 PR 3)", () => {
+  it("brings a person's setting to their devices, and an unsubscribe made elsewhere, and nobody else's", async () => {
+    const settings = async (db: AbstractPowerSyncDatabase, ready: (rows: unknown[]) => boolean) => {
+      for (const deadline = Date.now() + WAIT_MS; ; ) {
+        const rows = await db.getAll("SELECT id, workspace_id, email FROM notification_setting");
+        if (ready(rows)) return rows;
+        if (Date.now() > deadline) throw new Error(`timed out: last saw ${JSON.stringify(rows)}`);
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    };
+    await upload(gus, { op: "PUT", table: "notification_setting", id: `${gus}:${W}`, data: { workspace_id: W, email: 0 } });
+    await upload(max, { op: "PUT", table: "notification_setting", id: `${max}:${W}`, data: { workspace_id: W, email: 1 } });
+    const db = await device(max);
+    expect(await settings(db, (rows) => rows.length > 0)).toEqual([{ id: `${max}:${W}`, workspace_id: W, email: 1 }]);
+    await setEmail(pool, max, W, false);
+    expect(await settings(db, (rows) => rows.some((r) => (r as { email: number }).email === 0))).toEqual([{ id: `${max}:${W}`, workspace_id: W, email: 0 }]);
   }, 60_000);
 });
 

@@ -41,6 +41,8 @@ export async function newContext(browser: Browser, options: BrowserContextOption
   return browser.newContext({ ...options, extraHTTPHeaders: { "x-real-ip": ip } });
 }
 
+const isCode = (m: { subject: string }) => m.subject.startsWith("Your sign-in code");
+
 /** The newest sign-in code mailed to `email` after `after` codes had been sent to it, from the development mail file. */
 export async function codeFor(email: string, after = 0, timeoutMs = 10_000): Promise<string> {
   const deadline = Date.now() + timeoutMs;
@@ -49,7 +51,7 @@ export async function codeFor(email: string, after = 0, timeoutMs = 10_000): Pro
       .split("\n")
       .filter((line) => line !== "")
       .map((line) => JSON.parse(line) as { to: string; subject: string })
-      .filter((m) => m.to === email)
+      .filter((m) => m.to === email && isCode(m))
       .map((m) => /(\d{8})$/.exec(m.subject)?.[1]);
     if (codes.length > after && codes.at(-1) !== undefined) return codes.at(-1)!;
     if (Date.now() > deadline) throw new Error(`no sign-in code for ${email}`);
@@ -61,7 +63,17 @@ export async function codeFor(email: string, after = 0, timeoutMs = 10_000): Pro
 export const codesSent = (email: string): number =>
   readFileSync(E2E_MAIL_FILE, "utf8")
     .split("\n")
-    .filter((line) => line !== "" && (JSON.parse(line) as { to: string }).to === email).length;
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as { to: string; subject: string })
+    .filter((m) => m.to === email && isCode(m)).length;
+
+/** The emails about unread notifications sent to `email` so far (M5 PR 3), which share the file. */
+export const notificationMail = (email: string): Array<{ subject: string; text: string; html: string; headers: Record<string, string> }> =>
+  readFileSync(E2E_MAIL_FILE, "utf8")
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line) => JSON.parse(line) as { to: string; subject: string; text: string; html: string; headers: Record<string, string> })
+    .filter((m) => m.to === email && !isCode(m));
 
 /** Asks for a code on the page's sign-in form and signs in with it. */
 export async function signInWithCode(page: Page, email: string): Promise<void> {

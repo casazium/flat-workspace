@@ -22,11 +22,11 @@ import { linkChanges, memberChange, namedLink, namedPage, namedWorkspace, Refusa
 import { refreshGraphStatus } from "../graph-status.ts";
 import { applyCommentOp, commentNames } from "./comments.ts";
 import { applyDatabaseOp, databaseNames, MAX_ROWS } from "./databases.ts";
-import { applyNotificationOp } from "./notifications.ts";
-import { isCommentTable, isDatabaseTable, type CommentTable, type DatabaseTable, type Op, type Table, type Upload } from "./parse.ts";
+import { applyNotificationOp, applySettingOp } from "./notifications.ts";
+import { isCommentTable, isDatabaseTable, isNotificationTable, type CommentTable, type DatabaseTable, type NotificationTable, type Op, type Table, type Upload } from "./parse.ts";
 
 /** An operation on pages, shares, memberships, links or workspaces: everything `packages/access` decides. */
-type PageOp = Op & { table: Exclude<Table, DatabaseTable | CommentTable | "notification"> };
+type PageOp = Op & { table: Exclude<Table, DatabaseTable | CommentTable | NotificationTable> };
 import { databasesKey, databaseTotals, flush, guestRowsOf, guestTotals, linksTaken, loadWorld, lockWorkspaces, scopeOf } from "./store.ts";
 
 /**
@@ -327,10 +327,10 @@ async function applyComment(db: pg.ClientBase, w: Working, actor: string, op: Op
   }
 }
 
-/** Marks one of the writer's own notifications: nothing it could leave half done, so no savepoint. */
+/** Marks one of the writer's own notifications, or writes what they chose about them: nothing it could leave half done, so no savepoint. */
 async function applyNotification(db: pg.ClientBase, actor: string, op: Op): Promise<Result> {
   try {
-    await applyNotificationOp(db, actor, op);
+    await (op.table === "notification" ? applyNotificationOp : applySettingOp)(db, actor, op);
     return { opId: op.opId, status: "applied" };
   } catch (error) {
     if (error instanceof Refusal) return { opId: op.opId, status: `rejected:${error.code}`, reason: error.message };
@@ -412,7 +412,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
       else if (touchesFailed(op, failedRows)) result = { opId: op.opId, status: "skipped:dependency" };
       else if (isDatabaseTable(op.table)) result = await applyDatabase(db, w, actor, upload.installId, op as Op & { table: DatabaseTable }, earlier);
       else if (isCommentTable(op.table)) result = await applyComment(db, w, actor, op as Op & { table: CommentTable });
-      else if (op.table === "notification") result = await applyNotification(db, actor, op);
+      else if (isNotificationTable(op.table)) result = await applyNotification(db, actor, op);
       else result = await applyOp(db, w, actor, op as PageOp, taken, links, stamp);
       // A conflict is settled: the losing source is kept for its author, and later writes go ahead.
       if (result.status !== "applied" && result.status !== "conflict") for (const k of keysOf(op)) failedRows.add(k);

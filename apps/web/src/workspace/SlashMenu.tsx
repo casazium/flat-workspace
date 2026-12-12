@@ -1,6 +1,7 @@
 import { isSafeUrl } from "@workspace/editor";
 import { pageLabel, RefStore, runSlashItem, setSlash, slashState, uploadFromSlash, type AttachmentSource, type SlashItemId, type SlashState } from "@workspace/editor/tiptap";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { placeAt, type MenuPlace } from "./menuPlace.ts";
 
 type Editor = Parameters<typeof runSlashItem>[0];
 
@@ -20,8 +21,7 @@ export function SlashMenu({ editor, refs = new RefStore(), attachments }: { edit
   }, [editor]);
   if (!menu.active) return null;
 
-  const at = safeCoords(editor, menu.from);
-  const style = { top: at.bottom + 4, left: at.left };
+  const style = placeAt(editor, menu.from);
   if (menu.asking === "pageLink") return <PagePicker editor={editor} refs={refs} style={style} />;
   if (menu.asking === "upload") return attachments === undefined ? null : <FilePicker editor={editor} source={attachments} style={style} />;
   if (menu.asking !== null) return <LinkForm editor={editor} item={menu.asking} style={style} />;
@@ -55,7 +55,7 @@ export function SlashMenu({ editor, refs = new RefStore(), attachments }: { edit
   );
 }
 
-type Style = { top: number; left: number };
+type Style = MenuPlace;
 
 const cancel = (editor: Editor) => {
   setSlash(editor, { ask: null });
@@ -176,14 +176,4 @@ function PagePicker({ editor, refs, style }: { editor: Editor; refs: RefStore; s
       </div>
     </form>
   );
-}
-
-/** The caret's screen position; zeros where layout isn't available (tests). */
-function safeCoords(editor: Editor, pos: number): { left: number; bottom: number } {
-  try {
-    const { left, bottom } = editor.view.coordsAtPos(pos);
-    return { left, bottom };
-  } catch {
-    return { left: 0, bottom: 0 };
-  }
 }

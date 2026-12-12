@@ -55,11 +55,35 @@ describe("positive", () => {
   });
 });
 
+describe("positive, notification email (M5 PR 3)", () => {
+  it("sends HTML and headers when a message has them, on the stream it was made for", async () => {
+    const { calls, fetcher } = fakeFetch();
+    await postmarkTransport({ token: "t", from: "a@b.test", stream: "notifications", fetcher }).send({ to: "ada@example.test", subject: "s", text: "t", html: "<p>t</p>", headers: { "List-Unsubscribe": "<https://x.test>", "X-Two": "2" } });
+    expect(JSON.parse(calls[0]!.init.body as string)).toMatchObject({
+      MessageStream: "notifications",
+      TextBody: "t",
+      HtmlBody: "<p>t</p>",
+      Headers: [
+        { Name: "List-Unsubscribe", Value: "<https://x.test>" },
+        { Name: "X-Two", Value: "2" },
+      ],
+    });
+    expect(calls[0]!.init.signal).toBeInstanceOf(AbortSignal);
+  });
+});
+
 describe("negative", () => {
+  it("carries no code when the answer isn't Postmark's", async () => {
+    for (const body of ["<html>bad gateway</html>", "null", '{"ErrorCode":"x"}']) {
+      const error = (await postmarkTransport({ token: "t", from: "a@b.test", fetcher: fakeFetch(502, body).fetcher }).send(message).catch((e: unknown) => e)) as MailError;
+      expect([error.status, error.code]).toEqual([502, null]);
+    }
+  });
+
   it("turns Postmark's refusals into errors that carry the status", async () => {
     for (const status of [401, 422, 500]) {
       const { fetcher } = fakeFetch(status, '{"ErrorCode":300,"Message":"Invalid email request"}');
-      await expect(postmarkTransport({ token: "t", from: "a@b.test", fetcher }).send(message)).rejects.toThrow(new MailError(`Postmark answered ${status}: {"ErrorCode":300,"Message":"Invalid email request"}`));
+      await expect(postmarkTransport({ token: "t", from: "a@b.test", fetcher }).send(message)).rejects.toThrow(new MailError(`Postmark answered ${status}: {"ErrorCode":300,"Message":"Invalid email request"}`, status, 300));
     }
   });
 
@@ -75,9 +99,9 @@ describe("negative", () => {
 describe("edge cases", () => {
   it("cuts a long error body to 200 characters, and copes with one that can't be read", async () => {
     const { fetcher } = fakeFetch(500, "x".repeat(1000));
-    await expect(postmarkTransport({ token: "t", from: "a@b.test", fetcher }).send(message)).rejects.toThrow(new MailError(`Postmark answered 500: ${"x".repeat(200)}`));
+    await expect(postmarkTransport({ token: "t", from: "a@b.test", fetcher }).send(message)).rejects.toThrow(new MailError(`Postmark answered 500: ${"x".repeat(200)}`, 500));
     const broken = (async () => ({ ok: false, status: 503, text: () => Promise.reject(new Error("gone")) })) as unknown as typeof fetch;
-    await expect(postmarkTransport({ token: "t", from: "a@b.test", fetcher: broken }).send(message)).rejects.toThrow(new MailError("Postmark answered 503: "));
+    await expect(postmarkTransport({ token: "t", from: "a@b.test", fetcher: broken }).send(message)).rejects.toThrow(new MailError("Postmark answered 503: ", 503));
   });
 
   it("keeps Unicode addresses and codes as given", async () => {

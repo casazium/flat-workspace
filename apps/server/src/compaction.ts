@@ -69,6 +69,7 @@ export const SYNCED_TABLES: Record<string, { table: string; key: string; touch: 
   comment: { table: "app.comment", key: "id", touch: "created_at", copies: "app.guest_comment" },
   // The inbox (M5 PR 2, migration 0022): no trigger watches it.
   notification: { table: "app.notification", key: "id", touch: "created_at" },
+  notification_setting: { table: "app.notification_setting", key: "id", touch: "updated_at" },
 };
 
 /**

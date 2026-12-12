@@ -28,6 +28,8 @@ describe("positive", () => {
       authSecret: DEV_AUTH_SECRET,
       ipHeader: DEFAULT_IP_HEADER,
       mail: { kind: "file", path: DEFAULT_MAIL_FILE },
+      notificationStream: null,
+      notificationMailEveryS: 60,
       google: null,
       powersyncStorageUrl: null,
       compactRequestFile: null,
@@ -62,6 +64,22 @@ describe("positive", () => {
   it("reads the client address header and a development mail file", () => {
     expect(readConfig({ CLIENT_IP_HEADER: "CF-Connecting-IP", MAIL_FILE: "/tmp/codes.log" })).toMatchObject({ ipHeader: "cf-connecting-ip", mail: { kind: "file", path: "/tmp/codes.log" } });
     expect(readConfig({ MAIL_TRANSPORT: "postmark", POSTMARK_SERVER_TOKEN: "t", MAIL_FROM: "a@b.test" }).mail).toEqual({ kind: "postmark", token: "t", from: "a@b.test" });
+  });
+});
+
+describe("positive, notification email (M5 PR 3)", () => {
+  it("reads Postmark's stream for it and how often to look, and sends none through Postmark without a stream", () => {
+    expect(readConfig(prod).notificationStream).toBeNull();
+    expect(readConfig({ ...prod, POSTMARK_NOTIFICATION_STREAM: "notifications", NOTIFICATION_MAIL_EVERY_S: "5" })).toMatchObject({ notificationStream: "notifications", notificationMailEveryS: 5 });
+    expect(readConfig({ POSTMARK_NOTIFICATION_STREAM: "", NOTIFICATION_MAIL_EVERY_S: "" })).toMatchObject({ notificationStream: null, notificationMailEveryS: 60 });
+  });
+});
+
+describe("negative, notification email", () => {
+  it("refuses sign-in codes' stream, a malformed one, and a time that isn't 1 to 3600 seconds", () => {
+    expect(() => readConfig({ POSTMARK_NOTIFICATION_STREAM: "outbound" })).toThrow(/stream of its own/);
+    for (const bad of ["Has Space", "-x", "x".repeat(31)]) expect(() => readConfig({ POSTMARK_NOTIFICATION_STREAM: bad }), bad).toThrow(/stream's id/);
+    for (const bad of ["0", "3601", "-1", "1.5", "soon"]) expect(() => readConfig({ NOTIFICATION_MAIL_EVERY_S: bad }), bad).toThrow(/1 to 3600/);
   });
 });
 

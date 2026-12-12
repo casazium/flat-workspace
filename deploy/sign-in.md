@@ -1,4 +1,4 @@
-# Sign-in on staging: Postmark and Google
+# Sign-in and email on staging: Postmark and Google
 
 People sign in with a code mailed by Postmark, or with Google (docs/design/m2-sync.md, "Accounts and tokens"; decision 0018). This page sets up both for a staging environment, on either host:
 - [deploy/staging](staging/README.md): the settings go in `.env`;
@@ -10,7 +10,7 @@ Below, `staging.example.com` stands for your site's address, and `example.com` f
 
 Without Postmark, sign-in mail is off. Code requests are answered "sign-in by code isn't set up", and only Google sign-in works.
 
-1. **Create a server.** In Postmark, create a server for this environment. The server sends through the **Default Transactional Stream** (ID `outbound`), which can't be archived; the broadcast and inbound streams go unused.
+1. **Create a server.** In Postmark, create a server for this environment. Sign-in codes go through the **Default Transactional Stream** (ID `outbound`), which can't be archived; the broadcast and inbound streams go unused.
    - In the server's **Settings** tab, turn **SMTP** off: the server sends only through Postmark's HTTP API. Leave open and link tracking off.
    - Retention is not a server setting. Postmark keeps message bodies 45 days unless the account has the retention add-on, which allows 7 (decision 0018). Production needs the add-on; staging can do without it.
    - Under **API Tokens**, copy the **Server API token** straight into the host's settings. If it is ever shown in a screenshot or a chat, generate a new one and delete the old.
@@ -24,7 +24,7 @@ Without Postmark, sign-in mail is off. Code requests are answered "sign-in by co
 4. **Set the settings, then redeploy:**
    - `POSTMARK_SERVER_TOKEN`: the server API token;
    - `MAIL_FROM`: an address on the verified domain, for example `Flat Workspace <signin@example.com>`.
-5. **Request approval** from the Postmark dashboard. Describe the mail as it is: one-time sign-in codes, sent only to people with an account or an invite when they ask for one, with no marketing mail and tracking off.
+5. **Request approval** from the Postmark dashboard. Describe the mail as it is: one-time sign-in codes, sent only to people with an account or an invite when they ask for one, and emails telling a workspace's members of comments and mentions they haven't read, each with an unsubscribe link; no marketing mail, and tracking off.
 
 If the domain is on Cloudflare, every record here must be **DNS only**: a proxied `pm-bounces` CNAME never verifies. In Cloudflare's **Name** field, type only the part before the domain, for example `pm-bounces`. A domain that receives no mail can also publish `v=spf1 -all` at its root; it doesn't affect Postmark, whose SPF check is on `pm-bounces`.
 
@@ -34,6 +34,20 @@ If the domain is on Cloudflare, every record here must be **DNS only**: a proxie
    - In Gmail, open the message's menu and choose **Show original**. SPF, DKIM and DMARC should all say `PASS`.
    - In Outlook, open the message's headers. `Authentication-Results` should show `spf=pass`, `dkim=pass` and `dmarc=pass`.
 3. Ask for a code for an address with no account and no invite. The screen should look the same, and no mail should arrive. Postmark's **Activity** should show no message to that address.
+
+## Postmark: notification email
+
+People are emailed about mentions, replies and comments they haven't read after 10 minutes (decision 0067). It needs the Postmark setup above and a stream of its own, so that nothing that happens to it can hold up sign-in codes. Without the setting, the server sends none and says so in its log as it starts.
+
+1. In the Postmark server, under **Message Streams**, create a **Transactional** stream, for example with the ID `notifications`. Not a broadcast stream: those are for newsletters, and add their own unsubscribe link. Leave open and link tracking off.
+2. Set `POSTMARK_NOTIFICATION_STREAM` to that ID, then redeploy. The server refuses to start with `outbound`.
+
+**Check it:**
+1. As one person, mention another in a comment. Leave it unread for 11 minutes. One email should arrive, and no second one.
+2. Open its link. It should open the thread, and the inbox should count nothing unread.
+3. In Gmail, the message should show **Unsubscribe** beside the sender. Choose it, or use the link at the end of the email. The checkbox in the person's inbox should turn off.
+
+Changing `AUTH_SECRET` breaks the unsubscribe links in emails already sent.
 
 ## Google sign-in
 

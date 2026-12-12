@@ -39,12 +39,19 @@ export function readNotifications(getAll: GetAll) {
       (await getAll<Omit<Notification, "read"> & { read: number | boolean }>(NOTIFICATIONS_SQL, [workspaceId]))
         .filter((n) => KINDS.includes(n.kind))
         .map((n) => ({ ...n, excerpt: n.excerpt ?? "", read: n.read === 1 || n.read === true })),
+    /** Whether the reader's unread notifications in a workspace are emailed to them (M5 PR 3): yes, until they say no. */
+    emailOn: async (workspaceId: string): Promise<boolean> => {
+      const [setting] = await getAll<{ email: number }>("SELECT email FROM notification_setting WHERE workspace_id = ?", [workspaceId]);
+      return setting === undefined || Number(setting.email) !== 0;
+    },
   };
 }
 
 export type NotificationWrites = {
   /** Marks notifications read, or unread again; those already so, or no longer here, are left alone. */
   mark: (ids: readonly string[], read: boolean) => Promise<void>;
+  /** Turns the reader's email for a workspace on or off. */
+  setEmail: (userId: string, workspaceId: string, on: boolean) => Promise<void>;
 };
 
 /** Each transaction uploads as one request, which takes at most 1,000 changes. */
@@ -63,5 +70,13 @@ export function notificationWrites(db: WriteDb, { now = Date.now, newId = random
         });
       }
     },
+    setEmail: (userId, workspaceId, on) =>
+      db.writeTransaction(async (tx) => {
+        const id = `${userId}:${workspaceId}`;
+        const meta = JSON.stringify({ opId: newId("o"), createdAt: now() });
+        const [found] = await tx.getAll<{ email: number }>("SELECT email FROM notification_setting WHERE id = ?", [id]);
+        if (found === undefined) await tx.execute("INSERT INTO notification_setting (id, workspace_id, email, _metadata) VALUES (?, ?, ?, ?)", [id, workspaceId, on ? 1 : 0, meta]);
+        else await tx.execute("UPDATE notification_setting SET email = ?, _metadata = ? WHERE id = ?", [on ? 1 : 0, meta, id]);
+      }),
   };
 }

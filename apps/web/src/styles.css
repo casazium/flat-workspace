@@ -369,6 +369,7 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .sidebar .inbox-link .count { background: var(--accent); color: var(--paper); border-radius: 999px; padding: 0 7px; font-size: 12px; line-height: 18px; }
 .inbox { max-width: 720px; }
 .inbox > header { display: flex; align-items: baseline; justify-content: space-between; }
+.inbox > .email { display: flex; gap: 8px; align-items: baseline; font-size: 14px; color: var(--muted); }
 .inbox h2 { font-size: 14px; margin: 20px 0 4px; }
 .inbox ul { list-style: none; margin: 0; padding: 0; }
 .inbox .notification { display: flex; align-items: start; gap: 12px; border-bottom: 1px solid var(--line); padding: 8px 0; }

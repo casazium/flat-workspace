@@ -48,6 +48,8 @@ services:
       # Empty turns sign-in mail off (M2 PR 5a); set both to send codes through Postmark.
       POSTMARK_SERVER_TOKEN: ${POSTMARK_SERVER_TOKEN:-}
       MAIL_FROM: ${MAIL_FROM:-}
+      # Postmark's message stream for email about unread notifications (M5 PR 3). Empty sends none.
+      POSTMARK_NOTIFICATION_STREAM: ${POSTMARK_NOTIFICATION_STREAM:-}
       # Empty turns Google sign-in off (M2 PR 7); set both from the Google client (deploy/sign-in.md).
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}

@@ -1,6 +1,6 @@
 import type { Property } from "@workspace/schema";
 import { isWritable } from "@workspace/schema/cells";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { DatabaseChoice, DatabaseData, DatabaseRow, DatabaseWrites } from "../rows/databases.ts";
 import { CellEditor, CellValue, commitCell } from "./Cell.tsx";
 import type { Person } from "./cells.ts";
@@ -61,6 +61,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
   const [deleted, setDeleted] = useState<Property | null>(null);
   /** A row just added, to make active once it arrives, wherever the view puts it. */
   const [added, setAdded] = useState<string | null>(null);
+  /** What is typed between "New row" and the row arriving, kept for it, and whether Enter came after; null otherwise. */
+  const early = useRef<{ typed: string; entered: boolean } | null>(null);
   /** A row being dragged by its handle, and where it would go. */
   const [drag, setDrag] = useState<{ id: string; index: number } | null>(null);
 
@@ -119,6 +121,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (editing !== null) return;
+    if (early.current !== null && active === null && keepEarly(early.current, e)) return;
     if (e.altKey && active !== null && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
       return reorder(active.row, active.row + (e.key === "ArrowUp" ? -1 : 1));
@@ -143,12 +146,19 @@ export function DatabaseTable(props: DatabaseTableProps) {
       startEditing(active, e.key);
     }
   };
-  useEffect(() => {
+  // Before the browser handles another key: one between the row being drawn and it being active would go astray.
+  useLayoutEffect(() => {
     if (added === null) return;
     const index = rows.findIndex((r) => r.id === added);
     if (index === -1) return;
     setAdded(null);
-    activate({ row: index, column: 0 });
+    const { typed, entered } = early.current ?? { typed: "", entered: false };
+    early.current = null;
+    // Someone who has gone to another cell meanwhile stays there, and the row still gets the name typed for it.
+    const cell = { row: index, column: 0 };
+    if (active === null) activate(cell);
+    if (entered || (active !== null && typed !== "")) run(() => renameRow(added, typed));
+    else if (typed !== "") startEditing(cell, typed);
     // `activate` reads the grid as it is now; the effect runs once the new row is in `rows`.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rows, added]);
@@ -184,7 +194,10 @@ export function DatabaseTable(props: DatabaseTableProps) {
   const addRow = () => {
     // Keys go to the table at once, so typing names the new row rather than pressing the button again.
     focusGrid();
-    // The new row arrives with the next read, where the view's order puts it; it is made active then.
+    // The new row arrives with the next read, where the view's order puts it; it is made active then. Until then no
+    // row is, or what is typed would go into the one that was.
+    setActive(null);
+    early.current = { typed: "", entered: false };
     return run(async () => setAdded(await writes.addRow(data.id)));
   };
   const addProperty = () => {
@@ -439,6 +452,18 @@ export function DatabaseTable(props: DatabaseTableProps) {
       )}
     </section>
   );
+}
+
+/** Keeps a key typed for a row that hasn't arrived. False for one that isn't typing, which the table handles as usual. */
+function keepEarly(early: { typed: string; entered: boolean }, e: KeyboardEvent): boolean {
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (e.key === "Enter") early.entered ||= early.typed !== "";
+  else if (early.entered) return e.key.length === 1 || e.key === "Backspace";
+  else if (e.key === "Backspace") early.typed = [...early.typed].slice(0, -1).join("");
+  else if (e.key.length === 1) early.typed += e.key;
+  else return false;
+  e.preventDefault();
+  return true;
 }
 
 /** Edits a row's title in place: Enter or leaving saves, Escape cancels (null). */

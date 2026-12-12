@@ -5,7 +5,7 @@ import { App, type Services } from "./App.tsx";
 import type { LinkServices } from "./links/LinkPage.tsx";
 import { lazyServices, mount, registerShell, Root } from "./main.tsx";
 import { memoryLocal } from "./offline/testing.ts";
-import { fakeConnector, fakeWorld, page } from "./workspace/testing.ts";
+import { ACCOUNT, fakeConnector, fakeWorld, page } from "./workspace/testing.ts";
 
 afterEach(() => {
   cleanup();
@@ -35,6 +35,14 @@ describe("positive", () => {
     view.rerender(<App path="/pricing" search="" />);
     expect(screen.getAllByRole("heading")[0]!.textContent).toBeTruthy();
     expect(screen.queryByText("Studio")).toBeNull();
+  });
+
+  it("opens the workspace an email's link names (M5 PR 3)", async () => {
+    const two = { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role: "member" as const }, { id: "w_2", name: "Lab", role: "member" as const }] };
+    const { api, rows } = fakeWorld([page({ id: "p_1", title: "One" })], two);
+    render(<App path="/inbox" search="?w=w_2" services={() => ({ api, connect: fakeConnector().connect, rows })} />);
+    await screen.findByRole("heading", { name: "Inbox" });
+    expect(api.workspace()).toBe("w_2");
   });
 
   it("navigates in place: a sidebar link pushes the path and shows the page", async () => {
