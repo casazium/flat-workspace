@@ -87,7 +87,7 @@ function changer(next: (n: number) => number): () => Promise<unknown> {
     const page = await anyPage();
     switch (next(10)) {
       case 0:
-        return upload(OWNER, "PUT", "page_share", `${pick(GUESTS)}:${page}`, { level: pick(["view", "edit"]) });
+        return upload(OWNER, "PUT", "page_share", `${pick(GUESTS)}:${page}`, { level: pick(["view", "comment", "edit"]) });
       case 1:
         return upload(OWNER, "DELETE", "page_share", `${pick(GUESTS)}:${page}`);
       case 2:

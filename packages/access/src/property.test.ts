@@ -40,7 +40,7 @@ const pageId = fc.constantFrom(...PAGE_IDS);
 const workspace = fc.oneof({ arbitrary: fc.constant("w1"), weight: 4 }, { arbitrary: fc.constant("w2"), weight: 1 });
 const parent = fc.oneof({ arbitrary: fc.constant(null), weight: 2 }, { arbitrary: pageId, weight: 3 });
 const scope = fc.oneof({ arbitrary: fc.constant("workspace" as const), weight: 3 }, { arbitrary: fc.constant("private" as const), weight: 1 });
-const level = fc.constantFrom("view" as const, "edit" as const);
+const level = fc.constantFrom("view" as const, "comment" as const, "edit" as const);
 const linkId = fc.constantFrom("L0", "L1", "L2");
 
 const change: fc.Arbitrary<Change> = fc.oneof(

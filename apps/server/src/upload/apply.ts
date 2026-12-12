@@ -20,11 +20,12 @@ import {
 import type pg from "pg";
 import { linkChanges, memberChange, namedLink, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, target, toChanges, workspaceChange } from "./changes.ts";
 import { refreshGraphStatus } from "../graph-status.ts";
+import { applyCommentOp, commentNames } from "./comments.ts";
 import { applyDatabaseOp, databaseNames, MAX_ROWS } from "./databases.ts";
-import { isDatabaseTable, type DatabaseTable, type Op, type Table, type Upload } from "./parse.ts";
+import { isCommentTable, isDatabaseTable, type CommentTable, type DatabaseTable, type Op, type Table, type Upload } from "./parse.ts";
 
 /** An operation on pages, shares, memberships, links or workspaces: everything `packages/access` decides. */
-type PageOp = Op & { table: Exclude<Table, DatabaseTable> };
+type PageOp = Op & { table: Exclude<Table, DatabaseTable | CommentTable> };
 import { databasesKey, databaseTotals, flush, guestRowsOf, guestTotals, linksTaken, loadWorld, lockWorkspaces, scopeOf } from "./store.ts";
 
 /**
@@ -308,6 +309,23 @@ async function applyDatabase(db: pg.ClientBase, w: Working, actor: string, insta
   }
 }
 
+/** Applies an operation on comments in a savepoint, after writing out the page changes before it, as for a database's. */
+async function applyComment(db: pg.ClientBase, w: Working, actor: string, op: Op & { table: CommentTable }): Promise<Result> {
+  await writeOut(db, w);
+  await db.query("SAVEPOINT comment_op");
+  try {
+    await applyCommentOp({ db, actor, view: w.view }, op);
+    await db.query("RELEASE SAVEPOINT comment_op");
+    return { opId: op.opId, status: "applied" };
+  } catch (error) {
+    await db.query("ROLLBACK TO SAVEPOINT comment_op");
+    if (error instanceof Refusal) return { opId: op.opId, status: `rejected:${error.code}`, reason: error.message };
+    const code = (error as { code?: unknown }).code;
+    if (typeof code === "string" && /^2[23]/.test(code)) return { opId: op.opId, status: "rejected:invalid", reason: (error as Error).message };
+    throw error;
+  }
+}
+
 /** Link ids and token hashes already stored, anywhere. */
 type LinksTaken = { ids: ReadonlySet<string>; hashes: ReadonlySet<string> };
 
@@ -328,7 +346,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
   const { db, count } = counting(client);
   try {
     await db.query("BEGIN");
-    const databaseOps = upload.ops.filter((op) => isDatabaseTable(op.table)).map(databaseNames);
+    const databaseOps: Array<{ pages: string[]; rows: Array<[DatabaseTable | CommentTable, string]> }> = [...upload.ops.filter((op) => isDatabaseTable(op.table)).map(databaseNames), ...upload.ops.filter((op) => isCommentTable(op.table)).map(commentNames)];
     const named = [...upload.ops.flatMap((op) => namedPage(op) ?? []), ...databaseOps.flatMap((n) => n.pages)];
     const created = upload.ops.flatMap((op) => {
       const workspace = namedWorkspace(op) ?? (op.op === "PUT" ? op.data["workspace_id"] : undefined);
@@ -381,6 +399,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
       else if (now - op.createdAt > MAX_AGE_MS) result = { opId: op.opId, status: "expired" };
       else if (touchesFailed(op, failedRows)) result = { opId: op.opId, status: "skipped:dependency" };
       else if (isDatabaseTable(op.table)) result = await applyDatabase(db, w, actor, upload.installId, op as Op & { table: DatabaseTable }, earlier);
+      else if (isCommentTable(op.table)) result = await applyComment(db, w, actor, op as Op & { table: CommentTable });
       else result = await applyOp(db, w, actor, op as PageOp, taken, links, stamp);
       // A conflict is settled: the losing source is kept for its author, and later writes go ahead.
       if (result.status !== "applied" && result.status !== "conflict") for (const k of keysOf(op)) failedRows.add(k);

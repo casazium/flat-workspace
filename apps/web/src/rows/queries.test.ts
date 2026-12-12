@@ -347,6 +347,14 @@ describe("negative, shares", () => {
     expect(await rows.shares("p_missing")).toEqual([]);
   });
 
+  it("reads a share at the comment level as it is", async () => {
+    const rows = sqliteRows();
+    tree(rows);
+    member(rows, "w_1", "u_g1", "guest", "Gus");
+    share(rows, "p_leaf", "u_g1", "comment");
+    expect((await rows.shares("p_leaf")).map((s) => s.level)).toEqual(["comment"]);
+  });
+
   it("gives the role only from this workspace's membership, and null for a person outside it or with a role it doesn't know", async () => {
     const rows = sqliteRows();
     tree(rows);
@@ -483,6 +491,17 @@ describe("positive, guests", () => {
     // A trashed page is still theirs to restore; another workspace's isn't this one's.
     expect(await rows.editable("w_1")).toEqual(new Set(["p_e", "p_t"]));
     expect(await rows.editable("w_2")).toEqual(new Set(["p_o"]));
+  });
+
+  it("lists the pages a guest may comment on: their own rows at the comment or edit level (M5 PR 1)", async () => {
+    const rows = sqliteRows();
+    addGuestPage(rows, { id: "u_g:p_e", page_id: "p_e", level: "edit" });
+    addGuestPage(rows, { id: "u_g:p_c", page_id: "p_c", level: "comment" });
+    addGuestPage(rows, { id: "u_g:p_v", page_id: "p_v", level: "view" });
+    addGuestPage(rows, { id: "u_g:p_o", page_id: "p_o", level: "comment", workspace_id: "w_2" });
+    expect(await rows.commentable("w_1")).toEqual(new Set(["p_e", "p_c"]));
+    expect(await rows.editable("w_1")).toEqual(new Set(["p_e"]));
+    expect(await rows.commentable("w_2")).toEqual(new Set(["p_o"]));
   });
 
   it("leaves out every page under a guest's trashed page before the server's trash of them arrives, and brings them back on restore", async () => {

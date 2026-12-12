@@ -32,8 +32,20 @@ describe("package entry point", () => {
           "schemaFingerprint",
           "TABLE_ALIGNS",
           "yDocToDoc",
+          "commentFromText",
+          "commentLength",
+          "commentMentions",
+          "commentSchema",
+          "commentText",
+          "MAX_COMMENT_CHARS",
+          "MAX_COMMENT_PARAGRAPHS",
+          "parseComment",
         ].sort(),
       );
+    });
+
+    it("reads a comment through the public API alone", () => {
+      expect(editor.commentText(editor.parseComment(editor.commentFromText("hi there").toJSON()))).toBe("hi there");
     });
 
     it("round-trips through the public API alone", () => {

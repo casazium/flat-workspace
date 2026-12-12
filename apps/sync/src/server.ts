@@ -30,7 +30,10 @@ export const LEVEL_CHANGED = 4430;
 /** The stored page can't be read; retrying won't help. */
 export const UNREADABLE = 4500;
 
-export type Access = "edit" | "view" | "none";
+/** What a person may do with a page body. Comment (M5) is view-only here: comments aren't in the body. */
+export type Access = "edit" | "comment" | "view" | "none";
+/** Whether a check's answer opens the body at all: a level it doesn't know is refused, as none is. */
+const opens = (level: Access): boolean => level === "edit" || level === "comment" || level === "view";
 
 /** Who is asking, from the verified token: a user, and nothing about what they may reach (M2 PR 6a). */
 export type Identity = { userId: string };
@@ -177,14 +180,14 @@ export async function startPageServer(options: ServerOptions) {
     connection.context.stamp = stampFor(connection.context, pageId);
     const check = (async () => {
       const level = await levelFor(connection.context, pageId);
-      if (level !== "edit" && level !== "view") return closing(REVOKED, "access revoked");
+      if (!opens(level)) return closing(REVOKED, "access revoked");
       // A role may have changed with the notice: a member made a guest stops seeing other guests, and the reverse.
       if (connection.context.linkId === undefined) {
         const guest = await guestOf(connection.context.userId as string, pageId);
         connection.context.guest = guest;
         if (connection.context.clientId !== undefined) noteClient(connection.document, connection.context.clientId, guest);
       }
-      if ((level === "view") !== connection.readOnly) return closing(LEVEL_CHANGED, level === "view" ? "access changed to view only" : "access changed to edit");
+      if ((level !== "edit") !== connection.readOnly) return closing(LEVEL_CHANGED, level !== "edit" ? "access changed to view only" : "access changed to edit");
       return null;
     })();
     checking.set(connection, check);
@@ -371,8 +374,8 @@ export async function startPageServer(options: ServerOptions) {
       const seen = generation(claims.sub, documentName);
       const stamp = stampOf(claims.sub, documentName);
       const level = await access({ userId: claims.sub }, documentName);
-      if (level !== "edit" && level !== "view") throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
-      connectionConfig.readOnly = level === "view";
+      if (!opens(level)) throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
+      connectionConfig.readOnly = level !== "edit";
       const guest = await guestOf(claims.sub, documentName);
       return { userId: claims.sub, name: claims.name, exp: claims.exp, generation: seen, stamp, guest };
     },

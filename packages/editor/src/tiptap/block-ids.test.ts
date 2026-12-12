@@ -61,11 +61,11 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
-  it("doesn't touch ids while typing inside a block, or in a read-only editor", () => {
-    const { editor } = mount([para("", null)]);
+  it("doesn't touch ids while typing inside a block that has one, or in a read-only editor", () => {
+    const { editor } = mount([para("", "b_has"), para("", null)]);
     at(editor, 1);
     typeText(editor, "plain words");
-    expect(blockIds(editor)).toEqual([null]);
+    expect(blockIds(editor)).toEqual(["b_has", null]);
     const { editor: readOnly } = mount([para("x", "b_r"), para("y", "b_r2")], { editable: false });
     readOnly.commands.insertContentAt(0, para("dup", "b_r"));
     // A viewer never writes ids: the duplicate the command made is left for an editor to fix.
@@ -97,6 +97,33 @@ describe("edge cases", () => {
     at(editor, 9);
     editor.commands.splitBlock();
     expect(blockIds(editor)).toEqual(["b_taken", "b_split", "b_fresh"]);
+  });
+
+  it("gives an id to the block typed in when it has none, as a new page's first paragraph, and to every other then", () => {
+    const { editor, ydoc } = mount([para("", null), para("other", null)]);
+    at(editor, 1);
+    typeText(editor, "first words");
+    const ids = blockIds(editor);
+    expect(ids.every((id) => id !== null)).toBe(true);
+    expect(new Set(ids).size).toBe(2);
+    expect(() => yDocToDoc(ydoc)).not.toThrow();
+    // A remote edit, and a transaction that changes nothing, never count.
+    const fresh = mount([para("", null)]).editor;
+    const remote = fresh.state.tr.insertText("x", 1);
+    const syncKey = fresh.state.plugins.find((p) => (p as unknown as { key: string }).key.startsWith("y-sync"))!;
+    remote.setMeta(syncKey, { isChangeOrigin: true });
+    fresh.view.dispatch(remote);
+    expect(blockIds(fresh)).toEqual([null]);
+  });
+
+  it("finds the block without an id after several steps, and after a deletion at the end of the page", () => {
+    const { editor } = mount([para("abc", "b_a"), para("def", null)]);
+    const tr = editor.state.tr.insertText("1", 1).insertText("2", 7);
+    editor.view.dispatch(tr);
+    expect(blockIds(editor)[1]).not.toBeNull();
+    const { editor: end } = mount([para("abc", "b_x"), para("def", null)]);
+    end.view.dispatch(end.state.tr.delete(end.state.doc.content.size - 2, end.state.doc.content.size - 1));
+    expect(blockIds(end)[1]).not.toBeNull();
   });
 
   it("fills every missing id at once when a body with no ids is first edited", () => {

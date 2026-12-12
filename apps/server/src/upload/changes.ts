@@ -1,4 +1,4 @@
-import { ROLES, type Change, type Code, type Level, type Page, type PageKind, type Role } from "@workspace/access";
+import { LEVELS, ROLES, type Change, type Code, type Level, type Page, type PageKind, type Role } from "@workspace/access";
 import type { Op } from "./parse.ts";
 
 /**
@@ -167,8 +167,8 @@ function restated(op: Op, columns: Record<string, string>, allowed: ReadonlySet<
 }
 
 function level(value: unknown): Level {
-  if (value !== "view" && value !== "edit") throw invalid("a share is view or edit");
-  return value;
+  if (!(LEVELS as readonly unknown[]).includes(value)) throw invalid("a share is view, comment or edit");
+  return value as Level;
 }
 
 /**

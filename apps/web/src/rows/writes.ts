@@ -213,7 +213,7 @@ export function workspaceWrites(db: WriteDb, { now = Date.now, newId = randomId 
 }
 
 /** What a share lets someone do with a page and everything under it. */
-export type ShareLevel = "view" | "edit";
+export type ShareLevel = "view" | "comment" | "edit";
 
 /**
  * Shares (M2 PR 11b): a page shared with one person, the row `user_id:page_id`, as the server keys it. Setting a level

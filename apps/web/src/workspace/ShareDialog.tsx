@@ -26,8 +26,8 @@ export type ShareDialogProps = {
   links?: ReactNode;
 };
 
-const LEVEL_NAMES: Record<ShareLevel, string> = { view: "Can view", edit: "Can edit" };
-const LEVELS: readonly ShareLevel[] = ["view", "edit"];
+const LEVEL_NAMES: Record<ShareLevel, string> = { view: "Can view", comment: "Can comment", edit: "Can edit" };
+const LEVELS: readonly ShareLevel[] = ["view", "comment", "edit"];
 const shown = (title: string) => `“${title.trim() === "" ? "Untitled" : title}”`;
 
 /** A note for a share that no longer does anything: the person isn't a guest any more. */

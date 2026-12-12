@@ -57,7 +57,7 @@ describe("positive", () => {
     expect(dialog()).toBeTruthy();
     expect(screen.getByText(/Everyone in Studio except guests already sees and edits this page/)).toBeTruthy();
     expect(options(guest())).toEqual(["Gus", "Cy"]);
-    expect(options(access())).toEqual(["Can view", "Can edit"]);
+    expect(options(access())).toEqual(["Can view", "Can comment", "Can edit"]);
   });
 
   it("shares with the chosen guest at the chosen level", () => {

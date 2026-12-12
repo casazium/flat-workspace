@@ -12,7 +12,9 @@ import { ySyncPluginKey } from "@tiptap/y-tiptap";
  * comments (M5).
  *
  * Remote changes are left alone: they passed the gate, and every client renaming them at once would only churn.
- * Typing inside a block adds no block, so it skips the scan.
+ * Typing inside a block adds no block, so it skips the scan, unless the block it types in has no id: a new page's
+ * first paragraph comes from the schema, not from an edit, and comments need its id (M5 PR 1). That check looks only
+ * at the blocks around each edit.
  */
 export const blockIdsKey = new PluginKey("blockIds");
 
@@ -43,6 +45,27 @@ export function mayAddBlocks(tr: Transaction): boolean {
   return tr.steps.some((step) => (step instanceof ReplaceStep || step instanceof ReplaceAroundStep) && hasBlocks(step.slice.content));
 }
 
+/** Whether a local edit lands in a block without an id: the blocks around each changed range, in the new document. */
+export function editsBlockWithoutId(tr: Transaction): boolean {
+  if (!tr.docChanged || tr.getMeta(ySyncPluginKey)?.isChangeOrigin === true) return false;
+  const size = tr.doc.content.size;
+  let found = false;
+  tr.mapping.maps.forEach((map, index) => {
+    map.forEach((_oldStart, _oldEnd, newStart, newEnd) => {
+      if (found) return;
+      const later = tr.mapping.slice(index + 1);
+      for (const pos of [later.map(newStart, -1), later.map(newEnd, 1)]) {
+        const $pos = tr.doc.resolve(Math.min(Math.max(pos, 0), size));
+        for (let depth = $pos.depth; depth > 0; depth--) {
+          const node = $pos.node(depth);
+          if (hasId(node) && node.attrs["id"] === null) found = true;
+        }
+      }
+    });
+  });
+  return found;
+}
+
 export type BlockIdsOptions = { generate: () => string };
 
 export const BlockIds = Extension.create<BlockIdsOptions>({
@@ -59,7 +82,7 @@ export const BlockIds = Extension.create<BlockIdsOptions>({
       new Plugin({
         key: blockIdsKey,
         appendTransaction(transactions, oldState, state) {
-          if (!editor.isEditable || !transactions.some(mayAddBlocks)) return null;
+          if (!editor.isEditable || !transactions.some((tr) => mayAddBlocks(tr) || editsBlockWithoutId(tr))) return null;
           const missing: number[] = [];
           const where = new Map<string, number[]>();
           state.doc.descendants((node, pos) => {

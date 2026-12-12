@@ -1,5 +1,5 @@
 import { sortRows } from "./guest.ts";
-import type { GuestRow, Level, Page, Share } from "./types.ts";
+import { LEVELS, type GuestRow, type Level, type Page, type Share } from "./types.ts";
 import type { World } from "./view.ts";
 
 /**
@@ -21,7 +21,8 @@ export function oracleGuestRows(world: World): GuestRow[] {
     const here = new Map(inherited);
     for (const s of sharesOn.get(page.id) ?? []) {
       if (!guests.has(`${page.workspaceId}\u0000${s.userId}`)) continue;
-      if (s.level === "edit" || !here.has(s.userId)) here.set(s.userId, s.level);
+      const now = here.get(s.userId);
+      if (now === undefined || LEVELS.indexOf(s.level) > LEVELS.indexOf(now)) here.set(s.userId, s.level);
     }
     // A database's rows reach its guests with the database (M3 PR 6a), not as rows of their own.
     if (page.scope === "workspace" && page.kind !== "row") {

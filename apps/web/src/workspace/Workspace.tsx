@@ -22,6 +22,8 @@ import { memberAttachments } from "../attachments/source.ts";
 import { createImports, type Imports } from "../imports/client.ts";
 import { ImportScreen } from "../imports/ImportScreen.tsx";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
+import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
+import type { CommentWrites } from "../rows/comments.ts";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 import { describeUnsaved, unsavedReason } from "./unsaved.ts";
 
@@ -133,6 +135,8 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const [creating, setCreating] = useState<ReadonlySet<string>>(new Set());
   // The pages a guest may edit (M2 PR 11d); members edit every workspace page.
   const [editable, setEditable] = useState<ReadonlySet<string>>(new Set());
+  // The pages a guest may comment on (M5 PR 1); members comment on every page they see.
+  const [commentable, setCommentable] = useState<ReadonlySet<string>>(new Set());
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   // Signing out would delete this many changes that haven't reached the server; null when not asked.
   const [unsent, setUnsent] = useState<number | null>(null);
@@ -233,7 +237,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     if (rows === null || userId === null || workspaceId === null) return;
     let live = true;
     const read = async () => {
-      const [list, mine, people, gone, all, made, refused, everyone, mayEdit] = await Promise.all([
+      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
         rows.people(workspaceId),
@@ -243,6 +247,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
         rows.unsaved(),
         rows.members(workspaceId),
         rows.editable(workspaceId),
+        rows.commentable(workspaceId),
       ]);
       if (!live) return;
       const current = all.find((w) => w.id === workspaceId);
@@ -255,6 +260,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       setWorkspaces(all);
       setCreating(made);
       setEditable(mayEdit);
+      setCommentable(mayComment);
       setUnsaved(refused);
       refs.setMembers(people);
       if (gone !== null) setTrash(gone);
@@ -800,6 +806,19 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             }}
             {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: local.markUnsent } })}
             {...(open.kind === "database" ? { body: databaseBody(open) } : {})}
+            {...(rows === null || open.kind === "database"
+              ? {}
+              : {
+                  comments: {
+                    rows,
+                    workspaceId: load.me.workspace.id,
+                    me: load.me.user.id,
+                    mayComment: writer || commentable.has(open.id),
+                    moderator: open !== openPrivate && (load.role === "owner" || load.role === "admin"),
+                    nameOf,
+                    onError: fail,
+                  },
+                })}
             {...(open.kind === "row" && openRow !== null && openRow !== undefined
               ? {
                   above: (
@@ -978,11 +997,18 @@ type PageViewProps = {
   body?: ReactNode;
   /** What shows above the page's text: a row's database and properties. */
   above?: ReactNode;
+  /** The page's comments, beside its text (M5 PR 1); absent where the page has no text to comment on. */
+  comments?: PageComments;
   onRename: (title: string) => void;
   onTrash: () => void;
 };
-function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above }: PageViewProps) {
+/** What a page's comments need: the device's rows, who reads, and what they may do. */
+type PageComments = { rows: ThreadSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; onError: (message: string) => void };
+
+function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments }: PageViewProps) {
   const attachments = useMemo(() => memberAttachments(page.id), [page.id]);
+  const [editor, setEditor] = useState<CommentsPanelProps["editor"]>(null);
+  const [selected, setSelected] = useState<string | null>(null);
   const [title, setTitle] = useState(page.title);
   // A rename from elsewhere arrives through PowerSync; show it unless this field holds an edit of its own.
   const shown = useRef(page.title);
@@ -1030,8 +1056,40 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
           Saving the new page. Its text opens once the server has it, which needs a connection.
         </p>
       ) : (
-        <PageEditor pageId={page.id} connect={connect} refs={refs} openPage={openPage} onNoAccess={onNoAccess} attachments={attachments} {...(local === undefined ? {} : { local })} />
+        <div className={comments === undefined ? "page-body" : "page-body with-comments"}>
+          <PageEditor
+            pageId={page.id}
+            connect={connect}
+            refs={refs}
+            openPage={openPage}
+            onNoAccess={onNoAccess}
+            attachments={attachments}
+            {...(local === undefined ? {} : { local })}
+            {...(comments === undefined ? {} : { comments: { onEditor: setEditor, onSelect: setSelected } })}
+          />
+          {comments === undefined ? null : <PageCommentsPanel pageId={page.id} comments={comments} editor={editor} selected={selected} onSelected={setSelected} />}
+        </div>
       )}
     </article>
+  );
+}
+
+function PageCommentsPanel({ pageId, comments, editor, selected, onSelected }: { pageId: string; comments: PageComments; editor: CommentsPanelProps["editor"]; selected: string | null; onSelected: (id: string | null) => void }) {
+  const threads = useThreads(comments.rows, pageId);
+  return (
+    <CommentsPanel
+      pageId={pageId}
+      workspaceId={comments.workspaceId}
+      me={comments.me}
+      threads={threads}
+      writes={comments.rows.commentWrites}
+      editor={editor}
+      mayComment={comments.mayComment}
+      moderator={comments.moderator}
+      nameOf={comments.nameOf}
+      selected={selected}
+      onSelected={onSelected}
+      onError={comments.onError}
+    />
   );
 }

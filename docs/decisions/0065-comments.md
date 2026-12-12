@@ -1,0 +1,36 @@
+# 0065: Comments, the comment share level, and block ids for every edited block
+
+- Status: accepted
+- Date: 2026-12-11
+- Evidence: `packages/db/migrations/0021_comments.sql`; `powersync/sync-config.yaml`; `packages/access/src/comments.ts`, `pages.ts`, `types.ts`; `apps/server/src/upload/comments.ts`, `apply.ts`, `changes.ts`, `compaction.ts`; `apps/sync/src/server.ts`; `packages/editor/src/comment.ts`, `tiptap/comments.ts`, `tiptap/block-ids.ts`; `apps/web/src/rows/comments.ts`, `workspace/CommentsPanel.tsx`, `ShareDialog.tsx`; `apps/web/e2e/comments.spec.ts`
+- Plan: [M5](../design/m5-comments.md), PR 1 of 5 (comments)
+
+## Context
+
+The plan puts comments in Postgres as rows, outside the page body, anchored to a block id and, for a range, two Yjs relative positions. It adds a `comment` share level between view and edit, and lets every member comment on every page they can read. Guests see every thread on the pages shared with them (question 2). This PR builds that end to end. Notifications come in PR 2.
+
+## Decision
+
+- **Two tables.** `app.comment_thread` holds the anchor: `block_id`; `anchor_start` and `anchor_end`, both set for a range or both null for a whole block; a quote of at most 500 characters; and who resolved it and when. `app.comment` holds the replies: an author, a body of at most 200,000 bytes of JSON, and `edited_at`. Each row copies its page's workspace, section (`scope`) and Private owner, kept current by triggers when the page moves, as M3's database rows do. Deleting a page deletes its threads, and deleting a thread deletes its comments.
+- **A comment's body is our own small schema**, `commentSchema` in `packages/editor`: paragraphs of text, marks, mentions and line breaks, checked by `parseComment` with the page schema's node checks. A comment has at most 10,000 characters, counting a mention or a line break as one, and 200 paragraphs. It can't be empty. The panel writes plain text, one paragraph a line; mentions in comments come with PR 2.
+- **The `comment` level.** `page_share` and `guest_page` take `view`, `comment` or `edit`. `packages/access` ranks them in that order, so the highest level a guest holds on a page or an ancestor wins. `authorizeComment` lets someone write who has the comment level or above, or is a member, on a page they can read that isn't in the trash. Only an author edits their comment. An author deletes their own; owners and admins delete anyone's on workspace pages, never on someone's Private page. Deleting a thread needs the right to delete every comment in it. Deleting a thread's last comment deletes the thread.
+- **The page body is view only at the comment level.** The page service opens it read-only, as at view. A change between view and comment keeps the connection open; a change to or from edit closes it with 4430 so the page reopens at the new level.
+- **Writes go through `/api/sync/upload`,** in a savepoint after the page writes, like M3's database rows. The server sets `created_by`, `author_id`, `page_id`, `created_at` and the resolver itself, and ignores those columns as a device sends them back. A thread's anchor and a comment's thread never change after creation. A page holds at most 2,000 threads and a thread 500 comments; past that, `rejected:too_large`. Resolving an already resolved thread keeps the first resolver.
+- **Sync.** Members get a workspace's threads and comments in `member_workspaces`, and an owner their Private ones in `own_rows`. Guests get copies: `app.guest_comment_thread` and `app.guest_comment` hold one row per guest per thread or comment on a page in their `guest_page`. Triggers keep them in step with the comments, and with `guest_page` as shares come and go. They sync under the same client table names, so a device reads one table whoever it belongs to. Compaction rewrites them with the tables they copy.
+- **Anchors in the editor.** A range thread is placed by its two relative positions alone, through `@tiptap/y-tiptap`'s binding. It follows its text across concurrent edits, into a block a repair renamed, and nowhere once the text is deleted: the panel then lists the thread "On text that was removed", with its quote. A whole-block thread is placed by block id. Local typing maps the highlights through the edit; a remote change or a new list of threads places them all again. Placing 200 range threads on a 5,000-block page took about 43 ms (happy-dom, M-series Mac), under the plan's 50 ms.
+- **Repairs need no thread moves.** A repair keeps a duplicated block id on the first block and gives the copies new ids (decision 0007's follow-up). A whole-block thread stays on the block that had the id, and a range thread follows its text. The plan's "repairs moving block ids" is covered by that, so the page service doesn't rewrite threads.
+- **Every block that is typed in gets an id.** The block id plugin gave ids only when an edit added blocks. A new page's first paragraph comes from the schema, not from an edit, so it never got one, and a comment there had nothing to anchor to. Now a local edit landing in a block without an id runs the same scan. The check looks only at the blocks around each edited range, so typing in a block that has an id still skips the scan. Pages made before this get their first paragraph's id at the next edit; until then, a reader who can't edit sees "Select text in the page to comment on it." there.
+- **The panel** sits beside the page's text, and under it on screens narrower than 1,000 px. It lists open threads oldest first, each with its quote, comments, a reply box, and Resolve or Reopen, and resolved ones on asking. Clicking a highlight selects its thread, and clicking a thread's quote scrolls the page to it. Comment writes go to the device's rows first, with the reader as author, so a comment shows at once and offline, and reach the server through PowerSync's queue. Refused writes join "Couldn't save" by name ("Adding a comment", "Resolving a comment thread").
+- **The share dialog** offers "Can comment" between "Can view" and "Can edit".
+
+## Limitations
+
+- Guests' `guest_page` rows don't include a database's rows, so a guest doesn't see or write comments on row pages (M3 PR 6a gives them a database's rows as rows, not pages). Members do.
+- Editing a comment replaces its text with plain text, so marks in a body written elsewhere don't survive an edit. Nothing writes marks in comments yet.
+
+## Alternatives considered
+
+- **Comments in the Yjs document**, as marks or a side map. Rejected by the plan: comments would be in history, in every copy of the body, and readable by anyone with the body, including a link's viewers.
+- **Anchoring by block id and character offsets.** Offsets drift with every concurrent edit before the range; relative positions don't.
+- **Guests reading comments through a join on their shares** in the sync rules, instead of copies. PowerSync's streams can't join to another user's rows in a way that keeps buckets small (M2's decision on guest page copies), so comments follow the same copy pattern as pages.
+- **Giving ids to id-less blocks on the page service** when a body loads. That would fix every reader at once, but would write to bodies nobody edited. The editor's plugin already owns ids; extending its trigger is the smaller change.

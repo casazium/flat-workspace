@@ -42,6 +42,10 @@ streams:
       - SELECT id, database_id, workspace_id, cells, unconverted FROM app.row_values WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, database_id, workspace_id, property_id, from_row, to_row FROM app.relation_edge WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, property_id, source, language_version, base_rev, created_at FROM app.property_conflicts WHERE author_id = auth.user_id() AND scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      # Comments (M5 PR 1, migration 0021): threads and comments carry their page's workspace and section, as databases'
+      # tables do, so a workspace costs one parameter result however many there are.
+      - SELECT id, page_id, workspace_id, block_id, anchor_start, anchor_end, quote, resolved_at, resolved_by, created_by, created_at FROM app.comment_thread WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      - SELECT id, thread_id, page_id, workspace_id, author_id, body, edited_at, created_at FROM app.comment WHERE scope = 'workspace' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
 
   # Guests: their workspaces and the people in them they may see, which leaves out other guests (decision 7). Their
   # pages come from guest_page, below, never from page.
@@ -95,3 +99,9 @@ streams:
       # while they can read the database: these, in their Private section; those of workspace databases with the member
       # stream, and of shared ones with guest_databases. Losing access takes them off the device (decision 0052).
       - SELECT id, workspace_id, property_id, source, language_version, base_rev, created_at FROM app.property_conflicts WHERE author_id = auth.user_id() AND scope = 'private' AND owner_removed = false AND owner_id = auth.user_id()
+      # Comments on their Private pages, and copies of those on pages shared with them as a guest (migration 0021): one
+      # bucket however many pages, as guest_page is, landing in the same tables as a member's.
+      - SELECT id, page_id, workspace_id, block_id, anchor_start, anchor_end, quote, resolved_at, resolved_by, created_by, created_at FROM app.comment_thread WHERE scope = 'private' AND owner_removed = false AND owner_id = auth.user_id()
+      - SELECT id, thread_id, page_id, workspace_id, author_id, body, edited_at, created_at FROM app.comment WHERE scope = 'private' AND owner_removed = false AND owner_id = auth.user_id()
+      - SELECT thread_id AS id, page_id, workspace_id, block_id, anchor_start, anchor_end, quote, resolved_at, resolved_by, created_by, created_at FROM app.guest_comment_thread AS comment_thread WHERE user_id = auth.user_id()
+      - SELECT comment_id AS id, thread_id, page_id, workspace_id, author_id, body, edited_at, created_at FROM app.guest_comment AS comment WHERE user_id = auth.user_id()

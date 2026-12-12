@@ -59,6 +59,21 @@ export const TABLES = {
   property_conflicts: { workspace_id: column.text, property_id: column.text, source: column.text, language_version: column.integer, base_rev: column.integer, created_at: column.text },
   /** The server's graph status of a shared database's formulas and rollups, for guests only (M3 PR 6c, decision 0053). */
   formula_graph_status: { database_id: column.text, state: column.text, effective_version: column.integer, date_target: column.integer },
+  // Comments (M5 PR 1): a thread on a block of a page, its anchor (Yjs relative positions, base64) and the quoted text;
+  // a comment's body is our comment schema's JSON. A guest's copies arrive in these same tables.
+  comment_thread: {
+    page_id: column.text,
+    workspace_id: column.text,
+    block_id: column.text,
+    anchor_start: column.text,
+    anchor_end: column.text,
+    quote: column.text,
+    resolved_at: column.text,
+    resolved_by: column.text,
+    created_by: column.text,
+    created_at: column.text,
+  },
+  comment: { thread_id: column.text, page_id: column.text, workspace_id: column.text, author_id: column.text, body: column.text, edited_at: column.text, created_at: column.text },
 } as const;
 
 /**
@@ -107,6 +122,8 @@ const OPTIONS = {
   relation_edge: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_database: ["database_id"], by_from: ["from_row"], by_to: ["to_row"] } },
   property_conflicts: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_property: ["property_id"] } },
   formula_graph_status: { indexes: { by_database: ["database_id"] } },
+  comment_thread: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_page: ["page_id", "created_at"] } },
+  comment: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_thread: ["thread_id", "created_at"], by_page: ["page_id"] } },
   unsaved: { localOnly: true },
   formula_chain: { localOnly: true },
 } as const;

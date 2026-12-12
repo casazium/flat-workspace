@@ -87,18 +87,26 @@ function describeDatabase(u: Unsaved): string {
   }
 }
 
+const LETTING = { edit: "edit", comment: "comment on", view: "only view" } as const;
+
 export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | undefined, nameOf: (userId: string) => string | undefined = () => undefined): string {
   if (u.table === "guest_page") return describeUnsaved(asPage(u), titleOf, nameOf);
   if (DATABASE_TABLES.has(u.table)) return describeDatabase(u);
+  if (u.table === "comment_thread") {
+    if (u.op === "PUT") return "Starting a comment thread";
+    if (u.op === "DELETE") return "Deleting a comment thread";
+    return "resolved_at" in u.data ? (u.data["resolved_at"] === null ? "Reopening a comment thread" : "Resolving a comment thread") : "A change to a comment thread";
+  }
+  if (u.table === "comment") return u.op === "PUT" ? "Adding a comment" : u.op === "DELETE" ? "Deleting a comment" : "Editing a comment";
   const who = u.table === "workspace_member" || u.table === "page_share" ? nameOf(personOf(u.rowId)) : undefined;
   const person = who === undefined || who.trim() === "" ? "someone" : who;
   if (u.table === "page_share") {
     const known = titleOf(pageOfShare(u.rowId));
     const page = known === undefined ? "a page" : quoted(known);
     if (u.op === "DELETE") return `Stopping sharing ${page} with ${person}`;
-    const level = u.data["level"] === "edit" ? "edit" : u.data["level"] === "view" ? "view" : null;
-    if (level === null) return `A change to sharing ${page}`;
-    return u.op === "PUT" ? `Sharing ${page} with ${person} (can ${level})` : `Letting ${person} ${level === "edit" ? "edit" : "only view"} ${page}`;
+    const level = u.data["level"];
+    if (level !== "edit" && level !== "comment" && level !== "view") return `A change to sharing ${page}`;
+    return u.op === "PUT" ? `Sharing ${page} with ${person} (can ${level})` : `Letting ${person} ${LETTING[level]} ${page}`;
   }
   if (u.table === "workspace_member") {
     if (u.op === "DELETE") return `Removing ${person} from the workspace`;
