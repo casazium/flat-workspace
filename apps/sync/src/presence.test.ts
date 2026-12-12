@@ -30,6 +30,7 @@ afterEach(async () => {
 async function start(userless: string[] = []): Promise<void> {
   received = [];
   server = await startPageServer({
+    address: "127.0.0.1",
     pool,
     tokenSecret: DEV_SECRET,
     access: () => "edit",

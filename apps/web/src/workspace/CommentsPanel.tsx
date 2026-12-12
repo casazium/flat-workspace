@@ -1,7 +1,8 @@
-import { commentFromText, parseComment } from "@workspace/editor";
+import { commentFromText, commentMentions, commentToText, parseComment } from "@workspace/editor";
 import { anchorFromSelection, commentsState, setActiveThread, setThreads, type NewAnchor } from "@workspace/editor/tiptap";
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { CommentWrites, Thread } from "../rows/comments.ts";
+import { editDraft, EMPTY_DRAFT, pickPerson, queryAt, suggestPeople, type Draft, type Person } from "./commentDraft.ts";
 import type { mountEditor } from "@workspace/editor/tiptap";
 
 type Editor = ReturnType<typeof mountEditor>;
@@ -30,7 +31,14 @@ export type CommentsPanelProps = {
   selected: string | null;
   onSelected: (threadId: string | null) => void;
   onError: (message: string) => void;
+  /** Who a comment may mention (M5 PR 2). */
+  people?: readonly Person[];
+  /** Told who a comment just sent newly mentions. */
+  onMentioned?: (userIds: string[]) => void;
+  /** A thread to open once it is here: the one a notification is about. */
+  focus?: string | null;
 };
+const NOBODY: readonly Person[] = [];
 
 const when = (at: string) => {
   const date = new Date(at);
@@ -66,24 +74,25 @@ export function useThreads(source: ThreadSource, pageId: string): Thread[] {
 /** A comment's text, a line for each paragraph, mentions as `@` and a name; null for a body that isn't a comment. */
 export function bodyText(body: object | null, nameOf: (userId: string) => string | undefined): string | null {
   if (body === null) return null;
-  let doc;
+  return draftOf(body, nameOf)?.text ?? null;
+}
+
+/** A comment as a draft to show or edit, its mentions marked; null for a body that isn't a comment. */
+function draftOf(body: object | null, nameOf: (userId: string) => string | undefined): Draft | null {
+  if (body === null) return null;
   try {
-    doc = parseComment(body);
+    return commentToText(parseComment(body), (_kind, id) => nameOf(id) ?? "someone");
   } catch {
     return null;
   }
-  const lines: string[] = [];
-  doc.forEach((paragraph) => {
-    let line = "";
-    paragraph.forEach((node) => {
-      if (node.isText) line += node.text as string;
-      else if (node.type.name === "mention") line += `@${nameOf(String(node.attrs["targetId"])) ?? "someone"}`;
-      else line += "\n";
-    });
-    lines.push(line);
-  });
-  return lines.join("\n");
 }
+const mentionsOf = (body: object | null): string[] => {
+  try {
+    return commentMentions(parseComment(body));
+  } catch {
+    return [];
+  }
+};
 
 /** The ids of the threads whose text is gone from the page, as one string so a re-render can tell when it changes. */
 const unplacedOf = (editor: Editor | null): string => {
@@ -93,7 +102,7 @@ const unplacedOf = (editor: Editor | null): string => {
   return gone.sort().join(" ");
 };
 
-export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor, mayComment, moderator, nameOf, selected, onSelected, onError }: CommentsPanelProps) {
+export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor, mayComment, moderator, nameOf, selected, onSelected, onError, people = NOBODY, onMentioned = () => {}, focus = null }: CommentsPanelProps) {
   const [showResolved, setShowResolved] = useState(false);
   const [anchor, setAnchor] = useState<NewAnchor | null>(null);
   const [hint, setHint] = useState<string | null>(null);
@@ -143,6 +152,26 @@ export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor
     (dom instanceof Element ? dom : dom.parentElement)?.scrollIntoView({ block: "center" });
   };
 
+  // A notification's thread, opened once: when it and the page's text are both here.
+  const focused = useRef<string | null>(null);
+  const toFocus = focus === null ? undefined : threads.find((t) => t.id === focus);
+  useEffect(() => {
+    if (toFocus === undefined || focused.current === toFocus.id) return;
+    if (toFocus.resolvedAt !== null) setShowResolved(true);
+    choose(toFocus);
+    if (editor !== null) focused.current = toFocus.id;
+  }, [toFocus?.id, editor]);
+  // Its card may appear only after that, when it was resolved and the resolved ones weren't shown.
+  useEffect(() => {
+    if (selected !== null) list.current?.querySelector(`[data-thread="${CSS.escape(selected)}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [showResolved]);
+
+  const send = async (draft: Draft, write: (body: object) => Promise<unknown>, before: readonly string[] = []) => {
+    const doc = commentFromText(draft.text, draft.mentions);
+    await write(doc.toJSON() as object);
+    const added = commentMentions(doc).filter((id) => !before.includes(id));
+    if (added.length > 0) onMentioned(added);
+  };
   const shown = [...open, ...(showResolved ? resolved : [])];
   return (
     <aside className="comments" aria-label="Comments">
@@ -165,11 +194,14 @@ export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor
           label={anchor.quote.trim() === "" ? "New comment" : `New comment on ${quoted(anchor.quote)}`}
           submit="Comment"
           onCancel={() => setAnchor(null)}
-          onSubmit={async (text) => {
-            const id = await writes.start(pageId, workspaceId, anchor, commentFromText(text).toJSON(), me);
-            setAnchor(null);
-            onSelected(id);
-          }}
+          onSubmit={(draft) =>
+            send(draft, async (body) => {
+              const id = await writes.start(pageId, workspaceId, anchor, body, me);
+              setAnchor(null);
+              onSelected(id);
+            })
+          }
+          people={people}
           onError={onError}
         />
       )}
@@ -193,13 +225,13 @@ export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor
                 </button>
                 <ol className="thread-comments">
                   {t.comments.map((c) => (
-                    <CommentItem key={c.id} comment={c} me={me} moderator={moderator} nameOf={nameOf} writes={writes} onError={onError} />
+                    <CommentItem key={c.id} comment={c} me={me} moderator={moderator} nameOf={nameOf} writes={writes} people={people} send={send} onError={onError} />
                   ))}
                 </ol>
                 {mayComment ? (
                   <div className="thread-actions">
                     {t.resolvedAt === null ? (
-                      <Composer label="Reply" submit="Reply" compact onSubmit={async (text) => void (await writes.reply(t.id, commentFromText(text).toJSON(), me))} onError={onError} />
+                      <Composer label="Reply" submit="Reply" compact people={people} onSubmit={(draft) => send(draft, (body) => writes.reply(t.id, body, me))} onError={onError} />
                     ) : null}
                     <button type="button" className="link" onClick={act(() => writes.resolve(t.id, t.resolvedAt === null))}>
                       {t.resolvedAt === null ? "Resolve" : "Reopen"}
@@ -220,9 +252,9 @@ export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor
   );
 }
 
-type CommentItemProps = { comment: Thread["comments"][number]; me: string; moderator: boolean; nameOf: (userId: string) => string | undefined; writes: CommentWrites; onError: (message: string) => void };
+type CommentItemProps = { comment: Thread["comments"][number]; me: string; moderator: boolean; nameOf: (userId: string) => string | undefined; writes: CommentWrites; people: readonly Person[]; send: (draft: Draft, write: (body: object) => Promise<unknown>, before?: readonly string[]) => Promise<void>; onError: (message: string) => void };
 
-function CommentItem({ comment, me, moderator, nameOf, writes, onError }: CommentItemProps) {
+function CommentItem({ comment, me, moderator, nameOf, writes, people, send, onError }: CommentItemProps) {
   const [editing, setEditing] = useState(false);
   const mine = comment.authorId === me;
   const text = bodyText(comment.body, nameOf);
@@ -237,10 +269,11 @@ function CommentItem({ comment, me, moderator, nameOf, writes, onError }: Commen
         <Composer
           label="Edit comment"
           submit="Save"
-          initial={text ?? ""}
+          initial={draftOf(comment.body, nameOf) ?? EMPTY_DRAFT}
+          people={people}
           onCancel={() => setEditing(false)}
           onSubmit={async (next) => {
-            await writes.edit(comment.id, commentFromText(next).toJSON());
+            await send(next, (body) => writes.edit(comment.id, body), mentionsOf(comment.body));
             setEditing(false);
           }}
           onError={onError}
@@ -269,42 +302,94 @@ function CommentItem({ comment, me, moderator, nameOf, writes, onError }: Commen
 type ComposerProps = {
   label: string;
   submit: string;
-  initial?: string;
+  initial?: Draft;
   compact?: boolean;
-  onSubmit: (text: string) => Promise<void>;
+  /** Who "@" offers. */
+  people?: readonly Person[];
+  onSubmit: (draft: Draft) => Promise<void>;
   onCancel?: () => void;
   onError: (message: string) => void;
 };
 
-/** A comment's text box: plain text, one paragraph a line. Empty text isn't sent. */
-export function Composer({ label, submit, initial = "", compact = false, onSubmit, onCancel, onError }: ComposerProps) {
-  const [text, setText] = useState(initial);
+/**
+ * A comment's text box: plain text, one paragraph a line, where "@" lists the people to mention as it does in a page.
+ * Empty text isn't sent.
+ */
+export function Composer({ label, submit, initial = EMPTY_DRAFT, compact = false, people = NOBODY, onSubmit, onCancel, onError }: ComposerProps) {
+  const [draft, setDraft] = useState(initial);
   const [busy, setBusy] = useState(false);
-  const send = (e: FormEvent) => {
+  const [caret, setCaret] = useState<number | null>(null);
+  const [index, setIndex] = useState(0);
+  // Where the list was closed with Escape; it stays closed while that "@" is typed on.
+  const [closed, setClosed] = useState<number | null>(null);
+  const box = useRef<HTMLTextAreaElement>(null);
+  const at = caret === null ? null : queryAt(draft, caret);
+  const found = at === null || at.from === closed ? [] : suggestPeople(people, at.query);
+  const chosen = Math.min(index, found.length - 1);
+  const send = (e: FormEvent | KeyboardEvent) => {
     e.preventDefault();
-    if (text.trim() === "" || busy) return;
+    if (draft.text.trim() === "" || busy) return;
     setBusy(true);
-    void onSubmit(text)
-      .then(() => setText(""))
+    void onSubmit(draft)
+      .then(() => setDraft(EMPTY_DRAFT))
       .catch((error: unknown) => onError(error instanceof Error ? error.message : String(error)))
       .finally(() => setBusy(false));
+  };
+  const pick = (person: Person) => {
+    if (at === null) return;
+    const next = pickPerson(draft, at, person);
+    setDraft(next.draft);
+    setCaret(null);
+    // The text box holds the new text only after it renders.
+    requestAnimationFrame(() => {
+      box.current?.focus();
+      box.current?.setSelectionRange(next.caret, next.caret);
+    });
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) return send(e);
+    if (found.length > 0 && at !== null && !e.nativeEvent.isComposing) {
+      const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+      if (step !== 0 || e.key === "Enter" || e.key === "Tab" || e.key === "Escape") e.preventDefault();
+      if (step !== 0) return setIndex((chosen + step + found.length) % found.length);
+      if (e.key === "Enter" || e.key === "Tab") return pick(found[chosen]!);
+      if (e.key === "Escape") return setClosed(at.from);
+    }
+    if (e.key === "Escape") onCancel?.();
   };
   return (
     <form className={compact ? "composer compact" : "composer"} onSubmit={send}>
       <textarea
+        ref={box}
         aria-label={label}
         placeholder={label}
-        value={text}
+        value={draft.text}
         rows={compact ? 1 : 3}
         maxLength={10_000}
         autoFocus={!compact}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) send(e);
-          if (e.key === "Escape") onCancel?.();
+        onChange={(e) => {
+          const { value, selectionStart } = e.target;
+          const next = editDraft(draft, value, selectionStart);
+          setDraft(next);
+          setCaret(selectionStart);
+          setIndex(0);
+          if (queryAt(next, selectionStart)?.from !== closed) setClosed(null);
         }}
+        onSelect={(e) => setCaret(e.currentTarget.selectionStart === e.currentTarget.selectionEnd ? e.currentTarget.selectionStart : null)}
+        onBlur={() => setCaret(null)}
+        onKeyDown={onKeyDown}
       />
-      <button type="submit" disabled={text.trim() === "" || busy}>
+      {found.length === 0 ? null : (
+        <ul className="people" role="listbox" aria-label="Mention">
+          {found.map((p, i) => (
+            // Pressing a name mustn't take the caret from the text before it is read.
+            <li key={p.id} role="option" aria-selected={i === chosen} onMouseDown={(e) => e.preventDefault()} onMouseEnter={() => setIndex(i)} onClick={() => pick(p)}>
+              {p.name}
+            </li>
+          ))}
+        </ul>
+      )}
+      <button type="submit" disabled={draft.text.trim() === "" || busy}>
         {submit}
       </button>
       {onCancel === undefined ? null : (

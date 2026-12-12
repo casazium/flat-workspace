@@ -18,7 +18,7 @@ afterAll(() => db.drop());
 beforeEach(async () => {
   vi.spyOn(console, "error").mockImplementation(() => {});
   socketIds.clear();
-  server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: () => "edit", extensions: [{ connected: async ({ socketId }) => void socketIds.add(socketId) }] });
+  server = await startPageServer({ address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: () => "edit", extensions: [{ connected: async ({ socketId }) => void socketIds.add(socketId) }] });
 });
 afterEach(async () => {
   for (const s of sockets.splice(0)) s.destroy();

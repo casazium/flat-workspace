@@ -67,7 +67,7 @@ afterEach(async () => {
   server = null;
 });
 async function start(): Promise<PageServer> {
-  server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: () => "edit", isGuest: memberIsGuest(pool), retryBaseMs: 5, listenRetryMs: 50 });
+  server = await startPageServer({ address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: () => "edit", isGuest: memberIsGuest(pool), retryBaseMs: 5, listenRetryMs: 50 });
   return server;
 }
 function open(user: string, page: string): PageHandle {

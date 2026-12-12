@@ -83,12 +83,16 @@ export type PageEditorProps = {
   attachments?: AttachmentSource;
   /** The page's comments (M5 PR 1): told of the editor as it mounts and goes, and of a highlight clicked in the page. */
   comments?: { onEditor: (editor: Editor | null) => void; onSelect: (threadId: string) => void };
+  /** Told of each person picked from the "@" list (M5 PR 2). */
+  onMention?: (userId: string) => void;
 };
 
 const NO_REFS = new RefStore();
 const isOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
 
-export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels, attachments, comments }: PageEditorProps) {
+export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels, attachments, comments, onMention }: PageEditorProps) {
+  const mentionHook = useRef(onMention);
+  mentionHook.current = onMention;
   const commentHooks = useRef(comments);
   commentHooks.current = comments;
   const noAccess = useRef(onNoAccess);
@@ -163,7 +167,15 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
             element: host.current,
             ydoc: doc,
             extensions: [
-              ...editingExtensions({ refs, openPage: (id) => opener.current(id), partial: {}, ...(source === undefined ? {} : { attachments: source }) }),
+              ...editingExtensions({
+                refs,
+                openPage: (id) => opener.current(id),
+                partial: {},
+                onMention: (item) => {
+                  if (item.kind === "user") mentionHook.current?.(item.targetId);
+                },
+                ...(source === undefined ? {} : { attachments: source }),
+              }),
               Comments.configure({ onSelect: (id) => commentHooks.current?.onSelect(id) }),
             ],
           }),

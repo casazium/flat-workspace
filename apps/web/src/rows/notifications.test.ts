@@ -1,0 +1,96 @@
+import { describe, expect, it } from "vitest";
+import { MARK_BATCH, notificationWrites } from "./notifications.ts";
+import { sqliteRows, type FakeRows } from "./testing.ts";
+
+function setup() {
+  const rows = sqliteRows();
+  const page = (id: string, over = {}) => rows.put("page", { id, workspace_id: "w_1", scope: "workspace", kind: "page", title: `T ${id}`, trashed_at: null, ...over });
+  page("p_1");
+  return { rows, page };
+}
+let n = 0;
+const note = (rows: FakeRows, over: Record<string, string | null> = {}) => {
+  const id = over["id"] ?? `n_${++n}`;
+  rows.put("notification", { workspace_id: "w_1", page_id: "p_1", kind: "reply", thread_id: "t_1", block_id: "b_1", actor_id: "u_b", excerpt: "Hi", created_at: "2026-12-12T10:00:00Z", read_at: null, ...over, id });
+  return id;
+};
+const ids = async (rows: FakeRows) => (await rows.notifications("w_1")).map((x) => x.id);
+
+describe("positive", () => {
+  it("reads a workspace's notifications, newest first, with their page's title", async () => {
+    const { rows } = setup();
+    note(rows, { id: "old", created_at: "2026-12-12T09:00:00Z", read_at: "2026-12-12T09:30:00Z" });
+    note(rows, { id: "new" });
+    note(rows, { id: "elsewhere", workspace_id: "w_2" });
+    const list = await rows.notifications("w_1");
+    expect(list[0]).toEqual({ id: "new", kind: "reply", pageId: "p_1", title: "T p_1", threadId: "t_1", blockId: "b_1", actorId: "u_b", excerpt: "Hi", createdAt: "2026-12-12T10:00:00Z", read: false });
+    expect(list.map((x) => [x.id, x.read])).toEqual([["new", false], ["old", true]]);
+  });
+
+  it("marks notifications read and unread, each change queued", async () => {
+    const { rows } = setup();
+    note(rows, { id: "a" });
+    note(rows, { id: "b" });
+    await rows.notificationWrites.mark(["a", "b"], true);
+    expect((await rows.notifications("w_1")).every((x) => x.read)).toBe(true);
+    await rows.notificationWrites.mark(["a"], false);
+    expect(rows.queue).toEqual(["a", "b", "a"].map((id) => ({ op: "PATCH", table: "notification", id })));
+    expect((await rows.notifications("w_1")).find((x) => x.id === "a")!.read).toBe(false);
+  });
+
+  it("titles a guest's from their own row of the page", async () => {
+    const { rows } = setup();
+    rows.put("guest_page", { id: "u:p_g", page_id: "p_g", workspace_id: "w_1", title: "Shared", trashed_at: null });
+    note(rows, { page_id: "p_g" });
+    expect((await rows.notifications("w_1")).map((x) => x.title)).toEqual(["Shared"]);
+  });
+});
+
+describe("negative", () => {
+  it("leaves out ones whose page is in the trash or not on the device, and kinds it doesn't know", async () => {
+    const { rows, page } = setup();
+    page("p_t", { trashed_at: "2026-12-12" });
+    rows.put("guest_page", { id: "u:p_gt", page_id: "p_gt", workspace_id: "w_1", title: "x", trashed_at: "2026-12-12" });
+    for (const page_id of ["p_t", "p_gt", "p_none"]) note(rows, { page_id });
+    note(rows, { kind: "birthday" });
+    expect(await ids(rows)).toEqual([]);
+    page("p_t", { trashed_at: null });
+    expect(await ids(rows)).toHaveLength(1);
+  });
+
+  it("queues nothing for one already marked, or gone", async () => {
+    const { rows } = setup();
+    note(rows, { id: "a", read_at: "2026-12-12T09:30:00Z" });
+    await rows.notificationWrites.mark(["a", "gone"], true);
+    await rows.notificationWrites.mark([], true);
+    expect(rows.queue).toEqual([]);
+  });
+});
+
+describe("edge cases", () => {
+  it("marks many in batches the server takes", async () => {
+    const { rows } = setup();
+    const many = Array.from({ length: MARK_BATCH + 1 }, (_, i) => `m_${i}`);
+    rows.batch(() => many.forEach((id) => note(rows, { id })));
+    const sizes: number[] = [];
+    const writes = notificationWrites({
+      writeTransaction: async (work) => {
+        let size = 0;
+        const result = await work({ getAll: async <T,>() => [{ read: 0 }] as T[], execute: async () => void size++ });
+        sizes.push(size);
+        return result;
+      },
+    });
+    await writes.mark(many, true);
+    expect(sizes).toEqual([MARK_BATCH, 1]);
+    await rows.notificationWrites.mark(many, true);
+    expect(rows.queue).toHaveLength(MARK_BATCH + 1);
+  });
+
+  it("gives an untitled page and a missing excerpt as empty", async () => {
+    const { rows, page } = setup();
+    page("p_1", { title: null });
+    note(rows, { excerpt: null });
+    expect((await rows.notifications("w_1"))[0]).toMatchObject({ title: "", excerpt: "" });
+  });
+});

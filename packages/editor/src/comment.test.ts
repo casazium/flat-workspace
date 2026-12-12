@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { commentFromText, commentLength, commentMentions, commentSchema, commentText, MAX_COMMENT_CHARS, MAX_COMMENT_PARAGRAPHS, parseComment } from "./comment.ts";
+import { commentFromText, commentLength, commentMentions, commentSchema, commentText, commentToText, MAX_COMMENT_CHARS, MAX_COMMENT_PARAGRAPHS, parseComment } from "./comment.ts";
 import { DocumentError } from "./validate.ts";
 
 const p = (...content: object[]) => ({ type: "paragraph", content });
@@ -23,6 +23,19 @@ describe("positive", () => {
 
   it("counts mentions and breaks as one character each", () => {
     expect(commentLength(parseComment(doc(p(text("ab"), mention("u_a"), { type: "hardBreak" }, text("c")))))).toBe(5);
+  });
+
+  it("turns stretches of plain text into mentions, and a comment back into them", () => {
+    const draft = "Ask @Ada Lovelace\nand @Bo, @Bo";
+    const mentions = [
+      { from: 4, to: 17, kind: "user" as const, targetId: "u_ada" },
+      { from: 22, to: 25, kind: "user" as const, targetId: "u_bo" },
+      { from: 27, to: 30, kind: "user" as const, targetId: "u_other_bo" },
+    ];
+    const made = commentFromText(draft, mentions);
+    expect(parseComment(made.toJSON()).toJSON()).toEqual(doc(p(text("Ask "), mention("u_ada")), p(text("and "), mention("u_bo"), text(", "), mention("u_other_bo"))));
+    const names: Record<string, string> = { u_ada: "Ada Lovelace", u_bo: "Bo", u_other_bo: "Bo" };
+    expect(commentToText(made, (_k, id) => names[id]!)).toEqual({ text: draft, mentions });
   });
 
   it("makes a comment from plain text, a paragraph per line", () => {
@@ -64,6 +77,21 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("keeps as text a mention over two lines, an empty one, or one inside another", () => {
+    const at = (from: number, to: number) => ({ from, to, kind: "user" as const, targetId: "u_a" });
+    expect(commentMentions(commentFromText("ab\ncd", [at(1, 4)]))).toEqual([]);
+    expect(commentFromText("ab\ncd", [at(1, 4)]).textContent).toBe("abcd");
+    expect(commentMentions(commentFromText("abcd", [at(1, 1), at(0, 99)]))).toEqual([]);
+    const twice = commentFromText("abcd", [at(0, 3), { ...at(1, 4), targetId: "u_b" }]);
+    expect([commentMentions(twice), twice.textContent]).toEqual([["u_a"], "d"]);
+  });
+
+  it("places mentions after lines that end in \\r\\n or \\r, and reads a line break as a line", () => {
+    expect(commentMentions(commentFromText("a\r\n@B", [{ from: 3, to: 5, kind: "user", targetId: "u_b" }]))).toEqual(["u_b"]);
+    expect(commentMentions(commentFromText("a\r@B", [{ from: 2, to: 4, kind: "user", targetId: "u_b" }]))).toEqual(["u_b"]);
+    expect(commentToText(parseComment(doc(p(text("a"), { type: "hardBreak" }, mention("p_1", "page")))), (k, id) => `${k} ${id}`)).toEqual({ text: "a\n@page p_1", mentions: [{ from: 2, to: 11, kind: "page", targetId: "p_1" }] });
+  });
+
   it("takes exactly MAX_COMMENT_CHARS characters and refuses one more", () => {
     expect(commentLength(parseComment(doc(p(text("x".repeat(MAX_COMMENT_CHARS))))))).toBe(MAX_COMMENT_CHARS);
     expect(() => parseComment(doc(p(text("x".repeat(MAX_COMMENT_CHARS - 1)), mention("u_a"), text("y"))))).toThrow(/at most/);

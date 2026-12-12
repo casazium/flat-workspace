@@ -29,7 +29,7 @@ afterEach(async () => {
 afterAll(() => db.drop());
 
 async function serve(options: Partial<ServerOptions> = {}): Promise<PageServer> {
-  const server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: memberAccess(pool), linkAccess: linkViewAccess(pool), retryBaseMs: 5, listenRetryMs: 50, ...options });
+  const server = await startPageServer({ address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: memberAccess(pool), linkAccess: linkViewAccess(pool), retryBaseMs: 5, listenRetryMs: 50, ...options });
   servers.push(server);
   return server;
 }
@@ -178,7 +178,7 @@ describe("negative", () => {
 
   it("refuses link tokens where links aren't served, signed with another secret, or passed off as a person's", async () => {
     const { owner, top, link } = await linked();
-    const plain = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: memberAccess(pool) });
+    const plain = await startPageServer({ address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: memberAccess(pool) });
     servers.push(plain);
     expect((await denied(plain, top, linkToken(link))).reason).toMatch(/^4401/);
     const server = await serve();

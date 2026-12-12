@@ -8,6 +8,9 @@ import type pg from "pg";
  * bodies with it, and the API serves attachments with it (M4 PR 1), so both decide the same way.
  */
 
+/** A pool, or a client in a transaction. */
+export type Queryable = Pick<pg.ClientBase, "query">;
+
 /** Deeper than any real tree; a longer chain means a cycle the server failed to prevent, and stops the walk. */
 export const MAX_DEPTH = 1_000;
 
@@ -25,7 +28,7 @@ type PageRow = {
 };
 
 /** The page and its ancestors, nearest first, as `packages/access` reads them; empty if the page doesn't exist. */
-async function pageChain(pool: pg.Pool, pageId: string): Promise<Page[]> {
+async function pageChain(pool: Queryable, pageId: string): Promise<Page[]> {
   const chain = await pool.query<PageRow>(
     `WITH RECURSIVE up (id, workspace_id, scope, owner_id, created_by, parent_id, title, icon, sort_key, trashed_at, depth) AS (
        SELECT id, workspace_id, scope, owner_id, created_by, parent_id, title, icon, sort_key, trashed_at, 1 FROM app.page WHERE id = $1
@@ -55,7 +58,8 @@ async function pageChain(pool: pg.Pool, pageId: string): Promise<Page[]> {
     }));
 }
 
-export async function loadPageAccess(pool: pg.Pool, userId: string, pageId: string): Promise<Access> {
+/** `pool` may be one client, so the answer can be read inside a transaction that holds the workspace's access lock. */
+export async function loadPageAccess(pool: Queryable, userId: string, pageId: string): Promise<Access> {
   const pages = await pageChain(pool, pageId);
   const page = pages[0];
   if (page === undefined) return "none";

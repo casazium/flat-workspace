@@ -150,6 +150,70 @@ describe("positive", () => {
   });
 });
 
+describe("mentions in comments", () => {
+  const PEOPLE = [
+    { id: "u_bo", name: "Bo" },
+    { id: "u_bob", name: "Bob" },
+    { id: "u_cy", name: "Cy" },
+  ];
+  const type = (box: HTMLElement, value: string, at = value.length) => fireEvent.change(box, { target: { value, selectionStart: at, selectionEnd: at } });
+  async function replying() {
+    const rows = sqliteRows();
+    await rows.commentWrites.start("p_1", "w_1", { blockId: "b_1", start: null, end: null, quote: "quick" }, body("First"), "u_me");
+    const told: string[][] = [];
+    setup({ people: PEOPLE, onMentioned: (ids) => told.push(ids) }, rows);
+    const box = (await screen.findByLabelText("Reply")) as HTMLTextAreaElement;
+    return { rows, told, box, sent: async () => (await rows.threads("p_1"))[0]!.comments.map((c) => c.body as { content: Array<{ content: unknown[] }> }) };
+  }
+
+  it("lists people for @, picks with the keyboard, and sends a mention", async () => {
+    const { box, told, sent } = await replying();
+    type(box, "Hi @b");
+    expect(screen.getAllByRole("option").map((o) => [o.textContent, o.getAttribute("aria-selected")])).toEqual([["Bo", "true"], ["Bob", "false"]]);
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "ArrowDown" });
+    fireEvent.keyDown(box, { key: "ArrowUp" });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(box.value).toBe("Hi @Bob ");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+    await waitFor(() => expect(told).toEqual([["u_bob"]]));
+    expect((await sent()).at(-1)!.content[0]!.content).toEqual([{ type: "text", text: "Hi " }, { type: "mention", attrs: { kind: "user", targetId: "u_bob" } }, { type: "text", text: " " }]);
+  });
+
+  it("sends a typed name as text, tells nobody, and closes the list on Escape without giving up the comment", async () => {
+    const { box, told, sent } = await replying();
+    type(box, "@Bo");
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    type(box, "@Bob");
+    expect(screen.queryByRole("listbox")).toBeNull();
+    type(box, "@Bob and @c");
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Cy"]);
+    fireEvent.blur(box);
+    expect(screen.queryByRole("listbox")).toBeNull();
+    fireEvent.submit(box.closest("form")!);
+    await waitFor(async () => expect(await sent()).toHaveLength(2));
+    expect(told).toEqual([]);
+  });
+
+  it("keeps a comment's mentions when it is edited, and tells of only the people added", async () => {
+    const { box, told, sent } = await replying();
+    type(box, "@bo");
+    fireEvent.click(screen.getByRole("option", { name: "Bo" }));
+    fireEvent.submit(box.closest("form")!);
+    await screen.findByText("@Bo", { exact: false });
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit" }).at(-1)!);
+    const edit = screen.getByLabelText("Edit comment") as HTMLTextAreaElement;
+    expect(edit.value).toBe("@Bo ");
+    type(edit, "@Bo and @c");
+    fireEvent.keyDown(edit, { key: "Tab" });
+    fireEvent.submit(edit.closest("form")!);
+    await waitFor(() => expect(told).toEqual([["u_bo"], ["u_cy"]]));
+    expect(JSON.stringify((await sent()).at(-1))).toContain("u_bo");
+  });
+});
+
 describe("negative", () => {
   it("shows no Comment, Reply or Resolve to someone who may only view", async () => {
     const rows = sqliteRows();

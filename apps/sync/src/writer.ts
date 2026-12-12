@@ -3,13 +3,20 @@ import { Fenced, PageNotFound } from "./store.ts";
 
 /**
  * Per-page writer (design 1.4). Every live-document update is queued with the gate's accept number; one
- * insert is in flight at a time, and updates queued meanwhile are merged into the next row. A failed insert
+ * insert is in flight at a time, and updates queued meanwhile are merged into the next row, as long as one person sent
+ * them: a row names its author (M5 PR 2). A failed insert
  * is retried with the same bytes (a later update from the same client depends on it, so skipping it would
  * leave everything after it parked on load). The writer never throws: callers get callbacks instead.
  */
 
+/** `user` sent every item of the Yjs client `client` from `clock` on, until another span for that client. */
+export type Span = { client: number; clock: number; user: string };
+/** Who an update is from: its sender (null for the server's own edits), and the clients they're newly the author of. */
+export type Credit = { author: string | null; spans: readonly Span[] };
+const NOBODY: Credit = { author: null, spans: [] };
+
 export type WriterOptions = {
-  append: (update: Uint8Array) => Promise<number>;
+  append: (update: Uint8Array, credit: Credit) => Promise<number>;
   /** All updates numbered up to `n` are in Postgres. */
   onPersisted?: (n: number) => void;
   /** A row was written (for compaction triggers). */
@@ -23,7 +30,7 @@ export type WriterOptions = {
 };
 
 export class PageWriter {
-  private queue: { update: Uint8Array; n: number }[] = [];
+  private queue: { update: Uint8Array; n: number; credit: Credit }[] = [];
   private inFlight: Promise<void> | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private attempt = 0;
@@ -40,9 +47,9 @@ export class PageWriter {
   }
 
   /** Queue an update. `n` is the gate's accept number after this update (0 for server-made updates). */
-  push(update: Uint8Array, n: number): void {
+  push(update: Uint8Array, n: number, credit: Credit = NOBODY): void {
     if (this.stopped) return;
-    this.queue.push({ update, n });
+    this.queue.push({ update, n, credit });
     this.kick();
   }
 
@@ -72,19 +79,22 @@ export class PageWriter {
 
   private kick(): void {
     if (this.inFlight || this.retryTimer || this.stopped || this.queue.length === 0) return;
-    const batch = this.queue.splice(0);
+    const author = this.queue[0]!.credit.author;
+    const other = this.queue.findIndex((q) => q.credit.author !== author);
+    const batch = this.queue.splice(0, other === -1 ? this.queue.length : other);
     const merged = batch.length === 1 ? batch[0]!.update : Y.mergeUpdates(batch.map((b) => b.update));
     const n = Math.max(...batch.map((b) => b.n));
-    this.inFlight = this.write(merged, n).finally(() => {
+    const credit = { author, spans: batch.flatMap((b) => b.credit.spans) };
+    this.inFlight = this.write(merged, n, credit).finally(() => {
       this.inFlight = null;
       this.kick();
       this.settle();
     });
   }
 
-  private async write(merged: Uint8Array, n: number): Promise<void> {
+  private async write(merged: Uint8Array, n: number, credit: Credit): Promise<void> {
     try {
-      await this.opts.append(merged);
+      await this.opts.append(merged, credit);
       this.attempt = 0;
       this.rows++;
       if (n > this.persisted) this.persisted = n;
@@ -97,7 +107,7 @@ export class PageWriter {
         return;
       }
       // Put the same bytes back at the front, so they're retried before anything that depends on them.
-      this.queue.unshift({ update: merged, n });
+      this.queue.unshift({ update: merged, n, credit });
       this.attempt++;
       safely(() => this.opts.onError(error, this.attempt));
       const delay = Math.min(this.opts.retryMaxMs, this.opts.retryBaseMs * 2 ** (this.attempt - 1));

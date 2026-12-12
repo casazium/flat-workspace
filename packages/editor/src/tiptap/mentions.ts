@@ -58,15 +58,17 @@ export function insertMention(editor: Editor, item: MentionItem): boolean {
   if (!menu.active) return false;
   const mention = editor.schema.nodes["mention"]!.create({ kind: item.kind, targetId: item.targetId });
   editor.view.dispatch(editor.state.tr.replaceWith(menu.from, menu.to, [mention, editor.schema.text(" ")]).scrollIntoView());
+  (editor.extensionManager.extensions.find((e) => e.name === "mentions")?.options as MentionOptions | undefined)?.onInsert(item);
   return true;
 }
 
-export type MentionOptions = { refs: RefStore; now: () => Date };
+/** `onInsert`: called with each mention picked from the list, once it is in the page (M5 PR 2). */
+export type MentionOptions = { refs: RefStore; now: () => Date; onInsert: (item: MentionItem) => void };
 
 export const Mentions = Extension.create<MentionOptions>({
   name: "mentions",
   addOptions() {
-    return { refs: new RefStore(), now: () => new Date() };
+    return { refs: new RefStore(), now: () => new Date(), onInsert: () => {} };
   },
   addProseMirrorPlugins() {
     const editor = this.editor;

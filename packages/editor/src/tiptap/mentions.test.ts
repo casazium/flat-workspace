@@ -50,6 +50,26 @@ describe("positive", () => {
   });
 });
 
+describe("mentions picked", () => {
+  it("are told of once each, after they're in the page, and not when there's nothing to pick", () => {
+    const element = document.createElement("div");
+    document.body.append(element);
+    const told: string[] = [];
+    const editor = mountEditor({
+      element,
+      ydoc: jsonToYDoc({ type: "doc", content: [{ type: "paragraph", attrs: { id: "b_p" } }] }),
+      extensions: editingExtensions({ refs: store(), now: () => NOW, onMention: (item) => told.push(`${item.kind} ${item.targetId} ${editor.state.doc.firstChild!.childCount}`) }),
+    });
+    editors.push(editor);
+    editor.commands.setTextSelection(1);
+    typeText(editor, "@gr");
+    press(editor, "Enter");
+    expect(told).toEqual(["user u_grace 2"]);
+    expect(insertMention(editor, { kind: "user", targetId: "u_ada", label: "Ada" })).toBe(false);
+    expect(told).toHaveLength(1);
+  });
+});
+
 describe("negative", () => {
   it("never suggests a member a new mention can't pick, whatever the query", () => {
     const refs = store();

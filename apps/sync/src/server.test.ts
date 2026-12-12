@@ -26,7 +26,7 @@ afterEach(async () => {
 });
 
 async function start(opts: Partial<ServerOptions> = {}) {
-  const server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: () => "edit", selfCheckEvery: 1, retryBaseMs: 5, ...opts });
+  const server = await startPageServer({ address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: () => "edit", selfCheckEvery: 1, retryBaseMs: 5, ...opts });
   servers.push(server);
   return server;
 }
