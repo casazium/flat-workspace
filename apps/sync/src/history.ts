@@ -1,0 +1,113 @@
+import { decodeDoc, yDocToDoc } from "@workspace/editor";
+import type pg from "pg";
+import * as Y from "yjs";
+import { isValid, repair } from "./repair.ts";
+
+/**
+ * A page's versions (docs/design/m5-comments.md, "Page history"; M5 PR 4; decision 0068): whole copies of its body in
+ * `page_bodies.page_history`, with its title then and who had edited since the one before. The page service keeps
+ * them; apps/server lists, reads and restores them for people who can edit the page.
+ *
+ * A version is kept at most every HISTORY_INTERVAL_MS of editing. What that leaves out isn't lost: the stored
+ * snapshot says whether a version holds it, and one left alone that long is kept before newer edits replace it.
+ */
+export const HISTORY_INTERVAL_MS = 10 * 60 * 1000;
+/** How long versions are kept, unless the service is told otherwise (HISTORY_DAYS). */
+export const HISTORY_DAYS = 30;
+export const RETENTION_MS = HISTORY_DAYS * 24 * 60 * 60 * 1000;
+
+/** `edits`: kept while people were editing. Others: the page just before a restore, a re-import or a repair. */
+export type VersionKind = "edits" | "restore" | "import" | "repair";
+/** Set by a token (packages/tokens): the page's state is kept before this connection first changes it. */
+export type Before = { kind: "restore" | "import"; snapshot: Uint8Array };
+export type KeepOptions = { historyIntervalMs?: number | undefined; retentionMs?: number | undefined };
+
+type Queryable = Pick<pg.ClientBase, "query">;
+
+const INSERT = `INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, kind, title, authors, note, expires_at)
+  VALUES ($1, COALESCE($2::timestamptz, clock_timestamp()), $3, $4, $5, $6, $7, clock_timestamp() + make_interval(secs => $8::double precision / 1000))
+  ON CONFLICT (page_id, taken_at) DO NOTHING`;
+
+type Body = { title: string; unkept: string[] | null; unkept_title: string | null; compacted_at: string; settled: boolean; authors: string[]; last_seq: string; changed: boolean };
+
+/** The stored snapshot's standing, and who sent the updates no version counts yet. The caller holds the body's row. */
+async function standing(db: Queryable, pageId: string, intervalMs: number): Promise<Body> {
+  const found = await db.query<Body>(
+    `SELECT p.title, b.unkept_authors AS unkept, b.unkept_title, b.compacted_at::text,
+            -- Left alone since, and not a page nobody has written in yet (an empty Yjs document is two bytes).
+            b.compacted_at <= clock_timestamp() - make_interval(secs => $2::double precision / 1000) AND length(b.snapshot) > 2 AS settled,
+            ARRAY(SELECT DISTINCT author_id FROM page_bodies.page_update WHERE page_id = $1 AND seq > b.credited_seq AND author_id IS NOT NULL ORDER BY 1) AS authors,
+            EXISTS (SELECT 1 FROM page_bodies.page_update WHERE page_id = $1 AND seq > b.credited_seq) AS changed,
+            GREATEST(b.credited_seq, (SELECT max(seq) FROM page_bodies.page_update WHERE page_id = $1)) AS last_seq
+     FROM page_bodies.page_body b JOIN app.page p ON p.id = b.page_id WHERE b.page_id = $1`,
+    [pageId, intervalMs],
+  );
+  return found.rows[0]!;
+}
+
+const union = (a: readonly string[], b: readonly string[]) => [...new Set([...a, ...b])].sort();
+
+/**
+ * Keeps `snapshot` as a version. If the stored snapshot was left alone for the interval without being in one, that is
+ * kept first, dated when it was stored. The caller holds the body's row FOR UPDATE, and stores nothing in between.
+ */
+export async function keepVersion(db: Queryable, pageId: string, kind: VersionKind, snapshot: Uint8Array, { historyIntervalMs = HISTORY_INTERVAL_MS, retentionMs = RETENTION_MS }: KeepOptions = {}, note: object | null = null): Promise<void> {
+  const body = await standing(db, pageId, historyIntervalMs);
+  let carried = body.unkept ?? [];
+  // With nothing written since, the new version is that same text, so one will do.
+  if (body.unkept !== null && body.settled && body.changed) {
+    const stored = await db.query<{ snapshot: Buffer }>("SELECT snapshot FROM page_bodies.page_body WHERE page_id = $1", [pageId]);
+    await db.query(INSERT, [pageId, body.compacted_at, stored.rows[0]!.snapshot, "edits", body.unkept_title, carried, null, retentionMs]);
+    carried = [];
+  }
+  await db.query(INSERT, [pageId, null, snapshot, kind, body.title, union(carried, body.authors), note === null ? null : JSON.stringify(note), retentionMs]);
+  await db.query("UPDATE page_bodies.page_body SET unkept_authors = NULL, unkept_title = NULL, credited_seq = $2 WHERE page_id = $1", [pageId, body.last_seq]);
+}
+
+/** Notes that the snapshot about to be stored is in no version, with who edited since the last one. */
+export async function leaveUnkept(db: Queryable, pageId: string): Promise<void> {
+  const body = await standing(db, pageId, HISTORY_INTERVAL_MS);
+  await db.query("UPDATE page_bodies.page_body SET unkept_authors = $2, unkept_title = $3, credited_seq = $4 WHERE page_id = $1", [pageId, union(body.unkept ?? [], body.authors), body.title, body.last_seq]);
+}
+
+/** Deletes expired versions. Returns how many went. */
+export async function pruneHistory(pool: Queryable): Promise<number> {
+  const res = await pool.query("DELETE FROM page_bodies.page_history WHERE expires_at <= clock_timestamp()");
+  return res.rowCount ?? 0;
+}
+
+export type Version = { id: string; takenAt: Date; kind: VersionKind; title: string | null; authors: string[] };
+type VersionRow = { id: string; taken_at: Date; kind: VersionKind; title: string | null; authors: string[] };
+const versionOf = (r: VersionRow): Version => ({ id: r.id, takenAt: r.taken_at, kind: r.kind, title: r.title, authors: r.authors });
+
+/** A page's versions, newest first, after the one named `after` if given. */
+export async function listVersions(pool: Queryable, pageId: string, { after = null, limit }: { after?: string | null; limit: number }): Promise<Version[]> {
+  const { rows } = await pool.query<VersionRow>(
+    `SELECT id, taken_at, kind, title, authors FROM page_bodies.page_history
+     WHERE page_id = $1 AND expires_at > clock_timestamp() AND ($2::text IS NULL OR taken_at < (SELECT taken_at FROM page_bodies.page_history WHERE page_id = $1 AND id = $2))
+     ORDER BY taken_at DESC LIMIT $3`,
+    [pageId, after, limit],
+  );
+  return rows.map(versionOf);
+}
+
+/** One of the page's versions, with its body as stored; null if the page has no such version, or it has expired. */
+export async function readVersion(pool: Queryable, pageId: string, id: string): Promise<(Version & { snapshot: Uint8Array }) | null> {
+  const { rows } = await pool.query<VersionRow & { snapshot: Buffer }>("SELECT id, taken_at, kind, title, authors, snapshot FROM page_bodies.page_history WHERE page_id = $1 AND id = $2 AND expires_at > clock_timestamp()", [pageId, id]);
+  const row = rows[0];
+  return row === undefined ? null : { ...versionOf(row), snapshot: new Uint8Array(row.snapshot) };
+}
+
+/**
+ * A stored body as our document's JSON. One that breaks the document's rules, as the copies kept before a repair do,
+ * is read as the repair would leave it. Throws CorruptPage or DocumentError when even that can't be read.
+ */
+export function bodyDoc(snapshot: Uint8Array): object {
+  const ydoc = decodeDoc(snapshot);
+  try {
+    if (!isValid(ydoc)) Y.applyUpdate(ydoc, repair(ydoc).update);
+    return yDocToDoc(ydoc).toJSON() as object;
+  } finally {
+    ydoc.destroy();
+  }
+}

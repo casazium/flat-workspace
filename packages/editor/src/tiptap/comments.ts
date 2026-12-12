@@ -11,7 +11,7 @@ import * as Y from "yjs";
  * the Yjs body or its history. This plugin draws open threads as highlights (or a mark beside a whole block), says
  * where each one is now, and makes the anchor for a new one from the selection.
  */
-export type ThreadAnchor = { id: string; blockId: string; start: string | null; end: string | null };
+export type ThreadAnchor = { id: string; blockId: string; start: string | null; end: string | null; quote?: string };
 /** Where a thread is in the page now: its range, or null when its text or block is gone. */
 export type Placement = { from: number; to: number; block: boolean } | null;
 export type NewAnchor = { blockId: string; start: string | null; end: string | null; quote: string };
@@ -56,6 +56,21 @@ function resolve(state: EditorState, binding: Binding | null, anchor: string | n
   }
 }
 
+/**
+ * Where a block says `quote`, if it does just once. A version put back (M5 PR 4) or an undo writes the text again, so
+ * the old positions lead nowhere, though the commented words are there to see.
+ */
+function findQuote(doc: PMNode, blockId: string, quote = ""): Placement {
+  const block = quote.trim() === "" ? null : findBlock(doc, blockId);
+  if (block === null || !block.node.isTextblock) return null;
+  // One character for each position: what isn't text in a line of text is one position long.
+  const text = block.node.textBetween(0, block.node.content.size, undefined, " ");
+  const at = text.indexOf(quote);
+  if (at === -1 || text.indexOf(quote, at + 1) !== -1) return null;
+  const from = block.pos + 1 + at;
+  return { from, to: from + quote.length, block: false };
+}
+
 /** Where every thread is in `state`: a range of text, a whole block, or gone. */
 export function placeThreads(state: EditorState, threads: readonly ThreadAnchor[]): Map<string, Placement> {
   const binding = bindingOf(state);
@@ -69,8 +84,9 @@ export function placeThreads(state: EditorState, threads: readonly ThreadAnchor[
     // A range is found by its text alone, so it follows the text into a block whose id a repair renamed.
     const from = resolve(state, binding, thread.start);
     const to = resolve(state, binding, thread.end);
-    // A range whose text was deleted collapses: the thread stays, listed as on text that was removed.
-    placed.set(thread.id, from === null || to === null || to <= from ? null : { from, to, block: false });
+    // A range whose text was deleted collapses. Unless the same words are back, the thread stays, listed as on text
+    // that was removed.
+    placed.set(thread.id, from === null || to === null || to <= from ? findQuote(state.doc, thread.blockId, thread.quote) : { from, to, block: false });
   }
   return placed;
 }

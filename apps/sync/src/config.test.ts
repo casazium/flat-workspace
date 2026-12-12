@@ -7,11 +7,11 @@ const production = { NODE_ENV: "production", DATABASE_URL: "postgres://u@db/app"
 
 describe("positive", () => {
   it("runs in development with defaults: the development secret, the default port and migrations on", () => {
-    expect(readConfig({})).toEqual({ databaseUrl: undefined, host: "127.0.0.1", port: DEFAULT_PORT, tokenSecret: DEV_SECRET, production: false, migrate: true });
+    expect(readConfig({})).toEqual({ databaseUrl: undefined, host: "127.0.0.1", port: DEFAULT_PORT, tokenSecret: DEV_SECRET, production: false, migrate: true, historyDays: 30 });
   });
 
   it("reads every setting in production", () => {
-    expect(readConfig({ ...production, SYNC_HOST: "0.0.0.0", SYNC_PORT: "8080", SYNC_MIGRATE: "false" })).toEqual({ databaseUrl: production.DATABASE_URL, host: "0.0.0.0", port: 8080, tokenSecret: real, production: true, migrate: false });
+    expect(readConfig({ ...production, SYNC_HOST: "0.0.0.0", SYNC_PORT: "8080", SYNC_MIGRATE: "false", HISTORY_DAYS: "90" })).toEqual({ databaseUrl: production.DATABASE_URL, host: "0.0.0.0", port: 8080, tokenSecret: real, production: true, migrate: false, historyDays: 90 });
   });
 });
 
@@ -29,6 +29,13 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("takes 1 to 3650 days of history, 30 when left blank, and refuses anything else", () => {
+    expect(readConfig({ HISTORY_DAYS: "1" }).historyDays).toBe(1);
+    expect(readConfig({ HISTORY_DAYS: "3650" }).historyDays).toBe(3650);
+    expect(readConfig({ HISTORY_DAYS: "" }).historyDays).toBe(30);
+    for (const days of ["0", "3651", "-1", "1.5", "30d", " 30"]) expect(() => readConfig({ HISTORY_DAYS: days }), days).toThrow("HISTORY_DAYS");
+  });
+
   it("accepts the lowest and highest ports", () => {
     expect(readConfig({ SYNC_PORT: "1" }).port).toBe(1);
     expect(readConfig({ SYNC_PORT: "65535" }).port).toBe(65535);

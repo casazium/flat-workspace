@@ -40,7 +40,7 @@ export type CommentsPanelProps = {
 };
 const NOBODY: readonly Person[] = [];
 
-const when = (at: string) => {
+export const when = (at: string) => {
   const date = new Date(at);
   return Number.isNaN(date.getTime()) ? "" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 };
@@ -117,7 +117,7 @@ export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor
     if (editor === null || editor.isDestroyed) return;
     setThreads(
       editor,
-      open.map((t) => ({ id: t.id, blockId: t.blockId, start: t.start, end: t.end })),
+      open.map((t) => ({ id: t.id, blockId: t.blockId, start: t.start, end: t.end, quote: t.quote })),
     );
     setUnplaced(unplacedOf(editor));
     // `drawn` stands for `open`: the threads are drawn again only when an anchor changes.

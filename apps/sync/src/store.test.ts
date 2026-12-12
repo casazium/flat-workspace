@@ -2,8 +2,9 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { testDatabase } from "@workspace/db/testing";
-import { pageRow } from "./harness.ts";
-import { acquire, append, compact, createBody, databaseUrl, DEFAULT_DATABASE_URL, Fenced, history, load, logLength, migrate, newPool, PageNotFound, pruneHistory, recordRepair } from "./store.ts";
+import { history, pageRow } from "./harness.ts";
+import { pruneHistory } from "./history.ts";
+import { acquire, append, compact, createBody, databaseUrl, DEFAULT_DATABASE_URL, Fenced, load, logLength, migrate, newPool, PageNotFound, recordRepair } from "./store.ts";
 import { edit, page, paragraph } from "./testkit.ts";
 
 const db = await testDatabase();
@@ -62,14 +63,14 @@ describe("page body store", () => {
       expect(await pruneHistory(pool)).toBeGreaterThanOrEqual(1);
       const left = await history(pool, id);
       expect(left).toHaveLength(1);
-      expect(left[0]!.expiresAt.getTime()).toBeGreaterThan(Date.now());
+      expect(left[0]!.expires_at.getTime()).toBeGreaterThan(Date.now());
     });
 
     it("keeps a repaired page's original in history, with what the repair did", async () => {
       const { id, doc } = await newPage();
       await recordRepair(pool, id, Y.encodeStateAsUpdate(doc), { removed: ["b1"], renamed: { a: "a-2" } });
       const [entry] = await history(pool, id);
-      expect(entry).toMatchObject({ repaired: true, note: { removed: ["b1"], renamed: { a: "a-2" } } });
+      expect(entry).toMatchObject({ kind: "repair", note: { removed: ["b1"], renamed: { a: "a-2" } } });
       const original = new Y.Doc();
       Y.applyUpdate(original, entry!.snapshot);
       expect(text(original)).toBe(text(doc));

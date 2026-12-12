@@ -1,18 +1,22 @@
 import * as Y from "yjs";
+import type { Before } from "./history.ts";
 import { Fenced, PageNotFound } from "./store.ts";
 
 /**
  * Per-page writer (design 1.4). Every live-document update is queued with the gate's accept number; one
  * insert is in flight at a time, and updates queued meanwhile are merged into the next row, as long as one person sent
- * them: a row names its author (M5 PR 2). A failed insert
+ * them: a row names its author (M5 PR 2). One that keeps the page before it starts a row of its own. A failed insert
  * is retried with the same bytes (a later update from the same client depends on it, so skipping it would
  * leave everything after it parked on load). The writer never throws: callers get callbacks instead.
  */
 
 /** `user` sent every item of the Yjs client `client` from `clock` on, until another span for that client. */
 export type Span = { client: number; clock: number; user: string };
-/** Who an update is from: its sender (null for the server's own edits), and the clients they're newly the author of. */
-export type Credit = { author: string | null; spans: readonly Span[] };
+/**
+ * Who an update is from: its sender (null for the server's own edits), and the clients they're newly the author of.
+ * `before`: the page just before this update, kept as a version with it (M5 PR 4).
+ */
+export type Credit = { author: string | null; spans: readonly Span[]; before?: Before };
 const NOBODY: Credit = { author: null, spans: [] };
 
 export type WriterOptions = {
@@ -79,12 +83,12 @@ export class PageWriter {
 
   private kick(): void {
     if (this.inFlight || this.retryTimer || this.stopped || this.queue.length === 0) return;
-    const author = this.queue[0]!.credit.author;
-    const other = this.queue.findIndex((q) => q.credit.author !== author);
+    const { author, before } = this.queue[0]!.credit;
+    const other = this.queue.findIndex((q, i) => q.credit.author !== author || (i > 0 && q.credit.before !== undefined));
     const batch = this.queue.splice(0, other === -1 ? this.queue.length : other);
     const merged = batch.length === 1 ? batch[0]!.update : Y.mergeUpdates(batch.map((b) => b.update));
     const n = Math.max(...batch.map((b) => b.n));
-    const credit = { author, spans: batch.flatMap((b) => b.credit.spans) };
+    const credit: Credit = { author, spans: batch.flatMap((b) => b.credit.spans), ...(before === undefined ? {} : { before }) };
     this.inFlight = this.write(merged, n, credit).finally(() => {
       this.inFlight = null;
       this.kick();

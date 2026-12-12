@@ -5,7 +5,7 @@ import * as Y from "yjs";
 import { ApiError, type Account, type Page } from "./api.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
-import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
+import { ACCOUNT, fakeConnector, fakeWorld, page, typeInto } from "./testing.ts";
 import { pageIdOf, pagePath, reconcile, SCHEMA, Workspace } from "./Workspace.tsx";
 
 afterEach(cleanup);
@@ -388,6 +388,19 @@ describe("negative", () => {
     });
     render(<Workspace api={api} connect={fakeConnector().connect} rows={broken} path="/" navigate={() => {}} />);
     expect((await screen.findByRole("alert")).textContent).toBe("Can't read this device's copy of the workspace. Reload the page to try again.");
+  });
+
+  it("says why a comment couldn't be kept on the device", async () => {
+    const { rows, made } = setup(undefined, { path: "/p/p_a" });
+    await waitFor(() => expect(made).toHaveLength(1));
+    typeInto(made[0]!.doc, "Some text");
+    act(() => made[0]!.set("open", true));
+    rows.latest().commentWrites.start = async () => Promise.reject(new Error("the database is closed"));
+    fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
+    const box = await screen.findByLabelText(/^New comment/);
+    fireEvent.change(box, { target: { value: "Why?" } });
+    fireEvent.submit(box.closest("form")!);
+    expect((await screen.findByRole("alert")).textContent).toBe("the database is closed");
   });
 
   it("doesn't open an editor for a page that isn't in the rows", async () => {

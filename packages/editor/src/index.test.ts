@@ -20,6 +20,7 @@ describe("package entry point", () => {
           "checkNodeLocal",
           "checkTableWidths",
           "decodeDoc",
+          "diffVersion",
           "docToYDoc",
           "emptyDoc",
           "encodeDoc",

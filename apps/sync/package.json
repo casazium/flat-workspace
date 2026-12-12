@@ -5,6 +5,7 @@
   "exports": {
     "./client": "./src/client.ts",
     "./body": "./src/body.ts",
+    "./history": "./src/history.ts",
     "./server": "./src/server.ts",
     "./access": "./src/access.ts"
   },
