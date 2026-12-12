@@ -252,6 +252,95 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  /** Holds each "New row" until `release`, after the row is written and drawn, as a slow device would. */
+  function slowRows(rows: ReturnType<typeof setup>["rows"]) {
+    const waiting: Array<() => void> = [];
+    const add = rows.databaseWrites.addRow;
+    rows.databaseWrites.addRow = async (...args) => {
+      const id = await add(...args);
+      await new Promise<void>((done) => waiting.push(done));
+      return id;
+    };
+    return async () => {
+      await waitFor(() => expect(waiting).toHaveLength(1));
+      await act(async () => waiting.shift()!());
+    };
+  }
+  const addRow = () => fireEvent.click(screen.getByRole("button", { name: "+ New row" }));
+  const spell = (text: string) => [...text].forEach((k) => key(k));
+
+  it("gives what is typed straight after New row to the new row, not to the one that was active", async () => {
+    const { rows } = setup({ count: 1 });
+    const release = slowRows(rows);
+    fireEvent.click((await screen.findByText("Row 1")).closest(".title-cell")!);
+    addRow();
+    await waitFor(() => expect(shownRows()).toEqual(["Row 1", "Untitled"]));
+    spell("Buf");
+    key("Backspace");
+    expect(screen.queryByLabelText("Row title")).toBeNull();
+    await release();
+    const title = screen.getByLabelText("Row title") as HTMLInputElement;
+    expect(title.value).toBe("Bu");
+    fireEvent.change(title, { target: { value: "Build" } });
+    key("Enter", title);
+    await waitFor(() => expect(shownRows()).toEqual(["Row 1", "Build"]));
+    // Typing is the table's again.
+    expect(selected()).toBe("Build");
+  });
+
+  it("names the new row when Enter is pressed before it arrives, once", async () => {
+    const { rows } = setup({ count: 1 });
+    const release = slowRows(rows);
+    await screen.findByText("Row 1");
+    addRow();
+    // Nothing typed yet, so nothing to enter.
+    key("Enter");
+    spell("Build");
+    key("Enter");
+    spell("xyz");
+    key("Backspace");
+    await release();
+    await waitFor(() => expect(shownRows()).toEqual(["Row 1", "Build"]));
+    expect(screen.queryByLabelText("Row title")).toBeNull();
+    expect(selected()).toBe("Build");
+  });
+
+  it("leaves someone who has gone to another cell there, and still names the row", async () => {
+    const { rows } = setup({ count: 1 });
+    const release = slowRows(rows);
+    await screen.findByText("Row 1");
+    addRow();
+    spell("Build");
+    fireEvent.click(cell("Notes", "Row 1"));
+    await release();
+    await waitFor(() => expect(shownRows()).toEqual(["Row 1", "Build"]));
+    expect(selected()).toBe("Notes, Row 1");
+  });
+
+  it("keeps shortcuts and arrows out of a new row's name, and forgets the name when adding fails", async () => {
+    const { rows, errors } = setup({ count: 1 });
+    const release = slowRows(rows);
+    await screen.findByText("Row 1");
+    addRow();
+    fireEvent.keyDown(grid(), { key: "c", metaKey: true });
+    key("Escape");
+    await release();
+    await waitFor(() => expect(selected()).toBe("Untitled"));
+    expect(screen.queryByLabelText("Row title")).toBeNull();
+    let fail = () => {};
+    rows.databaseWrites.addRow = () => new Promise((_, no) => (fail = () => no(new Error("full"))));
+    addRow();
+    spell("Lost");
+    await act(async () => fail());
+    expect(errors).toEqual([new Error("full")]);
+    expect(shownRows()).toEqual(["Row 1", "Untitled"]);
+    // The table takes keys as usual again.
+    key("ArrowDown");
+    expect(selected()).toBeDefined();
+    key("N");
+    expect((screen.getByLabelText("Row title") as HTMLInputElement).value).toBe("N");
+  });
+
   it("shows a value a type change set aside, and one not yet converted, greyed, with why", async () => {
     setup({
       count: 2,
