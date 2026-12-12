@@ -139,7 +139,7 @@ describe("positive, names", () => {
 describe("negative", () => {
   it("gives a guest no Private section, and a one-workspace account no switcher", async () => {
     setup([page({ id: "p_s", title: "Shared" })], { account: { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role: "guest" }] } });
-    await waitFor(() => expect(within(sidebar()).getAllByRole("link").map((a) => a.textContent)).toEqual(["Shared"]));
+    await waitFor(() => expect(within(sidebar()).getAllByRole("link").map((a) => a.textContent)).toEqual(["Inbox", "Shared"]));
     expect(within(sidebar()).queryByRole("region", { name: "Private" })).toBeNull();
     expect(screen.queryByRole("button", { name: "New private page" })).toBeNull();
     expect(switcher()).toBeNull();

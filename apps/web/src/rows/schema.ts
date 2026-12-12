@@ -74,6 +74,18 @@ export const TABLES = {
     created_at: column.text,
   },
   comment: { thread_id: column.text, page_id: column.text, workspace_id: column.text, author_id: column.text, body: column.text, edited_at: column.text, created_at: column.text },
+  // The reader's own notifications (M5 PR 2): the server makes and deletes them, the device marks them read.
+  notification: {
+    workspace_id: column.text,
+    page_id: column.text,
+    kind: column.text,
+    thread_id: column.text,
+    block_id: column.text,
+    actor_id: column.text,
+    excerpt: column.text,
+    created_at: column.text,
+    read_at: column.text,
+  },
 } as const;
 
 /**
@@ -124,6 +136,7 @@ const OPTIONS = {
   formula_graph_status: { indexes: { by_database: ["database_id"] } },
   comment_thread: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_page: ["page_id", "created_at"] } },
   comment: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_thread: ["thread_id", "created_at"], by_page: ["page_id"] } },
+  notification: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "created_at"] } },
   unsaved: { localOnly: true },
   formula_chain: { localOnly: true },
 } as const;

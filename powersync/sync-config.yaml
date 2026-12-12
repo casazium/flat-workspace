@@ -105,3 +105,5 @@ streams:
       - SELECT id, thread_id, page_id, workspace_id, author_id, body, edited_at, created_at FROM app.comment WHERE scope = 'private' AND owner_removed = false AND owner_id = auth.user_id()
       - SELECT thread_id AS id, page_id, workspace_id, block_id, anchor_start, anchor_end, quote, resolved_at, resolved_by, created_by, created_at FROM app.guest_comment_thread AS comment_thread WHERE user_id = auth.user_id()
       - SELECT comment_id AS id, thread_id, page_id, workspace_id, author_id, body, edited_at, created_at FROM app.guest_comment AS comment WHERE user_id = auth.user_id()
+      # Their inbox (M5 PR 2, migration 0022): what they were told, in every workspace. Losing a page deletes its rows.
+      - SELECT id, workspace_id, page_id, kind, thread_id, block_id, actor_id, excerpt, created_at, read_at FROM app.notification WHERE user_id = auth.user_id()

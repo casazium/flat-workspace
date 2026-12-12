@@ -11,6 +11,7 @@ import { refreshMissingGraphStatus } from "./graph-status.ts";
 import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
 import { syncBodies } from "./imports/bodies.ts";
 import { pruneLedger } from "./upload/apply.ts";
+import { pruneNotifications } from "./upload/notifications.ts";
 import { join } from "node:path";
 
 /** The API server. Settings come from the environment (see config.ts). */
@@ -72,6 +73,10 @@ const prune = () =>
     pruneLedger(pool).then(
       (n) => n > 0 && console.log(`server: pruned ${n} old ledger entries`),
       (error: unknown) => console.error("server: pruning the ledger failed", error),
+    ),
+    pruneNotifications(pool).then(
+      (n) => n > 0 && console.log(`server: deleted ${n} old notifications`),
+      (error: unknown) => console.error("server: deleting old notifications failed", error),
     ),
     // Files no attachment names any more (their pages were deleted for good) and abandoned uploads, a day after.
     files.sweep((workspaceId, hash) => fileUsed(pool, workspaceId, hash), 24 * 60 * 60 * 1000).then(

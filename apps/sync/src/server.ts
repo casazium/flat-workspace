@@ -1,16 +1,18 @@
 import { Server, type Connection, type Document, type Extension } from "@hocuspocus/server";
-import { decodeDoc, DocumentError } from "@workspace/editor";
+import { BODY, decodeDoc, DocumentError } from "@workspace/editor";
 import type { Duplex } from "node:stream";
 import type pg from "pg";
 import * as Y from "yjs";
+import { Authors } from "./authors.ts";
 import { edit } from "./capture.ts";
 import { copyDoc, GateRejection, REJECTED, RESYNC, UpdateGate, type GateOptions } from "./gate.ts";
 import { LINK_AUDIENCE, TokenError, verifyToken } from "@workspace/tokens";
+import { mentionsIn, recordMentions } from "./mentions.ts";
 import { CorruptPage, isValid, repair } from "./repair.ts";
 import { acquire, append, compact, createBody, Fenced, load, PageNotFound, recordRepair } from "./store.ts";
 import { listenForAccess, type NoticeListener } from "./notices.ts";
 import { keepPresenceFromUserless, noteClient } from "./presence.ts";
-import { PageWriter } from "./writer.ts";
+import { PageWriter, type Credit } from "./writer.ts";
 import type { AccessNotice } from "@workspace/db";
 import type { LinkLevel } from "./access.ts";
 
@@ -66,6 +68,8 @@ export type ServerOptions = {
   idleMs?: number;
   historyIntervalMs?: number;
   retentionMs?: number;
+  /** Look for new mentions after this long without changes (M5 PR 2). */
+  mentionQuietMs?: number;
   /** Compare shadow and live document every N handled messages (0 = never). */
   selfCheckEvery?: number;
   rejectLimit?: { max: number; windowMs: number; blockMs: number };
@@ -106,17 +110,25 @@ export type PageState = {
   compactedRows: number;
   idleTimer: ReturnType<typeof setTimeout> | null;
   compacting: Promise<void> | null;
+  /** Who sent each Yjs client's items, and who the update being applied now is from (null: the server's own). */
+  authors: Authors;
+  incoming: Credit | null;
+  /** The body has changed since its mentions were last recorded; `since` is when it first did. */
+  mentions: { due: boolean; since: number; timer: ReturnType<typeof setTimeout> | null; looking: Promise<void> | null };
   unloadQueued: boolean;
   messages: number;
 };
 
-export type Metrics = { rejected: number; resyncs: number; compactions: number; repairs: number; fenced: number; shadowRebuilds: number; writeErrors: number };
+export type Metrics = { rejected: number; resyncs: number; compactions: number; repairs: number; fenced: number; shadowRebuilds: number; writeErrors: number; mentionsTold: number };
 
 /** The message a client receives as JSON over the stateless channel. */
 export type ServerNote = { t: "accepted"; n: number; persisted: number } | { t: "persisted"; n: number };
 
 /** A resync is allowed this many times as often as a rejection. */
 const RESYNC_WEIGHT = 10;
+
+/** A page that is never quiet has its mentions looked at this often all the same. */
+export const MENTION_MAX_WAIT_MS = 15_000;
 
 const closing = (code: number, reason: string) => ({ code, reason: `${code} ${reason}` });
 
@@ -128,6 +140,7 @@ export async function startPageServer(options: ServerOptions) {
   const now = options.now ?? Date.now;
   const compactEvery = options.compactEvery ?? 100;
   const idleMs = options.idleMs ?? 5 * 60 * 1000;
+  const mentionQuietMs = options.mentionQuietMs ?? 2_000;
   const selfCheckEvery = options.selfCheckEvery ?? 100;
   const limit = options.rejectLimit ?? { max: 3, windowMs: 60_000, blockMs: 5 * 60_000 };
   const appendRow = options.appendRow ?? append;
@@ -141,7 +154,7 @@ export async function startPageServer(options: ServerOptions) {
   /** Link viewers' connections, by page (M2 PR 12b). They name no user, so they aren't in `connections`. */
   const linkConnections = new Map<string, Set<Connection<Context>>>();
   const rejections = new Map<string, { at: number[]; blockedUntil: number }>();
-  const metrics: Metrics = { rejected: 0, resyncs: 0, compactions: 0, repairs: 0, fenced: 0, shadowRebuilds: 0, writeErrors: 0 };
+  const metrics: Metrics = { rejected: 0, resyncs: 0, compactions: 0, repairs: 0, fenced: 0, shadowRebuilds: 0, writeErrors: 0, mentionsTold: 0 };
   const key = (userId: string, pageId: string) => `${userId}\0${pageId}`;
   const generations = new Map<string, number>();
   const generation = (userId: string, pageId: string) => generations.get(key(userId, pageId)) ?? 0;
@@ -316,6 +329,46 @@ export async function startPageServer(options: ServerOptions) {
     state.idleTimer.unref();
   }
 
+  /**
+   * Records the page's mentions and tells people newly mentioned, once every change so far is stored, so nobody hears
+   * of a mention that a crash then loses. One look at a time; a change during one is looked at after it.
+   */
+  function lookForMentions(state: PageState): Promise<void> {
+    const m = state.mentions;
+    if (m.timer) clearTimeout(m.timer);
+    m.timer = null;
+    m.looking ??= (async () => {
+      await state.writer.idle();
+      if (state.writer.fenced || !m.due) return;
+      m.due = false;
+      try {
+        const { told } = await recordMentions(pool, state.pageId, state.epoch, mentionsIn(state.document.getXmlFragment(BODY)), (client, clock) => state.authors.of(client, clock));
+        metrics.mentionsTold += told;
+      } catch (error) {
+        if (error instanceof Fenced || error instanceof PageNotFound) return onFenced(state, error);
+        // Still due: the next change, or the page closing, looks again.
+        m.due = true;
+        console.error(`looking for mentions failed for ${state.pageId}`, (error as Error).message);
+      }
+    })().finally(() => {
+      m.looking = null;
+      // Changed during the look, or it failed: look again after the next quiet spell.
+      if (m.due && m.timer === null && !state.writer.fenced && byName.get(state.pageId) === state) touchMentions(state);
+    });
+    return m.looking;
+  }
+
+  function touchMentions(state: PageState): void {
+    const m = state.mentions;
+    const t = now();
+    if (!m.due) m.since = t;
+    m.due = true;
+    if (m.timer) clearTimeout(m.timer);
+    const wait = Math.max(0, Math.min(mentionQuietMs, m.since + Math.max(MENTION_MAX_WAIT_MS, mentionQuietMs) - t));
+    m.timer = setTimeout(() => void lookForMentions(state), wait);
+    m.timer.unref();
+  }
+
   function queueUnload(state: PageState): void {
     if (state.unloadQueued) return;
     state.unloadQueued = true;
@@ -328,8 +381,29 @@ export async function startPageServer(options: ServerOptions) {
   function release(state: PageState): void {
     if (state.idleTimer) clearTimeout(state.idleTimer);
     state.idleTimer = null;
+    if (state.mentions.timer) clearTimeout(state.mentions.timer);
+    state.mentions.timer = null;
     state.gate.destroy();
     if (byName.get(state.pageId) === state) byName.delete(state.pageId);
+  }
+
+  /** Applies a connection's update if the gate accepts it, as its user's: what it adds is theirs whatever it claims. */
+  function checkFrom(state: PageState, payload: Uint8Array, connection: Connection<Context>) {
+    const user = connection.context.userId as string;
+    let claimed: ReturnType<Authors["claims"]> = [];
+    try {
+      claimed = state.authors.claims(state.document, payload, user);
+    } catch {
+      // Not an update Yjs can read: the gate says so below.
+    }
+    state.incoming = { author: user, spans: claimed };
+    try {
+      const result = state.gate.check(payload, { source: "connection", connection });
+      state.authors.credit(user, claimed);
+      return result;
+    } finally {
+      state.incoming = null;
+    }
   }
 
   const server = new Server<Context>({
@@ -427,10 +501,13 @@ export async function startPageServer(options: ServerOptions) {
         compactedRows: 0,
         idleTimer: null,
         compacting: null,
+        authors: new Authors(stored.authors),
+        incoming: null,
+        mentions: { due: false, since: 0, timer: null, looking: null },
         unloadQueued: false,
         messages: 0,
         writer: new PageWriter({
-          append: (update) => appendRow(pool, documentName, epoch, update),
+          append: (update, credit) => appendRow(pool, documentName, epoch, update, credit),
           ...(options.retryBaseMs === undefined ? {} : { retryBaseMs: options.retryBaseMs }),
           onPersisted: (n) => document.broadcastStateless(JSON.stringify({ t: "persisted", n } satisfies ServerNote)),
           onRow: () => {
@@ -444,12 +521,15 @@ export async function startPageServer(options: ServerOptions) {
         }),
       };
       document.on("update", (update: Uint8Array) => {
-        state.writer.push(update, gate.revision);
+        state.writer.push(update, gate.revision, state.incoming ?? undefined);
         touch(state);
+        touchMentions(state);
       });
       if (repairUpdate) state.writer.push(repairUpdate, 0);
       states.set(document, state);
       byName.set(documentName, state);
+      // Updates still in the log: the last holder may have stopped before it looked at them.
+      if (stored.updates.length > 0) touchMentions(state);
       return document;
     },
 
@@ -524,7 +604,7 @@ export async function startPageServer(options: ServerOptions) {
       if (!document.hasConnection(connection)) throw closing(REVOKED, "connection closed");
       if ((context.exp as number) * 1000 <= now()) throw closing(EXPIRED, "token expired");
       try {
-        const { revision } = state.gate.check(payload, { source: "connection", connection });
+        const { revision } = checkFrom(state, payload, connection);
         const note: ServerNote = { t: "accepted", n: revision, persisted: state.writer.persisted };
         connection.sendStateless(JSON.stringify(note));
       } catch (error) {
@@ -587,6 +667,9 @@ export async function startPageServer(options: ServerOptions) {
         queueUnload(state);
         throw new Error("writes pending");
       }
+      // Twice: a look already under way may have started before the last change.
+      for (let i = 0; i < 2 && (state.mentions.due || state.mentions.looking !== null); i++) await lookForMentions(state);
+      if (state.writer.fenced) return;
       if (state.writer.rows > state.compactedRows) await compactNow(state);
       if (state.writer.pending) {
         queueUnload(state);

@@ -2,6 +2,7 @@ import { authorizeComment, type AccessView, type CommentAction } from "@workspac
 import { DocumentError, parseComment } from "@workspace/editor";
 import type pg from "pg";
 import { Refusal } from "./changes.ts";
+import { notifyOfComment } from "./notifications.ts";
 import type { CommentTable, Op } from "./parse.ts";
 
 /**
@@ -144,9 +145,10 @@ async function comment(ctx: CommentCtx, op: Op): Promise<void> {
       actor,
       JSON.stringify(doc),
     ]);
+    await notifyOfComment(ctx, { commentId: op.id, threadId: found.id, pageId: found.page_id, body: doc });
     return;
   }
-  const { rows } = await db.query<{ thread_id: string; page_id: string; author_id: string | null }>("SELECT thread_id, page_id, author_id FROM app.comment WHERE id = $1", [op.id]);
+  const { rows } = await db.query<{ thread_id: string; page_id: string; author_id: string | null; body: object }>("SELECT thread_id, page_id, author_id, body FROM app.comment WHERE id = $1", [op.id]);
   const row = rows[0];
   if (row === undefined) throw notFound(`comment ${op.id}`);
   readable(view, actor, row.page_id, `comment ${op.id}`);
@@ -154,7 +156,9 @@ async function comment(ctx: CommentCtx, op: Op): Promise<void> {
     only(op.data, ["body"]);
     if (!("body" in op.data)) return;
     check(view, actor, { kind: "edit", pageId: row.page_id, authorId: row.author_id ?? "" });
-    await db.query("UPDATE app.comment SET body = $2, edited_at = now() WHERE id = $1", [op.id, JSON.stringify(body(op.data["body"]))]);
+    const doc = body(op.data["body"]);
+    await db.query("UPDATE app.comment SET body = $2, edited_at = now() WHERE id = $1", [op.id, JSON.stringify(doc)]);
+    await notifyOfComment(ctx, { commentId: op.id, threadId: row.thread_id, pageId: row.page_id, body: doc, before: row.body });
     return;
   }
   check(view, actor, { kind: "delete", pageId: row.page_id, authorId: row.author_id ?? "" });

@@ -1,4 +1,5 @@
 import pg from "pg";
+import type { Credit, Span } from "./writer.ts";
 
 /**
  * Page-body storage in Postgres (design 1.4): a snapshot per page plus an append-only log of Yjs updates,
@@ -79,7 +80,8 @@ export async function acquire(pool: pg.Pool, pageId: string): Promise<number> {
   return Number(res.rows[0]!.holder_epoch);
 }
 
-export type Stored = { snapshot: Uint8Array; updates: Uint8Array[]; seqs: number[] };
+/** `authors`: who wrote each Yjs client's items, in clock order for each client (migration 0022). */
+export type Stored = { snapshot: Uint8Array; updates: Uint8Array[]; seqs: number[]; authors: Span[] };
 
 /** Read the snapshot and every logged update, in order, from one consistent view. */
 export async function load(pool: pg.Pool, pageId: string): Promise<Stored> {
@@ -88,7 +90,9 @@ export async function load(pool: pg.Pool, pageId: string): Promise<Stored> {
     const body = await c.query<{ snapshot: Buffer }>("SELECT snapshot FROM page_bodies.page_body WHERE page_id = $1", [pageId]);
     if (body.rowCount !== 1) throw new PageNotFound(`page ${pageId} has no body`);
     const rows = await c.query<{ seq: string; update: Buffer }>("SELECT seq, update FROM page_bodies.page_update WHERE page_id = $1 ORDER BY seq", [pageId]);
+    const authors = await c.query<{ client_id: string; from_clock: string; user_id: string }>("SELECT client_id, from_clock, user_id FROM page_bodies.page_author WHERE page_id = $1 ORDER BY client_id, from_clock", [pageId]);
     return {
+      authors: authors.rows.map((a) => ({ client: Number(a.client_id), clock: Number(a.from_clock), user: a.user_id })),
       snapshot: new Uint8Array(body.rows[0]!.snapshot),
       updates: rows.rows.map((r) => new Uint8Array(r.update)),
       seqs: rows.rows.map((r) => Number(r.seq)),
@@ -97,19 +101,29 @@ export async function load(pool: pg.Pool, pageId: string): Promise<Stored> {
 }
 
 /** Check the caller still holds the page, locking the row in the given mode for the rest of the transaction. */
-async function checkEpoch(c: pg.PoolClient, pageId: string, epoch: number, mode: "SHARE" | "UPDATE"): Promise<void> {
+export async function checkEpoch(c: pg.PoolClient, pageId: string, epoch: number, mode: "SHARE" | "UPDATE"): Promise<void> {
   const res = await c.query<{ holder_epoch: string }>(`SELECT holder_epoch FROM page_bodies.page_body WHERE page_id = $1 FOR ${mode}`, [pageId]);
   if (res.rowCount !== 1) throw new PageNotFound(`page ${pageId} has no body`);
   if (Number(res.rows[0]!.holder_epoch) !== epoch) throw new Fenced(`page ${pageId} is held by epoch ${res.rows[0]!.holder_epoch}, not ${epoch}`);
 }
 
-/** Append one update to the page's log, if the caller still holds the page. Returns the row's seq. */
-export async function append(pool: pg.Pool, pageId: string, epoch: number, update: Uint8Array): Promise<number> {
+/**
+ * Append one update to the page's log with who sent it, if the caller still holds the page. Returns the row's seq. The
+ * Yjs clients its sender is newly the author of are recorded with it, so a stored item's author is always known.
+ */
+export async function append(pool: pg.Pool, pageId: string, epoch: number, update: Uint8Array, credit: Credit = { author: null, spans: [] }): Promise<number> {
   requireId(pageId);
   if (!(update instanceof Uint8Array) || update.length === 0) throw new RangeError("update must be non-empty bytes");
   return tx(pool, "READ COMMITTED", async (c) => {
     await checkEpoch(c, pageId, epoch, "SHARE");
-    const res = await c.query<{ seq: string }>("INSERT INTO page_bodies.page_update (page_id, update) VALUES ($1, $2) RETURNING seq", [pageId, update]);
+    const res = await c.query<{ seq: string }>("INSERT INTO page_bodies.page_update (page_id, update, author_id) VALUES ($1, $2, $3) RETURNING seq", [pageId, update, credit.author]);
+    if (credit.spans.length > 0) {
+      await c.query(
+        `INSERT INTO page_bodies.page_author (page_id, client_id, from_clock, user_id)
+         SELECT $1, c, k, u FROM unnest($2::bigint[], $3::bigint[], $4::text[]) AS t(c, k, u) ON CONFLICT (page_id, client_id, from_clock) DO UPDATE SET user_id = EXCLUDED.user_id`,
+        [pageId, credit.spans.map((s) => s.client), credit.spans.map((s) => s.clock), credit.spans.map((s) => s.user)],
+      );
+    }
     return Number(res.rows[0]!.seq);
   });
 }

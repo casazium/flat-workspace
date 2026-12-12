@@ -20,6 +20,7 @@
     "@workspace/access": "workspace:*",
     "@workspace/db": "workspace:*",
     "@workspace/editor": "workspace:*",
+    "@workspace/notify": "workspace:*",
     "@workspace/tokens": "workspace:*",
     "pg": "^8.23.1",
     "prosemirror-model": "^1.25.13",

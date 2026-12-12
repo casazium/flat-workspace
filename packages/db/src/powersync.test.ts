@@ -18,6 +18,7 @@ const SYNCED = [
   "app.guest_page",
   "app.guest_relation",
   "app.legacy_member",
+  "app.notification",
   "app.page",
   "app.page_link",
   "app.page_share",

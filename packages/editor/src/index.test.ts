@@ -37,6 +37,7 @@ describe("package entry point", () => {
           "commentMentions",
           "commentSchema",
           "commentText",
+          "commentToText",
           "MAX_COMMENT_CHARS",
           "MAX_COMMENT_PARAGRAPHS",
           "parseComment",

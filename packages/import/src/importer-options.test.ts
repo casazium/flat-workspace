@@ -50,9 +50,9 @@ describe("negative", () => {
   });
 
   it("holds a profile's lower output budget", async () => {
-    // Each 250 KB page costs a little under 500 KB parsed (measured), so one fits in 600 KB and two don't.
-    const page = "word ".repeat(50_000);
-    const b = await importFiles([f("a.md", page), f("b.md", page)], { workers: 1, outputBytes: 600 * 1024 });
+    // Each 25 KB page costs a little under 50 KB parsed (measured), so one fits in 60 KB and two don't.
+    const page = "word ".repeat(5_000);
+    const b = await importFiles([f("a.md", page), f("b.md", page)], { workers: 1, outputBytes: 60 * 1024 });
     expect(reasons(b, "b.md")).toEqual(["import output is too large; too large to keep as text"]);
     expect(reasons(b, "a.md")).not.toContain("import output is too large; too large to keep as text");
     const roomy = await importFiles([f("a.md", page), f("b.md", page)], { workers: 1, outputBytes: LIMITS.importOutputCost * 2 });

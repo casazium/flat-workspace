@@ -41,6 +41,9 @@ importers:
       '@workspace/import':
         specifier: workspace:*
         version: link:../../packages/import
+      '@workspace/notify':
+        specifier: workspace:*
+        version: link:../../packages/notify
       '@workspace/schema':
         specifier: workspace:*
         version: link:../../packages/schema
@@ -93,6 +96,9 @@ importers:
       '@workspace/editor':
         specifier: workspace:*
         version: link:../../packages/editor
+      '@workspace/notify':
+        specifier: workspace:*
+        version: link:../../packages/notify
       '@workspace/tokens':
         specifier: workspace:*
         version: link:../../packages/tokens
@@ -298,6 +304,12 @@ importers:
       yaml:
         specifier: 2.9.1
         version: 2.9.1
+
+  packages/notify:
+    devDependencies:
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
 
   packages/schema:
     dependencies:

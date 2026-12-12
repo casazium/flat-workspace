@@ -57,6 +57,33 @@ describe("PageWriter", () => {
       expect(writer.pending).toBe(false);
     });
 
+    it("gives each row one author: what different people sent isn't merged, in the order it came", async () => {
+      const rows: Array<{ author: string | null; spans: number }> = [];
+      let release = () => {};
+      const held = new Promise<void>((r) => (release = r));
+      let failures = 1;
+      const writer = new PageWriter({
+        retryBaseMs: 1,
+        append: async (_u, credit) => {
+          await held;
+          if (failures-- > 0) throw new Error("database unavailable");
+          return rows.push({ author: credit.author, spans: credit.spans.length });
+        },
+      });
+      const doc = page(3);
+      const from = (author: string | null, i: number) => writer.push(edit(doc, (b) => b.insert(0, [paragraph(`w${i}`)])), i, { author, spans: author === null ? [] : [{ client: i, clock: 0, user: author }] });
+      ["ann", "ben", "ben", null, "ann"].forEach((author, i) => from(author, i + 1));
+      release();
+      await writer.idle();
+      expect(rows).toEqual([
+        { author: "ann", spans: 1 },
+        { author: "ben", spans: 2 },
+        { author: null, spans: 0 },
+        { author: "ann", spans: 1 },
+      ]);
+      expect(writer.persisted).toBe(5);
+    });
+
     it("merges updates that arrive while a write is in flight into one row", async () => {
       const store = fakeStore();
       const writer = new PageWriter({ append: store.append });

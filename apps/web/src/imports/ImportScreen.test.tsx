@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { ImportError, type Imports, type JobView, type Preview } from "./client.ts";
 import { deviceMemory, ImportScreen, shownJob, type Place, type Remembered } from "./ImportScreen.tsx";
@@ -106,7 +106,8 @@ function fake(existing: JobView[] = []) {
   };
   const imports: Imports = {
     list: async () => (calls.push("list"), fail("list"), [...jobs.values()]),
-    get: async (id) => (calls.push(`get ${id}`), fail("get"), jobs.get(id)!),
+    // A new object each time, as from the network: React takes the same one for no change, and the screen would stop polling.
+    get: async (id) => (calls.push(`get ${id}`), fail("get"), { ...jobs.get(id)! }),
     create: async (to) => {
       calls.push(`create ${JSON.stringify(to)}`);
       fail("create");
@@ -375,6 +376,76 @@ describe("negative", () => {
     const s = setup([view({ state: "reading" })]);
     s.failures.set("get", new ImportError(404, "import not found"));
     expect((await screen.findByRole("alert")).textContent).toBe("import not found");
+    // The server's answer is final: the screen doesn't keep asking.
+    const asked = s.calls.length;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.calls.length).toBe(asked);
+  });
+
+  it.each([
+    ["no connection", new ImportError(0, "Can't reach the server."), "Can't reach the server. Still checking."],
+    ["a server error", new ImportError(503, "The server had a problem."), "The server had a problem. Still checking."],
+    ["too many requests", new ImportError(429, "slow down"), "slow down. Still checking."],
+    ["a timeout", new ImportError(408, "timed out"), "timed out. Still checking."],
+  ])("keeps checking after %s, and shows the result once the server answers", async (_, error, line) => {
+    const s = setup([view({ state: "writing", progress: { batches: 2, done: 0 } })]);
+    s.failures.set("get", error);
+    expect((await screen.findByRole("alert")).textContent).toBe(line);
+    // The import is shown as last known, and several checks fail before one gets through.
+    expect(screen.getByTestId("import-progress").textContent).toBe("Writing part 1 of 2");
+    const asked = s.calls.length;
+    await waitFor(() => expect(s.calls.length).toBeGreaterThan(asked + 2));
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    s.set("j_1", { state: "done", result: { counts: { pages: 3, databases: 0, rows: 0, attachments: 0 }, left: [], updated: { pages: 0, rows: 0 }, unchanged: 0 } });
+    s.failures.delete("get");
+    expect((await screen.findByTestId("import-made")).textContent).toContain("3 pages");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows a refusal alone when it follows a lost connection", async () => {
+    const s = setup([view({ state: "writing", progress: { batches: 2, done: 0 } })]);
+    s.failures.set("get", new ImportError(0, "Can't reach the server."));
+    await screen.findByText(/Still checking/);
+    s.failures.set("get", new ImportError(404, "import not found"));
+    await screen.findByText("import not found");
+    expect(screen.getAllByRole("alert").map((a) => a.textContent)).toEqual(["import not found"]);
+  });
+
+  it.each(["an answer", "a failure"])("ignores %s that arrives after the import was cancelled", async (kind) => {
+    const s = setup([view({ state: "writing", progress: { batches: 2, done: 0 } })]);
+    await screen.findByTestId("import-progress");
+    const held: { resolve: (job: JobView) => void; reject: (error: Error) => void }[] = [];
+    s.imports.get = () => new Promise((resolve, reject) => void held.push({ resolve, reject }));
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel the import" }));
+    await screen.findByText(/Cancelled by the member/);
+    await act(async () => {
+      if (kind === "an answer") held[0]!.resolve(view({ state: "writing", progress: { batches: 2, done: 0 } }));
+      else held[0]!.reject(new ImportError(0, "Can't reach the server."));
+    });
+    expect(screen.queryByText(/Writing part/)).toBeNull();
+    expect(screen.queryByText(/Still checking/)).toBeNull();
+    await new Promise((r) => setTimeout(r, 50));
+    expect(held).toHaveLength(1);
+  });
+
+  it("stops checking, and drops its note, when the import is cancelled or the screen is left while the server can't be reached", async () => {
+    const s = setup([view({ state: "writing", progress: { batches: 2, done: 0 } })]);
+    s.failures.set("get", new ImportError(0, "Can't reach the server."));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel the import" }));
+    await waitFor(() => expect(screen.queryByText(/Still checking/)).toBeNull());
+    const asked = s.calls.length;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(s.calls.length).toBe(asked);
+    cleanup();
+    const left = setup([view({ state: "reading" })]);
+    left.failures.set("get", new ImportError(0, "Can't reach the server."));
+    await screen.findByRole("alert");
+    cleanup();
+    const then = left.calls.length;
+    await new Promise((r) => setTimeout(r, 50));
+    expect(left.calls.length).toBe(then);
   });
 });
 

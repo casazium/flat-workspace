@@ -86,12 +86,52 @@ export function parseComment(json: unknown): PMNode {
   return doc;
 }
 
-/** A comment body from plain text, a paragraph per line, for a composer without formatting and for tests. */
-export function commentFromText(text: string): PMNode {
-  const lines = text.replace(/\r\n?/g, "\n").split("\n");
-  return commentSchema.node(
-    "doc",
-    null,
-    lines.map((line) => commentSchema.node("paragraph", null, line === "" ? [] : [commentSchema.text(line)])),
-  );
+/** A stretch of a comment's plain text that stands for a mention: from its "@" to the end of the name shown. */
+export type DraftMention = { from: number; to: number; kind: "user" | "page" | "date"; targetId: string };
+
+/**
+ * A comment body from plain text, a paragraph per line, for a composer without formatting. `mentions`: the stretches
+ * of the text that are mentions, in order; one that runs over a line's end, or into the one before, stays text.
+ */
+export function commentFromText(text: string, mentions: readonly DraftMention[] = []): PMNode {
+  const paragraphs: PMNode[] = [];
+  let start = 0;
+  // Split by hand, so that positions in `text` still mean something when its lines end in \r\n.
+  for (const line of text.split(/\r\n?|\n/)) {
+    const end = start + line.length;
+    const content: PMNode[] = [];
+    let at = start;
+    const upTo = (to: number) => {
+      if (to > at) content.push(commentSchema.text(text.slice(at, to)));
+    };
+    for (const m of mentions) {
+      if (m.from < at || m.to > end || m.to <= m.from) continue;
+      upTo(m.from);
+      content.push(commentSchema.node("mention", { kind: m.kind, targetId: m.targetId }));
+      at = m.to;
+    }
+    upTo(end);
+    paragraphs.push(commentSchema.node("paragraph", null, content));
+    start = end + (text.startsWith("\r\n", end) ? 2 : 1);
+  }
+  return commentSchema.node("doc", null, paragraphs);
+}
+
+/** A comment as plain text with its mentions marked, which `commentFromText` turns back into it, without its formatting. */
+export function commentToText(doc: PMNode, name: (kind: string, targetId: string) => string): { text: string; mentions: DraftMention[] } {
+  let text = "";
+  const mentions: DraftMention[] = [];
+  doc.forEach((paragraph, _offset, index) => {
+    if (index > 0) text += "\n";
+    paragraph.forEach((node) => {
+      if (node.isText) text += node.text as string;
+      else if (node.type.name === "mention") {
+        const [kind, targetId] = [node.attrs["kind"] as DraftMention["kind"], node.attrs["targetId"] as string];
+        const from = text.length;
+        text += `@${name(kind, targetId)}`;
+        mentions.push({ from, to: text.length, kind, targetId });
+      } else text += "\n";
+    });
+  });
+  return { text, mentions };
 }

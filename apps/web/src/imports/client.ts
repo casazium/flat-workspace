@@ -118,6 +118,8 @@ export function createImports(fetcher: typeof fetch = (...args) => fetch(...args
       const message = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : `the server answered ${response.status}`;
       throw new ImportError(response.status, message, typeof data?.received === "number" ? data.received : null);
     }
+    // Every answer is JSON, so one that isn't was cut off on the way.
+    if (data === null) throw new ImportError(0, "Can't reach the server.");
     return data as T;
   }
   const job = (id: string) => `/api/imports/${encodeURIComponent(id)}`;

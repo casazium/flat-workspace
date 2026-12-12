@@ -30,7 +30,7 @@ describe("positive", () => {
     const ran = await migrate(db.pool);
     expect(ran).toEqual(readMigrations().map((x) => x.id));
     expect(ran[0]).toBe("0001_page_bodies");
-    expect(await tables("page_bodies")).toEqual(["page_body", "page_history", "page_update"]);
+    expect(await tables("page_bodies")).toEqual(["page_author", "page_body", "page_history", "page_update"]);
     expect(await tables("app")).toEqual([
       "attachment",
       "code_request",
@@ -51,9 +51,11 @@ describe("positive", () => {
       "invite",
       "invite_redemption",
       "legacy_member",
+      "notification",
       "page",
       "page_link",
       "page_link_token",
+      "page_mention",
       "page_share",
       "profile",
       "property_conflicts",

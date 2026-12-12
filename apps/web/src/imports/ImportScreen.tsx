@@ -62,12 +62,16 @@ export function shownJob(jobs: readonly JobView[], putAway: string | null): JobV
 
 const POLL_MS = 1000;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** A check worth making again: the server couldn't be reached, was busy or had a problem. Any other refusal is final. */
+const mayPass = (error: unknown) => error instanceof ImportError && (error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500);
 const isOpen = (job: JobView) => OPEN_STATES.includes(job.state);
 
 export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL_MS, wait, putAway = deviceMemory() }: ImportScreenProps) {
   // undefined while the workspace's imports are being read; null when there's none to show.
   const [job, setJob] = useState<JobView | null | undefined>(undefined);
   const [problem, setProblem] = useState<string | null>(null);
+  // Why the last check on the import failed, while checking goes on.
+  const [lost, setLost] = useState<string | null>(null);
   const [uploading, setUploading] = useState<{ sent: number; total: number } | null>(null);
   const controller = useRef<AbortController | null>(null);
 
@@ -83,13 +87,30 @@ export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL
     };
   }, [imports]);
 
-  // While the server reads or writes, look again every second.
+  // While the server reads or writes, look again every second, also after a check that failed on the way: the import
+  // goes on at the server whether or not this screen hears from it.
   useEffect(() => {
+    setLost(null);
     if (job == null || (job.state !== "reading" && job.state !== "writing")) return;
-    const timer = setTimeout(() => {
-      imports.get(job.id).then(setJob, (error: unknown) => setProblem(message(error)));
-    }, pollMs);
-    return () => clearTimeout(timer);
+    let live = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const look = () => {
+      timer = setTimeout(() => {
+        imports.get(job.id).then(
+          (next) => live && (setLost(null), setJob(next)),
+          (error: unknown) => {
+            if (!live) return;
+            if (mayPass(error)) (setLost(`${message(error).replace(/\.$/, "")}. Still checking.`), look());
+            else (setLost(null), setProblem(message(error)));
+          },
+        );
+      }, pollMs);
+    };
+    look();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
   }, [imports, job, pollMs]);
 
   const act = (work: () => Promise<JobView>) => async () => {
@@ -140,6 +161,11 @@ export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL
       {problem === null ? null : (
         <p className="problem" role="alert">
           {problem}
+        </p>
+      )}
+      {lost === null ? null : (
+        <p className="problem" role="alert">
+          {lost}
         </p>
       )}
       {job === null ? (

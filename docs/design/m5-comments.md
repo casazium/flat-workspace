@@ -69,8 +69,8 @@ A thread is anchored to a block id and, for a text range, two Yjs relative posit
 
 The page service already reads every update at the gate. It learns who wrote what:
 
-- Each connection's Yjs client id is bound to its user (the context already holds `clientId`); the gate refuses an update that writes items under a client id bound to someone else on that page, so authorship can't be claimed falsely.
-- `page_update` gains `author_id` (migration 0021), so history can say who edited.
+- Each connection's Yjs client id is bound to its user (the context already holds `clientId`); the gate refuses an update that writes items under a client id bound to someone else on that page, so authorship can't be claimed falsely. (Built differently: items are credited to whoever sent them, since a client may have to send back text others wrote; [decision 0066](../decisions/0066-mentions-and-inbox.md).)
+- `page_update` gains `author_id` (migration 0022), so history can say who edited.
 - After a page has been quiet for 2 seconds, the page service compares the page's user mentions with those it last recorded (`app.page_mention`: page, block, mentioned user, item id, author), and records new ones with their author, found from the mention node's Yjs item. A removed mention is deleted. Doing this when idle, not per keystroke, keeps the cost off typing on long pages.
 - A new mention of someone who can read the page makes a notification. Someone who can't read it isn't told anything, and the author sees "Ben can't see this page", with Share for those who may share (question 7).
 
@@ -125,7 +125,7 @@ Every check is on the server. Revocation removes threads, comments and notificat
 ## Pull requests
 
 1. **Comments** (built: [decision 0065](../decisions/0065-comments.md); repairs keep a duplicated id on the first block, so threads needn't move). Migration 0021 (threads, comments, the `comment` level, guest copies), sync streams, writes and checks in `packages/access` and `/api/upload`, `commentSchema`, anchors and decorations in the editor, the side panel, resolve, edit and delete, Private and trash moves, repairs moving block ids. End-to-end tests in Chromium and WebKit: two members commenting live, a guest with comment level, revocation taking comments away, offline comments.
-2. **Mentions and the inbox.** `packages/notify` (recipients, kinds, excerpts), the page service's client-id binding, authors on updates and idle mention scanning, `app.notification` and its stream, access loss deleting notifications, the inbox. Property tests: no one is told about a page they can't read; one notification per person per event.
+2. **Mentions and the inbox** (built: [decision 0066](../decisions/0066-mentions-and-inbox.md); an item is credited to whoever sent it, rather than refused under another person's client id). `packages/notify` (recipients, kinds, excerpts), the page service's client-id binding, authors on updates and idle mention scanning, `app.notification` and its stream, access loss deleting notifications, the inbox. Property tests: no one is told about a page they can't read; one notification per person per event.
 3. **Email.** The delivery runner and its lease, batching, Postmark's notification stream, settings and one-click unsubscribe, text and HTML from escaped text. Tests with the memory transport and a fake clock: unread for 10 minutes sends once, read first sends nothing, access lost before sending sends nothing.
 4. **Page history.** The versions list with authors, preview with block diff, restore through the page service, versions before restores, re-imports and repairs, the retention setting. End-to-end: restore while another member has the page open.
 5. **Slack, and acceptance.** OAuth install, encrypted token, matching by email, direct messages, disconnect; the acceptance list, demo script, security page (what leaves the workspace in email and Slack, tokens, unsubscribe), decision records and timings.

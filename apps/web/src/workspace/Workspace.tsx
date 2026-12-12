@@ -1,7 +1,8 @@
 import { schemaFingerprint } from "@workspace/editor";
-import { RefStore } from "@workspace/editor/tiptap";
+import { findBlock, RefStore } from "@workspace/editor/tiptap";
 import { localName, notSchema, ofUser, ofUserNotIn, purgeCopies, sweepOthers, type LocalServices } from "../offline/local.ts";
 import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
+import type { Notification } from "../rows/notifications.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -24,6 +25,10 @@ import { ImportScreen } from "../imports/ImportScreen.tsx";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
 import type { CommentWrites } from "../rows/comments.ts";
+import { CantSee, useShares, type Audience, type Mentioned, type ShareSource } from "./CantSee.tsx";
+import type { Person } from "./commentDraft.ts";
+import { Inbox, placeOf } from "./Inbox.tsx";
+import { hashOf, targetOf, type Target } from "./target.ts";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 import { describeUnsaved, unsavedReason } from "./unsaved.ts";
 
@@ -51,6 +56,8 @@ export type WorkspaceProps = {
   connect: Connect;
   rows: RowService;
   path: string;
+  /** The place in the page to open at: a thread or a block (M5 PR 2). */
+  hash?: string;
   navigate: (path: string) => void;
   local?: LocalServices;
   signInError?: string | null;
@@ -80,6 +87,8 @@ export const MEMBERS_PATH = "/members";
 export const LINKS_PATH = "/links";
 /** The import screen, for members (M4 PR 3). */
 export const IMPORT_PATH = "/import";
+/** What others said to the reader (M5 PR 2). */
+export const INBOX_PATH = "/inbox";
 export function pageIdOf(path: string): string | null {
   if (!path.startsWith("/p/")) return null;
   try {
@@ -99,7 +108,7 @@ export async function reconcile(rows: Rows, local: LocalServices | undefined, us
   return purgeCopies(local, ofUserNotIn(userId, await rows.pageIds()));
 }
 
-export function Workspace({ api, connect, rows: rowService, path, navigate, local, signInError = null, origin = location.origin, imports: givenImports }: WorkspaceProps) {
+export function Workspace({ api, connect, rows: rowService, path, hash = "", navigate, local, signInError = null, origin = location.origin, imports: givenImports }: WorkspaceProps) {
   const imports = useMemo(() => givenImports ?? createImports(undefined, () => api.workspace()), [givenImports, api]);
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [rows, setRows] = useState<Rows | null>(null);
@@ -110,6 +119,8 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const [workspaces, setWorkspaces] = useState<WorkspaceRow[]>([]);
   // Everyone in this workspace, for the members screen and for naming people in the "couldn't save" list.
   const [members, setMembers] = useState<MemberRow[]>([]);
+  // The reader's notifications in this workspace (M5 PR 2).
+  const [notifications, setNotifications] = useState<Notification[]>([]);
   const [trash, setTrash] = useState<TrashedPage[] | null>(null);
   // The page whose share dialog is open, and its shares (M2 PR 11b).
   const [sharing, setSharing] = useState<string | null>(null);
@@ -237,7 +248,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     if (rows === null || userId === null || workspaceId === null) return;
     let live = true;
     const read = async () => {
-      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment] = await Promise.all([
+      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
         rows.people(workspaceId),
@@ -248,6 +259,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
         rows.members(workspaceId),
         rows.editable(workspaceId),
         rows.commentable(workspaceId),
+        rows.notifications(workspaceId),
       ]);
       if (!live) return;
       const current = all.find((w) => w.id === workspaceId);
@@ -255,6 +267,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
       // A role changed elsewhere (or by this person, refused or not) reaches the device as their membership row.
       if (current !== undefined) setLoad((l) => (l.state === "ready" && l.me.workspace.id === workspaceId && l.role !== current.role ? { ...l, role: current.role } : l));
       setMembers(everyone);
+      setNotifications(told);
       setPages(list);
       setPrivatePages(mine);
       setWorkspaces(all);
@@ -432,6 +445,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
     setPages([]);
     setPrivatePages([]);
     setMembers([]);
+    setNotifications([]);
     setTrash(null);
     setMember(true);
     api.useWorkspace(to.id);
@@ -572,6 +586,9 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
   const showingMembers = path === MEMBERS_PATH;
   const showingLinks = path === LINKS_PATH;
   const showingImport = path === IMPORT_PATH;
+  const showingInbox = path === INBOX_PATH;
+  const unread = notifications.filter((n) => !n.read).length;
+  const mark = (ids: string[], read: boolean) => act(async () => void (await rows?.notificationWrites.mark(ids, read)))();
   const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name;
   const titleOf = (id: string) => (pages.find((p) => p.id === id) ?? privatePages.find((p) => p.id === id) ?? trash?.find((p) => p.id === id))?.title;
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
@@ -598,6 +615,23 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             </span>
           ) : null}
         </header>
+        <a
+          href={INBOX_PATH}
+          className="inbox-link"
+          aria-current={showingInbox ? "page" : undefined}
+          onClick={(e) => {
+            e.preventDefault();
+            navigate(INBOX_PATH);
+          }}
+        >
+          Inbox
+          {unread === 0 ? null : (
+            <span className="count">
+              {unread > 99 ? "99+" : unread}
+              <span className="visually-hidden"> unread</span>
+            </span>
+          )}
+        </a>
         {writer ? (
           <div className="new-buttons">
             <button type="button" onClick={newPage(null)}>
@@ -732,7 +766,17 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             {error}
           </p>
         )}
-        {showingMembers ? (
+        {showingInbox ? (
+          <Inbox
+            notifications={notifications}
+            nameOf={nameOf}
+            onMark={mark}
+            onOpen={(n) => {
+              if (!n.read) mark([n.id], true);
+              navigate(`${pagePath(n.pageId)}${hashOf(placeOf(n))}`);
+            }}
+          />
+        ) : showingMembers ? (
           manager ? (
             <Members
               workspaceName={load.me.workspace.name}
@@ -800,6 +844,7 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
             writer={canEdit(open.id)}
             creating={creating.has(open.id)}
             private={open === openPrivate}
+            target={targetOf(hash)}
             openPage={(id) => navigate(pagePath(id))}
             onNoAccess={() => {
               if (rows !== null) void reconcile(rows, local, load.me.user.id).catch(() => {});
@@ -816,6 +861,9 @@ export function Workspace({ api, connect, rows: rowService, path, navigate, loca
                     mayComment: writer || commentable.has(open.id),
                     moderator: open !== openPrivate && (load.role === "owner" || load.role === "admin"),
                     nameOf,
+                    people: people.filter((p) => p.name !== null && p.name.trim() !== ""),
+                    members,
+                    guest,
                     onError: fail,
                   },
                 })}
@@ -997,18 +1045,26 @@ type PageViewProps = {
   body?: ReactNode;
   /** What shows above the page's text: a row's database and properties. */
   above?: ReactNode;
+  /** The thread or block to open at, from a notification (M5 PR 2). */
+  target?: Target | null;
   /** The page's comments, beside its text (M5 PR 1); absent where the page has no text to comment on. */
   comments?: PageComments;
   onRename: (title: string) => void;
   onTrash: () => void;
 };
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
-type PageComments = { rows: ThreadSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; onError: (message: string) => void };
+type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
-function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments }: PageViewProps) {
+function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, target = null }: PageViewProps) {
   const attachments = useMemo(() => memberAttachments(page.id), [page.id]);
   const [editor, setEditor] = useState<CommentsPanelProps["editor"]>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // The people mentioned here since the page opened, for saying which of them aren't told.
+  const [mentioned, setMentioned] = useState<readonly Mentioned[]>([]);
+  const mention = (userIds: string[], inComment: boolean) =>
+    setMentioned((list) => [...list, ...userIds.filter((id) => !list.some((m) => m.userId === id && m.inComment === inComment)).map((userId) => ({ userId, inComment }))]);
+  const shares = useShares(comments === undefined || comments.guest || mentioned.length === 0 ? null : comments.rows, page.id);
+  useBlockTarget(editor, target?.kind === "block" ? target.id : null);
   const [title, setTitle] = useState(page.title);
   // A rename from elsewhere arrives through PowerSync; show it unless this field holds an edit of its own.
   const shown = useRef(page.title);
@@ -1049,6 +1105,15 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
         </p>
       ) : null}
       {above}
+      {comments === undefined || mentioned.length === 0 ? null : (
+        <CantSee
+          mentioned={mentioned}
+          audience={{ me: comments.me, members: comments.members, private: mine, row: page.kind === "row", shares } satisfies Audience}
+          nameOf={comments.nameOf}
+          onDismiss={() => setMentioned([])}
+          {...(onShare === undefined ? {} : { onShare })}
+        />
+      )}
       {body !== undefined ? (
         body
       ) : creating ? (
@@ -1065,16 +1130,52 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
             onNoAccess={onNoAccess}
             attachments={attachments}
             {...(local === undefined ? {} : { local })}
-            {...(comments === undefined ? {} : { comments: { onEditor: setEditor, onSelect: setSelected } })}
+            {...(comments === undefined ? {} : { comments: { onEditor: setEditor, onSelect: setSelected }, onMention: (id: string) => mention([id], false) })}
           />
-          {comments === undefined ? null : <PageCommentsPanel pageId={page.id} comments={comments} editor={editor} selected={selected} onSelected={setSelected} />}
+          {comments === undefined ? null : <PageCommentsPanel pageId={page.id} comments={comments} editor={editor} selected={selected} onSelected={setSelected} focus={target?.kind === "thread" ? target.id : null} onMentioned={(ids) => mention(ids, true)} />}
         </div>
       )}
     </article>
   );
 }
 
-function PageCommentsPanel({ pageId, comments, editor, selected, onSelected }: { pageId: string; comments: PageComments; editor: CommentsPanelProps["editor"]; selected: string | null; onSelected: (id: string | null) => void }) {
+/** How long to wait for a notification's block to arrive with the page's text before leaving the reader where they are. */
+const TARGET_WAIT_MS = 10_000;
+
+/** Scrolls to a block once, as soon as the page has it, and flashes it. */
+function useBlockTarget(editor: CommentsPanelProps["editor"], blockId: string | null) {
+  useEffect(() => {
+    if (editor === null || blockId === null) return;
+    const until = Date.now() + TARGET_WAIT_MS;
+    const stop = () => void editor.off("update", look);
+    const look = () => {
+      const found = editor.isDestroyed ? null : findBlock(editor.state.doc, blockId);
+      if (found !== null) {
+        const dom = editor.view.nodeDOM(found.pos);
+        if (dom instanceof HTMLElement) {
+          dom.scrollIntoView({ block: "center" });
+          // Not a class: the editor would take a change to its own elements for an edit.
+          dom.animate?.([{ backgroundColor: "rgb(232 185 49 / 45%)" }, { backgroundColor: "transparent" }], { duration: 2_000 });
+        }
+      }
+      if (found !== null || Date.now() > until) stop();
+    };
+    editor.on("update", look);
+    look();
+    return stop;
+  }, [editor, blockId]);
+}
+
+type PageCommentsPanelProps = {
+  pageId: string;
+  comments: PageComments;
+  editor: CommentsPanelProps["editor"];
+  selected: string | null;
+  onSelected: (id: string | null) => void;
+  focus: string | null;
+  onMentioned: (userIds: string[]) => void;
+};
+function PageCommentsPanel({ pageId, comments, editor, selected, onSelected, focus, onMentioned }: PageCommentsPanelProps) {
   const threads = useThreads(comments.rows, pageId);
   return (
     <CommentsPanel
@@ -1089,6 +1190,9 @@ function PageCommentsPanel({ pageId, comments, editor, selected, onSelected }: {
       nameOf={comments.nameOf}
       selected={selected}
       onSelected={onSelected}
+      people={comments.people}
+      focus={focus}
+      onMentioned={onMentioned}
       onError={comments.onError}
     />
   );

@@ -28,7 +28,7 @@ afterEach(async () => {
 afterAll(() => db.drop());
 
 async function serve(): Promise<PageServer> {
-  const server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access, retryBaseMs: 5 });
+  const server = await startPageServer({ address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access, retryBaseMs: 5 });
   servers.push(server);
   return server;
 }

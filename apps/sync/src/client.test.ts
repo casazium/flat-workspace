@@ -20,7 +20,7 @@ afterEach(async () => {
   await server.stop();
 });
 async function socket(gate?: { maxUpdateBytes: number }): Promise<PageSocket> {
-  server = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: () => "edit", ...(gate === undefined ? {} : { gate }) });
+  server = await startPageServer({ address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: () => "edit", ...(gate === undefined ? {} : { gate }) });
   const s = new PageSocket(server.url);
   sockets.push(s);
   return s;
