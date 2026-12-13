@@ -25,12 +25,12 @@ A restore (M5 PR 4) and a re-import (M4 PR 4) make a page's live body read as an
   3. between those, blocks whose text begins and ends alike, for at least half of the longer one: the same paragraph, edited;
   4. what is left, by position.
 - **Where blocks changed places,** as many as can keep their order keep their element, and the rest are written again. Yjs can't move an element.
-- **Time.** Comparisons of every block with every other are limited (1,000,000 for equality, 100,000 for likeness); past that, equal blocks are paired as they come. On 5,000 blocks the slowest case tested, a page turned around, takes 0.1 to 0.3 s; every other block put back, 10 to 20 ms.
+- **Time and memory have limits,** since a member can import any page and this runs in the API's process: 1,000,000 comparisons for equality in a stretch of blocks, 100,000 for likeness in a page, and 20 rounds of step 1, each of which can show more blocks said once. Past a limit, equal blocks are paired as they come and the rest by position. Nine cases of 5,000 blocks, two of them made to be slow, take 0.01 to 0.4 s each.
 
 ## Consequences
 
 - Words written offline in a block the restore takes out, moves past others or turns into another type are still lost from the page, as when someone deletes that block while another person types in it.
-- A block moved by a restore and, offline, by someone else is in the page twice with one id. The page service refuses that person's changes, and their editor offers them their text, as before.
+- A block moved by a restore and, offline, by someone else is in the page twice with one id, as is one a restore brought back and its deleter then brings back with undo. The page service refuses that person's changes, and their editor offers them their text, as before.
 - A comment on a whole block of an imported page stays with the block's id, so after a paragraph is added above it in the file, it is shown on the block that has that id now. A comment on words follows its words.
 - `packages/editor` has no new dependency. `apps/server`'s tests use `yjs`, which the repo already has.
 

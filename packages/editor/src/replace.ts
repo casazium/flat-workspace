@@ -32,7 +32,7 @@ export function replaceBody(ydoc: Y.Doc, json: unknown, origin: unknown = null, 
   const next = parseDoc(json);
   ydoc.transact(() => {
     const body = ydoc.getXmlFragment(BODY);
-    change(ydoc, body, read(body), next, by);
+    change(ydoc, body, read(body), next, by, { likened: MAX_LIKENED });
   }, origin);
 }
 
@@ -46,7 +46,7 @@ function read(body: Y.XmlFragment): PMNode | null {
 }
 
 /** Makes `element`, which reads as `now`, read as `next`, a node of the same type. */
-function change(ydoc: Y.Doc, element: Y.XmlFragment, now: PMNode | null, next: PMNode, by: PairBy): void {
+function change(ydoc: Y.Doc, element: Y.XmlFragment, now: PMNode | null, next: PMNode, by: PairBy, left: Left): void {
   if (now !== null && now.eq(next)) return;
   const inside = element.toArray();
   // Text and what stands in it, or a body whose elements don't match what it reads as: y-prosemirror's comparison.
@@ -56,7 +56,7 @@ function change(ydoc: Y.Doc, element: Y.XmlFragment, now: PMNode | null, next: P
   }
   if (element instanceof Y.XmlElement) setAttributes(element, next);
   const kept = inside as Y.XmlElement[];
-  const pairs = pair(children(now), children(next), by);
+  const pairs = pair(children(now), children(next), by, left);
   // From the end, so an element's index is still the one it had when the children were read.
   let before = next.childCount;
   for (let i = inside.length - 1; i >= 0; i--) {
@@ -66,7 +66,7 @@ function change(ydoc: Y.Doc, element: Y.XmlFragment, now: PMNode | null, next: P
       continue;
     }
     insert(ydoc, element, kept[i]!, next, to + 1, before);
-    change(ydoc, kept[i]!, now.child(i), next.child(to), by);
+    change(ydoc, kept[i]!, now.child(i), next.child(to), by, left);
     before = to;
   }
   insert(ydoc, element, null, next, 0, before);
@@ -98,12 +98,14 @@ const idOf = (node: PMNode): string | null => (typeof node.attrs["id"] === "stri
 const sayingOf = (node: PMNode): string => JSON.stringify(node.toJSON(), (key, value: unknown) => (key === "id" ? undefined : value));
 
 type Pairs = Array<[number, number]>;
+/** What is left of the comparisons a whole page may take. */
+type Left = { likened: number };
 
 /**
  * Which of `next`'s nodes each of `now`'s becomes, by index, in order: Yjs can't move an element, so where nodes
  * changed places, as many as can keep their order are kept and the rest are written again.
  */
-function pair(now: readonly PMNode[], next: readonly PMNode[], by: PairBy): Map<number, number> {
+function pair(now: readonly PMNode[], next: readonly PMNode[], by: PairBy, left: Left): Map<number, number> {
   const known = by === "id" ? inOrder(sameId(now, next)) : [];
   const pairs = new Map<number, number>(known);
   const fits = (i: number, j: number) => now[i]!.type === next[j]!.type && (by === "content" || idOf(now[i]!) === null || idOf(next[j]!) === null);
@@ -116,7 +118,7 @@ function pair(now: readonly PMNode[], next: readonly PMNode[], by: PairBy): Map<
   // Between nodes known to be the same, those that say the same; then those that say nearly the same, as a paragraph
   // edited since does; then by position: a paragraph rewritten in the file, or a row without ids.
   between((was, will) => sameSaying(was.map(sayingOf), will.map(sayingOf)));
-  between(nearlySame);
+  between((was, will) => nearlySame(was, will, left));
   for (let { i, j, endI, endJ } of gaps([...pairs].sort((a, b) => a[0] - b[0]), now.length, next.length)) {
     while (i < endI && j < endJ) {
       if (fits(i, j)) pairs.set(i++, j++);
@@ -162,12 +164,15 @@ function idsIn(node: PMNode): string[] {
 
 /** The most steps a comparison of every node with every other takes; past it, equal nodes are paired as they come. */
 const MAX_COMPARED = 1_000_000;
+/** How often a stretch is split at what it says once. Each split can show more; a page made to can go on for thousands. */
+const MAX_DEPTH = 20;
 
 /**
  * Nodes saying the same, in order. Those that say something nothing else does are paired first, and the rest between
  * them: a divider or a heading that comes again and again goes with the blocks around it, not with the first like it.
  */
-function sameSaying(now: readonly string[], next: readonly string[]): Pairs {
+function sameSaying(now: readonly string[], next: readonly string[], depth = 0): Pairs {
+  if (depth === MAX_DEPTH) return asTheyCome(now, next);
   const places = (all: readonly string[]) => {
     const at = new Map<string, number[]>();
     all.forEach((saying, i) => void (at.get(saying)?.push(i) ?? at.set(saying, [i])));
@@ -177,7 +182,7 @@ function sameSaying(now: readonly string[], next: readonly string[]): Pairs {
   const once = inOrder([...was].flatMap(([saying, [i, more]]): Pairs => (more === undefined && will.get(saying)?.length === 1 ? [[i!, will.get(saying)![0]!]] : [])));
   if (once.length > 0) {
     return gaps(once, now.length, next.length).flatMap(({ i, j, endI, endJ }, index): Pairs => [
-      ...(i === endI || j === endJ ? [] : sameSaying(now.slice(i, endI), next.slice(j, endJ)).map(([a, b]): [number, number] => [i + a, j + b])),
+      ...(i === endI || j === endJ ? [] : sameSaying(now.slice(i, endI), next.slice(j, endJ), depth + 1).map(([a, b]): [number, number] => [i + a, j + b])),
       ...(index < once.length ? [once[index]!] : []),
     ]);
   }
@@ -192,15 +197,16 @@ function sameSaying(now: readonly string[], next: readonly string[]): Pairs {
   return [...starts, ...middle.map(([i, j]): [number, number] => [start + i, start + j]), ...ends];
 }
 
-/** The most pairs of nodes whose text is compared letter by letter, and how many letters of each. */
+/** The most pairs of nodes in a page whose text is compared letter by letter, and how many letters of each. */
 const MAX_LIKENED = 100_000;
 const LETTERS = 1_000;
 /** How much of the longer text has to be at the start and the end of the other for two to be the same one, edited. */
 const NEARLY = 0.5;
 
 /** Nodes of a type whose texts begin and end alike. */
-function nearlySame(now: readonly PMNode[], next: readonly PMNode[]): Pairs {
-  if (now.length * next.length > MAX_LIKENED) return [];
+function nearlySame(now: readonly PMNode[], next: readonly PMNode[], left: Left): Pairs {
+  if (now.length * next.length > left.likened) return [];
+  left.likened -= now.length * next.length;
   const textOf = (node: PMNode) => node.textContent.slice(0, LETTERS);
   const [was, will] = [now.map(textOf), next.map(textOf)];
   return best(now.length, next.length, (i, j) => {

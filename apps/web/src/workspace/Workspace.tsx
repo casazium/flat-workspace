@@ -895,7 +895,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             onNoAccess={() => {
               if (rows !== null) void reconcile(rows, local, load.me.user.id).catch(() => {});
             }}
-            {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: local.markUnsent, older: (name: string) => olderUnsent(local, load.me.user.id, name) } })}
+            {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: local.markUnsent, older: (name: string) => olderUnsent(local, load.me.user.id, name), unsent: (name: string) => local.unsentCopies().has(name) } })}
             {...(open.kind === "database" ? { body: databaseBody(open) } : {})}
             {...(rows === null || open.kind === "database"
               ? {}

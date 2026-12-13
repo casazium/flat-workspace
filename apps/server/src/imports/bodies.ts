@@ -25,7 +25,7 @@ export type Bodies = {
   restore(restoring: { pageId: string; userId: string; doc: object; by: PairBy }): Promise<Restored>;
 };
 
-const STOPPED = new Set(["rejected", "too-large", "revoked", "expired", "denied", "access-changed", "closed"]);
+const STOPPED = new Set(["rejected", "too-large", "revoked", "expired", "denied", "blocked", "access-changed", "closed"]);
 /** The name others see in the page's presence while the import is on it. */
 export const IMPORT_NAME = "Import";
 export const RESTORE_NAME = "Page history";

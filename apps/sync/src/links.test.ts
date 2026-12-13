@@ -212,7 +212,7 @@ describe("edge cases", () => {
     const first = await opened(server, top, linkToken(link));
     await opened(server, top, linkToken(link));
     const third = await denied(server, top, linkToken(link));
-    expect(third.status).toBe("denied");
+    expect(third.status).toBe("blocked");
     expect(third.reason).toMatch(new RegExp(`^${TOO_MANY}`));
     // The cap is per page: the page under it has room.
     await opened(server, child, linkToken(link), "a viewer opens the page under it");
@@ -227,10 +227,10 @@ describe("edge cases", () => {
     const server = await serve({ maxLinkViewers: 1, linkAccess: async (l, p) => (await sleep(150), slow(l, p)) });
     const both = [open(server, top, linkToken(link)), open(server, top, linkToken(link))];
     // The one closed after loading tries again and is refused at the door.
-    await until(() => both.some((h) => h.status === "denied"), "one of them is refused");
+    await until(() => both.some((h) => h.status === "blocked"), "one of them is refused");
     await sleep(300);
-    expect(both.map((h) => h.status).sort()).toEqual(["denied", "open"]);
-    expect(both.find((h) => h.status === "denied")!.reason).toMatch(new RegExp(`^${TOO_MANY}`));
+    expect(both.map((h) => h.status).sort()).toEqual(["blocked", "open"]);
+    expect(both.find((h) => h.status === "blocked")!.reason).toMatch(new RegExp(`^${TOO_MANY}`));
   });
 
   it("checks a viewer again at its next message after a notice that didn't name its page", async () => {

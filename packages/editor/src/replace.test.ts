@@ -263,12 +263,17 @@ describe("edge cases", () => {
     const n = 5_000;
     const page = (text: (i: number) => string, ids = true) => doc(...Array.from({ length: n }, (_, i) => p(ids ? text(i) : null, text(i))));
     const lines = page((i) => `line ${i}`);
+    const layers = (count: number) => doc(...[1, ...Array.from({ length: count }, (_, i) => i + 1).flatMap((i) => [i + 1, i])].slice(0, count).map((i, at) => p(`b${at}`, `u${i}`)));
     const cases: Array<[string, J, J, PairBy]> = [
       ["turned", lines, page((i) => `line ${n - 1 - i}`), "id"],
       ["every other", doc(...lines.content!.filter((_, i) => i % 2 === 0)), lines, "id"],
       ["every other, imported", doc(...lines.content!.filter((_, i) => i % 2 === 0)), lines, "content"],
       ["alike", page(() => "same", false), doc(...page(() => "same", false).content!.slice(0, n / 2)), "content"],
       ["again and again", page((i) => `${i % 7}`, false), page((i) => `${(i * 3) % 7}`, false), "content"],
+      // Every split at what is said once leaves another, inside it: a page made to go as deep as can be.
+      ["layered", layers(n), { ...layers(n), content: [...layers(n).content!, p("last", "more")] }, "content"],
+      ["long and nearly alike", page((i) => `${"a long paragraph ".repeat(60)}${i}`), page((i) => `${"a long paragraph ".repeat(60)}${i} edited`), "content"],
+      ["nearly alike, in many short stretches", ...(["", " edited"].map((end) => page((i) => (i % 250 === 0 ? `stop ${i}` : `${"a long paragraph ".repeat(60)}${i}${end}`))) as [J, J]), "content"],
       ["none alike", page((i) => `a ${i}`, false), page((i) => `b ${i}`, false), "content"],
     ];
     for (const [name, from, to, by] of cases) {
@@ -278,7 +283,7 @@ describe("edge cases", () => {
       const took = performance.now() - started;
       console.info(`${name}: ${took.toFixed(0)} ms`);
       expect(yDocToDoc(body).eq(parseDoc(to)), name).toBe(true);
-      expect(took, name).toBeLessThan(5_000);
+      expect(took, name).toBeLessThan(2_500);
     }
   }, 120_000);
 });

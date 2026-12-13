@@ -254,6 +254,36 @@ test.describe("edge cases", () => {
     await textComesBack(gus.page, owner.page, planId, "Some edits on this device couldn't be saved, so the page was reloaded from the server.");
   });
 
+  test("a guest dropped from edit to view while offline gets the text back too when the page was closed and opened again before reconnecting", async ({ browser }) => {
+    // Installed before Gus's tab loads: the app opens its one sync socket then, and only sockets opened after the
+    // switch can be cut.
+    let gusNet: Awaited<ReturnType<typeof networkSwitch>> | undefined;
+    const { owner, gus, planId } = await ownerAndGuest(browser, async (page) => {
+      gusNet = await networkSwitch(page.context());
+    });
+    const dialog = await shareWithGus(owner.page, "edit");
+    await open(gus.page, "Plan");
+    await editor(gus.page).click();
+    await type(gus.page, "Agreed.");
+    await saved(gus.page);
+    await gusNet!.off();
+    // Cut off: the page is no longer open on the server.
+    await expect(gus.page.getByRole("status").filter({ hasText: /^(Offline\. |Connecting…)/ })).toBeVisible({ timeout: 30_000 });
+    await editor(gus.page).click();
+    await gus.page.keyboard.press("End");
+    await type(gus.page, " Written while offline.");
+    // Opened again from this device's copy, the words are from an earlier opening of the page, not from this one.
+    await gus.page.getByRole("link", { name: /^Inbox/ }).click();
+    await expect(editor(gus.page)).toHaveCount(0);
+    await open(gus.page, "Plan");
+    await expect(editor(gus.page)).toContainText("Agreed. Written while offline.");
+    await dialog.getByLabel("Access for Gus").selectOption("view");
+    await expect.poll(() => levelOf(planId), { timeout: 30_000 }).toBe("view");
+    await gusNet!.on();
+    // The connection was closed when access changed, so the server meets the edits at view level and refuses them.
+    await textComesBack(gus.page, owner.page, planId, "Some edits on this device couldn't be saved, so the page was reloaded from the server.");
+  });
+
   test("a guest dropped from edit to view while connected, with edits not yet sent, keeps the page read-only and gets the text back", async ({ browser }) => {
     // Gus's sync connection stays open, but from a point on, what his app sends goes nowhere, until the server closes
     // the page's session (Hocuspocus's message type 7). The app opens one socket for the tab, so the route is in place
