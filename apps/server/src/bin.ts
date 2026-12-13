@@ -7,7 +7,10 @@ import { readConfig } from "./config.ts";
 import { RawFiles } from "./imports/raw.ts";
 import { ImportRunner, sweepImports } from "./imports/runner.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
+import { startDelivery } from "./notification-delivery.ts";
 import { startNotificationMail } from "./notification-mail.ts";
+import { slackApi } from "./slack/api.ts";
+import { slackChannel } from "./slack/messages.ts";
 import { refreshMissingGraphStatus } from "./graph-status.ts";
 import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
 import { syncBodies } from "./imports/bodies.ts";
@@ -25,6 +28,9 @@ if (config.mail.kind === "file") console.log(`server: sign-in codes are written 
 // Email about unread notifications (M5 PR 3): through a Postmark stream of its own, so it can't hold up sign-in codes.
 const notificationMail = config.mail.kind === "postmark" ? (config.notificationStream === null ? null : postmarkTransport({ ...config.mail, stream: config.notificationStream })) : mail;
 if (config.mail.kind === "postmark" && notificationMail === null) console.log("server: email about unread notifications is off (no POSTMARK_NOTIFICATION_STREAM)");
+// Slack (M5 PR 5): direct messages about the same, to workspaces whose owners or admins connected it.
+const slack = config.slack === null ? null : { api: slackApi(config.slack), key: config.slack.tokenKey };
+if (slack === null) console.log("server: Slack is off (no SLACK_CLIENT_ID)");
 if (config.google === null) console.log("server: Google sign-in is off (no GOOGLE_CLIENT_ID)");
 // PowerSync's storage, measured and defragmented around its nightly compaction (compaction.ts), when it's given.
 const storagePool = config.powersyncStorageUrl === null ? null : newPool(config.powersyncStorageUrl, 2);
@@ -66,14 +72,17 @@ const app = buildApp({
   attachmentLimits: { maxBytes: MAX_ATTACHMENT_BYTES, quotaBytes: config.storageQuotaBytes },
   imports: { raw, runner },
   bodies,
+  slack,
 });
 await app.listen({ host: config.host, port: config.port });
 // Jobs a stopped server left reading or writing are taken up again.
 runner.start();
-const notifier =
-  notificationMail === null
-    ? null
-    : startNotificationMail({ pool, mail: notificationMail, publicUrl: config.publicUrl, secret: config.authSecret, log: (message) => console.error(`server: ${message}`) }, config.notificationMailEveryS * 1000);
+const telling = { pool, publicUrl: config.publicUrl, log: (message: string) => console.error(`server: ${message}`) };
+const tellEveryMs = config.notificationMailEveryS * 1000;
+const notifiers = [
+  ...(notificationMail === null ? [] : [startNotificationMail({ ...telling, mail: notificationMail, secret: config.authSecret }, tellEveryMs)]),
+  ...(slack === null ? [] : [startDelivery(telling, slackChannel({ pool, ...slack }), tellEveryMs)]),
+];
 console.log(`server: listening on http://${config.host}:${config.port}${config.production ? "" : " (development)"}`);
 
 // The write ledger keeps entries LEDGER_DAYS, and a removed member's Private pages are kept PRIVATE_KEEP_DAYS; older
@@ -126,7 +135,7 @@ const shutdown = async (signal: string) => {
   clearInterval(pruning);
   storageJobs?.stop();
   await runner.stop();
-  await notifier?.stop();
+  await Promise.all(notifiers.map((n) => n.stop()));
   await app.close();
   await pool.end();
   await storagePool?.end();

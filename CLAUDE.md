@@ -45,7 +45,7 @@ The full plan is in [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 /packages/import        Open-format readers, intermediate form, fidelity score
 /packages/export        Markdown + YAML exporter and re-importer        (not yet created)
 /packages/formula       OpenFormula-based parser and stored forms; evaluator in M3
-/packages/notify        Who is told of mentions, replies and new threads; excerpts; the email's text and HTML. Slack to come in M5
+/packages/notify        Who is told of mentions, replies and new threads; excerpts; the email's text and HTML, and Slack's message
 /deploy/staging         Docker Compose and Caddy for a staging VM (decision 0015)
 /deploy/coolify         The same stack for a Coolify server (decision 0015)
 /docs/decisions         One decision record per dependency or design choice

@@ -11,6 +11,7 @@ import { createInvite, ensureWorkspace } from "./invites.ts";
 import { buildApp } from "./app.ts";
 import { VERSIONS_PAGE, type VersionBody, type VersionView } from "./history.ts";
 import { syncBodies } from "./imports/bodies.ts";
+import { storedBody } from "./imports/earlier.ts";
 import { memoryTransport } from "./mail.ts";
 
 /**
@@ -98,9 +99,8 @@ async function keep(page: string, { doc = body("old"), raw, title = "Then", kind
 const list = async (p: Person, url: string) => json<{ versions: VersionView[]; more: boolean }>(await p.call("GET", url));
 const titleOf = async (page: string) => (await pool.query<{ title: string }>("SELECT title FROM app.page WHERE id = $1", [page])).rows[0]!.title;
 async function textNow(page: string): Promise<string> {
-  const stored = await pool.query<{ snapshot: Buffer }>("SELECT snapshot FROM page_bodies.page_body WHERE page_id = $1", [page]);
-  const updates = await pool.query<{ update: Buffer }>("SELECT update FROM page_bodies.page_update WHERE page_id = $1 ORDER BY seq", [page]);
-  const doc = yDocToDoc(editor.decodeDoc(new Uint8Array(stored.rows[0]!.snapshot), ...updates.rows.map((u) => new Uint8Array(u.update))));
+  const [snapshot, ...updates] = (await storedBody(pool, page))!;
+  const doc = yDocToDoc(editor.decodeDoc(snapshot!, ...updates));
   return doc.textBetween(0, doc.content.size, "|");
 }
 

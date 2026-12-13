@@ -3,7 +3,8 @@ import { MAX_EMAIL_ITEMS } from "@workspace/notify";
 import { testDatabase } from "@workspace/db/testing";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { INACTIVE_RECIPIENT, MailError, memoryTransport, type Message, type Transport } from "./mail.ts";
-import { EMAIL_AFTER_MIN, EMAIL_WITHIN_H, GIVE_UP_AFTER, MAIL_LEASE_S, MAX_RETRY_MIN, sendNotificationMail, startNotificationMail } from "./notification-mail.ts";
+import { DELIVER_AFTER_MIN, DELIVER_WITHIN_H, GIVE_UP_AFTER, LEASE_S, MAX_RETRY_MIN } from "./notification-delivery.ts";
+import { sendNotificationMail, startNotificationMail } from "./notification-mail.ts";
 import { setEmail } from "./upload/notifications.ts";
 
 /**
@@ -67,7 +68,7 @@ beforeEach(async () => {
 
 describe("positive", () => {
   it("emails what is unread after ten minutes, once, with its link and a one-click way to stop", async () => {
-    await tell(ben, EMAIL_AFTER_MIN + 1, { excerpt: "Please look" });
+    await tell(ben, DELIVER_AFTER_MIN + 1, { excerpt: "Please look" });
     const mail = memoryTransport();
     expect(await run(mail)).toEqual({ sent: 1, failed: 0 });
     expect(mail.sent).toHaveLength(1);
@@ -153,8 +154,8 @@ describe("positive", () => {
 describe("negative", () => {
   it("sends nothing for what was read first, is too new, or is told too long ago", async () => {
     await read(await tell(ben, 11));
-    await tell(ben, EMAIL_AFTER_MIN - 0.5);
-    await tell(ann, EMAIL_WITHIN_H * 60 + 1);
+    await tell(ben, DELIVER_AFTER_MIN - 0.5);
+    await tell(ann, DELIVER_WITHIN_H * 60 + 1);
     const mail = memoryTransport();
     expect(await run(mail)).toEqual({ sent: 0, failed: 0 });
     expect(mail.sent).toEqual([]);
@@ -245,7 +246,7 @@ describe("negative", () => {
   it("gives up after a day of failures, leaving it in the inbox", async () => {
     await tell(ben, 11);
     await run(failing(new TypeError("fetch failed")));
-    await pass(EMAIL_WITHIN_H * 60);
+    await pass(DELIVER_WITHIN_H * 60);
     const mail = memoryTransport();
     await run(mail);
     expect(mail.sent).toEqual([]);
@@ -297,7 +298,7 @@ describe("edge cases", () => {
   it("leaves an email another server is sending until its lease ends, then takes it over", async () => {
     await tell(ben, 11);
     const hold = (secs: number) => pool.query("INSERT INTO app.notification_email (user_id, workspace_id, retry_at) VALUES ($1, $2, now() + make_interval(secs => $3)) ON CONFLICT (user_id, workspace_id) DO UPDATE SET retry_at = EXCLUDED.retry_at", [ben, ws, secs]);
-    await hold(MAIL_LEASE_S);
+    await hold(LEASE_S);
     const mail = memoryTransport();
     expect((await run(mail)).sent).toBe(0);
     await hold(-1);
@@ -308,7 +309,7 @@ describe("edge cases", () => {
     await tell(ben, 11);
     let held: Awaited<ReturnType<typeof state>>;
     await run({ send: async () => void (held = await state(ben)) });
-    expect(held!.wait).toBe(MAIL_LEASE_S);
+    expect(held!.wait).toBe(LEASE_S);
   });
 
   it("doesn't name one guest to another", async () => {

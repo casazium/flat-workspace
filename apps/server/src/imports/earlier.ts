@@ -55,13 +55,25 @@ export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: stri
   return { items, rows, lastKeys, lastPositions, properties };
 }
 
+/**
+ * A page's stored body with the updates saved since, oldest first; null for a page with no body. Read in one statement:
+ * the page service folds the updates into the body and deletes them in one transaction, and between two statements that
+ * would show the old body with none of them.
+ */
+export async function storedBody(db: pg.Pool | pg.ClientBase, pageId: string): Promise<Uint8Array[] | null> {
+  const { rows } = await db.query<{ snapshot: Buffer; updates: Buffer[] }>(
+    "SELECT b.snapshot, ARRAY(SELECT u.update FROM page_bodies.page_update u WHERE u.page_id = b.page_id ORDER BY u.seq) AS updates FROM page_bodies.page_body b WHERE b.page_id = $1",
+    [pageId],
+  );
+  return rows[0] === undefined ? null : [rows[0].snapshot, ...rows[0].updates].map((b) => new Uint8Array(b));
+}
+
 /** The hash of a page's body now, as `bodyHashOf` hashes a body written; null for a page with no body or one unreadable. */
 export async function bodyHashNow(db: pg.Pool | pg.ClientBase, pageId: string): Promise<string | null> {
-  const body = await db.query<{ snapshot: Buffer }>("SELECT snapshot FROM page_bodies.page_body WHERE page_id = $1", [pageId]);
-  if (body.rows[0] === undefined) return null;
-  const updates = await db.query<{ update: Buffer }>("SELECT update FROM page_bodies.page_update WHERE page_id = $1 ORDER BY seq", [pageId]);
+  const stored = await storedBody(db, pageId);
+  if (stored === null) return null;
   try {
-    const ydoc = decodeDoc(new Uint8Array(body.rows[0].snapshot), ...updates.rows.map((u) => new Uint8Array(u.update)));
+    const ydoc = decodeDoc(stored[0]!, ...stored.slice(1));
     try {
       return bodyHashOf(yDocToDoc(ydoc).toJSON());
     } finally {

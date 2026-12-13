@@ -19,7 +19,7 @@ streams:
   member_workspaces:
     auto_subscribe: true
     queries:
-      - SELECT id, name, links_enabled FROM app.workspace WHERE id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
+      - SELECT id, name, links_enabled, slack_team FROM app.workspace WHERE id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, user_id, role FROM app.workspace_member WHERE removed_at IS NULL AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role != 'guest' AND removed_at IS NULL)
       # Names come from memberships, which carry them (migration 0014): joined from profile, they cost one parameter
       # result per member, and a workspace of more than 1,000 members synced nothing (decision 0044).
@@ -52,7 +52,7 @@ streams:
   guest_workspaces:
     auto_subscribe: true
     queries:
-      - SELECT id, name, links_enabled FROM app.workspace WHERE id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
+      - SELECT id, name, links_enabled, slack_team FROM app.workspace WHERE id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, user_id, role FROM app.workspace_member WHERE removed_at IS NULL AND role != 'guest' AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
       - SELECT user_id AS id, name FROM app.workspace_member AS profile WHERE removed_at IS NULL AND role != 'guest' AND name IS NOT NULL AND workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
       - SELECT id, workspace_id, name, account_id FROM app.legacy_member WHERE workspace_id IN (SELECT workspace_id FROM app.workspace_member WHERE user_id = auth.user_id() AND role = 'guest' AND removed_at IS NULL)
@@ -107,5 +107,5 @@ streams:
       - SELECT comment_id AS id, thread_id, page_id, workspace_id, author_id, body, edited_at, created_at FROM app.guest_comment AS comment WHERE user_id = auth.user_id()
       # Their inbox (M5 PR 2, migration 0022): what they were told, in every workspace. Losing a page deletes its rows.
       - SELECT id, workspace_id, page_id, kind, thread_id, block_id, actor_id, excerpt, created_at, read_at FROM app.notification WHERE user_id = auth.user_id()
-      # What they chose about each workspace's notifications (M5 PR 3, migration 0023).
-      - SELECT id, workspace_id, email FROM app.notification_setting WHERE user_id = auth.user_id()
+      # What they chose about each workspace's notifications (M5 PRs 3 and 5, migrations 0023 and 0025).
+      - SELECT id, workspace_id, email, slack FROM app.notification_setting WHERE user_id = auth.user_id()

@@ -2,7 +2,7 @@ import type { Role } from "@workspace/access";
 import { testDatabase } from "@workspace/db/testing";
 import { afterAll, describe, expect, it } from "vitest";
 import { applyUpload, type Result } from "./apply.ts";
-import { NOTIFICATION_DAYS, pruneNotifications } from "./notifications.ts";
+import { NOTIFICATION_DAYS, pruneNotifications, setEmail } from "./notifications.ts";
 import { parseUpload } from "./parse.ts";
 
 /**
@@ -122,6 +122,23 @@ describe("positive", () => {
     expect(await chosen()).toEqual({ [ben]: true, [gus]: false });
   });
 
+  it("turns Slack messages off and on beside email, writing only what was chosen (M5 PR 5)", async () => {
+    const { ws, ben } = await setup();
+    const choose = (data: object, op: "PUT" | "PATCH"): RawOp => ({ op, table: "notification_setting", id: `${ben}:${ws}`, data: { ...data } });
+    const chosen = async () => (await pool.query("SELECT email, slack FROM app.notification_setting WHERE user_id = $1", [ben])).rows;
+    await applied(ben, choose({ workspace_id: ws, slack: 0 }, "PUT"));
+    expect(await chosen()).toEqual([{ email: true, slack: false }]);
+    // Unsubscribed from an email since; a device that hasn't heard makes the row again for Slack alone.
+    await setEmail(pool, ben, ws, false);
+    await applied(ben, choose({ workspace_id: ws, email: null, slack: 1 }, "PUT"));
+    expect(await chosen()).toEqual([{ email: false, slack: true }]);
+    await applied(ben, choose({ email: 1, slack: 0 }, "PATCH"));
+    expect(await chosen()).toEqual([{ email: true, slack: false }]);
+    // Each starts again from when it was turned on, and only that one.
+    const from = async (table: string) => (await pool.query(`SELECT sent_until > now() - interval '1 minute' AS now FROM app.${table} WHERE user_id = $1`, [ben])).rows;
+    expect([await from("notification_email"), await from("notification_slack")]).toEqual([[{ now: true }], [{ now: true }]]);
+  });
+
   it("deletes old notifications, in batches", async () => {
     const { page, ben } = await setup();
     for (const days of [1, NOTIFICATION_DAYS - 1, NOTIFICATION_DAYS + 1, NOTIFICATION_DAYS + 2, 400])
@@ -203,7 +220,7 @@ describe("negative", () => {
     expect(answers.map((r) => r.status)).toEqual(["rejected:forbidden", "rejected:forbidden", "rejected:forbidden", "rejected:invalid"]);
     const alone = async (op: RawOp) => (await upload(ben, op))[0]!.status;
     const mine = `${ben}:${ws}`;
-    for (const data of [{ email: "0" }, { email: true }, {}, { email: 0, updated_at: "x" }, { email: 0, workspace_id: other }, { email: 0, user_id: cy }]) expect(await alone(put(mine, data)), JSON.stringify(data)).toBe("rejected:invalid");
+    for (const data of [{ email: "0" }, { email: true }, { email: 0, slack: 2 }, { slack: false }, { slack: null }, {}, { email: 0, updated_at: "x" }, { email: 0, workspace_id: other }, { email: 0, user_id: cy }]) expect(await alone(put(mine, data)), JSON.stringify(data)).toBe("rejected:invalid");
     expect(await alone({ op: "DELETE", table: "notification_setting", id: mine })).toBe("rejected:invalid");
     expect((await upload(gone, put(`${gone}:${ws}`, { email: 0 })))[0]!.status).toBe("rejected:forbidden");
     expect((await pool.query("SELECT 1 FROM app.notification_setting WHERE workspace_id = ANY($1)", [[ws, other]])).rowCount).toBe(0);

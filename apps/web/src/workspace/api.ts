@@ -25,6 +25,9 @@ export type VersionKind = "edits" | "restore" | "import" | "repair";
 export type PageVersion = { id: string; takenAt: string; kind: VersionKind; title: string | null; authors: Array<{ id: string | null; name: string | null }> };
 export type VersionBody = PageVersion & { doc: object };
 
+/** A workspace's Slack connection (M5 PR 5). `broken`: Slack stopped taking it, so someone must connect again. */
+export type SlackStatus = { available: boolean; connection: { team: string; connectedAt: string; connectedBy: string | null; broken: boolean } | null };
+
 export const WORKSPACE_HEADER = "x-workspace-id";
 /** Digits in an emailed sign-in code (apps/server's CODE_DIGITS). */
 export const CODE_DIGITS = 8;
@@ -98,6 +101,11 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     version: (pageId: string, id: string) => call<VersionBody>("GET", `${historyPath(pageId)}/${encodeURIComponent(id)}`),
     /** Puts a version back, for everyone who has the page open too. */
     restoreVersion: (pageId: string, id: string) => call<{ outcome: "restored" | "same" }>("POST", `${historyPath(pageId)}/${encodeURIComponent(id)}/restore`, {}),
+    /** The workspace's Slack connection, for its owners and admins. */
+    slack: () => scoped<SlackStatus>("GET", "/api/slack"),
+    /** Slack's address to go to, to connect the workspace in use; it comes back to the members screen. */
+    connectSlack: async () => (await scoped<{ url: string }>("POST", "/api/slack/connect", {})).url,
+    disconnectSlack: async () => void (await scoped("DELETE", "/api/slack")),
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */
     powersyncToken: () => call<{ token: string; expiresAt: string }>("POST", "/api/powersync/token"),
   };

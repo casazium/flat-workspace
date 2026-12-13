@@ -1,6 +1,8 @@
 import { checkSecret, DEV_SECRET } from "@workspace/tokens";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { SLACK_URL } from "./slack/api.ts";
+import { TOKEN_KEY_BYTES } from "./slack/install.ts";
 
 /**
  * The API server's settings, from the environment. In production the database and a real token secret must be given:
@@ -10,6 +12,8 @@ import { join } from "node:path";
 export type MailConfig = { kind: "postmark"; token: string; from: string } | { kind: "file"; path: string } | { kind: "off" };
 /** Google sign-in's OAuth client (M2 PR 7), or null when it isn't set up: the app then offers emailed codes only. */
 export type GoogleConfig = { clientId: string; clientSecret: string };
+/** The Slack app workspaces connect to (M5 PR 5), or null: Slack is then left out of the app. `tokenKey` encrypts their tokens. */
+export type SlackConfig = { clientId: string; clientSecret: string; tokenKey: Buffer; url: string };
 export type Config = {
   databaseUrl: string | undefined;
   host: string;
@@ -28,9 +32,10 @@ export type Config = {
    * Postmark; development writes them to the mail file beside the codes.
    */
   notificationStream: string | null;
-  /** How often unread notifications are looked over for email, in seconds. */
+  /** How often unread notifications are looked over for email and Slack, in seconds. */
   notificationMailEveryS: number;
   google: GoogleConfig | null;
+  slack: SlackConfig | null;
   /** PowerSync's bucket storage, read to measure and defragment it (M2 PR 9c); null turns that off. */
   powersyncStorageUrl: string | null;
   /**
@@ -110,6 +115,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     ipHeader,
     mail: readMail(env, production),
     google: readGoogle(env),
+    slack: readSlack(env, production),
     databaseUrl: env["DATABASE_URL"],
     host: env["SERVER_HOST"] ?? "127.0.0.1",
     port: Number(portText),
@@ -128,6 +134,20 @@ function readGoogle(env: Record<string, string | undefined>): GoogleConfig | nul
   if (!/^\S{1,200}\.apps\.googleusercontent\.com$/.test(clientId)) throw new RangeError("GOOGLE_CLIENT_ID must be a Google OAuth client id, ending .apps.googleusercontent.com");
   if (!/^\S{8,200}$/.test(clientSecret)) throw new RangeError("GOOGLE_CLIENT_SECRET must be the client's secret");
   return { clientId, clientSecret };
+}
+
+function readSlack(env: Record<string, string | undefined>, production: boolean): SlackConfig | null {
+  const [clientId, clientSecret, key] = ["SLACK_CLIENT_ID", "SLACK_CLIENT_SECRET", "SLACK_TOKEN_KEY"].map((name) => env[name] || undefined);
+  if (clientId === undefined && clientSecret === undefined && key === undefined) return null;
+  if (clientId === undefined || clientSecret === undefined || key === undefined) throw new RangeError("set all of SLACK_CLIENT_ID, SLACK_CLIENT_SECRET and SLACK_TOKEN_KEY, or none");
+  if (!/^[0-9]{1,30}\.[0-9]{1,30}$/.test(clientId)) throw new RangeError("SLACK_CLIENT_ID must be a Slack app's client id, two numbers with a dot between");
+  if (!/^\S{8,200}$/.test(clientSecret)) throw new RangeError("SLACK_CLIENT_SECRET must be the Slack app's client secret");
+  const tokenKey = Buffer.from(key, "base64");
+  if (tokenKey.length !== TOKEN_KEY_BYTES || tokenKey.toString("base64") !== key) throw new RangeError("SLACK_TOKEN_KEY must be 32 random bytes in base64: openssl rand -base64 32");
+  const url = env["SLACK_URL"] || SLACK_URL;
+  // The end-to-end tests' stand-in for Slack. Production only ever sends tokens to Slack itself.
+  if (production && url !== SLACK_URL) throw new RangeError("SLACK_URL is for tests; production uses Slack's own address");
+  return { clientId, clientSecret, tokenKey, url };
 }
 
 function readMail(env: Record<string, string | undefined>, production: boolean): MailConfig {

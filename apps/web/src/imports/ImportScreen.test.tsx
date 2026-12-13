@@ -127,6 +127,9 @@ function fake(existing: JobView[] = []) {
   return { imports, calls, failures, set: update, jobs };
 }
 
+/** What was asked of the server but for the checks on a timer: on a slow machine any number come before a test looks. */
+const steps = (calls: readonly string[]) => calls.filter((c) => !c.startsWith("get "));
+
 const PLACES: Place[] = [
   { id: "p_projects", title: "Projects", private: false },
   { id: "p_mine", title: "Notes", private: true },
@@ -160,7 +163,7 @@ describe("positive", () => {
     fireEvent.change(screen.getByLabelText(/Name of this export/), { target: { value: " Team export " } });
     fireEvent.click(screen.getByRole("button", { name: "Upload and read" }));
     await screen.findByText("Reading your export…");
-    expect(s.calls.slice(1)).toEqual(['create {"destination":"top","sourceKey":"Team export"}', "piece costs.csv 0/17", "piece notes.md 0/7", "read j_new"]);
+    expect(steps(s.calls).slice(1)).toEqual(['create {"destination":"top","sourceKey":"Team export"}', "piece costs.csv 0/17", "piece notes.md 0/7", "read j_new"]);
 
     s.set("j_new", { state: "ready", preview: PREVIEW });
     await screen.findByRole("region", { name: "What we found" });
@@ -232,7 +235,7 @@ describe("positive", () => {
     await screen.findByText(/4 bytes of 10 bytes arrived/);
     await pick(["a.md", "0123456789"]);
     await screen.findByText("Reading your export…");
-    expect(s.calls).toEqual(["list", "piece a.md 0/10", "read j_1"]);
+    expect(steps(s.calls)).toEqual(["list", "piece a.md 0/10", "read j_1"]);
   });
 
   it("shows another member's import, which an owner or admin may cancel", async () => {
@@ -253,7 +256,7 @@ describe("positive", () => {
     const s = setup([view({ state: "ready", preview: PREVIEW })]);
     fireEvent.click(await screen.findByRole("button", { name: "Cancel the import" }));
     await screen.findByRole("button", { name: "Import another export" });
-    expect(s.calls).toEqual(["list", "cancel j_1"]);
+    expect(steps(s.calls)).toEqual(["list", "cancel j_1"]);
   });
 });
 
@@ -458,7 +461,7 @@ describe("edge cases", () => {
     expect(screen.queryByRole("list", { name: "Kept as they are" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Start the import" }));
     await screen.findByText(/Writing part/);
-    expect(s.calls.at(-1)).toBe("start {}");
+    expect(steps(s.calls).at(-1)).toBe("start {}");
     s.set("j_1", { state: "done", result: { counts: { pages: 0, databases: 0, rows: 0, attachments: 0 }, left: [], updated: { pages: 0, rows: 0 }, unchanged: 5 } });
     expect((await screen.findByTestId("import-updated")).textContent).toBe("Updated nothing; 5 unchanged.");
   });
@@ -528,7 +531,7 @@ describe("edge cases", () => {
     expect(screen.getByText("Not imported: 1 system file.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Start the import" }));
     await screen.findByText(/Writing part/);
-    expect(s.calls.at(-1)).toBe("start {}");
+    expect(steps(s.calls).at(-1)).toBe("start {}");
     s.set("j_1", { state: "done", result: { counts: { pages: 1, databases: 0, rows: 0, attachments: 0 }, left: [] } });
     await screen.findByText(/^Added 1 page/);
     expect(screen.queryByRole("list", { name: "Not imported" })).toBeNull();

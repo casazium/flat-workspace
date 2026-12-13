@@ -1,6 +1,6 @@
-# Sign-in and email on staging: Postmark and Google
+# Sign-in, email and Slack on staging
 
-People sign in with a code mailed by Postmark, or with Google (docs/design/m2-sync.md, "Accounts and tokens"; decision 0018). This page sets up both for a staging environment, on either host:
+People sign in with a code mailed by Postmark, or with Google (docs/design/m2-sync.md, "Accounts and tokens"; decision 0018). This page sets up both for a staging environment, and email and Slack messages about unread notifications, on either host:
 - [deploy/staging](staging/README.md): the settings go in `.env`;
 - [deploy/coolify](coolify/README.md): the settings go under the resource's **Environment Variables**.
 
@@ -48,6 +48,33 @@ People are emailed about mentions, replies and comments they haven't read after 
 3. In Gmail, the message should show **Unsubscribe** beside the sender. Choose it, or use the link at the end of the email. The checkbox in the person's inbox should turn off.
 
 Changing `AUTH_SECRET` breaks the unsubscribe links in emails already sent.
+
+## Slack
+
+An owner or admin can connect their workspace to a Slack team, and people then get a direct message about what they haven't read after 10 minutes (decision 0069). It needs a Slack app of ours, one for each environment. Without it, nobody is offered Slack.
+
+1. **Create the app.** On <https://api.slack.com/apps>, choose **Create New App**, then **From a manifest**, and pick the Slack team that will own it. Paste [slack/manifest.json](slack/manifest.json), with your own address in `redirect_urls`: `PUBLIC_URL` followed by `/api/slack/callback`, exactly. Change the name if you like. Leave token rotation off: the server refuses tokens that expire.
+2. **Let other teams use it,** if they will: under **Manage Distribution**, activate public distribution. Without it, only the team that owns the app can connect. It doesn't list the app anywhere.
+3. **Make a key** to encrypt the tokens with, and keep a copy where you keep the other secrets:
+
+   ```bash
+   openssl rand -base64 32
+   ```
+
+4. **Set the settings, then redeploy.** The server refuses to start with only some of them:
+   - `SLACK_CLIENT_ID` and `SLACK_CLIENT_SECRET`: from the app's **Basic Information**;
+   - `SLACK_TOKEN_KEY`: the key from step 3. Changing it later breaks every connection until it is made again.
+
+**Check it by hand.** The tests use a stand-in for Slack, so this is the only check of the real one:
+1. As an owner, choose **Connect Slack** on **Members**. Slack should name the app and ask for three things: to send messages, to see people, and to see their email addresses. Choose **Allow**. You should come back to **Members**, connected to your team.
+2. Choose **Connect another Slack team instead** and **Cancel** at Slack. It should say the request was turned down, and stay connected as before.
+3. As someone else whose address is in that Slack, get mentioned and leave it unread for 11 minutes. One direct message should arrive, and no second one. Its link should open the page or thread.
+4. Mention someone on a page titled `<!channel> *hi*`. The message should show exactly that, and ping nobody.
+5. In Slack, remove the app from the team, then mention someone again. After 10 minutes, **Members** should say the team no longer lets this app send messages. Connect it again.
+6. Choose **Disconnect**. The choice should go from everyone's inbox.
+7. In Postgres, `SELECT workspace_id, team_name, encode(token, 'escape') FROM app.slack_install` should show no `xoxb`.
+
+If Slack shows `bad_redirect_uri`, the address in the app doesn't match `PUBLIC_URL` plus `/api/slack/callback`.
 
 ## Google sign-in
 

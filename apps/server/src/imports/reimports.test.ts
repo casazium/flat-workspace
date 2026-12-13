@@ -1,5 +1,5 @@
 import { testDatabase } from "@workspace/db/testing";
-import { decodeDoc, replaceBody, yDocToDoc } from "@workspace/editor";
+import { decodeDoc, encodeDoc, replaceBody, yDocToDoc } from "@workspace/editor";
 import { inlineHost } from "@workspace/import/testing/host";
 import { memberAccess } from "@workspace/sync/access";
 import { PageSocket, TEST_BACKOFF } from "@workspace/sync/client";
@@ -16,7 +16,7 @@ import { DiskFiles } from "../attachments/files.ts";
 import { createInvite, ensureWorkspace } from "../invites.ts";
 import { memoryTransport } from "../mail.ts";
 import { syncBodies, type Bodies } from "./bodies.ts";
-import { bodyHashNow, loadEarlier } from "./earlier.ts";
+import { bodyHashNow, loadEarlier, storedBody } from "./earlier.ts";
 import { loadJob } from "./jobs.ts";
 import { bodyHashOf } from "./plan.ts";
 import { RawFiles } from "./raw.ts";
@@ -143,9 +143,8 @@ const pagesOf = async (workspaceId: string) =>
 const page = async (workspaceId: string, title: string) => (await pagesOf(workspaceId)).find((p) => p.title === title)!;
 /** A page's body as text, a line a block, with every update the page service saved. */
 async function textOf(pageId: string): Promise<string> {
-  const body = await pool.query<{ snapshot: Buffer }>("SELECT snapshot FROM page_bodies.page_body WHERE page_id = $1", [pageId]);
-  const updates = await pool.query<{ update: Buffer }>("SELECT update FROM page_bodies.page_update WHERE page_id = $1 ORDER BY seq", [pageId]);
-  const doc = yDocToDoc(decodeDoc(new Uint8Array(body.rows[0]!.snapshot), ...updates.rows.map((u) => new Uint8Array(u.update))));
+  const [snapshot, ...updates] = (await storedBody(pool, pageId))!;
+  const doc = yDocToDoc(decodeDoc(snapshot!, ...updates));
   return doc.textBetween(0, doc.content.size, "\n");
 }
 const bodyNow = async (pageId: string) => {
@@ -450,6 +449,34 @@ describe("edge cases", () => {
     const other = { type: "doc", content: [{ type: "paragraph" }] };
     expect((await bodies.replace({ pageId: plan.id, userId: w.member.userId, expected: null, doc: other, hash: bodyHashOf(other) })).outcome).toBe("edited");
     expect(await bodyHashNow(pool, "pg_none_at_all_0000000")).toBeNull();
+  });
+
+  it("sees an edit the page service folds into the body just as it is read", async () => {
+    const w = await workspace();
+    await imported(w.member, V1);
+    const plan = await page(w.id, "Plan");
+    const asImported = await bodyHashNow(pool, plan.id);
+    // An edit, saved and not yet folded in.
+    const [snapshot] = (await storedBody(pool, plan.id))!;
+    const ydoc = decodeDoc(snapshot!);
+    replaceBody(ydoc, { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Edited here" }] }] });
+    await pool.query("INSERT INTO page_bodies.page_update (page_id, update) VALUES ($1, $2)", [plan.id, Buffer.from(encodeDoc(ydoc))]);
+    const edited = await bodyHashNow(pool, plan.id);
+    expect(edited).not.toBe(asImported);
+    /** Folded in right after the first statement that reads the body. */
+    let folds = 0;
+    const reading = {
+      query: async (text: string, values: unknown[]) => {
+        const found = await pool.query(text, values);
+        if (folds++ === 0) {
+          await pool.query("WITH gone AS (DELETE FROM page_bodies.page_update WHERE page_id = $1) UPDATE page_bodies.page_body SET snapshot = $2 WHERE page_id = $1", [plan.id, Buffer.from(encodeDoc(ydoc))]);
+        }
+        return found;
+      },
+    } as unknown as typeof pool;
+    expect(await bodyHashNow(reading, plan.id)).toBe(edited);
+    expect((await storedBody(pool, plan.id))!).toHaveLength(1);
+    expect(await bodyHashNow(pool, plan.id)).toBe(edited);
   });
 
   it("keeps a column deleted here out, and leaves one retyped here as it is", async () => {

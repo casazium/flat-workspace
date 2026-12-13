@@ -22,7 +22,7 @@ const pool = newPool(databaseUrl(), 4);
 const run = randomBytes(4).toString("hex");
 const id = (name: string) => `${name}_${run}`;
 const COLUMNS = ["workspace_id", "page_id", "kind", "thread_id", "block_id", "actor_id", "excerpt", "created_at", "read_at"];
-const schema = new Schema({ notification: new Table(Object.fromEntries(COLUMNS.map((c) => [c, column.text]))), notification_setting: new Table({ workspace_id: column.text, email: column.integer }) });
+const schema = new Schema({ notification: new Table(Object.fromEntries(COLUMNS.map((c) => [c, column.text]))), notification_setting: new Table({ workspace_id: column.text, email: column.integer, slack: column.integer }), workspace: new Table({ name: column.text, slack_team: column.text }) });
 
 const clients: Array<{ db: PowerSyncDatabase; dir: string }> = [];
 async function device(userId: string): Promise<AbstractPowerSyncDatabase> {
@@ -116,6 +116,25 @@ describe("positive", () => {
     await until(two, on(p));
     await upload(max, { op: "PATCH", table: "notification", id: row.id, data: { read_at: "2026-12-12T00:00:00Z" } });
     await until(two, (rows) => rows.some((r) => r.id === row.id && r.read_at !== null));
+  }, 60_000);
+});
+
+describe("positive, Slack (M5 PR 5)", () => {
+  it("tells everyone in the workspace, guests too, which Slack team it is connected to, and when it no longer is", async () => {
+    const team = async (db: AbstractPowerSyncDatabase, wanted: string | null) =>
+      expect.poll(() => db.getAll("SELECT id, slack_team FROM workspace"), { timeout: WAIT_MS }).toEqual([{ id: W, slack_team: wanted }]);
+    const [forMax, forGus] = [await device(max), await device(gus)];
+    for (const db of [forMax, forGus]) await team(db, null);
+    await pool.query("INSERT INTO app.slack_install (workspace_id, team_id, team_name, token) VALUES ($1, 'T1', 'Acme', '\\x00')", [W]);
+    for (const db of [forMax, forGus]) await team(db, "Acme");
+    await pool.query("UPDATE app.slack_install SET broken_at = now() WHERE workspace_id = $1", [W]);
+    for (const db of [forMax, forGus]) await team(db, null);
+  }, 60_000);
+
+  it("brings a person's choice about Slack to their devices", async () => {
+    await upload(gus, { op: "PUT", table: "notification_setting", id: `${gus}:${W}`, data: { workspace_id: W, slack: 0 } });
+    const db = await device(gus);
+    await expect.poll(async () => (await db.getAll<{ slack: number }>("SELECT slack FROM notification_setting")).map((r) => r.slack), { timeout: WAIT_MS }).toEqual([0]);
   }, 60_000);
 });
 

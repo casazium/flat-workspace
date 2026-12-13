@@ -24,10 +24,12 @@ export type Capability =
   | "deleteFromTrash"
   /** Turn read-only links off or on for the workspace, and revoke anyone's link. */
   | "switchLinks"
+  /** Connect the workspace to a Slack team, or disconnect it. */
+  | "connectSlack"
   | "deleteWorkspace";
 
 const MEMBER: readonly Capability[] = ["editWorkspacePages", "createTopLevel", "privateSection", "share", "createLink"];
-const ADMIN: readonly Capability[] = [...MEMBER, "manageMembers", "deleteFromTrash", "switchLinks"];
+const ADMIN: readonly Capability[] = [...MEMBER, "manageMembers", "deleteFromTrash", "switchLinks", "connectSlack"];
 const OWNER: readonly Capability[] = [...ADMIN, "manageOwners", "deleteWorkspace"];
 
 export const ROLE_TABLE: Readonly<Record<Role, ReadonlySet<Capability>>> = {

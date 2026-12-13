@@ -82,7 +82,7 @@ describe("positive", () => {
 
 describe("negative", () => {
   it("would notice a column added to a stream, or a table renamed", () => {
-    const added = synced(config.replace("SELECT id, name, links_enabled FROM app.workspace", "SELECT id, name, links_enabled, plan FROM app.workspace"));
+    const added = synced(config.replace("SELECT id, name, links_enabled, slack_team FROM app.workspace", "SELECT id, name, links_enabled, slack_team, plan FROM app.workspace"));
     expect([...added.get("workspace")!]).toContain("plan");
     expect(Object.keys(TABLES.workspace)).not.toContain("plan");
     const renamed = synced("      - SELECT id, name FROM app.legacy_member AS old_member WHERE true");

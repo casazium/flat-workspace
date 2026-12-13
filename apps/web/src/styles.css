@@ -411,3 +411,6 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .editor .since-removed::after { content: "Removed since"; }
 .editor .since-added { --since: #b3261e; opacity: 0.6; }
 .editor .since-added::after { content: "Added since"; }
+.slack { margin-top: 28px; border-top: 1px solid var(--line); }
+.slack .hint, .inbox > .email .hint { color: var(--muted); font-size: 14px; }
+.slack .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }

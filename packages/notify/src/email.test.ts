@@ -1,10 +1,10 @@
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
-import { escapeHtml, MAX_EMAIL_ITEMS, notificationEmail, type EmailInput, type EmailItem } from "./index.ts";
+import { escapeHtml, MAX_EMAIL_ITEMS, notificationEmail, type EmailInput, type Told } from "./index.ts";
 
 /** The email about what went unread (docs/design/m5-comments.md, "Email"; M5 PR 3). */
-const item = (over: Partial<EmailItem> = {}): EmailItem => ({ kind: "mention", actor: "Ben", pageId: "p1", pageTitle: "Roadmap", excerpt: "Can you check this?", url: "https://app.test/p/p1?w=w1#block=b1", ...over });
-const email = (items: EmailItem[], over: Partial<EmailInput> = {}) => notificationEmail({ workspace: "Studio", items, inboxUrl: "https://app.test/inbox?w=w1", unsubscribeUrl: "https://app.test/stop?t=x&y=z", ...over });
+const item = (over: Partial<Told> = {}): Told => ({ kind: "mention", actor: "Ben", pageId: "p1", pageTitle: "Roadmap", excerpt: "Can you check this?", url: "https://app.test/p/p1?w=w1#block=b1", ...over });
+const email = (items: Told[], over: Partial<EmailInput> = {}) => notificationEmail({ workspace: "Studio", items, inboxUrl: "https://app.test/inbox?w=w1", unsubscribeUrl: "https://app.test/stop?t=x&y=z", ...over });
 
 describe("positive", () => {
   it("says who did what on which page in the subject, for one notification of each kind", () => {

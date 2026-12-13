@@ -1,0 +1,20 @@
+{
+  "display_information": {
+    "name": "Flat Workspace",
+    "description": "Tells you about mentions and replies you haven't read yet",
+    "long_description": "An owner or admin of a workspace connects it to your Slack team. People are then sent a direct message about mentions, replies and comments they haven't read in the app after 10 minutes, with who wrote, the page's title, a short excerpt and a link. Each person can turn it off in their inbox in the app. This app reads no messages, channels or files in Slack. It looks people up by the email address they sign in with."
+  },
+  "features": {
+    "app_home": { "home_tab_enabled": false, "messages_tab_enabled": true, "messages_tab_read_only_enabled": true },
+    "bot_user": { "display_name": "Flat Workspace", "always_online": false }
+  },
+  "oauth_config": {
+    "redirect_urls": ["https://staging.example.com/api/slack/callback"],
+    "scopes": { "bot": ["chat:write", "users:read", "users:read.email"] }
+  },
+  "settings": {
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": false,
+    "token_rotation_enabled": false
+  }
+}

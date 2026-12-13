@@ -61,6 +61,10 @@ services:
       # Empty turns Google sign-in off (M2 PR 7); set both from the Google client (deploy/sign-in.md).
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
       GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      # Direct messages in Slack about unread notifications: all three, or none (deploy/sign-in.md, "Slack").
+      SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:-}
+      SLACK_CLIENT_SECRET: ${SLACK_CLIENT_SECRET:-}
+      SLACK_TOKEN_KEY: ${SLACK_TOKEN_KEY:-}
       # PowerSync's storage, measured on /api/health and defragmented nightly (decision 0025).
       POWERSYNC_STORAGE_URL: postgresql://powersync_storage:${SERVICE_PASSWORD_64_POWERSYNCSTORAGE}@postgres:5432/powersync_storage
       SERVER_HOST: 0.0.0.0

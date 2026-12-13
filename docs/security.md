@@ -34,11 +34,14 @@ What the workspace accepts, where it keeps it, and what an imported file can and
 - **Images on the web.** An imported page can show an image by its web address, as one pasted into the editor can. Our servers never fetch it, during the import or after; a reader's browser does, with no referrer, so the image's host doesn't learn which page showed it. It does learn that someone opened a page with that image, as with any web page. Images inside the export are copied in and served by us.
 - **Importing again** never overwrites what someone changed in the workspace since (see above), and changes a page's text only through the same connection an editor uses, with a pass that opens that one page.
 
-## What leaves in email
+## What leaves in email and Slack
 
-- **What's in it.** If a mention, reply or comment is still unread in the app after 10 minutes, we email the person it's for: who wrote it, the page's title, up to 300 characters of it, and links. It goes to the address they sign in with, through our mail provider, Postmark, which keeps a copy for a while (decision 0018).
+- **What's in an email.** If a mention, reply or comment is still unread in the app after 10 minutes, we email the person it's for: who wrote it, the page's title, up to 300 characters of it, and links. It goes to the address they sign in with, through our mail provider, Postmark, which keeps a copy for a while (decision 0018).
 - **Who gets it.** Only someone who can read the page when the email is written. If they lost access, read it in the app, or the page went to the trash, it isn't sent. One guest is never named to another. An email already sent stays in their mailbox when access is taken away; we can't take it back.
 - **Turning it off.** Each person chooses for each workspace, in their inbox or with the unsubscribe link in any of these emails, which needs no sign-in. That link can do nothing else. Someone who is forwarded the email could use it, and nothing more: opening the page still needs the person's own account.
+- **Slack, if you connect it.** Only an owner or admin can connect a workspace to a Slack team, and any of them can end it. From then on, people get the same things in a direct message in Slack, under the same rules: after 10 minutes unread, checked again for access, up to 300 characters, and a choice of their own in the inbox. It is on for everyone in the workspace until they turn it off, guests included, if their address is in that Slack. Slack then holds those messages under your team's own rules there, and we can't take them back.
+- **What our Slack app may do.** Send messages as itself, and look people up by email address. To find someone, we send Slack the address they sign in with here. The app can't read messages, channels or files.
+- **The key to your Slack.** Slack gives us a token for your team. We keep it encrypted, with a key that isn't in the database, and never send it to a browser. Disconnecting deletes it and tells Slack to cancel it, unless another workspace here uses the same Slack team; Slack's token is shared between them, and is cancelled when the last one disconnects.
 
 ## What removing access does
 

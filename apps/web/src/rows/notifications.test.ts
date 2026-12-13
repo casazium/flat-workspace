@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MARK_BATCH, notificationWrites } from "./notifications.ts";
+import { ELSEWHERE_DEFAULT, MARK_BATCH, notificationWrites } from "./notifications.ts";
 import { sqliteRows, type FakeRows } from "./testing.ts";
 
 function setup() {
@@ -49,13 +49,26 @@ describe("positive", () => {
 describe("positive, email (M5 PR 3)", () => {
   it("is on until they say no, for that workspace alone, each choice queued", async () => {
     const { rows } = setup();
-    expect(await rows.emailOn("w_1")).toBe(true);
-    await rows.notificationWrites.setEmail("u_1", "w_1", false);
-    expect([await rows.emailOn("w_1"), await rows.emailOn("w_2")]).toEqual([false, true]);
-    await rows.notificationWrites.setEmail("u_1", "w_1", true);
-    expect(await rows.emailOn("w_1")).toBe(true);
+    expect(await rows.elsewhere("w_1")).toEqual(ELSEWHERE_DEFAULT);
+    await rows.notificationWrites.setElsewhere("u_1", "w_1", "email", false);
+    expect([await rows.elsewhere("w_1"), await rows.elsewhere("w_2")]).toEqual([{ ...ELSEWHERE_DEFAULT, email: false }, ELSEWHERE_DEFAULT]);
+    await rows.notificationWrites.setElsewhere("u_1", "w_1", "email", true);
+    expect(await rows.elsewhere("w_1")).toEqual(ELSEWHERE_DEFAULT);
     expect(rows.queue).toEqual([{ op: "PUT", table: "notification_setting", id: "u_1:w_1" }, { op: "PATCH", table: "notification_setting", id: "u_1:w_1" }]);
     expect(rows.db.prepare("SELECT workspace_id, email FROM notification_setting").all()).toEqual([{ workspace_id: "w_1", email: 1 }]);
+  });
+});
+
+describe("positive, Slack (M5 PR 5)", () => {
+  it("names the team the workspace is connected to, and turns messages off and on without writing email", async () => {
+    const { rows } = setup();
+    rows.put("workspace", { id: "w_1", name: "Studio", slack_team: "Acme" });
+    expect(await rows.elsewhere("w_1")).toEqual({ email: true, slack: true, slackTeam: "Acme" });
+    await rows.notificationWrites.setElsewhere("u_1", "w_1", "slack", false);
+    expect(await rows.elsewhere("w_1")).toEqual({ email: true, slack: false, slackTeam: "Acme" });
+    expect(rows.db.prepare("SELECT email, slack FROM notification_setting").all()).toEqual([{ email: null, slack: 0 }]);
+    await rows.notificationWrites.setElsewhere("u_1", "w_1", "slack", true);
+    expect((await rows.elsewhere("w_1")).slack).toBe(true);
   });
 });
 
@@ -63,7 +76,7 @@ describe("negative", () => {
   it("queues nothing for the choice already made", async () => {
     const { rows } = setup();
     rows.put("notification_setting", { id: "u_1:w_1", workspace_id: "w_1", email: 0 });
-    await rows.notificationWrites.setEmail("u_1", "w_1", false);
+    await rows.notificationWrites.setElsewhere("u_1", "w_1", "email", false);
     expect(rows.queue).toEqual([]);
   });
 

@@ -6,6 +6,7 @@ import type { LocalServices } from "./offline/local.ts";
 import type { RowService } from "./rows/store.ts";
 import type { Connect } from "./workspace/connection.ts";
 import { InvitePage } from "./workspace/InvitePage.tsx";
+import { outcomeOf } from "./workspace/SlackConnection.tsx";
 import { IMPORT_PATH, INBOX_PATH, LINKS_PATH, MEMBERS_PATH, Workspace } from "./workspace/Workspace.tsx";
 
 /** What the workspace routes talk to: apps/server through `api`, apps/sync through `connect`, PowerSync through `rows`. */
@@ -48,7 +49,7 @@ export function App({ path, search, hash = "", navigate = () => {}, services, li
       const { api, connect, rows, local } = services();
       // Google sign-in that failed comes back to "/" with ?error=<code> (M2 PR 7).
       const signInError = path === "/" ? new URLSearchParams(search).get("error") : null;
-      return <Workspace api={api} connect={connect} rows={rows} path={path} hash={hash} wanted={new URLSearchParams(search).get("w")} navigate={navigate} signInError={signInError} {...(local === undefined ? {} : { local })} />;
+      return <Workspace api={api} connect={connect} rows={rows} path={path} hash={hash} wanted={new URLSearchParams(search).get("w")} navigate={navigate} signInError={signInError} slackOutcome={path === MEMBERS_PATH ? outcomeOf(new URLSearchParams(search).get("slack")) : null} {...(local === undefined ? {} : { local })} />;
     }
   }
   return (
