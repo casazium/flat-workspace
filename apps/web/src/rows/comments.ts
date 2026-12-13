@@ -60,7 +60,7 @@ export type CommentWrites = {
   start: (pageId: string, workspaceId: string, anchor: NewThread, body: object, author: string) => Promise<string>;
   reply: (threadId: string, body: object, author: string) => Promise<string>;
   edit: (commentId: string, body: object) => Promise<void>;
-  /** Deletes a comment; deleting a thread's last one deletes the thread. */
+  /** Deletes a comment. The server deletes its thread with the last one. */
   remove: (commentId: string) => Promise<void>;
   resolve: (threadId: string, resolved: boolean) => Promise<void>;
 };
@@ -119,15 +119,10 @@ export function commentWrites(db: WriteDb, { now = Date.now, newId = randomId }:
       }),
     remove: (commentId) =>
       db.writeTransaction(async (tx) => {
-        const [found] = await tx.getAll<{ threadId: string; others: number }>(
-          "SELECT thread_id AS threadId, (SELECT count(*) FROM comment o WHERE o.thread_id = c.thread_id AND o.id <> c.id) AS others FROM comment c WHERE id = ?",
-          [commentId],
-        );
-        if (found === undefined) return;
-        // The server deletes a thread with its last comment; so does the device, by deleting the thread itself. The
-        // comment goes from the device when the server's deletion syncs; a thread that's gone isn't shown meanwhile.
-        if (Number(found.others) === 0) await tx.execute("UPDATE comment_thread SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), found.threadId]);
-        else await tx.execute("UPDATE comment SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), commentId]);
+        const [found] = await tx.getAll<{ id: string }>("SELECT id FROM comment WHERE id = ?", [commentId]);
+        // Only the comment, though it looks like the thread's last: a reply this device hasn't heard of yet would go
+        // with the thread. The server deletes a thread left empty, and one with no comments isn't shown meanwhile.
+        if (found !== undefined) await tx.execute("UPDATE comment SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), commentId]);
       }),
     resolve: (threadId, resolved) =>
       db.writeTransaction(async (tx) => {

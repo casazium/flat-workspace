@@ -1,6 +1,6 @@
 import { schemaFingerprint } from "@workspace/editor";
 import { findBlock, RefStore } from "@workspace/editor/tiptap";
-import { localName, notSchema, ofUser, ofUserNotIn, purgeCopies, sweepOthers, type LocalServices } from "../offline/local.ts";
+import { localName, notSchema, ofUser, ofUserNotIn, olderUnsent, pageOfName, purgeCopies, sweepOthers, unsentOf, type LocalServices } from "../offline/local.ts";
 import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
 import { ELSEWHERE_DEFAULT, type Notification } from "../rows/notifications.ts";
 import type { RowService, Rows } from "../rows/store.ts";
@@ -32,7 +32,7 @@ import type { Person } from "./commentDraft.ts";
 import { Inbox, placeOf } from "./Inbox.tsx";
 import { hashOf, targetOf, type Target } from "./target.ts";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
-import { describeUnsaved, unsavedReason } from "./unsaved.ts";
+import { describeUnsaved, unsavedReason, unsavedText } from "./unsaved.ts";
 
 /**
  * The workspace (M1 plan, PR 5): a sidebar of pages and the open page. Paths are "/" and "/p/<page id>". Page rows,
@@ -158,7 +158,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [commentable, setCommentable] = useState<ReadonlySet<string>>(new Set());
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   // Signing out would delete this many changes that haven't reached the server; null when not asked.
-  const [unsent, setUnsent] = useState<number | null>(null);
+  const [unsent, setUnsent] = useState<{ changes: number; pages: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const selected = pageIdOf(path);
   // Titles and names for page links and mentions; kept current as pages and people change.
@@ -173,9 +173,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setSharing(null);
     setMoving(null);
   }, [selected, workspaceId]);
-  // Copies made under another schema can't be mounted; delete them once, when the workspace opens.
+  // Copies made under another schema can't be mounted: delete them once, when the workspace opens, but not those with
+  // edits the server hasn't saved. The page takes those over when it's opened (PageEditor).
   useEffect(() => {
-    if (ready && local !== undefined) void purgeCopies(local, notSchema(SCHEMA)).catch(() => {});
+    if (!ready || local === undefined) return;
+    const unsentNames = local.unsentCopies();
+    void purgeCopies(local, (name) => notSchema(SCHEMA)(name) && !unsentNames.has(name)).catch(() => {});
   }, [local, ready]);
 
   // Each load keeps only the rows of the person it opens for: whatever a sign-out or removal couldn't delete at the
@@ -311,12 +314,17 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   }, [rows, userId, workspaceId, showingTrash, refs, local]);
 
   // Opening a thread or block from its address, as an email's link does, reads what was told about it until then.
-  const arrived = useMemo(() => Date.now(), [path, hash]);
+  // Each only once, and never one already read here: told of again (a reply edited to mention them), it is news.
+  const arrived = useMemo(() => ({ at: Date.now(), seen: new Set<string>() }), [path, hash]);
   useEffect(() => {
     const target = targetOf(hash);
     if (rows === null || selected === null || target === null) return;
-    const seen = notifications.filter((n) => !n.read && n.pageId === selected && (target.kind === "thread" ? n.threadId === target.id : n.threadId === null && n.blockId === target.id) && !(Date.parse(n.createdAt) > arrived));
-    if (seen.length > 0) void rows.notificationWrites.mark(seen.map((n) => n.id), true).catch(() => {});
+    const here = notifications.filter((n) => n.pageId === selected && (target.kind === "thread" ? n.threadId === target.id : n.threadId === null && n.blockId === target.id) && !(Date.parse(n.createdAt) > arrived.at) && !arrived.seen.has(n.id));
+    for (const n of here) arrived.seen.add(n.id);
+    const unread = here.filter((n) => !n.read);
+    if (unread.length === 0) return;
+    // Not written: tried again when the notifications next change.
+    void rows.notificationWrites.mark(unread.map((n) => n.id), true).catch(() => unread.forEach((n) => arrived.seen.delete(n.id)));
   }, [rows, selected, hash, notifications, arrived]);
 
   // The workspace's links and switch, while the links or members screen is open (M2 PR 12d).
@@ -481,8 +489,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const dismiss = (id: string) => act(async () => void (await rows?.dismiss(id)));
   // Changes still waiting to upload would go with the device's rows, so signing out asks first.
   const signOut = act(async () => {
-    const waiting = load.state === "ready" ? ((await rows?.unsent()) ?? 0) : 0;
-    if (waiting > 0) return setUnsent(waiting);
+    if (load.state === "ready") {
+      const changes = (await rows?.unsent()) ?? 0;
+      const texts = local === undefined ? [] : [...new Set(unsentOf(local, load.me.user.id).map((name) => pageOfName(name)))];
+      const unsentPages = texts.map((id) => [...pages, ...privatePages].find((p) => p.id === id)?.title.trim() || "a page");
+      if (changes > 0 || unsentPages.length > 0) return setUnsent({ changes, pages: unsentPages });
+    }
     await finishSignOut();
   });
   const signOutAnyway = act(async () => {
@@ -734,9 +746,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         {unsent === null ? null : (
           <div className="confirm" role="alertdialog" aria-label="Sign out with unsaved changes">
             <p>
-              {unsent === 1 ? "1 change on this device hasn't" : `${unsent} changes on this device haven't`} reached the server yet. Signing out deletes{" "}
-              {unsent === 1 ? "it" : "them"}.
+              {unsent.changes + unsent.pages.length === 1 ? "1 change on this device hasn't" : `${unsent.changes + unsent.pages.length} changes on this device haven't`} reached the server yet. Signing out deletes{" "}
+              {unsent.changes + unsent.pages.length === 1 ? "it" : "them"}.
             </p>
+            {unsent.pages.length === 0 ? null : <p>Text written on {unsent.pages.map((title) => (title === "a page" ? title : `“${title}”`)).join(", ")} is waiting. Open the page while you're online to send it.</p>}
             <button type="button" onClick={() => setUnsent(null)}>
               Stay signed in
             </button>
@@ -753,6 +766,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                 <li key={u.id}>
                   <span>{describeUnsaved(u, titleOf, nameOf)}</span>
                   <span className="reason">{unsavedReason(u)}</span>
+                  <UnsavedText text={unsavedText(u, nameOf)} />
                   <button type="button" className="link" onClick={dismiss(u.id)} aria-label={`Dismiss: ${describeUnsaved(u, titleOf, nameOf)}`}>
                     Dismiss
                   </button>
@@ -881,7 +895,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             onNoAccess={() => {
               if (rows !== null) void reconcile(rows, local, load.me.user.id).catch(() => {});
             }}
-            {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: local.markUnsent } })}
+            {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: local.markUnsent, older: (name: string) => olderUnsent(local, load.me.user.id, name) } })}
             {...(open.kind === "database" ? { body: databaseBody(open) } : {})}
             {...(rows === null || open.kind === "database"
               ? {}
@@ -1001,6 +1015,22 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         ) : null}
       </main>
     </div>
+  );
+}
+
+/** What a refused comment said, which is nowhere else now, to read and copy. */
+function UnsavedText({ text }: { text: string | null }) {
+  const [copied, setCopied] = useState<string | null>(null);
+  if (text === null) return null;
+  return (
+    <>
+      <blockquote>{text}</blockquote>
+      {typeof navigator !== "undefined" && navigator.clipboard !== undefined ? (
+        <button type="button" className="copy" onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied("Copied"), () => setCopied("Couldn't copy: select the text instead"))}>
+          {copied ?? "Copy the text"}
+        </button>
+      ) : null}
+    </>
   );
 }
 

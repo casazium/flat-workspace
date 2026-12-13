@@ -1,3 +1,4 @@
+import { commentSchema, commentToText } from "@workspace/editor";
 import type { Unsaved } from "../rows/writes.ts";
 
 /**
@@ -84,6 +85,20 @@ function describeDatabase(u: Unsaved): string {
     }
     default:
       return "Dismissing a formula edit that didn't save";
+  }
+}
+
+/**
+ * The text of a comment the server refused, or null for any other change. The sync takes it off the page, so this list
+ * is the one place it's still held. Read without the limits a comment has, since being over one may be why.
+ */
+export function unsavedText(u: Unsaved, nameOf: (userId: string) => string | undefined = () => undefined): string | null {
+  if (u.table !== "comment" || typeof u.data["body"] !== "string") return null;
+  try {
+    const { text } = commentToText(commentSchema.nodeFromJSON(JSON.parse(u.data["body"])), (_kind, id) => nameOf(id) ?? "someone");
+    return text.trim() === "" ? null : text;
+  } catch {
+    return null;
   }
 }
 

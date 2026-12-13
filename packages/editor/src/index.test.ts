@@ -4,6 +4,7 @@ import * as schemaModule from "./schema.ts";
 import * as urlModule from "./url.ts";
 import * as validateModule from "./validate.ts";
 import * as yjsModule from "./yjs.ts";
+import * as replaceModule from "./replace.ts";
 
 describe("package entry point", () => {
   describe("positive", () => {
@@ -75,7 +76,7 @@ describe("package entry point", () => {
       expect(editor.DocumentError).toBe(validateModule.DocumentError);
       expect(editor.schema).toBe(schemaModule.schema);
       expect(editor.yDocToDoc).toBe(yjsModule.yDocToDoc);
-      expect(editor.replaceBody).toBe(yjsModule.replaceBody);
+      expect(editor.replaceBody).toBe(replaceModule.replaceBody);
     });
 
     it("exposes the exact constant values", () => {

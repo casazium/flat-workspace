@@ -203,6 +203,20 @@ describe("negative", () => {
     await waitFor(() => expect(link().textContent).toBe("Inbox1 unread"));
   });
 
+  it("leaves unread what becomes unread again while the page is open there: a reply edited to mention them", async () => {
+    const { device, go } = await setup("/p/p_a#thread=t_1");
+    note(device, { id: "n_read", kind: "reply", thread_id: "t_1", read_at: "2026-12-12T10:05:00Z" });
+    note(device, { id: "n_new", kind: "reply", thread_id: "t_1" });
+    await waitFor(() => expect(device.queue.map((q) => q.id)).toEqual(["n_new"]));
+    for (const id of ["n_read", "n_new"]) note(device, { id, kind: "comment_mention", thread_id: "t_1" });
+    await waitFor(() => expect(link().textContent).toBe("Inbox2 unread"));
+    expect(device.queue).toHaveLength(1);
+    // Coming back to the thread reads them.
+    go("/p/p_b");
+    go("/p/p_a#thread=t_1");
+    await waitFor(() => expect(link().textContent).toBe("Inbox"));
+  });
+
   it("counts from when each place was opened, not from when the app was", async () => {
     const { device, go } = await setup("/p/p_b");
     const told = Date.now() + 5;

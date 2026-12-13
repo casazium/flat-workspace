@@ -1,7 +1,7 @@
 import { BODY, schema, yDocToDoc } from "@workspace/editor";
 import { DOMSerializer } from "prosemirror-model";
 import { IndexeddbPersistence } from "y-indexeddb";
-import type * as Y from "yjs";
+import * as Y from "yjs";
 
 /**
  * The local copy of page bodies (M1 plan, step 8): each page's Yjs body is kept in IndexedDB, so a page opens at once
@@ -121,6 +121,33 @@ export const ofUserNotIn = (userId: string, keep: ReadonlySet<string>) => {
   };
 };
 export const notSchema = (fingerprint: string) => (name: string) => name.slice(LOCAL_PREFIX.length).split(":")[1] !== fingerprint;
+/** This user's copies holding edits the server hasn't saved, whichever version of the app made them. */
+export const unsentOf = (local: Pick<LocalServices, "unsentCopies">, userId: string): string[] => [...local.unsentCopies().keys()].filter(ofUser(userId));
+/** Those of one page made under another schema than `name`'s, the copy the app keeps of it now. */
+export function olderUnsent(local: Pick<LocalServices, "unsentCopies">, userId: string, name: string): string[] {
+  const fingerprint = name.slice(LOCAL_PREFIX.length).split(":")[1]!;
+  return unsentOf(local, userId).filter((n) => pageOfName(n) === pageOfName(name) && notSchema(fingerprint)(n));
+}
+
+/**
+ * Takes a copy made under another schema into `doc`, if what it says is valid under this one. A new version of the app
+ * may have a new schema, and deleting the old copies then would lose edits made offline before it. Returns the text
+ * for the person where the copy can't be taken, and null where it was or held nothing.
+ */
+export function takeOver(doc: Y.Doc, old: Y.Doc): string | null {
+  const both = new Y.Doc();
+  try {
+    for (const from of [doc, old]) Y.applyUpdate(both, Y.encodeStateAsUpdate(from));
+    if (isValidBody(both)) {
+      Y.applyUpdate(doc, Y.encodeStateAsUpdate(old), "older");
+      return null;
+    }
+  } finally {
+    both.destroy();
+  }
+  const text = recoverText(old);
+  return text.trim() === "" ? null : text;
+}
 
 export const SNAPSHOT_KEY = `${LOCAL_PREFIX}user`;
 /** M1's snapshot held one workspace's page list; it is deleted on sight. */

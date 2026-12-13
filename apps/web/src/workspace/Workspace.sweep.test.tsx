@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { jsonToYDoc } from "@workspace/editor";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { ApiError, type Account } from "./api.ts";
+import { ATTACHMENT_CACHE, OWNER_KEY } from "../attachments/cache.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { SCHEMA, Workspace } from "./Workspace.tsx";
@@ -12,7 +14,10 @@ import { SCHEMA, Workspace } from "./Workspace.tsx";
  * (M2 PR 13d). Opening offline or signed out deletes nothing of anyone's.
  */
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 const EMPTY = Y.encodeStateAsUpdate(new Y.Doc());
 const mine = (p: string) => `fw1:u_1:${SCHEMA}:${p}`;
 const theirs = (user: string, p: string) => `fw1:${user}:${SCHEMA}:${p}`;
@@ -77,6 +82,12 @@ describe("negative", () => {
     open(local);
     await screen.findByText("Alpha");
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    // Not without asking: the text is nowhere else.
+    const ask = await screen.findByRole("alertdialog", { name: "Sign out with unsaved changes" });
+    expect(ask.textContent).toContain("1 change on this device hasn't reached the server yet. Signing out deletes it.");
+    expect(ask.textContent).toContain("Text written on “Alpha” is waiting. Open the page while you're online to send it.");
+    expect(left(local)).toEqual([mine("p_a"), theirs("u_2", "p_b")]);
+    fireEvent.click(within(ask).getByRole("button", { name: "Sign out anyway" }));
     await screen.findByRole("heading", { name: "Sign in" });
     expect(left(local)).toEqual([theirs("u_2", "p_b")]);
     expect([...local.unsentCopies().keys()]).toEqual([theirs("u_2", "p_b")]);
@@ -84,6 +95,45 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("after an update with another schema, deletes the copies made before it, but not one with unsaved edits", async () => {
+    const before = (p: string) => `fw1:u_1:0ldschema:${p}`;
+    const local = device(before("p_a"), before("p_b"), "fw1:u_2:0ldschema:p_a");
+    local.markUnsent(before("p_a"), true);
+    local.markUnsent("fw1:u_2:0ldschema:p_a", true);
+    open(local);
+    await screen.findByText("Alpha");
+    await waitFor(() => expect(left(local)).toEqual([before("p_a"), "fw1:u_2:0ldschema:p_a"]));
+    expect(local.unsentCopies().size).toBe(2);
+  });
+
+  it("sends what such a copy holds once its page is opened, and deletes the copy", async () => {
+    const before = `fw1:u_1:0ldschema:p_a`;
+    const local = device();
+    local.stored.set(before, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content: [{ type: "paragraph", attrs: { id: "b_1" }, content: [{ type: "text", text: "written on the train" }] }] })));
+    local.markUnsent(before, true);
+    const { made } = open(local, { path: "/p/p_a" });
+    await waitFor(() => expect(made).toHaveLength(1));
+    expect(made[0]!.doc.getXmlFragment("body").toString()).toContain("written on the train");
+    expect(left(local)).toEqual([mine("p_a")]);
+    expect([...local.unsentCopies().keys()]).toEqual([mine("p_a")]);
+    act(() => made[0]!.set("open", true));
+    expect(local.unsentCopies().size).toBe(0);
+  });
+
+  it("keeps attachments for the person they were kept for: someone else's go at sign-in, and one's own at sign-out", async () => {
+    const deleted: string[] = [];
+    vi.stubGlobal("caches", { delete: async (name: string) => (deleted.push(name), true) });
+    localStorage.setItem(OWNER_KEY, "u_2");
+    open(device());
+    await screen.findByText("Alpha");
+    await waitFor(() => expect(deleted).toEqual([ATTACHMENT_CACHE]));
+    expect(localStorage.getItem(OWNER_KEY)).toBe("u_1");
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(deleted).toEqual([ATTACHMENT_CACHE, ATTACHMENT_CACHE]);
+    expect(localStorage.getItem(OWNER_KEY)).toBeNull();
+  });
+
   it("still opens when the sweep fails", async () => {
     const local = device(theirs("u_2", "p_a"));
     local.purge = async () => Promise.reject(new Error("can't delete"));

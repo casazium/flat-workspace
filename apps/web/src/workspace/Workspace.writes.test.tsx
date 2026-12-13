@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Account, type Page } from "./api.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
@@ -11,7 +11,10 @@ import { Workspace } from "./Workspace.tsx";
  * The workspace's writes on the device (M2 PR 10b): the "couldn't save" list, signing out with changes still waiting
  * to upload, and a session that ends without the person signing out, which keeps their rows (and so their queue).
  */
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const ALPHA_BETA = () => [page({ id: "p_a", title: "Alpha" }), page({ id: "p_b", title: "Beta" })];
 type Options = { path?: string; account?: Account | null; local?: ReturnType<typeof memoryLocal> };
@@ -55,6 +58,24 @@ describe("positive", () => {
     fireEvent.click(within(list).getByRole("button", { name: "Dismiss: Renaming “Alpha” to “Alpha plan”" }));
     await waitFor(() => expect(unsavedList()).toBeNull());
     expect(rows.latest().db.prepare("SELECT count(*) AS n FROM unsaved").get()).toEqual({ n: 0 });
+  });
+
+  it("shows what a refused comment said, with a way to copy it", async () => {
+    const copied: string[] = [];
+    vi.spyOn(navigator.clipboard, "writeText").mockImplementation(async (text) => void copied.push(text));
+    const { rows } = setup();
+    await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
+    const body = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "A long considered reply" }] }] });
+    await act(() => rows.latest().refuse([refusal({ table: "comment", rowId: "c_1", op: "PUT", data: { thread_id: "t_1", body } }), refusal({ id: "o_2" })]));
+    const list = await screen.findByRole("region", { name: "Couldn't save" });
+    expect(within(list).getByText("A long considered reply")).toBeTruthy();
+    // Only the comment has text to copy.
+    fireEvent.click(within(list).getByRole("button", { name: "Copy the text" }));
+    expect(await within(list).findByRole("button", { name: "Copied" })).toBeTruthy();
+    expect(copied).toEqual(["A long considered reply"]);
+    vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("not allowed"));
+    fireEvent.click(within(list).getByRole("button", { name: "Copied" }));
+    expect(await within(list).findByRole("button", { name: "Couldn't copy: select the text instead" })).toBeTruthy();
   });
 
   it("asks before signing out with changes waiting to upload, and stays signed in when told to", async () => {

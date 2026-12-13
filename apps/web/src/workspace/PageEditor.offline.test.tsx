@@ -4,7 +4,7 @@ import { jsonToYDoc } from "@workspace/editor";
 import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { memoryLocal } from "../offline/testing.ts";
-import { PageEditor, STATE_LABEL } from "./PageEditor.tsx";
+import { PageEditor, RECOVERED_BECAUSE, STATE_LABEL } from "./PageEditor.tsx";
 import { fakeConnector } from "./testing.ts";
 
 afterEach(() => {
@@ -53,6 +53,27 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("offers the text of a copy from before an update that can't be taken into the page, and deletes it", async () => {
+    const OLD = "fw1:u_1:old:p_1";
+    const local = memoryLocal();
+    const old = jsonToYDoc({ type: "doc", content: [{ type: "paragraph", attrs: { id: "b_x" }, content: [{ type: "text", text: "kept words" }] }] });
+    old.getXmlFragment("body").insert(1, [new Y.XmlElement("poll")]);
+    local.stored.set(NAME, stored("the page"));
+    local.stored.set(OLD, Y.encodeStateAsUpdate(old));
+    local.stored.set("fw1:u_1:older:p_1", Y.encodeStateAsUpdate(new Y.Doc()));
+    const marks: Array<[string, boolean]> = [];
+    const { connect, made } = fakeConnector();
+    const open = async (name: string, doc: Y.Doc) => (name.includes(":closed:") ? null : local.open(name, doc));
+    render(<PageEditor pageId="p_1" connect={connect} local={{ name: NAME, open, mark: (name, unsent) => void marks.push([name, unsent]), older: () => [OLD, "fw1:u_1:older:p_1", "fw1:u_1:closed:p_1"] }} />);
+    await waitFor(() => expect(made).toHaveLength(1));
+    await frame();
+    expect(editorText()).toBe("the page");
+    expect(screen.getByRole("alert").textContent).toContain(RECOVERED_BECAUSE.updated);
+    expect([...local.stored.keys()]).toEqual([NAME]);
+    // One that can't be opened keeps its mark, to be tried again.
+    expect(marks.filter(([name]) => name !== NAME)).toEqual([[OLD, false], ["fw1:u_1:older:p_1", false]]);
+  });
+
   it("deletes a local copy that fails validation and starts from the server's body instead", async () => {
     const local = memoryLocal();
     const bad = jsonToYDoc({ type: "doc", content: [{ type: "paragraph", attrs: { id: "b_x" } }] });

@@ -43,7 +43,7 @@ describe("positive", () => {
     expect(rows.queue.map((q) => `${q.op} ${q.table}`)).toEqual(["PUT comment_thread", "PUT comment", "PUT comment", "PATCH comment", "PATCH comment_thread", "PATCH comment_thread"]);
   });
 
-  it("deletes a reply on its own, and a thread with its last comment", async () => {
+  it("deletes a comment on its own, the last one this device knows of included: someone may have just replied", async () => {
     const rows = setup();
     const thread = await rows.commentWrites.start("p_1", "w_1", ANCHOR, body("First"), "u_1");
     const reply = await rows.commentWrites.reply(thread, body("Second"), "u_1");
@@ -52,7 +52,7 @@ describe("positive", () => {
     expect(rows.queue).toEqual([{ op: "DELETE", id: reply, table: "comment" }]);
     const first = (await rows.threads("p_1"))[0]!.comments[0]!.id;
     await rows.commentWrites.remove(first);
-    expect(rows.queue.at(-1)).toEqual({ op: "DELETE", id: thread, table: "comment_thread" });
+    expect(rows.queue.at(-1)).toEqual({ op: "DELETE", id: first, table: "comment" });
     expect(await rows.threads("p_1")).toEqual([]);
   });
 

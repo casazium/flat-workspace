@@ -111,7 +111,7 @@ describe("positive", () => {
     await until(async () => (await told(page)).length > 0, "the notification");
     expect(await notes(page)).toEqual([{ user_id: ben, kind: "mention", block_id: "b_1", actor_id: ann, excerpt: "Please check @Ben today", read: false }]);
     expect(await recorded(page)).toEqual([{ user_id: ben, author_id: ann, block_id: "b_1" }]);
-    expect(server.metrics.mentionsTold).toBe(1);
+    await until(() => server.metrics.mentionsTold === 1, "the count, kept once the transaction is done");
     expect((await pool.query("SELECT author_id FROM page_bodies.page_update WHERE page_id = $1", [page])).rows).toEqual([{ author_id: ann }]);
   });
 
@@ -294,6 +294,16 @@ describe("edge cases", () => {
     await look(page, epoch, doc, ann);
     expect((await notes(page)).map((x) => [x.block_id, x.read])).toEqual([["b_1", true]]);
     expect(await recorded(page)).toEqual([]);
+  });
+
+  it("tells of a mention beside a character Postgres can't hold, and passes over one of nobody", async () => {
+    const p = await place();
+    const server = await start();
+    const h = await open(server, p.page, p.ann);
+    put(h.doc, block("b1", "odd\u0000 ", user(p.ben)), block("b\u0000", user(`${p.gus}\u0000`)), block("c\u0000", "odder ", user(p.ben)), block("b2", "fine ", user(p.ben)));
+    await until(async () => (await told(p.page)).length === 3, "Ben to be told of all three");
+    expect((await notes(p.page)).map((x) => [x.block_id, x.excerpt])).toEqual(expect.arrayContaining([["b1", "odd @Ben"], ["b2", "fine @Ben"], [null, "odder @Ben"]]));
+    expect(await recorded(p.page)).toHaveLength(3);
   });
 
   it("reads mentions with no block id or no text, and an empty page", () => {

@@ -1,7 +1,7 @@
 import { Comments, editingExtensions, mountEditor, RefStore, type AttachmentSource } from "@workspace/editor/tiptap";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
-import { hasContent, isValidBody, paintPreview, recoverText, type LocalCopy, type OpenLocal } from "../offline/local.ts";
+import { hasContent, isValidBody, paintPreview, recoverText, takeOver, type LocalCopy, type OpenLocal } from "../offline/local.ts";
 import type { Connect, PageConnection } from "./connection.ts";
 import { MentionMenu } from "./MentionMenu.tsx";
 import { SlashMenu } from "./SlashMenu.tsx";
@@ -41,6 +41,7 @@ export const RECOVERY_WINDOW_MS = 60_000;
 export const RECOVERED_BECAUSE = {
   refused: "Some edits on this device couldn't be saved, so the page was reloaded from the server.",
   "access-changed": "Your access to this page changed before some edits on this device were saved, so the page was reloaded from the server.",
+  updated: "The app was updated, and edits made on this device before that can't be added to the page by the new version.",
 } as const;
 type Recovery = { text: string; because: keyof typeof RECOVERED_BECAUSE };
 
@@ -65,9 +66,10 @@ function stateOf(connection: PageConnection, online: boolean, local: boolean): E
 /** The local copy to use for this page: its name (by user, schema and page) and how to open it. */
 /**
  * `mark`: records whether the copy holds edits the server hasn't saved (M2 PR 13d), so a sign-in by someone else on
- * the device spares it.
+ * the device spares it. `older`: the page's copies from a version of the app with another schema that hold such edits,
+ * to take into this one.
  */
-export type LocalOption = { name: string; open: OpenLocal; mark?: (name: string, unsent: boolean) => void };
+export type LocalOption = { name: string; open: OpenLocal; mark?: (name: string, unsent: boolean) => void; older?: (name: string) => string[] };
 
 /** `onNoAccess`: the server closed the page because access to it is gone (4403), so the app can reconcile (M2 PR 10a). */
 /** `labels`: what each state says, where a page shown elsewhere (a read-only link's, M2 PR 12c) words it differently. */
@@ -114,6 +116,8 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
   // Through a ref, so a new function on each render doesn't remount the editor.
   const marker = useRef(local?.mark);
   marker.current = local?.mark;
+  const older = useRef(local?.older);
+  older.current = local?.older;
   // The editor keeps the source it mounted with; this one reads the latest prop, so a new object on each render doesn't
   // remount the page. Only whether there is one, and whether it uploads, decides what the editor offers.
   const files = useRef(attachments);
@@ -288,6 +292,23 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
           doc = new Y.Doc();
           copy = await openLocal(localName, doc);
           if (disposed) return void copy?.destroy();
+        }
+        for (const name of copy === null ? [] : (older.current?.(localName) ?? [])) {
+          const old = new Y.Doc();
+          const kept = await openLocal(name, old);
+          if (disposed || kept === null) {
+            await kept?.destroy();
+            old.destroy();
+            if (disposed) return;
+            continue;
+          }
+          const text = takeOver(doc, old);
+          if (text === null) mark(true);
+          else setRecovered({ text, because: "updated" });
+          marker.current?.(name, false);
+          await kept.clear();
+          old.destroy();
+          if (disposed) return;
         }
         if (copy !== null && hasContent(doc)) {
           // Open at once: paint the stored body now, mount the editor on the next frame.

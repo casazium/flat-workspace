@@ -121,6 +121,26 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("keeps every guest's row of a page when one change to it is refused and another in the same upload isn't", async () => {
+    const { ws, owner, guest, shared } = await world();
+    const child = id("p");
+    await newPage(ws, child, shared, "Child");
+    await write(ws, "UPDATE app.page SET trashed_at = now() WHERE id = ANY($1)", [[shared, child]], [shared, child]);
+    expect(await expectOracle(ws)).toHaveLength(2);
+    const other = id("p");
+    await newPage(ws, other);
+    const op = (page: string, data: object) => ({ op: "PATCH" as const, table: "page", id: page, data, metadata: JSON.stringify({ opId: id("o"), createdAt: Date.now() }) });
+    // Out of the trash reads the page's guest rows; under its own child is then refused.
+    const { results } = await applyUpload(pool, owner, parseUpload({ installId: "i", ops: [op(shared, { trashed_at: null, parent_id: child }), op(other, { title: "Renamed" })] }));
+    expect(results.map((r) => r.status)).toEqual(["rejected:cycle", "applied"]);
+    const kept = await expectOracle(ws);
+    expect(kept.map((r) => [r.userId, r.title]).sort()).toEqual([[guest, "Child"], [guest, "Shared"]]);
+    // Nor does it take them for read: a later change to one of those pages still finds the rows it has to take away.
+    const ended = await applyUpload(pool, owner, parseUpload({ installId: "i", ops: [op(shared, { trashed_at: null, parent_id: child }), { op: "DELETE", table: "page_share", id: `${guest}:${shared}`, metadata: JSON.stringify({ opId: id("o"), createdAt: Date.now() }) }] }));
+    expect(ended.results.map((r) => r.status)).toEqual(["rejected:cycle", "applied"]);
+    expect(await expectOracle(ws)).toEqual([]);
+  });
+
   it("writes no guest rows in a workspace with no shares, and refreshes nothing for no pages or deleted ones", async () => {
     const ws = id("w");
     await pool.query("INSERT INTO app.workspace (id, name) VALUES ($1, $1)", [ws]);

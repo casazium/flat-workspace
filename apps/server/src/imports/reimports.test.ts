@@ -1,5 +1,6 @@
+import * as Y from "yjs";
 import { testDatabase } from "@workspace/db/testing";
-import { decodeDoc, encodeDoc, replaceBody, yDocToDoc } from "@workspace/editor";
+import { BODY, decodeDoc, encodeDoc, replaceBody, yDocToDoc } from "@workspace/editor";
 import { inlineHost } from "@workspace/import/testing/host";
 import { memberAccess } from "@workspace/sync/access";
 import { PageSocket, TEST_BACKOFF } from "@workspace/sync/client";
@@ -55,7 +56,7 @@ beforeAll(async () => {
   sync = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: memberAccess(pool), retryBaseMs: 5 });
   bodies = syncBodies({ url: sync.url, secret: DEV_SECRET, timeoutMs: 10_000 });
   runner = new ImportRunner({ pool, raw, files, quotaBytes: QUOTA, host: inlineHost, bodies, log: () => {} });
-  app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, files, attachmentLimits: { maxBytes: 16 * 1024, quotaBytes: QUOTA }, imports: { raw, runner } });
+  app = buildApp({ bodies, pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, files, attachmentLimits: { maxBytes: 16 * 1024, quotaBytes: QUOTA }, imports: { raw, runner } });
   manual = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, files, attachmentLimits: { maxBytes: 16 * 1024, quotaBytes: QUOTA }, imports: { raw, runner: null } });
 });
 afterAll(async () => {
@@ -239,6 +240,60 @@ describe("positive", () => {
     // The record moved on: importing the same again changes nothing more.
     const again = await imported(w.member, v2);
     expect(again["result"]).toMatchObject({ updated: { pages: 0, rows: 0 }, unchanged: 5 });
+  });
+
+  it("keeps what someone wrote offline in a paragraph the export only moved down", async () => {
+    const w = await workspace();
+    const at = (text: string) => ({ ...V1, "Notes/plan.md": text });
+    await imported(w.member, at("# Plan\n\nShip it.\n\nThen rest."));
+    const plan = (await page(w.id, "Plan")).id;
+    const offline = decodeDoc(...(await storedBody(pool, plan))!);
+    const lines = offline.getXmlFragment(BODY).toArray() as Y.XmlElement[];
+    const ship = lines.find((l) => l.toString().includes("Ship it."))!.get(0) as Y.XmlText;
+    ship.insert(ship.length, " On Friday.");
+    const second = await imported(w.member, at("# Plan\n\nA new first line.\n\nShip it.\n\nThen rest."));
+    expect(whys(second)).toEqual([]);
+    const socket = new PageSocket(sync.url, TEST_BACKOFF);
+    try {
+      const handle = socket.open(plan, issueToken({ sub: w.other.userId, name: "Editor" }, { secret: DEV_SECRET }));
+      await waitFor(() => handle.status === "open", "the page to open");
+      Y.applyUpdate(handle.doc, Y.encodeStateAsUpdate(offline));
+      await waitFor(() => handle.saved, "the offline words to be saved");
+    } finally {
+      socket.destroy();
+    }
+    expect((await textOf(plan)).split("\n").slice(-3)).toEqual(["A new first line.", "Ship it. On Friday.", "Then rest."]);
+  });
+
+  it("keeps them too when the re-import is undone from the page's history, and when that is undone", async () => {
+    const w = await workspace();
+    const at = (text: string) => ({ ...V1, "Notes/plan.md": text });
+    await imported(w.member, at("# Plan\n\nShip it.\n\nThen rest."));
+    await imported(w.member, at("# Plan\n\nA new first line.\n\nShip it.\n\nThen rest."));
+    const plan = (await page(w.id, "Plan")).id;
+    /** Words written offline in "Ship it." and "Then rest." before the newest version is put back, sent after. */
+    const undo = async (words: string) => {
+      const offline = decodeDoc(...(await storedBody(pool, plan))!);
+      for (const line of ["Ship it.", "Then rest."]) {
+        const text = (offline.getXmlFragment(BODY).toArray() as Y.XmlElement[]).find((l) => l.toString().includes(line))!.get(0) as Y.XmlText;
+        text.insert(text.length, words);
+      }
+      const { versions } = json<{ versions: { id: string }[] }>(await w.member.call("GET", `/api/pages/${plan}/history`));
+      const res = await w.member.call("POST", `/api/pages/${plan}/history/${versions[0]!.id}/restore`, {});
+      expect(json(res)).toEqual({ outcome: "restored" });
+      const socket = new PageSocket(sync.url, TEST_BACKOFF);
+      try {
+        const handle = socket.open(plan, issueToken({ sub: w.other.userId, name: "Editor" }, { secret: DEV_SECRET }));
+        await waitFor(() => handle.status === "open", "the page to open");
+        Y.applyUpdate(handle.doc, Y.encodeStateAsUpdate(offline));
+        await waitFor(() => handle.saved, "the offline words to be saved");
+      } finally {
+        socket.destroy();
+      }
+      return (await textOf(plan)).split("\n").filter((line) => line !== "");
+    };
+    expect(await undo(" One.")).toEqual(["Plan", "Ship it. One.", "Then rest. One."]);
+    expect(await undo(" Two.")).toEqual(["Plan", "A new first line.", "Ship it. Two.", "Then rest. Two."]);
   });
 
   it("updates a table's changed cells, matches moved rows by title, adds new rows and keeps rows gone from the export", async () => {

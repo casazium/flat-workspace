@@ -117,7 +117,9 @@ type Mark = {
   deleted: Set<string>;
   touched: Set<string>;
   recheck: Set<string>;
+  guestBefore: Map<string, GuestRow>;
   guestAfter: Map<string, GuestRow>;
+  loadedGuests: Set<string>;
   totals: Map<string, number>;
   tokens: Map<string, string>;
   guestWrites: number;
@@ -128,7 +130,9 @@ const mark = (w: Working): Mark => ({
   deleted: new Set(w.deleted),
   touched: new Set(w.touched),
   recheck: new Set(w.recheck),
+  guestBefore: new Map(w.guestBefore),
   guestAfter: new Map(w.guestAfter),
+  loadedGuests: new Set(w.loadedGuests),
   totals: new Map(w.totals),
   tokens: new Map(w.tokens),
   guestWrites: w.guestWrites,
@@ -140,12 +144,19 @@ function undo(w: Working, m: Mark): void {
     [w.deleted, m.deleted],
     [w.touched, m.touched],
     [w.recheck, m.recheck],
+    // With the guest rows the operation read: kept as read but gone from those to write, they would be deleted.
+    [w.loadedGuests, m.loadedGuests],
   ] as const) {
     set.clear();
     for (const id of saved) set.add(id);
   }
-  w.guestAfter.clear();
-  for (const [k, v] of m.guestAfter) w.guestAfter.set(k, v);
+  for (const [map, saved] of [
+    [w.guestBefore, m.guestBefore],
+    [w.guestAfter, m.guestAfter],
+  ] as const) {
+    map.clear();
+    for (const [k, v] of saved) map.set(k, v);
+  }
   w.totals.clear();
   for (const [k, v] of m.totals) w.totals.set(k, v);
   w.tokens.clear();

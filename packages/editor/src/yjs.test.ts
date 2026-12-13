@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { generateDocument } from "./fixtures.ts";
 import { DocumentError, parseDoc } from "./validate.ts";
-import { BODY, decodeDoc, docToYDoc, emptyDoc, encodeDoc, jsonToYDoc, measureYjs, replaceBody, yDocToDoc } from "./yjs.ts";
+import { BODY, decodeDoc, docToYDoc, emptyDoc, encodeDoc, jsonToYDoc, measureYjs, yDocToDoc } from "./yjs.ts";
+import { replaceBody } from "./replace.ts";
 
 const para = (text: string, id: string) => ({ type: "paragraph", attrs: { id }, content: [{ type: "text", text }] });
 const simple = { type: "doc", content: [para("hello", "a"), para("world", "b")] };

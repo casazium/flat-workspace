@@ -8,7 +8,7 @@ This page is for workspace owners and the people who review our product for them
 | --- | --- | --- |
 | Owner, admin | Every page outside other people's Private sections; everyone in the workspace; the workspace's read-only links | Everything they see; members, roles and invites; links for the whole workspace |
 | Member | Every page outside other people's Private sections; everyone in the workspace | Pages they see; links to pages they can edit |
-| Guest | Only the pages shared with them and the pages inside those; the workspace's owners, admins and members, never other guests | Shared pages at the level of the share: view or edit |
+| Guest | Only the pages shared with them and the pages inside those; the workspace's owners, admins and members, never other guests | Shared pages at the level of the share: view, comment or edit. Everyone who can read a page reads its comments; someone with only a read-only link doesn't |
 | Anyone with a read-only link | The linked page and the pages inside it, read-only | Nothing |
 
 - **Every member sees every page outside Private sections.** There are no team-only areas yet. Put a page in your **Private** section to keep it to yourself.
@@ -28,7 +28,7 @@ What the workspace accepts, where it keeps it, and what an imported file can and
 
 - **Who can upload.** People who can edit a page can add images and files to it: members, and guests with edit access to it. Only members can import, and an import writes as them, through the same checks as their own edits.
 - **How much.** A file is at most 25 MB, and a workspace holds 2 GB of files unless its operator sets another limit; the same file uploaded twice counts once. An export to import is at most 500 MB and 5,000 files. It counts against the same storage while the import runs, and is deleted when the import ends, whether it finished, failed or was cancelled.
-- **Where files live.** On the server's disk, under a folder per workspace named by a hash of the workspace, by each file's content hash. Workspaces never share a stored file, so one can't learn what another holds. Files no page uses any more are deleted by a daily sweep.
+- **Where files live.** On the server's disk, under a folder per workspace named by a hash of the workspace, by each file's content hash. Workspaces never share a stored file, so one can't learn what another holds. A daily sweep deletes the files of pages that are deleted for good. A file taken out of a page that stays is kept, since page history can bring it back: people who can read the page can still open its address, and it still counts toward the workspace's storage.
 - **What an uploaded file can do.** Nothing as our site. Images are shown only when their content is PNG, JPEG, GIF or WebP, whatever their name says. Every other file, SVG and HTML included, is only ever downloaded, with headers that stop the browser running it or guessing its type.
 - **What an imported page can carry.** Only what our pages can hold. HTML, and HTML inside a Markdown file, is read element by element into our own blocks: scripts, styles, frames, embedded objects, SVG, forms' hidden values, event handlers and comments are dropped, and the import's report counts each one. Links keep only http, https and mailto addresses; a link to anything else stays as text.
 - **Images on the web.** An imported page can show an image by its web address, as one pasted into the editor can. Our servers never fetch it, during the import or after; a reader's browser does, with no referrer, so the image's host doesn't learn which page showed it. It does learn that someone opened a page with that image, as with any web page. Images inside the export are copied in and served by us.
@@ -49,7 +49,8 @@ When you remove someone from a workspace, stop a share, lower someone from edit 
 
 - **Open pages close or become read-only at once.** The server closes the affected connections as soon as the change is saved. Someone lowered from edit to view keeps the page open read-only. If they had typed something that wasn't saved yet, the app offers them that text to copy; it isn't saved to the page.
 - **The pages leave their devices,** and so do databases: their rows, values, links and formulas. The app keeps a copy of the workspace on each device, so it opens instantly and works offline. When the device next connects, the server tells it what it may no longer hold, and the app deletes those pages, their text, the databases' rows and the people's names from the device. This also happens when the app was closed at the time: it deletes them the next time it opens and connects.
-- **Signing in as someone else on the same browser** deletes the previous person's copies, except for edits they made in the last 30 days that never reached the server.
+- **Signing in as someone else on the same browser** deletes the previous person's copies, except for text they wrote on pages in the last 30 days that never reached the server. Their other changes still waiting to be sent (comments, names, rows and cells, new pages) are deleted with the rest.
+- **Signing out** deletes everything the person had on the device. If anything hasn't reached the server, the app says so and asks first.
 
 ## What removing access can't do
 

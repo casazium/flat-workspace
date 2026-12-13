@@ -236,6 +236,37 @@ describe("negative", () => {
     expect(await storedText(pool, p.page)).not.toContain("two");
   });
 
+  it("stores no restore whose version before couldn't be kept, though a compaction comes between them", async () => {
+    const p = await place();
+    const server = await start({ compactEvery: 1 });
+    const ben = await open(server, p.page, p.ben);
+    const restoring = await open(server, p.page, p.ann, "restore");
+    await pool.query(`CREATE FUNCTION page_bodies.refuse_${n}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'no version'; END $$`);
+    await pool.query(`CREATE TRIGGER refuse_${n} BEFORE INSERT ON page_bodies.page_history FOR EACH ROW WHEN (NEW.kind = 'restore' AND NEW.page_id = '${p.page}') EXECUTE FUNCTION page_bodies.refuse_${n}()`);
+    // Ben's line is held up on its way to the database while the restore arrives, so both are in the page at once.
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT 1 FROM page_bodies.page_body WHERE page_id = $1 FOR UPDATE", [p.page]);
+      addParagraph(ben.doc, "bens line");
+      await until(() => restoring.doc.getXmlFragment(BODY).toString().includes("bens line"), "the line to reach the other");
+      replaceBody(restoring.doc, json("old"), "restore");
+      await until(() => ben.doc.getXmlFragment(BODY).toString().includes("old"), "the restore to reach Ben");
+    } finally {
+      await holder.query("COMMIT");
+      holder.release();
+    }
+    const failures = () => server.metrics.writeErrors;
+    await until(() => failures() > 2, "the restore to be refused a few times, after the compaction Ben's line called for");
+    expect(await storedText(pool, p.page)).toContain("bens line");
+    expect(await storedText(pool, p.page)).not.toContain("old");
+    await pool.query(`DROP TRIGGER refuse_${n} ON page_bodies.page_history`);
+    await until(() => restoring.saved, "the restore to be saved");
+    expect(await kept(p.page)).toContainEqual(["restore", "First", [p.ben], ["bens line"]]);
+    await until(async () => (await pool.query("SELECT 1 FROM page_bodies.page_update WHERE page_id = $1", [p.page])).rowCount === 0, "the page to be compacted after all");
+    expect(await storedText(pool, p.page)).toContain("old");
+  });
+
   it("tells nobody about mentions a restore brings back, though it was someone else who wrote them", async () => {
     const p = await place();
     const server = await start({ mentionQuietMs: 20 });

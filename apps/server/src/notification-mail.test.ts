@@ -56,7 +56,8 @@ const failing = (error: unknown): Transport & { tried: string[] } => {
   return { tried, send: async (m: Message) => (tried.push(m.to), Promise.reject(error)) };
 };
 const at = (user: string) => `${user}@example.test`;
-const state = async (user: string) => (await pool.query<{ failures: number; wait: number | null }>("SELECT failures, round(extract(epoch FROM retry_at - now()))::int AS wait FROM app.notification_email WHERE user_id = $1", [user])).rows[0];
+/** `wait`: until it's tried again, in seconds, rounded up to 5: the read comes a moment after the write it looks at. */
+const state = async (user: string) => (await pool.query<{ failures: number; wait: number | null }>("SELECT failures, (ceil(extract(epoch FROM retry_at - now()) / 5) * 5)::int AS wait FROM app.notification_email WHERE user_id = $1", [user])).rows[0];
 
 beforeEach(async () => {
   await pool.query("DELETE FROM app.notification");

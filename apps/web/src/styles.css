@@ -75,6 +75,8 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .sidebar .unsaved li { display: grid; grid-template-columns: 1fr auto; gap: 0 8px; padding: 4px 0; }
 .sidebar .unsaved .reason { grid-column: 1; color: var(--muted); }
 .sidebar .unsaved button { grid-column: 2; grid-row: 1; }
+.sidebar .unsaved blockquote { grid-column: 1 / -1; margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; }
+.sidebar .unsaved button.copy { grid-column: 1; grid-row: auto; justify-self: start; }
 .sidebar .switcher { font: inherit; font-weight: 600; border: 1px solid var(--line); border-radius: 4px; padding: 2px 4px; background: transparent; color: inherit; }
 .sidebar .private h2 { display: flex; align-items: center; justify-content: space-between; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 4px; }
 .sidebar .private h2 .add { visibility: visible; }

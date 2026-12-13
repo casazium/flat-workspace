@@ -83,6 +83,7 @@ describe("edge cases", () => {
   it("cuts an excerpt at its limit, on one line, never inside a character", () => {
     expect(excerpt("")).toBe("");
     expect(excerpt("  a\n\n b\tc ")).toBe("a b c");
+    expect(excerpt("\u0000a\u0000b \u0000")).toBe("a b");
     expect(excerpt("x".repeat(MAX_EXCERPT))).toBe("x".repeat(MAX_EXCERPT));
     expect(excerpt("x".repeat(MAX_EXCERPT + 1))).toBe(`${"x".repeat(MAX_EXCERPT - 1)}…`);
     const emoji = excerpt(`${"x".repeat(MAX_EXCERPT - 2)}😀😀`);

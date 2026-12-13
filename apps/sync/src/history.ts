@@ -99,6 +99,14 @@ export async function readVersion(pool: Queryable, pageId: string, id: string): 
 }
 
 /**
+ * Whether a re-import replaced the page's body since its oldest version. An imported block's id is its position in the
+ * file, so versions on either side of one can give the same id to different blocks (decision 0070).
+ */
+export async function wasReimported(pool: Queryable, pageId: string): Promise<boolean> {
+  return (await pool.query("SELECT 1 FROM page_bodies.page_history WHERE page_id = $1 AND kind = 'import' LIMIT 1", [pageId])).rows.length > 0;
+}
+
+/**
  * A stored body as our document's JSON. One that breaks the document's rules, as the copies kept before a repair do,
  * is read as the repair would leave it. Throws CorruptPage or DocumentError when even that can't be read.
  */
