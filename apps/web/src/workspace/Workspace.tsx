@@ -826,7 +826,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // An empty workspace's members start with the templates in the page's place (M1b PR 4).
   const startHere = selected === null && writer && !picking && (starting || (synced && pages.length === 0 && privatePages.length === 0));
   const elsewhereShown = showingMembers || showingLinks || showingImport || showingInbox || showingDevice;
-  const drawerOpen = narrow && (drawer ?? (selected === null && !elsewhereShown && !startHere && !picking && searching === null));
+  // Left closed until the first sync says whether the workspace has pages: opened before, it would close again under
+  // the reader's finger once an empty workspace's templates take the page's place.
+  const drawerOpen = narrow && (drawer ?? (synced && selected === null && !elsewhereShown && !startHere && !picking && searching === null));
   // A dialog over the whole screen on a phone: the page and its bar behind it are out of reach while it's up.
   // Shown exactly when they're drawn below: a Move whose page tree failed to load leaves nothing over the page.
   const moveShown = open !== undefined && moving === open.id && subtree !== null && canEdit(open.id);

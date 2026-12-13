@@ -42,8 +42,8 @@ const PAGES = () => [page({ id: "p_a", title: "Alpha", sortKey: "a1" }), page({ 
 const VERSION: PageVersion = { id: "v_1", takenAt: "2026-12-01T10:00:00.000Z", kind: "edits", title: "Alpha", authors: [] };
 const BODY: VersionBody = { ...VERSION, doc: { type: "doc", content: [{ type: "paragraph", attrs: { id: "b_1" }, content: [{ type: "text", text: "Once" }] }] } };
 
-function setup({ path = "/", hash = "", pages = PAGES() }: { path?: string; hash?: string; pages?: Page[] } = {}) {
-  const { api, rows } = fakeWorld(pages);
+function setup({ path = "/", hash = "", pages = PAGES(), synced = true }: { path?: string; hash?: string; pages?: Page[]; synced?: boolean } = {}) {
+  const { api, rows } = fakeWorld(pages, undefined, { synced });
   Object.assign(api, { versions: async () => ({ versions: [VERSION], more: false }), version: async () => BODY });
   const visited: string[] = [];
   let rendered: ReturnType<typeof render>;
@@ -407,6 +407,23 @@ describe("edge cases", () => {
     expect(screen.queryByRole("dialog", { name: /^Move/ })).toBeNull();
     expect(document.querySelector(".page-view header")!.hasAttribute("inert")).toBe(false);
     expect(document.querySelector(".phone-bar")!.hasAttribute("inert")).toBe(false);
+  });
+
+  it("keeps the drawer closed until the first sync, so an empty workspace's templates don't pull it from under a finger", async () => {
+    const s = setup({ pages: [], synced: false });
+    await screen.findByRole("button", { name: /^Pages/, hidden: true });
+    expect(isOpen()).toBe(false);
+    act(() => s.rows.latest().finishSync());
+    await screen.findByRole("region", { name: "Start a page" });
+    expect(isOpen()).toBe(false);
+  });
+
+  it("opens the drawer once the first sync finds pages", async () => {
+    const s = setup({ synced: false });
+    await screen.findByRole("button", { name: /^Pages/, hidden: true });
+    expect(isOpen()).toBe(false);
+    act(() => s.rows.latest().finishSync());
+    await waitFor(() => expect(isOpen()).toBe(true));
   });
 
   it("leaves Escape inside the drawer's own controls to them", async () => {
