@@ -163,6 +163,6 @@ test.describe("edge cases", () => {
     await page.reload();
     await expect(page.getByRole("note")).toHaveText("Offline: showing the pages saved on this device.");
     await expect(editor(page)).toContainText("Welcome to the workspace");
-    await expect(page.getByRole("status")).toContainText("Offline");
+    await expect(page.getByRole("status").filter({ hasText: /^Offline/ })).toBeVisible();
   });
 });
