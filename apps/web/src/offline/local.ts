@@ -43,6 +43,12 @@ export type LocalServices = {
   markUnsent: (name: string, unsent: boolean, now?: number) => void;
   /** Every marked copy's name, with the time it was marked (NaN for a mark that can't be read). */
   unsentCopies: () => Map<string, number>;
+  /** The pages this person opened last in this workspace, newest first, at most MAX_RECENT (M1b PR 2, search). */
+  recent?: (userId: string, workspaceId: string) => string[];
+  /** Puts a page first among the person's recent pages in the workspace. */
+  rememberRecent?: (userId: string, workspaceId: string, pageId: string) => void;
+  /** Deletes everyone's recent pages but `keep`'s, wherever the device's rows of other people go; null deletes all. */
+  forgetRecent?: (keep: string | null) => void;
 };
 
 /** How long another person's page copy with unsaved edits outlives a sign-in by someone else on the device. */
@@ -157,11 +163,16 @@ export const WORKSPACE_KEY = `${LOCAL_PREFIX}workspace`;
 export const workspaceKey = (userId: string) => `${WORKSPACE_KEY}:${encodeURIComponent(userId)}`;
 export const KEEP_ROWS_KEY = `${LOCAL_PREFIX}keep-rows`;
 export const UNSENT_KEY = `${LOCAL_PREFIX}unsent:`;
+export const RECENT_KEY = `${LOCAL_PREFIX}recent:`;
+export const recentKey = (userId: string, workspaceId: string) => `${RECENT_KEY}${encodeURIComponent(userId)}:${encodeURIComponent(workspaceId)}`;
+/** Pages kept as recent, per person and workspace. */
+export const MAX_RECENT = 20;
 
 /** The snapshot kept in localStorage. Storage may be missing or full; then the workspace just needs the network. */
 export function storageSnapshots(
   storage: (Pick<Storage, "getItem" | "setItem" | "removeItem"> & Partial<Pick<Storage, "key" | "length">>) | undefined,
-): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace" | "keepRows" | "keptRows" | "markUnsent" | "unsentCopies"> {
+): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace" | "keepRows" | "keptRows" | "markUnsent" | "unsentCopies"> &
+  Required<Pick<LocalServices, "recent" | "rememberRecent" | "forgetRecent">> {
   const get = (key: string): string | null => {
     try {
       return storage?.getItem(key) ?? null;
@@ -189,7 +200,25 @@ export function storageSnapshots(
       return [];
     }
   };
+  const recent = (userId: string, workspaceId: string): string[] => {
+    try {
+      const value: unknown = JSON.parse(get(recentKey(userId, workspaceId)) ?? "[]");
+      return Array.isArray(value) ? value.filter((id): id is string => typeof id === "string").slice(0, MAX_RECENT) : [];
+    } catch {
+      return [];
+    }
+  };
   return {
+    recent,
+    rememberRecent: (userId, workspaceId, pageId) => {
+      const now = recent(userId, workspaceId);
+      if (now[0] === pageId) return;
+      set(recentKey(userId, workspaceId), JSON.stringify([pageId, ...now.filter((id) => id !== pageId)].slice(0, MAX_RECENT)));
+    },
+    forgetRecent: (keep) => {
+      const kept = keep === null ? null : `${RECENT_KEY}${encodeURIComponent(keep)}:`;
+      for (const key of keys()) if (key.startsWith(RECENT_KEY) && (kept === null || !key.startsWith(kept))) set(key, null);
+    },
     markUnsent: (name, unsent, now = Date.now()) => {
       const key = UNSENT_KEY + name;
       if (!unsent) return set(key, null);

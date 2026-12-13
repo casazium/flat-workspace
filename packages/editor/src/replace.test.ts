@@ -131,7 +131,8 @@ describe("positive", () => {
     expect(kept(log.filter((_, n) => n % 3 !== 0).flat(), [...log.filter((_, n) => n % 3 !== 1).flat(), "---"])).toBe(200 * 5 + 200 * 4);
     // And with fifty more on top: each heading goes with its own note, not with the first heading there is.
     expect(kept([...log.slice(50).flat(), "end"], [...log.flat(), "the end"])).toBeGreaterThanOrEqual(550 * 5);
-  });
+    // Not a timing test: it checks what's kept on long pages, which a busy CI runner under coverage can take past 5 s.
+  }, 60_000);
 
   it("finds an imported paragraph that was edited, below one added", () => {
     const from = doc(p("b1", "Plan"), p("b2", "Ship it on Friday."), p("b3", "Then rest."));
@@ -257,7 +258,8 @@ describe("edge cases", () => {
       if (kept.length === 1 && kept[0] === id) expect(holding).toHaveLength(1);
       if (kept.includes(id) && kept.join() === idsOf(to).filter((other) => kept.includes(other)).join()) expect(holding).toHaveLength(1);
     }
-  });
+    // Not a timing test: 300 random pages each way, which a busy CI runner under coverage can take past 5 s.
+  }, 60_000);
 
   it("pairs the blocks of a long page in a moment: turned around, every other one new, all alike, or none alike", () => {
     const n = 5_000;

@@ -1,6 +1,6 @@
 import type { PageStatus } from "@workspace/sync/client";
 import * as Y from "yjs";
-import { ApiError, type Account, type Api, type Me, type Page } from "./api.ts";
+import { ApiError, type Account, type Api, type Me, type Page, type SearchAnswer } from "./api.ts";
 import type { Connect, PageConnection } from "./connection.ts";
 import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
 
@@ -66,7 +66,14 @@ export const ACCOUNT: Account = { user: { id: "u_1", email: "ada@example.test", 
  * without a workspace chosen are refused, as the server refuses them. `pages` are the server's pages: synced rows
  * opened in `fakeWorld` start with them. Pages are written on the device since M2 PR 10b, so there are no page routes.
  */
-export type FakeApi = Api & { pages: Page[]; calls: string[]; account: () => Promise<Account>; signedIn: () => Account | null };
+export type FakeApi = Api & {
+  pages: Page[];
+  calls: string[];
+  account: () => Promise<Account>;
+  signedIn: () => Account | null;
+  /** How the fake server answers searches; nothing found until a test says otherwise. */
+  searching: (query: string, signal?: AbortSignal) => Promise<SearchAnswer>;
+};
 export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): FakeApi {
   const pages = [...start];
   const calls: string[] = [];
@@ -114,6 +121,13 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     slack: () => scoped(() => ({ available: false, connection: null })),
     connectSlack: () => scoped(() => "https://slack.com/oauth/v2/authorize?state=s"),
     disconnectSlack: () => scoped(() => void calls.push(`disconnect slack ${workspace}`)),
+    searching: async (_query: string, _signal?: AbortSignal): Promise<SearchAnswer> => ({ results: [], preparing: false }),
+    search(query: string, signal?: AbortSignal) {
+      return scoped(() => {
+        calls.push(`search ${query}`);
+        return this.searching(query, signal);
+      }).then((answer) => answer);
+    },
     powersyncToken: async () => (current === null ? refuse(401, "sign in first") : { token: "ps-token", expiresAt: "2026-12-09T00:00:00Z" }),
   };
   return api as unknown as FakeApi;

@@ -35,6 +35,11 @@ function setup(answers: Array<OpenedLink | Error> = [OPENED]) {
   const view = render(<LinkPage token={TOKEN} {...services} setTitle={(t) => titles.push(t)} />);
   return { ...fake, asked, sockets, titles, view };
 }
+/** The page's heading is drawn before its editor opens the page, so wait for both before acting on the connection. */
+const opened = async (t: { made: unknown[] }, title: string) => {
+  await screen.findByRole("heading", { name: title });
+  await waitFor(() => expect(t.made).toHaveLength(1));
+};
 const status = () => screen.getByRole("status");
 const withPageLink = (doc: Y.Doc, pageId: string) =>
   Y.applyUpdate(doc, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content: [{ type: "paragraph", attrs: { id: "b_p" }, content: [{ type: "text", text: "See" }] }, { type: "pageLink", attrs: { id: "b_l", pageId } }] })));
@@ -43,7 +48,7 @@ describe("positive", () => {
   it("opens the link, names the page, and shows it view only once apps/sync has it", async () => {
     const t = setup();
     expect(status().textContent).toBe("Opening the link…");
-    await screen.findByRole("heading", { name: "Plans" });
+    await opened(t, "Plans");
     expect(t.asked).toEqual([TOKEN]);
     // The tab title is set by an effect, which may run just after the heading is drawn.
     await waitFor(() => expect(t.titles).toEqual(["Plans"]));
@@ -64,7 +69,7 @@ describe("positive", () => {
 
   it("opens a page linked from the linked page in place, and goes back to it", async () => {
     const t = setup();
-    await screen.findByRole("heading", { name: "Plans" });
+    await opened(t, "Plans");
     withPageLink(t.made[0]!.doc, "p_child");
     act(() => t.made[0]!.set("open", true));
     fireEvent.click(document.querySelector("a.page-link")!);
@@ -95,7 +100,7 @@ describe("negative", () => {
 
   it("shows the link as gone when apps/sync closes the linked page for lost access, and closes its socket", async () => {
     const t = setup();
-    await screen.findByRole("heading", { name: "Plans" });
+    await opened(t, "Plans");
     act(() => t.made[0]!.set("open", true));
     act(() => t.made[0]!.set("revoked"));
     expect((await screen.findByRole("alert")).textContent).toBe(GONE_TEXT);
@@ -106,7 +111,7 @@ describe("negative", () => {
 describe("edge cases", () => {
   it("says a page under the linked one that doesn't open doesn't, and keeps the way back", async () => {
     const t = setup();
-    await screen.findByRole("heading", { name: "Plans" });
+    await opened(t, "Plans");
     withPageLink(t.made[0]!.doc, "p_elsewhere");
     act(() => t.made[0]!.set("open", true));
     fireEvent.click(document.querySelector("a.page-link")!);
@@ -117,7 +122,7 @@ describe("edge cases", () => {
 
   it("names an untitled page Untitled, and a link back to the linked page itself stays on it", async () => {
     const t = setup([{ ...OPENED, title: "  " }]);
-    await screen.findByRole("heading", { name: "Untitled" });
+    await opened(t, "Untitled");
     // The tab title is set by an effect, which may run just after the heading is drawn.
     await waitFor(() => expect(t.titles).toEqual(["Untitled"]));
     withPageLink(t.made[0]!.doc, "p_top");
@@ -130,7 +135,7 @@ describe("edge cases", () => {
 
   it("says the link stopped working when every reopen fails, and closes its socket when it goes", async () => {
     const t = setup();
-    await screen.findByRole("heading", { name: "Plans" });
+    await opened(t, "Plans");
     for (let i = 0; i < 4; i++) act(() => t.made.at(-1)!.set("expired"));
     expect(status().textContent).toBe(LINK_LABELS["signed-out"]);
     t.view.unmount();

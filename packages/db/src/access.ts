@@ -101,3 +101,31 @@ export async function loadLinkAccess(pool: pg.Pool, linkId: string, pageId: stri
   return { level: linkAccess(viewOf(world), link, pageId), root: row.page_id };
 }
 
+
+/**
+ * `bodyAccess` for every page of a workspace at once, as SQL (M1b PR 2; docs/design/m1b-workspace.md, "Search: the
+ * answer"): the ids of the pages in workspace `$1` whose bodies person `$2` may read. A current member reads the
+ * workspace's pages; anyone current, their own Private ones (a member made a guest keeps theirs); a current guest, the pages shared with them (their guest rows, which
+ * packages/access derives from the shares) and the rows of the databases among them; nobody, a page in the trash.
+ * `access.test.ts` holds it equal to `bodyAccess` over random workspaces. Meant to be a `WITH` item, MATERIALIZED, so
+ * the workspace's pages are picked out before anything else is looked at.
+ */
+export const READABLE_PAGES_SQL = `
+  SELECT p.id FROM app.workspace_member m JOIN app.page p ON p.workspace_id = m.workspace_id
+   WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.removed_at IS NULL
+     AND p.trashed_at IS NULL AND ((m.role <> 'guest' AND p.scope = 'workspace') OR p.owner_id = $2)
+  UNION ALL
+  SELECT p.id FROM app.workspace_member m JOIN app.guest_page g ON g.workspace_id = m.workspace_id AND g.user_id = m.user_id JOIN app.page p ON p.id = g.page_id
+   WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.removed_at IS NULL AND m.role = 'guest'
+     AND p.workspace_id = $1 AND p.scope = 'workspace' AND p.trashed_at IS NULL AND p.kind <> 'row'
+  UNION ALL
+  SELECT r.id FROM app.workspace_member m JOIN app.guest_page g ON g.workspace_id = m.workspace_id AND g.user_id = m.user_id
+     JOIN app.page d ON d.id = g.page_id AND d.kind = 'database' JOIN app.page r ON r.parent_id = d.id AND r.kind = 'row'
+   WHERE m.workspace_id = $1 AND m.user_id = $2 AND m.removed_at IS NULL AND m.role = 'guest'
+     AND r.workspace_id = $1 AND r.scope = 'workspace' AND r.trashed_at IS NULL`;
+
+/** The ids of the pages in the workspace whose bodies the person may read, as READABLE_PAGES_SQL finds them. */
+export async function readablePages(pool: Queryable, workspaceId: string, userId: string): Promise<string[]> {
+  const { rows } = await pool.query<{ id: string }>(`${READABLE_PAGES_SQL} ORDER BY 1`, [workspaceId, userId]);
+  return rows.map((r) => r.id);
+}

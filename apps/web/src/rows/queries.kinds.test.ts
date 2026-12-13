@@ -57,3 +57,38 @@ describe("edge cases", () => {
     expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["b_db", "d_null"]);
   });
 });
+
+describe("positive, row titles for search (M1b PR 2)", () => {
+  it("lists every live row of the workspace with its database, in both sections", async () => {
+    const { rows, page } = world();
+    page("b_db", { kind: "database" });
+    page("c_row", { kind: "row", parent_id: "b_db", title: "Acme" });
+    page("e_mine", { kind: "database", scope: "private" });
+    page("f_row", { kind: "row", parent_id: "e_mine", scope: "private", icon: "🧾" });
+    expect((await rows.rowTitles("w_1")).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: "c_row", title: "Acme", icon: null, parentId: "b_db" },
+      { id: "f_row", title: "f_row", icon: "🧾", parentId: "e_mine" },
+    ]);
+  });
+});
+
+describe("negative, row titles for search", () => {
+  it("leaves out trashed rows, plain pages, other workspaces' rows, and rows without a database", async () => {
+    const { rows, page } = world();
+    page("b_db", { kind: "database" });
+    page("t_row", { kind: "row", parent_id: "b_db", trashed_at: "2026-12-10T00:00:00Z" });
+    page("plain", { parent_id: "b_db" });
+    page("far_row", { kind: "row", parent_id: "b_db", workspace_id: "w_2" });
+    page("lost_row", { kind: "row" });
+    expect(await rows.rowTitles("w_1")).toEqual([]);
+  });
+});
+
+describe("edge cases, row titles for search", () => {
+  it("reads a row with no title as untitled text, not null", async () => {
+    const { rows, page } = world();
+    page("b_db", { kind: "database" });
+    page("n_row", { kind: "row", parent_id: "b_db", title: null });
+    expect(await rows.rowTitles("w_1")).toEqual([{ id: "n_row", title: "", icon: null, parentId: "b_db" }]);
+  });
+});
