@@ -36,7 +36,8 @@ test.describe("positive", () => {
     const a = await signIn(browser, invite, "Ada");
     const b = await signIn(browser, invite, "Grace");
     const network = await networkSwitch(a.context);
-    await expect(a.page.getByText("No pages yet. Create one to start writing.")).toBeVisible();
+    // An empty workspace starts with the templates (M1b PR 4); New page still makes a blank one, offline too.
+    await expect(a.page.getByText("No pages yet.", { exact: true })).toBeVisible();
     await network.off();
     await a.page.getByRole("button", { name: "+ New page" }).click();
     await a.page.waitForURL(/\/p\//);

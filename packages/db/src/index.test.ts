@@ -72,6 +72,7 @@ describe("positive", () => {
       "relation_edge",
       "row_values",
       "slack_install",
+      "template_request",
       "workspace",
       "workspace_member",
       "write_ledger",

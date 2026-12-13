@@ -29,6 +29,7 @@ import type { Device } from "../install/device.ts";
 import { DevicePanel, InstallSteps, UpdateNotice, type Waiting } from "./DevicePanel.tsx";
 import { Favorites } from "./Favorites.tsx";
 import { SearchDialog, type Titled } from "./SearchDialog.tsx";
+import { TemplatePicker, type PendingRequest, type Place } from "./TemplatePicker.tsx";
 import { HistoryPanel, VersionView, type HistoryApi } from "./HistoryPanel.tsx";
 import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
 import type { CommentWrites } from "../rows/comments.ts";
@@ -108,6 +109,8 @@ export const DEVICE_PATH = "/device";
 const WAITING_MS = 3_000;
 /** How long Reload waits for a write it may have caused. */
 export const RELOAD_MS = 3_000;
+/** How long a template's copy may take to reach the device before opening it says it isn't there (M1b PR 4). */
+export const ARRIVAL_MS = 30_000;
 const noChanges = () => () => {};
 export function pageIdOf(path: string): string | null {
   if (!path.startsWith("/p/")) return null;
@@ -162,6 +165,16 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [workspaceLinksOn, setWorkspaceLinksOn] = useState(true);
   // The page whose move dialog is open, and it with the pages under it (M2 PR 11c).
   const [moving, setMoving] = useState<string | null>(null);
+  // The template picker (M1b PR 4), and the copy it made that hasn't reached the device yet: until it does, opening it
+  // says "Opening…", not that the page isn't there.
+  const [picking, setPicking] = useState(false);
+  const [arriving, setArriving] = useState<string | null>(null);
+  // An empty workspace's picker stays until a page is opened, even once a copy it made arrives: its Try again and its
+  // message mustn't vanish with the emptiness.
+  const [starting, setStarting] = useState(false);
+  // The template request that got no answer, shared by the workspace's pickers, so the empty workspace's picker and the
+  // dialog retry with one id. It belongs to the workspace it was made in.
+  const templatePending = useRef<PendingRequest | null>(null);
   // A database's row opened on its own (M3 PR 3): rows aren't in the sidebar's pages, so it is read by id.
   // Undefined while it is being read; null when the device holds no such row.
   const [openRow, setOpenRow] = useState<RowPage | null | undefined>(undefined);
@@ -188,12 +201,26 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const ready = load.state === "ready";
   const userId = ready ? load.me.user.id : null;
   const workspaceId = ready ? load.me.workspace.id : null;
+  useEffect(() => {
+    templatePending.current = null;
+  }, [workspaceId]);
   const showingTrash = trash !== null;
   // The share dialog belongs to the page it was opened on.
   useEffect(() => {
     setSharing(null);
     setMoving(null);
+    setPicking(false);
+    setStarting(false);
   }, [selected, workspaceId]);
+  const emptyForMember = ready && load.role !== "guest" && selected === null && synced && pages.length === 0 && privatePages.length === 0;
+  useEffect(() => {
+    if (emptyForMember) setStarting(true);
+  }, [emptyForMember]);
+  useEffect(() => {
+    if (arriving === null) return;
+    const wait = setTimeout(() => setArriving(null), ARRIVAL_MS);
+    return () => clearTimeout(wait);
+  }, [arriving]);
   // Copies made under another schema can't be mounted: delete them once, when the workspace opens, but not those with
   // edits the server hasn't saved. The page takes those over when it's opened (PageEditor).
   useEffect(() => {
@@ -479,6 +506,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
 
   // The database open, or the one the open row is in.
   const selectedPage = selected === null ? undefined : (pages.find((p) => p.id === selected) ?? privatePages.find((p) => p.id === selected));
+  // A copy that has arrived is a page like any other: if it goes later, it's "not found", not still "Opening…".
+  const copyArrived = arriving !== null && selectedPage?.id === arriving;
+  useEffect(() => {
+    if (copyArrived) setArriving(null);
+  }, [copyArrived]);
   const databaseId = selectedPage?.kind === "database" ? selectedPage.id : (openRow?.parentId ?? null);
   useEffect(() => {
     setDatabase(null);
@@ -727,7 +759,34 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         onError={fail}
       />
     );
-  const waiting = selected !== null && open === undefined && (!synced || (!inSidebar && openRow === undefined));
+  const waiting = selected !== null && open === undefined && (!synced || selected === arriving || (!inSidebar && openRow === undefined));
+  // Where a new page can go: the workspace, Private, or inside the open page when the person can add to it.
+  const templatePlaces: Place[] = [
+    { destination: "top", label: "The workspace" },
+    { destination: "private", label: "Private (only you)" },
+    ...(selectedPage !== undefined && selectedPage.kind === undefined && selectedPage.trashedAt === null && canEdit(selectedPage.id)
+      ? [{ destination: "page" as const, parentId: selectedPage.id, label: `Inside “${pageTitle(selectedPage)}”` }]
+      : []),
+  ];
+  const picker = (onClose?: () => void) => (
+    <TemplatePicker
+      // A picker of its own per workspace: one left busy or failed in another workspace doesn't carry over.
+      key={workspaceId}
+      pending={templatePending}
+      places={templatePlaces}
+      copy={(request) => api.copyTemplate(request)}
+      blank={(place) => {
+        setPicking(false);
+        newPage(place.parentId ?? null, place.destination === "private" ? "private" : "workspace")();
+      }}
+      opened={(id) => {
+        setArriving(id);
+        navigate(pagePath(id));
+      }}
+      {...(load.offline === true ? { online: false } : {})}
+      {...(onClose === undefined ? {} : { onClose })}
+    />
+  );
   const manager = load.role === "owner" || load.role === "admin";
   const showingMembers = path === MEMBERS_PATH;
   const showingLinks = path === LINKS_PATH;
@@ -812,6 +871,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             </button>
             <button type="button" onClick={newDatabase(null)}>
               + New database
+            </button>
+            <button type="button" onClick={() => setPicking(true)} aria-haspopup="dialog" aria-expanded={picking}>
+              + From a template
             </button>
           </div>
         ) : null}
@@ -975,6 +1037,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             {error}
           </p>
         )}
+        {picking && writer ? picker(() => setPicking(false)) : null}
         {showingDevice && deviceState !== null ? (
           <DevicePanel device={device} state={deviceState} waiting={waitingNow} offline={load.offline === true} />
         ) : showingInbox ? (
@@ -1042,6 +1105,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           ) : (
             <p className="empty">{guest ? "Only the workspace's members can import." : "Importing needs a connection to the server."}</p>
           )
+        ) : selected === null && writer && !picking && (starting || (synced && pages.length === 0 && privatePages.length === 0)) ? (
+          // An empty workspace starts with the templates, a blank page first (M1b plan, "Templates").
+          <>
+            {pages.length === 0 && privatePages.length === 0 ? <p className="empty">No pages yet.</p> : null}
+            {picker()}
+          </>
         ) : selected === null ? (
           <p className="empty">
             {pages.length === 0

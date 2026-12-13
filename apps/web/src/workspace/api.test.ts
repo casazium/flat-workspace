@@ -122,6 +122,29 @@ describe("negative, link previews", () => {
   });
 });
 
+describe("positive, templates", () => {
+  it("asks for a template's copy with the request in the body and the workspace in use (M1b PR 4)", async () => {
+    const seen: Seen[] = [];
+    const api = server(201, { pageId: "p_copy" }, seen);
+    api.useWorkspace("w_1");
+    const request = { requestId: "request-00000001", template: "meeting-notes", destination: "page" as const, parentId: "p_home", today: "2026-12-13" };
+    expect(await api.copyTemplate(request)).toBe("p_copy");
+    expect(headers(seen[0]!)[WORKSPACE_HEADER]).toBe("w_1");
+    expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")}`)).toEqual(["POST /api/templates"]);
+    expect(JSON.parse(String(seen[0]!.init.body))).toEqual(request);
+    // A repeat answers 200 with the same page.
+    expect(await server(200, { pageId: "p_copy" }).copyTemplate(request)).toBe("p_copy");
+  });
+});
+
+describe("negative, templates", () => {
+  it("passes on the server's refusals with their status", async () => {
+    const request = { requestId: "request-00000001", template: "meeting-notes", destination: "top" as const, today: "2026-12-13" };
+    await expect(server(403, { error: "templates are for members" }).copyTemplate(request)).rejects.toMatchObject({ status: 403, message: "templates are for members" });
+    await expect(server(409, { error: "this request was already used for another template or place; make a new one" }).copyTemplate(request)).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
 describe("positive, invites", () => {
   it("makes a one-use invite link for the workspace in use, with the role asked for (M2 PR 11a)", async () => {
     const seen: Seen[] = [];

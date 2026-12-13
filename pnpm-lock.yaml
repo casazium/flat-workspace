@@ -53,6 +53,9 @@ importers:
       '@workspace/sync':
         specifier: workspace:*
         version: link:../sync
+      '@workspace/templates':
+        specifier: workspace:*
+        version: link:../../packages/templates
       '@workspace/tokens':
         specifier: workspace:*
         version: link:../../packages/tokens
@@ -163,6 +166,9 @@ importers:
       '@workspace/sync':
         specifier: workspace:*
         version: link:../sync
+      '@workspace/templates':
+        specifier: workspace:*
+        version: link:../../packages/templates
       prosemirror-model:
         specifier: ^1.25.13
         version: 1.25.13
@@ -341,6 +347,22 @@ importers:
       fast-check:
         specifier: 4.11.0
         version: 4.11.0
+
+  packages/templates:
+    dependencies:
+      '@workspace/formula':
+        specifier: workspace:*
+        version: link:../formula
+      '@workspace/schema':
+        specifier: workspace:*
+        version: link:../schema
+    devDependencies:
+      '@tools/clean-room':
+        specifier: workspace:*
+        version: link:../../tools/clean-room
+      '@workspace/editor':
+        specifier: workspace:*
+        version: link:../editor
 
   packages/tokens: {}
 
