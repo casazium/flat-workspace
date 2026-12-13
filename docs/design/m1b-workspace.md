@@ -82,7 +82,7 @@ Migration 0027 adds `app.page_text`: the page and its workspace; its text block 
 
 When someone makes a link card, or turns a pasted link into one, our server reads that page once and the card gets its title. It's stored in the page's document as that person's edit, so it works offline, in history and for a link's viewers, and nothing is fetched when someone reads the page. The card shows the site's name from the address, as it does now. If the page can't be read, the card shows its address, and the block is there from the first moment: the title only fills it in, without becoming a step to undo.
 
-- **The stored format doesn't change:** `title` is already in it. The first draft added a description. The review showed what that costs: an app with a new schema deletes the copies of pages made under the old one, offline edits not yet sent included; an older page service refuses the new attributes; and going back a version would take whole blocks out of pages. No description is worth that now. [tasks.md](../tasks.md) lists carrying those copies over as work to do before any change to the format.
+- **The stored format doesn't change:** `title` is already in it. The first draft added a description. The review showed what that costs: an older page service refuses the new attributes, so it takes two releases, and going back a version would take whole blocks out of pages. No description is worth that now.
 - Pasting a lone link still makes a link. A small offer to show it as a card goes away on the next key.
 - A card made offline stays without a title; its menu can ask again.
 - Imports don't fetch titles: an export with 5,000 links shouldn't make our server call 5,000 sites.
