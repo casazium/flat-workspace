@@ -30,16 +30,19 @@ function setup(manifest: Manifest = { version: "v2", files: ["/assets/main-1.js"
       return stored.get(options?.cacheName ?? "")?.get(key);
     },
   } as unknown as CacheStorage;
-  const fetcher = (async (request: Request) => {
-    calls.push(`fetch ${new URL(request.url).pathname}`);
+  const fetcher = (async (request: Request, init?: RequestInit) => {
+    calls.push(`fetch ${new URL(request.url).pathname}${init?.cache === undefined ? "" : ` ${init.cache}`}`);
     if (!online) throw new TypeError("offline");
     return new Response(`network ${new URL(request.url).pathname}`);
   }) as unknown as typeof fetch;
   // Tabs by the version each says it runs; null never answers.
   const tabs: Array<{ url: string; version: string | null }> = [];
   const registration: { installing: unknown; waiting: unknown } = { installing: null, waiting: null };
+  const serviceWorker = { state: "activated" };
+  const during: { asked: () => void } = { asked: () => {} };
   const scope = {
     registration,
+    serviceWorker,
     location: { origin: ORIGIN },
     addEventListener: (type: string, listener: (event: never) => void) => listeners.set(type, listener),
     skipWaiting: async () => void calls.push("skipWaiting"),
@@ -49,6 +52,7 @@ function setup(manifest: Manifest = { version: "v2", files: ["/assets/main-1.js"
           url: `${ORIGIN}${url}`,
           postMessage: (message: unknown, [port]: Transferable[]) => {
             calls.push(`asked ${url} ${String(message)}`);
+            during.asked();
             if (version !== null) (port as MessagePort).postMessage(version);
           },
         })),
@@ -66,7 +70,7 @@ function setup(manifest: Manifest = { version: "v2", files: ["/assets/main-1.js"
     return answer === null ? null : (await (answer as Promise<Response>)).text();
   };
   const shells = () => [...stored.keys()].filter((k) => k.startsWith("fw-shell-")).sort();
-  return { stored, calls, wait, request, tabs, registration, shells, tidy: () => wait("message", { data: TIDY, ports: [] }) };
+  return { stored, calls, wait, request, tabs, registration, serviceWorker, during, shells, tidy: () => wait("message", { data: TIDY, ports: [] }) };
 }
 
 describe("positive", () => {
@@ -93,6 +97,8 @@ describe("positive", () => {
     const online = setup();
     await online.wait("install");
     expect(await online.request("/p/p_1", "navigate")).toBe("network /p/p_1");
+    // Back would otherwise show the browser's own copy, of a version whose files may be gone.
+    expect(online.calls.at(-1)).toBe("fetch /p/p_1 no-cache");
     const offline = setup(undefined, false);
     await offline.wait("install");
     expect(await offline.request("/p/p_1", "navigate")).toBe("cached /");
@@ -170,7 +176,7 @@ describe("edge cases", () => {
     s.tabs.push({ url: "/", version: "v2" }, { url: "/p/asleep", version: null });
     await s.tidy();
     expect(s.shells()).toEqual(["fw-shell-v1", "fw-shell-v2"]);
-    s.tabs.splice(1, 1, { url: "/s/token", version: null }, { url: "/check/", version: null });
+    s.tabs.splice(1, 1, { url: "/s/token", version: null }, { url: "/check/", version: null }, { url: "/api/attachments/a_1", version: null });
     await s.tidy();
     expect(s.shells()).toEqual(["fw-shell-v2"]);
     expect(s.calls.filter((c) => c.startsWith("asked"))).toEqual([`asked / ${ASK_VERSION}`, `asked /p/asleep ${ASK_VERSION}`, `asked / ${ASK_VERSION}`]);
@@ -186,6 +192,23 @@ describe("edge cases", () => {
       expect(s.shells()).toEqual(["fw-shell-v1", "fw-shell-v3"]);
       s.registration[state] = null;
     }
+    await s.tidy();
+    expect(s.shells()).toEqual([]);
+  });
+
+  it("deletes nothing when another version begins to arrive, or takes over, while the tabs are asked", async () => {
+    const s = setup(KEEPS);
+    s.tabs.push({ url: "/", version: "v2" });
+    // The server went back to v1, whose cache was in the list already.
+    s.during.asked = () => (s.registration.installing = {});
+    await s.tidy();
+    expect(s.shells()).toEqual(["fw-shell-v1"]);
+    s.registration.installing = null;
+    s.during.asked = () => (s.serviceWorker.state = "redundant");
+    await s.tidy();
+    expect(s.shells()).toEqual(["fw-shell-v1"]);
+    s.serviceWorker.state = "activated";
+    s.during.asked = () => {};
     await s.tidy();
     expect(s.shells()).toEqual([]);
   });

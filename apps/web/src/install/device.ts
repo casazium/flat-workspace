@@ -15,6 +15,7 @@ export type DeviceState = {
 export type Storage = { persisted: boolean | null; usage: number | null };
 export type Device = {
   readonly version: string | null;
+  /** Whether this is the installed app. A browser can move a tab into it without loading the page again. */
   readonly installed: boolean;
   state: () => DeviceState;
   subscribe: (listener: () => void) => () => void;
@@ -46,7 +47,8 @@ export type DeviceWindow = Pick<Window, "addEventListener" | "matchMedia"> & {
 export function browserDevice(window: DeviceWindow, kept: Pick<globalThis.Storage, "getItem" | "setItem"> | undefined): Device {
   const { navigator, document } = window;
   const listeners = new Set<() => void>();
-  const installed = navigator.standalone === true || window.matchMedia("(display-mode: standalone)").matches;
+  const apart = window.matchMedia("(display-mode: standalone)");
+  const isInstalled = () => navigator.standalone === true || apart.matches;
   const dismissed = () => {
     try {
       return kept?.getItem(STEPS_KEY) === "no";
@@ -55,7 +57,7 @@ export function browserDevice(window: DeviceWindow, kept: Pick<globalThis.Storag
     }
   };
   // A Mac's Safari has `standalone` too, and no touch screen.
-  const steps = !installed && navigator.standalone === false && (navigator.maxTouchPoints ?? 0) > 0 && !dismissed();
+  const steps = !isInstalled() && navigator.standalone === false && (navigator.maxTouchPoints ?? 0) > 0 && !dismissed();
   let state: DeviceState = { update: false, install: steps ? "steps" : null };
   const set = (change: Partial<DeviceState>) => {
     state = { ...state, ...change };
@@ -74,12 +76,16 @@ export function browserDevice(window: DeviceWindow, kept: Pick<globalThis.Storag
     set({ install: null });
   });
 
+  apart.addEventListener?.("change", () => set(isInstalled() ? { install: null } : {}));
+
   const version = document.querySelector<HTMLMetaElement>(`meta[name="${VERSION_META}"]`)?.content ?? "";
   if (navigator.serviceWorker !== undefined && version !== "") watchVersions(navigator.serviceWorker, version, document, (update) => set({ update }));
 
   return {
     version: version === "" ? null : version,
-    installed,
+    get installed() {
+      return isInstalled();
+    },
     state: () => state,
     subscribe: (listener) => {
       listeners.add(listener);

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Device, DeviceState, Storage } from "../install/device.ts";
 import { memoryLocal } from "../offline/testing.ts";
@@ -7,7 +8,7 @@ import { localName, type LocalServices } from "../offline/local.ts";
 import { ApiError } from "./api.ts";
 import { sizeWords } from "./DevicePanel.tsx";
 import { fakeConnector, fakeWorld, page } from "./testing.ts";
-import { SCHEMA, Workspace } from "./Workspace.tsx";
+import { RELOAD_MS, SCHEMA, Workspace } from "./Workspace.tsx";
 
 /** The app on this device, in the workspace (M1b PR 1): the new-version notice, installing, and the "This device" screen. */
 afterEach(() => {
@@ -54,18 +55,26 @@ async function setup({ path = "/", device = fakeDevice(), local, offline = false
   return { ...device, rows: rows.latest(), visited, unmount: view.unmount };
 }
 const panel = () => within(screen.getByRole("region", { name: "This device" }));
-const notice = () => screen.queryByText(/A new version is ready/);
+const notice = () => screen.queryByText("A new version is ready.")?.parentElement?.textContent?.replace(/Reload$/, "") ?? null;
 
 describe("positive", () => {
   it("says a new version is ready, with what is waiting, and reloads only when asked", async () => {
     const s = await setup();
     expect(notice()).toBeNull();
+    // There before there is news, so that the news is read out.
+    const said = () => screen.getAllByRole("status").find((el) => el.parentElement!.contains(screen.queryByRole("button", { name: "Reload" })) || el.parentElement!.className === "visually-hidden")!;
+    const before = said();
+    expect(before.textContent).toBe("");
     s.set({ update: true });
-    expect(notice()!.textContent).toBe("A new version is ready.");
+    expect(said()).toBe(before);
+    expect(notice()).toBe("A new version is ready.");
+    expect(said().textContent).toBe("A new version is ready.");
     await act(() => s.rows.writes.rename("p_a", "Alpha 2"));
-    await waitFor(() => expect(notice()!.textContent).toBe("A new version is ready. 1 change is waiting to be sent; it stays on this device and will be sent after."));
+    await waitFor(() => expect(notice()).toBe("A new version is ready.1 change is waiting to be sent; it stays on this device and will be sent after."));
     await act(() => s.rows.writes.rename("p_a", "Alpha 3"));
-    await waitFor(() => expect(notice()!.textContent).toContain("2 changes are waiting to be sent; they stay"));
+    await waitFor(() => expect(notice()).toContain("2 changes are waiting to be sent; they stay"));
+    // Read out once: the count isn't part of what is announced.
+    expect(said().textContent).toBe("A new version is ready.");
     expect(s.device.reload).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     await waitFor(() => expect(s.device.reload).toHaveBeenCalledTimes(1));
@@ -161,6 +170,39 @@ describe("edge cases", () => {
     s.rows.unsent = () => Promise.reject(new Error("closed"));
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     await waitFor(() => expect(s.device.reload).toHaveBeenCalledTimes(1));
+  });
+
+  it("reloads after a moment even while the rows are busy, and says it is", async () => {
+    const s = await setup({ device: fakeDevice({ update: true }) });
+    s.rows.unsent = () => new Promise(() => {});
+    vi.useFakeTimers();
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect((screen.getByRole("button", { name: "Reloading…" }) as HTMLButtonElement).disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(RELOAD_MS - 1);
+    expect(s.device.reload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(s.device.reload).toHaveBeenCalledTimes(1);
+    vi.useRealTimers();
+  });
+
+  it("draws nothing again when it looks at what is waiting and finds the same", async () => {
+    let draws = 0;
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    const { device } = fakeDevice({ update: true });
+    render(
+      <Profiler id="w" onRender={() => draws++}>
+        <Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} device={device} />
+      </Profiler>,
+    );
+    await screen.findByRole("link", { name: "Alpha" });
+    await act(() => rows.latest().writes.rename("p_a", "Alpha 2"));
+    await waitFor(() => expect(notice()).toContain("1 change"));
+    await act(() => new Promise((done) => setTimeout(done, 100)));
+    const looked = vi.spyOn(rows.latest(), "waiting");
+    draws = 0;
+    await waitFor(() => expect(looked).toHaveBeenCalled(), { timeout: 5_000 });
+    await act(() => new Promise((done) => setTimeout(done, 100)));
+    expect(draws).toBe(0);
   });
 
   it("words sizes at their bounds, and stops listening when the workspace closes", async () => {

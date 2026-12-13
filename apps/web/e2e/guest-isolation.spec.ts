@@ -155,8 +155,8 @@ test.describe("negative", () => {
     expect(gusSees).not.toContain("Gina");
     const ginaSees = await powerSyncDownload(gina.context);
     expect(ginaSees).not.toContain(planId);
-    // No page at all: only the inbox, with nothing in it (M5 PR 2).
-    await expect(sidebar(gina.page).getByRole("link")).toHaveText(["Inbox"]);
+    // No page at all: only the inbox, with nothing in it (M5 PR 2), and what her own device keeps (M1b PR 1).
+    await expect(sidebar(gina.page).getByRole("link")).toHaveText(["Inbox", "This device"]);
   });
 
   test("a guest can't make a top-level page, in the app or through the API", async ({ browser }) => {

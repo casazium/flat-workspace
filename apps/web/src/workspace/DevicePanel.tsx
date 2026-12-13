@@ -9,18 +9,31 @@ import type { Device, DeviceState, Storage } from "../install/device.ts";
 export type Waiting = { changes: number; list: string[]; pages: string[] };
 export const waitingCount = (w: Waiting): number => w.changes + w.pages.length;
 
-/** Never reloads by itself: it waits under whatever the reader is doing until they choose to. */
-export function UpdateNotice({ waiting, onReload }: { waiting: Waiting | null; onReload: () => void }) {
+/**
+ * Never reloads by itself: it waits in a corner, over the page rather than pushing it down, until the reader chooses.
+ * The status is there from the start and says one thing once: a count in it would be read out at every change.
+ */
+export function UpdateNotice({ ready, waiting, onReload }: { ready: boolean; waiting: Waiting | null; onReload: () => void }) {
+  const [reloading, setReloading] = useState(false);
   const count = waiting === null ? 0 : waitingCount(waiting);
   return (
-    <div className="update-notice" role="status">
-      <span>
-        A new version is ready.
-        {count === 0 ? null : ` ${count === 1 ? "1 change is" : `${count} changes are`} waiting to be sent; ${count === 1 ? "it stays" : "they stay"} on this device and will be sent after.`}
-      </span>
-      <button type="button" onClick={onReload}>
-        Reload
-      </button>
+    <div className={ready ? "update-notice" : "visually-hidden"}>
+      <span role="status">{ready ? "A new version is ready." : ""}</span>
+      {!ready ? null : (
+        <>
+          {count === 0 ? null : <span>{`${count === 1 ? "1 change is" : `${count} changes are`} waiting to be sent; ${count === 1 ? "it stays" : "they stay"} on this device and will be sent after.`}</span>}
+          <button
+            type="button"
+            disabled={reloading}
+            onClick={() => {
+              setReloading(true);
+              onReload();
+            }}
+          >
+            {reloading ? "Reloading…" : "Reload"}
+          </button>
+        </>
+      )}
     </div>
   );
 }

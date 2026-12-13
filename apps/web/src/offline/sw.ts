@@ -53,6 +53,8 @@ type Scope = {
   skipWaiting(): Promise<void>;
   clients: { claim(): Promise<void>; matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<readonly Tab[]> };
   registration: { installing: unknown; waiting: unknown };
+  /** This worker itself; `redundant` once another has taken its place. */
+  serviceWorker?: { state: string };
 };
 type Tab = { url: string; postMessage(message: unknown, transfer: Transferable[]): void };
 type MessageEventLike = WaitEvent & { data: unknown; ports: readonly Pick<MessagePort, "postMessage">[] };
@@ -95,15 +97,16 @@ export function installHandlers(scope: Scope, manifest: Manifest, cacheStorage: 
 
   /** Deletes the files of versions no tab runs. */
   const tidy = async (): Promise<void> => {
-    // A newer version being fetched has a cache and no tab yet, and that worker does the tidying once it takes over.
-    // Looked for after the list is read, so a version that began arriving before then is seen, and one that begins after
-    // isn't in the list.
     const older = await olderCaches();
-    if (older.length === 0 || scope.registration.installing !== null || scope.registration.waiting !== null) return;
-    // The import check has a worker and caches of its own, and a read-only link's page loads nothing later.
-    const tabs = (await scope.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((tab) => !/^\/(check|s)\//.test(new URL(tab.url).pathname));
+    if (older.length === 0) return;
+    // The import check has a worker and caches of its own; a read-only link's page, and a file opened by itself, load
+    // nothing later.
+    const tabs = (await scope.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((tab) => !/^\/(check|s|api)\//.test(new URL(tab.url).pathname));
     const running = await Promise.all(tabs.map((tab) => versionOf(tab, answerMs)));
     if (running.includes(null)) return;
+    // A version being fetched has a cache and no tab yet, and that worker does the tidying once it takes over. Looked for
+    // last, since the tabs had time to answer: going back to an earlier version fills a cache that was in the list.
+    if (scope.registration.installing !== null || scope.registration.waiting !== null || scope.serviceWorker?.state === "redundant") return;
     await Promise.all(older.filter((k) => !running.includes(k.slice(prefix.length))).map((k) => cacheStorage.delete(k)));
   };
   scope.addEventListener("install", (event: WaitEvent) => {
@@ -121,7 +124,9 @@ export function installHandlers(scope: Scope, manifest: Manifest, cacheStorage: 
     if (event.request.method !== "GET") return;
     const kind = route(new URL(event.request.url), event.request.mode, origin, files, event.request.headers.has("authorization"), assets);
     if (kind === "shell") {
-      event.respondWith(fetcher(event.request).catch(async () => (await cacheStorage.match(shell, { cacheName: name, ignoreVary: true })) ?? Response.error()));
+      // Checked with the server even on Back, which otherwise shows the browser's own copy of the page: that can be of a
+      // version whose files are gone.
+      event.respondWith(fetcher(event.request, { cache: "no-cache" }).catch(async () => (await cacheStorage.match(shell, { cacheName: name, ignoreVary: true })) ?? Response.error()));
     } else if (kind === "attachment") {
       event.respondWith(attachment(event.request, cacheStorage, fetcher));
     } else if (kind === "asset") {

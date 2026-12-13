@@ -158,6 +158,33 @@ test.describe("negative", () => {
 });
 
 test.describe("edge cases", () => {
+  test("Back, after a new version came while the tab was elsewhere, opens the new one and not the browser's copy of the old", async ({ browser, browserName }) => {
+    test.skip(browserName === "webkit", "Playwright's WebKit doesn't run service workers");
+    const served = await release(4327);
+    try {
+      const context = await newContext(browser);
+      const [page, other] = [await context.newPage(), await context.newPage()];
+      await page.goto(`${served.origin}/pricing`);
+      await expect.poll(() => page.evaluate(() => navigator.serviceWorker.controller !== null)).toBe(true);
+      await page.reload();
+      const first = await versionOf(page);
+      await page.goto("http://localhost:4321/pricing");
+      served.next("eeeeeeeeeeee");
+      await other.goto(`${served.origin}/pricing`);
+      await toFront(other);
+      await expect.poll(() => shells(other)).toEqual([first, "eeeeeeeeeeee"].sort());
+      // Nobody runs the old version now, so its files go.
+      await other.reload();
+      await expect.poll(() => shells(other), { timeout: 40_000 }).toEqual(["eeeeeeeeeeee"]);
+      await page.goBack();
+      await expect(page).toHaveURL(`${served.origin}/pricing`);
+      expect(await versionOf(page)).toBe("eeeeeeeeeeee");
+    } finally {
+      await closeContexts({ browser });
+      await served.close();
+    }
+  });
+
   test("an iPhone is shown how to add it to the Home Screen, once", async ({ browser }) => {
     const { invite } = newWorkspace();
     const iphone = async (page: Page) =>

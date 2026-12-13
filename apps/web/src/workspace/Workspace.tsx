@@ -105,6 +105,8 @@ export const INBOX_PATH = "/inbox";
 export const DEVICE_PATH = "/device";
 /** How often the text waiting to be sent is looked at again; unlike rows, nothing tells when it changes. */
 const WAITING_MS = 3_000;
+/** How long Reload waits for a write it may have caused. */
+export const RELOAD_MS = 3_000;
 const noChanges = () => () => {};
 export function pageIdOf(path: string): string | null {
   if (!path.startsWith("/p/")) return null;
@@ -278,7 +280,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   useEffect(() => {
     if (rows === null || userId === null || workspaceId === null) return;
     let live = true;
+    let started = 0;
+    let shown = 0;
     const read = async () => {
+      const order = ++started;
+      // Asked before the rows are read. A first sync that ends while they are being read would otherwise make rows from
+      // before it look like the whole answer, and a workspace that hadn't arrived yet look like one they were removed from.
+      const done = rows.synced();
       const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told, toldElsewhere, starred] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
@@ -294,7 +302,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         rows.elsewhere(workspaceId),
         rows.favorites(workspaceId),
       ]);
-      if (!live) return;
+      // A slower read that started earlier must not put back what a later one has replaced.
+      if (!live || order < shown) return;
+      shown = order;
       const current = all.find((w) => w.id === workspaceId);
       const inWorkspace = current !== undefined;
       // A role changed elsewhere (or by this person, refused or not) reaches the device as their membership row.
@@ -312,7 +322,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       setUnsaved(refused);
       refs.setMembers(people);
       if (gone !== null) setTrash(gone);
-      const done = rows.synced();
       setSynced(done);
       // Before the first full sync an absent workspace only means it hasn't arrived yet.
       setMember(!done || inWorkspace);
@@ -352,7 +361,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // An installed app's storage is asked to be kept once someone is signed in to it: the browser decides.
   useEffect(() => {
     if (ready && device?.installed === true) void device.keep();
-  }, [ready, device]);
+  }, [ready, device, device?.installed]);
 
   // What hasn't reached the server, while the device's screen or the notice of a new version shows it (M1b PR 1).
   const updated = deviceState?.update === true;
@@ -362,10 +371,17 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setWaitingHere(null);
     if (rows === null || userId === null || !watchingUnsent) return;
     let live = true;
+    let last = "";
     const read = () =>
       void Promise.all([rows.unsent(), rows.waiting()]).then(
         ([changes, first]) => {
-          if (live) setWaitingHere({ changes, first, texts: unsentPagesOf(local, userId) });
+          if (!live) return;
+          const next = { changes, first, texts: unsentPagesOf(local, userId) };
+          // The same answer draws nothing: this looks every few seconds, for as long as the notice is left there.
+          const now = JSON.stringify(next);
+          if (now === last) return;
+          last = now;
+          setWaitingHere(next);
         },
         () => {},
       );
@@ -678,8 +694,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name;
   const titleOf = (id: string) => (pages.find((p) => p.id === id) ?? privatePages.find((p) => p.id === id) ?? trash?.find((p) => p.id === id))?.title;
   const waitingNow: Waiting | null = waitingHere === null ? null : { changes: waitingHere.changes, list: waitingHere.first.map((u) => describeUnsaved(u, titleOf, nameOf)), pages: waitingHere.texts.map(unsentTitle) };
-  // What the reader was writing in a field is saved as the button takes the keyboard from it; that write goes first.
-  const reload = () => void (rows === null ? Promise.resolve(0) : rows.unsent()).catch(() => 0).then(() => device?.reload());
+  // What the reader was writing in a field is saved as the button takes the keyboard from it; that write goes first. Not
+  // waited for without end: a long download can keep the rows busy.
+  const reload = () => void Promise.race([rows === null ? null : rows.unsent().catch(() => null), new Promise((done) => setTimeout(done, RELOAD_MS))]).then(() => device?.reload());
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
   const switcher = workspaces.length > 1 && workspaces.some((w) => w.id === load.me.workspace.id);
   return (
@@ -879,7 +896,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         )}
       </nav>
       <main className="main">
-        {updated ? <UpdateNotice waiting={waitingNow} onReload={reload} /> : null}
+        {device === undefined ? null : <UpdateNotice ready={updated} waiting={waitingNow} onReload={reload} />}
         {error === null ? null : (
           <p className="problem" role="alert">
             {error}

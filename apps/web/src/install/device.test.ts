@@ -22,7 +22,9 @@ function setup({ navigator = {}, standalone = false, kept = new Map() }: Setup =
           },
         }
       : { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) };
-  const window = { document, navigator, location: { reload }, matchMedia: (q: string) => ({ matches: standalone && q === "(display-mode: standalone)" }), addEventListener: (type: string, l: (event: Event) => void) => void listeners.set(type, l) } as unknown as DeviceWindow;
+  const mode = { matches: false, addEventListener: (_: string, l: () => void) => void (modeChanged = l) };
+  let modeChanged = () => {};
+  const window = { document, navigator, location: { reload }, matchMedia: (q: string) => Object.assign(mode, { matches: standalone && q === "(display-mode: standalone)" }), addEventListener: (type: string, l: (event: Event) => void) => void listeners.set(type, l) } as unknown as DeviceWindow;
   const device = browserDevice(window, store);
   const heard: unknown[] = [];
   const off = device.subscribe(() => heard.push(device.state()));
@@ -31,7 +33,11 @@ function setup({ navigator = {}, standalone = false, kept = new Map() }: Setup =
     listeners.get("beforeinstallprompt")!(event);
     return event;
   };
-  return { device, heard, off, offer, reload, fire: (type: string) => listeners.get(type)!(new Event(type)) };
+  const moved = (matches: boolean) => {
+    mode.matches = matches;
+    modeChanged();
+  };
+  return { device, moved, heard, off, offer, reload, fire: (type: string) => listeners.get(type)!(new Event(type)) };
 }
 const IPHONE = { standalone: false, maxTouchPoints: 5 };
 
@@ -51,6 +57,17 @@ describe("positive", () => {
     s.fire("appinstalled");
     expect(s.device.state().install).toBeNull();
     expect(s.heard).toHaveLength(5);
+  });
+
+  it("knows when the browser moves the open tab into the installed app", () => {
+    const s = setup();
+    s.offer();
+    s.moved(true);
+    expect(s.device.installed).toBe(true);
+    expect(s.device.state().install).toBeNull();
+    expect(s.heard).toHaveLength(2);
+    s.moved(false);
+    expect(s.device.installed).toBe(false);
   });
 
   it("shows an iPhone the steps until they're dismissed, for good", () => {
