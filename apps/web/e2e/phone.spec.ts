@@ -18,7 +18,23 @@ const opener = (page: Page) => page.getByRole("button", { name: /^Pages\b/ });
 const width = (page: Page) => page.viewportSize()!.width;
 const box = async (l: Locator) => (await l.boundingBox())!;
 /** How far the document reaches past the window's width: 0 when nothing scrolls the page sideways. */
-const sideways = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+/**
+ * How far the page scrolls sideways, in px; 0 when it doesn't. When it does, what sticks out past the window's right
+ * edge is named, so a failure says which element (fonts differ between machines).
+ */
+async function sideways(page: Page): Promise<number> {
+  const { over, wide } = await page.evaluate(() => {
+    const root = document.documentElement;
+    const edge = root.clientWidth;
+    const wide = [...document.querySelectorAll<HTMLElement>("body *")]
+      .filter((e) => e.getBoundingClientRect().right > edge + 0.5 && e.closest(".grid, .sidebar.drawer:not(.open)") === null)
+      .slice(0, 5)
+      .map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")} right=${Math.round(e.getBoundingClientRect().right)}`);
+    return { over: root.scrollWidth - edge, wide };
+  });
+  if (over > 0) console.log(`Wider than the window by ${over} px: ${wide.join("; ")}`);
+  return over;
+}
 
 /** A page with a line of text, open. */
 async function pageWith(page: Page, title: string, line: string) {

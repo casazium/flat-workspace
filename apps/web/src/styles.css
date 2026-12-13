@@ -502,7 +502,8 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
   /* Room on the left for the blocks' drag handles, which sit just outside the text. */
   .page-view .editor { margin-left: 22px; }
   .page-view header { flex-wrap: wrap; align-items: center; gap: 0 12px; }
-  .page-view header .title { flex: 1 0 100%; font-size: 26px; }
+  /* min-width 0: an input is otherwise as wide as 20 of its characters, which in a wide font is wider than a phone. */
+  .page-view header .title { flex: 1 0 100%; min-width: 0; width: 100%; font-size: 26px; }
   /* Sheets: the page's comments and history, and the dialogs, over the whole screen. */
   .sheet, .share-dialog, .move-dialog, .template-picker.dialog, .property-menu {
     position: fixed; inset: 0; z-index: 40; box-sizing: border-box; max-width: none; margin: 0; border: 0; border-radius: 0;

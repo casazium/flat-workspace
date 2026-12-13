@@ -135,7 +135,8 @@ export async function openSidebar(page: Page) {
     const opener = page.getByRole("button", { name: /^Pages\b/ });
     await expect(async () => {
       if ((await list.getAttribute("class"))?.includes("open") !== true) await opener.click({ timeout: 2_000 });
-      await expect(list).toBeVisible({ timeout: 2_000 });
+      // Open, not merely visible: closed, it's off the screen, which Playwright still counts as visible.
+      await expect(list).toHaveClass(/\bopen\b/, { timeout: 2_000 });
     }).toPass({ timeout: 30_000 });
   }
   return list;
