@@ -273,17 +273,21 @@ describe("edge cases", () => {
       // Every split at what is said once leaves another, inside it: a page made to go as deep as can be.
       ["layered", layers(n), { ...layers(n), content: [...layers(n).content!, p("last", "more")] }, "content"],
       ["long and nearly alike", page((i) => `${"a long paragraph ".repeat(60)}${i}`), page((i) => `${"a long paragraph ".repeat(60)}${i} edited`), "content"],
-      ["nearly alike, in many short stretches", ...(["", " edited"].map((end) => page((i) => (i % 250 === 0 ? `stop ${i}` : `${"a long paragraph ".repeat(60)}${i}${end}`))) as [J, J]), "content"],
+      ["nearly alike, in many short stretches", ...(["", " edited"].map((end) => page((i) => (i % 140 === 0 ? `stop ${i}` : `${"a long paragraph ".repeat(60)}${i}${end}`))) as [J, J]), "content"],
       ["none alike", page((i) => `a ${i}`, false), page((i) => `b ${i}`, false), "content"],
     ];
     for (const [name, from, to, by] of cases) {
+      const built = performance.now();
       const body = jsonToYDoc(from);
+      jsonToYDoc(to);
       const started = performance.now();
+      const building = started - built;
       replaceBody(body, to, null, by);
       const took = performance.now() - started;
-      console.info(`${name}: ${took.toFixed(0)} ms`);
+      console.info(`${name}: ${took.toFixed(0)} ms; building both: ${building.toFixed(0)} ms`);
       expect(yDocToDoc(body).eq(parseDoc(to)), name).toBe(true);
-      expect(took, name).toBeLessThan(2_500);
+      // Against making the same two pages, so that a slow machine is slow at both.
+      expect(took, name).toBeLessThan(30 * building);
     }
   }, 120_000);
 });

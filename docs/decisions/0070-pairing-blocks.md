@@ -25,7 +25,7 @@ A restore (M5 PR 4) and a re-import (M4 PR 4) make a page's live body read as an
   3. between those, blocks whose text begins and ends alike, for at least half of the longer one: the same paragraph, edited;
   4. what is left, by position.
 - **Where blocks changed places,** as many as can keep their order keep their element, and the rest are written again. Yjs can't move an element.
-- **Time and memory have limits,** since a member can import any page and this runs in the API's process: 1,000,000 comparisons for equality in a stretch of blocks, 100,000 for likeness in a page, and 20 rounds of step 1, each of which can show more blocks said once. Past a limit, equal blocks are paired as they come and the rest by position. Nine cases of 5,000 blocks, two of them made to be slow, take 0.01 to 0.4 s each.
+- **Time and memory have limits,** since a member can import any page and this runs in the API's process: 1,000,000 comparisons for equality in a stretch of blocks, 20,000,000 letters for likeness in a page, and 20 rounds of step 1, each of which can show more blocks said once. Past a limit, equal blocks are paired as they come and the rest by position. Nine cases of 5,000 blocks, two of them made to be slow, take 0.02 to 0.3 s each, at most six times as long as building the two pages.
 
 ## Consequences
 

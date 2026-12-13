@@ -59,16 +59,24 @@ function change(ydoc: Y.Doc, element: Y.XmlFragment, now: PMNode | null, next: P
   const pairs = pair(children(now), children(next), by, left);
   // From the end, so an element's index is still the one it had when the children were read.
   let before = next.childCount;
+  // Blocks that go are deleted a stretch at a time: Yjs finds each place by walking the page.
+  let going = 0;
+  const remove = (at: number) => {
+    if (going > 0) element.delete(at, going);
+    going = 0;
+  };
   for (let i = inside.length - 1; i >= 0; i--) {
     const to = pairs.get(i);
     if (to === undefined) {
-      element.delete(i, 1);
+      going++;
       continue;
     }
+    remove(i + 1);
     insert(ydoc, element, kept[i]!, next, to + 1, before);
     change(ydoc, kept[i]!, now.child(i), next.child(to), by, left);
     before = to;
   }
+  remove(0);
   insert(ydoc, element, null, next, 0, before);
 }
 
@@ -98,7 +106,7 @@ const idOf = (node: PMNode): string | null => (typeof node.attrs["id"] === "stri
 const sayingOf = (node: PMNode): string => JSON.stringify(node.toJSON(), (key, value: unknown) => (key === "id" ? undefined : value));
 
 type Pairs = Array<[number, number]>;
-/** What is left of the comparisons a whole page may take. */
+/** What is left of the letters a whole page may have compared. */
 type Left = { likened: number };
 
 /**
@@ -197,18 +205,21 @@ function sameSaying(now: readonly string[], next: readonly string[], depth = 0):
   return [...starts, ...middle.map(([i, j]): [number, number] => [start + i, start + j]), ...ends];
 }
 
-/** The most pairs of nodes in a page whose text is compared letter by letter, and how many letters of each. */
-const MAX_LIKENED = 100_000;
+/** The most letters compared one by one in a page, and how many of each node: 250 paragraphs of 300 with 250 others. */
+const MAX_LIKENED = 20_000_000;
 const LETTERS = 1_000;
 /** How much of the longer text has to be at the start and the end of the other for two to be the same one, edited. */
 const NEARLY = 0.5;
 
 /** Nodes of a type whose texts begin and end alike. */
 function nearlySame(now: readonly PMNode[], next: readonly PMNode[], left: Left): Pairs {
-  if (now.length * next.length > left.likened) return [];
-  left.likened -= now.length * next.length;
   const textOf = (node: PMNode) => node.textContent.slice(0, LETTERS);
   const [was, will] = [now.map(textOf), next.map(textOf)];
+  const longest = (all: readonly string[]) => all.reduce((most, text) => Math.max(most, text.length), 1);
+  // A pair's letters are compared up to the shorter one's length; its place in the table costs a few more.
+  const cost = now.length * next.length * (Math.min(longest(was), longest(will)) + 20);
+  if (cost > left.likened) return [];
+  left.likened -= cost;
   return best(now.length, next.length, (i, j) => {
     if (now[i]!.type !== next[j]!.type) return 0;
     const [a, b] = [was[i]!, will[j]!];
