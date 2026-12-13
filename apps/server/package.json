@@ -16,6 +16,7 @@
     "@workspace/import": "workspace:*",
     "@workspace/notify": "workspace:*",
     "@workspace/schema": "workspace:*",
+    "@workspace/search": "workspace:*",
     "@workspace/sync": "workspace:*",
     "@workspace/tokens": "workspace:*",
     "better-auth": "1.7.29",

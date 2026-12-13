@@ -25,6 +25,7 @@ import { registerImports } from "./imports/routes.ts";
 import type { ImportRunner } from "./imports/runner.ts";
 import { registerSlack, SlackRefusal, type SlackService } from "./slack/routes.ts";
 import { registerUnsubscribe } from "./unsubscribe.ts";
+import { registerSearch, SearchError } from "./search/route.ts";
 
 /**
  * The API (docs/design/m2-sync.md): accounts and invites, sync tokens for `apps/sync` and PowerSync, the upload
@@ -65,6 +66,8 @@ export type AppOptions = {
   bodies?: Pick<Bodies, "restore"> | null;
   /** Slack (M5 PR 5); null answers its routes with 503, and the members screen leaves it out. */
   slack?: SlackService | null;
+  /** How many searches each person may make (M1b PR 2); 60 a minute unless a test says otherwise. */
+  searchLimiter?: LinkLimiter;
 };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
@@ -118,6 +121,7 @@ export function buildApp({
   imports = null,
   bodies = null,
   slack = null,
+  searchLimiter,
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
@@ -137,6 +141,7 @@ export function buildApp({
     if (error instanceof ImportError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof SlackRefusal) return reply.status(error.status).send({ error: error.message });
     if (error instanceof HistoryError) return reply.status(error.status).send({ error: error.message });
+    if (error instanceof SearchError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof OutOfOrder) return reply.status(409).send({ error: error.message, received: error.received });
     // Our own RangeErrors are bad input; Fastify's (a body over the limit) carry their own status.
     if (error instanceof RangeError && error.statusCode === undefined) return reply.status(400).send({ error: error.message });
@@ -462,6 +467,9 @@ export function buildApp({
 
   /** The unsubscribe link in notification emails (M5 PR 3; decision 0067): no session, only its own signed token. */
   registerUnsubscribe(app, { pool, secret: authSecret });
+
+  /** Search (M1b PR 2; decision 0073): words in the body, access checked in the statement that matches. */
+  registerSearch(app, { pool, session, ...(searchLimiter === undefined ? {} : { limiter: searchLimiter }) });
 
   return app;
 }

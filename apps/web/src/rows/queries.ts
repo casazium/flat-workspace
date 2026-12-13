@@ -201,6 +201,13 @@ export const WORKSPACE_LINKS_SQL = `SELECT l.id AS id, l.page_id AS pageId, p.ti
 /** Whether a workspace lets its pages be linked; true until the device knows otherwise, as the server starts it. */
 export const LINKS_ENABLED_SQL = `SELECT links_enabled AS enabled FROM workspace WHERE id = ?`;
 
+/**
+ * A workspace's live rows, for search's titles (M1b PR 2): rows aren't among the sidebar's pages. The search dialog keeps
+ * those whose database is among the pages it has, so a row of a trashed database is left out with it.
+ */
+export type RowTitle = { id: string; title: string; icon: string | null; parentId: string };
+export const ROW_TITLES_SQL = `SELECT id, title, icon, parent_id AS parentId FROM page WHERE workspace_id = ?1 AND kind = 'row' AND trashed_at IS NULL`;
+
 /** Every page this device may hold anything of, in any workspace, trashed or not: what reconciliation keeps. */
 export const PAGE_IDS_SQL = `SELECT id FROM page UNION SELECT page_id AS id FROM guest_page`;
 
@@ -254,6 +261,10 @@ export function readRows(getAll: GetAll) {
       const [row] = await getAll<{ enabled: number | boolean | null }>(LINKS_ENABLED_SQL, [workspaceId]);
       return row === undefined || row.enabled === null || row.enabled === 1 || row.enabled === true;
     },
+    rowTitles: async (workspaceId: string): Promise<RowTitle[]> =>
+      (await getAll<{ id: string; title: string | null; icon: string | null; parentId: string | null }>(ROW_TITLES_SQL, [workspaceId]))
+        .filter((r): r is { id: string; title: string | null; icon: string | null; parentId: string } => typeof r.parentId === "string")
+        .map((r) => ({ id: r.id, title: r.title ?? "", icon: r.icon ?? null, parentId: r.parentId })),
     pageIds: async (): Promise<Set<string>> => new Set((await getAll<{ id: string }>(PAGE_IDS_SQL)).map((r) => r.id)),
   };
 }

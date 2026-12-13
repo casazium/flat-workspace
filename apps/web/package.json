@@ -26,6 +26,7 @@
     "@workspace/formula": "workspace:*",
     "@workspace/import": "workspace:*",
     "@workspace/schema": "workspace:*",
+    "@workspace/search": "workspace:*",
     "@workspace/sync": "workspace:*",
     "prosemirror-model": "^1.25.13",
     "react": "19.3.1",

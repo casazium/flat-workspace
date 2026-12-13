@@ -28,6 +28,13 @@ export type VersionBody = PageVersion & { doc: object };
 /** A workspace's Slack connection (M5 PR 5). `broken`: Slack stopped taking it, so someone must connect again. */
 export type SlackStatus = { available: boolean; connection: { team: string; connectedAt: string; connectedBy: string | null; broken: boolean } | null };
 
+/** A piece of a search result's text: plain, matched, or a mention for the device to name (M1b PR 2). */
+export type SearchSegment = { text: string; mark?: true } | { mention: { kind: string; id: string } };
+/** A page the server found by its words; `blockId` is where to open it, null for a match in its title or a cell. */
+export type SearchResult = { pageId: string; title: string; kind: "page" | "database" | "row"; blockId: string | null; snippet: SearchSegment[] };
+/** `preparing`: some pages the person can read are still waiting to be read for search, after an update. */
+export type SearchAnswer = { results: SearchResult[]; preparing: boolean };
+
 export const WORKSPACE_HEADER = "x-workspace-id";
 /** Digits in an emailed sign-in code (apps/server's CODE_DIGITS). */
 export const CODE_DIGITS = 8;
@@ -50,9 +57,9 @@ export type Api = ReturnType<typeof createApi>;
 
 export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), base = "") {
   let workspace: string | null = null;
-  async function call<T>(method: string, path: string, body?: unknown, scoped = false): Promise<T> {
+  async function call<T>(method: string, path: string, body?: unknown, scoped = false, signal?: AbortSignal): Promise<T> {
     const headers: Record<string, string> = {};
-    const init: RequestInit = { method, credentials: "same-origin", headers };
+    const init: RequestInit = { method, credentials: "same-origin", headers, ...(signal === undefined ? {} : { signal }) };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
       headers["content-type"] = "application/json";
@@ -106,6 +113,8 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     /** Slack's address to go to, to connect the workspace in use; it comes back to the members screen. */
     connectSlack: async () => (await scoped<{ url: string }>("POST", "/api/slack/connect", {})).url,
     disconnectSlack: async () => void (await scoped("DELETE", "/api/slack")),
+    /** The workspace searched by the words of its pages (M1b PR 2): the words go in the body, never the address. */
+    search: (query: string, signal?: AbortSignal) => call<SearchAnswer>("POST", "/api/search", { query }, true, signal),
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */
     powersyncToken: () => call<{ token: string; expiresAt: string }>("POST", "/api/powersync/token"),
   };

@@ -1,7 +1,7 @@
 import { schemaFingerprint } from "@workspace/editor";
 import { findBlock, RefStore } from "@workspace/editor/tiptap";
 import { localName, notSchema, ofUser, ofUserNotIn, olderUnsent, pageOfName, purgeCopies, sweepOthers, unsentOf, type LocalServices } from "../offline/local.ts";
-import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
+import type { LinkRow, MemberRow, RowTitle, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
 import { ELSEWHERE_DEFAULT, type Notification } from "../rows/notifications.ts";
 import type { Favorite } from "../rows/favorites.ts";
 import type { RowService, Rows } from "../rows/store.ts";
@@ -28,6 +28,7 @@ import { PageEditor, type LocalOption } from "./PageEditor.tsx";
 import type { Device } from "../install/device.ts";
 import { DevicePanel, InstallSteps, UpdateNotice, type Waiting } from "./DevicePanel.tsx";
 import { Favorites } from "./Favorites.tsx";
+import { SearchDialog, type Titled } from "./SearchDialog.tsx";
 import { HistoryPanel, VersionView, type HistoryApi } from "./HistoryPanel.tsx";
 import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
 import type { CommentWrites } from "../rows/comments.ts";
@@ -203,7 +204,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
 
   // Each load keeps only the rows of the person it opens for: whatever a sign-out or removal couldn't delete at the
   // time (another tab, or PowerSync's shared worker, still had it open) goes now.
-  const sweep = useCallback((keep: string | null) => void rowService.sweep(keep).catch(() => {}), [rowService]);
+  const sweep = useCallback(
+    (keep: string | null) => {
+      // Recent pages (search, M1b PR 2) go wherever other people's rows go.
+      local?.forgetRecent?.(keep);
+      void rowService.sweep(keep).catch(() => {});
+    },
+    [rowService, local],
+  );
   // The session ended without the person signing out: their rows stay, so changes waiting to upload are sent once
   // they sign in again. Signing in as someone else deletes them. `who` is null when the app doesn't know who it was.
   const signedOut = useCallback(
@@ -557,6 +565,42 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const restore = (id: string) => act(async () => void (await rows?.writes.restore(id)));
   const dismiss = (id: string) => act(async () => void (await rows?.dismiss(id)));
   const unsentTitle = (id: string) => [...pages, ...privatePages].find((p) => p.id === id)?.title.trim() || "a page";
+  // Search (M1b PR 2): open with its button, or Ctrl+K or Cmd+K anywhere, the editor included. The rows of databases are
+  // read as it opens; until then their titles aren't searched. Null while it's closed.
+  const [searching, setSearching] = useState<{ rows: RowTitle[] } | null>(null);
+  const searchFrom = useRef<HTMLElement | null>(null);
+  const openSearch = useCallback(() => {
+    if (workspaceId === null) return;
+    if (!(document.activeElement instanceof HTMLInputElement && document.activeElement.type === "search")) searchFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setSearching((now) => now ?? { rows: [] });
+    rows
+      ?.rowTitles(workspaceId)
+      .then((found) => setSearching((now) => (now === null ? null : { rows: found })))
+      .catch(() => {});
+  }, [rows, workspaceId]);
+  const searchServer = useCallback((query: string, signal: AbortSignal) => api.search(query, signal), [api]);
+  const closeSearch = useCallback(() => {
+    setSearching(null);
+    searchFrom.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!ready) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === "k" || e.code === "KeyK")) {
+        e.preventDefault();
+        openSearch();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [ready, openSearch]);
+  useEffect(() => setSearching(null), [workspaceId]);
+  // The pages opened last, for search before anything is typed: only those that opened.
+  useEffect(() => {
+    if (userId === null || workspaceId === null || selected === null) return;
+    if (pages.some((p) => p.id === selected) || privatePages.some((p) => p.id === selected) || openRow?.id === selected) local?.rememberRecent?.(userId, workspaceId, selected);
+  }, [local, userId, workspaceId, selected, pages, privatePages, openRow]);
+
   // Changes still waiting to upload would go with the device's rows, so signing out asks first.
   const signOut = act(async () => {
     if (load.state === "ready") {
@@ -697,6 +741,16 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // What the reader was writing in a field is saved as the button takes the keyboard from it; that write goes first. Not
   // waited for without end: a long download can keep the rows busy.
   const reload = () => void Promise.race([rows === null ? null : rows.unsent().catch(() => null), new Promise((done) => setTimeout(done, RELOAD_MS))]).then(() => device?.reload());
+  // Search's titles: the pages in the sidebar and the reader's Private ones, and the rows of the databases among them.
+  const searchTitles = (rowTitles: readonly RowTitle[]): Titled[] => {
+    const live = new Map([...pages, ...privatePages].map((p) => [p.id, p]));
+    const titled: Titled[] = [...live.values()].map((p) => ({ id: p.id, title: p.title, icon: p.icon, ...(p.kind === undefined ? {} : { kind: p.kind }) }));
+    for (const r of rowTitles) {
+      const db = live.get(r.parentId);
+      if (db?.kind === "database") titled.push({ id: r.id, title: r.title, icon: r.icon, kind: "row", where: db.title });
+    }
+    return titled;
+  };
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
   const switcher = workspaces.length > 1 && workspaces.some((w) => w.id === load.me.workspace.id);
   return (
@@ -721,6 +775,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             </span>
           ) : null}
         </header>
+        <button type="button" className="search-button" onClick={openSearch} aria-keyshortcuts="Control+K Meta+K">
+          Search
+          <kbd aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
+        </button>
         <a
           href={INBOX_PATH}
           className="inbox-link"
@@ -897,6 +955,20 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       </nav>
       <main className="main">
         {device === undefined ? null : <UpdateNotice ready={updated} waiting={waitingNow} onReload={reload} />}
+        {searching === null ? null : (
+          <SearchDialog
+            titles={searchTitles(searching.rows)}
+            recent={local?.recent?.(load.me.user.id, load.me.workspace.id) ?? []}
+            offline={load.offline === true}
+            search={searchServer}
+            nameOf={(kind, id) => (kind === "user" ? (nameOf(id) ?? null) : (titleOf(id) ?? null))}
+            onOpen={(id, blockId) => {
+              setSearching(null);
+              navigate(`${pagePath(id)}${hashOf(blockId === null ? null : { kind: "block", id: blockId })}`);
+            }}
+            onClose={closeSearch}
+          />
+        )}
         {error === null ? null : (
           <p className="problem" role="alert">
             {error}

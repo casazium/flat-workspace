@@ -8,6 +8,7 @@ import { RawFiles } from "./imports/raw.ts";
 import { ImportRunner, sweepImports } from "./imports/runner.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
 import { startDelivery } from "./notification-delivery.ts";
+import { startIndexer } from "./search/indexer.ts";
 import { startNotificationMail } from "./notification-mail.ts";
 import { slackApi } from "./slack/api.ts";
 import { slackChannel } from "./slack/messages.ts";
@@ -83,6 +84,8 @@ const notifiers = [
   ...(notificationMail === null ? [] : [startNotificationMail({ ...telling, mail: notificationMail, secret: config.authSecret }, tellEveryMs)]),
   ...(slack === null ? [] : [startDelivery(telling, slackChannel({ pool, ...slack }), tellEveryMs)]),
 ];
+// Search's index (M1b PR 2): pages read as they change, and caught up after an update.
+const indexer = startIndexer({ pool, log: (message) => console.error(`server: ${message}`) });
 console.log(`server: listening on http://${config.host}:${config.port}${config.production ? "" : " (development)"}`);
 
 // The write ledger keeps entries LEDGER_DAYS, and a removed member's Private pages are kept PRIVATE_KEEP_DAYS; older
@@ -135,7 +138,7 @@ const shutdown = async (signal: string) => {
   clearInterval(pruning);
   storageJobs?.stop();
   await runner.stop();
-  await Promise.all(notifiers.map((n) => n.stop()));
+  await Promise.all([...notifiers.map((n) => n.stop()), indexer.stop()]);
   await app.close();
   await pool.end();
   await storagePool?.end();
