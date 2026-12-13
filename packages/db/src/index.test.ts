@@ -53,6 +53,7 @@ describe("positive", () => {
       "invite",
       "invite_redemption",
       "legacy_member",
+      "link_preview_request",
       "notification",
       "notification_email",
       "notification_setting",

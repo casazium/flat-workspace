@@ -91,6 +91,8 @@ A host first set up in M1, where partners joined by invite link without an accou
 
 Images and files people add to pages (M4 PR 1; [decision 0060](../../docs/decisions/0060-attachments.md)) are kept on the `attachments` volume, named by their SHA-256 under a folder per workspace; Postgres records which page each belongs to. Back the volume up with the database: restoring one without the other leaves pages showing "Image unavailable", or files nothing uses, which the server's daily sweep deletes a day later. `WORKSPACE_STORAGE_GB` sets what each workspace may store (2 unless set).
 
+Link cards get their page's title from the server, which reads the linked page once when the card is made (M1b PR 3; [decision 0074](../../docs/decisions/0074-link-previews.md)). That is the one thing that makes the server contact other sites because a member asked. `LINK_PREVIEWS=off` turns it off; cards then show the site's name and their address. Any value but `on` or `off` (in any case) stops the server at start. The server only connects to public addresses, but it's still worth keeping the server's container off any private network it doesn't need.
+
 Old versions of pages are kept in Postgres for 30 days ([decision 0068](../../docs/decisions/0068-page-history.md)). `HISTORY_DAYS` sets another number, for versions kept from then on.
 
 Imports (M4 PR 2; [decision 0061](../../docs/decisions/0061-import-jobs.md)) keep their uploads on the same volume under `imports/`, counted toward the workspace's storage while the import is open, and deleted when it ends; the daily sweep deletes any left behind. They don't need backing up.

@@ -115,6 +115,11 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     disconnectSlack: async () => void (await scoped("DELETE", "/api/slack")),
     /** The workspace searched by the words of its pages (M1b PR 2): the words go in the body, never the address. */
     search: (query: string, signal?: AbortSignal) => call<SearchAnswer>("POST", "/api/search", { query }, true, signal),
+    /**
+     * The title of the page a link card points to (M1b PR 3), read by the server; null when it found none. Only for
+     * people who can edit the page, and refused past 30 an hour: either way the card keeps its address.
+     */
+    linkPreview: async (pageId: string, url: string) => (await call<{ title: string | null }>("POST", "/api/link-preview", { pageId, url }, true)).title,
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */
     powersyncToken: () => call<{ token: string; expiresAt: string }>("POST", "/api/powersync/token"),
   };

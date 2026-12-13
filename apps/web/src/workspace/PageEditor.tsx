@@ -1,4 +1,5 @@
 import { Comments, editingExtensions, mountEditor, RefStore, type AttachmentSource } from "@workspace/editor/tiptap";
+import { LinkOfferButton } from "./LinkOffer.tsx";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
 import { hasContent, isValidBody, paintPreview, recoverText, takeOver, type LocalCopy, type OpenLocal } from "../offline/local.ts";
@@ -91,12 +92,14 @@ export type PageEditorProps = {
   comments?: { onEditor: (editor: Editor | null) => void; onSelect: (threadId: string) => void };
   /** Told of each person picked from the "@" list (M5 PR 2). */
   onMention?: (userId: string) => void;
+  /** Reads a link card's title (M1b PR 3); absent where the page can't ask, as for a link's viewer. Only an editable page asks. */
+  linkTitle?: (url: string) => Promise<string | null>;
 };
 
 const NO_REFS = new RefStore();
 const isOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
 
-export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels, attachments, comments, onMention }: PageEditorProps) {
+export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels, attachments, comments, onMention, linkTitle }: PageEditorProps) {
   const mentionHook = useRef(onMention);
   mentionHook.current = onMention;
   const commentHooks = useRef(comments);
@@ -128,6 +131,12 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
   // remount the page. Only whether there is one, and whether it uploads, decides what the editor offers.
   const files = useRef(attachments);
   files.current = attachments;
+  // As with files: read through a ref, and only whether there is one remounts the page.
+  const titler = useRef(linkTitle);
+  titler.current = linkTitle;
+  const hasTitles = linkTitle !== undefined;
+  // Losing linkTitle flips hasTitles and remounts without it, so the ref holds one whenever this runs.
+  const titles = useMemo(() => (hasTitles ? (url: string) => titler.current!(url) : null), [hasTitles]);
   const [uploadProblem, setUploadProblem] = useState<string | null>(null);
   const hasSource = attachments !== undefined;
   const canUpload = attachments?.upload !== undefined;
@@ -196,6 +205,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
                   if (item.kind === "user") mentionHook.current?.(item.targetId);
                 },
                 ...(source === undefined ? {} : { attachments: source }),
+                linkTitle: titles,
               }),
               Comments.configure({ onSelect: (id) => commentHooks.current?.onSelect(id) }),
             ],
@@ -363,7 +373,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
       const closed = doc;
       void (closing === null ? Promise.resolve() : closing.destroy()).finally(() => closed.destroy());
     };
-  }, [pageId, connect, refs, localName, openLocal, generation, source]);
+  }, [pageId, connect, refs, localName, openLocal, generation, source, titles]);
 
   useEffect(() => {
     commentHooks.current?.onEditor(editor);
@@ -390,6 +400,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         <>
           <SlashMenu editor={editor} refs={refs} {...(source === undefined ? {} : { attachments: source })} />
           <MentionMenu editor={editor} />
+          {hasTitles ? <LinkOfferButton editor={editor} /> : null}
         </>
       )}
     </section>

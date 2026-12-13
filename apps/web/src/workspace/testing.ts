@@ -73,6 +73,8 @@ export type FakeApi = Api & {
   signedIn: () => Account | null;
   /** How the fake server answers searches; nothing found until a test says otherwise. */
   searching: (query: string, signal?: AbortSignal) => Promise<SearchAnswer>;
+  /** How the fake server answers link cards' titles; none until a test says otherwise. */
+  previewing: (url: string) => Promise<string | null>;
 };
 export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): FakeApi {
   const pages = [...start];
@@ -127,6 +129,14 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
         calls.push(`search ${query}`);
         return this.searching(query, signal);
       }).then((answer) => answer);
+    },
+    previewing: async (_url: string): Promise<string | null> => null,
+    linkPreview(pageId: string, url: string) {
+      // Like the server, which reads the session for the workspace in use.
+      return scoped(() => {
+        calls.push(`link preview ${pageId} ${url}`);
+        return this.previewing(url);
+      }).then((title) => title);
     },
     powersyncToken: async () => (current === null ? refuse(401, "sign in first") : { token: "ps-token", expiresAt: "2026-12-09T00:00:00Z" }),
   };

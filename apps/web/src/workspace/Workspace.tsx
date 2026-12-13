@@ -579,6 +579,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       .catch(() => {});
   }, [rows, workspaceId]);
   const searchServer = useCallback((query: string, signal: AbortSignal) => api.search(query, signal), [api]);
+  const linkTitle = useCallback((pageId: string, url: string) => api.linkPreview(pageId, url), [api]);
   const closeSearch = useCallback(() => {
     setSearching(null);
     searchFrom.current?.focus();
@@ -1090,6 +1091,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                   },
                 })}
             {...(canEdit(open.id) && load.offline !== true ? { history: api } : {})}
+            linkTitle={linkTitle}
             {...(open.kind === "row" && openRow !== null && openRow !== undefined
               ? {
                   above: (
@@ -1301,13 +1303,18 @@ type PageViewProps = {
   history?: HistoryApi;
   /** The reader's star on this page (M1b PR 1); absent where the server doesn't take one. */
   favorite?: { on: boolean; set: (on: boolean) => void };
+  /**
+   * Reads link cards' titles (M1b PR 3). Given for every page, so a change of access never remounts the editor: only an
+   * editable page asks (the editor checks), and the server answers only someone who can edit it.
+   */
+  linkTitle?: (pageId: string, url: string) => Promise<string | null>;
   onRename: (title: string) => void;
   onTrash: () => void;
 };
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
 type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
-function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, target = null }: PageViewProps) {
+function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null }: PageViewProps) {
   // The history panel, and the version shown in the page's place.
   const [inHistory, setInHistory] = useState(false);
   const [version, setVersion] = useState<VersionBody | null>(null);
@@ -1428,6 +1435,7 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
                 onNoAccess={onNoAccess}
                 attachments={attachments}
                 {...(local === undefined ? {} : { local })}
+                {...(linkTitle === undefined ? {} : { linkTitle: (url: string) => linkTitle(page.id, url) })}
                 {...(comments === undefined ? {} : { comments: { onEditor: setEditor, onSelect: setSelected }, onMention: (id: string) => mention([id], false) })}
               />
             </div>

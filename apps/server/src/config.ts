@@ -49,6 +49,8 @@ export type Config = {
   syncUrl: string;
   /** What one workspace may store in attachments, in bytes. */
   storageQuotaBytes: number;
+  /** Whether link cards may ask this server for a page's title (M1b PR 3); LINK_PREVIEWS=off turns it off. */
+  linkPreviews: boolean;
 };
 
 export const DEFAULT_PORT = 4323;
@@ -103,7 +105,10 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   if (stream === "outbound") throw new RangeError("POSTMARK_NOTIFICATION_STREAM must be a stream of its own: sign-in codes go through outbound");
   const everyText = env["NOTIFICATION_MAIL_EVERY_S"] || String(DEFAULT_NOTIFICATION_MAIL_EVERY_S);
   if (!/^[0-9]{1,4}$/.test(everyText) || Number(everyText) < 1 || Number(everyText) > 3600) throw new RangeError(`NOTIFICATION_MAIL_EVERY_S must be 1 to 3600 seconds, not ${JSON.stringify(everyText)}`);
+  const previews = (env["LINK_PREVIEWS"] || "on").toLowerCase();
+  if (previews !== "on" && previews !== "off") throw new RangeError(`LINK_PREVIEWS must be on or off, not ${JSON.stringify(env["LINK_PREVIEWS"])}`);
   return {
+    linkPreviews: previews === "on",
     notificationStream: stream,
     notificationMailEveryS: Number(everyText),
     attachmentsDir,

@@ -100,6 +100,28 @@ describe("positive", () => {
   });
 });
 
+describe("positive, link previews", () => {
+  it("asks for a link card's title with the page and address in the body, never the address bar (M1b PR 3)", async () => {
+    const seen: Seen[] = [];
+    const api = server(200, { title: "A post" }, seen);
+    api.useWorkspace("w_1");
+    expect(await api.linkPreview("p_1", "https://example.com/a?b=c")).toBe("A post");
+    // The server reads the session for the workspace in use, as for search.
+    expect(headers(seen[0]!)[WORKSPACE_HEADER]).toBe("w_1");
+    expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")} ${s.init.body ?? ""}`)).toEqual([
+      `POST /api/link-preview {"pageId":"p_1","url":"https://example.com/a?b=c"}`,
+    ]);
+    expect(await server(200, { title: null }).linkPreview("p_1", "https://example.com/")).toBeNull();
+  });
+});
+
+describe("negative, link previews", () => {
+  it("passes on the server's refusals, which the editor treats as no title", async () => {
+    await expect(server(429, { error: "at most 30 link titles an hour; the card keeps its address" }).linkPreview("p_1", "https://example.com/")).rejects.toMatchObject({ status: 429 });
+    await expect(server(404, { error: "link previews are turned off on this server" }).linkPreview("p_1", "https://example.com/")).rejects.toBeInstanceOf(ApiError);
+  });
+});
+
 describe("positive, invites", () => {
   it("makes a one-use invite link for the workspace in use, with the role asked for (M2 PR 11a)", async () => {
     const seen: Seen[] = [];

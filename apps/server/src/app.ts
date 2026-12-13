@@ -25,6 +25,9 @@ import { registerImports } from "./imports/routes.ts";
 import type { ImportRunner } from "./imports/runner.ts";
 import { registerSlack, SlackRefusal, type SlackService } from "./slack/routes.ts";
 import { registerUnsubscribe } from "./unsubscribe.ts";
+import { DEFAULT_RULES } from "./previews/address.ts";
+import { fetchTitle } from "./previews/fetch.ts";
+import { PreviewError, registerPreviews, type PreviewDeps } from "./previews/route.ts";
 import { registerSearch, SearchError } from "./search/route.ts";
 
 /**
@@ -68,6 +71,8 @@ export type AppOptions = {
   slack?: SlackService | null;
   /** How many searches each person may make (M1b PR 2); 60 a minute unless a test says otherwise. */
   searchLimiter?: LinkLimiter;
+  /** Link cards' titles (M1b PR 3): off with LINK_PREVIEWS=off; tests give their own fetch and timing. */
+  linkPreviews?: Pick<PreviewDeps, "enabled" | "fetch" | "answerMs" | "maxAtOnce">;
 };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
@@ -122,6 +127,7 @@ export function buildApp({
   bodies = null,
   slack = null,
   searchLimiter,
+  linkPreviews = { enabled: true },
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
@@ -142,6 +148,7 @@ export function buildApp({
     if (error instanceof SlackRefusal) return reply.status(error.status).send({ error: error.message });
     if (error instanceof HistoryError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof SearchError) return reply.status(error.status).send({ error: error.message });
+    if (error instanceof PreviewError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof OutOfOrder) return reply.status(409).send({ error: error.message, received: error.received });
     // Our own RangeErrors are bad input; Fastify's (a body over the limit) carry their own status.
     if (error instanceof RangeError && error.statusCode === undefined) return reply.status(400).send({ error: error.message });
@@ -470,6 +477,15 @@ export function buildApp({
 
   /** Search (M1b PR 2; decision 0073): words in the body, access checked in the statement that matches. */
   registerSearch(app, { pool, session, ...(searchLimiter === undefined ? {} : { limiter: searchLimiter }) });
+  // Never our own site: a card linking to it is a card, not a request to ourselves.
+  const ownHost = new URL(publicUrl).hostname.toLowerCase();
+  registerPreviews(app, {
+    pool,
+    session,
+    fetch: (url, timeoutMs) => fetchTitle(url, { timeoutMs, rules: { ...DEFAULT_RULES, ownHost } }),
+    log: (message) => app.log.info(message),
+    ...linkPreviews,
+  });
 
   return app;
 }

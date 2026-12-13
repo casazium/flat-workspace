@@ -71,6 +71,7 @@ services:
       ATTACHMENTS_DIR: /var/lib/attachments
       # What each workspace may store, in GB; 2 unless set.
       WORKSPACE_STORAGE_GB: ${WORKSPACE_STORAGE_GB:-2}
+      LINK_PREVIEWS: ${LINK_PREVIEWS:-on}
     volumes: [compact_requests:/var/lib/compact, attachments:/var/lib/attachments]
 
   # Readies the database for PowerSync, once per start: migrates, gives powersync_role its login and makes PowerSync's

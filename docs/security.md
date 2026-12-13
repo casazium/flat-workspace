@@ -35,6 +35,17 @@ What the workspace accepts, where it keeps it, and what an imported file can and
 - **Images on the web.** An imported page can show an image by its web address, as one pasted into the editor can. Our servers never fetch it, during the import or after; a reader's browser does, with no referrer, so the image's host doesn't learn which page showed it. It does learn that someone opened a page with that image, as with any web page. Images inside the export are copied in and served by us.
 - **Importing again** never overwrites what someone changed in the workspace since (see above), and changes a page's text only through the same connection an editor uses, with a pass that opens that one page.
 
+## Link cards' titles
+
+When someone makes a link card, or turns a pasted link into one, our server reads that page once to give the card its title ([decision 0074](decisions/0074-link-previews.md)).
+
+- **What the linked site sees.** A request from our server's address, at the moment the card is made or someone presses its **Get title**, saying it reads the page title only. Nothing names the person, the page or the workspace: no cookies, no referrer. Reading the page later fetches nothing; the title is kept in the page.
+- **One-time links.** A link that works once, such as a sign-in, invite or password-reset link, may be used up by that one request if it's made into a card. Paste such links as plain links (the paste offer can be ignored), or not at all.
+- **What our server won't reach.** Only `http` and `https` on their usual ports, with no user name or password in the address, and only machines on the public internet: never a private, loopback, link-local or reserved address, a name that only exists on a local network, or our own site, including after a redirect or when a name's address changes between the check and the connection. It reads at most 512 KB of HTML for 5 seconds, and keeps only the title, as plain text of at most 200 characters.
+- **Who can ask.** People who can edit the page, 30 times an hour each. Once the server tries a page, whatever goes wrong, the answer is the same, "no title", 5 seconds after the request, so it can't be used to learn what's on a network. Being refused for access or the hourly limit comes back at once and says nothing about the address.
+- **Imports never fetch titles.** Their cards keep their addresses until someone presses **Get title**.
+- **Turning it off.** Whoever runs the server can set `LINK_PREVIEWS=off`; cards then show the site's name and their address. **Get title** still shows on pages people can edit, and always finds nothing.
+
 ## What leaves in email and Slack
 
 - **What's in an email.** If a mention, reply or comment is still unread in the app after 10 minutes, we email the person it's for: who wrote it, the page's title, up to 300 characters of it, and links. It goes to the address they sign in with, through our mail provider, Postmark, which keeps a copy for a while (decision 0018).
