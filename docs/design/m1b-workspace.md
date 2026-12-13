@@ -1,6 +1,6 @@
 # M1b plan: search, favorites, link previews, templates and the installed app
 
-Status: **draft, waiting for the product owner's answers** (questions at the end). Reviewed independently on 2026-12-12 and changed for it; what changed is under "The review". Milestone M1b of [the week-2 re-plan](replan-week-2.md): the parts of the MVP's scope ([proposal v3](../research/proposal-v3.md)) that no other milestone built. Its first part, uploads, was built in M4 ([decision 0060](../decisions/0060-attachments.md)).
+Status: **approved 2026-12-12 with the recommended answers** (questions at the end). Reviewed independently on 2026-12-12 and changed for it; what changed is under "The review". Milestone M1b of [the week-2 re-plan](replan-week-2.md): the parts of the MVP's scope ([proposal v3](../research/proposal-v3.md)) that no other milestone built. Its first part, uploads, was built in M4 ([decision 0060](../decisions/0060-attachments.md)).
 
 ## Goal
 
