@@ -1,6 +1,7 @@
+import { MAX_COMMENT_CHARS, MAX_COMMENT_PARAGRAPHS } from "@workspace/editor";
 import { describe, expect, it } from "vitest";
 import type { Unsaved } from "../rows/writes.ts";
-import { describeUnsaved, unsavedReason } from "./unsaved.ts";
+import { describeUnsaved, unsavedReason, unsavedText } from "./unsaved.ts";
 
 /** The "couldn't save" list's words (M2 PR 10b). */
 const u = (over: Partial<Unsaved> = {}): Unsaved => ({ id: "o_1", table: "page", rowId: "p_a", op: "PATCH", data: {}, status: "rejected:forbidden", reason: null, at: "2026-12-08T00:00:00Z", ...over });
@@ -14,6 +15,25 @@ describe("positive", () => {
     expect(describeUnsaved(u({ data: { trashed_at: "2026-12-08T00:00:00Z" } }), titleOf)).toBe("Moving “Alpha” to the trash");
     expect(describeUnsaved(u({ data: { trashed_at: null } }), titleOf)).toBe("Restoring “Alpha”");
     expect(describeUnsaved(u({ op: "DELETE" }), titleOf)).toBe("Deleting “Alpha”");
+  });
+
+  it("keeps what a refused comment said, new or edited, naming who it mentions", () => {
+    const body = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Ask " }, { type: "mention", attrs: { kind: "user", targetId: "u_b" } }] }, { type: "paragraph", content: [{ type: "text", text: "today" }] }] });
+    const said = (op: string, nameOf?: (id: string) => string | undefined) => unsavedText(u({ table: "comment", rowId: "c_1", op, data: { thread_id: "t_1", body } }), nameOf);
+    expect(said("PUT", (id) => (id === "u_b" ? "Ben" : undefined))).toBe("Ask @Ben\ntoday");
+    expect(said("PATCH")).toBe("Ask @someone\ntoday");
+  });
+
+  it("keeps the text of one refused for being too long, or of too many lines", () => {
+    const of = (lines: string[]) => unsavedText(u({ table: "comment", op: "PUT", data: { body: JSON.stringify({ type: "doc", content: lines.map((text) => ({ type: "paragraph", content: [{ type: "text", text }] })) }) } }));
+    expect(of(["x".repeat(MAX_COMMENT_CHARS + 1)])).toBe("x".repeat(MAX_COMMENT_CHARS + 1));
+    expect(of(Array.from({ length: MAX_COMMENT_PARAGRAPHS + 1 }, () => "line"))?.split("\n")).toHaveLength(MAX_COMMENT_PARAGRAPHS + 1);
+  });
+
+  it("has no text for other changes, a deleted comment, or a body it can't read", () => {
+    const comment = (data: Record<string, unknown>) => unsavedText(u({ table: "comment", op: "PUT", data }));
+    expect(unsavedText(u({ data: { body: "x" } }))).toBeNull();
+    expect([comment({}), comment({ body: "{" }), comment({ body: '{"type":"nope"}' }), comment({ body: '{"type":"doc","content":[{"type":"paragraph"}]}' })]).toEqual([null, null, null, null]);
   });
 
   it("says why the server refused it, for every status the server sends", () => {

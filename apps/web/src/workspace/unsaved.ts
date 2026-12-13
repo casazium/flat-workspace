@@ -1,3 +1,4 @@
+import { commentSchema, commentToText } from "@workspace/editor";
 import type { Unsaved } from "../rows/writes.ts";
 
 /**
@@ -87,6 +88,20 @@ function describeDatabase(u: Unsaved): string {
   }
 }
 
+/**
+ * The text of a comment the server refused, or null for any other change. The sync takes it off the page, so this list
+ * is the one place it's still held. Read without the limits a comment has, since being over one may be why.
+ */
+export function unsavedText(u: Unsaved, nameOf: (userId: string) => string | undefined = () => undefined): string | null {
+  if (u.table !== "comment" || typeof u.data["body"] !== "string") return null;
+  try {
+    const { text } = commentToText(commentSchema.nodeFromJSON(JSON.parse(u.data["body"])), (_kind, id) => nameOf(id) ?? "someone");
+    return text.trim() === "" ? null : text;
+  } catch {
+    return null;
+  }
+}
+
 const LETTING = { edit: "edit", comment: "comment on", view: "only view" } as const;
 
 export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | undefined, nameOf: (userId: string) => string | undefined = () => undefined): string {
@@ -101,6 +116,11 @@ export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | un
   if (u.table === "notification_setting") {
     const [what, value] = typeof u.data["slack"] === "number" ? ["Slack messages", u.data["slack"]] : ["email", u.data["email"]];
     return `Turning ${what} from the inbox ${value === 0 ? "off" : "on"}`;
+  }
+  if (u.table === "favorite") {
+    const known = titleOf(pageOfShare(u.rowId));
+    const page = known === undefined ? "a page" : quoted(known);
+    return u.op === "PUT" ? `Adding ${page} to Favorites` : u.op === "DELETE" ? `Removing ${page} from Favorites` : `Moving ${page} in Favorites`;
   }
   if (u.table === "comment") return u.op === "PUT" ? "Adding a comment" : u.op === "DELETE" ? "Deleting a comment" : "Editing a comment";
   const who = u.table === "workspace_member" || u.table === "page_share" ? nameOf(personOf(u.rowId)) : undefined;
@@ -133,6 +153,12 @@ export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | un
   if ("trashed_at" in u.data) return u.data["trashed_at"] === null ? `Restoring ${name}` : `Moving ${name} to the trash`;
   return `A change to ${name}`;
 }
+
+/** A star is refused for its page, or for how many there are. */
+const FAVORITE_REASONS: Record<string, string> = {
+  "rejected:too_large": "A workspace has at most 100 favorites, pages in the trash included. Remove one to add another.",
+  "skipped:dependency": "An earlier change to the same favorite wasn't saved.",
+};
 
 const REASONS: Record<string, string> = {
   "rejected:not_found": "The page isn't in the workspace any more.",
@@ -172,6 +198,7 @@ export function unsavedReason(u: Unsaved): string {
     if (u.status.startsWith("rejected:") && u.status !== "rejected:request" && u.reason !== null && u.reason.trim() !== "") return sentence(u.reason);
   }
   if (u.table === "workspace_member" && Object.hasOwn(MEMBER_REASONS, u.status)) return MEMBER_REASONS[u.status]!;
+  if (u.table === "favorite" && Object.hasOwn(FAVORITE_REASONS, u.status)) return FAVORITE_REASONS[u.status]!;
   if (u.table === "page_share" && Object.hasOwn(SHARE_REASONS, u.status)) return SHARE_REASONS[u.status]!;
   // A refused move has many possible reasons, and the server's own words say which (M2 PR 11c).
   if (isMove(u) && u.status.startsWith("rejected:") && u.reason !== null && u.reason.trim() !== "") return sentence(u.reason);

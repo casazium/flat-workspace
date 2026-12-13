@@ -20,6 +20,8 @@ export type Mention = {
   text: (label: (kind: string, targetId: string) => string) => string;
 };
 
+/** Postgres holds none in text: one here would fail the whole page's look, again and again (M5's review). */
+const NUL = "\u0000";
 const isMention = (node: Y.XmlElement): boolean => node.nodeName === "mention";
 
 function textAround(parent: Y.XmlElement | Y.XmlFragment, label: (kind: string, targetId: string) => string): string {
@@ -40,12 +42,13 @@ export function mentionsIn(body: Y.XmlFragment): Mention[] {
       if (!(child instanceof Y.XmlElement)) continue;
       if (!isMention(child)) {
         const id: unknown = child.getAttribute("id");
-        walk(child, typeof id === "string" && id !== "" ? id : block);
+        walk(child, typeof id === "string" && id !== "" && !id.includes(NUL) ? id : block);
         continue;
       }
       const item = child._item;
-      if (item === null || child.getAttribute("kind") !== "user") continue;
-      found.push({ client: item.id.client, clock: item.id.clock, userId: String(child.getAttribute("targetId")), blockId: block, text: (label) => textAround(parent, label) });
+      const userId = String(child.getAttribute("targetId"));
+      if (item === null || child.getAttribute("kind") !== "user" || userId.includes(NUL)) continue;
+      found.push({ client: item.id.client, clock: item.id.clock, userId, blockId: block, text: (label) => textAround(parent, label) });
     }
   };
   walk(body, null);

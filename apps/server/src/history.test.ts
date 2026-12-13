@@ -4,6 +4,7 @@ import { memberAccess } from "@workspace/sync/access";
 import { PageSocket } from "@workspace/sync/client";
 import { startPageServer, type PageServer } from "@workspace/sync/server";
 import { DEV_SECRET, issueToken } from "@workspace/tokens";
+import * as Y from "yjs";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as editor from "@workspace/editor";
@@ -161,6 +162,29 @@ describe("positive", () => {
     expect(await titleOf(page)).toBe("Now");
   });
 
+  it("keeps what someone wrote offline before the restore, in the block they wrote it in", async () => {
+    const { page, url, people } = await place(["member", "member"]);
+    const [ann, ben] = people as [Person, Person];
+    const id = await keep(page, { doc: body("plan", "notes") });
+    let offline!: Y.Doc;
+    await editing(page, ben, async (handle) => {
+      const now = body("new", "plan", "notes").content.map((b) => (b.attrs.id === "b-new" ? b : { ...b, content: [{ type: "text", text: `${b.content[0]!.text}, edited` }] }));
+      replaceBody(handle.doc, { type: "doc", content: now });
+      await vi.waitFor(() => expect(handle.saved).toBe(true), 5_000);
+      offline = editor.decodeDoc(editor.encodeDoc(handle.doc));
+    });
+    for (const [at, words] of [[1, " one"], [2, " two"]] as const) {
+      const text = (offline.getXmlFragment(editor.BODY).get(at) as Y.XmlElement).get(0) as Y.XmlText;
+      text.insert(text.length, words);
+    }
+    expect(json(await ann.call("POST", `${url}/${id}/restore`, {}))).toEqual({ outcome: "restored" });
+    await editing(page, ben, async (handle) => {
+      Y.applyUpdate(handle.doc, Y.encodeStateAsUpdate(offline));
+      await vi.waitFor(() => expect(handle.saved).toBe(true), 5_000);
+    });
+    expect(await textNow(page)).toBe("plan one|notes two");
+  });
+
   it("lets a guest who can edit the page do it too", async () => {
     const { page, url, people } = await place(["owner", "guest"]);
     const guest = people[1]!;
@@ -168,6 +192,7 @@ describe("positive", () => {
     const id = await keep(page);
     expect((await list(guest, url)).versions).toHaveLength(1);
     expect(json(await guest.call("POST", `${url}/${id}/restore`, {}))).toEqual({ outcome: "restored" });
+    // The title too, through the guest's own rows.
     expect([await titleOf(page), await textNow(page)]).toEqual(["Then", "old"]);
   });
 });

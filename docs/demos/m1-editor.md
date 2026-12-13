@@ -5,7 +5,9 @@ The first M1 demo (plan step 5), updated for M2's accounts: an invite link and a
 ## Set up
 
 ```bash
-docker compose -f spikes/row-sync/docker-compose.yml up -d --wait
+docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres
+pnpm --filter @workspace/db migrate
+docker compose -f spikes/row-sync/docker-compose.yml up -d --wait powersync-app
 pnpm --filter @workspace/sync dev       # page bodies on :4322
 pnpm --filter @workspace/server dev     # API on :4323
 pnpm --filter @workspace/web dev        # the app on :4320; /api and /sync are proxied

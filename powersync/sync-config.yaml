@@ -109,3 +109,5 @@ streams:
       - SELECT id, workspace_id, page_id, kind, thread_id, block_id, actor_id, excerpt, created_at, read_at FROM app.notification WHERE user_id = auth.user_id()
       # What they chose about each workspace's notifications (M5 PRs 3 and 5, migrations 0023 and 0025).
       - SELECT id, workspace_id, email, slack FROM app.notification_setting WHERE user_id = auth.user_id()
+      # The pages they starred (M1b PR 1, migration 0026), in every workspace. Losing a page deletes its star.
+      - SELECT id, workspace_id, page_id, sort_key FROM app.favorite WHERE user_id = auth.user_id()

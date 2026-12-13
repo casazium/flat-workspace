@@ -1,7 +1,7 @@
 import { Comments, editingExtensions, mountEditor, RefStore, type AttachmentSource } from "@workspace/editor/tiptap";
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
-import { hasContent, isValidBody, paintPreview, recoverText, type LocalCopy, type OpenLocal } from "../offline/local.ts";
+import { hasContent, isValidBody, paintPreview, recoverText, takeOver, type LocalCopy, type OpenLocal } from "../offline/local.ts";
 import type { Connect, PageConnection } from "./connection.ts";
 import { MentionMenu } from "./MentionMenu.tsx";
 import { SlashMenu } from "./SlashMenu.tsx";
@@ -13,7 +13,7 @@ type Editor = ReturnType<typeof mountEditor>;
  * then the editor, while apps/sync catches up; edits made offline wait in the copy. Without one, the editor mounts
  * once the server's body has synced. "Saved" always comes from the server's persisted acknowledgement.
  */
-export type EditorState = "connecting" | "offline" | "saving" | "saved" | "view-only" | "no-access" | "rejected" | "signed-out" | "invalid";
+export type EditorState = "connecting" | "offline" | "saving" | "saved" | "view-only" | "no-access" | "rejected" | "blocked" | "signed-out" | "invalid";
 
 export const STATE_LABEL: Record<EditorState, string> = {
   connecting: "Connecting…",
@@ -23,6 +23,7 @@ export const STATE_LABEL: Record<EditorState, string> = {
   "view-only": "View only. You can read this page but not change it.",
   "no-access": "You don't have access to this page.",
   rejected: "The server refused an edit again. Reload the page to continue.",
+  blocked: "The server has refused too many edits to this page and takes none for a few minutes. What this device has is kept. Reload the page then.",
   "signed-out": "Your session has ended. Sign in again to keep editing.",
   invalid: "This page's content can't be shown.",
 };
@@ -41,8 +42,10 @@ export const RECOVERY_WINDOW_MS = 60_000;
 export const RECOVERED_BECAUSE = {
   refused: "Some edits on this device couldn't be saved, so the page was reloaded from the server.",
   "access-changed": "Your access to this page changed before some edits on this device were saved, so the page was reloaded from the server.",
+  updated: "The app was updated, and edits made on this device before that can't be added to the page by the new version.",
 } as const;
-type Recovery = { text: string; because: keyof typeof RECOVERED_BECAUSE };
+/** `copies`: the stored copies the text is from, deleted once the person is done with it. */
+type Recovery = { text: string; because: keyof typeof RECOVERED_BECAUSE; copies?: string[] };
 
 function stateOf(connection: PageConnection, online: boolean, local: boolean): EditorState {
   switch (connection.status) {
@@ -55,6 +58,8 @@ function stateOf(connection: PageConnection, online: boolean, local: boolean): E
     case "rejected":
     case "too-large":
       return "rejected";
+    case "blocked":
+      return "blocked";
     case "expired":
       return "signed-out";
     default:
@@ -65,9 +70,10 @@ function stateOf(connection: PageConnection, online: boolean, local: boolean): E
 /** The local copy to use for this page: its name (by user, schema and page) and how to open it. */
 /**
  * `mark`: records whether the copy holds edits the server hasn't saved (M2 PR 13d), so a sign-in by someone else on
- * the device spares it.
+ * the device spares it. `older`: the page's copies from a version of the app with another schema that hold such edits,
+ * to take into this one. `unsent`: whether a copy is marked as holding them.
  */
-export type LocalOption = { name: string; open: OpenLocal; mark?: (name: string, unsent: boolean) => void };
+export type LocalOption = { name: string; open: OpenLocal; mark?: (name: string, unsent: boolean) => void; older?: (name: string) => string[]; unsent?: (name: string) => boolean };
 
 /** `onNoAccess`: the server closed the page because access to it is gone (4403), so the app can reconcile (M2 PR 10a). */
 /** `labels`: what each state says, where a page shown elsewhere (a read-only link's, M2 PR 12c) words it differently. */
@@ -114,6 +120,10 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
   // Through a ref, so a new function on each render doesn't remount the editor.
   const marker = useRef(local?.mark);
   marker.current = local?.mark;
+  const older = useRef(local?.older);
+  older.current = local?.older;
+  const marked = useRef(local?.unsent);
+  marked.current = local?.unsent;
   // The editor keeps the source it mounted with; this one reads the latest prop, so a new object on each render doesn't
   // remount the page. Only whether there is one, and whether it uploads, decides what the editor offers.
   const files = useRef(attachments);
@@ -140,6 +150,15 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
     };
   }, [hasSource, canUpload]);
 
+  const dismissRecovered = () => {
+    for (const name of recovered?.copies ?? []) {
+      marker.current?.(name, false);
+      const old = new Y.Doc();
+      void openLocal?.(name, old).then((stored) => stored?.clear()).finally(() => old.destroy());
+    }
+    setRecovered(null);
+  };
+
   useEffect(() => {
     let doc = new Y.Doc();
     let copy: LocalCopy | null = null;
@@ -148,6 +167,8 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
     let disposed = false;
     let reopens = 0;
     let staleRefusals = 0;
+    // The stored copy came with edits from an earlier session that the server hasn't saved: a refusal is about those.
+    let carried = false;
     let off = () => {};
     // Only a stored copy can hold edits after the page closes, so only it is marked.
     const mark = (unsent: boolean) => {
@@ -209,7 +230,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
       // be about it: the server is refusing edits an earlier connection to the page sent on the tab's shared socket,
       // which arrived after the page reopened, say at view level. Reconnect the same document, keeping everything; a
       // few times at most, in case it is about what the device holds after all, such as a copy from another session.
-      if (connection.status === "rejected" && !doc.store.clients.has(doc.clientID) && staleRefusals < MAX_STALE_REFUSALS) {
+      if (connection.status === "rejected" && !carried && !doc.store.clients.has(doc.clientID) && staleRefusals < MAX_STALE_REFUSALS) {
         staleRefusals++;
         off();
         connection.close();
@@ -227,7 +248,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         // after stops here instead of looping.
         if (refused) lastRecovery.current = Date.now();
         // Only text is offered back: an empty offer would replace, in the notice, text an earlier recovery still holds.
-        const text = refused || connection.unsent ? recoverText(doc) : "";
+        const text = refused || carried || connection.unsent ? recoverText(doc) : "";
         const recovery: Recovery | null = text.trim() === "" ? null : { text, because: refused ? "refused" : "access-changed" };
         disposed = true;
         off();
@@ -256,8 +277,11 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         void copy?.clear();
         noAccess.current?.();
       }
-      editor?.setEditable(next !== "rejected" && next !== "signed-out" && next !== "view-only");
-      if (connection.saved) mark(false);
+      editor?.setEditable(next !== "rejected" && next !== "blocked" && next !== "signed-out" && next !== "view-only");
+      if (connection.saved) {
+        mark(false);
+        carried = false;
+      }
       setState(next);
     };
     const onNetwork = () => update();
@@ -289,6 +313,34 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
           copy = await openLocal(localName, doc);
           if (disposed) return void copy?.destroy();
         }
+        carried = copy !== null && (marked.current?.(localName) ?? false);
+        const kept: Recovery = { text: "", because: "updated", copies: [] };
+        for (const name of copy === null ? [] : (older.current?.(localName) ?? [])) {
+          const old = new Y.Doc();
+          const stored = await openLocal(name, old);
+          if (disposed || stored === null) {
+            await stored?.destroy();
+            old.destroy();
+            if (disposed) return;
+            continue;
+          }
+          const text = takeOver(doc, old);
+          if (text === null) {
+            mark(true);
+            carried = true;
+            marker.current?.(name, false);
+            await stored.clear();
+          } else {
+            // Kept until the person has the text: it is nowhere else.
+            kept.text = kept.text === "" ? text : `${kept.text}\n\n${text}`;
+            kept.copies!.push(name);
+            await stored.destroy();
+          }
+          old.destroy();
+          if (disposed) return;
+        }
+        // With what a refusal just offered, if it did.
+        if (kept.text !== "") setRecovered((offered) => (offered === null || offered.copies !== undefined ? kept : { ...kept, text: `${offered.text}\n\n${kept.text}`, because: offered.because }));
         if (copy !== null && hasContent(doc)) {
           // Open at once: paint the stored body now, mount the editor on the next frame.
           if (preview.current !== null) paintPreview(preview.current, doc);
@@ -317,7 +369,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
     commentHooks.current?.onEditor(editor);
   }, [editor]);
 
-  const problem = state === "no-access" || state === "rejected" || state === "signed-out" || state === "invalid";
+  const problem = state === "no-access" || state === "rejected" || state === "blocked" || state === "signed-out" || state === "invalid";
   return (
     <section className="editor-pane">
       <p className={problem ? "save-state problem" : state === "offline" ? "save-state offline" : "save-state"} role="status" aria-live="polite" data-state={state}>
@@ -331,7 +383,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
           </button>
         </p>
       )}
-      {recovered === null ? null : <Recovered {...recovered} pageId={pageId} onDismiss={() => setRecovered(null)} />}
+      {recovered === null ? null : <Recovered {...recovered} pageId={pageId} onDismiss={dismissRecovered} />}
       <div ref={host} className="editor" hidden={state === "no-access" || state === "invalid"} />
       <div ref={preview} className="editor preview" aria-hidden="true" hidden={state === "no-access" || state === "invalid"} />
       {editor === null ? null : (

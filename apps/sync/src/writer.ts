@@ -36,6 +36,8 @@ export type WriterOptions = {
 export class PageWriter {
   private queue: { update: Uint8Array; n: number; credit: Credit }[] = [];
   private inFlight: Promise<void> | null = null;
+  /** What the insert in flight credits. */
+  private writing: Credit | null = null;
   private retryTimer: ReturnType<typeof setTimeout> | null = null;
   private attempt = 0;
   private stopped = false;
@@ -60,6 +62,11 @@ export class PageWriter {
   /** True while updates are queued, in flight or waiting to retry. */
   get pending(): boolean {
     return !this.stopped && (this.queue.length > 0 || this.inFlight !== null || this.retryTimer !== null);
+  }
+
+  /** True while an update that keeps the page before it isn't stored yet: the page's document already has it. */
+  get keeping(): boolean {
+    return !this.stopped && (this.writing?.before !== undefined || this.queue.some((q) => q.credit.before !== undefined));
   }
 
   get fenced(): boolean {
@@ -89,8 +96,10 @@ export class PageWriter {
     const merged = batch.length === 1 ? batch[0]!.update : Y.mergeUpdates(batch.map((b) => b.update));
     const n = Math.max(...batch.map((b) => b.n));
     const credit: Credit = { author, spans: batch.flatMap((b) => b.credit.spans), ...(before === undefined ? {} : { before }) };
+    this.writing = credit;
     this.inFlight = this.write(merged, n, credit).finally(() => {
       this.inFlight = null;
+      this.writing = null;
       this.kick();
       this.settle();
     });

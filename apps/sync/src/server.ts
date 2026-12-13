@@ -103,6 +103,11 @@ type Context = { keep?: KeepKind; kept?: boolean; userId?: string; name?: string
 /** A brand-new body: an empty Yjs document, which reads as a page with one empty paragraph. */
 const EMPTY_BODY = Y.encodeStateAsUpdate(new Y.Doc());
 
+/** A compaction put off: the page's document holds a change that must be stored first. */
+class NotYet extends Error {
+  override name = "NotYet";
+}
+
 export type PageState = {
   pageId: string;
   document: Document;
@@ -286,12 +291,23 @@ export async function startPageServer(options: ServerOptions) {
       }
       const rowsAtStart = state.writer.rows;
       try {
-        await compact(pool, state.pageId, state.epoch, () => Y.encodeStateAsUpdate(state.document), keeping);
+        await compact(
+          pool,
+          state.pageId,
+          state.epoch,
+          () => {
+            // The document has a restore whose version of the page before isn't kept yet. Storing it now, then failing to
+            // store that, would leave the page before nowhere. Its row lands next, and compaction is due again.
+            if (state.writer.keeping) throw new NotYet();
+            return Y.encodeStateAsUpdate(state.document);
+          },
+          keeping,
+        );
         state.compactedRows = rowsAtStart;
         metrics.compactions++;
       } catch (error) {
         if (error instanceof Fenced || error instanceof PageNotFound) onFenced(state, error);
-        else console.error(`compaction failed for ${state.pageId}`, error);
+        else if (!(error instanceof NotYet)) console.error(`compaction failed for ${state.pageId}`, error);
       }
     })().finally(() => {
       state.compacting = null;

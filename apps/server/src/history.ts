@@ -1,5 +1,5 @@
 import { loadPageAccess } from "@workspace/db/access";
-import { bodyDoc, listVersions, readVersion, type Version, type VersionKind } from "@workspace/sync/history";
+import { bodyDoc, listVersions, readVersion, wasReimported, type Version, type VersionKind } from "@workspace/sync/history";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
@@ -100,7 +100,7 @@ async function rename(pool: pg.Pool, userId: string, pageId: string, guest: bool
 export async function restoreVersion(pool: pg.Pool, bodies: Pick<Bodies, "restore">, userId: string, pageId: string, versionId: string): Promise<RestoreOutcome> {
   const page = await editablePage(pool, userId, pageId);
   const { version, doc } = await bodyOf(pool, pageId, versionId);
-  const restored = await bodies.restore({ pageId, userId, doc });
+  const restored = await bodies.restore({ pageId, userId, doc, by: (await wasReimported(pool, pageId)) ? "content" : "id" });
   if (restored.outcome === "refused") throw new HistoryError(409, `the version couldn't be restored: ${restored.reason}`);
   if (version.title === null || version.title === page.title) return restored;
   const refused = await rename(pool, userId, pageId, page.guest, version.title);

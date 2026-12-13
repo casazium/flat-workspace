@@ -328,7 +328,7 @@ describe("page server", () => {
         await until(() => h.status === "rejected", "rejection");
       }
       const blocked = openPage(server, id);
-      await until(() => blocked.status === "denied", "the block");
+      await until(() => blocked.status === "blocked", "the block");
       const other = await ready(server, id, "bob");
       expect(other.status).toBe("open");
       now += 2_000;
@@ -534,7 +534,7 @@ describe("page server", () => {
         h.close();
       }
       const blocked = openPage(server, id, "mallory");
-      await until(() => blocked.status === "denied", "the block");
+      await until(() => blocked.status === "blocked", "the block");
     }, 15_000);
 
     it("a revocation during page load stops the content from being sent", async () => {

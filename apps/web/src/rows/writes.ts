@@ -292,17 +292,35 @@ export function linkWrites(db: WriteDb, { now = Date.now, newId = randomId, newT
 export type Unsaved = { id: string; table: string; rowId: string; op: string; data: Record<string, unknown>; status: string; reason: string | null; at: string; name?: string };
 
 /** Names a database change by what it changed: a row's title, or a property's name. */
-export const UNSAVED_SQL = `SELECT id, row_table, row_id, op, data, status, reason, at,
-    CASE WHEN row_table IN ('row_values', 'relation_edge') THEN (SELECT title FROM page WHERE page.id = unsaved.row_id)
-      WHEN row_table IN ('database_property', 'formula_definition') THEN (SELECT json_extract(property, '$.name') FROM database_property WHERE database_property.id = unsaved.row_id)
-      WHEN row_table = 'database_view' THEN (SELECT json_extract(view, '$.name') FROM database_view WHERE database_view.id = unsaved.row_id)
-    END AS name
-  FROM unsaved ORDER BY at, id`;
+const nameSql = (of: string) => `CASE WHEN ${of}.row_table IN ('row_values', 'relation_edge') THEN (SELECT title FROM page WHERE page.id = ${of}.row_id)
+      WHEN ${of}.row_table IN ('database_property', 'formula_definition') THEN (SELECT json_extract(property, '$.name') FROM database_property WHERE database_property.id = ${of}.row_id)
+      WHEN ${of}.row_table = 'database_view' THEN (SELECT json_extract(view, '$.name') FROM database_view WHERE database_view.id = ${of}.row_id)
+    END AS name`;
+export const UNSAVED_SQL = `SELECT id, row_table, row_id, op, data, status, reason, at, ${nameSql("unsaved")} FROM unsaved ORDER BY at, id`;
+
+/** At most this many waiting changes are listed; the rest are counted. */
+export const WAITING_MAX = 20;
+/** The changes first in the upload queue, in the same form (M1b PR 1). */
+export const WAITING_SQL = `WITH q AS (
+    SELECT id, json_extract(data, '$.type') AS row_table, json_extract(data, '$.id') AS row_id, json_extract(data, '$.op') AS op, json_extract(data, '$.data') AS data FROM ps_crud ORDER BY id LIMIT ${WAITING_MAX}
+  ) SELECT CAST(id AS TEXT) AS id, row_table, row_id, op, data, 'waiting' AS status, NULL AS reason, '' AS at, ${nameSql("q")} FROM q ORDER BY q.id`;
 
 type Read = <T>(sql: string, params?: unknown[]) => Promise<T[]>;
 
 /** Reads PowerSync's upload queue and the "couldn't save" list. `ps_crud` is the queue: one row per queued change. */
 export function readQueue(getAll: Read) {
+  const list = async (sql: string): Promise<Unsaved[]> =>
+    (await getAll<{ id: string; row_table: string; row_id: string; op: string; data: string | null; status: string; reason: string | null; at: string; name: string | null }>(sql)).map((r) => ({
+      id: r.id,
+      table: r.row_table,
+      rowId: r.row_id,
+      op: r.op,
+      data: parseData(r.data),
+      status: r.status,
+      reason: r.reason,
+      at: r.at,
+      ...(typeof r.name === "string" ? { name: r.name } : {}),
+    }));
   return {
     /** Pages created on this device whose creation hasn't reached the server: apps/sync doesn't know them yet. */
     creating: async (): Promise<Set<string>> =>
@@ -317,20 +335,9 @@ export function readQueue(getAll: Read) {
       ),
     /** How many changes are waiting to upload. */
     unsent: async (): Promise<number> => (await getAll<{ n: number }>("SELECT count(*) AS n FROM ps_crud"))[0]?.n ?? 0,
-    unsaved: async (): Promise<Unsaved[]> =>
-      (
-        await getAll<{ id: string; row_table: string; row_id: string; op: string; data: string | null; status: string; reason: string | null; at: string; name: string | null }>(UNSAVED_SQL)
-      ).map((r) => ({
-        id: r.id,
-        table: r.row_table,
-        rowId: r.row_id,
-        op: r.op,
-        data: parseData(r.data),
-        status: r.status,
-        reason: r.reason,
-        at: r.at,
-        ...(typeof r.name === "string" ? { name: r.name } : {}),
-      })),
+    /** What is waiting to upload, the oldest first, up to WAITING_MAX. */
+    waiting: () => list(WAITING_SQL),
+    unsaved: () => list(UNSAVED_SQL),
   };
 }
 

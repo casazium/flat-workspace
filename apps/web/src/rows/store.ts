@@ -2,6 +2,7 @@ import type { AbstractPowerSyncDatabase, PowerSyncBackendConnector, SyncStatus }
 import { ApiError } from "../workspace/api.ts";
 import { commentWrites, readComments, type CommentWrites } from "./comments.ts";
 import { databaseWrites, readDatabases, type DatabaseWrites } from "./databases.ts";
+import { favoriteWrites, readFavorites, type FavoriteWrites } from "./favorites.ts";
 import { notificationWrites, readNotifications, type NotificationWrites } from "./notifications.ts";
 import { readRows, type GetAll, type RowReads } from "./queries.ts";
 import { SYNCED_TABLES } from "./schema.ts";
@@ -14,7 +15,8 @@ import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, shareW
 export type Rows = RowReads &
   ReturnType<typeof readDatabases> &
   ReturnType<typeof readComments> &
-  ReturnType<typeof readNotifications> & {
+  ReturnType<typeof readNotifications> &
+  ReturnType<typeof readFavorites> & {
   /** Whether a full sync has completed on this device, ever. Until then an empty list means "not here yet". */
   synced: () => boolean;
   /** Called after any synced table changes. Returns the unsubscribe. */
@@ -37,10 +39,14 @@ export type Rows = RowReads &
   commentWrites: CommentWrites;
   /** Marks the reader's notifications read (M5 PR 2); each change is queued for the server. */
   notificationWrites: NotificationWrites;
+  /** Stars, moves and unstars pages for the reader (M1b PR 1); each change is queued for the server. */
+  favoriteWrites: FavoriteWrites;
   /** Pages created here whose creation hasn't reached the server yet. */
   creating: () => Promise<Set<string>>;
   /** How many changes are waiting to upload. */
   unsent: () => Promise<number>;
+  /** The first of them, for the "This device" screen (M1b PR 1). */
+  waiting: () => Promise<Unsaved[]>;
   /** Changes the server refused: the "couldn't save" list. */
   unsaved: () => Promise<Unsaved[]>;
   /** Takes one entry off the "couldn't save" list. */
@@ -149,6 +155,7 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
     ...readDatabases(getAll),
     ...readComments(getAll),
     ...readNotifications(getAll),
+    ...readFavorites(getAll),
     ...readQueue(getAll),
     writes: pageWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     memberWrites: memberWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
@@ -158,6 +165,7 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
     databaseWrites: databaseWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     commentWrites: commentWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     notificationWrites: notificationWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
+    favoriteWrites: favoriteWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     dismiss: (id) => dismissUnsaved((sql, params) => db.execute(sql, params), id),
     synced: () => db.currentStatus.hasSynced === true,
     onChange: subscribe(changed),

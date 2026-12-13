@@ -1,4 +1,4 @@
-import { parseDoc, replaceBody, yDocToDoc } from "@workspace/editor";
+import { parseDoc, replaceBody, yDocToDoc, type PairBy } from "@workspace/editor";
 import type { ProseMirrorJson } from "@workspace/import";
 import { PageSocket, type PageHandle } from "@workspace/sync/client";
 import { issueToken, type KeepKind } from "@workspace/tokens";
@@ -22,10 +22,10 @@ export type Restored = { outcome: "restored" | "same" } | Refusal;
 export type Bodies = {
   replace(replacement: Replacement): Promise<Replaced>;
   /** Makes the body read as `doc`, whatever it holds now. */
-  restore(restoring: { pageId: string; userId: string; doc: object }): Promise<Restored>;
+  restore(restoring: { pageId: string; userId: string; doc: object; by: PairBy }): Promise<Restored>;
 };
 
-const STOPPED = new Set(["rejected", "too-large", "revoked", "expired", "denied", "access-changed", "closed"]);
+const STOPPED = new Set(["rejected", "too-large", "revoked", "expired", "denied", "blocked", "access-changed", "closed"]);
 /** The name others see in the page's presence while the import is on it. */
 export const IMPORT_NAME = "Import";
 export const RESTORE_NAME = "Page history";
@@ -86,12 +86,12 @@ export function syncBodies({ url, secret, timeoutMs = 30_000 }: SyncBodiesOption
           const now = bodyHashOf(yDocToDoc(body).toJSON());
           if (now === hash) return { outcome: "same" };
           if (expected === null || now !== expected) return { outcome: "edited" };
-          replaceBody(body, doc, "import");
+          replaceBody(body, doc, "import", "content");
           return null;
         },
         { outcome: "replaced" },
       ),
-    restore: ({ pageId, userId, doc }) =>
+    restore: ({ pageId, userId, doc, by }) =>
       open<Restored>(
         pageId,
         userId,
@@ -99,7 +99,7 @@ export function syncBodies({ url, secret, timeoutMs = 30_000 }: SyncBodiesOption
         RESTORE_NAME,
         (body) => {
           if (yDocToDoc(body).eq(parseDoc(doc))) return { outcome: "same" };
-          replaceBody(body, doc, "restore");
+          replaceBody(body, doc, "restore", by);
           return null;
         },
         { outcome: "restored" },

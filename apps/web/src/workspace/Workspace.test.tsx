@@ -459,6 +459,35 @@ describe("edge cases", () => {
     expect(await screen.findByText("Loading pages…")).toBeTruthy();
   });
 
+  it("doesn't call it a removal when the first full sync ends while the rows from before it are being read", async () => {
+    const { rows } = setup([page({ id: "p_a", title: "Alpha" })], { synced: false });
+    await screen.findByRole("link", { name: "Alpha" });
+    const device = rows.latest();
+    const real = device.workspaces;
+    let release = () => {};
+    // Read before the workspace arrived, answered after the sync ended.
+    device.workspaces = async () => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return [];
+    };
+    const row = (id: string, title: string) => ({ id, workspace_id: "w_1", scope: "workspace", title, icon: null, parent_id: null, sort_key: "b", trashed_at: null, created_by: "u_2" });
+    act(() => device.put("page", row("p_b", "Beta")));
+    const late = release;
+    device.onSynced = () => () => {};
+    act(() => device.finishSync());
+    await act(async () => late());
+    expect(screen.queryByRole("heading", { name: /No longer in/ })).toBeNull();
+    // A slower read that started earlier changes nothing once a later one has answered.
+    act(() => device.put("page", row("p_c", "Gamma")));
+    const slow = release;
+    device.workspaces = real;
+    act(() => device.put("page", row("p_d", "Delta")));
+    await waitFor(() => expect(links()).toContain("Delta"));
+    await act(async () => slow());
+    expect(links()).toContain("Delta");
+    expect(screen.queryByRole("heading", { name: /No longer in/ })).toBeNull();
+  });
+
   it("shows a page just created at once, with its title editable, and opens its text only once the server has it", async () => {
     const { rows, made, visited, go } = setup();
     fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));

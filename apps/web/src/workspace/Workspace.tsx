@@ -1,11 +1,12 @@
 import { schemaFingerprint } from "@workspace/editor";
 import { findBlock, RefStore } from "@workspace/editor/tiptap";
-import { localName, notSchema, ofUser, ofUserNotIn, purgeCopies, sweepOthers, type LocalServices } from "../offline/local.ts";
+import { localName, notSchema, ofUser, ofUserNotIn, olderUnsent, pageOfName, purgeCopies, sweepOthers, unsentOf, type LocalServices } from "../offline/local.ts";
 import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
 import { ELSEWHERE_DEFAULT, type Notification } from "../rows/notifications.ts";
+import type { Favorite } from "../rows/favorites.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { DatabaseView } from "../database/DatabaseView.tsx";
 import { RowProperties } from "../database/RowProperties.tsx";
 import type { DatabaseData, RowPage } from "../rows/databases.ts";
@@ -24,6 +25,9 @@ import { memberAttachments } from "../attachments/source.ts";
 import { createImports, type Imports } from "../imports/client.ts";
 import { ImportScreen } from "../imports/ImportScreen.tsx";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
+import type { Device } from "../install/device.ts";
+import { DevicePanel, InstallSteps, UpdateNotice, type Waiting } from "./DevicePanel.tsx";
+import { Favorites } from "./Favorites.tsx";
 import { HistoryPanel, VersionView, type HistoryApi } from "./HistoryPanel.tsx";
 import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
 import type { CommentWrites } from "../rows/comments.ts";
@@ -32,7 +36,7 @@ import type { Person } from "./commentDraft.ts";
 import { Inbox, placeOf } from "./Inbox.tsx";
 import { hashOf, targetOf, type Target } from "./target.ts";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
-import { describeUnsaved, unsavedReason } from "./unsaved.ts";
+import { describeUnsaved, unsavedReason, unsavedText } from "./unsaved.ts";
 
 /**
  * The workspace (M1 plan, PR 5): a sidebar of pages and the open page. Paths are "/" and "/p/<page id>". Page rows,
@@ -68,6 +72,8 @@ export type WorkspaceProps = {
   /** How connecting Slack went, just back from there (M5 PR 5). */
   slackOutcome?: SlackOutcome | null;
   origin?: string;
+  /** The app on this device: installing, new versions and storage (M1b PR 1). */
+  device?: Device;
   /** Import jobs on apps/server (M4 PR 3); made from `api`'s workspace when not given. */
   imports?: Imports;
 };
@@ -95,6 +101,13 @@ export const LINKS_PATH = "/links";
 export const IMPORT_PATH = "/import";
 /** What others said to the reader (M5 PR 2). */
 export const INBOX_PATH = "/inbox";
+/** What this device keeps, and what it hasn't sent (M1b PR 1). */
+export const DEVICE_PATH = "/device";
+/** How often the text waiting to be sent is looked at again; unlike rows, nothing tells when it changes. */
+const WAITING_MS = 3_000;
+/** How long Reload waits for a write it may have caused. */
+export const RELOAD_MS = 3_000;
+const noChanges = () => () => {};
 export function pageIdOf(path: string): string | null {
   if (!path.startsWith("/p/")) return null;
   try {
@@ -114,7 +127,11 @@ export async function reconcile(rows: Rows, local: LocalServices | undefined, us
   return purgeCopies(local, ofUserNotIn(userId, await rows.pageIds()));
 }
 
-export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, slackOutcome = null, origin = location.origin, imports: givenImports }: WorkspaceProps) {
+/** The ids of this user's pages with text on this device that the server hasn't saved. */
+const unsentPagesOf = (local: LocalServices | undefined, userId: string): string[] => (local === undefined ? [] : [...new Set(unsentOf(local, userId).map((name) => pageOfName(name)).filter((id) => id !== null))]);
+
+export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, slackOutcome = null, origin = location.origin, imports: givenImports, device }: WorkspaceProps) {
+  const deviceState = useSyncExternalStore(device?.subscribe ?? noChanges, () => device?.state() ?? null);
   const imports = useMemo(() => givenImports ?? createImports(undefined, () => api.workspace()), [givenImports, api]);
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [rows, setRows] = useState<Rows | null>(null);
@@ -129,6 +146,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [notifications, setNotifications] = useState<Notification[]>([]);
   // Whether what goes unread here is emailed to the reader (M5 PR 3).
   const [elsewhere, setElsewhere] = useState(ELSEWHERE_DEFAULT);
+  // The pages the reader starred in this workspace, and whether this server takes stars (M1b PR 1).
+  const [favorites, setFavorites] = useState<Favorite[]>([]);
+  const [features, setFeatures] = useState<readonly string[]>([]);
   const [trash, setTrash] = useState<TrashedPage[] | null>(null);
   // The page whose share dialog is open, and its shares (M2 PR 11b).
   const [sharing, setSharing] = useState<string | null>(null);
@@ -158,7 +178,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [commentable, setCommentable] = useState<ReadonlySet<string>>(new Set());
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   // Signing out would delete this many changes that haven't reached the server; null when not asked.
-  const [unsent, setUnsent] = useState<number | null>(null);
+  const [unsent, setUnsent] = useState<{ changes: number; pages: string[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const selected = pageIdOf(path);
   // Titles and names for page links and mentions; kept current as pages and people change.
@@ -173,9 +193,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setSharing(null);
     setMoving(null);
   }, [selected, workspaceId]);
-  // Copies made under another schema can't be mounted; delete them once, when the workspace opens.
+  // Copies made under another schema can't be mounted: delete them once, when the workspace opens, but not those with
+  // edits the server hasn't saved. The page takes those over when it's opened (PageEditor).
   useEffect(() => {
-    if (ready && local !== undefined) void purgeCopies(local, notSchema(SCHEMA)).catch(() => {});
+    if (!ready || local === undefined) return;
+    const unsentNames = local.unsentCopies();
+    void purgeCopies(local, (name) => notSchema(SCHEMA)(name) && !unsentNames.has(name)).catch(() => {});
   }, [local, ready]);
 
   // Each load keeps only the rows of the person it opens for: whatever a sign-out or removal couldn't delete at the
@@ -230,7 +253,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       const me = { user: { id: account.user.id, name: account.user.name ?? account.user.email }, workspace: { id: chosen.id, name: chosen.name } };
       api.useWorkspace(chosen.id);
       local?.rememberWorkspace(me.user.id, chosen.id);
-      local?.remember({ user: me.user });
+      local?.remember({ user: me.user, ...(account.features === undefined ? {} : { features: account.features }) });
+      setFeatures(account.features ?? []);
       open(me.user.id);
       setLoad({ state: "ready", me, role: chosen.role });
     })().catch(async (e: unknown) => {
@@ -243,6 +267,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       if (!live) return;
       if (chosen === undefined) return setLoad({ state: "failed", message: (e as Error).message });
       api.useWorkspace(chosen.id);
+      setFeatures(saved.features ?? []);
       setLoad({ state: "ready", me: { user: saved.user, workspace: { id: chosen.id, name: chosen.name } }, role: chosen.role, offline: true });
     });
     return () => {
@@ -255,8 +280,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   useEffect(() => {
     if (rows === null || userId === null || workspaceId === null) return;
     let live = true;
+    let started = 0;
+    let shown = 0;
     const read = async () => {
-      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told, toldElsewhere] = await Promise.all([
+      const order = ++started;
+      // Asked before the rows are read. A first sync that ends while they are being read would otherwise make rows from
+      // before it look like the whole answer, and a workspace that hadn't arrived yet look like one they were removed from.
+      const done = rows.synced();
+      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told, toldElsewhere, starred] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
         rows.people(workspaceId),
@@ -269,8 +300,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         rows.commentable(workspaceId),
         rows.notifications(workspaceId),
         rows.elsewhere(workspaceId),
+        rows.favorites(workspaceId),
       ]);
-      if (!live) return;
+      // A slower read that started earlier must not put back what a later one has replaced.
+      if (!live || order < shown) return;
+      shown = order;
       const current = all.find((w) => w.id === workspaceId);
       const inWorkspace = current !== undefined;
       // A role changed elsewhere (or by this person, refused or not) reaches the device as their membership row.
@@ -278,6 +312,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       setMembers(everyone);
       setNotifications(told);
       setElsewhere(toldElsewhere);
+      setFavorites(starred);
       setPages(list);
       setPrivatePages(mine);
       setWorkspaces(all);
@@ -287,7 +322,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       setUnsaved(refused);
       refs.setMembers(people);
       if (gone !== null) setTrash(gone);
-      const done = rows.synced();
       setSynced(done);
       // Before the first full sync an absent workspace only means it hasn't arrived yet.
       setMember(!done || inWorkspace);
@@ -311,13 +345,55 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   }, [rows, userId, workspaceId, showingTrash, refs, local]);
 
   // Opening a thread or block from its address, as an email's link does, reads what was told about it until then.
-  const arrived = useMemo(() => Date.now(), [path, hash]);
+  // Each only once, and never one already read here: told of again (a reply edited to mention them), it is news.
+  const arrived = useMemo(() => ({ at: Date.now(), seen: new Set<string>() }), [path, hash]);
   useEffect(() => {
     const target = targetOf(hash);
     if (rows === null || selected === null || target === null) return;
-    const seen = notifications.filter((n) => !n.read && n.pageId === selected && (target.kind === "thread" ? n.threadId === target.id : n.threadId === null && n.blockId === target.id) && !(Date.parse(n.createdAt) > arrived));
-    if (seen.length > 0) void rows.notificationWrites.mark(seen.map((n) => n.id), true).catch(() => {});
+    const here = notifications.filter((n) => n.pageId === selected && (target.kind === "thread" ? n.threadId === target.id : n.threadId === null && n.blockId === target.id) && !(Date.parse(n.createdAt) > arrived.at) && !arrived.seen.has(n.id));
+    for (const n of here) arrived.seen.add(n.id);
+    const unread = here.filter((n) => !n.read);
+    if (unread.length === 0) return;
+    // Not written: tried again when the notifications next change.
+    void rows.notificationWrites.mark(unread.map((n) => n.id), true).catch(() => unread.forEach((n) => arrived.seen.delete(n.id)));
   }, [rows, selected, hash, notifications, arrived]);
+
+  // An installed app's storage is asked to be kept once someone is signed in to it: the browser decides.
+  useEffect(() => {
+    if (ready && device?.installed === true) void device.keep();
+  }, [ready, device, device?.installed]);
+
+  // What hasn't reached the server, while the device's screen or the notice of a new version shows it (M1b PR 1).
+  const updated = deviceState?.update === true;
+  const watchingUnsent = path === DEVICE_PATH || updated;
+  const [waitingHere, setWaitingHere] = useState<{ changes: number; first: Unsaved[]; texts: string[] } | null>(null);
+  useEffect(() => {
+    setWaitingHere(null);
+    if (rows === null || userId === null || !watchingUnsent) return;
+    let live = true;
+    let last = "";
+    const read = () =>
+      void Promise.all([rows.unsent(), rows.waiting()]).then(
+        ([changes, first]) => {
+          if (!live) return;
+          const next = { changes, first, texts: unsentPagesOf(local, userId) };
+          // The same answer draws nothing: this looks every few seconds, for as long as the notice is left there.
+          const now = JSON.stringify(next);
+          if (now === last) return;
+          last = now;
+          setWaitingHere(next);
+        },
+        () => {},
+      );
+    read();
+    const off = rows.onChange(read);
+    const timer = setInterval(read, WAITING_MS);
+    return () => {
+      live = false;
+      off();
+      clearInterval(timer);
+    };
+  }, [rows, userId, local, watchingUnsent]);
 
   // The workspace's links and switch, while the links or members screen is open (M2 PR 12d).
   const linksScreen = path === LINKS_PATH || path === MEMBERS_PATH;
@@ -466,6 +542,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setMembers([]);
     setNotifications([]);
     setElsewhere(ELSEWHERE_DEFAULT);
+    setFavorites([]);
     setTrash(null);
     setMember(true);
     api.useWorkspace(to.id);
@@ -479,10 +556,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   };
   const restore = (id: string) => act(async () => void (await rows?.writes.restore(id)));
   const dismiss = (id: string) => act(async () => void (await rows?.dismiss(id)));
+  const unsentTitle = (id: string) => [...pages, ...privatePages].find((p) => p.id === id)?.title.trim() || "a page";
   // Changes still waiting to upload would go with the device's rows, so signing out asks first.
   const signOut = act(async () => {
-    const waiting = load.state === "ready" ? ((await rows?.unsent()) ?? 0) : 0;
-    if (waiting > 0) return setUnsent(waiting);
+    if (load.state === "ready") {
+      const changes = (await rows?.unsent()) ?? 0;
+      const unsentPages = unsentPagesOf(local, load.me.user.id).map(unsentTitle);
+      if (changes > 0 || unsentPages.length > 0) return setUnsent({ changes, pages: unsentPages });
+    }
     await finishSignOut();
   });
   const signOutAnyway = act(async () => {
@@ -607,10 +688,15 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const showingLinks = path === LINKS_PATH;
   const showingImport = path === IMPORT_PATH;
   const showingInbox = path === INBOX_PATH;
+  const showingDevice = path === DEVICE_PATH && device !== undefined;
   const unread = notifications.filter((n) => !n.read).length;
   const mark = (ids: string[], read: boolean) => act(async () => void (await rows?.notificationWrites.mark(ids, read)))();
   const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name;
   const titleOf = (id: string) => (pages.find((p) => p.id === id) ?? privatePages.find((p) => p.id === id) ?? trash?.find((p) => p.id === id))?.title;
+  const waitingNow: Waiting | null = waitingHere === null ? null : { changes: waitingHere.changes, list: waitingHere.first.map((u) => describeUnsaved(u, titleOf, nameOf)), pages: waitingHere.texts.map(unsentTitle) };
+  // What the reader was writing in a field is saved as the button takes the keyboard from it; that write goes first. Not
+  // waited for without end: a long download can keep the rows busy.
+  const reload = () => void Promise.race([rows === null ? null : rows.unsent().catch(() => null), new Promise((done) => setTimeout(done, RELOAD_MS))]).then(() => device?.reload());
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
   const switcher = workspaces.length > 1 && workspaces.some((w) => w.id === load.me.workspace.id);
   return (
@@ -652,6 +738,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             </span>
           )}
         </a>
+        <Favorites
+          favorites={favorites}
+          selected={selected}
+          hrefOf={pagePath}
+          onOpen={(id) => navigate(pagePath(id))}
+          onRemove={(id) => act(async () => void (await rows?.favoriteWrites.remove(load.me.user.id, id)))()}
+          onMove={(id, by) => act(async () => void (await rows?.favoriteWrites.move(load.me.user.id, load.me.workspace.id, id, by)))()}
+        />
         {writer ? (
           <div className="new-buttons">
             <button type="button" onClick={newPage(null)}>
@@ -684,6 +778,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             <PageList nodes={pageTree(privatePages)} selected={selected} navigate={navigate} onAdd={(id) => newPage(id)} />
           </section>
         ) : null}
+        {deviceState?.install === "steps" && !showingDevice ? <InstallSteps onDismiss={() => device?.dismissSteps()} /> : null}
         <footer>
           <button type="button" className="link" onClick={showTrash} aria-expanded={trash !== null}>
             Trash
@@ -727,6 +822,24 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               Links
             </a>
           ) : null}
+          {deviceState?.install === "button" ? (
+            <button type="button" className="link" onClick={act(async () => void (await device?.install()))}>
+              Install
+            </button>
+          ) : null}
+          {device === undefined ? null : (
+            <a
+              href={DEVICE_PATH}
+              className="link"
+              aria-current={showingDevice ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(DEVICE_PATH);
+              }}
+            >
+              This device
+            </a>
+          )}
           <button type="button" className="link" onClick={signOut}>
             Sign out
           </button>
@@ -734,9 +847,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         {unsent === null ? null : (
           <div className="confirm" role="alertdialog" aria-label="Sign out with unsaved changes">
             <p>
-              {unsent === 1 ? "1 change on this device hasn't" : `${unsent} changes on this device haven't`} reached the server yet. Signing out deletes{" "}
-              {unsent === 1 ? "it" : "them"}.
+              {unsent.changes + unsent.pages.length === 1 ? "1 change on this device hasn't" : `${unsent.changes + unsent.pages.length} changes on this device haven't`} reached the server yet. Signing out deletes{" "}
+              {unsent.changes + unsent.pages.length === 1 ? "it" : "them"}.
             </p>
+            {unsent.pages.length === 0 ? null : <p>Text written on {unsent.pages.map((title) => (title === "a page" ? title : `“${title}”`)).join(", ")} is waiting. Open the page while you're online to send it.</p>}
             <button type="button" onClick={() => setUnsent(null)}>
               Stay signed in
             </button>
@@ -753,6 +867,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                 <li key={u.id}>
                   <span>{describeUnsaved(u, titleOf, nameOf)}</span>
                   <span className="reason">{unsavedReason(u)}</span>
+                  <UnsavedText text={unsavedText(u, nameOf)} />
                   <button type="button" className="link" onClick={dismiss(u.id)} aria-label={`Dismiss: ${describeUnsaved(u, titleOf, nameOf)}`}>
                     Dismiss
                   </button>
@@ -781,12 +896,15 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         )}
       </nav>
       <main className="main">
+        {device === undefined ? null : <UpdateNotice ready={updated} waiting={waitingNow} onReload={reload} />}
         {error === null ? null : (
           <p className="problem" role="alert">
             {error}
           </p>
         )}
-        {showingInbox ? (
+        {showingDevice && deviceState !== null ? (
+          <DevicePanel device={device} state={deviceState} waiting={waitingNow} offline={load.offline === true} />
+        ) : showingInbox ? (
           <Inbox
             notifications={notifications}
             nameOf={nameOf}
@@ -881,7 +999,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             onNoAccess={() => {
               if (rows !== null) void reconcile(rows, local, load.me.user.id).catch(() => {});
             }}
-            {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: local.markUnsent } })}
+            {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: local.markUnsent, older: (name: string) => olderUnsent(local, load.me.user.id, name), unsent: (name: string) => local.unsentCopies().has(name) } })}
             {...(open.kind === "database" ? { body: databaseBody(open) } : {})}
             {...(rows === null || open.kind === "database"
               ? {}
@@ -920,6 +1038,15 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                       )}
                     </>
                   ),
+                }
+              : {})}
+            {...(features.includes("favorites")
+              ? {
+                  favorite: {
+                    on: favorites.some((f) => f.id === open.id),
+                    set: (on: boolean) =>
+                      act(async () => void (await (on ? rows?.favoriteWrites.add(load.me.user.id, load.me.workspace.id, open.id) : rows?.favoriteWrites.remove(load.me.user.id, open.id))))(),
+                  },
                 }
               : {})}
             {...(writer && open !== openPrivate && open.kind !== "row"
@@ -1004,6 +1131,22 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   );
 }
 
+/** What a refused comment said, which is nowhere else now, to read and copy. */
+function UnsavedText({ text }: { text: string | null }) {
+  const [copied, setCopied] = useState<string | null>(null);
+  if (text === null) return null;
+  return (
+    <>
+      <blockquote>{text}</blockquote>
+      {typeof navigator !== "undefined" && navigator.clipboard !== undefined ? (
+        <button type="button" className="copy" onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied("Copied"), () => setCopied("Couldn't copy: select the text instead"))}>
+          {copied ?? "Copy the text"}
+        </button>
+      ) : null}
+    </>
+  );
+}
+
 const workspaceName = (w: Pick<WorkspaceRow, "name">): string => (w.name.trim() === "" ? "Untitled workspace" : w.name);
 
 /** `canAdd`: whether a page takes new pages inside it, where `onAdd` is given; every page does unless it says. */
@@ -1084,13 +1227,15 @@ type PageViewProps = {
   comments?: PageComments;
   /** The page's old versions (M5 PR 4); absent where this person can't edit the page or there's no server to ask. */
   history?: HistoryApi;
+  /** The reader's star on this page (M1b PR 1); absent where the server doesn't take one. */
+  favorite?: { on: boolean; set: (on: boolean) => void };
   onRename: (title: string) => void;
   onTrash: () => void;
 };
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
 type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
-function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, target = null }: PageViewProps) {
+function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, target = null }: PageViewProps) {
   // The history panel, and the version shown in the page's place.
   const [inHistory, setInHistory] = useState(false);
   const [version, setVersion] = useState<VersionBody | null>(null);
@@ -1143,6 +1288,11 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
     <article className="page-view">
       <header>
         <input className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} readOnly={!writer} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
+        {favorite === undefined ? null : (
+          <button type="button" className="link star" aria-pressed={favorite.on} aria-label="Favorite" title={favorite.on ? "Remove from Favorites" : "Add to Favorites"} onClick={() => favorite.set(!favorite.on)}>
+            {favorite.on ? "★" : "☆"}
+          </button>
+        )}
         {history === undefined || comments === undefined || creating ? null : (
           <button
             type="button"

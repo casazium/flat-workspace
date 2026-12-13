@@ -10,13 +10,16 @@ import type { ServerNote } from "./server.ts";
 
 /**
  * "too-large": this page tried to send an update over the server's limit; it stops rather than resend it forever.
+ * "blocked": the server isn't opening the page for now, whatever the person's access (4429): nothing held is deleted.
  * "access-changed": the user's access moved between view and edit (4430, M2 PR 6b). The app reopens the page from
  * the server at the new level, after recovering any text that was unsent (`unsent`).
  */
-export type PageStatus = "connecting" | "open" | "rejected" | "too-large" | "revoked" | "expired" | "denied" | "access-changed" | "closed";
+export type PageStatus = "connecting" | "open" | "rejected" | "too-large" | "revoked" | "expired" | "denied" | "blocked" | "access-changed" | "closed";
 
 /** The server's code for a change between view and edit. */
 export const ACCESS_CHANGED = 4430;
+/** The server's code for "not now": too many refused edits from a person to a page, or too many viewers of it. */
+export const TOO_MANY = 4429;
 
 /** The server's largest accepted update (apps/sync's gate default). A page never sends a message bigger than this. */
 export const MAX_UPDATE_BYTES = 8 * 1024 * 1024;
@@ -109,7 +112,7 @@ export class PageHandle {
   }
 
   private get isStopped(): boolean {
-    return ["rejected", "too-large", "revoked", "expired", "denied", "access-changed", "closed"].includes(this.status);
+    return ["rejected", "too-large", "revoked", "expired", "denied", "blocked", "access-changed", "closed"].includes(this.status);
   }
 
   /**
@@ -122,6 +125,9 @@ export class PageHandle {
       // Access or the page is gone: whatever is held locally must go too.
       if (this.opened || this.doc.store.clients.size > 0) this.purge(reason);
       else this.stop("denied", reason);
+    } else if (code === TOO_MANY) {
+      // Not now, whatever the person's access: too many refused edits, or too many viewers.
+      this.stop("blocked", reason);
     } else if (code !== null) {
       this.stop("denied", reason);
     } else {

@@ -52,9 +52,9 @@ export function recipients(event: NotifyEvent, canRead: (userId: string) => bool
 /** The longest excerpt kept with a notification, its ellipsis included. */
 export const MAX_EXCERPT = 300;
 
-/** Text on one line, cut to MAX_EXCERPT without splitting a character. */
+/** Text on one line, cut to MAX_EXCERPT without splitting a character. Postgres can't hold a NUL, which a page can. */
 export function excerpt(text: string): string {
-  const line = text.replace(/\s+/gu, " ").trim();
+  const line = text.replace(/[\s\u0000]+/gu, " ").trim();
   if (line.length <= MAX_EXCERPT) return line;
   let cut = line.slice(0, MAX_EXCERPT - 1);
   if (/[\uD800-\uDBFF]$/.test(cut)) cut = cut.slice(0, -1);

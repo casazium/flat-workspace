@@ -22,6 +22,7 @@ export type LinkPageProps = LinkServices & { token: string; setTitle?: (title: s
 export const LINK_LABELS: Partial<Record<EditorState, string>> = {
   "view-only": "View only. Anyone with this link can read this page.",
   "no-access": "This link doesn't open this page.",
+  blocked: "Too many people have this page open now. Reload the page in a minute.",
   "signed-out": "This link has stopped working. Reload the page to try again.",
 };
 

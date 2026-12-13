@@ -9,7 +9,8 @@ name: CI
 # - the formula suite and the editor spike's browser benchmarks run only when something they depend on changed.
 on:
   pull_request:
-    paths-ignore: ["docs/**", "**/*.md"]
+    # Not `paths-ignore`: the Markdown under fixtures is what the import tests read.
+    paths: ["**", "!docs/**", "!**/*.md", "fixtures/**"]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:

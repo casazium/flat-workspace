@@ -38,6 +38,7 @@ describe("positive", () => {
       "comment_thread",
       "database_property",
       "database_view",
+      "favorite",
       "formula_definition",
       "formula_graph_status",
       "guest_comment",

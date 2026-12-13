@@ -1,6 +1,6 @@
 # 0016: Offline app shell and local page copies
 
-- Status: accepted
+- Status: accepted; the worker's versions and caches changed by [decision 0072](0072-favorites-and-installed-app.md)
 - Date: 2026-11-26
 - Evidence: [M1 plan](../design/m1-editor.md) step 8; `apps/web/src/offline`; decision [0014](0014-m1-editor-dependencies.md) (`y-indexeddb`)
 

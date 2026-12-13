@@ -156,8 +156,26 @@ describe("negative", () => {
     await upload(member, [newThread(thread, page), newComment(comment, thread)]);
     const other = await person(ws, "guest");
     for (const op of [newComment(id("c"), thread), { op: "PATCH", table: "comment_thread", id: thread, data: { resolved_at: "x" } }, { op: "DELETE", table: "comment", id: comment }, { op: "PATCH", table: "comment", id: comment, data: { body: text("x") } }] as RawOp[]) {
-      expect(await upload(other, [op])).toMatchObject([{ status: "rejected:not_found" }]);
+      const [refused] = await upload(other, [op]);
+      expect(refused).toMatchObject({ status: "rejected:not_found" });
+      // Nor is the page named, which would say the thread exists.
+      expect(refused!.reason).not.toContain(page);
     }
+  });
+
+  it("keeps a reply its thread's starter hadn't seen when they delete their comment, or try the whole thread", async () => {
+    const { owner, member, page } = await setup();
+    const [thread, first, reply] = [id("t"), id("c"), id("c")];
+    await upload(member, [newThread(thread, page), newComment(first, thread)]);
+    await upload(owner, [newComment(reply, thread)]);
+    expect(statuses(await upload(member, [{ op: "DELETE", table: "comment_thread", id: thread }]))).toEqual(["rejected:forbidden"]);
+    const left = async () => (await pool.query<{ id: string }>("SELECT id FROM app.comment WHERE thread_id = $1 ORDER BY id", [thread])).rows.map((r) => r.id);
+    expect(await left()).toEqual([first, reply].sort());
+    expect(statuses(await upload(member, [{ op: "DELETE", table: "comment", id: first }]))).toEqual(["applied"]);
+    expect(await left()).toEqual([reply]);
+    // The last comment takes the thread with it.
+    expect(statuses(await upload(owner, [{ op: "DELETE", table: "comment", id: reply }]))).toEqual(["applied"]);
+    expect((await pool.query("SELECT 1 FROM app.comment_thread WHERE id = $1", [thread])).rowCount).toBe(0);
   });
 
   it("refuses editing another's comment, and deleting it unless an owner or admin", async () => {

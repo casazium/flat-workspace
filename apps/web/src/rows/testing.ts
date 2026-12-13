@@ -2,6 +2,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { Account, Page } from "../workspace/api.ts";
 import { commentWrites, readComments } from "./comments.ts";
 import { databaseWrites, readDatabases } from "./databases.ts";
+import { favoriteWrites, readFavorites } from "./favorites.ts";
 import { notificationWrites, readNotifications } from "./notifications.ts";
 import { readRows } from "./queries.ts";
 import { LOCAL_TABLES, SYNCED_TABLES, TABLES, WRITE_ONLY } from "./schema.ts";
@@ -24,12 +25,13 @@ const TRACKED = new Set([
   "comment",
   "notification",
   "notification_setting",
+  "favorite",
 ]);
 
 /** A change queued on the device: its row, and for a database write (M3 PR 3) its table and a cell edit's properties. */
 export type Queued = { op: "PUT" | "PATCH" | "DELETE"; id: string; keepLinks?: string[]; table?: string; props?: string[]; baseRev?: number; afterOpId?: string };
 import type { OpenRows, Rows, RowService } from "./store.ts";
-import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, workspaceWrites, type Unsaved, type WriteTx } from "./writes.ts";
+import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, workspaceWrites, type Unsaved, WAITING_MAX, type WriteTx } from "./writes.ts";
 
 /**
  * Synced rows for tests (M2 PR 10a): the app's real queries on node:sqlite, in tables shaped as PowerSync's views are
@@ -194,10 +196,13 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
     ...readDatabases(getAll),
     ...readComments(getAll),
     ...readNotifications(getAll),
+    ...readFavorites(getAll),
     databaseWrites: databaseWrites(recorded),
     commentWrites: commentWrites(recorded),
     notificationWrites: notificationWrites(recorded),
+    favoriteWrites: favoriteWrites(recorded),
     unsaved: queueReads.unsaved,
+    waiting: async () => queue.slice(0, WAITING_MAX).map((q, i) => ({ id: String(i), table: q.table ?? "page", rowId: q.id, op: q.op, data: {}, status: "waiting", reason: null, at: "" })),
     // New pages only: a share's PUT is queued here too, under its own `user:page` id, and a guest's new page under its guest row's.
     creating: async () =>
       new Set(
