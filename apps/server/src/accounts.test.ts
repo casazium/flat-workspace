@@ -129,7 +129,12 @@ describe("positive", () => {
     expect(joined.json()).toEqual({ workspace: { id: "w_one", name: "One" }, role: "owner" });
     expect(browser.jar.has(INVITE_COOKIE)).toBe(false);
     const me = (await browser.call("GET", "/api/account")).json<{ user: { id: string; email: string; name: string }; workspaces: unknown[] }>();
-    expect(me).toMatchObject({ user: { email, name: "Ada Lovelace" }, workspaces: [{ id: "w_one", name: "One", role: "owner" }] });
+    expect(me).toMatchObject({
+      user: { email, name: "Ada Lovelace" },
+      workspaces: [{ id: "w_one", name: "One", role: "owner" }],
+      // The app shows a star only where this is said (M1b PR 1).
+      features: ["favorites"],
+    });
   });
 
   it("joins a guest by invite: their profile, a sync token, and the pages shared with them", async () => {

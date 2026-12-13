@@ -32,9 +32,9 @@ People wanted the pages they use most at hand, and the workspace as an app. An i
 
 ## Consequences
 
-- **PowerSync is deployed together with the server,** since its sync config has a new query. SYNC_COST
+- **PowerSync is deployed together with the server,** since its sync config has a new query. Measured on PowerSync 1.29.1: any change to that config renames every bucket, so **each device downloads all its rows again, once,** the next time it connects. Page text and kept images aren't part of that. Until it's done the device goes on showing the rows it has.
 - A tab from before this release can't say which version it runs. The first release after it therefore keeps those files until that tab is closed or reloaded.
-- A tab that is never reloaded keeps its version's files, about 10 MB, for as long as it's open.
+- A tab that is never reloaded keeps its version's files, about 5 MB, for as long as it's open.
 - An icon already on a Home Screen may stay the old one after it changes. That is up to the phone.
 - **Not checked here: a real iPhone.** The Home Screen, its storage, signing in with Google there, and whether iOS keeps the storage after 8 days without a visit are checks by hand ([the demo](../demos/m1b-app-and-favorites.md#on-a-real-iphone)). Playwright's WebKit runs no service workers, so the new-version test runs in Chromium only.
 - A comment being written, and not yet sent, is lost on Reload, as with any reload.

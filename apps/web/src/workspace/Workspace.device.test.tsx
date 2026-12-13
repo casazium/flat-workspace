@@ -101,6 +101,7 @@ describe("positive", () => {
     expect(panel().getByText("About 12 MB is kept here.")).toBeTruthy();
     expect(panel().getByText("Version abc123")).toBeTruthy();
     act(() => s.rows.deliver());
+    await waitFor(() => expect(panel().getAllByRole("listitem")).toHaveLength(2));
     local.markUnsent(localName("u_1", SCHEMA, "p_a"), false);
     local.markUnsent(localName("u_1", SCHEMA, "p_b"), false);
     // No change to the rows says the text was sent; the screen looks again by itself.

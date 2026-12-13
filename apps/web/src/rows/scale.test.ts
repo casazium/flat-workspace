@@ -64,6 +64,7 @@ beforeAll(async () => {
     }
     // As many favorites as the server takes, the last of them under a page of the first area.
     for (let f = 1; f <= 100; f++) await tx.execute("INSERT INTO favorite (id, workspace_id, page_id, sort_key) VALUES (?, 'w', ?, ?)", [`u:a${f}_1`, `a${f}_1`, String(f).padStart(4, "0")]);
+    for (let f = 1; f <= 100; f++) await tx.execute("INSERT INTO favorite (id, workspace_id, page_id, sort_key) VALUES (?, 'w2', ?, ?)", [`u:gp${f}`, `gp${f}`, String(f).padStart(4, "0")]);
   });
   await opened.drain();
 }, 300_000);
@@ -92,6 +93,13 @@ describe("positive", () => {
     expect(await db.getAll(queries.PAGES_SQL, ["w"])).toHaveLength(AREAS * (PER_AREA + 1));
     expect(await db.getAll(FAVORITES_SQL, ["w"])).toHaveLength(100);
   }, TEST_MS);
+
+  test("a guest's favorites are found through the indexes too, however many pages are shared with them", async () => {
+    const whole = (await plan(db, FAVORITES_SQL, ["w2"])).map((row) => row.detail);
+    expect(whole.filter((detail) => /ps_data__/.test(detail)).length).toBeGreaterThan(5);
+    expect(whole.filter((detail) => /^SCAN ps_data__/.test(detail))).toEqual([]);
+    expect(await db.getAll(FAVORITES_SQL, ["w2"])).toHaveLength(100);
+  });
 
   test("a subtree is found whole, for a member and for a guest", async () => {
     const below = await db.getAll<{ id: string }>(BELOW_SQL, ["a7", "w"]);

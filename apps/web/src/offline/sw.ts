@@ -96,10 +96,10 @@ export function installHandlers(scope: Scope, manifest: Manifest, cacheStorage: 
   /** Deletes the files of versions no tab runs. */
   const tidy = async (): Promise<void> => {
     // A newer version being fetched has a cache and no tab yet, and that worker does the tidying once it takes over.
-    const newer = () => scope.registration.installing !== null || scope.registration.waiting !== null;
-    if (newer()) return;
+    // Looked for after the list is read, so a version that began arriving before then is seen, and one that begins after
+    // isn't in the list.
     const older = await olderCaches();
-    if (older.length === 0 || newer()) return;
+    if (older.length === 0 || scope.registration.installing !== null || scope.registration.waiting !== null) return;
     // The import check has a worker and caches of its own, and a read-only link's page loads nothing later.
     const tabs = (await scope.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((tab) => !/^\/(check|s)\//.test(new URL(tab.url).pathname));
     const running = await Promise.all(tabs.map((tab) => versionOf(tab, answerMs)));

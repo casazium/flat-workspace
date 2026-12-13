@@ -156,7 +156,7 @@ export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | un
 
 /** A star is refused for its page, or for how many there are. */
 const FAVORITE_REASONS: Record<string, string> = {
-  "rejected:too_large": "A workspace has at most 100 favorites. Remove one to add another.",
+  "rejected:too_large": "A workspace has at most 100 favorites, pages in the trash included. Remove one to add another.",
   "skipped:dependency": "An earlier change to the same favorite wasn't saved.",
 };
 

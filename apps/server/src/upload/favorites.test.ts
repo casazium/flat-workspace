@@ -75,6 +75,20 @@ describe("positive", () => {
     expect(await starred(ben)).toHaveLength(4);
   });
 
+  it("lets a guest star a page under a shared one, a shared database's row, and a page of their own, and keeps them through the trash", async () => {
+    const { ws, ann, gus, one } = await setup();
+    const [under, database, row, own] = [id("p"), id("p"), id("p"), id("p")];
+    await applied(ann, newPage(under, ws, { parent_id: one }), newPage(database, ws, { kind: "database" }), newPage(row, ws, { kind: "row", parent_id: database }));
+    await applied(ann, { op: "PUT", table: "page_share", id: `${gus}:${one}`, data: { level: "edit" } }, share(gus, database));
+    await applied(gus, newPage(own, ws, { parent_id: one }));
+    const all = [under, database, row, own];
+    await applied(gus, ...all.map((p) => star(gus, p, ws)));
+    for (const trashed_at of ["2026-12-12T00:00:00Z", null]) {
+      await applied(ann, ...[one, database].map((p): RawOp => ({ op: "PATCH", table: "page", id: p, data: { trashed_at } })));
+      expect(await starred(gus)).toHaveLength(4);
+    }
+  });
+
   it("lets a guest star a page shared with them, and takes the star when the share goes", async () => {
     const { ws, ann, gus, one, two } = await setup();
     await applied(ann, share(gus, one), share(gus, two));
@@ -132,6 +146,12 @@ describe("negative", () => {
     await applied(ben, star(ben, one, ws, "Z"));
     await applied(ben, unstar(ben, one), star(ben, two, ws));
     expect(await starred(ben)).toHaveLength(MAX_FAVORITES);
+    // Each workspace has its own hundred, and so has each person.
+    const other = await setup();
+    await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, $2, 'member')", [other.ws, ben]);
+    await applied(ben, star(ben, other.one, other.ws));
+    const cat = await person(ws);
+    await applied(cat, star(cat, one, ws));
   });
 });
 
@@ -174,6 +194,17 @@ describe("edge cases", () => {
     const { ws, ben, one } = await setup();
     const page = id("p");
     expect(await statuses(ben, newPage(page, ws, { kind: "nonsense" }), star(ben, page, ws), star(ben, one, ws))).toEqual(["rejected:invalid", "rejected:not_found", "applied"]);
+  });
+
+  it("moves a whole list on two devices at once, in opposite orders, without either failing", async () => {
+    const { ws, ben } = await setup();
+    const pages = Array.from({ length: 40 }, () => id("p"));
+    await pool.query("INSERT INTO app.page (id, workspace_id, sort_key) SELECT unnest($1::text[]), $2, 'a'", [pages, ws]);
+    await applied(ben, ...pages.map((p) => star(ben, p, ws)));
+    for (let round = 0; round < 5; round++) {
+      const [there, back] = await Promise.all([statuses(ben, ...pages.map((p) => move(ben, p, `b${round}`))), statuses(ben, ...pages.toReversed().map((p) => move(ben, p, `c${round}`)))]);
+      expect(new Set([...there, ...back])).toEqual(new Set(["applied"]));
+    }
   });
 
   it("can't cross a removal: a star sent while its person is being removed waits, and is refused", async () => {

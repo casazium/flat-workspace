@@ -58,6 +58,9 @@ describe("positive", () => {
     page(rows, "row", { kind: "row", parent_id: "db" });
     for (const id of ["g", "db", "row"]) star(rows, id, `a_${id}`);
     expect((await rows.favorites("w_1")).map((f) => [f.title, f.kind])).toEqual([["G db", "database"], ["G g", undefined], ["T row", "row"]]);
+    // While a role changes, a page can be here both ways for a moment: it's listed once.
+    page(rows, "g");
+    expect((await rows.favorites("w_1")).map((f) => f.title)).toEqual(["G db", "T g", "T row"]);
     rows.put("guest_page", { id: "u:db", user_id: "u", page_id: "db", workspace_id: "w_1", title: "G db", kind: "database", parent_id: null, trashed_at: "2026-12-12" });
     expect(await listed(rows)).toBe("g");
   });

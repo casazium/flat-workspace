@@ -63,6 +63,8 @@ describe("positive", () => {
     await waitFor(() => expect(names()).toHaveLength(3));
     expect(list().queryByRole("button", { name: "Move Alpha down" })).toBeNull();
     press("Edit favorites");
+    const ends = ["Move Alpha up", "Move Beta up", "Move Beta down", "Move Data down"].map((name) => (list().getByRole("button", { name }) as HTMLButtonElement).disabled);
+    expect(ends).toEqual([true, false, false, true]);
     press("Move Alpha down");
     await waitFor(() => expect(names()).toEqual(["🐝Beta", "Alpha", "▦Data"]));
     await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Move Alpha down"));
@@ -76,7 +78,7 @@ describe("positive", () => {
     press("Remove Alpha from Favorites");
     await waitFor(() => expect(names()).toEqual(["🐝Beta", "▦Data"]));
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove Data from Favorites");
-    press("Edit favorites");
+    press("Done editing favorites");
     expect(list().queryByRole("button", { name: /Remove/ })).toBeNull();
   });
 });
@@ -102,7 +104,7 @@ describe("negative", () => {
     );
     const items = within(await screen.findByRole("region", { name: "Couldn't save" })).getAllByRole("listitem").map((li) => li.textContent);
     expect(items).toEqual([
-      "Adding “Alpha” to FavoritesA workspace has at most 100 favorites. Remove one to add another.Dismiss",
+      "Adding “Alpha” to FavoritesA workspace has at most 100 favorites, pages in the trash included. Remove one to add another.Dismiss",
       "Removing a page from FavoritesAn earlier change to the same favorite wasn't saved.Dismiss",
       "Moving “Beta” in FavoritesThe page isn't in the workspace any more.Dismiss",
     ]);
@@ -113,6 +115,75 @@ describe("negative", () => {
     (await opened(s)).failNextWrite();
     fireEvent.click(await starButton());
     expect((await screen.findByRole("alert")).textContent).toContain("the database is closed");
+  });
+});
+
+describe("edge cases, the keyboard", () => {
+  const three = async () => {
+    const s = setup();
+    const device = await opened(s);
+    star(device, "p_a", "p_b", "p_d");
+    await waitFor(() => expect(names()).toHaveLength(3));
+    press("Edit favorites");
+    return device;
+  };
+  const focused = () => document.activeElement?.getAttribute("aria-label");
+
+  it("stays in a field the person has gone on to, when a change that failed is followed by another's", async () => {
+    const device = await three();
+    device.failNextWrite();
+    press("Remove Beta from Favorites");
+    await screen.findByRole("alert");
+    const field = document.body.appendChild(document.createElement("input"));
+    field.focus();
+    act(() => device.remove("favorite", "u_1:p_b"));
+    await waitFor(() => expect(names()).toHaveLength(2));
+    expect(document.activeElement).toBe(field);
+    field.remove();
+  });
+
+  it("isn't moved, and nothing is said, by the list being drawn again before the change", async () => {
+    const device = await three();
+    let release = () => {};
+    const real = device.favoriteWrites.move;
+    device.favoriteWrites.move = async (...args) => {
+      await new Promise<void>((resolve) => (release = resolve));
+      return real(...args);
+    };
+    press("Move Alpha down");
+    act(() => device.put("page", { id: "p_new", workspace_id: "w_1", scope: "workspace", kind: "page", title: "New", sort_key: "z", trashed_at: null }));
+    await screen.findByRole("link", { name: "New" });
+    expect(list().getByRole("status").textContent).toBe("");
+    release();
+    await waitFor(() => expect(list().getByRole("status").textContent).toBe("Alpha: 2 of 3"));
+    expect(focused()).toBe("Move Alpha down");
+  });
+
+  it("isn't taken by a change from another device long after a press", async () => {
+    const device = await three();
+    press("Move Alpha down");
+    await waitFor(() => expect(focused()).toBe("Move Alpha down"));
+    (document.activeElement as HTMLElement).blur();
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 60_000);
+    act(() => device.put("favorite", { id: "u_1:p_a", workspace_id: "w_1", page_id: "p_a", sort_key: "0" }));
+    await waitFor(() => expect(names()[0]).toBe("Alpha"));
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("says the last one was removed, keeps the keyboard there, and starts afresh at the next star", async () => {
+    const s = setup();
+    const device = await opened(s);
+    star(device, "p_a");
+    await waitFor(() => expect(names()).toEqual(["Alpha"]));
+    press("Edit favorites");
+    press("Remove Alpha from Favorites");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Favorites" })).toBeNull());
+    expect(document.activeElement?.textContent).toBe("Alpha removed from Favorites");
+    star(device, "p_b");
+    await waitFor(() => expect(names()).toEqual(["🐝Beta"]));
+    expect(list().getByRole("status").textContent).toBe("");
+    expect(list().getByRole("button", { name: "Edit favorites" })).toBeTruthy();
   });
 });
 
@@ -131,6 +202,23 @@ describe("edge cases", () => {
       expect(screen.queryAllByRole("button", { name: "Favorite" })).toHaveLength(stars);
       s.unmount();
     }
+  });
+
+  it("lists the other workspace's after switching, and never this one's there", async () => {
+    const account: Account = { ...WITH, workspaces: [...WITH.workspaces, { id: "w_2", name: "Other", role: "member" }] };
+    const s = setup({ account });
+    const device = await opened(s);
+    act(() =>
+      device.batch(() => {
+        device.put("page", { id: "p_x", workspace_id: "w_2", scope: "workspace", kind: "page", title: "Elsewhere", sort_key: "a", trashed_at: null });
+        device.put("favorite", { id: "u_1:p_x", workspace_id: "w_2", page_id: "p_x", sort_key: "a" });
+      }),
+    );
+    star(device, "p_a");
+    await waitFor(() => expect(names()).toEqual(["Alpha"]));
+    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "w_2" } });
+    expect(screen.queryByRole("region", { name: "Favorites" })).toBeNull();
+    await waitFor(() => expect(names()).toEqual(["Elsewhere"]));
   });
 
   it("drops a favorite from the list as its page goes to the trash, and brings it back", async () => {

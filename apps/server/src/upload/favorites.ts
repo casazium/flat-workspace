@@ -19,8 +19,12 @@ const invalid = (message: string) => new Refusal("invalid", message);
 /** The page a star's row is for, from its id `<user>:<page>`; undefined for an id that isn't this person's. */
 const pageOf = (actor: string, id: string): string | undefined => (id.startsWith(`${actor}:`) && id.length > actor.length + 1 ? id.slice(actor.length + 1) : undefined);
 
-/** The page a new star names, for the upload's scope. Moving or removing one reads no page. */
-export const starredPage = (actor: string, op: Op): string[] => (op.table === "favorite" && op.op === "PUT" ? [pageOf(actor, op.id) ?? []].flat() : []);
+/**
+ * The page a star's upload names, so it takes the workspace's access lock. A new star needs its page read. A move doesn't,
+ * but an upload can move all hundred, and without the lock two of them, or one and a removal, can each hold rows the
+ * other waits for. Taking a star off needs nothing.
+ */
+export const starredPage = (actor: string, op: Op): string[] => (op.table === "favorite" && op.op !== "DELETE" ? [pageOf(actor, op.id) ?? []].flat() : []);
 
 const sortKey = (value: unknown): string => {
   if (typeof value !== "string" || !isKey(value)) throw invalid("a favorite needs a sort key");

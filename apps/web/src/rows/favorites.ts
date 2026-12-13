@@ -14,6 +14,7 @@ export type Favorite = Pick<Page, "id" | "title" | "icon" | "kind">;
  * listed; it is back when the page is. Trashing on the device marks only the page itself (M2 PR 10b), so each page's
  * parents are looked at too: at most 100 favorites, a few steps each, by id. A guest's pages are their own rows, and rows
  * of their databases are in `page`. UNION, not UNION ALL, so a loop of parents still ends.
+ * The page and the guest's row of it are read apart: one LEFT JOIN of both read all of guest_page for each favorite.
  */
 export const FAVORITES_SQL = `WITH RECURSIVE up(favorite, parent, trashed) AS (
     SELECT f.id, p.parent_id, p.trashed_at FROM favorite f CROSS JOIN page p ON p.id = f.page_id WHERE f.workspace_id = ?1
@@ -21,10 +22,14 @@ export const FAVORITES_SQL = `WITH RECURSIVE up(favorite, parent, trashed) AS (
     UNION SELECT up.favorite, p.parent_id, p.trashed_at FROM up CROSS JOIN page p ON p.id = up.parent
     UNION SELECT up.favorite, g.parent_id, g.trashed_at FROM up CROSS JOIN guest_page g ON g.page_id = up.parent
   )
-  SELECT f.page_id AS id, COALESCE(p.title, g.title) AS title, COALESCE(p.icon, g.icon) AS icon, COALESCE(p.kind, g.kind) AS kind
-  FROM favorite f LEFT JOIN page p ON p.id = f.page_id LEFT JOIN guest_page g ON g.page_id = f.page_id
-  WHERE f.workspace_id = ?1 AND f.id IN (SELECT favorite FROM up) AND f.id NOT IN (SELECT favorite FROM up WHERE trashed IS NOT NULL)
-  ORDER BY f.sort_key, f.page_id`;
+  SELECT id, title, icon, kind FROM (
+    SELECT f.page_id AS id, p.title AS title, p.icon AS icon, p.kind AS kind, f.sort_key AS sort_key
+      FROM favorite f CROSS JOIN page p ON p.id = f.page_id
+      WHERE f.workspace_id = ?1 AND f.id NOT IN (SELECT favorite FROM up WHERE trashed IS NOT NULL)
+    UNION ALL SELECT f.page_id, g.title, g.icon, g.kind, f.sort_key
+      FROM favorite f CROSS JOIN guest_page g ON g.page_id = f.page_id
+      WHERE f.workspace_id = ?1 AND f.id NOT IN (SELECT favorite FROM up WHERE trashed IS NOT NULL) AND NOT EXISTS (SELECT 1 FROM page WHERE page.id = f.page_id)
+  ) ORDER BY sort_key, id`;
 
 export function readFavorites(getAll: GetAll) {
   return {
@@ -82,7 +87,7 @@ export function favoriteWrites(db: WriteDb, { now = Date.now, newId = randomId }
           // Two starred on different devices can have one key, with no room between: every key is written again.
           let next = FIRST_KEY;
           for (const row of [...rest.slice(0, at), moved, ...rest.slice(at)]) {
-            if (row.key !== next) await setKey(tx, row.id, next);
+            await setKey(tx, row.id, next);
             next = keyAfter(next);
           }
           return;
