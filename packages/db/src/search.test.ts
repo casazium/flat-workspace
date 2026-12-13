@@ -112,7 +112,7 @@ describe("positive", () => {
       await old.pool.query("INSERT INTO app.workspace (id, name) VALUES ('w1', 'One')");
       for (let i = 0; i < 5; i++) await old.pool.query("INSERT INTO app.page (id, workspace_id, sort_key, title) VALUES ($1, 'w1', 'a', 'Old page')", [`old${i}`]);
       await old.pool.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ('old0', '\\x01')");
-      expect(await migrate(old.pool)).toEqual(["0027_search"]);
+      expect(await migrate(old.pool, readMigrations().filter((m) => m.id < "0028"))).toEqual(["0027_search"]);
       const { rows } = await old.pool.query<{ page_id: string; stamp: string; fresh: boolean; ready: boolean }>(
         "SELECT page_id, stamp::text, fresh, due_at <= now() AS ready FROM app.page_text_due ORDER BY page_id",
       );

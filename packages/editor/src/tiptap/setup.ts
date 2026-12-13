@@ -1,18 +1,18 @@
 import type { Editor } from "@tiptap/core";
 import { TextSelection } from "@tiptap/pm/state";
 import { jsonToYDoc } from "../index.ts";
-import { editingExtensions } from "./editing.ts";
+import { editingExtensions, type EditingOptions } from "./editing.ts";
 import { mountEditor } from "./mount.ts";
 
 /** Test setup: an editor with every editing extension on a body built from JSON blocks. */
 export type Mounted = { editor: Editor; ydoc: ReturnType<typeof jsonToYDoc> };
 const mounted: Editor[] = [];
 
-export function mountBlocks(content: object[], { editable = true } = {}): Mounted {
+export function mountBlocks(content: object[], { editable = true, editing = {} }: { editable?: boolean; editing?: EditingOptions } = {}): Mounted {
   const ydoc = jsonToYDoc({ type: "doc", content });
   const element = document.createElement("div");
   document.body.append(element);
-  const editor = mountEditor({ element, ydoc, editable, extensions: editingExtensions() });
+  const editor = mountEditor({ element, ydoc, editable, extensions: editingExtensions(editing) });
   mounted.push(editor);
   return { editor, ydoc };
 }

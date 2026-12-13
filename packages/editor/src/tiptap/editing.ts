@@ -3,6 +3,7 @@ import { Attachments, fileView, imageView, NO_SOURCE, type AttachmentSource } fr
 import { BlockIds } from "./block-ids.ts";
 import { DragHandle } from "./drag.ts";
 import { EditingKeymap } from "./keymap.ts";
+import { LinkPreviews, type LinkTitle } from "./link-previews.ts";
 import { Mentions, type MentionItem } from "./mentions.ts";
 import { BlockViews, todoView, toggleView } from "./nodeviews.ts";
 import { DEFAULT_BUDGET, PartialMount } from "./partial.ts";
@@ -24,13 +25,15 @@ export type EditingOptions = {
   attachments?: AttachmentSource;
   /** Called with each mention picked from the "@" list. */
   onMention?: (item: MentionItem) => void;
+  /** Reads a link card's title (M1b PR 3): null where the reader can't ask, as on a read-only link. */
+  linkTitle?: LinkTitle | null;
 };
 
 /**
  * Everything the app's editor adds on top of our schema. The menus come first so their keys win while open; ids come
  * last, so they see every other change. `refs` supplies page titles and member names for links and mentions.
  */
-export function editingExtensions({ refs = new RefStore(), openPage = () => {}, now = () => new Date(), partial = false, attachments = NO_SOURCE, onMention = () => {} }: EditingOptions = {}): AnyExtension[] {
+export function editingExtensions({ refs = new RefStore(), openPage = () => {}, now = () => new Date(), partial = false, attachments = NO_SOURCE, onMention = () => {}, linkTitle = null }: EditingOptions = {}): AnyExtension[] {
   const refOptions = { refs, openPage };
   // With partial mounting on, it decides every block's view and hands awake blocks to ours, so the plugins that would
   // otherwise register those views are left out: two plugins claiming one node type would depend on plugin order.
@@ -56,6 +59,7 @@ export function editingExtensions({ refs = new RefStore(), openPage = () => {}, 
     ...partialMount,
     SlashCommands.configure({ uploads: attachments.upload !== undefined }),
     Attachments.configure({ source: attachments, views: partial === false }),
+    LinkPreviews.configure({ title: linkTitle }),
     Mentions.configure({ refs, now, onInsert: onMention }),
     EditingKeymap,
     DragHandle,

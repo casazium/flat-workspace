@@ -1,7 +1,8 @@
 import { Extension, type Editor } from "@tiptap/core";
 import { Fragment, type Node as PMNode } from "@tiptap/pm/model";
-import { Plugin, PluginKey, TextSelection, type EditorState } from "@tiptap/pm/state";
+import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { isWebUrl } from "../validate.ts";
+import { askForTitle } from "./link-previews.ts";
 
 /**
  * The slash menu (M1 plan, step 7): typing "/" in an empty paragraph lists the blocks it can become, filtered by what
@@ -96,7 +97,7 @@ export function runSlashItem(editor: Editor, id: SlashItemId, options: { url?: s
   const paragraph = () => n["paragraph"]!.create();
 
   // The paragraph is empty once "/query" goes; these replace it with new blocks and put the cursor in one of them.
-  const replaceWith = (blocks: PMNode[], cursorOffset: number): boolean => {
+  const replaceWith = (blocks: PMNode[], cursorOffset: number, then: (tr: Transaction, start: number) => void = () => {}): boolean => {
     const tr = editor.state.tr.delete(menu.from, menu.to);
     const $at = tr.doc.resolve(menu.from);
     const parent = $at.node(-1);
@@ -106,6 +107,7 @@ export function runSlashItem(editor: Editor, id: SlashItemId, options: { url?: s
     const start = $at.before();
     tr.replaceWith(start, $at.after(), fragment);
     tr.setSelection(TextSelection.near(tr.doc.resolve(start + cursorOffset)));
+    then(tr, start);
     editor.view.dispatch(tr.scrollIntoView());
     return true;
   };
@@ -148,7 +150,8 @@ export function runSlashItem(editor: Editor, id: SlashItemId, options: { url?: s
     case "image":
       return replaceWith([n["image"]!.create({ url: options.url, alt: options.alt ?? "" }), paragraph()], 2);
     case "linkCard":
-      return replaceWith([n["linkCard"]!.create({ url: options.url, title: null }), paragraph()], 2);
+      // The card is there at once, showing its address; its title is asked for and fills it in (link-previews.ts).
+      return replaceWith([n["linkCard"]!.create({ url: options.url, title: null }), paragraph()], 2, askForTitle);
     case "pageLink":
       return replaceWith([n["pageLink"]!.create({ pageId: options.pageId }), paragraph()], 2);
     case "upload":

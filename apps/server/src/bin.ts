@@ -74,6 +74,7 @@ const app = buildApp({
   imports: { raw, runner },
   bodies,
   slack,
+  linkPreviews: { enabled: config.linkPreviews },
 });
 await app.listen({ host: config.host, port: config.port });
 // Jobs a stopped server left reading or writing are taken up again.

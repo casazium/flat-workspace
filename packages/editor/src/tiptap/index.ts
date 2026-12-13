@@ -9,6 +9,7 @@ export { Attachments, attachmentsKey, blockFor, fileView, formatSize, imageView,
 export { editingExtensions, type EditingOptions } from "./editing.ts";
 export { DragHandle, moveBlock, startDrag, topBlockAt } from "./drag.ts";
 export { EditingKeymap } from "./keymap.ts";
+export { acceptLinkOffer, ASK_EVENT, askForTitle, dismissLinkOffer, linkOffer, LinkPreviews, linkPreviewsKey, type AskDetail, type LinkOffer, type LinkTitle } from "./link-previews.ts";
 export { BlockViews, blockViewsKey, todoView, toggleView } from "./nodeviews.ts";
 export { CHANGE_LABELS, mountVersion, type VersionViewOptions } from "./version.ts";
 export { mountEditor, type MountOptions } from "./mount.ts";

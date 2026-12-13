@@ -27,6 +27,7 @@ describe("positive", () => {
       publicUrl: DEFAULT_PUBLIC_URL,
       authSecret: DEV_AUTH_SECRET,
       ipHeader: DEFAULT_IP_HEADER,
+      linkPreviews: true,
       mail: { kind: "file", path: DEFAULT_MAIL_FILE },
       notificationStream: null,
       notificationMailEveryS: 60,
@@ -73,6 +74,22 @@ describe("positive, notification email (M5 PR 3)", () => {
     expect(readConfig(prod).notificationStream).toBeNull();
     expect(readConfig({ ...prod, POSTMARK_NOTIFICATION_STREAM: "notifications", NOTIFICATION_MAIL_EVERY_S: "5" })).toMatchObject({ notificationStream: "notifications", notificationMailEveryS: 5 });
     expect(readConfig({ POSTMARK_NOTIFICATION_STREAM: "", NOTIFICATION_MAIL_EVERY_S: "" })).toMatchObject({ notificationStream: null, notificationMailEveryS: 60 });
+  });
+});
+
+describe("positive, link previews (M1b PR 3)", () => {
+  it("turns them on unless told off, in any case", () => {
+    expect(readConfig(prod).linkPreviews).toBe(true);
+    expect(readConfig({ LINK_PREVIEWS: "" }).linkPreviews).toBe(true);
+    expect(readConfig({ LINK_PREVIEWS: "on" }).linkPreviews).toBe(true);
+    expect(readConfig({ ...prod, LINK_PREVIEWS: "off" }).linkPreviews).toBe(false);
+    expect(readConfig({ LINK_PREVIEWS: "OFF" }).linkPreviews).toBe(false);
+  });
+});
+
+describe("negative, link previews", () => {
+  it("refuses anything but on or off, so a typo never leaves them on unnoticed", () => {
+    for (const bad of ["no", "false", "0", "disabled", " off"]) expect(() => readConfig({ LINK_PREVIEWS: bad }), bad).toThrow(/LINK_PREVIEWS must be on or off/);
   });
 });
 
