@@ -428,7 +428,9 @@ describe("negative", () => {
 describe("edge cases", () => {
   it("shows an empty workspace and an empty trash", async () => {
     setup([]);
-    expect(await screen.findByText("No pages yet. Create one to start writing.")).toBeTruthy();
+    // A member's empty workspace starts with the templates (M1b PR 4), a blank page first.
+    expect(await screen.findByText("No pages yet.")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Start a page" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Trash" }));
     expect((await screen.findByRole("list", { name: "Trash" })).textContent).toContain("The trash is empty.");
     fireEvent.click(screen.getByRole("button", { name: "Trash" }));

@@ -55,6 +55,9 @@ const historyPath = (pageId: string) => `/api/pages/${encodeURIComponent(pageId)
 
 export type Api = ReturnType<typeof createApi>;
 
+/** Where a template's copy goes, the day it's made on (the person's own), and the id that makes asking twice safe. */
+export type TemplateCopyRequest = { requestId: string; template: string; destination: "top" | "private" | "page"; parentId?: string; today: string };
+
 export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), base = "") {
   let workspace: string | null = null;
   async function call<T>(method: string, path: string, body?: unknown, scoped = false, signal?: AbortSignal): Promise<T> {
@@ -120,6 +123,11 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
      * people who can edit the page, and refused past 30 an hour: either way the card keeps its address.
      */
     linkPreview: async (pageId: string, url: string) => (await call<{ title: string | null }>("POST", "/api/link-preview", { pageId, url }, true)).title,
+    /**
+     * A copy of a template (M1b PR 4), made on the server as this member, in the workspace in use; answers the copy's
+     * top page. `requestId` names the request: sending it again answers with the same copy, never a second one.
+     */
+    copyTemplate: async (request: TemplateCopyRequest) => (await call<{ pageId: string }>("POST", "/api/templates", request, true)).pageId,
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */
     powersyncToken: () => call<{ token: string; expiresAt: string }>("POST", "/api/powersync/token"),
   };

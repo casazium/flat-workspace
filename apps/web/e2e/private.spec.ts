@@ -161,7 +161,8 @@ test.describe("edge cases", () => {
     const { invite } = newWorkspace();
     const a = await signIn(browser, invite, "Ada");
     const network = await networkSwitch(a.context);
-    await expect(a.page.getByText("No pages yet. Create one to start writing.")).toBeVisible();
+    // An empty workspace starts with the templates (M1b PR 4).
+    await expect(a.page.getByText("No pages yet.", { exact: true })).toBeVisible();
     await network.off();
     await privateSection(a.page).getByRole("button", { name: "New private page" }).click();
     await a.page.waitForURL(/\/p\//);

@@ -29,6 +29,8 @@ import { DEFAULT_RULES } from "./previews/address.ts";
 import { fetchTitle } from "./previews/fetch.ts";
 import { PreviewError, registerPreviews, type PreviewDeps } from "./previews/route.ts";
 import { registerSearch, SearchError } from "./search/route.ts";
+import { TemplateRequestError } from "./templates/copy.ts";
+import { registerTemplates } from "./templates/route.ts";
 
 /**
  * The API (docs/design/m2-sync.md): accounts and invites, sync tokens for `apps/sync` and PowerSync, the upload
@@ -71,6 +73,8 @@ export type AppOptions = {
   slack?: SlackService | null;
   /** How many searches each person may make (M1b PR 2); 60 a minute unless a test says otherwise. */
   searchLimiter?: LinkLimiter;
+  /** Template copies per person (M1b PR 4); tests pass a looser one. */
+  templateLimiter?: LinkLimiter;
   /** Link cards' titles (M1b PR 3): off with LINK_PREVIEWS=off; tests give their own fetch and timing. */
   linkPreviews?: Pick<PreviewDeps, "enabled" | "fetch" | "answerMs" | "maxAtOnce">;
 };
@@ -127,6 +131,7 @@ export function buildApp({
   bodies = null,
   slack = null,
   searchLimiter,
+  templateLimiter,
   linkPreviews = { enabled: true },
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
@@ -149,6 +154,7 @@ export function buildApp({
     if (error instanceof HistoryError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof SearchError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof PreviewError) return reply.status(error.status).send({ error: error.message });
+    if (error instanceof TemplateRequestError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof OutOfOrder) return reply.status(409).send({ error: error.message, received: error.received });
     // Our own RangeErrors are bad input; Fastify's (a body over the limit) carry their own status.
     if (error instanceof RangeError && error.statusCode === undefined) return reply.status(400).send({ error: error.message });
@@ -475,6 +481,8 @@ export function buildApp({
   /** The unsubscribe link in notification emails (M5 PR 3; decision 0067): no session, only its own signed token. */
   registerUnsubscribe(app, { pool, secret: authSecret });
 
+  /** Starting a page from a template (M1b PR 4; decision 0075). */
+  registerTemplates(app, { pool, session, onRowsWritten, ...(templateLimiter === undefined ? {} : { limiter: templateLimiter }) });
   /** Search (M1b PR 2; decision 0073): words in the body, access checked in the statement that matches. */
   registerSearch(app, { pool, session, ...(searchLimiter === undefined ? {} : { limiter: searchLimiter }) });
   // Never our own site: a card linking to it is a card, not a request to ourselves.

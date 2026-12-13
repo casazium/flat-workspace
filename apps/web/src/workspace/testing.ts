@@ -1,6 +1,6 @@
 import type { PageStatus } from "@workspace/sync/client";
 import * as Y from "yjs";
-import { ApiError, type Account, type Api, type Me, type Page, type SearchAnswer } from "./api.ts";
+import { ApiError, type Account, type Api, type Me, type Page, type SearchAnswer, type TemplateCopyRequest } from "./api.ts";
 import type { Connect, PageConnection } from "./connection.ts";
 import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
 
@@ -75,6 +75,8 @@ export type FakeApi = Api & {
   searching: (query: string, signal?: AbortSignal) => Promise<SearchAnswer>;
   /** How the fake server answers link cards' titles; none until a test says otherwise. */
   previewing: (url: string) => Promise<string | null>;
+  /** How the fake server answers a template's copy: a page id from the request's, until a test says otherwise. */
+  copying: (request: TemplateCopyRequest) => Promise<string>;
 };
 export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): FakeApi {
   const pages = [...start];
@@ -137,6 +139,13 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
         calls.push(`link preview ${pageId} ${url}`);
         return this.previewing(url);
       }).then((title) => title);
+    },
+    copying: async (request: TemplateCopyRequest): Promise<string> => `p_copy_${request.requestId}`,
+    copyTemplate(request: TemplateCopyRequest) {
+      return scoped(() => {
+        calls.push(`copy ${request.template} ${request.destination}${request.parentId === undefined ? "" : ` ${request.parentId}`} ${request.today} ${request.requestId}`);
+        return this.copying(request);
+      }).then((id) => id);
     },
     powersyncToken: async () => (current === null ? refuse(401, "sign in first") : { token: "ps-token", expiresAt: "2026-12-09T00:00:00Z" }),
   };
