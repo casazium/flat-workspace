@@ -92,7 +92,7 @@ export type PageEditorProps = {
   comments?: { onEditor: (editor: Editor | null) => void; onSelect: (threadId: string) => void };
   /** Told of each person picked from the "@" list (M5 PR 2). */
   onMention?: (userId: string) => void;
-  /** Reads a link card's title (M1b PR 3); absent where this person can't edit the page. */
+  /** Reads a link card's title (M1b PR 3); absent where the page can't ask, as for a link's viewer. Only an editable page asks. */
   linkTitle?: (url: string) => Promise<string | null>;
 };
 

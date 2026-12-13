@@ -579,6 +579,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       .catch(() => {});
   }, [rows, workspaceId]);
   const searchServer = useCallback((query: string, signal: AbortSignal) => api.search(query, signal), [api]);
+  const linkTitle = useCallback((pageId: string, url: string) => api.linkPreview(pageId, url), [api]);
   const closeSearch = useCallback(() => {
     setSearching(null);
     searchFrom.current?.focus();
@@ -1090,7 +1091,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                   },
                 })}
             {...(canEdit(open.id) && load.offline !== true ? { history: api } : {})}
-            {...(canEdit(open.id) ? { linkTitle: (pageId: string, url: string) => api.linkPreview(pageId, url) } : {})}
+            linkTitle={linkTitle}
             {...(open.kind === "row" && openRow !== null && openRow !== undefined
               ? {
                   above: (
@@ -1302,7 +1303,10 @@ type PageViewProps = {
   history?: HistoryApi;
   /** The reader's star on this page (M1b PR 1); absent where the server doesn't take one. */
   favorite?: { on: boolean; set: (on: boolean) => void };
-  /** Reads link cards' titles (M1b PR 3); absent where this person can't edit the page. */
+  /**
+   * Reads link cards' titles (M1b PR 3). Given for every page, so a change of access never remounts the editor: only an
+   * editable page asks (the editor checks), and the server answers only someone who can edit it.
+   */
   linkTitle?: (pageId: string, url: string) => Promise<string | null>;
   onRename: (title: string) => void;
   onTrash: () => void;
