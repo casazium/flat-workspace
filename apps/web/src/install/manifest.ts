@@ -26,15 +26,16 @@ export const MANIFEST = {
   ],
 };
 
+let made: Record<string, string | Uint8Array> | undefined;
 /** Every file an installed app needs besides the build's own, by where it is served from. */
 export function installFiles(): Record<string, string | Uint8Array> {
-  return {
+  return (made ??= {
     "manifest.webmanifest": JSON.stringify(MANIFEST),
     "icons/icon-192.png": icon(192),
     "icons/icon-512.png": icon(512),
     "icons/maskable-512.png": icon(512, true),
     "icons/apple-180.png": icon(180, true),
-  };
+  });
 }
 
 const TAGS = `    <link rel="manifest" href="/manifest.webmanifest" />

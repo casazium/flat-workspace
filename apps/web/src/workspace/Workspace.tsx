@@ -251,9 +251,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       const me = { user: { id: account.user.id, name: account.user.name ?? account.user.email }, workspace: { id: chosen.id, name: chosen.name } };
       api.useWorkspace(chosen.id);
       local?.rememberWorkspace(me.user.id, chosen.id);
-      const can = account.features ?? [];
-      local?.remember({ user: me.user, features: can });
-      setFeatures(can);
+      local?.remember({ user: me.user, ...(account.features === undefined ? {} : { features: account.features }) });
+      setFeatures(account.features ?? []);
       open(me.user.id);
       setLoad({ state: "ready", me, role: chosen.role });
     })().catch(async (e: unknown) => {

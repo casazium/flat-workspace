@@ -23,6 +23,7 @@ const inside = (b: Box, x: number, y: number): boolean => {
 
 /** Samples per pixel along each side, for smooth edges. */
 const SAMPLES = 4;
+const CORNERS = [SAMPLES - 1, SAMPLES * (SAMPLES - 1), SAMPLES * SAMPLES - 1];
 
 /**
  * One square icon as PNG bytes. `full`: the green reaches the edges, for systems that cut the shape themselves (a
@@ -33,14 +34,17 @@ export function icon(size: number, full = false): Buffer {
   const rows = Buffer.alloc(size * (1 + size * 4));
   for (let py = 0; py < size; py++) {
     for (let px = 0; px < size; px++) {
-      let [green, white] = [0, 0];
-      for (let s = 0; s < SAMPLES * SAMPLES; s++) {
+      const count = [0, 0, 0];
+      const sample = (s: number) => {
         const x = (px + ((s % SAMPLES) + 0.5) / SAMPLES) / size;
         const y = (py + (Math.floor(s / SAMPLES) + 0.5) / SAMPLES) / size;
-        if (!inside(card, x, y)) continue;
-        if (MARK.some((b) => inside(b, x, y))) white++;
-        else green++;
-      }
+        return !inside(card, x, y) ? 0 : MARK.some((b) => inside(b, x, y)) ? 2 : 1;
+      };
+      // Most pixels are one color: where the corners agree, the rest needn't be looked at.
+      const corner = sample(0);
+      if (CORNERS.every((s) => sample(s) === corner)) count[corner] = SAMPLES * SAMPLES;
+      else for (let s = 0; s < SAMPLES * SAMPLES; s++) count[sample(s)]!++;
+      const [, green, white] = count as [number, number, number];
       const seen = green + white;
       if (seen === 0) continue;
       const at = py * (1 + size * 4) + 1 + px * 4;
