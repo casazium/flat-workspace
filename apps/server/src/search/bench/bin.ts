@@ -1,7 +1,7 @@
 import { testDatabase } from "@workspace/db/testing";
 import { encodeDoc, jsonToYDoc } from "@workspace/editor";
 import { round, summarize } from "@workspace/editor/stats";
-import { indexDue } from "../indexer.ts";
+import { fold, indexDue } from "../indexer.ts";
 import { search } from "../route.ts";
 
 // Search benchmark (M1b PR 2; decision 0073): many workspaces on one database, the largest with `large` pages; how long
@@ -68,6 +68,7 @@ out.push(`Seeded ${total} pages in ${round(seeding / 1_000)} s.`);
 // Catch-up with no pause between pages, to measure the reading itself; the worker pauses CATCH_UP_PAUSE_MS between
 // catch-up pages in production, which the 10,000-page figure adds.
 // As the migration leaves an existing database: every page due now, as catch-up.
+await fold(pool);
 await pool.query("UPDATE app.page_text_due SET due_at = now() - interval '1 second', fresh = false");
 const [catchUp, run] = await timed(() => indexDue({ pool, pauseMs: 0 }));
 const perPage = catchUp / run.read;

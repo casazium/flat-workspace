@@ -4,7 +4,8 @@ import { testDatabase, type TestDatabase } from "./testing.ts";
 
 /**
  * Migration 0027 (M1b PR 2, decision 0073): the triggers that write down which pages search must read again. Every way
- * text changes marks the page, nothing that leaves it the same does, and no stamp is used twice.
+ * text changes marks the page, nothing that leaves it the same does, no stamp is used twice, and no save waits on
+ * another: the triggers only add to `page_text_changed`, which `page_text_fold()` makes into the pages due.
  */
 
 let db: TestDatabase;
@@ -23,21 +24,30 @@ beforeEach(async () => {
   await q("INSERT INTO app.page (id, workspace_id, sort_key, kind) VALUES ('db', 'w1', 'c', 'database')");
   await q("INSERT INTO app.page (id, workspace_id, sort_key, kind, parent_id) VALUES ('r1', 'w1', 'd', 'row', 'db')");
   await q("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ('p1', '\\x01')");
-  await q("DELETE FROM app.page_text_due");
-  await q("DELETE FROM app.database_text_due");
+  await clear();
 });
 
+/** Forgets every change written down or due so far. */
+async function clear() {
+  await q("DELETE FROM app.page_text_changed");
+  await q("DELETE FROM app.page_text_due");
+  await q("DELETE FROM app.database_text_due");
+}
+const fold = async (): Promise<number> => (await q("SELECT pages FROM app.page_text_fold()")).rows[0].pages;
+
 type Due = { page_id: string; stamp: string; fresh: boolean; wait_ms: number; since_first_ms: number };
-const due = async (): Promise<Due[]> =>
-  (
+const due = async (): Promise<Due[]> => {
+  await fold();
+  return (
     await q(
       `SELECT page_id, stamp::text, fresh, round(extract(epoch FROM due_at - clock_timestamp()) * 1000)::int AS wait_ms,
               round(extract(epoch FROM due_at - first_at) * 1000)::int AS since_first_ms
        FROM app.page_text_due ORDER BY page_id`,
     )
   ).rows;
+};
 const dueIds = async () => (await due()).map((d) => d.page_id);
-const databasesDue = async () => (await q("SELECT database_id FROM app.database_text_due ORDER BY 1")).rows.map((r: { database_id: string }) => r.database_id);
+const databasesDue = async () => (await fold(), await q("SELECT database_id FROM app.database_text_due ORDER BY 1")).rows.map((r: { database_id: string }) => r.database_id);
 const property = (id: string, type: string, extra: object = {}) => JSON.stringify({ id, name: id, type, deletedAt: null, ...extra });
 
 describe("positive", () => {
@@ -53,7 +63,7 @@ describe("positive", () => {
       expect(d.wait_ms).toBeGreaterThan(1_000);
       expect(d.wait_ms).toBeLessThanOrEqual(2_000);
     }
-    await q("DELETE FROM app.page_text_due");
+    await clear();
     await q("UPDATE page_bodies.page_body SET snapshot = '\\x03' WHERE page_id = 'p1'");
     await q("UPDATE app.row_values SET cells = '{\"a\": \"y\"}' WHERE id = 'r1'");
     expect(await dueIds()).toEqual(["p1", "r1"]);
@@ -68,15 +78,29 @@ describe("positive", () => {
     for (let i = 1; i < stamps.length; i++) expect(stamps[i]! > stamps[i - 1]!).toBe(true);
   });
 
+  it("folds many changes to a page into one due page, and gives it a new stamp each time it is folded again", async () => {
+    for (let i = 0; i < 3; i++) await q("INSERT INTO page_bodies.page_update (page_id, update) VALUES ('p1', '\\x02')");
+    await q("UPDATE app.page SET title = 'Renamed' WHERE id = 'p2'");
+    expect(await fold()).toBe(2);
+    expect((await q("SELECT count(*)::int AS n FROM app.page_text_changed")).rows[0].n).toBe(0);
+    const first = (await due()).find((d) => d.page_id === "p1")!.stamp;
+    expect(await fold()).toBe(0);
+    expect((await due()).find((d) => d.page_id === "p1")!.stamp).toBe(first);
+    // A change that comes in after it was folded makes it due with a new stamp, so text read in between is never kept.
+    // (One from a transaction begun before the fold: "never makes a save wait…" below.)
+    await q("INSERT INTO page_bodies.page_update (page_id, update) VALUES ('p1', '\\x02')");
+    expect(BigInt((await due()).find((d) => d.page_id === "p1")!.stamp) > BigInt(first)).toBe(true);
+  });
+
   it("marks a database when a property is made, deleted, restored or changes type", async () => {
     await q("INSERT INTO app.database_property (id, database_id, workspace_id, scope, position, property) VALUES ('t', 'db', 'w1', 'workspace', 'a', $1)", [property("t", "text")]);
     expect(await databasesDue()).toEqual(["db"]);
     for (const change of [property("t", "number"), property("t", "number", { deletedAt: "2026-12-13T00:00:00.000Z" }), property("t", "number")]) {
-      await q("DELETE FROM app.database_text_due");
+      await clear();
       await q("UPDATE app.database_property SET property = $1 WHERE id = 't'", [change]);
       expect(await databasesDue()).toEqual(["db"]);
     }
-    await q("DELETE FROM app.database_text_due");
+    await clear();
     await q("DELETE FROM app.database_property WHERE id = 't'");
     expect(await databasesDue()).toEqual(["db"]);
   });
@@ -104,7 +128,7 @@ describe("positive", () => {
 describe("negative", () => {
   it("marks nothing when a write leaves the text as it was", async () => {
     await q("INSERT INTO app.row_values (id, database_id, workspace_id, scope, cells) VALUES ('r1', 'db', 'w1', 'workspace', '{\"a\": \"x\"}')");
-    await q("DELETE FROM app.page_text_due");
+    await clear();
     // The page service writes the title with every save; the nightly upkeep writes titles and cells back unchanged.
     await q("UPDATE app.page SET title = title, updated_at = now() WHERE id = 'p1'");
     await q("UPDATE app.row_values SET cells = '{\"a\": \"x\"}' WHERE id = 'r1'");
@@ -117,9 +141,14 @@ describe("negative", () => {
 
   it("marks no database when a property is renamed or moved", async () => {
     await q("INSERT INTO app.database_property (id, database_id, workspace_id, scope, position, property) VALUES ('t', 'db', 'w1', 'workspace', 'a', $1)", [property("t", "text")]);
-    await q("DELETE FROM app.database_text_due");
+    await clear();
     await q("UPDATE app.database_property SET property = $1, position = 'b' WHERE id = 't'", [JSON.stringify({ id: "t", name: "Renamed", type: "text", deletedAt: null })]);
     expect(await databasesDue()).toEqual([]);
+  });
+
+  it("refuses a change written down for neither a page nor a database, or for both", async () => {
+    await expect(q("INSERT INTO app.page_text_changed DEFAULT VALUES")).rejects.toMatchObject({ code: "23514" });
+    await expect(q("INSERT INTO app.page_text_changed (page_id, database_id) VALUES ('p1', 'db')")).rejects.toMatchObject({ code: "23514" });
   });
 
   it("refuses text for a page that doesn't exist, cells or blocks that aren't lists, and rules of 0", async () => {
@@ -135,6 +164,7 @@ describe("negative", () => {
 describe("edge cases", () => {
   it("keeps a page typed in without a pause due at most 10 seconds after its first change", async () => {
     await q("INSERT INTO page_bodies.page_update (page_id, update) VALUES ('p1', '\\x02')");
+    await fold();
     // Nine seconds of typing later:
     await q("UPDATE app.page_text_due SET first_at = first_at - interval '9 seconds'");
     await q("INSERT INTO page_bodies.page_update (page_id, update) VALUES ('p1', '\\x02')");
@@ -159,6 +189,65 @@ describe("edge cases", () => {
     expect(await dueIds()).toEqual(["p1"]);
     expect((await q("SELECT count(*)::int AS n FROM app.page_text")).rows[0].n).toBe(0);
     expect((await q("SELECT count(*)::int AS n FROM app.page_words")).rows[0].n).toBe(0);
+  });
+
+  it("never makes a save wait on another transaction's save, rename or cells of the same page", async () => {
+    await q("INSERT INTO app.row_values (id, database_id, workspace_id, scope, cells) VALUES ('r1', 'db', 'w1', 'workspace', '{}')");
+    await q("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ('r1', '\\x01')");
+    const open = await db.pool.connect();
+    const other = await db.pool.connect();
+    try {
+      await open.query("BEGIN");
+      await open.query("INSERT INTO page_bodies.page_update (page_id, update) VALUES ('p1', '\\x02'), ('r1', '\\x02')");
+      await open.query("UPDATE app.row_values SET cells = '{\"a\": \"x\"}' WHERE id = 'r1'");
+      // Each would wait for the open transaction if marking its page took a lock the other holds: here it is refused.
+      await other.query("SET lock_timeout = '1s'");
+      await other.query("INSERT INTO page_bodies.page_update (page_id, update) VALUES ('p1', '\\x03')");
+      await other.query("UPDATE app.page SET title = 'Renamed' WHERE id = 'p1'");
+      await other.query("INSERT INTO page_bodies.page_update (page_id, update) VALUES ('r1', '\\x03')");
+      await other.query("UPDATE page_bodies.page_body SET snapshot = '\\x04' WHERE page_id = 'p1'");
+      // Folding takes only what is committed, and doesn't wait for the open transaction either.
+      await other.query("SELECT app.page_text_fold()");
+      expect(await dueIds()).toEqual(["p1", "r1"]);
+      await clear();
+      await open.query("COMMIT");
+      // The open transaction's changes are written down once it commits, for the next fold.
+      expect(await dueIds()).toEqual(["p1", "r1"]);
+    } finally {
+      await open.query("ROLLBACK").catch(() => {});
+      open.release();
+      other.release();
+    }
+  });
+
+  it("folds a batch at a time, saying how many changes it took, until a batch comes back short", async () => {
+    await q("INSERT INTO app.page (id, workspace_id, sort_key) SELECT 'm' || i, 'w1', 'a' FROM generate_series(1, 5) i");
+    await q("INSERT INTO page_bodies.page_update (page_id, update) VALUES ('p1', '\\x02')");
+    const batch = async (n: number) => (await q("SELECT pages, taken FROM app.page_text_fold($1)", [n])).rows[0];
+    expect(await batch(4)).toEqual({ pages: 4, taken: 4 });
+    expect(await batch(4)).toEqual({ pages: 2, taken: 2 });
+    expect(await batch(4)).toEqual({ pages: 0, taken: 0 });
+    expect(await dueIds()).toEqual(["m1", "m2", "m3", "m4", "m5", "p1"]);
+  });
+
+  it("makes a page changed in a transaction begun long ago due at once, keeping when its first change came", async () => {
+    await q("INSERT INTO page_bodies.page_update (page_id, update) VALUES ('p1', '\\x02')");
+    await fold();
+    await q("UPDATE app.page_text_due SET first_at = now() - interval '3 seconds', due_at = now() + interval '1 second'");
+    // Written down a minute ago and committed only now.
+    await q("INSERT INTO app.page_text_changed (page_id, at) VALUES ('p1', now() - interval '1 minute')");
+    const [d] = await due();
+    expect(d!.wait_ms).toBeLessThan(-50_000);
+    const kept = (await q("SELECT extract(epoch FROM clock_timestamp() - first_at) AS ago FROM app.page_text_due")).rows[0].ago;
+    expect(Number(kept)).toBeGreaterThan(2.5);
+    expect(Number(kept)).toBeLessThan(4);
+  });
+
+  it("lets two servers fold at once, each change made due once and neither refused", async () => {
+    await q("INSERT INTO app.page (id, workspace_id, sort_key) SELECT 'm' || i, 'w1', 'a' FROM generate_series(1, 300) i");
+    const folded = await Promise.all([fold(), fold(), fold()]);
+    expect(folded.reduce((a, b) => a + b, 0)).toBe(300);
+    expect((await due()).length).toBe(300);
   });
 
   it("lets a page be deleted while another transaction is saving to it, without either refusing", async () => {

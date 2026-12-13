@@ -4,10 +4,13 @@
 --    cells and its body by a worker in apps/server (search/indexer.ts), with the word rules of packages/search. Never
 --    synced or published: search is answered by the server, which checks access in the same statement. Deleted with
 --    the page. The words have a narrow table of their own, so a search reads only them (decision 0073).
--- 2. `app.page_text_due`: the pages whose text needs reading again, written by the triggers below whichever way a
---    change comes in (typing, uploads, imports, restores, repairs, the demo seed). No foreign key to the page: with one,
---    a save and a page's deletion could each wait for the other.
--- 3. `app.database_text_due`: databases whose properties changed in a way that changes what of their rows is searched.
+-- 2. `app.page_text_changed`: every change to a page's text or a database's properties, written by the triggers below
+--    whichever way a change comes in (typing, uploads, imports, restores, repairs, the demo seed). The triggers only add
+--    a row here, which waits for no one, so two saves of one page never wait on each other, however long either takes.
+--    The worker folds it into the two tables below about once a second (`app.page_text_fold()`). No foreign keys: with
+--    one, a save and a page's deletion could each wait for the other.
+-- 3. `app.page_text_due`: the pages whose text needs reading again, and when. Written only by the worker.
+-- 4. `app.database_text_due`: databases whose properties changed in a way that changes what of their rows is searched.
 --    The worker spreads each over its rows, so an upload never marks 50,000 rows itself.
 
 -- Every change stamps its page from this one sequence, so no stamp is used twice and a later change always has a
@@ -60,16 +63,54 @@ CREATE TABLE app.database_text_due (
   stamp       bigint NOT NULL
 );
 
--- A page changed by someone: due 2 seconds from now, or 10 seconds after its first change not yet read, if sooner.
+CREATE TABLE app.page_text_changed (
+  page_id     text,
+  database_id text,
+  at          timestamptz NOT NULL DEFAULT clock_timestamp(),
+  CHECK (num_nonnulls(page_id, database_id) = 1)
+)
+-- Emptied every second: vacuum it often, by a number of rows rather than a share of a table that is nearly always empty,
+-- and never shorten its file, which takes a lock every save's trigger would wait on.
+WITH (vacuum_truncate = false, autovacuum_vacuum_scale_factor = 0, autovacuum_vacuum_threshold = 10000,
+      autovacuum_vacuum_insert_scale_factor = 0, autovacuum_vacuum_insert_threshold = 10000);
+
 CREATE FUNCTION app.page_text_mark(page text) RETURNS void LANGUAGE sql AS $$
-  INSERT INTO app.page_text_due AS d (page_id, stamp, due_at, first_at, fresh)
-  VALUES (page, nextval('app.page_text_stamp'), clock_timestamp() + interval '2 seconds', clock_timestamp(), true)
-  ON CONFLICT (page_id) DO UPDATE SET
-    stamp = EXCLUDED.stamp,
-    due_at = CASE WHEN d.fresh THEN LEAST(EXCLUDED.due_at, d.first_at + interval '10 seconds') ELSE EXCLUDED.due_at END,
-    first_at = CASE WHEN d.fresh THEN d.first_at ELSE EXCLUDED.first_at END,
-    fresh = true
+  INSERT INTO app.page_text_changed (page_id) VALUES (page)
 $$;
+
+-- Takes up to `batch` of the changes written down so far (those of transactions still open stay for the next fold) and
+-- makes each changed page due with a new stamp, so text read before the change is never kept: due 2 seconds after its
+-- last change, or 10 seconds after its first one not yet read, if sooner. Returns how many pages it made due and how
+-- many changes it took; the worker folds again while a batch comes back full, each in a transaction of its own, so a
+-- backlog left while no worker ran never holds the due rows long. A page's changes split between batches are safe:
+-- each fold gives it a newer stamp.
+CREATE FUNCTION app.page_text_fold(batch integer DEFAULT 50000, OUT pages integer, OUT taken integer) LANGUAGE plpgsql AS $$
+BEGIN
+  -- One fold at a time, on every server: a second would only wait on the first's rows, then find them gone.
+  PERFORM pg_advisory_xact_lock(hashtext('app.page_text_fold'));
+  WITH gone AS (
+    DELETE FROM app.page_text_changed WHERE ctid IN (SELECT ctid FROM app.page_text_changed LIMIT batch)
+    RETURNING page_id, database_id, at
+  ), databases AS (
+    INSERT INTO app.database_text_due AS d (database_id, stamp)
+    SELECT database_id, nextval('app.page_text_stamp') FROM (SELECT DISTINCT database_id FROM gone WHERE database_id IS NOT NULL) s
+    ORDER BY database_id
+    ON CONFLICT (database_id) DO UPDATE SET stamp = EXCLUDED.stamp
+  ), changed AS (
+    SELECT page_id, min(at) AS first_at, max(at) AS last_at FROM gone WHERE page_id IS NOT NULL GROUP BY page_id
+  ), due AS (
+    INSERT INTO app.page_text_due AS d (page_id, stamp, due_at, first_at, fresh)
+    SELECT page_id, nextval('app.page_text_stamp'), LEAST(last_at + interval '2 seconds', first_at + interval '10 seconds'), first_at, true
+    FROM changed ORDER BY page_id
+    ON CONFLICT (page_id) DO UPDATE SET
+      stamp = EXCLUDED.stamp,
+      due_at = CASE WHEN d.fresh THEN LEAST(EXCLUDED.due_at, d.first_at + interval '10 seconds') ELSE EXCLUDED.due_at END,
+      first_at = CASE WHEN d.fresh THEN d.first_at ELSE EXCLUDED.first_at END,
+      fresh = true
+    RETURNING 1
+  )
+  SELECT (SELECT count(*) FROM due), (SELECT count(*) FROM gone) INTO pages, taken;
+END $$;
 
 CREATE FUNCTION app.page_text_page_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -110,8 +151,7 @@ CREATE FUNCTION app.page_text_property_changed() RETURNS trigger LANGUAGE plpgsq
 DECLARE
   db text := CASE WHEN TG_OP = 'DELETE' THEN OLD.database_id ELSE NEW.database_id END;
 BEGIN
-  INSERT INTO app.database_text_due AS d (database_id, stamp) VALUES (db, nextval('app.page_text_stamp'))
-  ON CONFLICT (database_id) DO UPDATE SET stamp = EXCLUDED.stamp;
+  INSERT INTO app.page_text_changed (database_id) VALUES (db);
   RETURN NULL;
 END $$;
 CREATE TRIGGER page_text_property_made AFTER INSERT OR DELETE ON app.database_property FOR EACH ROW EXECUTE FUNCTION app.page_text_property_changed();

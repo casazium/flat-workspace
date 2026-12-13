@@ -8,7 +8,7 @@ import { buildApp } from "../app.ts";
 import { createInvite, ensureWorkspace } from "../invites.ts";
 import { LinkLimiter } from "../links.ts";
 import { memoryTransport } from "../mail.ts";
-import { indexDue } from "./indexer.ts";
+import { fold, indexDue } from "./indexer.ts";
 import { MAX_RESULTS, search, type SearchAnswer } from "./route.ts";
 
 /**
@@ -62,6 +62,7 @@ async function page(id: string, title: string, blocks: Array<[string, string]> =
   if (blocks.length > 0) await pool.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2)", [id, doc(blocks)]);
 }
 const reindex = async () => {
+  await fold(pool);
   await pool.query("UPDATE app.page_text_due SET due_at = now() - interval '1 second'");
   await indexDue({ pool, pauseMs: 0 });
 };

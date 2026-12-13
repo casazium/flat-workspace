@@ -8,6 +8,9 @@ import { bodyBlocks, cellsOf, pageWords, type Block, type Cell } from "./text.ts
  * Keeping search's index (M1b PR 2; docs/design/m1b-workspace.md, "Search: the index"; decision 0073). The database
  * writes down which pages changed (migration 0027's triggers); this reads each one as it falls due and stores its text.
  *
+ * - The triggers only add to a list of changes, which no save waits on. This folds that list into the pages due
+ *   (`app.page_text_fold()`) before each run, and at least once a second during a long one, so a change made during a
+ *   catch-up of thousands of pages is still read within seconds.
  * - A page is taken with a lease, so two servers read different pages, and one that stops mid-way leaves the page to the
  *   next once the lease ends.
  * - Old text never replaces new. The stamp is read before the page, and the text stored with it only over text with an
@@ -31,6 +34,22 @@ export type IndexerOptions = {
 };
 
 type Claim = { page_id: string; stamp: string; fresh: boolean };
+
+/** How often a run folds the changes written down since it started. */
+export const FOLD_EVERY_MS = 1_000;
+
+/** How many changes one fold takes, in a transaction of its own. */
+export const FOLD_BATCH = 50_000;
+
+/** Makes every page changed since the last fold due, a batch at a time; how many it made due. */
+export async function fold(pool: pg.Pool, batch = FOLD_BATCH): Promise<number> {
+  let pages = 0;
+  for (;;) {
+    const { rows } = await pool.query<{ pages: number; taken: number }>("SELECT pages, taken FROM app.page_text_fold($1)", [batch]);
+    pages += rows[0]!.pages;
+    if (rows[0]!.taken < batch) return pages;
+  }
+}
 
 /** Leases the page that has waited longest, changes before catch-ups; null when none is due. */
 export async function claim(pool: pg.Pool): Promise<Claim | null> {
@@ -148,7 +167,7 @@ export async function spreadDatabases(pool: pg.Pool): Promise<number> {
   for (const { database_id, stamp } of rows) {
     const marked = await pool.query(
       `INSERT INTO app.page_text_due AS d (page_id, stamp, due_at, first_at, fresh)
-       SELECT id, nextval('app.page_text_stamp'), now(), now(), false FROM app.page WHERE parent_id = $1 AND kind = 'row'
+       SELECT id, nextval('app.page_text_stamp'), now(), now(), false FROM app.page WHERE parent_id = $1 AND kind = 'row' ORDER BY id
        ON CONFLICT (page_id) DO UPDATE SET stamp = EXCLUDED.stamp`,
       [database_id],
     );
@@ -162,7 +181,7 @@ export async function spreadDatabases(pool: pg.Pool): Promise<number> {
 export async function markOldRules(pool: pg.Pool, rules = WORD_RULES): Promise<number> {
   const { rowCount } = await pool.query(
     `INSERT INTO app.page_text_due AS d (page_id, stamp, due_at, first_at, fresh)
-     SELECT page_id, nextval('app.page_text_stamp'), now(), now(), false FROM app.page_text WHERE rules <> $1
+     SELECT page_id, nextval('app.page_text_stamp'), now(), now(), false FROM app.page_text WHERE rules <> $1 ORDER BY page_id
      ON CONFLICT (page_id) DO NOTHING`,
     [rules],
   );
@@ -176,8 +195,15 @@ const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
 /** Reads every page that is due, until none is or `stopped` says so. */
 export async function indexDue({ pool, log = () => {}, pauseMs = CATCH_UP_PAUSE_MS }: IndexerOptions, stopped: () => boolean = () => false): Promise<IndexRun> {
   const run: IndexRun = { read: 0, failed: 0 };
+  await fold(pool);
+  let folded = Date.now();
   await spreadDatabases(pool);
   while (!stopped()) {
+    if (Date.now() - folded >= FOLD_EVERY_MS) {
+      await fold(pool);
+      folded = Date.now();
+      await spreadDatabases(pool);
+    }
     const claimed = await claim(pool);
     if (claimed === null) break;
     if (await readClaimed(pool, claimed, log)) run.read++;

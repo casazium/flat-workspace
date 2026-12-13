@@ -63,6 +63,7 @@ describe("positive", () => {
       "page_mention",
       "page_share",
       "page_text",
+      "page_text_changed",
       "page_text_due",
       "page_words",
       "profile",

@@ -3,7 +3,7 @@ import { encodeDoc, jsonToYDoc } from "@workspace/editor";
 import { WORD_RULES } from "@workspace/search";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { claim, indexDue, LEASE_S, markOldRules, readClaimed, readPage, spreadDatabases, startIndexer, storeText } from "./indexer.ts";
+import { claim, fold, FOLD_EVERY_MS, indexDue, LEASE_S, markOldRules, readClaimed, readPage, spreadDatabases, startIndexer, storeText } from "./indexer.ts";
 
 /**
  * Search's worker (M1b PR 2, decision 0073): pages are read as they fall due, changes before catch-ups, and old text
@@ -22,6 +22,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   await q("DELETE FROM app.page");
+  await q("DELETE FROM app.page_text_changed");
   await q("DELETE FROM app.page_text_due");
   await q("DELETE FROM app.database_text_due");
 });
@@ -31,12 +32,15 @@ async function makePage(id: string, title: string, ...lines: string[]) {
   await q("INSERT INTO app.page (id, workspace_id, sort_key, title) VALUES ($1, 'w1', 'a', $2)", [id, title]);
   if (lines.length > 0) await q("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2)", [id, body(...lines)]);
 }
-/** Everything due now, as if its 2 seconds had passed. */
-const dueNow = () => q("UPDATE app.page_text_due SET due_at = now() - interval '1 second'");
+/** Everything changed so far due now, as if its 2 seconds had passed. */
+const dueNow = async () => {
+  await fold(db.pool);
+  await q("UPDATE app.page_text_due SET due_at = now() - interval '1 second'");
+};
 /** Whether the stored words of a page are found by a prefix. */
 const finds = async (page: string, word: string) => (await q("SELECT words @@ ($2 || ':*')::tsquery AS yes FROM app.page_words WHERE page_id = $1", [page, word])).rows[0]?.yes === true;
 const stored = async (page: string) => (await q("SELECT blocks, cells, stamp::text, rules FROM app.page_text WHERE page_id = $1", [page])).rows[0];
-const dueIds = async () => (await q("SELECT page_id FROM app.page_text_due ORDER BY page_id")).rows.map((r: { page_id: string }) => r.page_id);
+const dueIds = async () => (await fold(db.pool), await q("SELECT page_id FROM app.page_text_due ORDER BY page_id")).rows.map((r: { page_id: string }) => r.page_id);
 
 describe("positive", () => {
   it("reads a page's title and body once it is due, and drops it from the list", async () => {
@@ -69,6 +73,7 @@ describe("positive", () => {
     expect((await stored("r1")).cells).toEqual([["t", "Waiting on legal"]]);
     // The number becomes text: its database is spread over its rows, which are read again.
     await q(`UPDATE app.database_property SET property = '{"id":"n","name":"Code","type":"text","deletedAt":null}' WHERE id = 'n'`);
+    expect(await fold(db.pool)).toBe(0);
     expect(await spreadDatabases(db.pool)).toBe(1);
     await run();
     expect(await finds("r1", "4711")).toBe(true);
@@ -77,6 +82,7 @@ describe("positive", () => {
   it("reads pages changed by someone before pages waiting for a catch-up", async () => {
     await makePage("old", "Old");
     await makePage("new", "New");
+    await fold(db.pool);
     await q("UPDATE app.page_text_due SET fresh = false, due_at = now() - interval '1 hour' WHERE page_id = 'old'");
     await dueNow();
     await q("UPDATE app.page_text_due SET due_at = now() - interval '1 hour' WHERE page_id = 'old'");
@@ -93,6 +99,33 @@ describe("positive", () => {
     expect(await markOldRules(db.pool, WORD_RULES + 1)).toBe(0);
     expect(await dueIds()).toEqual(["p1"]);
     expect((await q("SELECT fresh FROM app.page_text_due")).rows[0].fresh).toBe(false);
+  });
+
+  it("folds changes made during a long catch-up, so they don't wait for it to end", async () => {
+    for (let i = 0; i < 60; i++) await makePage(`c${i}`, `Catch-up ${i}`);
+    await makePage("typed", "Typed");
+    await fold(db.pool);
+    await q("UPDATE app.page_text_due SET fresh = false, due_at = now() - interval '1 second'");
+    // Not due during the run, however slow it is: only its stamp says whether its change was folded.
+    await q("UPDATE app.page_text_due SET fresh = true, due_at = now() + interval '1 hour' WHERE page_id = 'typed'");
+    const before = BigInt((await q("SELECT stamp FROM app.page_text_due WHERE page_id = 'typed'")).rows[0].stamp);
+    const pause = Math.ceil((FOLD_EVERY_MS * 1.5) / 60);
+    const running = indexDue({ pool: db.pool, pauseMs: pause });
+    await new Promise((done) => setTimeout(done, 100));
+    await q("UPDATE app.page SET title = 'Typed again' WHERE id = 'typed'");
+    // Folding makes it due 2 seconds after its change: on a slow machine the run reads it too.
+    expect((await running).read).toBeGreaterThanOrEqual(60);
+    // Folded during the run, without a fold of the test's own: due again with a newer stamp, or read already.
+    expect((await q("SELECT count(*)::int AS n FROM app.page_text_changed")).rows[0].n).toBe(0);
+    const left = (await q("SELECT stamp FROM app.page_text_due WHERE page_id = 'typed'")).rows[0];
+    expect(left === undefined ? await finds("typed", "again") : BigInt(left.stamp) > before).toBe(true);
+  });
+
+  it("folds a backlog a batch at a time until it is all due", async () => {
+    for (let i = 0; i < 5; i++) await makePage(`b${i}`, `Backlog ${i}`);
+    expect(await fold(db.pool, 2)).toBe(5);
+    expect((await q("SELECT count(*)::int AS n FROM app.page_text_changed")).rows[0].n).toBe(0);
+    expect(await fold(db.pool, 2)).toBe(0);
   });
 
   it("runs on its own every interval and stops when told", async () => {
@@ -176,6 +209,8 @@ describe("edge cases", () => {
     const claimed = (await claim(db.pool))!;
     await q("UPDATE app.page SET title = 'After' WHERE id = 'p1'");
     await readClaimed(db.pool, claimed);
+    // The change was written down while the page was read: the next fold makes it due again.
+    expect(await fold(db.pool)).toBe(1);
     const { rows } = await q("SELECT lease_until, extract(epoch FROM due_at - clock_timestamp()) AS wait, extract(epoch FROM clock_timestamp() - first_at) AS since FROM app.page_text_due");
     expect(rows[0].lease_until).toBeNull();
     expect(Number(rows[0].wait)).toBeGreaterThan(1.5);
@@ -240,6 +275,7 @@ describe("edge cases", () => {
 
   it("leaves a page that isn't due yet alone", async () => {
     await makePage("p1", "Later");
+    expect(await fold(db.pool)).toBe(1);
     expect(await claim(db.pool)).toBeNull();
     expect(await spreadDatabases(db.pool)).toBe(0);
   });
