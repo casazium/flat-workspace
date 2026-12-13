@@ -8,7 +8,7 @@
  */
 export type Role = "owner" | "admin" | "member" | "guest";
 export type Me = { user: { id: string; name: string }; workspace: { id: string; name: string } };
-export type Account = { user: { id: string; email: string; name: string | null }; workspaces: Array<{ id: string; name: string; role: Role }> };
+export type Account = { user: { id: string; email: string; name: string | null }; workspaces: Array<{ id: string; name: string; role: Role }>; /** What this server can do that an earlier one couldn't (M1b PR 1); absent on an earlier one. */ features?: readonly string[] };
 export type Joined = { workspace: { id: string; name: string }; role: Role };
 /** `kind`: a database, or a row of one (M3 PR 3); absent for a plain page. */
 export type Page = { id: string; parentId: string | null; title: string; icon: string | null; sortKey: string; trashedAt: string | null; kind?: "database" | "row" };

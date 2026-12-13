@@ -22,11 +22,12 @@ import { linkChanges, memberChange, namedLink, namedPage, namedWorkspace, Refusa
 import { refreshGraphStatus } from "../graph-status.ts";
 import { applyCommentOp, commentNames } from "./comments.ts";
 import { applyDatabaseOp, databaseNames, MAX_ROWS } from "./databases.ts";
+import { applyFavoriteOp, starredPage } from "./favorites.ts";
 import { applyNotificationOp, applySettingOp } from "./notifications.ts";
-import { isCommentTable, isDatabaseTable, isNotificationTable, type CommentTable, type DatabaseTable, type NotificationTable, type Op, type Table, type Upload } from "./parse.ts";
+import { isCommentTable, isDatabaseTable, isNotificationTable, type CommentTable, type DatabaseTable, type FavoriteTable, type NotificationTable, type Op, type Table, type Upload } from "./parse.ts";
 
 /** An operation on pages, shares, memberships, links or workspaces: everything `packages/access` decides. */
-type PageOp = Op & { table: Exclude<Table, DatabaseTable | CommentTable | NotificationTable> };
+type PageOp = Op & { table: Exclude<Table, DatabaseTable | CommentTable | NotificationTable | FavoriteTable> };
 import { databasesKey, databaseTotals, flush, guestRowsOf, guestTotals, linksTaken, loadWorld, lockWorkspaces, scopeOf } from "./store.ts";
 
 /**
@@ -349,6 +350,18 @@ async function applyNotification(db: pg.ClientBase, actor: string, op: Op): Prom
   }
 }
 
+/** Stars, moves or unstars a page for the writer, after writing out the page changes before it: the page may be one of them. */
+async function applyFavorite(db: pg.ClientBase, w: Working, actor: string, op: Op): Promise<Result> {
+  await writeOut(db, w);
+  try {
+    await applyFavoriteOp({ db, actor, view: w.view }, op);
+    return { opId: op.opId, status: "applied" };
+  } catch (error) {
+    if (error instanceof Refusal) return { opId: op.opId, status: `rejected:${error.code}`, reason: error.message };
+    throw error;
+  }
+}
+
 /** Link ids and token hashes already stored, anywhere. */
 type LinksTaken = { ids: ReadonlySet<string>; hashes: ReadonlySet<string> };
 
@@ -370,7 +383,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
   try {
     await db.query("BEGIN");
     const databaseOps: Array<{ pages: string[]; rows: Array<[DatabaseTable | CommentTable, string]> }> = [...upload.ops.filter((op) => isDatabaseTable(op.table)).map(databaseNames), ...upload.ops.filter((op) => isCommentTable(op.table)).map(commentNames)];
-    const named = [...upload.ops.flatMap((op) => namedPage(op) ?? []), ...databaseOps.flatMap((n) => n.pages)];
+    const named = [...upload.ops.flatMap((op) => namedPage(op) ?? starredPage(actor, op)), ...databaseOps.flatMap((n) => n.pages)];
     const created = upload.ops.flatMap((op) => {
       const workspace = namedWorkspace(op) ?? (op.op === "PUT" ? op.data["workspace_id"] : undefined);
       return typeof workspace === "string" ? [workspace] : [];
@@ -424,6 +437,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
       else if (isDatabaseTable(op.table)) result = await applyDatabase(db, w, actor, upload.installId, op as Op & { table: DatabaseTable }, earlier);
       else if (isCommentTable(op.table)) result = await applyComment(db, w, actor, op as Op & { table: CommentTable });
       else if (isNotificationTable(op.table)) result = await applyNotification(db, actor, op);
+      else if (op.table === "favorite") result = await applyFavorite(db, w, actor, op);
       else result = await applyOp(db, w, actor, op as PageOp, taken, links, stamp);
       // A conflict is settled: the losing source is kept for its author, and later writes go ahead.
       if (result.status !== "applied" && result.status !== "conflict") for (const k of keysOf(op)) failedRows.add(k);

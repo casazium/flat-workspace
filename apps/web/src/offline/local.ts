@@ -18,7 +18,8 @@ export type OpenLocal = (name: string, doc: Y.Doc) => Promise<LocalCopy | null>;
  * Who was signed in last on this device, so the workspace can open offline (M2 PR 10a). Their pages and workspaces are
  * in their own synced-rows database, not here.
  */
-export type Snapshot = { user: { id: string; name: string } };
+/** `features`: what the server said it can do, for offline. */
+export type Snapshot = { user: { id: string; name: string }; features?: readonly string[] };
 export type LocalServices = {
   open: OpenLocal;
   purge: (match: (name: string) => boolean) => Promise<string[]>;
@@ -211,14 +212,16 @@ export function storageSnapshots(
     },
     remember: (snapshot) => {
       set(OLD_SNAPSHOT_KEY, null);
-      set(SNAPSHOT_KEY, JSON.stringify({ user: { id: snapshot.user.id, name: snapshot.user.name } }));
+      set(SNAPSHOT_KEY, JSON.stringify({ user: { id: snapshot.user.id, name: snapshot.user.name }, ...(snapshot.features === undefined ? {} : { features: snapshot.features }) }));
     },
     recall: () => {
       const raw = get(SNAPSHOT_KEY);
       if (raw === null) return null;
       try {
         const value = JSON.parse(raw) as Snapshot;
-        return typeof value?.user?.id === "string" && value.user.id !== "" && typeof value.user.name === "string" ? { user: { id: value.user.id, name: value.user.name } } : null;
+        if (typeof value?.user?.id !== "string" || value.user.id === "" || typeof value.user.name !== "string") return null;
+        const features: unknown = value.features;
+        return { user: { id: value.user.id, name: value.user.name }, ...(Array.isArray(features) ? { features: features.filter((f) => typeof f === "string") } : {}) };
       } catch {
         return null;
       }

@@ -3,6 +3,7 @@ import { findBlock, RefStore } from "@workspace/editor/tiptap";
 import { localName, notSchema, ofUser, ofUserNotIn, olderUnsent, pageOfName, purgeCopies, sweepOthers, unsentOf, type LocalServices } from "../offline/local.ts";
 import type { LinkRow, MemberRow, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
 import { ELSEWHERE_DEFAULT, type Notification } from "../rows/notifications.ts";
+import type { Favorite } from "../rows/favorites.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -24,6 +25,7 @@ import { memberAttachments } from "../attachments/source.ts";
 import { createImports, type Imports } from "../imports/client.ts";
 import { ImportScreen } from "../imports/ImportScreen.tsx";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
+import { Favorites } from "./Favorites.tsx";
 import { HistoryPanel, VersionView, type HistoryApi } from "./HistoryPanel.tsx";
 import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
 import type { CommentWrites } from "../rows/comments.ts";
@@ -129,6 +131,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [notifications, setNotifications] = useState<Notification[]>([]);
   // Whether what goes unread here is emailed to the reader (M5 PR 3).
   const [elsewhere, setElsewhere] = useState(ELSEWHERE_DEFAULT);
+  // The pages the reader starred in this workspace, and whether this server takes stars (M1b PR 1).
+  const [favorites, setFavorites] = useState<Favorite[]>([]);
+  const [features, setFeatures] = useState<readonly string[]>([]);
   const [trash, setTrash] = useState<TrashedPage[] | null>(null);
   // The page whose share dialog is open, and its shares (M2 PR 11b).
   const [sharing, setSharing] = useState<string | null>(null);
@@ -233,7 +238,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       const me = { user: { id: account.user.id, name: account.user.name ?? account.user.email }, workspace: { id: chosen.id, name: chosen.name } };
       api.useWorkspace(chosen.id);
       local?.rememberWorkspace(me.user.id, chosen.id);
-      local?.remember({ user: me.user });
+      const can = account.features ?? [];
+      local?.remember({ user: me.user, features: can });
+      setFeatures(can);
       open(me.user.id);
       setLoad({ state: "ready", me, role: chosen.role });
     })().catch(async (e: unknown) => {
@@ -246,6 +253,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       if (!live) return;
       if (chosen === undefined) return setLoad({ state: "failed", message: (e as Error).message });
       api.useWorkspace(chosen.id);
+      setFeatures(saved.features ?? []);
       setLoad({ state: "ready", me: { user: saved.user, workspace: { id: chosen.id, name: chosen.name } }, role: chosen.role, offline: true });
     });
     return () => {
@@ -259,7 +267,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     if (rows === null || userId === null || workspaceId === null) return;
     let live = true;
     const read = async () => {
-      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told, toldElsewhere] = await Promise.all([
+      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told, toldElsewhere, starred] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
         rows.people(workspaceId),
@@ -272,6 +280,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         rows.commentable(workspaceId),
         rows.notifications(workspaceId),
         rows.elsewhere(workspaceId),
+        rows.favorites(workspaceId),
       ]);
       if (!live) return;
       const current = all.find((w) => w.id === workspaceId);
@@ -281,6 +290,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       setMembers(everyone);
       setNotifications(told);
       setElsewhere(toldElsewhere);
+      setFavorites(starred);
       setPages(list);
       setPrivatePages(mine);
       setWorkspaces(all);
@@ -474,6 +484,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setMembers([]);
     setNotifications([]);
     setElsewhere(ELSEWHERE_DEFAULT);
+    setFavorites([]);
     setTrash(null);
     setMember(true);
     api.useWorkspace(to.id);
@@ -664,6 +675,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             </span>
           )}
         </a>
+        <Favorites
+          favorites={favorites}
+          selected={selected}
+          hrefOf={pagePath}
+          onOpen={(id) => navigate(pagePath(id))}
+          onRemove={(id) => act(async () => void (await rows?.favoriteWrites.remove(load.me.user.id, id)))()}
+          onMove={(id, before) => act(async () => void (await rows?.favoriteWrites.move(load.me.user.id, load.me.workspace.id, id, before)))()}
+        />
         {writer ? (
           <div className="new-buttons">
             <button type="button" onClick={newPage(null)}>
@@ -936,6 +955,15 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                   ),
                 }
               : {})}
+            {...(features.includes("favorites")
+              ? {
+                  favorite: {
+                    on: favorites.some((f) => f.id === open.id),
+                    set: (on: boolean) =>
+                      act(async () => void (await (on ? rows?.favoriteWrites.add(load.me.user.id, load.me.workspace.id, open.id) : rows?.favoriteWrites.remove(load.me.user.id, open.id))))(),
+                  },
+                }
+              : {})}
             {...(writer && open !== openPrivate && open.kind !== "row"
               ? {
                   onShare: () => {
@@ -1114,13 +1142,15 @@ type PageViewProps = {
   comments?: PageComments;
   /** The page's old versions (M5 PR 4); absent where this person can't edit the page or there's no server to ask. */
   history?: HistoryApi;
+  /** The reader's star on this page (M1b PR 1); absent where the server doesn't take one. */
+  favorite?: { on: boolean; set: (on: boolean) => void };
   onRename: (title: string) => void;
   onTrash: () => void;
 };
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
 type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
-function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, target = null }: PageViewProps) {
+function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, target = null }: PageViewProps) {
   // The history panel, and the version shown in the page's place.
   const [inHistory, setInHistory] = useState(false);
   const [version, setVersion] = useState<VersionBody | null>(null);
@@ -1173,6 +1203,11 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
     <article className="page-view">
       <header>
         <input className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} readOnly={!writer} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
+        {favorite === undefined ? null : (
+          <button type="button" className="link star" aria-pressed={favorite.on} aria-label="Favorite" title={favorite.on ? "Remove from Favorites" : "Add to Favorites"} onClick={() => favorite.set(!favorite.on)}>
+            {favorite.on ? "★" : "☆"}
+          </button>
+        )}
         {history === undefined || comments === undefined || creating ? null : (
           <button
             type="button"

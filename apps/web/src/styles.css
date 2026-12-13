@@ -82,6 +82,16 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .sidebar .private h2 .add { visibility: visible; }
 .sidebar .private > ul { padding: 0; }
 .sidebar .private .hint { margin: 0; font-size: 12px; color: var(--muted); }
+/* Favorites and the star (M1b PR 1). */
+.sidebar .favorites h2 { display: flex; align-items: center; justify-content: space-between; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 4px; }
+.sidebar .favorites h2 button { font-size: 12px; text-transform: none; letter-spacing: 0; font-weight: 400; }
+.sidebar .favorites > ul { padding: 0; }
+.sidebar .favorites .row { min-width: 0; }
+.sidebar .favorites .edit { display: flex; flex: none; }
+.sidebar .favorites .edit button { background: none; border: 0; padding: 4px 6px; color: var(--muted); cursor: pointer; }
+.sidebar .favorites .edit button:disabled { opacity: 0.35; cursor: default; }
+.page-view .star { font-size: 18px; line-height: 1; }
+.page-view .star[aria-pressed="true"] { color: var(--accent); }
 .sidebar .shared h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 8px 0 4px; }
 .sidebar .shared .hint { margin: 0; font-size: 12px; color: var(--muted); }
 .sidebar .trash .tag { font-size: 11px; color: var(--muted); }

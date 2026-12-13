@@ -11,6 +11,7 @@ const SYNCED = [
   "app.comment_thread",
   "app.database_property",
   "app.database_view",
+  "app.favorite",
   "app.formula_definition",
   "app.formula_graph_status",
   "app.guest_comment",

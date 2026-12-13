@@ -90,6 +90,8 @@ export const TABLES = {
   // What the reader chose about a workspace's notifications (M5 PRs 3 and 5), by `user:workspace`; no row, or no
   // value, is on.
   notification_setting: { workspace_id: column.text, email: column.integer, slack: column.integer },
+  // The pages the reader starred (M1b PR 1), by `user:page`.
+  favorite: { workspace_id: column.text, page_id: column.text, sort_key: column.text },
 } as const;
 
 /**
@@ -142,6 +144,7 @@ const OPTIONS = {
   comment: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_thread: ["thread_id", "created_at"], by_page: ["page_id"] } },
   notification: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "created_at"] } },
   notification_setting: { trackMetadata: true, ignoreEmptyUpdates: true },
+  favorite: { trackMetadata: true, ignoreEmptyUpdates: true, indexes: { by_workspace: ["workspace_id", "sort_key"] } },
   unsaved: { localOnly: true },
   formula_chain: { localOnly: true },
 } as const;

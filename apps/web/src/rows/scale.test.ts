@@ -1,5 +1,6 @@
 import type { PowerSyncDatabase } from "@powersync/node";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { FAVORITES_SQL } from "./favorites.ts";
 import * as queries from "./queries.ts";
 import { queueDb } from "./queue-testing.ts";
 import { BELOW_SQL, GUEST_BELOW_SQL } from "./writes.ts";
@@ -29,7 +30,7 @@ const slowStep = (detail: string): boolean => /^SCAN ps_data__/.test(detail) || 
 const plan = (db: PowerSyncDatabase, sql: string, params: unknown[]) => db.getAll<PlanRow>(`EXPLAIN QUERY PLAN ${sql}`, params);
 
 const RECURSIVE = Object.entries(queries).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].includes("RECURSIVE"));
-const ALL: Array<[string, string]> = [...RECURSIVE, ["BELOW_SQL", BELOW_SQL], ["GUEST_BELOW_SQL", GUEST_BELOW_SQL]];
+const ALL: Array<[string, string]> = [...RECURSIVE, ["BELOW_SQL", BELOW_SQL], ["GUEST_BELOW_SQL", GUEST_BELOW_SQL], ["FAVORITES_SQL", FAVORITES_SQL]];
 const paramsOf = (sql: string) => Array.from({ length: Math.max(1, ...[...sql.matchAll(/\?(\d+)/g)].map((m) => Number(m[1]))) }, () => "w");
 
 /**
@@ -61,6 +62,8 @@ beforeAll(async () => {
     for (let c = 1; c < 1_000; c++) {
       await tx.execute("INSERT INTO guest_page (id, user_id, page_id, workspace_id, parent_id, title, sort_key) VALUES (?, 'u', ?, 'w2', 'gp0', ?, ?)", [`g${c}`, `gp${c}`, `Guest ${c}`, String(c).padStart(4, "0")]);
     }
+    // As many favorites as the server takes, the last of them under a page of the first area.
+    for (let f = 1; f <= 100; f++) await tx.execute("INSERT INTO favorite (id, workspace_id, page_id, sort_key) VALUES (?, 'w', ?, ?)", [`u:a${f}_1`, `a${f}_1`, String(f).padStart(4, "0")]);
   });
   await opened.drain();
 }, 300_000);
@@ -81,12 +84,13 @@ describe("positive", () => {
   });
 
   test("the sidebar's and Private section's queries stay fast at 10,000 pages", async () => {
-    for (const [sql, param] of [[queries.PAGES_SQL, "w"], [queries.PRIVATE_SQL, "w"], [queries.TRASH_SQL, "w"], [queries.SUBTREE_SQL, "a1"]] as const) {
+    for (const [sql, param] of [[queries.PAGES_SQL, "w"], [queries.PRIVATE_SQL, "w"], [queries.TRASH_SQL, "w"], [queries.SUBTREE_SQL, "a1"], [FAVORITES_SQL, "w"]] as const) {
       const started = performance.now();
       await db.getAll(sql, [param]);
       expect(performance.now() - started).toBeLessThan(LIMIT_MS);
     }
     expect(await db.getAll(queries.PAGES_SQL, ["w"])).toHaveLength(AREAS * (PER_AREA + 1));
+    expect(await db.getAll(FAVORITES_SQL, ["w"])).toHaveLength(100);
   }, TEST_MS);
 
   test("a subtree is found whole, for a member and for a guest", async () => {
