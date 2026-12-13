@@ -51,7 +51,7 @@ function setup(answer: (request: Request) => Response | Promise<Response>) {
   }) as unknown as typeof fetch;
   let onFetch: (event: never) => void = () => {};
   installHandlers(
-    { location: { origin: ORIGIN }, addEventListener: (type, listener) => void (type === "fetch" && (onFetch = listener)), skipWaiting: async () => {}, clients: { claim: async () => {} } },
+    { location: { origin: ORIGIN }, addEventListener: (type, listener) => void (type === "fetch" && (onFetch = listener)), skipWaiting: async () => {}, clients: { claim: async () => {}, matchAll: async () => [] }, registration: { installing: null, waiting: null } },
     { version: "v1", files: [] },
     cacheStorage,
     fetcher,

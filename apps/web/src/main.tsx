@@ -6,6 +6,7 @@ import { linkOpener } from "./links/session.ts";
 import { LINK_PATH } from "./links/token.ts";
 import "./styles.css";
 import { createApi } from "./workspace/api.ts";
+import { browserDevice, type DeviceWindow } from "./install/device.ts";
 import { indexedDbServices } from "./offline/local.ts";
 import { browserRows, sessionCheck } from "./rows/browser.ts";
 import { syncConnector, syncUrl } from "./workspace/connection.ts";
@@ -24,12 +25,15 @@ export function lazyServices<T>(make: () => T): () => T {
   return () => (made ??= make());
 }
 
+/** Made as the page loads rather than on first use: the browser says only once, early, that the app can be installed. */
+const device = lazyServices(() => browserDevice(window as unknown as DeviceWindow, safeLocalStorage()));
+
 const services = lazyServices(() => {
   const api = createApi();
   // Written out as import.meta.env so Vite replaces it at build time.
   const env = { VITE_SYNC_URL: import.meta.env.VITE_SYNC_URL as string | undefined };
   const rows = browserRows({ origin: location.origin, token: api.powersyncToken, storage: safeLocalStorage(), signedIn: sessionCheck(api.account) });
-  return { api, connect: syncConnector(syncUrl(env, location), api.syncToken).connect, rows, local: indexedDbServices };
+  return { api, connect: syncConnector(syncUrl(env, location), api.syncToken).connect, rows, local: indexedDbServices, device: device() };
 });
 
 /** A read-only link's page (M2 PR 12c): its own API calls and socket, and nothing of the workspace's. */
@@ -77,6 +81,8 @@ export function registerShell(nav: Pick<Navigator, "serviceWorker"> | undefined,
 }
 
 if (typeof document !== "undefined" && document.getElementById("root") !== null) {
+  // Never for a read-only link's page, which installs nothing.
+  if (!location.pathname.startsWith(LINK_PATH)) device();
   mount();
   registerShell(typeof navigator === "undefined" ? undefined : navigator, import.meta.env.PROD, location.pathname);
 }

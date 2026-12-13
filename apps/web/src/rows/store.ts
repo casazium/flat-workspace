@@ -45,6 +45,8 @@ export type Rows = RowReads &
   creating: () => Promise<Set<string>>;
   /** How many changes are waiting to upload. */
   unsent: () => Promise<number>;
+  /** The first of them, for the "This device" screen (M1b PR 1). */
+  waiting: () => Promise<Unsaved[]>;
   /** Changes the server refused: the "couldn't save" list. */
   unsaved: () => Promise<Unsaved[]>;
   /** Takes one entry off the "couldn't save" list. */

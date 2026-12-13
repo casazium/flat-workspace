@@ -6,7 +6,7 @@ import { ELSEWHERE_DEFAULT, type Notification } from "../rows/notifications.ts";
 import type { Favorite } from "../rows/favorites.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { DatabaseView } from "../database/DatabaseView.tsx";
 import { RowProperties } from "../database/RowProperties.tsx";
 import type { DatabaseData, RowPage } from "../rows/databases.ts";
@@ -25,6 +25,8 @@ import { memberAttachments } from "../attachments/source.ts";
 import { createImports, type Imports } from "../imports/client.ts";
 import { ImportScreen } from "../imports/ImportScreen.tsx";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
+import type { Device } from "../install/device.ts";
+import { DevicePanel, InstallSteps, UpdateNotice, type Waiting } from "./DevicePanel.tsx";
 import { Favorites } from "./Favorites.tsx";
 import { HistoryPanel, VersionView, type HistoryApi } from "./HistoryPanel.tsx";
 import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
@@ -70,6 +72,8 @@ export type WorkspaceProps = {
   /** How connecting Slack went, just back from there (M5 PR 5). */
   slackOutcome?: SlackOutcome | null;
   origin?: string;
+  /** The app on this device: installing, new versions and storage (M1b PR 1). */
+  device?: Device;
   /** Import jobs on apps/server (M4 PR 3); made from `api`'s workspace when not given. */
   imports?: Imports;
 };
@@ -97,6 +101,11 @@ export const LINKS_PATH = "/links";
 export const IMPORT_PATH = "/import";
 /** What others said to the reader (M5 PR 2). */
 export const INBOX_PATH = "/inbox";
+/** What this device keeps, and what it hasn't sent (M1b PR 1). */
+export const DEVICE_PATH = "/device";
+/** How often the text waiting to be sent is looked at again; unlike rows, nothing tells when it changes. */
+const WAITING_MS = 3_000;
+const noChanges = () => () => {};
 export function pageIdOf(path: string): string | null {
   if (!path.startsWith("/p/")) return null;
   try {
@@ -116,7 +125,11 @@ export async function reconcile(rows: Rows, local: LocalServices | undefined, us
   return purgeCopies(local, ofUserNotIn(userId, await rows.pageIds()));
 }
 
-export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, slackOutcome = null, origin = location.origin, imports: givenImports }: WorkspaceProps) {
+/** The ids of this user's pages with text on this device that the server hasn't saved. */
+const unsentPagesOf = (local: LocalServices | undefined, userId: string): string[] => (local === undefined ? [] : [...new Set(unsentOf(local, userId).map((name) => pageOfName(name)).filter((id) => id !== null))]);
+
+export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, slackOutcome = null, origin = location.origin, imports: givenImports, device }: WorkspaceProps) {
+  const deviceState = useSyncExternalStore(device?.subscribe ?? noChanges, () => device?.state() ?? null);
   const imports = useMemo(() => givenImports ?? createImports(undefined, () => api.workspace()), [givenImports, api]);
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [rows, setRows] = useState<Rows | null>(null);
@@ -337,6 +350,36 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     void rows.notificationWrites.mark(unread.map((n) => n.id), true).catch(() => unread.forEach((n) => arrived.seen.delete(n.id)));
   }, [rows, selected, hash, notifications, arrived]);
 
+  // An installed app's storage is asked to be kept once someone is signed in to it: the browser decides.
+  useEffect(() => {
+    if (ready && device?.installed === true) void device.keep();
+  }, [ready, device]);
+
+  // What hasn't reached the server, while the device's screen or the notice of a new version shows it (M1b PR 1).
+  const updated = deviceState?.update === true;
+  const watchingUnsent = path === DEVICE_PATH || updated;
+  const [waitingHere, setWaitingHere] = useState<{ changes: number; first: Unsaved[]; texts: string[] } | null>(null);
+  useEffect(() => {
+    setWaitingHere(null);
+    if (rows === null || userId === null || !watchingUnsent) return;
+    let live = true;
+    const read = () =>
+      void Promise.all([rows.unsent(), rows.waiting()]).then(
+        ([changes, first]) => {
+          if (live) setWaitingHere({ changes, first, texts: unsentPagesOf(local, userId) });
+        },
+        () => {},
+      );
+    read();
+    const off = rows.onChange(read);
+    const timer = setInterval(read, WAITING_MS);
+    return () => {
+      live = false;
+      off();
+      clearInterval(timer);
+    };
+  }, [rows, userId, local, watchingUnsent]);
+
   // The workspace's links and switch, while the links or members screen is open (M2 PR 12d).
   const linksScreen = path === LINKS_PATH || path === MEMBERS_PATH;
   useEffect(() => {
@@ -498,12 +541,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   };
   const restore = (id: string) => act(async () => void (await rows?.writes.restore(id)));
   const dismiss = (id: string) => act(async () => void (await rows?.dismiss(id)));
+  const unsentTitle = (id: string) => [...pages, ...privatePages].find((p) => p.id === id)?.title.trim() || "a page";
   // Changes still waiting to upload would go with the device's rows, so signing out asks first.
   const signOut = act(async () => {
     if (load.state === "ready") {
       const changes = (await rows?.unsent()) ?? 0;
-      const texts = local === undefined ? [] : [...new Set(unsentOf(local, load.me.user.id).map((name) => pageOfName(name)))];
-      const unsentPages = texts.map((id) => [...pages, ...privatePages].find((p) => p.id === id)?.title.trim() || "a page");
+      const unsentPages = unsentPagesOf(local, load.me.user.id).map(unsentTitle);
       if (changes > 0 || unsentPages.length > 0) return setUnsent({ changes, pages: unsentPages });
     }
     await finishSignOut();
@@ -630,10 +673,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const showingLinks = path === LINKS_PATH;
   const showingImport = path === IMPORT_PATH;
   const showingInbox = path === INBOX_PATH;
+  const showingDevice = path === DEVICE_PATH && device !== undefined;
   const unread = notifications.filter((n) => !n.read).length;
   const mark = (ids: string[], read: boolean) => act(async () => void (await rows?.notificationWrites.mark(ids, read)))();
   const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name;
   const titleOf = (id: string) => (pages.find((p) => p.id === id) ?? privatePages.find((p) => p.id === id) ?? trash?.find((p) => p.id === id))?.title;
+  const waitingNow: Waiting | null = waitingHere === null ? null : { changes: waitingHere.changes, list: waitingHere.first.map((u) => describeUnsaved(u, titleOf, nameOf)), pages: waitingHere.texts.map(unsentTitle) };
+  // What the reader was writing in a field is saved as the button takes the keyboard from it; that write goes first.
+  const reload = () => void (rows === null ? Promise.resolve(0) : rows.unsent()).catch(() => 0).then(() => device?.reload());
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
   const switcher = workspaces.length > 1 && workspaces.some((w) => w.id === load.me.workspace.id);
   return (
@@ -681,7 +728,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           hrefOf={pagePath}
           onOpen={(id) => navigate(pagePath(id))}
           onRemove={(id) => act(async () => void (await rows?.favoriteWrites.remove(load.me.user.id, id)))()}
-          onMove={(id, before) => act(async () => void (await rows?.favoriteWrites.move(load.me.user.id, load.me.workspace.id, id, before)))()}
+          onMove={(id, by) => act(async () => void (await rows?.favoriteWrites.move(load.me.user.id, load.me.workspace.id, id, by)))()}
         />
         {writer ? (
           <div className="new-buttons">
@@ -715,6 +762,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             <PageList nodes={pageTree(privatePages)} selected={selected} navigate={navigate} onAdd={(id) => newPage(id)} />
           </section>
         ) : null}
+        {deviceState?.install === "steps" && !showingDevice ? <InstallSteps onDismiss={() => device?.dismissSteps()} /> : null}
         <footer>
           <button type="button" className="link" onClick={showTrash} aria-expanded={trash !== null}>
             Trash
@@ -758,6 +806,24 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               Links
             </a>
           ) : null}
+          {deviceState?.install === "button" ? (
+            <button type="button" className="link" onClick={act(async () => void (await device?.install()))}>
+              Install
+            </button>
+          ) : null}
+          {device === undefined ? null : (
+            <a
+              href={DEVICE_PATH}
+              className="link"
+              aria-current={showingDevice ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(DEVICE_PATH);
+              }}
+            >
+              This device
+            </a>
+          )}
           <button type="button" className="link" onClick={signOut}>
             Sign out
           </button>
@@ -814,12 +880,15 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         )}
       </nav>
       <main className="main">
+        {updated ? <UpdateNotice waiting={waitingNow} onReload={reload} /> : null}
         {error === null ? null : (
           <p className="problem" role="alert">
             {error}
           </p>
         )}
-        {showingInbox ? (
+        {showingDevice && deviceState !== null ? (
+          <DevicePanel device={device} state={deviceState} waiting={waitingNow} offline={load.offline === true} />
+        ) : showingInbox ? (
           <Inbox
             notifications={notifications}
             nameOf={nameOf}

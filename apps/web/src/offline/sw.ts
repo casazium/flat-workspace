@@ -6,13 +6,25 @@
  * images on pages kept on this device show offline. A refusal deletes the kept copy, the copies are limited to
  * ATTACHMENT_BUDGET bytes (oldest go first), and the app deletes them all at sign-out and when someone else signs in
  * (attachments/cache.ts). A read-only link's viewer fetches with a token, and those requests aren't kept.
+ *
+ * A new version takes over at once, while tabs may still run the one before (M1b PR 1; decision 0072). Those tabs keep
+ * working: the files of every version a tab still runs are kept, and looked in. Only once every open tab of the app has
+ * said which version it runs are the others' files deleted, so a tab that can't answer (asleep, or from before there was
+ * an answer) costs some space and never its files.
  */
 /**
  * `shell` is the page answered for navigations when offline, and `cache` the prefix of this worker's caches. Both default
  * to the workspace app's; the import check's worker (at /check/, with its own scope) has its own, so neither deletes
  * the other's cache when it activates.
  */
-export type Manifest = { version: string; files: string[]; shell?: string; cache?: string };
+export type Manifest = {
+  version: string;
+  files: string[];
+  shell?: string;
+  cache?: string;
+  /** Keep older versions' files while a tab runs one (the app); otherwise they go as this version takes over. */
+  keep?: boolean;
+};
 export type Route = "shell" | "asset" | "attachment" | "network";
 export const CACHE_PREFIX = "fw-shell-";
 export const SHELL = "/";
@@ -24,45 +36,90 @@ const ATTACHMENT_PATH = /^\/api\/attachments\/a_[A-Za-z0-9_-]{16,64}$/;
 
 /**
  * How to answer a request: from the shell, as a precached asset, as an attachment kept for offline, or untouched.
- * `authorized`: the request carries an Authorization header (a link's viewer), so it isn't kept.
+ * `authorized`: the request carries an Authorization header (a link's viewer), so it isn't kept. Any file under `assets`
+ * is looked for in the caches, since a tab of an earlier version asks for that version's files.
  */
-export function route(url: URL, mode: string, origin: string, files: ReadonlySet<string>, authorized = false): Route {
+export function route(url: URL, mode: string, origin: string, files: ReadonlySet<string>, authorized = false, assets = "/assets/"): Route {
   if (url.origin !== origin) return "network";
   if (ATTACHMENT_PATH.test(url.pathname) && url.search === "" && !authorized) return "attachment";
   if (url.pathname.startsWith("/api/") || url.pathname === "/api" || url.pathname.startsWith("/sync")) return "network";
   if (mode === "navigate") return "shell";
-  return files.has(url.pathname) ? "asset" : "network";
+  return files.has(url.pathname) || url.pathname.startsWith(assets) ? "asset" : "network";
 }
 
 type Scope = {
   location: { origin: string };
   addEventListener(type: string, listener: (event: never) => void): void;
   skipWaiting(): Promise<void>;
-  clients: { claim(): Promise<void> };
+  clients: { claim(): Promise<void>; matchAll(options: { type: "window"; includeUncontrolled: boolean }): Promise<readonly Tab[]> };
+  registration: { installing: unknown; waiting: unknown };
 };
+type Tab = { url: string; postMessage(message: unknown, transfer: Transferable[]): void };
+type MessageEventLike = WaitEvent & { data: unknown; ports: readonly Pick<MessagePort, "postMessage">[] };
+
+/** What the app and its worker say to each other. install/updates.ts has its own copy: the worker must be one file. */
+export const ASK_VERSION = "fw:version";
+export const TIDY = "fw:tidy";
+/** How long a tab has to say which version it runs. */
+export const ANSWER_MS = 2_000;
+
+/** The version a tab runs, or null when it doesn't say. */
+function versionOf(tab: Tab, wait: number): Promise<string | null> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    const done = (version: unknown) => {
+      clearTimeout(timer);
+      port1.close();
+      resolve(typeof version === "string" ? version : null);
+    };
+    const timer = setTimeout(done, wait, null);
+    port1.onmessage = (event: MessageEvent) => done(event.data);
+    tab.postMessage(ASK_VERSION, [port2]);
+  });
+}
 type FetchEvent = { request: Request; respondWith(response: Promise<Response>): void };
 type WaitEvent = { waitUntil(work: Promise<unknown>): void };
 
 /** Wires the worker's install, activate and fetch handlers. Separate from the global, so tests can drive it. */
-export function installHandlers(scope: Scope, manifest: Manifest, cacheStorage: CacheStorage, fetcher: typeof fetch): void {
+export function installHandlers(scope: Scope, manifest: Manifest, cacheStorage: CacheStorage, fetcher: typeof fetch, answerMs = ANSWER_MS): void {
   const shell = manifest.shell ?? SHELL;
   const prefix = manifest.cache ?? CACHE_PREFIX;
   const name = `${prefix}${manifest.version}`;
   const files = new Set(manifest.files);
+  const assets = `${shell}assets/`;
+  const { origin } = scope.location;
+  // What's under assets/ is named by its content. The rest must come from the server: the browser's own copy of the page
+  // may be the version before's.
+  const fresh = (path: string) => (path.startsWith(assets) ? path : new Request(new URL(path, origin), { cache: "reload" }));
+  const olderCaches = async () => (await cacheStorage.keys()).filter((k) => k.startsWith(prefix) && k !== name);
+
+  /** Deletes the files of versions no tab runs. */
+  const tidy = async (): Promise<void> => {
+    // A newer version being fetched has a cache and no tab yet, and that worker does the tidying once it takes over.
+    const newer = () => scope.registration.installing !== null || scope.registration.waiting !== null;
+    if (newer()) return;
+    const older = await olderCaches();
+    if (older.length === 0 || newer()) return;
+    // The import check has a worker and caches of its own, and a read-only link's page loads nothing later.
+    const tabs = (await scope.clients.matchAll({ type: "window", includeUncontrolled: true })).filter((tab) => !/^\/(check|s)\//.test(new URL(tab.url).pathname));
+    const running = await Promise.all(tabs.map((tab) => versionOf(tab, answerMs)));
+    if (running.includes(null)) return;
+    await Promise.all(older.filter((k) => !running.includes(k.slice(prefix.length))).map((k) => cacheStorage.delete(k)));
+  };
   scope.addEventListener("install", (event: WaitEvent) => {
-    event.waitUntil(cacheStorage.open(name).then((cache) => cache.addAll([shell, ...manifest.files])).then(() => scope.skipWaiting()));
+    event.waitUntil(cacheStorage.open(name).then((cache) => cache.addAll([shell, ...manifest.files].map(fresh))).then(() => scope.skipWaiting()));
   });
   scope.addEventListener("activate", (event: WaitEvent) => {
-    event.waitUntil(
-      cacheStorage
-        .keys()
-        .then((keys) => Promise.all(keys.filter((k) => k.startsWith(prefix) && k !== name).map((k) => cacheStorage.delete(k))))
-        .then(() => scope.clients.claim()),
-    );
+    if (manifest.keep === true) event.waitUntil(scope.clients.claim());
+    else event.waitUntil(olderCaches().then((keys) => Promise.all(keys.map((k) => cacheStorage.delete(k)))).then(() => scope.clients.claim()));
+  });
+  scope.addEventListener("message", (event: MessageEventLike) => {
+    if (event.data === ASK_VERSION) event.ports[0]?.postMessage(manifest.version);
+    else if (event.data === TIDY && manifest.keep === true) event.waitUntil(tidy());
   });
   scope.addEventListener("fetch", (event: FetchEvent) => {
     if (event.request.method !== "GET") return;
-    const kind = route(new URL(event.request.url), event.request.mode, scope.location.origin, files, event.request.headers.has("authorization"));
+    const kind = route(new URL(event.request.url), event.request.mode, origin, files, event.request.headers.has("authorization"), assets);
     if (kind === "shell") {
       event.respondWith(fetcher(event.request).catch(async () => (await cacheStorage.match(shell, { cacheName: name, ignoreVary: true })) ?? Response.error()));
     } else if (kind === "attachment") {
@@ -70,7 +127,20 @@ export function installHandlers(scope: Scope, manifest: Manifest, cacheStorage: 
     } else if (kind === "asset") {
       // ignoreVary: servers often send "Vary: Origin", and module scripts are requested with an Origin header that the
       // install-time fetch didn't send. These files are content-hashed, so their bodies never vary.
-      event.respondWith(cacheStorage.match(event.request, { cacheName: name, ignoreVary: true }).then((hit) => hit ?? fetcher(event.request)));
+      event.respondWith(
+        (async () => {
+          const found = (cacheName: string) => cacheStorage.match(event.request, { cacheName, ignoreVary: true });
+          const hit = await found(name);
+          if (hit !== undefined) return hit;
+          if (manifest.keep === true) {
+            for (const older of await olderCaches()) {
+              const kept = await found(older);
+              if (kept !== undefined) return kept;
+            }
+          }
+          return fetcher(event.request);
+        })(),
+      );
     }
   });
 }

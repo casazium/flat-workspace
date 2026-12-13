@@ -42,8 +42,11 @@ export type FavoriteWrites = {
   /** Stars a page, last in the list; one already starred is left where it is. */
   add: (userId: string, workspaceId: string, pageId: string) => Promise<void>;
   remove: (userId: string, pageId: string) => Promise<void>;
-  /** Puts a favorite just before another, or last. */
-  move: (userId: string, workspaceId: string, pageId: string, before: string | null) => Promise<void>;
+  /**
+   * Moves a favorite one place up (-1) or down (1), past the one listed there. Worked out from the order in the database
+   * rather than the one on the screen, so pressing twice quickly moves it twice.
+   */
+  move: (userId: string, workspaceId: string, pageId: string, by: -1 | 1) => Promise<void>;
 };
 
 type Row = { id: string; pageId: string; key: string };
@@ -62,15 +65,16 @@ export function favoriteWrites(db: WriteDb, { now = Date.now, newId = randomId }
         await tx.execute("INSERT INTO favorite (id, workspace_id, page_id, sort_key, _metadata) VALUES (?, ?, ?, ?, ?)", [id, workspaceId, pageId, keyAfter(rows.at(-1)?.key ?? null), stamp()]);
       }),
     remove: (userId, pageId) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE favorite SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), `${userId}:${pageId}`]))),
-    move: (userId, workspaceId, pageId, before) =>
+    move: (userId, workspaceId, pageId, by) =>
       db.writeTransaction(async (tx) => {
         const rows = await all(tx, workspaceId);
         const moved = rows.find((r) => r.id === `${userId}:${pageId}`);
-        if (moved === undefined || before === pageId) return;
+        const listed = (await tx.getAll<{ id: string }>(FAVORITES_SQL, [workspaceId])).map((f) => f.id);
+        const from = listed.indexOf(pageId);
+        const past = from === -1 ? undefined : listed[from + by];
+        if (moved === undefined || past === undefined) return;
         const rest = rows.filter((r) => r !== moved);
-        const at = before === null ? rest.length : rest.findIndex((r) => r.pageId === before);
-        // The one to go before has gone meanwhile.
-        if (at === -1) return;
+        const at = rest.findIndex((r) => r.pageId === past) + (by === 1 ? 1 : 0);
         let key: string;
         try {
           key = keyBetween(rest[at - 1]?.key ?? null, rest[at]?.key ?? null);

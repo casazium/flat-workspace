@@ -1,6 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
-import { precache } from "./src/offline/precache.ts";
+import { precache, servedAsDeployed } from "./src/offline/precache.ts";
 
 // The web app. No analytics and no third-party requests. In development, /api goes to apps/server (:4323) and /sync to
 // apps/sync (:4322), so the session cookie and the page-body socket stay same-origin under the page's CSP. /powersync/
@@ -13,7 +13,7 @@ const proxy = {
   "^/powersync/": { target: powersync, ws: true, rewrite: (path: string) => path.replace(/^\/powersync/, "") },
 };
 export default defineConfig({
-  plugins: [react(), precache()],
+  plugins: [react(), precache(), servedAsDeployed()],
   // PowerSync's SQLite loads its WebAssembly and workers by URL; pre-bundling them breaks those URLs (M2 PR 10a).
   optimizeDeps: { exclude: ["@journeyapps/wa-sqlite", "@powersync/web"] },
   worker: { format: "es" },

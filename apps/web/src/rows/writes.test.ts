@@ -2,7 +2,7 @@ import type { PowerSyncDatabase } from "@powersync/node";
 import { FIRST_KEY } from "@workspace/schema/order";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { queueDb } from "./queue-testing.ts";
-import { dismissUnsaved, memberWrites, metadata, pageWrites, randomId, readQueue, recordUnsaved, shareId, shareWrites, type Unsaved } from "./writes.ts";
+import { dismissUnsaved, memberWrites, metadata, pageWrites, randomId, readQueue, recordUnsaved, shareId, shareWrites, WAITING_MAX, type Unsaved } from "./writes.ts";
 
 /** Page writes on PowerSync's real queue (M2 PR 10b): what each write queues, with what metadata, and nothing else. */
 let q: Awaited<ReturnType<typeof queueDb>>;
@@ -128,6 +128,25 @@ describe("positive, members (M2 PR 11a)", () => {
     expect((out[0]!.metadata as { opId: string }).opId).not.toBe((out[1]!.metadata as { opId: string }).opId);
     // The device shows each change at once; the server's answer replaces it at the next sync.
     expect(await db.getAll("SELECT id, role FROM workspace_member ORDER BY id")).toEqual([{ id: "u_2:w_1", role: "admin" }]);
+  });
+});
+
+describe("positive, what is waiting (M1b PR 1)", () => {
+  it("lists the first changes in the upload queue as the couldn't-save list has them, named, and counts them all", async () => {
+    await db.execute("INSERT INTO page (id, workspace_id, title, sort_key, _metadata) VALUES ('p_w', 'w', 'One', 'a', '{}')");
+    await db.execute("UPDATE page SET title = 'Two', _metadata = '{}' WHERE id = 'p_w'");
+    await db.execute("INSERT INTO row_values (id, workspace_id, cells, _metadata) VALUES ('p_w', 'w', '{}', '{}')");
+    await db.execute("UPDATE page SET _deleted = TRUE, _metadata = '{}' WHERE id = 'p_w'");
+    const [made, renamed, cells, gone] = await queue().waiting();
+    expect(made).toMatchObject({ table: "page", rowId: "p_w", op: "PUT", data: { title: "One" }, status: "waiting", reason: null });
+    expect(renamed).toMatchObject({ op: "PATCH", data: { title: "Two" } });
+    expect(cells).toMatchObject({ table: "row_values", op: "PUT" });
+    expect(cells!.name).toBeUndefined();
+    expect(gone).toMatchObject({ op: "DELETE", data: {} });
+    for (let i = 0; i < WAITING_MAX; i++) await db.execute("INSERT INTO page (id, workspace_id, title, sort_key, _metadata) VALUES (?, 'w', 'More', 'a', '{}')", [`p_w${i}`]);
+    expect(await queue().waiting()).toHaveLength(WAITING_MAX);
+    expect((await queue().waiting())[0]!.data["title"]).toBe("One");
+    expect(await queue().unsent()).toBe(WAITING_MAX + 4);
   });
 });
 

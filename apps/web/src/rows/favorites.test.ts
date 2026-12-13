@@ -14,7 +14,8 @@ const page = (rows: FakeRows, id: string, over: Record<string, string | null> = 
   rows.put("page", { id, workspace_id: "w_1", parent_id: null, scope: "workspace", kind: "page", title: `T ${id}`, icon: null, trashed_at: null, ...over });
 const star = (rows: FakeRows, id: string, key: string, workspace = "w_1") => rows.put("favorite", { id: `u:${id}`, workspace_id: workspace, page_id: id, sort_key: key });
 const listed = async (rows: FakeRows) => (await rows.favorites("w_1")).map((f) => f.id).join(" ");
-const move = (rows: FakeRows, id: string, before: string | null) => rows.favoriteWrites.move("u", "w_1", id, before);
+const [UP, DOWN] = [-1, 1] as const;
+const move = (rows: FakeRows, id: string, by: -1 | 1) => rows.favoriteWrites.move("u", "w_1", id, by);
 
 describe("positive", () => {
   it("lists a workspace's starred pages in order, with their titles, icons and kinds", async () => {
@@ -32,21 +33,21 @@ describe("positive", () => {
     ]);
   });
 
-  it("adds at the end, moves up, down and last, and removes, one change queued for each", async () => {
+  it("adds at the end, moves up and down, and removes, one change queued for each", async () => {
     const rows = setup("a", "b", "c");
     for (const id of ["a", "b", "c"]) await rows.favoriteWrites.add("u", "w_1", id);
     expect(await listed(rows)).toBe("a b c");
-    await move(rows, "c", "a");
-    expect(await listed(rows)).toBe("c a b");
-    await move(rows, "c", "b");
+    await move(rows, "c", UP);
     expect(await listed(rows)).toBe("a c b");
-    await move(rows, "a", null);
+    await move(rows, "a", DOWN);
+    expect(await listed(rows)).toBe("c a b");
+    await move(rows, "a", DOWN);
     expect(await listed(rows)).toBe("c b a");
     await rows.favoriteWrites.remove("u", "b");
     expect(await listed(rows)).toBe("c a");
     expect(rows.queue).toEqual([
       ...["a", "b", "c"].map((id) => ({ op: "PUT", table: "favorite", id: `u:${id}` })),
-      ...["c", "c", "a"].map((id) => ({ op: "PATCH", table: "favorite", id: `u:${id}` })),
+      ...["c", "a", "a"].map((id) => ({ op: "PATCH", table: "favorite", id: `u:${id}` })),
       { op: "DELETE", table: "favorite", id: "u:b" },
     ]);
   });
@@ -66,11 +67,12 @@ describe("positive", () => {
     try {
       let n = 0;
       const writes = favoriteWrites({ writeTransaction: (work) => db.writeTransaction(work) }, { now: () => 5, newId: (p) => `${p}_${++n}` });
+      for (const id of ["a", "b"]) await db.execute("INSERT INTO page (id, workspace_id, title, _metadata) VALUES (?, 'w_1', ?, '{}')", [id, id]);
       await writes.add("u", "w_1", "a");
       await writes.add("u", "w_1", "b");
-      await writes.move("u", "w_1", "b", "a");
+      await writes.move("u", "w_1", "b", -1);
       await writes.remove("u", "a");
-      const queue = (await db.getAll<{ data: string }>("SELECT data FROM ps_crud ORDER BY id")).map((r) => JSON.parse(r.data) as Record<string, unknown>);
+      const queue = (await db.getAll<{ data: string }>("SELECT data FROM ps_crud WHERE json_extract(data, '$.type') = 'favorite' ORDER BY id")).map((r) => JSON.parse(r.data) as Record<string, unknown>);
       expect(queue.map((q) => [q["op"], q["type"], q["id"], q["data"], (JSON.parse(String(q["metadata"])) as { opId: string }).opId])).toEqual([
         ["PUT", "favorite", "u:a", { workspace_id: "w_1", page_id: "a", sort_key: "a0000" }, "o_1"],
         ["PUT", "favorite", "u:b", { workspace_id: "w_1", page_id: "b", sort_key: "a0001" }, "o_2"],
@@ -103,9 +105,9 @@ describe("negative", () => {
     for (const id of ["a", "b"]) star(rows, id, `${id}1`);
     await rows.favoriteWrites.add("u", "w_1", "a");
     await rows.favoriteWrites.remove("u", "nope");
-    await move(rows, "nope", "a");
-    await move(rows, "a", "a");
-    await move(rows, "a", "nope");
+    await move(rows, "nope", UP);
+    await move(rows, "a", UP);
+    await move(rows, "b", DOWN);
     expect(rows.queue).toEqual([]);
     expect(await listed(rows)).toBe("a b");
   });
@@ -118,12 +120,20 @@ describe("edge cases", () => {
     for (const id of ["a", "b", "h"]) star(rows, id, "a0000");
     star(rows, "c", "a0001");
     expect(await listed(rows)).toBe("a b c");
-    await move(rows, "c", "b");
+    // Past the one above it that is listed, not only past the hidden one.
+    await move(rows, "c", UP);
     expect(await listed(rows)).toBe("a c b");
     page(rows, "h");
     expect(await listed(rows)).toBe("a c b h");
-    await move(rows, "h", "a");
+    for (let i = 0; i < 3; i++) await move(rows, "h", UP);
     expect(await listed(rows)).toBe("h a c b");
+  });
+
+  it("moves as many places as it's asked to, all at once", async () => {
+    const rows = setup("a", "b", "c", "d");
+    for (const id of ["a", "b", "c", "d"]) await rows.favoriteWrites.add("u", "w_1", id);
+    await Promise.all([move(rows, "d", UP), move(rows, "d", UP), move(rows, "d", UP), move(rows, "d", UP)]);
+    expect(await listed(rows)).toBe("d a b c");
   });
 
   it("keeps an order after many moves into the same place", async () => {
@@ -131,7 +141,7 @@ describe("edge cases", () => {
     for (const id of ["a", "b", "c"]) await rows.favoriteWrites.add("u", "w_1", id);
     // Always between the first and the second: the keys grow until there is no room, and then start again.
     for (let i = 0, order = ["a", "b", "c"]; i < 500; i++) {
-      await move(rows, order[2]!, order[1]!);
+      await move(rows, order[2]!, UP);
       order = [order[0]!, order[2]!, order[1]!];
       if (i % 50 === 0 || i === 499) expect(await listed(rows)).toBe(order.join(" "));
     }

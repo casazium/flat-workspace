@@ -12,8 +12,8 @@ export type FavoritesProps = {
   hrefOf: (id: string) => string;
   onOpen: (id: string) => void;
   onRemove: (id: string) => void;
-  /** Puts one before another, or last for null. */
-  onMove: (id: string, before: string | null) => void;
+  /** One place up (-1) or down (1). */
+  onMove: (id: string, by: -1 | 1) => void;
 };
 
 export function Favorites({ favorites, selected, hrefOf, onOpen, onRemove, onMove }: FavoritesProps) {
@@ -26,6 +26,10 @@ export function Favorites({ favorites, selected, hrefOf, onOpen, onRemove, onMov
     const to = focus.current;
     if (to === null) return;
     focus.current = null;
+    if ("id" in to) {
+      const index = favorites.findIndex((f) => f.id === to.id);
+      if (index !== -1) setSaid(`${pageTitle(favorites[index]!)}: ${index + 1} of ${favorites.length}`);
+    }
     const rowOf = (id: string) => [...(list.current?.children ?? [])].find((li) => (li as HTMLElement).dataset["page"] === id);
     const pick = (row: Element | undefined, ...whats: string[]) => whats.map((what) => row?.querySelector<HTMLButtonElement>(`button.${what}:not(:disabled)`)).find((b) => b !== null && b !== undefined);
     const button = "next" in to ? pick(list.current?.children[Math.min(to.next, favorites.length - 1)], "off") : pick(rowOf(to.id), to.what, to.what === "up" ? "down" : "up", "off");
@@ -33,10 +37,9 @@ export function Favorites({ favorites, selected, hrefOf, onOpen, onRemove, onMov
   }, [favorites]);
   if (favorites.length === 0) return null;
   const move = (index: number, by: -1 | 1) => {
-    const it = favorites[index]!;
-    focus.current = { id: it.id, what: by < 0 ? "up" : "down" };
-    setSaid(`${pageTitle(it)}: ${index + by + 1} of ${favorites.length}`);
-    onMove(it.id, (by < 0 ? favorites[index - 1] : favorites[index + 2])?.id ?? null);
+    const { id } = favorites[index]!;
+    focus.current = { id, what: by < 0 ? "up" : "down" };
+    onMove(id, by);
   };
   return (
     <section className="favorites" aria-label="Favorites">
