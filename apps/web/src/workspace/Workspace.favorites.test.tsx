@@ -180,9 +180,19 @@ describe("edge cases, the keyboard", () => {
     press("Remove Alpha from Favorites");
     await waitFor(() => expect(screen.queryByRole("region", { name: "Favorites" })).toBeNull());
     expect(document.activeElement?.textContent).toBe("Alpha removed from Favorites");
+    // What is said the moment the list is back, before anything else runs.
+    const first = new Promise<string | null>((resolve) => {
+      const watch = new MutationObserver(() => {
+        const region = screen.queryByRole("region", { name: "Favorites" });
+        if (region === null) return;
+        watch.disconnect();
+        resolve(within(region).getByRole("status").textContent);
+      });
+      watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
     star(device, "p_b");
+    expect(await first).toBe("");
     await waitFor(() => expect(names()).toEqual(["🐝Beta"]));
-    expect(list().getByRole("status").textContent).toBe("");
     expect(list().getByRole("button", { name: "Edit favorites" })).toBeTruthy();
   });
 });

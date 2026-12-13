@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Favorite } from "../rows/favorites.ts";
 import { pageTitle } from "./tree.ts";
 
@@ -47,8 +47,8 @@ export function Favorites({ favorites, selected, hrefOf, onOpen, onRemove, onMov
     const pick = (...whats: string[]) => whats.map((what) => row?.querySelector<HTMLElement>(`button.${what}:not(:disabled)`)).find((b) => b !== null && b !== undefined);
     (pick(p.what, p.what === "up" ? "down" : "up", "off") ?? status.current)?.focus();
   }, [favorites]);
-  // The next star starts the list afresh.
-  useEffect(() => {
+  // The next star starts the list afresh, before it is drawn: what was said about the last one is never seen again.
+  useLayoutEffect(() => {
     if (empty) setEditing(false);
     else setSaid("");
   }, [empty]);
