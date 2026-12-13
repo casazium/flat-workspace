@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { cellsOf, grid, one, pageLinks, sidebar, tableWithStatus } from "./databases.ts";
-import { closeContexts, networkSwitch, newWorkspace, signIn } from "./helpers.ts";
+import { closeContexts, networkSwitch, newWorkspace, signIn, openSidebar } from "./helpers.ts";
 
 /**
  * Databases on the whole stack (M3 PR 3): a table made in the sidebar, its rows and cells reaching apps/server and
@@ -27,7 +27,7 @@ test.describe("positive", () => {
     // The other member sees the database, not its rows, in the sidebar, and the same cell in the table.
     await expect(sidebar(b.page).getByRole("link", { name: /Untitled/ })).toBeVisible({ timeout: 30_000 });
     await expect(pageLinks(b.page)).toHaveCount(1);
-    await sidebar(b.page).getByRole("link", { name: /Untitled/ }).click();
+    await (await openSidebar(b.page)).getByRole("link", { name: /Untitled/ }).click();
     await expect(grid(b.page).getByRole("gridcell", { name: "Status, First" })).toHaveText("Doing", { timeout: 30_000 });
     // Opening the row shows its properties above its page.
     await grid(b.page).getByRole("rowheader").hover();

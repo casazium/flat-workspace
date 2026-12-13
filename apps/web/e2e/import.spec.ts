@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeZip } from "@workspace/import/testing/zip";
 import { grid, one, sidebar } from "./databases.ts";
-import { closeContexts, editor, newWorkspace, signIn } from "./helpers.ts";
+import { closeContexts, editor, newWorkspace, signIn, openSidebar } from "./helpers.ts";
 
 /**
  * The import screen on the whole stack (M4 PR 3; decision 0062): a ZIP uploaded, read and previewed, a column read the
@@ -26,7 +26,7 @@ const EXPORT = Buffer.from(
 );
 
 const openImport = async (page: Page) => {
-  await sidebar(page).getByRole("link", { name: "Import" }).click();
+  await (await openSidebar(page)).getByRole("link", { name: "Import" }).click();
   await page.getByRole("heading", { name: "Import" }).waitFor();
 };
 const progress = (page: Page) => page.getByTestId("import-progress");
@@ -60,7 +60,7 @@ test.describe("positive", () => {
     const image = editor(page).locator("img");
     await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth), { timeout: 30_000 }).toBe(1);
 
-    await sidebar(page).getByRole("link", { name: "costs" }).click();
+    await (await openSidebar(page)).getByRole("link", { name: "costs" }).click();
     await expect(grid(page).getByRole("gridcell", { name: "Price, Tea" })).toHaveText("1,234.5", { timeout: 30_000 });
     await expect(grid(page).getByRole("gridcell", { name: "Paid, Tea" })).toHaveText("Dec 25, 2024");
     await expect(grid(page).getByRole("gridcell", { name: "Price, Cake" })).toHaveText("");
@@ -92,7 +92,7 @@ test.describe("positive", () => {
     // The plan open in another tab while the export is imported again.
     const reader = await context.newPage();
     await reader.goto("/");
-    await sidebar(reader).getByRole("link", { name: "Plan" }).click();
+    await (await openSidebar(reader)).getByRole("link", { name: "Plan" }).click();
     await expect(editor(reader)).toContainText("ship it", { timeout: 30_000 });
 
     await page.getByRole("button", { name: "Import another export" }).click();
@@ -103,7 +103,7 @@ test.describe("positive", () => {
     await expect(page.getByTestId("import-updated")).toHaveText("Updated 1 page and 1 row; 2 unchanged.", { timeout: 60_000 });
     await expect(editor(reader)).toContainText("ship it twice", { timeout: 30_000 });
 
-    await sidebar(page).getByRole("link", { name: "costs" }).click();
+    await (await openSidebar(page)).getByRole("link", { name: "costs" }).click();
     await expect(grid(page).getByRole("gridcell", { name: "Price, Tea" })).toHaveText("2,000", { timeout: 30_000 });
     await expect(grid(page).getByRole("gridcell", { name: "Price, Pie" })).toHaveText("3");
     await expect(grid(page).getByRole("gridcell", { name: "Paid, Pie" })).toHaveText("Feb 3, 2024");
@@ -127,11 +127,11 @@ test.describe("positive", () => {
     await expect(folder.getByRole("radio", { name: /^a database/ })).toBeChecked();
     await page.getByRole("button", { name: "Start the import" }).click();
     await expect(page.getByTestId("import-made")).toHaveText("Added 1 page, 1 database with 2 rows and 0 files.", { timeout: 60_000 });
-    await sidebar(page).getByRole("link", { name: "Books" }).click();
+    await (await openSidebar(page)).getByRole("link", { name: "Books" }).click();
     await expect(grid(page).getByRole("gridcell", { name: "author, Dune" })).toHaveText("Herbert", { timeout: 30_000 });
 
     // Notes edited here, then the export changes it too.
-    await sidebar(page).getByRole("link", { name: "Notes" }).click();
+    await (await openSidebar(page)).getByRole("link", { name: "Notes" }).click();
     await editor(page).getByText("First.").click();
     await page.keyboard.press("End");
     await page.keyboard.type(" Mine.");
@@ -154,11 +154,11 @@ test.describe("positive", () => {
     await expect(page.getByTestId("import-updated")).toHaveText("Updated 1 row; 1 unchanged.", { timeout: 60_000 });
     await expect(page.getByTestId("import-made")).toHaveText(/^Added 1 page,/);
 
-    await sidebar(page).getByRole("link", { name: "Notes (imported again)" }).click();
+    await (await openSidebar(page)).getByRole("link", { name: "Notes (imported again)" }).click();
     await expect(editor(page)).toContainText("Second.", { timeout: 30_000 });
-    await sidebar(page).getByRole("link", { name: "Notes", exact: true }).click();
+    await (await openSidebar(page)).getByRole("link", { name: "Notes", exact: true }).click();
     await expect(editor(page)).toContainText("First. Mine.", { timeout: 30_000 });
-    await sidebar(page).getByRole("link", { name: "Books" }).click();
+    await (await openSidebar(page)).getByRole("link", { name: "Books" }).click();
     await expect(grid(page).getByRole("gridcell", { name: "author, Dune" })).toHaveText("F. Herbert", { timeout: 30_000 });
   });
 });

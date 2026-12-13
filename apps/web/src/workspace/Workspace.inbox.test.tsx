@@ -123,6 +123,27 @@ describe("positive", () => {
     expect(screen.queryByText("Why?")).toBeNull();
   });
 
+  it("says who isn't told inside the comment sheet on a phone, where the comment was written (M1b PR 5)", async () => {
+    vi.spyOn(window, "matchMedia").mockImplementation(() => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
+    const { device, connector } = await setup("/p/p_a");
+    thread(device);
+    await bodyArrives(connector);
+    fireEvent.click(screen.getByRole("button", { name: "Comments" }));
+    const sheet = document.getElementById("page-sheet")!;
+    const box = (await within(sheet).findByLabelText("Reply")) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "@gu", selectionStart: 3, selectionEnd: 3 } });
+    fireEvent.click(await screen.findByRole("option", { name: "Gus" }));
+    fireEvent.submit(box.closest("form")!);
+    const told = await screen.findByRole("status", { name: "People who aren't told" });
+    expect(sheet.contains(told)).toBe(true);
+    expect(screen.getAllByRole("status", { name: "People who aren't told" })).toHaveLength(1);
+    // With the sheet closed, it's said on the page, as for a mention typed in the page itself.
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    const onPage = screen.getByRole("status", { name: "People who aren't told" });
+    expect(sheet.contains(onPage)).toBe(false);
+    expect(onPage.textContent).toContain("Gus can't see this page");
+  });
+
   it("says when someone a comment mentions isn't told, until the page is shared with them", async () => {
     const { device, connector } = await setup("/p/p_a");
     thread(device);

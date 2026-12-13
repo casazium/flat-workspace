@@ -1,6 +1,6 @@
 import { acceptLinkOffer, linkOffer, type LinkOffer } from "@workspace/editor/tiptap";
 import { useEffect, useState } from "react";
-import { placeAt } from "./menuPlace.ts";
+import { placeAt, useSeen } from "./menuPlace.ts";
 
 type Editor = Parameters<typeof acceptLinkOffer>[0];
 
@@ -26,6 +26,7 @@ export function LinkOfferButton({ editor }: { editor: Editor }) {
     window.addEventListener("scroll", follow, true);
     return () => window.removeEventListener("scroll", follow, true);
   }, [offer]);
+  useSeen();
   const shortcut = mac() ? "⌘Enter" : "Ctrl+Enter";
   return (
     <>

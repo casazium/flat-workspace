@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newWorkspace, notificationMail, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, newWorkspace, notificationMail, saved, signIn, type, openSidebar } from "./helpers.ts";
 import { inviteFrom, query, sidebar, titledPage, visit } from "./sharing.ts";
 import { SLACK_STAND_IN, type SentToSlack } from "./slack-stand-in.ts";
 
@@ -29,7 +29,7 @@ async function ownerAndMel(browser: Parameters<typeof signIn>[0]) {
   return { workspaceId, owner, mel, planId };
 }
 async function connect(page: Page): Promise<string> {
-  await sidebar(page).getByRole("link", { name: "Members" }).click();
+  await (await openSidebar(page)).getByRole("link", { name: "Members" }).click();
   await slack(page).getByRole("button", { name: "Connect Slack" }).click();
   const team = /Team \d+/.exec((await page.getByRole("heading", { name: /^Let this app into/ }).textContent())!)![0];
   await page.getByRole("link", { name: "Allow" }).click();
@@ -42,7 +42,7 @@ test.afterEach(closeContexts);
 test.describe("positive", () => {
   test("an owner connects Slack; a mention left unread reaches its person there once, its link opens the page, and they can turn it off", async ({ browser }) => {
     const { workspaceId, owner, mel, planId } = await ownerAndMel(browser);
-    await sidebar(mel.page).getByRole("link", { name: /^Inbox/ }).click();
+    await (await openSidebar(mel.page)).getByRole("link", { name: /^Inbox/ }).click();
     await expect(mel.page.getByRole("checkbox", { name: /Email me/ })).toBeVisible();
     await expect(choice(mel.page)).toHaveCount(0);
     const team = await connect(owner.page);
@@ -72,7 +72,7 @@ test.describe("positive", () => {
     await expect(sidebar(mel.page).getByRole("link", { name: /^Inbox/ })).toHaveText("Inbox", { timeout: 30_000 });
 
     // Off for Mel: the next one is emailed and not sent to Slack.
-    await sidebar(mel.page).getByRole("link", { name: /^Inbox/ }).click();
+    await (await openSidebar(mel.page)).getByRole("link", { name: /^Inbox/ }).click();
     await choice(mel.page).click();
     await expect(choice(mel.page)).not.toBeChecked();
     await expect.poll(() => query("SELECT 1 FROM app.notification_setting WHERE workspace_id = $1 AND NOT slack AND email", [workspaceId]), { timeout: 30_000 }).toHaveLength(1);
@@ -87,7 +87,7 @@ test.describe("positive", () => {
 test.describe("negative", () => {
   test("turning it down in Slack connects nothing, and a member isn't offered it", async ({ browser }) => {
     const { workspaceId, owner, mel } = await ownerAndMel(browser);
-    await sidebar(owner.page).getByRole("link", { name: "Members" }).click();
+    await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
     await slack(owner.page).getByRole("button", { name: "Connect Slack" }).click();
     await owner.page.getByRole("link", { name: "Cancel" }).click();
     await expect(slack(owner.page).getByRole("status")).toContainText("turned down", { timeout: 30_000 });
@@ -101,7 +101,7 @@ test.describe("negative", () => {
 test.describe("edge cases", () => {
   test("removed from Slack, it says so and can be connected again; disconnected, the choice goes from everyone's inbox", async ({ browser }) => {
     const { workspaceId, owner, mel, planId } = await ownerAndMel(browser);
-    await sidebar(mel.page).getByRole("link", { name: /^Inbox/ }).click();
+    await (await openSidebar(mel.page)).getByRole("link", { name: /^Inbox/ }).click();
     const team = await connect(owner.page);
     await expect(choice(mel.page)).toBeVisible({ timeout: 30_000 });
     await connectedLongAgo(workspaceId);

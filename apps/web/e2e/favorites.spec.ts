@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, newContext, newWorkspace, signIn, signInWithCode } from "./helpers.ts";
+import { closeContexts, newContext, newWorkspace, signIn, signInWithCode, openSidebar, phone as atPhoneSize, webkit } from "./helpers.ts";
 import { ownerAndGuest, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -31,12 +31,18 @@ test.describe("positive", () => {
     await phone.goto("/");
     await signInWithCode(phone, ada.email);
     await inList(phone, "Alpha", "Beta", "Gamma");
+    await openSidebar(ada.page);
     await list(ada.page).getByRole("button", { name: "Edit favorites" }).click();
-    await list(ada.page).getByRole("button", { name: "Move Gamma up" }).click();
+    // In WebKit at a phone's size a tap leaves no button focused, as on iOS, so nothing is there to keep focus for the
+    // Enter below; there it's done as a keyboard would, from the button focused.
+    const up = list(ada.page).getByRole("button", { name: "Move Gamma up" });
+    if (atPhoneSize() && webkit()) await up.press("Enter");
+    else await up.click();
     await expect(list(ada.page).getByRole("button", { name: "Move Gamma up" })).toBeFocused();
     await ada.page.keyboard.press("Enter");
     await inList(ada.page, "Gamma", "Alpha", "Beta");
     await inList(phone, "Gamma", "Alpha", "Beta");
+    await openSidebar(phone);
     await list(phone).getByRole("link", { name: "Alpha" }).click();
     await expect(phone.getByLabel("Page title")).toHaveValue("Alpha");
     await star(phone).click();
@@ -54,7 +60,7 @@ test.describe("negative", () => {
   test("a guest who loses a page loses it from their favorites, and it isn't back when it's shared again", async ({ browser }) => {
     const { workspaceId, owner, gus, planId } = await ownerAndGuest(browser);
     const dialog = await shareWithGus(owner.page, "view");
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await star(gus.page).click();
     await inList(gus.page, "Plan");
     await expect.poll(() => stored(workspaceId)).toEqual(["Plan"]);
@@ -81,7 +87,7 @@ test.describe("edge cases", () => {
     await expect(page.getByRole("note")).toHaveText("Offline: showing the pages saved on this device.");
     await star(page).click();
     await inList(page, "Alpha");
-    await sidebar(page).getByRole("link", { name: "This device" }).click();
+    await (await openSidebar(page)).getByRole("link", { name: "This device" }).click();
     await expect(page.getByRole("region", { name: "This device" }).getByRole("listitem")).toHaveText(["Adding “Alpha” to Favorites"]);
     expect(await stored(workspaceId)).toEqual([]);
     await context.setOffline(false);

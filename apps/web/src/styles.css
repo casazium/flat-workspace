@@ -142,11 +142,6 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .slash-menu.image-link label { display: grid; gap: 4px; font-weight: 600; margin: 0; }
 .slash-menu .actions { display: flex; gap: 12px; align-items: center; }
 .editor hr { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
-@media (max-width: 720px) {
-  .workspace { grid-template-columns: 1fr; }
-  .sidebar { border-right: 0; border-bottom: 1px solid var(--line); }
-  .main { padding: 24px 16px 64px; }
-}
 .slash-menu.image-link ul { list-style: none; margin: 0; padding: 0; max-height: 200px; overflow-y: auto; }
 .editor .page-link { display: inline-flex; gap: 6px; align-items: center; padding: 2px 6px; margin: 2px 0; border-radius: 4px; color: inherit; text-decoration: none; font-weight: 500; }
 .editor .page-link:hover { background: color-mix(in srgb, var(--line) 60%, transparent); }
@@ -474,3 +469,71 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .template-choice:hover:not(:disabled), .template-choice:focus-visible { border-color: var(--accent, currentColor); }
 .template-choice:disabled { cursor: default; opacity: 0.6; }
 .template-choice span { font-size: 13px; color: var(--muted); }
+
+/* Phones (M1b PR 5; docs/design/m1b-workspace.md, "Phones"). Below 720 px, the width narrow.ts also watches: the page
+   list is a drawer over the page, panels and dialogs are full-height sheets, and what's touched is at least 44 px. */
+.drawer-close, .phone-bar { display: none; }
+.page-body > .beside, .page-above { display: contents; }
+@media (max-width: 720px) {
+  .workspace { grid-template-columns: 1fr; }
+  /* min-width 0: what's wide (a table, an import's columns) scrolls inside itself, never the page. */
+  .main { min-width: 0; padding: 0 16px 64px; padding-bottom: max(64px, env(safe-area-inset-bottom)); }
+  .import-table { overflow-x: auto; }
+  .import-table select, .import-destination select { max-width: 100%; }
+  .sidebar.drawer {
+    position: fixed; inset: 0 auto 0 0; z-index: 30; box-sizing: border-box; width: min(320px, 86vw);
+    overflow-y: auto; overscroll-behavior: contain; background: var(--paper); border-right: 1px solid var(--line);
+    padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom));
+    /* Closed, it's off the screen and inert (Workspace.tsx): out of the keyboard's and screen readers' reach. */
+    transform: translateX(-100%); transition: transform 0.2s ease;
+  }
+  .sidebar.drawer.open { transform: none; box-shadow: 4px 0 24px rgb(0 0 0 / 0.2); }
+  .sidebar.drawer:focus { outline: none; }
+  .sidebar.drawer > header { padding-right: 44px; }
+  .drawer-close { display: block; position: absolute; top: max(8px, env(safe-area-inset-top)); right: 4px; width: 44px; height: 44px; font-size: 24px; line-height: 1; background: none; border: 0; color: var(--muted); cursor: pointer; }
+  .scrim { position: fixed; inset: 0; z-index: 25; background: rgb(0 0 0 / 0.35); touch-action: none; }
+  .phone-bar {
+    display: flex; align-items: center; gap: 8px; position: sticky; top: 0; z-index: 5; margin: 0 -16px 16px;
+    padding: 4px 8px; padding-top: max(4px, env(safe-area-inset-top)); background: var(--paper); border-bottom: 1px solid var(--line);
+  }
+  .drawer-button { position: relative; font: inherit; font-weight: 600; background: none; border: 0; color: inherit; padding: 0 10px; cursor: pointer; }
+  /* Unread notifications or a change that couldn't be saved, waiting in the closed drawer. */
+  .drawer-button .news { position: absolute; top: 8px; left: 22px; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); border: 2px solid var(--paper); }
+  /* Room on the left for the blocks' drag handles, which sit just outside the text. */
+  .page-view .editor { margin-left: 22px; }
+  .page-view header { flex-wrap: wrap; align-items: center; gap: 0 12px; }
+  .page-view header .title { flex: 1 0 100%; font-size: 26px; }
+  /* Sheets: the page's comments and history, and the dialogs, over the whole screen. */
+  .sheet, .share-dialog, .move-dialog, .template-picker.dialog, .property-menu {
+    position: fixed; inset: 0; z-index: 40; box-sizing: border-box; max-width: none; margin: 0; border: 0; border-radius: 0;
+    overflow-y: auto; overscroll-behavior: contain; background: var(--paper); color: var(--ink);
+    padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  }
+  .property-menu, .formula-editor { width: auto; max-height: none; box-shadow: none; }
+  .sheet:focus { outline: none; }
+  .sheet[hidden] { display: none; }
+  .sheet > .comments, .sheet > .history { position: static; max-height: none; overflow: visible; }
+  .sheet-close { float: right; }
+  .update-notice { left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: none; z-index: 45; }
+  /* The notice is over everything: what scrolls under it can be scrolled past it. */
+  .notice-up .sidebar.drawer, .notice-up .sheet, .notice-up .share-dialog, .notice-up .move-dialog, .notice-up .template-picker.dialog, .notice-up .property-menu, .notice-up .main { padding-bottom: 120px; }
+  /* The editor's lists: inside the window, rows a finger can pick. menuPlace.ts keeps them above the keyboard. */
+  .slash-menu { box-sizing: border-box; max-width: calc(100vw - 16px); }
+  /* Search is a full-height sheet too; its results scroll above the keyboard. */
+  .search-backdrop { padding: 0; }
+  .search-dialog { width: 100%; height: 100%; max-height: none; border: 0; border-radius: 0; padding-top: env(safe-area-inset-top); padding-bottom: env(safe-area-inset-bottom); }
+  .slash-menu li { min-height: 44px; align-content: center; }
+}
+@media (max-width: 720px) and (prefers-reduced-motion: reduce) {
+  .sidebar.drawer, .sidebar.drawer.open { transition: none; }
+}
+/* Touched with a finger, on a phone or any touch screen (a phone turned past 720 px too): 44 px at least, and the
+   buttons hidden until hovered are always there. */
+@media (max-width: 720px), (pointer: coarse) {
+  .sidebar a, .sidebar button, .sidebar select, .drawer-button, .page-view header button, .sheet button, .comments button,
+  .history button, .share-dialog button, .move-dialog button, .share-dialog select, .move-dialog select, .template-picker button,
+  .template-picker select, .inbox button, .view-tabs [role="tab"], .database .add-row, .version-bar button, .versions-back,
+  .update-notice button, .install-steps button, .search-dialog [role="option"] { min-height: 44px; }
+  .sidebar a, .sidebar .inbox-link { display: flex; align-items: center; }
+  .sidebar .add, .database .title-cell .link { visibility: visible; min-width: 44px; }
+}

@@ -355,7 +355,13 @@ export function Composer({ label, submit, initial = EMPTY_DRAFT, compact = false
       if (e.key === "Enter" || e.key === "Tab") return pick(found[chosen]!);
       if (e.key === "Escape") return setClosed(at.from);
     }
-    if (e.key === "Escape") onCancel?.();
+    // Escape is the box's while it has something to drop: it drops it, and what holds the box (a phone's sheet)
+    // doesn't close with it.
+    if (e.key === "Escape" && (onCancel !== undefined || draft.text !== "")) {
+      e.preventDefault();
+      if (onCancel === undefined) setDraft(EMPTY_DRAFT);
+      else onCancel();
+    }
   };
   return (
     <form className={compact ? "composer compact" : "composer"} onSubmit={send}>

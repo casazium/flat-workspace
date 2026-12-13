@@ -38,6 +38,7 @@ import type { Person } from "./commentDraft.ts";
 import { Inbox, placeOf } from "./Inbox.tsx";
 import { hashOf, targetOf, type Target } from "./target.ts";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
+import { useNarrow } from "./narrow.ts";
 import { describeUnsaved, unsavedReason, unsavedText } from "./unsaved.ts";
 
 /**
@@ -601,8 +602,36 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // read as it opens; until then their titles aren't searched. Null while it's closed.
   const [searching, setSearching] = useState<{ rows: RowTitle[] } | null>(null);
   const searchFrom = useRef<HTMLElement | null>(null);
+  // Phones (M1b plan, "Phones"): the page list is a drawer over the page. Null leaves it to where the reader is: open
+  // where nothing else is shown, closed on a page. Every move to another place hands it back to that.
+  const narrow = useNarrow();
+  const [drawer, setDrawer] = useState<boolean | null>(null);
+  // Whether the open page shows its comments or history over the screen, as it tells.
+  const [sheetUp, setSheetUp] = useState(false);
+  const drawerButton = useRef<HTMLButtonElement>(null);
+  const sidebar = useRef<HTMLElement>(null);
+  useEffect(() => setDrawer(null), [path, workspaceId, narrow]);
+  // Opened by its button, it takes the keyboard; closed, it gives it back to the button.
+  useEffect(() => {
+    if (drawer === true) sidebar.current?.focus();
+    if (drawer === false) drawerButton.current?.focus();
+  }, [drawer]);
+  // Whatever closes the drawer under the keyboard (a link followed in it, search or the picker opened from it, a
+  // window narrowed) leaves the keyboard nowhere: give it to what's in front, once the change has been drawn.
+  const searchShown = searching !== null;
+  useEffect(() => {
+    if (!narrow) return;
+    const frame = requestAnimationFrame(() => {
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      if (sidebar.current?.classList.contains("open") === true) sidebar.current.focus();
+      else drawerButton.current?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [narrow, drawer, path, searchShown, picking, sharing, moving]);
   const openSearch = useCallback(() => {
     if (workspaceId === null) return;
+    // Search opens over the page, which an open drawer would leave out of reach.
+    setDrawer(null);
     if (!(document.activeElement instanceof HTMLInputElement && document.activeElement.type === "search")) searchFrom.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setSearching((now) => now ?? { rows: [] });
     rows
@@ -794,6 +823,17 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const showingInbox = path === INBOX_PATH;
   const showingDevice = path === DEVICE_PATH && device !== undefined;
   const unread = notifications.filter((n) => !n.read).length;
+  // An empty workspace's members start with the templates in the page's place (M1b PR 4).
+  const startHere = selected === null && writer && !picking && (starting || (synced && pages.length === 0 && privatePages.length === 0));
+  const elsewhereShown = showingMembers || showingLinks || showingImport || showingInbox || showingDevice;
+  const drawerOpen = narrow && (drawer ?? (selected === null && !elsewhereShown && !startHere && !picking && searching === null));
+  // A dialog over the whole screen on a phone: the page and its bar behind it are out of reach while it's up.
+  // Shown exactly when they're drawn below: a Move whose page tree failed to load leaves nothing over the page.
+  const moveShown = open !== undefined && moving === open.id && subtree !== null && canEdit(open.id);
+  const shareShown = open !== undefined && sharing === open.id && open !== openPrivate && writer;
+  const dialogUp = narrow && ((picking && writer) || moveShown || shareShown);
+  // What the closed drawer holds that the reader should know of on a page: said on its button.
+  const drawerNews = [unread === 0 ? null : `${unread > 99 ? "99+" : unread} unread`, unsaved.length === 0 ? null : "couldn't save"].filter((n) => n !== null);
   const mark = (ids: string[], read: boolean) => act(async () => void (await rows?.notificationWrites.mark(ids, read)))();
   const nameOf = (userId: string) => members.find((m) => m.userId === userId)?.name;
   const titleOf = (id: string) => (pages.find((p) => p.id === id) ?? privatePages.find((p) => p.id === id) ?? trash?.find((p) => p.id === id))?.title;
@@ -813,9 +853,35 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   };
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
   const switcher = workspaces.length > 1 && workspaces.some((w) => w.id === load.me.workspace.id);
+  // Shown where the reader is looking: in the drawer while it's open over the page.
+  const problem =
+    error === null ? null : (
+      <p className="problem" role="alert">
+        {error}
+      </p>
+    );
   return (
-    <div className="workspace">
-      <nav className="sidebar" aria-label="Pages">
+    <div className={device !== undefined && updated && narrow ? "workspace notice-up" : "workspace"}>
+      <nav
+        id="page-list"
+        ref={sidebar}
+        className={narrow ? (drawerOpen ? "sidebar drawer open" : "sidebar drawer") : "sidebar"}
+        aria-label="Pages"
+        tabIndex={narrow ? -1 : undefined}
+        inert={narrow && !drawerOpen}
+        onKeyDown={(e) => {
+          if (drawerOpen && e.key === "Escape" && !e.defaultPrevented) setDrawer(false);
+        }}
+        // A link followed closes it, the page's own included, where nothing moves to close it.
+        onClickCapture={(e) => {
+          if (drawerOpen && e.target instanceof Element && e.target.closest("a[href]") !== null) setDrawer(null);
+        }}
+      >
+        {narrow ? (
+          <button type="button" className="drawer-close" aria-label="Close the page list" onClick={() => setDrawer(false)}>
+            ×
+          </button>
+        ) : null}
         <header>
           {switcher ? (
             <select className="switcher" aria-label="Workspace" value={load.me.workspace.id} onChange={(e) => switchTo(e.target.value)}>
@@ -835,6 +901,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             </span>
           ) : null}
         </header>
+        {drawerOpen ? problem : null}
         <button type="button" className="search-button" onClick={openSearch} aria-keyshortcuts="Control+K Meta+K">
           Search
           <kbd aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
@@ -872,7 +939,15 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             <button type="button" onClick={newDatabase(null)}>
               + New database
             </button>
-            <button type="button" onClick={() => setPicking(true)} aria-haspopup="dialog" aria-expanded={picking}>
+            <button
+              type="button"
+              onClick={() => {
+                setDrawer(null);
+                setPicking(true);
+              }}
+              aria-haspopup="dialog"
+              aria-expanded={picking}
+            >
               + From a template
             </button>
           </div>
@@ -1016,8 +1091,26 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           </ul>
         )}
       </nav>
-      <main className="main">
-        {device === undefined ? null : <UpdateNotice ready={updated} waiting={waitingNow} onReload={reload} />}
+      {drawerOpen ? <div className="scrim" aria-hidden="true" onClick={() => setDrawer(false)} /> : null}
+      {/* Outside the page, which an open drawer takes out of reach. */}
+      {device === undefined ? null : <UpdateNotice ready={updated} waiting={waitingNow} onReload={reload} />}
+      <main className="main" inert={drawerOpen}>
+        {narrow ? (
+          <div className="phone-bar" inert={sheetUp || dialogUp}>
+            <button
+              ref={drawerButton}
+              type="button"
+              className="drawer-button"
+              aria-controls="page-list"
+              aria-expanded={drawerOpen}
+              aria-label={["Pages", ...drawerNews].join(", ")}
+              onClick={() => setDrawer(true)}
+            >
+              <span aria-hidden="true">☰</span> Pages
+              {drawerNews.length === 0 ? null : <span className="news" aria-hidden="true" />}
+            </button>
+          </div>
+        ) : null}
         {searching === null ? null : (
           <SearchDialog
             titles={searchTitles(searching.rows)}
@@ -1032,11 +1125,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             onClose={closeSearch}
           />
         )}
-        {error === null ? null : (
-          <p className="problem" role="alert">
-            {error}
-          </p>
-        )}
+        {drawerOpen ? null : problem}
         {picking && writer ? picker(() => setPicking(false)) : null}
         {showingDevice && deviceState !== null ? (
           <DevicePanel device={device} state={deviceState} waiting={waitingNow} offline={load.offline === true} />
@@ -1105,7 +1194,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           ) : (
             <p className="empty">{guest ? "Only the workspace's members can import." : "Importing needs a connection to the server."}</p>
           )
-        ) : selected === null && writer && !picking && (starting || (synced && pages.length === 0 && privatePages.length === 0)) ? (
+        ) : startHere ? (
           // An empty workspace starts with the templates, a blank page first (M1b plan, "Templates").
           <>
             {pages.length === 0 && privatePages.length === 0 ? <p className="empty">No pages yet.</p> : null}
@@ -1131,6 +1220,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           <PageView
             key={open.id}
             page={open}
+            covered={dialogUp}
+            onSheet={setSheetUp}
             connect={connect}
             refs={refs}
             writer={canEdit(open.id)}
@@ -1215,7 +1306,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             })}
           />
         )}
-        {open !== undefined && moving === open.id && subtree !== null && canEdit(open.id) ? (
+        {open !== undefined && moveShown ? (
           <MoveDialog
             page={open}
             section={open === openPrivate ? "private" : "workspace"}
@@ -1238,7 +1329,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             {...(guest ? { editable } : {})}
           />
         ) : null}
-        {open !== undefined && sharing === open.id && open !== openPrivate && writer ? (
+        {open !== undefined && shareShown ? (
           <ShareDialog
             pageTitle={open.title}
             workspaceName={load.me.workspace.name}
@@ -1379,11 +1470,15 @@ type PageViewProps = {
   linkTitle?: (pageId: string, url: string) => Promise<string | null>;
   onRename: (title: string) => void;
   onTrash: () => void;
+  /** A dialog is over the page on a phone: the page is out of reach behind it. */
+  covered?: boolean;
+  /** Told whether the page's comments or history are over the screen on a phone. */
+  onSheet?: (shown: boolean) => void;
 };
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
 type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
-function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null }: PageViewProps) {
+function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet }: PageViewProps) {
   // The history panel, and the version shown in the page's place.
   const [inHistory, setInHistory] = useState(false);
   const [version, setVersion] = useState<VersionBody | null>(null);
@@ -1395,6 +1490,29 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
   };
   const [restored, setRestored] = useState(0);
   const browsing = inHistory && history !== undefined && comments !== undefined;
+  // On a phone the comments and the history are a full-height sheet over the page (M1b plan, "Phones"). The comments
+  // stay mounted when it's closed: they draw their threads in the page.
+  const narrow = useNarrow();
+  const [commentsOpen, setCommentsOpen] = useState(false);
+  const commentsButton = useRef<HTMLButtonElement>(null);
+  const historyButton = useRef<HTMLButtonElement>(null);
+  const versionsBack = useRef<HTMLButtonElement>(null);
+  const sheet = useRef<HTMLDivElement>(null);
+  // Where the keyboard goes once the sheet closes: the button that opened it.
+  const returnTo = useRef<HTMLElement | null>(null);
+  const sheetShown = narrow && (browsing ? version === null : commentsOpen);
+  const closeSheet = () => {
+    if (browsing) {
+      returnTo.current = historyButton.current;
+      setInHistory(false);
+      show(null);
+      return;
+    }
+    returnTo.current = commentsButton.current;
+    setCommentsOpen(false);
+  };
+  // What's behind the sheet, or behind a dialog over the page, is out of reach while it's up.
+  const behind = covered || sheetShown;
   const restore = async () => {
     if (history === undefined || version === null) return;
     setRestoring(true);
@@ -1412,6 +1530,26 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
   const attachments = useMemo(() => memberAttachments(page.id), [page.id]);
   const [editor, setEditor] = useState<CommentsPanelProps["editor"]>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // A notification's thread opens the phone's sheet to show it, when it arrives (not again on closing the sheet). A
+  // thread tapped in the page doesn't: that tap is as often to edit its words, and the sheet would cover them. The
+  // Comments button then opens at that thread.
+  const threadTarget = target?.kind === "thread" ? target.id : null;
+  useEffect(() => {
+    if (narrow && threadTarget !== null) setCommentsOpen(true);
+  }, [narrow, threadTarget]);
+  // Shown, the sheet takes the keyboard and shows the chosen thread; hidden, it gives the keyboard back.
+  useEffect(() => {
+    onSheet?.(sheetShown);
+    if (sheetShown) {
+      sheet.current?.focus();
+      if (selected !== null) sheet.current?.querySelector(`[data-thread="${CSS.escape(selected)}"]`)?.scrollIntoView({ block: "nearest" });
+      return;
+    }
+    if (browsing && version !== null) versionsBack.current?.focus();
+    else returnTo.current?.focus();
+    returnTo.current = null;
+  }, [sheetShown]);
+  useEffect(() => () => onSheet?.(false), []);
   // The people mentioned here since the page opened, for saying which of them aren't told.
   const [mentioned, setMentioned] = useState<readonly Mentioned[]>([]);
   const mention = (userIds: string[], inComment: boolean) =>
@@ -1434,15 +1572,36 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
   };
   return (
     <article className="page-view">
-      <header>
+      <header inert={behind}>
         <input className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} readOnly={!writer} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
         {favorite === undefined ? null : (
           <button type="button" className="link star" aria-pressed={favorite.on} aria-label="Favorite" title={favorite.on ? "Remove from Favorites" : "Add to Favorites"} onClick={() => favorite.set(!favorite.on)}>
             {favorite.on ? "★" : "☆"}
           </button>
         )}
+        {!narrow || comments === undefined || body !== undefined || creating ? null : (
+          // Pressing it mustn't take the selection from the page before the sheet's Comment reads it.
+          <button
+            ref={commentsButton}
+            type="button"
+            className="link"
+            aria-expanded={commentsOpen && !browsing}
+            aria-controls="page-sheet"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (browsing) {
+                setInHistory(false);
+                show(null);
+              }
+              setCommentsOpen(true);
+            }}
+          >
+            Comments
+          </button>
+        )}
         {history === undefined || comments === undefined || creating ? null : (
           <button
+            ref={historyButton}
             type="button"
             className="link"
             aria-expanded={inHistory}
@@ -1475,25 +1634,33 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
           Private: only you can see this {page.kind === "database" ? "database" : "page"}.
         </p>
       ) : null}
-      {above}
-      {comments === undefined || mentioned.length === 0 ? null : (
-        <CantSee
-          mentioned={mentioned}
-          audience={{ me: comments.me, members: comments.members, private: mine, row: page.kind === "row", shares } satisfies Audience}
-          nameOf={comments.nameOf}
-          onDismiss={() => setMentioned([])}
-          {...(onShare === undefined ? {} : { onShare })}
-        />
+      {above === undefined ? null : (
+        <div className="page-above" inert={behind}>
+          {above}
+        </div>
+      )}
+      {comments === undefined || mentioned.length === 0 || sheetShown ? null : (
+        <div className="page-above" inert={behind}>
+          <CantSee
+            mentioned={mentioned}
+            audience={{ me: comments.me, members: comments.members, private: mine, row: page.kind === "row", shares } satisfies Audience}
+            nameOf={comments.nameOf}
+            onDismiss={() => setMentioned([])}
+            {...(onShare === undefined ? {} : { onShare })}
+          />
+        </div>
       )}
       {body !== undefined ? (
-        body
+        <div className="page-above" inert={behind}>
+          {body}
+        </div>
       ) : creating ? (
         <p className="empty" role="status">
           Saving the new page. Its text opens once the server has it, which needs a connection.
         </p>
       ) : (
         <div className={comments === undefined ? "page-body" : "page-body with-comments"}>
-          <div className="page-text">
+          <div className="page-text" inert={behind}>
             {/* Kept open under a version, so it goes on receiving what others write. */}
             <div hidden={browsing && version !== null}>
               <PageEditor
@@ -1508,11 +1675,43 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
                 {...(comments === undefined ? {} : { comments: { onEditor: setEditor, onSelect: setSelected }, onMention: (id: string) => mention([id], false) })}
               />
             </div>
+            {browsing && version !== null && narrow ? (
+              <button ref={versionsBack} type="button" className="link versions-back" onClick={() => show(null)}>
+                ← All versions
+              </button>
+            ) : null}
             {browsing && version !== null ? (
               <VersionView version={version} title={page.title} editor={editor} refs={refs} openPage={openPage} attachments={attachments} restoring={restoring} problem={refusal} onRestore={() => void restore()} />
             ) : null}
           </div>
-          {comments === undefined ? null : browsing ? (
+          {comments === undefined ? null : (
+            <div
+              id="page-sheet"
+              ref={sheet}
+              className={narrow ? "sheet" : "beside"}
+              hidden={narrow && !sheetShown}
+              tabIndex={narrow ? -1 : undefined}
+              {...(narrow ? { role: "dialog", "aria-modal": true, "aria-label": browsing ? "History" : "Comments" } : {})}
+              onKeyDown={(e) => {
+                if (narrow && e.key === "Escape" && !e.defaultPrevented) closeSheet();
+              }}
+            >
+              {narrow && !browsing ? (
+                <button type="button" className="link sheet-close" onClick={closeSheet}>
+                  Close
+                </button>
+              ) : null}
+              {/* On a phone with the comments up, where a comment that mentioned them was written: in the sheet, not under it. */}
+              {sheetShown && !browsing && mentioned.length > 0 ? (
+                <CantSee
+                  mentioned={mentioned}
+                  audience={{ me: comments.me, members: comments.members, private: mine, row: page.kind === "row", shares } satisfies Audience}
+                  nameOf={comments.nameOf}
+                  onDismiss={() => setMentioned([])}
+                  {...(onShare === undefined ? {} : { onShare })}
+                />
+              ) : null}
+              {browsing ? (
             <HistoryPanel
               pageId={page.id}
               me={comments.me}
@@ -1520,13 +1719,12 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
               shown={version}
               onShow={show}
               restored={restored}
-              onClose={() => {
-                setInHistory(false);
-                show(null);
-              }}
+              onClose={closeSheet}
             />
           ) : (
-            <PageCommentsPanel pageId={page.id} comments={comments} editor={editor} selected={selected} onSelected={setSelected} focus={target?.kind === "thread" ? target.id : null} onMentioned={(ids) => mention(ids, true)} />
+            <PageCommentsPanel pageId={page.id} comments={comments} editor={editor} selected={selected} onSelected={setSelected} focus={threadTarget} onMentioned={(ids) => mention(ids, true)} />
+              )}
+            </div>
           )}
         </div>
       )}

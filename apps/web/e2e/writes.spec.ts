@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, editor, networkSwitch, newPage, newWorkspace, saved, signIn } from "./helpers.ts";
+import { closeContexts, editor, networkSwitch, newPage, newWorkspace, saved, signIn, openSidebar } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -39,7 +39,7 @@ test.describe("positive", () => {
     // An empty workspace starts with the templates (M1b PR 4); New page still makes a blank one, offline too.
     await expect(a.page.getByText("No pages yet.", { exact: true })).toBeVisible();
     await network.off();
-    await a.page.getByRole("button", { name: "+ New page" }).click();
+    await (await openSidebar(a.page)).getByRole("button", { name: "+ New page" }).click();
     await a.page.waitForURL(/\/p\//);
     // On the device at once, but apps/sync can't open a page the server doesn't have yet.
     await expect(a.page.getByRole("status").filter({ hasText: "Saving the new page" })).toBeVisible();
@@ -52,7 +52,7 @@ test.describe("positive", () => {
     await saved(a.page);
     // Opened from the sidebar, not by loading the page again: on Linux CI, WebKit's later loads in a context can stall
     // opening the local database (decision 0026).
-    await sidebar(b.page).getByRole("link", { name: "Offline plan" }).click();
+    await (await openSidebar(b.page)).getByRole("link", { name: "Offline plan" }).click();
     await expect(b.page).toHaveURL(`/p/${encodeURIComponent(pageIdOf(a.page))}`);
     await expect(b.page.getByLabel("Page title")).toHaveValue("Offline plan");
   });
@@ -79,6 +79,7 @@ test.describe("negative", () => {
     await expect(list).toContainText("“Lost rename”");
     // The server's state replaces the device's: the page leaves the sidebar.
     await expect(pageLinks(a.page)).toHaveCount(0);
+    await openSidebar(a.page);
     await list.getByRole("button", { name: /^Dismiss/ }).click();
     await expect(list).toHaveCount(0);
   });
@@ -92,7 +93,7 @@ test.describe("edge cases", () => {
     await newPage(a.page);
     await network.off();
     await rename(a.page, "Not yet sent");
-    await a.page.getByRole("button", { name: "Sign out" }).click();
+    await (await openSidebar(a.page)).getByRole("button", { name: "Sign out" }).click();
     const ask = a.page.getByRole("alertdialog", { name: "Sign out with unsaved changes" });
     await expect(ask).toContainText("1 change on this device hasn't reached the server yet.");
     await ask.getByRole("button", { name: "Stay signed in" }).click();
@@ -100,7 +101,7 @@ test.describe("edge cases", () => {
     await network.on();
     const b = await signIn(browser, invite, "Grace");
     await expect(sidebar(b.page).getByRole("link", { name: "Not yet sent" })).toBeVisible({ timeout: 30_000 });
-    await a.page.getByRole("button", { name: "Sign out" }).click();
+    await (await openSidebar(a.page)).getByRole("button", { name: "Sign out" }).click();
     await expect(a.page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     await expect(a.page.getByRole("alertdialog")).toHaveCount(0);
   });

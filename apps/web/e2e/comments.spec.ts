@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newWorkspace, saved, signIn, type } from "./helpers.ts";
+import { closeComments, closeContexts, editor, newWorkspace, openComments, saved, signIn, type, openSidebar } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage } from "./sharing.ts";
 
 /**
@@ -9,8 +9,9 @@ import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage } f
  * device is back.
  */
 
-const panel = (page: Page) => page.getByRole("complementary", { name: "Comments" });
-const thread = (page: Page, quote: string) => panel(page).getByRole("listitem", { name: `Thread on “${quote}”` });
+// Hidden too: on a phone the panel is in a closed sheet, and its text is still checked there.
+const panel = (page: Page) => page.getByRole("complementary", { name: "Comments", includeHidden: true });
+const thread = (page: Page, quote: string) => panel(page).getByRole("listitem", { name: `Thread on “${quote}”`, includeHidden: true });
 const commentsOn = (pageId: string) =>
   query<{ author: string; text: string }>(
     `SELECT u.email AS author, c.body->'content'->0->'content'->0->>'text' AS text FROM app.comment c JOIN auth."user" u ON u.id = c.author_id WHERE c.page_id = $1 ORDER BY c.created_at`,
@@ -19,12 +20,15 @@ const commentsOn = (pageId: string) =>
 
 /** Selects the paragraph holding `text` in the page and starts a thread on it with `comment`. */
 async function commentOn(page: Page, text: string, comment: string) {
+  await closeComments(page);
   await editor(page).locator("p", { hasText: text }).selectText();
-  await panel(page).getByRole("button", { name: "Comment", exact: true }).click();
+  await (await openComments(page)).getByRole("button", { name: "Comment", exact: true }).click();
   const box = panel(page).getByLabel(`New comment on “${text}”`);
   await box.fill(comment);
   await panel(page).getByRole("button", { name: "Comment", exact: true }).last().click();
   await expect(box).toHaveCount(0);
+  // Back to the page, as a person on a phone would go once the comment is sent.
+  await closeComments(page);
 }
 
 /** An owner's page "Plan" with one line of text, saved. */
@@ -44,8 +48,8 @@ test.describe("positive", () => {
     const owner = await signIn(browser, invite, "Olu");
     const planId = await planWith(owner.page, "Launch on Monday");
     const mel = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");
-    await sidebar(owner.page).getByRole("link", { name: "Plan" }).click();
-    await sidebar(mel.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(owner.page)).getByRole("link", { name: "Plan" }).click();
+    await (await openSidebar(mel.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(editor(mel.page)).toContainText("Launch on Monday", { timeout: 30_000 });
 
     await commentOn(owner.page, "Launch on Monday", "Monday or Tuesday?");
@@ -55,6 +59,7 @@ test.describe("positive", () => {
     await expect(editor(mel.page).locator(".comment-anchor")).toHaveText("Launch on Monday");
     await expect(editor(owner.page).locator(".comment-anchor")).toHaveText("Launch on Monday");
 
+    await openComments(mel.page);
     await thread(mel.page, "Launch on Monday").getByLabel("Reply").fill("Monday.");
     await thread(mel.page, "Launch on Monday").getByRole("button", { name: "Reply" }).click();
     await expect(thread(owner.page, "Launch on Monday")).toContainText("Monday.", { timeout: 30_000 });
@@ -63,10 +68,11 @@ test.describe("positive", () => {
       { author: mel.email, text: "Monday." },
     ]);
 
+    await openComments(owner.page);
     await thread(owner.page, "Launch on Monday").getByRole("button", { name: "Resolve" }).click();
     await expect(thread(mel.page, "Launch on Monday")).toHaveCount(0, { timeout: 30_000 });
     await expect(editor(mel.page).locator(".comment-anchor")).toHaveCount(0);
-    await panel(mel.page).getByLabel("Show resolved (1)").check();
+    await (await openComments(mel.page)).getByLabel("Show resolved (1)").check();
     await expect(thread(mel.page, "Launch on Monday")).toContainText("Resolved");
   });
 
@@ -79,7 +85,7 @@ test.describe("positive", () => {
     await expect(dialog.getByLabel("Access for Gus")).toHaveValue("comment");
     await dialog.getByRole("button", { name: "Done" }).click();
 
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(editor(gus.page)).toContainText("Budget is final", { timeout: 30_000 });
     await expect(gus.page.getByRole("status").filter({ hasText: "View only" })).toBeVisible({ timeout: 30_000 });
     await expect(editor(gus.page)).toHaveAttribute("contenteditable", "false");
@@ -100,8 +106,10 @@ test.describe("negative", () => {
     await commentOn(owner.page, "Ship it", "Agreed");
     const dialog = await shareWithGus(owner.page, "view");
 
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(thread(gus.page, "Ship it")).toContainText("Agreed", { timeout: 30_000 });
+    // Shown, so the checks below look at what Gus could use, on a phone too.
+    await openComments(gus.page);
     await expect(panel(gus.page).getByRole("button", { name: "Comment", exact: true })).toHaveCount(0);
     await expect(thread(gus.page, "Ship it").getByLabel("Reply")).toHaveCount(0);
     await expect(thread(gus.page, "Ship it").getByRole("button", { name: "Resolve" })).toHaveCount(0);
@@ -120,7 +128,7 @@ test.describe("edge cases", () => {
     await saved(owner.page);
     const dialog = await shareWithGus(owner.page, "comment");
     await dialog.getByRole("button", { name: "Done" }).click();
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(editor(gus.page)).toContainText("Offline note", { timeout: 30_000 });
 
     await network.off();

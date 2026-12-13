@@ -7,6 +7,8 @@
 export const ROW_HEIGHT = 34;
 export const HEADER_HEIGHT = 36;
 export const TITLE_WIDTH = 280;
+/** The names' column on a phone (M1b PR 5): narrow enough to leave room for a column of cells beside it. */
+export const PHONE_TITLE_WIDTH = 150;
 export const COLUMN_WIDTH = 180;
 /** Items drawn beyond each edge, so scrolling a little shows no gap. */
 export const OVERSCAN = 6;
