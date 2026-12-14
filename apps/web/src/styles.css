@@ -183,6 +183,17 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .members .invite-link { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
 .members .invite-link input { flex: 1; min-width: 240px; font: inherit; padding: 4px 6px; }
 .members .invite-link .hint { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--muted); }
+/* The Tokens screen (M6 PR 3a). */
+.tokens form { display: grid; gap: 10px; margin: 12px 0 20px; }
+.tokens form label { display: grid; gap: 4px; }
+.tokens fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; }
+.tokens fieldset label { display: flex; gap: 6px; align-items: center; }
+.tokens form button[type="submit"] { justify-self: start; }
+.tokens .made-token { border: 1px solid var(--line); border-radius: 6px; padding: 10px; margin: 12px 0; }
+.tokens .made-token input { width: 100%; box-sizing: border-box; font: 13px ui-monospace, monospace; padding: 4px 6px; }
+.members .tokens-list li { display: block; }
+.tokens .token-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+.tokens .token-facts { margin: 4px 0 0; font-size: 13px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .members .confirm { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; font-size: 13px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .members .confirm p { margin: 0; flex-basis: 100%; }
 .sidebar footer a.link { flex: initial; padding: 0; color: var(--muted); }

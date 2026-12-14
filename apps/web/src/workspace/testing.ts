@@ -1,6 +1,6 @@
 import type { PageStatus } from "@workspace/sync/client";
 import * as Y from "yjs";
-import { ApiError, type Account, type AiStatus, type Api, type Me, type Page, type SearchAnswer, type TemplateCopyRequest } from "./api.ts";
+import { ApiError, type Account, type AiStatus, type Api, type Me, type NewToken, type Page, type SearchAnswer, type TemplateCopyRequest, type Tokens } from "./api.ts";
 import type { Connect, PageConnection } from "./connection.ts";
 import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
 
@@ -148,8 +148,12 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
       }).then((id) => id);
     },
     // AI is off in the fake server until a test says otherwise (M6 PR 1).
-    aiStatus: () => scoped((): AiStatus => ({ available: false, reason: "off", where: null, privateAsked: false, privateAllowed: false })),
+    aiStatus: () => scoped((): AiStatus => ({ available: false, reason: "off", where: null, privateAsked: false, privateAllowed: false, mcpEnabled: false })),
     setAiPrivate: (allowed: boolean) => scoped(() => void calls.push(`ai private ${allowed}`)),
+    // No tokens, and MCP off, until a test says otherwise (M6 PR 3a).
+    tokens: () => scoped((): Tokens => ({ mcpEnabled: false, mine: [], everyone: null })),
+    makeToken: (input: NewToken) => scoped(() => void calls.push(`make token ${input.name}`)).then(() => refuse(403, "MCP is off in this workspace")),
+    revokeToken: (id: string) => scoped(() => void calls.push(`revoke token ${id}`)),
     askInline: () => refuse(503, "AI isn't set up on this server"),
     askChat: () => refuse(503, "AI isn't set up on this server"),
     applyChat: () => refuse(503, "AI isn't set up on this server"),

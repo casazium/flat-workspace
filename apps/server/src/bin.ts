@@ -1,4 +1,5 @@
 import { AGENT_ACTION_DAYS, pruneAgentActions } from "./agent/activity.ts";
+import { pruneTokens } from "./tokens/tokens.ts";
 import { sweep as sweepAi } from "./ai/meter.ts";
 import { migrate, newPool } from "@workspace/db";
 import { buildApp } from "./app.ts";
@@ -127,6 +128,11 @@ const prune = () =>
     pruneAgentActions(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} agent actions past ${AGENT_ACTION_DAYS} days`),
       (error: unknown) => console.error("server: deleting old agent actions failed", error),
+    ),
+    // Rate-limit counts older than an hour, and tokens that stopped working 90 days ago (decision 0083).
+    pruneTokens(pool).then(
+      (n) => n > 0 && console.log(`server: deleted ${n} old token rows and call counts`),
+      (error: unknown) => console.error("server: deleting old tokens failed", error),
     ),
     purgeRemovedPrivate(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} Private pages of members removed over ${PRIVATE_KEEP_DAYS} days ago`),

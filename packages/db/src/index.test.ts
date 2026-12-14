@@ -38,6 +38,8 @@ describe("positive", () => {
       "ai_person_setting",
       "ai_setting",
       "ai_usage",
+      "api_call_count",
+      "api_token",
       "attachment",
       "code_request",
       "comment",

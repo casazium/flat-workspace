@@ -7,7 +7,7 @@ import { ChatPanel, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessag
 /** The chat panel (M6 PR 2c): asking, the answer as it streams, pages read, proposals applied or not, and refusals. */
 afterEach(cleanup);
 
-const READY: AiStatus = { available: true, reason: null, where: "Answers by Claude, through Studio's managed AI", privateAsked: false, privateAllowed: false };
+const READY: AiStatus = { available: true, reason: null, where: "Answers by Claude, through Studio's managed AI", privateAsked: false, privateAllowed: false, mcpEnabled: false };
 const EDIT: ChatProposal = { id: "pr_1", tool: "edit_page", input: { pageId: "p_1", place: "end", markdown: "Added" }, preview: { page: { id: "p_1", title: "Plan" }, markdown: "Added", removed: null } };
 
 /** An answer the test feeds line by line, ended when it says. */

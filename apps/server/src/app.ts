@@ -30,6 +30,8 @@ import { fetchTitle } from "./previews/fetch.ts";
 import { PreviewError, registerPreviews, type PreviewDeps } from "./previews/route.ts";
 import { AiRefusal } from "./ai/meter.ts";
 import { registerAi, type AiRouteDeps } from "./ai/route.ts";
+import { registerTokens } from "./tokens/route.ts";
+import { TokenRefusal } from "./tokens/tokens.ts";
 import { registerChat, type ChatDeps } from "./ai/chat.ts";
 import { registerSearch, SearchError } from "./search/route.ts";
 import { TemplateRequestError } from "./templates/copy.ts";
@@ -165,6 +167,7 @@ export function buildApp({
     if (error instanceof PreviewError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof TemplateRequestError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof AiRefusal) return reply.status(error.status).send({ error: error.message, code: error.code });
+    if (error instanceof TokenRefusal) return reply.status(error.status).send({ error: error.message });
     if (error instanceof OutOfOrder) return reply.status(409).send({ error: error.message, received: error.received });
     // Our own RangeErrors are bad input; Fastify's (a body over the limit) carry their own status.
     if (error instanceof RangeError && error.statusCode === undefined) return reply.status(400).send({ error: error.message });
@@ -488,6 +491,7 @@ export function buildApp({
   /** Connecting a workspace to Slack (M5 PR 5; decision 0069). */
   registerSlack(app, { pool, slack, publicUrl, secret: authSecret, account: accountOf, session });
   registerAi(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), ...ai });
+  registerTokens(app, { pool, session });
   // Chat reads and changes page text through the page service, as the person; without it those tools say so.
   registerChat(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), bodies: bodies ?? undefined, ...ai });
 

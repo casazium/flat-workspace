@@ -14,6 +14,7 @@ import { ApiError, type AiStatus, type Api, type InlineRequest, type InlineLine,
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { AiScreen } from "../ai/AiScreen.tsx";
+import { TokensScreen } from "../ai/TokensScreen.tsx";
 import { ChatPanel } from "../ai/ChatPanel.tsx";
 import { InlineAssist } from "../ai/InlineAssist.tsx";
 import { Members } from "./Members.tsx";
@@ -105,6 +106,8 @@ export const MEMBERS_PATH = "/members";
 export const LINKS_PATH = "/links";
 /** The AI screen, for owners and admins (M6 PR 1). */
 export const AI_PATH = "/ai";
+/** A person's API tokens, and everyone's for owners and admins, while MCP is on (M6 PR 3a). */
+export const TOKENS_PATH = "/tokens";
 /** The import screen, for members (M4 PR 3). */
 export const IMPORT_PATH = "/import";
 /** What others said to the reader (M5 PR 2). */
@@ -876,6 +879,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const manager = load.role === "owner" || load.role === "admin";
   const showingMembers = path === MEMBERS_PATH;
   const showingAi = path === AI_PATH;
+  const showingTokens = path === TOKENS_PATH;
   const showingLinks = path === LINKS_PATH;
   const showingImport = path === IMPORT_PATH;
   const showingInbox = path === INBOX_PATH;
@@ -883,7 +887,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const unread = notifications.filter((n) => !n.read).length;
   // An empty workspace's members start with the templates in the page's place (M1b PR 4).
   const startHere = selected === null && writer && !picking && (starting || (synced && pages.length === 0 && privatePages.length === 0));
-  const elsewhereShown = showingMembers || showingAi || showingLinks || showingImport || showingInbox || showingDevice;
+  const elsewhereShown = showingMembers || showingAi || showingTokens || showingLinks || showingImport || showingInbox || showingDevice;
   // Left closed until the first sync says whether the workspace has pages: opened before, it would close again under
   // the reader's finger once an empty workspace's templates take the page's place.
   const drawerOpen = narrow && (drawer ?? (synced && selected === null && !elsewhereShown && !startHere && !picking && searching === null));
@@ -1079,6 +1083,19 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               AI
             </a>
           ) : null}
+          {writer && (aiStatus?.mcpEnabled === true || showingTokens) ? (
+            <a
+              href={TOKENS_PATH}
+              className="link"
+              aria-current={showingTokens ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(TOKENS_PATH);
+              }}
+            >
+              Tokens
+            </a>
+          ) : null}
           {writer ? (
             <a
               href={IMPORT_PATH}
@@ -1267,6 +1284,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             />
           ) : (
             <p className="empty">Only the workspace's owners and admins manage its AI.</p>
+          )
+        ) : showingTokens ? (
+          writer ? (
+            <TokensScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} tokens={api.tokens} make={api.makeToken} revoke={api.revokeToken} />
+          ) : (
+            <p className="empty">Guests don't have tokens.</p>
           )
         ) : showingLinks ? (
           !manager ? (
