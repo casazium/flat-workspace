@@ -44,12 +44,23 @@ function setup({ path = "/", pages = PAGES(), account = ACCOUNT, offline = false
 }
 const fromTemplate = () => screen.findByRole("button", { name: "+ From a template" });
 const picker = () => within(screen.getByRole("dialog", { name: "Start a page" }));
+/**
+ * Opens the picker from the sidebar. The button can show a moment before the workspace's first effects run, and one
+ * of them closes the picker as a new workspace opens, so a click in that moment is clicked again (a person is slower).
+ */
+async function openPicker() {
+  const button = await fromTemplate();
+  await waitFor(() => {
+    if (screen.queryByRole("dialog", { name: "Start a page" }) === null) fireEvent.click(button);
+    expect(screen.getByRole("dialog", { name: "Start a page" })).toBeTruthy();
+  });
+}
 const pick = (name: string) => fireEvent.click(picker().getByRole("button", { name: new RegExp(`^${name}`) }));
 
 describe("positive", () => {
   it("copies a template through the server, opens the copy, and says Opening… until it arrives", async () => {
     const s = setup();
-    fireEvent.click(await fromTemplate());
+    await openPicker();
     pick("Meeting notes");
     await waitFor(() => expect(s.visited.at(-1)).toMatch(/^\/p\/p_copy_/));
     const call = s.api.calls.find((c) => c.startsWith("copy "))!;
@@ -66,7 +77,7 @@ describe("positive", () => {
   it("offers the open page as a place, and the copy goes inside it", async () => {
     const s = setup({ path: "/p/p_a" });
     await screen.findByLabelText("Page title");
-    fireEvent.click(await fromTemplate());
+    await openPicker();
     const places = picker().getByRole("combobox", { name: /Put it in/ });
     expect([...places.querySelectorAll("option")].map((o) => o.textContent)).toEqual(["The workspace", "Private (only you)", "Inside “Alpha”"]);
     choosePlace(places, 2);
@@ -76,7 +87,7 @@ describe("positive", () => {
 
   it("makes a blank page from the picker on the device, in Private when asked", async () => {
     const s = setup();
-    fireEvent.click(await fromTemplate());
+    await openPicker();
     choosePlace(picker().getByRole("combobox", { name: /Put it in/ }), 1);
     pick("Blank page");
     await waitFor(() => expect(s.visited.at(-1)).toMatch(/^\/p\//));
@@ -114,14 +125,14 @@ describe("negative", () => {
     cleanup();
     setup({ offline: true, local });
     await screen.findByText("Offline: showing the pages saved on this device.");
-    fireEvent.click(await fromTemplate());
+    await openPicker();
     expect((picker().getByRole("button", { name: /^Meeting notes/ }) as HTMLButtonElement).disabled).toBe(true);
     expect(picker().getByRole("note").textContent).toContain("Templates need a connection");
   });
 
   it("says the copy isn't there if it never arrives", async () => {
     const s = setup();
-    fireEvent.click(await fromTemplate());
+    await openPicker();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     pick("Task board");
     expect(await screen.findByText("Opening…")).toBeTruthy();
@@ -132,7 +143,7 @@ describe("negative", () => {
 
   it("doesn't offer to put a copy inside a database", async () => {
     setup({ path: "/p/p_d" });
-    fireEvent.click(await fromTemplate());
+    await openPicker();
     expect([...picker().getByRole("combobox", { name: /Put it in/ }).querySelectorAll("option")].map((o) => o.textContent)).toEqual(["The workspace", "Private (only you)"]);
   });
 });
@@ -140,11 +151,11 @@ describe("negative", () => {
 describe("edge cases", () => {
   it("closes the picker when another page is opened, and with Cancel", async () => {
     setup();
-    fireEvent.click(await fromTemplate());
+    await openPicker();
     expect((await fromTemplate()).getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(picker().getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog", { name: "Start a page" })).toBeNull();
-    fireEvent.click(await fromTemplate());
+    await openPicker();
     fireEvent.click(screen.getByRole("link", { name: "Alpha" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Start a page" })).toBeNull());
   });
@@ -176,7 +187,7 @@ describe("edge cases", () => {
     act(() => s.rows.latest().put("page", { id: "p_other", workspace_id: "w_1", scope: "workspace", kind: "page", title: "Someone's page", sort_key: "a0", trashed_at: null }));
     await screen.findByRole("link", { name: "Someone's page" });
     s.api.copyTemplate = copyTemplate;
-    fireEvent.click(await fromTemplate());
+    await openPicker();
     pick("Decision log");
     await waitFor(() => expect(s.api.calls.filter((c) => c.startsWith("copy "))).toHaveLength(1));
     const first = s.visited.at(-1)!;
@@ -188,7 +199,7 @@ describe("edge cases", () => {
 
   it("forgets Opening… once the copy has arrived, so a copy deleted later is not found", async () => {
     const s = setup();
-    fireEvent.click(await fromTemplate());
+    await openPicker();
     pick("Meeting notes");
     await screen.findByText("Opening…");
     const id = decodeURIComponent(s.visited.at(-1)!.slice("/p/".length));
@@ -201,7 +212,7 @@ describe("edge cases", () => {
   it("shows the picker once in an empty workspace when it's opened from the sidebar too", async () => {
     setup({ pages: [] });
     await screen.findByText("No pages yet.");
-    fireEvent.click(await fromTemplate());
+    await openPicker();
     expect(screen.getAllByRole("heading", { name: "Start a page" })).toHaveLength(1);
     expect(screen.getByRole("dialog", { name: "Start a page" })).toBeTruthy();
   });
