@@ -164,7 +164,9 @@ describe("positive", () => {
       }),
       { numRuns: 400 },
     );
-  });
+    // 400 documents take about a second here, but CI's shared runners have run them some 17 times
+    // slower than that, past the 20-second default.
+  }, 60_000);
 
   it("gives every block a new id, unique, and a document the editor accepts", () => {
     fc.assert(
