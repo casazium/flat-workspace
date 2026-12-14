@@ -91,6 +91,26 @@ export type InlineLine =
   | { type: "done"; stop: "end" | "limit" | "refusal" }
   | { type: "error"; code: string; message: string; retryAfterS?: number };
 
+/** One message of a chat, as the server takes the conversation back: words only (M6 PR 2c). */
+export type ChatMessage = { role: "user" | "assistant"; text: string };
+export type ChatRequest = { chatId: string; pageId: string | null; messages: ChatMessage[] };
+/** A change chat proposes: the input Apply takes, and what it would do. */
+export type ChatProposal = { id: string; tool: "edit_page" | "create_page" | "create_row" | "update_row"; input: Record<string, unknown>; preview: ProposalPreview };
+export type ProposalPreview =
+  | { page: { id: string; title: string }; markdown: string; removed: string | null }
+  | { parent: { id: string; title: string } | null; private: boolean; title: string; markdown: string }
+  | { database: { id: string; title: string }; row: { id: string; title: string } | null; title: string | null; cells: Array<{ propertyId: string; name: string; type: string; value: unknown; shown: string }> };
+export type ChatLine =
+  | { type: "text"; text: string }
+  /** A fallback model took over: the text since the round began is dropped. */
+  | { type: "restart" }
+  | { type: "step"; tool: string }
+  | { type: "cite"; pageId: string; title: string }
+  | { type: "proposal"; proposal: ChatProposal }
+  | { type: "done"; stop: string }
+  | { type: "error"; code: string; message: string; retryAfterS?: number };
+export type ApplyRequest = { chatId: string; tool: ChatProposal["tool"]; input: Record<string, unknown>; idempotencyKey: string };
+
 export const WORKSPACE_HEADER = "x-workspace-id";
 /** Digits in an emailed sign-in code (apps/server's CODE_DIGITS). */
 export const CODE_DIGITS = 8;
@@ -208,35 +228,43 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
      * Asks for an inline answer (M6 PR 1), calling `onLine` with each line as it comes. Resolves when the answer ends;
      * refusals before it starts throw an ApiError, and aborting `signal` stops it at the provider too.
      */
-    askInline: async (request: InlineRequest, signal: AbortSignal, onLine: (line: InlineLine) => void): Promise<void> => {
-      const response = await send("POST", "/api/ai/inline", request, true, signal);
-      const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
-      // A line that isn't whole JSON (the connection broke mid-line) ends the answer as broken off, in our words.
-      const parse = (line: string): InlineLine => {
-        try {
-          return JSON.parse(line) as InlineLine;
-        } catch {
-          throw new ApiError(502, "the answer broke off: try again");
-        }
-      };
-      let pending = "";
-      for (;;) {
-        let chunk: ReadableStreamReadResult<string>;
-        try {
-          chunk = await reader.read();
-        } catch (error) {
-          if (signal.aborted) throw error;
-          throw new ApiError(0, "can't reach the server");
-        }
-        if (chunk.done) break;
-        pending += chunk.value;
-        const lines = pending.split("\n");
-        pending = lines.pop()!;
-        for (const line of lines) if (line.trim() !== "") onLine(parse(line));
-      }
-      if (pending.trim() !== "") onLine(parse(pending));
-    },
+    askInline: async (request: InlineRequest, signal: AbortSignal, onLine: (line: InlineLine) => void): Promise<void> =>
+      readLines(await send("POST", "/api/ai/inline", request, true, signal), signal, onLine),
+    /** Asks chat (M6 PR 2c), as `askInline` asks: its lines are text, the tools it uses, pages it read and proposals. */
+    askChat: async (request: ChatRequest, signal: AbortSignal, onLine: (line: ChatLine) => void): Promise<void> =>
+      readLines(await send("POST", "/api/ai/chat", request, true, signal), signal, onLine),
+    /** Makes a change chat proposed, as the person, now; a 409 says the page changed since. */
+    applyChat: (request: ApplyRequest) => scoped<Record<string, string>>("POST", "/api/ai/apply", request),
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */
     powersyncToken: () => call<{ token: string; expiresAt: string }>("POST", "/api/powersync/token"),
   };
+}
+
+/** Reads an answer's lines as they come, until it ends. */
+async function readLines<T>(response: Response, signal: AbortSignal, onLine: (line: T) => void): Promise<void> {
+  const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+  // A line that isn't whole JSON (the connection broke mid-line) ends the answer as broken off, in our words.
+  const parse = (line: string): T => {
+    try {
+      return JSON.parse(line) as T;
+    } catch {
+      throw new ApiError(502, "the answer broke off: try again");
+    }
+  };
+  let pending = "";
+  for (;;) {
+    let chunk: ReadableStreamReadResult<string>;
+    try {
+      chunk = await reader.read();
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw new ApiError(0, "can't reach the server");
+    }
+    if (chunk.done) break;
+    pending += chunk.value;
+    const lines = pending.split("\n");
+    pending = lines.pop()!;
+    for (const line of lines) if (line.trim() !== "") onLine(parse(line));
+  }
+  if (pending.trim() !== "") onLine(parse(pending));
 }

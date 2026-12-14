@@ -164,6 +164,14 @@ describe("negative", () => {
     expect([await state(ann), await state(ben)]).toEqual([undefined, undefined]);
   });
 
+  it("sends nothing for a notice about the workspace's AI, which stays in the inbox (M6 PR 2c)", async () => {
+    await pool.query("INSERT INTO app.notification (user_id, workspace_id, page_id, kind, excerpt, told_at) VALUES ($1, $2, NULL, 'ai_limit', '100', now() - interval '11 minutes')", [ann, ws]);
+    const mail = memoryTransport();
+    expect(await run(mail)).toEqual({ sent: 0, failed: 0 });
+    expect(mail.sent).toEqual([]);
+    expect(await state(ann)).toBeUndefined();
+  });
+
   it("sends nothing about a page lost before sending, or in the trash", async () => {
     await share(gus, page);
     await tell(gus, 11);

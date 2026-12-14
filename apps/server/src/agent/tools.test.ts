@@ -372,7 +372,7 @@ describe("negative", () => {
     const pageId = await made(w);
     const ann = await w.caller(w.ann);
     const real = deps.bodies!;
-    const saying = (reason: string): ToolDeps => ({ pool, bodies: { ...real, edit: async () => ({ outcome: "refused", reason }) } satisfies Bodies });
+    const saying = (reason: string): ToolDeps => ({ pool, bodies: { ...real, edit: async () => ({ outcome: "refused", reason }) } satisfies ToolDeps["bodies"] });
     await refused(editPage(saying("you can only view it now"), ann, { pageId, place: "end", markdown: "x" }), "not_found", /can't be changed/);
     await refused(editPage(saying("the page service didn't answer"), ann, { pageId, place: "end", markdown: "x" }), "unavailable");
     const askedToEdit: string[] = [];

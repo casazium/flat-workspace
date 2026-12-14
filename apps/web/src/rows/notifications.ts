@@ -6,11 +6,12 @@ import { randomId, type WriteDb, type WriteOptions } from "./writes.ts";
  * deletes them, and only their person's are synced; the device marks them read, which queues for the server like any
  * other change, so a notification read here is read on the person's other devices.
  */
-export type NotificationKind = "mention" | "comment_mention" | "reply" | "new_thread";
+export type NotificationKind = "mention" | "comment_mention" | "reply" | "new_thread" | "ai_limit";
 export type Notification = {
   id: string;
   kind: NotificationKind;
-  pageId: string;
+  /** The page it's about; null for a notice about the workspace's AI (M6 PR 2c), whose excerpt is "80" or "100". */
+  pageId: string | null;
   /** The page's title, as the device has it. */
   title: string;
   threadId: string | null;
@@ -20,17 +21,17 @@ export type Notification = {
   createdAt: string;
   read: boolean;
 };
-const KINDS: readonly string[] = ["mention", "comment_mention", "reply", "new_thread"];
+const KINDS: readonly string[] = ["mention", "comment_mention", "reply", "new_thread", "ai_limit"];
 
 /**
  * A workspace's notifications, newest first. One whose page is in the trash, or hasn't reached the device, has nowhere
  * to open and isn't listed or counted; it is back when the page is. A guest's pages are their own `guest_page` rows, and
- * rows of their databases are in `page`.
+ * rows of their databases are in `page`. A notice about the workspace's AI has no page, and opens the AI screen.
  */
 export const NOTIFICATIONS_SQL = `SELECT n.id AS id, n.kind AS kind, n.page_id AS pageId, COALESCE(p.title, g.title, '') AS title, n.thread_id AS threadId, n.block_id AS blockId,
     n.actor_id AS actorId, n.excerpt AS excerpt, n.created_at AS createdAt, n.read_at IS NOT NULL AS read
   FROM notification n LEFT JOIN page p ON p.id = n.page_id LEFT JOIN guest_page g ON g.page_id = n.page_id
-  WHERE n.workspace_id = ?1 AND ((p.id IS NOT NULL AND p.trashed_at IS NULL) OR (p.id IS NULL AND g.id IS NOT NULL AND g.trashed_at IS NULL))
+  WHERE n.workspace_id = ?1 AND (n.kind = 'ai_limit' OR (p.id IS NOT NULL AND p.trashed_at IS NULL) OR (p.id IS NULL AND g.id IS NOT NULL AND g.trashed_at IS NULL))
   ORDER BY n.created_at DESC, n.id`;
 
 export function readNotifications(getAll: GetAll) {

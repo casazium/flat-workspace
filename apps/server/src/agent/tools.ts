@@ -13,7 +13,7 @@ import type { Bodies } from "../imports/bodies.ts";
 import { search as searchWorkspace } from "../search/route.ts";
 import { applyUpload, type Result } from "../upload/apply.ts";
 import { hashOp, type Op, type Table } from "../upload/parse.ts";
-import { blockHash, type Block, type Place } from "./blocks.ts";
+import { blockHash, place as placeBlocks, type Block, type Place } from "./blocks.ts";
 
 /**
  * The tools chat and the MCP server share (docs/design/m6-ai-mcp.md, "One layer of tools, two front doors"; M6 PR 2b;
@@ -57,7 +57,7 @@ export class ToolError extends Error {
   }
 }
 
-export type ToolDeps = { readonly pool: pg.Pool; readonly bodies: Bodies | undefined };
+export type ToolDeps = { readonly pool: pg.Pool; readonly bodies: Pick<Bodies, "read" | "edit"> | undefined };
 
 const MISSING = (what = "page") => new ToolError("not_found", `that ${what} doesn't exist or can't be reached`);
 const UNCHANGEABLE = (what = "page") => new ToolError("not_found", `that ${what} doesn't exist or can't be changed`);
@@ -507,8 +507,9 @@ export async function createPage(
  * Puts Markdown in a place on the page (agent/blocks.ts): at the end, after a block, or in place of a run of blocks,
  * named with their hashes as read. Refused, with nothing written, if those blocks changed since.
  */
-export async function editPage(deps: ToolDeps, caller: Caller, input: { pageId?: unknown; place?: unknown; markdown?: unknown }): Promise<Written> {
+export async function editPage(deps: ToolDeps, caller: Caller, input: { pageId?: unknown; place?: unknown; markdown?: unknown; idempotencyKey?: unknown }): Promise<Written> {
   needs(caller, "write");
+  const key = input.idempotencyKey === undefined ? null : keyOf(input.idempotencyKey);
   const markdown = markdownOf(input.markdown);
   const where = placeOf(input.place);
   const page = await reach(deps.pool, caller, input.pageId, "edit");
@@ -516,7 +517,25 @@ export async function editPage(deps: ToolDeps, caller: Caller, input: { pageId?:
   const current = await readBody(deps, caller, page.id);
   const read = await readMarkdown(deps.pool, caller, page.id, current, markdown);
   // No text adds nothing, and in place of blocks takes them away. (The reader gives an empty paragraph for it.)
-  const blocks = markdown.trim() === "" ? [] : read.blocks;
+  let blocks = markdown.trim() === "" ? [] : read.blocks;
+  if (key !== null) {
+    // With a key, a retry must not write twice (a reply lost after the page service kept the change). The new blocks'
+    // ids come from the person, the key and the change, so a retry finds its own first block already on the page.
+    const salt = `${key}\u0000${createHash("sha256").update(`${JSON.stringify(where)}\u0000${markdown}`).digest("hex")}`;
+    let n = 0;
+    const renamed = (node: unknown): unknown => {
+      if (typeof node !== "object" || node === null) return node;
+      const o = node as { attrs?: Record<string, unknown>; content?: unknown[] };
+      const attrs = o.attrs !== undefined && typeof o.attrs["id"] === "string" ? { ...o.attrs, id: `b_${derived(caller, salt, `block ${n++}`).slice(0, 16)}` } : o.attrs;
+      return { ...o, ...(attrs === undefined ? {} : { attrs }), ...(Array.isArray(o.content) ? { content: o.content.map(renamed) } : {}) };
+    };
+    blocks = blocks.map(renamed) as typeof blocks;
+    const content = ((current as { content?: Block[] }).content ?? []) as Block[];
+    const has = (id: unknown) => content.some((b) => b.attrs?.["id"] === id);
+    const first = (blocks[0] as Block | undefined)?.attrs?.["id"];
+    // Kept already: its first block is there, or, for a change that only takes blocks away, they are all gone.
+    if (first !== undefined ? has(first) : "replace" in where && !has(where.replace.from) && !has(where.replace.to)) return { pageId: page.id, changed: read.changed };
+  }
   const edited = await deps.bodies.edit({ pageId: page.id, userId: caller.userId, agent: caller.agent, place: where, blocks: blocks as Block[] });
   switch (edited.outcome) {
     case "edited":
@@ -632,3 +651,124 @@ export async function trashRow({ pool }: ToolDeps, caller: Caller, input: { rowI
   await upload(pool, caller, key, [{ table: "page", id: row.id, op: "PATCH", data: { trashed_at: TRASHED } }], { action: "trash_row", pageId: row.id });
   return { rowId: row.id };
 }
+
+// ---- Proposals -----------------------------------------------------------------------------------------------------
+// Chat never writes when the model asks (docs/design/m6-ai-mcp.md, "Chat"): each change is checked as the write would
+// check it, and shown to the person, who applies it or not. What is shown is what would go in: the Markdown as it
+// will read once written, with what can't be kept listed, and for a change in place, what it takes out.
+
+/** Blocks as Markdown, naming only the people and pages the person may know. */
+async function asMarkdown(pool: pg.Pool, caller: Caller, blocks: readonly unknown[]): Promise<string> {
+  const doc = { type: "doc", content: blocks.length === 0 ? [{ type: "paragraph" }] : blocks };
+  const named = namedIn(doc);
+  const names = await namesFor(pool, caller, [...named.users], [...named.pages]);
+  return blocks.length === 0 ? "" : writeMarkdown(parseDoc(doc), { user: (id) => names.users.get(id) ?? null, page: (id) => names.pages.get(id) ?? null }).markdown;
+}
+
+export type EditPreview = {
+  page: { id: string; title: string };
+  /** What goes in, as it will read. */
+  markdown: string;
+  /** What it takes out, for a change in place of blocks; null for an addition. */
+  removed: string | null;
+  changed: ReportItem[];
+};
+
+/** A change to a page's text, checked as `editPage` checks it, without writing anything. */
+export async function previewEdit(deps: ToolDeps, caller: Caller, input: { pageId?: unknown; place?: unknown; markdown?: unknown }): Promise<EditPreview> {
+  needs(caller, "write");
+  const markdown = markdownOf(input.markdown);
+  const where = placeOf(input.place);
+  const page = await reach(deps.pool, caller, input.pageId, "edit");
+  const current = await readBody(deps, caller, page.id);
+  const read = await readMarkdown(deps.pool, caller, page.id, current, markdown);
+  const blocks = markdown.trim() === "" ? [] : (read.blocks as Block[]);
+  const content = ((current as { content?: Block[] }).content ?? []) as Block[];
+  const placed = placeBlocks(content, where, blocks);
+  if ("refused" in placed) {
+    if (placed.refused === "too-many") throw new ToolError("invalid", "that's more blocks than one change may hold");
+    throw new ToolError("changed", placed.refused === "missing" ? "a block named isn't on the page any more; read it again" : "the page changed since it was read; read it again");
+  }
+  let removed: string | null = null;
+  if ("replace" in where) {
+    const first = content.findIndex((b) => b.attrs?.["id"] === where.replace.from);
+    const last = content.findIndex((b) => b.attrs?.["id"] === where.replace.to);
+    removed = await asMarkdown(deps.pool, caller, content.slice(first, last + 1));
+  }
+  return { page: { id: page.id, title: page.title }, markdown: await asMarkdown(deps.pool, caller, blocks), removed, changed: read.changed };
+}
+
+export type PagePreview = { parent: { id: string; title: string } | null; private: boolean; title: string; markdown: string; changed: ReportItem[] };
+
+/** A new page, checked as `createPage` checks it, without making it. */
+export async function previewPage({ pool }: ToolDeps, caller: Caller, input: { parentId?: unknown; title?: unknown; markdown?: unknown; private?: unknown }): Promise<PagePreview> {
+  needs(caller, "write");
+  const title = titleOf(input.title ?? "");
+  const markdown = markdownOf(input.markdown ?? "");
+  const wantsPrivate = input.private === true;
+  if (wantsPrivate && (!caller.privateAllowed || caller.role === "guest")) throw new ToolError("invalid", "a page can't be made in Private here");
+  const parent = input.parentId === undefined || input.parentId === null ? null : await reach(pool, caller, input.parentId, "edit");
+  if (parent !== null && parent.kind !== "page") throw new ToolError("invalid", "pages go under pages; rows go in a database");
+  const read = await readMarkdown(pool, caller, null, null, markdown);
+  return {
+    parent: parent === null ? null : { id: parent.id, title: parent.title },
+    private: (parent?.scope ?? (wantsPrivate ? "private" : "workspace")) === "private",
+    title,
+    markdown: markdown.trim() === "" ? "" : await asMarkdown(pool, caller, read.blocks),
+    changed: read.changed,
+  };
+}
+
+export type RowPreview = {
+  database: { id: string; title: string };
+  /** The row changed, or null for a new one. */
+  row: { id: string; title: string } | null;
+  title: string | null;
+  /** The cells written, by their property's name, as stored and as a person reads them. Values are checked when applied. */
+  cells: Array<{ propertyId: string; name: string; type: string; value: unknown; shown: string }>;
+};
+
+/** A new row, or a change to one, checked as `createRow` and `updateRow` check it, without writing anything. */
+export async function previewRow({ pool }: ToolDeps, caller: Caller, input: { databaseId?: unknown; rowId?: unknown; title?: unknown; cells?: unknown }): Promise<RowPreview> {
+  needs(caller, "write");
+  const cells = cellsOf(input.cells);
+  let database: PageRow;
+  let row: PageRow | null = null;
+  let title: string | null;
+  if (input.rowId !== undefined) {
+    title = input.title === undefined ? null : titleOf(input.title);
+    if (title === null && Object.keys(cells).length === 0) throw new ToolError("invalid", "say what changes: the title or some cells");
+    row = await reach(pool, caller, input.rowId, "edit", "row");
+    if (row.kind !== "row" || row.parent_id === null) throw UNCHANGEABLE("row");
+    database = await databaseOf(pool, caller, row.parent_id, "edit");
+  } else {
+    title = titleOf(input.title ?? "");
+    database = await databaseOf(pool, caller, input.databaseId, "edit");
+  }
+  const properties = new Map((await propertiesOf(pool, database.id)).map((p) => [p.id, p.property]));
+  const entries = Object.entries(cells).map(([propertyId, value]) => {
+    const property = properties.get(propertyId);
+    if (property === undefined) throw new ToolError("invalid", `the database has no property ${JSON.stringify(propertyId)}: name properties by the ids get_database gives`);
+    return { propertyId, property, value };
+  });
+  // What a person reads in the cell: options and people by name, not by the ids cells hold.
+  const people = entries.filter((e) => e.property.type === "person" && typeof e.value === "string").map((e) => e.value as string);
+  const names =
+    people.length === 0
+      ? new Map<string, string>()
+      : new Map((await pool.query<{ user_id: string; name: string }>("SELECT user_id, name FROM app.workspace_member WHERE workspace_id = $1 AND user_id = ANY($2::text[]) AND removed_at IS NULL", [caller.workspaceId, people])).rows.map((r) => [r.user_id, r.name]));
+  const optionName = (property: unknown, id: unknown) => ((property as { options?: Array<{ id: string; name: string }> }).options ?? []).find((o) => o.id === id)?.name ?? String(id);
+  const shownOf = (property: { type: string }, value: unknown): string => {
+    if (value === null || value === undefined) return "";
+    if (property.type === "select") return optionName(property, value);
+    if (property.type === "multiSelect" && Array.isArray(value)) return value.map((v) => optionName(property, v)).join(", ");
+    if (property.type === "person") return names.get(value as string) ?? "Someone";
+    if (property.type === "checkbox") return value === true ? "Yes" : "No";
+    return typeof value === "string" ? value : JSON.stringify(value);
+  };
+  const named = entries.map(({ propertyId, property, value }) => ({ propertyId, name: property.name, type: property.type, value, shown: shownOf(property, value) }));
+  return { database: { id: database.id, title: database.title }, row: row === null ? null : { id: row.id, title: row.title }, title, cells: named };
+}
+
+/** A page the person may reach, at `level`, through this caller: what chat checks of the page someone has open. */
+export const reachPage = (pool: pg.Pool, caller: Caller, pageId: unknown, level: "view" | "edit") => reach(pool, caller, pageId, level);

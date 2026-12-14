@@ -151,6 +151,8 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     aiStatus: () => scoped((): AiStatus => ({ available: false, reason: "off", where: null, privateAsked: false, privateAllowed: false })),
     setAiPrivate: (allowed: boolean) => scoped(() => void calls.push(`ai private ${allowed}`)),
     askInline: () => refuse(503, "AI isn't set up on this server"),
+    askChat: () => refuse(503, "AI isn't set up on this server"),
+    applyChat: () => refuse(503, "AI isn't set up on this server"),
     powersyncToken: async () => (current === null ? refuse(401, "sign in first") : { token: "ps-token", expiresAt: "2026-12-09T00:00:00Z" }),
   };
   return api as unknown as FakeApi;

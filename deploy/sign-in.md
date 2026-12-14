@@ -84,6 +84,8 @@ Members can ask AI to rewrite, shorten, fix, summarize, translate or continue te
 - `AI_KEY_KEY`: a key to seal workspaces' own provider keys with, made with `openssl rand -base64 32` and kept with the other secrets. Without it, workspaces can't save a key of their own. Changing it later makes every saved key unreadable: admins must save theirs again.
 - `AI_WORKSPACE_MONTHLY_CAP`: the most managed AI may charge a workspace in a month, in dollars; 10 when empty. Admins may set lower caps, never higher.
 - `AI_MONTHLY_BUDGET`: the most managed AI may spend on the whole server in a month, in dollars; no limit when empty.
+- `AI_PERSON_DAILY_CAP`: the most managed AI may charge one person in a UTC day, across workspaces, in dollars; 5 when empty.
+- `AI_CHAT_ANSWER_CAP`: the most one chat answer may cost before it stops asking the model again, in dollars; 0.50 when empty.
 - `AI_ENDPOINT_PORTS`: ports beside 443 that workspaces' own endpoints may use, separated by commas. `AI_PRIVATE_ENDPOINTS=on` lets endpoints on private addresses, and http, through: only on a self-hosted install where the private network holds nothing else.
 
 The server refuses to start with `ANTHROPIC_CUSTOM_HEADERS` or `OPENAI_CUSTOM_HEADERS` set, since the SDKs would add those headers to every workspace's requests. Workspaces made before AI arrived start with it off; new ones start with managed AI on.

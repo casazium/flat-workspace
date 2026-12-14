@@ -1,0 +1,111 @@
+import { expect, test, type Page } from "@playwright/test";
+import { closeContexts, editor, newWorkspace, openSidebar, saved, signIn, type } from "./helpers.ts";
+import { inviteFrom, query, titledPage } from "./sharing.ts";
+
+/**
+ * Chat (M6 PR 2c; docs/design/m6-ai-mcp.md, "Chat"), against the stand-in provider (AI_STANDIN=on in stack.ts). The
+ * person's message decides what the stand-in does: [[read]] reads the open page, [[append]] and [[replace]] propose a
+ * change to it, [[busy]] is rate limited. Proposals change nothing until Apply, which writes as the person, and syncs.
+ */
+const chat = (page: Page) => page.getByRole("complementary", { name: "Chat" });
+const usage = (workspaceId: string) => query<{ state: string; feature: string }>("SELECT state, feature FROM app.ai_usage WHERE workspace_id = $1 ORDER BY id", [workspaceId]);
+
+async function planWith(owner: Page, line: string): Promise<string> {
+  const planId = await titledPage(owner, "Plan");
+  await editor(owner).click();
+  await type(owner, line);
+  await saved(owner);
+  return planId;
+}
+async function openPlan(page: Page, line: string) {
+  await (await openSidebar(page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+  await expect(editor(page)).toContainText(line, { timeout: 30_000 });
+}
+async function say(page: Page, words: string) {
+  const sidebar = await openSidebar(page);
+  if ((await chat(page).count()) === 0) await sidebar.getByRole("button", { name: "Chat" }).click({ timeout: 30_000 });
+  await chat(page).getByLabel("Message").fill(words);
+  await chat(page).getByRole("button", { name: "Send" }).click();
+}
+
+test.afterEach(closeContexts);
+
+test.describe("positive", () => {
+  test("reads the open page as the person, and cites it", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    await say(owner.page, "What does this page say? [[read]]");
+    await expect(chat(owner.page).locator(".chat-text")).toHaveText("I read Plan.", { timeout: 30_000 });
+    await expect(chat(owner.page).locator(".chat-cites").getByRole("link", { name: "Plan" })).toBeVisible();
+    await expect(chat(owner.page)).toContainText("Answers by Claude, through E2E Studio's managed AI");
+    await expect.poll(() => usage(workspaceId)).toEqual([
+      { state: "settled", feature: "chat" },
+      { state: "settled", feature: "chat" },
+    ]);
+  });
+
+  test("a proposed change waits for Apply, then is the member's edit, seen by everyone", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    const mel = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");
+    await openPlan(mel.page, "launch on monday");
+    await openPlan(owner.page, "launch on monday");
+    await say(mel.page, "Add a line [[append]]");
+    const proposal = chat(mel.page).getByRole("region", { name: "Proposed: Add to “Plan”" });
+    await expect(proposal).toContainText("Added by the stand-in.", { timeout: 30_000 });
+    // Nothing changes before Apply.
+    await expect(editor(owner.page)).not.toContainText("Added by the stand-in.");
+    await proposal.getByRole("button", { name: "Apply" }).click();
+    await expect(proposal).toContainText("Applied.");
+    await expect(editor(owner.page)).toContainText("Added by the stand-in.", { timeout: 30_000 });
+    await expect(editor(mel.page)).toContainText("Added by the stand-in.", { timeout: 30_000 });
+  });
+});
+
+test.describe("negative", () => {
+  test("with AI switched off, members have no Chat", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "nothing to ask");
+    await (await openSidebar(owner.page)).getByRole("link", { name: "AI", exact: true }).click();
+    await owner.page.getByRole("checkbox", { name: "AI for E2E Studio" }).click();
+    await expect(owner.page.getByRole("checkbox", { name: "AI for E2E Studio" })).not.toBeChecked();
+    const mel = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");
+    await openPlan(mel.page, "nothing to ask");
+    await expect((await openSidebar(mel.page)).getByRole("button", { name: "Chat" })).toHaveCount(0);
+    expect(await usage(workspaceId)).toEqual([]);
+  });
+
+  test("a rate-limited answer says so, and costs nothing", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "anything");
+    await say(owner.page, "Hello [[busy]]");
+    await expect(chat(owner.page).getByRole("alert")).toBeVisible({ timeout: 30_000 });
+    await expect.poll(() => usage(workspaceId)).toEqual([{ state: "settled", feature: "chat" }]);
+    const [row] = await query<{ charged: number }>("SELECT charged_micros::int AS charged FROM app.ai_usage WHERE workspace_id = $1", [workspaceId]);
+    expect(row!.charged).toBe(0);
+  });
+});
+
+test.describe("edge cases", () => {
+  test("a page changed after the proposal isn't written over: Apply says so and asks again", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "first words");
+    await say(owner.page, "Rewrite the start [[replace]]");
+    const proposal = chat(owner.page).getByRole("region", { name: "Proposed: Change “Plan”" });
+    await expect(proposal).toContainText("Replaced by the stand-in.", { timeout: 30_000 });
+    // The block changes before Apply.
+    await editor(owner.page).locator("p", { hasText: "first words" }).click();
+    await editor(owner.page).press("End");
+    await type(owner.page, " and more");
+    await saved(owner.page);
+    await proposal.getByRole("button", { name: "Apply" }).click();
+    await expect(proposal).toContainText("The page changed since this was proposed", { timeout: 30_000 });
+    await expect(editor(owner.page)).toContainText("first words and more");
+    await expect(editor(owner.page)).not.toContainText("Replaced by the stand-in.");
+  });
+});

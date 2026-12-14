@@ -32,7 +32,7 @@ describe("positive", () => {
       notificationStream: null,
       notificationMailEveryS: 60,
       slack: null,
-      ai: { managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, endpointPorts: [], privateEndpoints: false, standin: false },
+      ai: { managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, personDayMicros: 5_000_000, answerMicros: 500_000, endpointPorts: [], privateEndpoints: false, standin: false },
       google: null,
       powersyncStorageUrl: null,
       compactRequestFile: null,
@@ -226,7 +226,7 @@ describe("edge cases", () => {
 
 describe("positive, AI (M6 PR 1)", () => {
   it("is off by default, with the default cap", () => {
-    expect(readConfig({}).ai).toEqual({ managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, endpointPorts: [], privateEndpoints: false, standin: false });
+    expect(readConfig({}).ai).toEqual({ managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, personDayMicros: 5_000_000, answerMicros: 500_000, endpointPorts: [], privateEndpoints: false, standin: false });
   });
 
   it("reads managed AI's key, the key for own keys, caps, ports and private endpoints, production included", () => {
@@ -235,11 +235,13 @@ describe("positive, AI (M6 PR 1)", () => {
       AI_ANTHROPIC_KEY: "sk-ant-api03-0123456789abcdef",
       AI_KEY_KEY: KEY,
       AI_WORKSPACE_MONTHLY_CAP: "25.50",
+      AI_PERSON_DAILY_CAP: "2",
+      AI_CHAT_ANSWER_CAP: "0.25",
       AI_MONTHLY_BUDGET: "1000",
       AI_ENDPOINT_PORTS: "11434, 8443,11434,443",
       AI_PRIVATE_ENDPOINTS: "ON",
     }).ai;
-    expect(ai).toEqual({ managedKey: "sk-ant-api03-0123456789abcdef", keyKey: Buffer.alloc(32, 7), workspaceCapMicros: 25_500_000, budgetMicros: 1_000_000_000, endpointPorts: [8443, 11434], privateEndpoints: true, standin: false });
+    expect(ai).toEqual({ managedKey: "sk-ant-api03-0123456789abcdef", keyKey: Buffer.alloc(32, 7), workspaceCapMicros: 25_500_000, budgetMicros: 1_000_000_000, personDayMicros: 2_000_000, answerMicros: 250_000, endpointPorts: [8443, 11434], privateEndpoints: true, standin: false });
   });
 
   it("answers from the stand-in for tests", () => {
@@ -263,6 +265,7 @@ describe("negative, AI", () => {
     expect(() => readConfig({ AI_ANTHROPIC_KEY: "short" })).toThrow("AI_ANTHROPIC_KEY must be");
     expect(() => readConfig({ AI_KEY_KEY: "short" })).toThrow(/^AI_KEY_KEY must be 32 random bytes in base64/);
     for (const bad of ["ten", "-1", "1.234", "1e3", "12345678"]) expect(() => readConfig({ AI_WORKSPACE_MONTHLY_CAP: bad }), bad).toThrow("AI_WORKSPACE_MONTHLY_CAP must be a number of dollars");
+    for (const name of ["AI_PERSON_DAILY_CAP", "AI_CHAT_ANSWER_CAP"]) expect(() => readConfig({ [name]: "lots" }), name).toThrow(`${name} must be a number of dollars`);
     expect(() => readConfig({ AI_MONTHLY_BUDGET: "lots" })).toThrow("AI_MONTHLY_BUDGET must be");
     for (const bad of ["0", "65536", "80;443", "a"]) expect(() => readConfig({ AI_ENDPOINT_PORTS: bad }), bad).toThrow("AI_ENDPOINT_PORTS must be");
     expect(() => readConfig({ AI_PRIVATE_ENDPOINTS: "yes" })).toThrow("AI_PRIVATE_ENDPOINTS must be on or off");

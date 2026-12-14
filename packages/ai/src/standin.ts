@@ -1,5 +1,5 @@
 import { AiError } from "./errors.ts";
-import type { ModelUsage, Provider, StopReason, StreamEvent, StreamRequest } from "./types.ts";
+import type { ModelUsage, Provider, StopReason, StreamEvent, StreamRequest, ToolCall } from "./types.ts";
 
 /**
  * A provider that answers from a script, so tests and the end-to-end suite never reach a real one
@@ -11,7 +11,8 @@ export type Step =
   /** A fallback taking over: what came so far is dropped. */
   | { readonly restart: true; readonly delayMs?: number }
   | { readonly error: AiError; readonly delayMs?: number }
-  | { readonly stop: StopReason; readonly usage: readonly ModelUsage[] | null };
+  /** The end. With `calls`, the model called tools: a `tools` event comes first, and the stop is "tools". */
+  | { readonly stop: StopReason; readonly usage: readonly ModelUsage[] | null; readonly calls?: readonly ToolCall[] };
 
 export type Script = (request: StreamRequest) => readonly Step[];
 
@@ -35,13 +36,23 @@ function pause(ms: number, signal: AbortSignal): Promise<void> {
 export function scriptedProvider(script: Script, models: readonly string[] = ["stand-in"]): Provider {
   return {
     async *stream(request: StreamRequest): AsyncIterable<StreamEvent> {
+      let text = "";
       for (const step of script(request)) {
         if ("delayMs" in step && step.delayMs !== undefined) await pause(step.delayMs, request.signal);
         if (request.signal.aborted) throw new AiError("cancelled", "cancelled");
         if ("error" in step) throw step.error;
-        if ("text" in step) yield { type: "text", text: step.text };
-        else if ("restart" in step) yield { type: "restart" };
-        else return yield { type: "done", stop: step.stop, usage: step.usage };
+        if ("text" in step) {
+          text += step.text;
+          yield { type: "text", text: step.text };
+        } else if ("restart" in step) {
+          text = "";
+          yield { type: "restart" };
+        } else {
+          // As the providers do: a turn cut off or declined runs none of its calls, and "tools" with none is an end.
+          const calls = step.stop === "end" || step.stop === "tools" ? (step.calls ?? []) : [];
+          if (calls.length > 0) yield { type: "tools", calls, turn: { role: "assistant", text, calls } };
+          return yield { type: "done", stop: calls.length > 0 ? "tools" : step.stop === "tools" ? "end" : step.stop, usage: step.usage };
+        }
       }
       // A script that ends without a stop is a stream that broke off.
       throw new AiError("unavailable", "the stand-in stopped before the end of the answer");
@@ -61,7 +72,58 @@ export function chunks(text: string, size: number): string[] {
   return out;
 }
 
-const selectionOf = (request: StreamRequest) => /<selection>([\s\S]*)<\/selection>/.exec(request.turns.at(-1)?.text ?? "")?.[1] ?? "";
+/** The person's latest words, the last user turn, and how many rounds of calls the answer has had since. */
+const lastWords = (request: StreamRequest) => {
+  let rounds = 0;
+  for (let i = request.turns.length - 1; i >= 0; i--) {
+    const turn = request.turns[i]!;
+    if (turn.role === "user") return { text: turn.text, rounds };
+    if (turn.role === "tool") rounds++;
+  }
+  return { text: "", rounds };
+};
+
+const selectionOf = (request: StreamRequest) => /<selection>([\s\S]*)<\/selection>/.exec(lastWords(request).text)?.[1] ?? "";
+
+/** What the last call came to, read as JSON, or null. */
+function lastResult(request: StreamRequest): unknown {
+  const turn = request.turns.at(-1);
+  if (turn?.role !== "tool") return null;
+  try {
+    return JSON.parse(turn.results[0]?.content ?? "");
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Chat in the end-to-end suite. The person's message decides: `[[read]]` reads the open page and names it,
+ * `[[append]]` reads it and proposes a line at its end, `[[replace]]` reads it and proposes new text for its first
+ * block, `[[row]]` proposes a row in the open database, `[[loop]]` searches until the server stops it, and `[[busy]]`,
+ * `[[refuse]]`, `[[slow]]` and `[[fail]]` do as they do for inline assist. Anything else is answered in capitals.
+ */
+function chatScript(request: StreamRequest): Step[] {
+  const { text, rounds } = lastWords(request);
+  const open = /\(The page I have open: (\S+)\)/.exec(text)?.[1] ?? null;
+  const words = text.replace(/\n\n\(The page I have open: \S+\)$/, "").replace(/\[\[\w+\]\]/g, "").trim();
+  const usage = (answer: string): ModelUsage[] => [{ model: request.model, input: 300 + Math.ceil(text.length / 4) + rounds * 200, output: Math.ceil(answer.length / 4) + 20, cacheRead: 0, cacheWrite: 0 }];
+  const call = (name: string, input: unknown): Step => ({ stop: "tools", usage: usage(""), calls: [{ id: `call_${rounds}_${name}`, name, input }] });
+  const say = (answer: string, delayMs = 20): Step[] => [...chunks(answer, 4).map((t): Step => ({ text: t, delayMs })), { stop: "end", usage: usage(answer) }];
+  if (text.includes("[[busy]]")) return [{ error: new AiError("busy", "the stand-in is rate limiting requests", 7) }];
+  if (text.includes("[[refuse]]")) return [{ stop: "refusal", usage: usage("") }];
+  if (text.includes("[[fail]]")) return [{ text: "Half" }, { error: new AiError("unavailable", "the stand-in broke off"), delayMs: 20 }];
+  if (text.includes("[[loop]]")) return [call("search", { query: "stand-in" })];
+  const page = lastResult(request) as { page?: { id?: string; title?: string }; blocks?: Array<{ id: string | null; hash: string }> } | null;
+  const reads = ["[[read]]", "[[append]]", "[[replace]]"].some((m) => text.includes(m));
+  if (reads && open !== null && rounds === 0) return [call("get_page", { pageId: open })];
+  if (text.includes("[[read]]") && rounds === 1) return say(`I read [${page?.page?.title || "the page"}](fw-page:${open}).`);
+  if (text.includes("[[append]]") && rounds === 1) return [call("append_to_page", { pageId: open, markdown: "Added by the stand-in." })];
+  const first = page?.blocks?.[0];
+  if (text.includes("[[replace]]") && rounds === 1 && first?.id) return [call("update_page", { pageId: open, from: first.id, to: first.id, hashes: [first.hash], markdown: "Replaced by the stand-in." })];
+  if (text.includes("[[row]]") && open !== null && rounds === 0) return [call("create_row", { databaseId: open, title: "Row from the stand-in" })];
+  if (rounds > 0) return say("I proposed a change: apply it if it looks right.");
+  return say(words.toUpperCase(), text.includes("[[slow]]") ? 400 : 20);
+}
 
 /**
  * The end-to-end suite's provider. It answers with the selection in capitals, a few characters at a time, and does
@@ -71,6 +133,7 @@ const selectionOf = (request: StreamRequest) => /<selection>([\s\S]*)<\/selectio
  */
 export function standinProvider(): Provider {
   return scriptedProvider((request) => {
+    if ((request.tools?.length ?? 0) > 0) return chatScript(request);
     const selection = selectionOf(request);
     const usage = (answer: string): ModelUsage[] => [{ model: request.model, input: Math.ceil(selection.length / 4) + 200, output: Math.ceil(answer.length / 4), cacheRead: 0, cacheWrite: 0 }];
     if (selection.includes("[[busy]]")) return [{ error: new AiError("busy", "the stand-in is rate limiting requests", 7) }];

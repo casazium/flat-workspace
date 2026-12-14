@@ -1,0 +1,28 @@
+# M6 demo: chat
+
+The second part of M6: ask about the workspace in a panel beside the page, and apply the changes the answer proposes. You play **Olu** (owner) and **Mel** (member).
+
+## Set up
+
+As in the [inline assist demo](m6-inline-assist.md#set-up). On the stand-in (`AI_STANDIN=on`), the words in your message decide what it does: `[[read]]` reads the open page and cites it, `[[append]]` proposes a line at its end, `[[replace]]` proposes new text for its first block, `[[row]]` proposes a row in the open database, `[[busy]]` is rate limited. Anything else is answered in capitals.
+
+Make a page **Plan** with a few lines and a database **Tasks**, and invite Mel as a member.
+
+## Script
+
+1. **Open chat.** As Mel, open **Plan** and choose **Chat** below the page list. The panel opens beside the page and says the answers come from Claude, through the workspace's managed AI.
+2. **Ask about the page.** Ask "What does this page say?" (with `[[read]]` on the stand-in). The panel shows that it is reading a page, then the answer, with **Read: Plan** under it. The link opens the page.
+3. **A proposal.** Ask for a line at the end (`[[append]]`). A card shows **Add to “Plan”** and the line. As Olu, with Plan open, nothing has changed.
+4. **Apply.** As Mel, choose **Apply**: the card says **Applied**, and the line appears for both. Plan's **History** shows a version made through chat, as Mel.
+5. **The page changed.** Ask to rewrite the first line (`[[replace]]`). Before applying, type a word into that line. **Apply** says the page changed since the proposal, and nothing is written over. **Ask again** asks the model to read the page and propose again. (The stand-in answers that in capitals: ask again with `[[replace]]` for a fresh proposal.)
+6. **Discard, new chat.** **Discard** takes a card's buttons away and says it was discarded; nothing changes. **New chat** clears the panel; the next question starts a new conversation.
+7. **Rows.** Open **Tasks** and ask for a row (`[[row]]`): the card names the database and the row's title; **Apply** adds it.
+8. **Limits.** `[[busy]]` shows the provider's refusal in the panel and costs nothing.
+9. **On a phone.** At 375 px, **Chat** opens a sheet over the page. **Close**, or Escape when no answer is being written, goes back, with the focus on the button for the page list. (While an answer is written, Escape stops it.)
+10. **The month's limit.** As Olu, on **AI**, set this month's limit just above what was spent. The next answers pass 80%, then 100%: Olu's **Inbox** says so once for each, and opening one goes to the AI screen. Mel's inbox has neither.
+
+## What to check
+
+- `SELECT feature, state FROM app.ai_usage ORDER BY id` shows one `chat` row for each round of an answer (an answer that read a page has two).
+- `SELECT percent FROM app.ai_notice` has one row for each level reached this month, whoever asked.
+- Nothing about a conversation is stored on the server: closing the tab ends it.

@@ -14,6 +14,7 @@ import { ApiError, type AiStatus, type Api, type InlineRequest, type InlineLine,
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { AiScreen } from "../ai/AiScreen.tsx";
+import { ChatPanel } from "../ai/ChatPanel.tsx";
 import { InlineAssist } from "../ai/InlineAssist.tsx";
 import { Members } from "./Members.tsx";
 import { SlackConnection, type SlackOutcome } from "./SlackConnection.tsx";
@@ -651,7 +652,15 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [drawer, setDrawer] = useState<boolean | null>(null);
   // Whether the open page shows its comments or history over the screen, as it tells.
   const [sheetUp, setSheetUp] = useState(false);
+  /** Chat (M6 PR 2c): a panel beside the page, or a sheet over it on a phone. */
+  const [chatOpen, setChatOpen] = useState(false);
   const drawerButton = useRef<HTMLButtonElement>(null);
+  const chatButton = useRef<HTMLButtonElement>(null);
+  /** Closes chat, giving the focus back to what opened it: the Chat button, or on a phone the button to the page list. */
+  const closeChat = () => {
+    setChatOpen(false);
+    requestAnimationFrame(() => (narrow ? drawerButton : chatButton).current?.focus({ preventScroll: true }));
+  };
   const sidebar = useRef<HTMLElement>(null);
   useEffect(() => setDrawer(null), [path, workspaceId, narrow]);
   // Opened by its button, it takes the keyboard; closed, it gives it back to the button.
@@ -907,7 +916,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       </p>
     );
   return (
-    <div className={device !== undefined && updated && narrow ? "workspace notice-up" : "workspace"}>
+    <div className={[device !== undefined && updated && narrow ? "workspace notice-up" : "workspace", chatOpen && !narrow ? "with-chat" : ""].join(" ").trim()}>
       <nav
         id="page-list"
         ref={sidebar}
@@ -969,6 +978,20 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             </span>
           )}
         </a>
+        {guest || aiStatus?.available !== true ? null : (
+          <button
+            type="button"
+            className="chat-button"
+            ref={chatButton}
+            aria-expanded={chatOpen}
+            onClick={() => {
+              setChatOpen(!chatOpen);
+              if (narrow) setDrawer(false);
+            }}
+          >
+            Chat
+          </button>
+        )}
         <Favorites
           favorites={favorites}
           selected={selected}
@@ -1153,7 +1176,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       {drawerOpen ? <div className="scrim" aria-hidden="true" onClick={() => setDrawer(false)} /> : null}
       {/* Outside the page, which an open drawer takes out of reach. */}
       {device === undefined ? null : <UpdateNotice ready={updated} waiting={waitingNow} onReload={reload} />}
-      <main className="main" inert={drawerOpen}>
+      <main className="main" inert={drawerOpen || (narrow && chatOpen)}>
         {narrow ? (
           <div className="phone-bar" inert={sheetUp || dialogUp}>
             <button
@@ -1197,7 +1220,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             onElsewhere={(what, on) => act(async () => void (await rows?.notificationWrites.setElsewhere(load.me.user.id, load.me.workspace.id, what, on)))()}
             onOpen={(n) => {
               if (!n.read) mark([n.id], true);
-              navigate(`${pagePath(n.pageId)}${hashOf(placeOf(n))}`);
+              navigate(n.pageId === null ? AI_PATH : `${pagePath(n.pageId)}${hashOf(placeOf(n))}`);
             }}
           />
         ) : showingMembers ? (
@@ -1449,6 +1472,29 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           />
         ) : null}
       </main>
+      {chatOpen && !guest ? (
+        <ChatPanel
+          key={load.me.workspace.id}
+          status={aiStatus}
+          online={online}
+          pageId={open?.id ?? null}
+          privatePage={open !== undefined && open === openPrivate}
+          narrow={narrow}
+          ask={api.askChat}
+          apply={api.applyChat}
+          allowPrivate={async () => {
+            await api.setAiPrivate(true);
+            askAiStatus();
+          }}
+          pageHref={pagePath}
+          onOpenPage={(pageId) => {
+            navigate(pagePath(pageId));
+            if (narrow) setChatOpen(false);
+          }}
+          onClose={closeChat}
+          onStale={askAiStatus}
+        />
+      ) : null}
     </div>
   );
 }
