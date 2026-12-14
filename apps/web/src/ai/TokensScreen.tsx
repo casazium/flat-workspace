@@ -40,6 +40,9 @@ const copyText = async (text: string) => {
 /** A date as the person reads it, with no time. */
 const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
+/** Where an MCP client connects: this server's /mcp, on the same origin as the app. */
+const mcpAddress = `${typeof location === "undefined" ? "" : location.origin}/mcp`;
+
 /** What a token is called on a button: its name and its first characters, since two tokens can share a name. */
 const called = (t: TokenView) => `${t.name} (${t.prefix}…)`;
 
@@ -256,6 +259,9 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, copy = copyT
                 <input ref={shownToken} readOnly value={made.token} spellCheck={false} autoComplete="off" />
               </label>
               <p>Copy it now: it won't be shown again. If you lose it, revoke it and make another.</p>
+              <p>
+                In your tool, add an MCP server at <code>{mcpAddress}</code> (HTTP), sending the token as the header <code>Authorization: Bearer</code> and the token.
+              </p>
               <button
                 type="button"
                 onClick={() => {

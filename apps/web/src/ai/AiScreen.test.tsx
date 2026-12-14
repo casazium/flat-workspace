@@ -82,6 +82,24 @@ describe("positive", () => {
     expect(calls.at(-1)).toBe('save {"model":"claude-haiku-5-5"}');
   });
 
+  it("switches MCP on and off on its own, apart from AI, telling the workspace each time it's saved", async () => {
+    let told = 0;
+    const { calls } = setup(BASE, { changed: () => void told++ });
+    const mcp = (await screen.findByRole("checkbox", { name: "MCP for Studio" })) as HTMLInputElement;
+    expect(mcp.checked).toBe(false);
+    // Its hint is read with it: turning it off stops every token.
+    expect(document.getElementById(mcp.getAttribute("aria-describedby")!)!.textContent).toMatch(/Turning MCP off stops every token here at once/);
+    fireEvent.click(mcp);
+    await waitFor(() => expect(calls).toEqual(['save {"mcpEnabled":true}']));
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "MCP for Studio" }) as HTMLInputElement).checked).toBe(true));
+    // AI stays as it was.
+    expect((screen.getByRole("checkbox", { name: "AI for Studio" }) as HTMLInputElement).checked).toBe(true);
+    fireEvent.click(screen.getByRole("checkbox", { name: "MCP for Studio" }));
+    await waitFor(() => expect(calls).toEqual(['save {"mcpEnabled":true}', 'save {"mcpEnabled":false}']));
+    // Told after each save, not when the screen first loaded.
+    await waitFor(() => expect(told).toBe(2));
+  });
+
   it("checks an own OpenAI key, lets one of its models be chosen, and saves it", async () => {
     const { calls, container } = setup();
     await screen.findByText(/Where AI runs/);
@@ -134,6 +152,20 @@ describe("negative", () => {
     cleanup();
     setup(new ApiError(403, "only owners and admins manage AI"));
     expect((await screen.findByRole("alert")).textContent).toBe("Seeing the AI settings didn't work: only owners and admins manage AI");
+  });
+
+  it("a refused MCP switch says so, leaves the switch as it was and tells the workspace nothing", async () => {
+    let told = 0;
+    setup(BASE, {
+      changed: () => void told++,
+      save: async () => {
+        throw new ApiError(403, "only owners and admins manage AI");
+      },
+    });
+    fireEvent.click(await screen.findByRole("checkbox", { name: "MCP for Studio" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Switching MCP didn't work: only owners and admins manage AI");
+    expect(told).toBe(0);
+    expect((screen.getByRole("checkbox", { name: "MCP for Studio" }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("refuses a limit that isn't dollars, and shows a key the provider refused", async () => {

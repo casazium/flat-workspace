@@ -1281,6 +1281,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               saveKey={api.saveAiKey}
               forgetKey={api.forgetAiKey}
               csv={api.aiUsageCsv}
+              changed={askAiStatus}
             />
           ) : (
             <p className="empty">Only the workspace's owners and admins manage its AI.</p>

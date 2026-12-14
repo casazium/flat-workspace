@@ -31,6 +31,7 @@ import { PreviewError, registerPreviews, type PreviewDeps } from "./previews/rou
 import { AiRefusal } from "./ai/meter.ts";
 import { registerAi, type AiRouteDeps } from "./ai/route.ts";
 import { registerTokens } from "./tokens/route.ts";
+import { registerMcp } from "./mcp/route.ts";
 import { TokenRefusal } from "./tokens/tokens.ts";
 import { registerChat, type ChatDeps } from "./ai/chat.ts";
 import { registerSearch, SearchError } from "./search/route.ts";
@@ -51,7 +52,8 @@ export type AppOptions = {
   pool: pg.Pool;
   tokenSecret: string;
   production: boolean;
-  logger?: boolean;
+  /** Fastify's logger: on, off, or with options (a test reads what is logged through `stream`). */
+  logger?: boolean | { level?: string; stream?: { write: (line: string) => void } };
   publicUrl?: string;
   authSecret?: string;
   ipHeader?: string;
@@ -492,6 +494,7 @@ export function buildApp({
   registerSlack(app, { pool, slack, publicUrl, secret: authSecret, account: accountOf, session });
   registerAi(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), ...ai });
   registerTokens(app, { pool, session });
+  registerMcp(app, { pool, bodies: bodies ?? undefined, publicUrl });
   // Chat reads and changes page text through the page service, as the person; without it those tools say so.
   registerChat(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), bodies: bodies ?? undefined, ...ai });
 

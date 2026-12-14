@@ -17,6 +17,8 @@ export type AiScreenProps = {
   csv: (month?: string) => Promise<string>;
   /** Saves a file the person asked for. */
   download?: (name: string, text: string) => void;
+  /** Told after a change is saved, so what the rest of the workspace shows (Chat, the Tokens link) follows at once. */
+  changed?: () => void;
 };
 
 const MODEL_NAMES: Readonly<Record<string, string>> = {
@@ -52,7 +54,7 @@ const saveFile = (name: string, text: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 };
 
-export function AiScreen({ workspaceName, settings, save, check, saveKey, forgetKey, csv, download = saveFile }: AiScreenProps) {
+export function AiScreen({ workspaceName, settings, save, check, saveKey, forgetKey, csv, download = saveFile, changed }: AiScreenProps) {
   const [now, setNow] = useState<AiSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -63,14 +65,15 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
   const [forgetting, setForgetting] = useState(false);
 
   const failed = (what: string) => (e: unknown) => setProblem((e as { status?: number }).status === 0 ? `${what} needs a connection. Try again once you're online.` : `${what} didn't work: ${(e as Error).message}`);
-  const shown = (s: AiSettings) => {
+  const shown = (s: AiSettings, saved = true) => {
     setNow(s);
     setCaps({ monthly: fieldOf(s.monthlyCapMicros), person: fieldOf(s.personCapMicros) });
+    if (saved) changed?.();
   };
   useEffect(() => {
     let live = true;
     settings().then(
-      (s) => live && shown(s),
+      (s) => live && shown(s, false),
       (e: unknown) => live && failed("Seeing the AI settings")(e),
     );
     return () => {
@@ -149,10 +152,19 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
     <section className="members ai" aria-labelledby="ai-heading">
       <h2 id="ai-heading">AI</h2>
       <label className="switch">
-        <input type="checkbox" checked={now.aiEnabled} disabled={busy} onChange={(e) => void act("Switching AI", async () => shown(await save({ aiEnabled: e.target.checked })))} />
+        <input type="checkbox" aria-describedby="ai-switch-hint" checked={now.aiEnabled} disabled={busy} onChange={(e) => void act("Switching AI", async () => shown(await save({ aiEnabled: e.target.checked })))} />
         AI for {workspaceName}
       </label>
-      <p className="hint">Members can ask AI to improve, shorten, fix, summarize, translate or continue text they select. Only that text, the page's title and a little text around it are sent. Guests never see AI.</p>
+      <p className="hint" id="ai-switch-hint">Members can ask AI to improve, shorten, fix, summarize, translate or continue text they select. Only that text, the page's title and a little text around it are sent. Guests never see AI.</p>
+      <label className="switch">
+        <input type="checkbox" aria-describedby="mcp-switch-hint" checked={now.mcpEnabled} disabled={busy} onChange={(e) => void act("Switching MCP", async () => shown(await save({ mcpEnabled: e.target.checked })))} />
+        MCP for {workspaceName}
+      </label>
+      <p className="hint" id="mcp-switch-hint">
+        Members can make tokens, on the Tokens screen, that let an AI tool of their own that speaks MCP, such as Claude Code or Cursor, read and change {workspaceName} as them,
+        with no more access than they have. Turning MCP off stops every token here at once; turned on again, they work again. It doesn't depend on AI being on: the tool
+        pays for its own model.
+      </p>
       {now.keyBroken ? (
         <p className="problem" role="alert">
           The provider no longer takes this workspace's key, so AI is off until a new one is saved.
