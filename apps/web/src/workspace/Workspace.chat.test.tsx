@@ -71,6 +71,9 @@ describe("positive", () => {
     expect(screen.queryByRole("complementary", { name: "Chat" })).toBeNull();
     // The focus goes back to what opened it.
     await waitFor(() => expect(document.activeElement).toBe(chatButton()));
+    // Opened again, the conversation is still there.
+    fireEvent.click(chatButton()!);
+    expect(within(screen.getByRole("complementary", { name: "Chat" })).getByText("Alpha is the plan.")).toBeTruthy();
   });
 
   it("opens the AI screen from a notice about the month's limit", async () => {

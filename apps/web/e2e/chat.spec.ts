@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newWorkspace, openSidebar, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, newWorkspace, openSidebar, phone, saved, signIn, type } from "./helpers.ts";
 import { inviteFrom, query, titledPage } from "./sharing.ts";
 
 /**
@@ -7,7 +7,8 @@ import { inviteFrom, query, titledPage } from "./sharing.ts";
  * person's message decides what the stand-in does: [[read]] reads the open page, [[append]] and [[replace]] propose a
  * change to it, [[busy]] is rate limited. Proposals change nothing until Apply, which writes as the person, and syncs.
  */
-const chat = (page: Page) => page.getByRole("complementary", { name: "Chat" });
+/** The panel: beside the page, or on a phone a sheet over it (a dialog). */
+const chat = (page: Page) => page.getByRole(phone() ? "dialog" : "complementary", { name: "Chat" });
 const usage = (workspaceId: string) => query<{ state: string; feature: string }>("SELECT state, feature FROM app.ai_usage WHERE workspace_id = $1 ORDER BY id", [workspaceId]);
 
 async function planWith(owner: Page, line: string): Promise<string> {
@@ -21,9 +22,13 @@ async function openPlan(page: Page, line: string) {
   await (await openSidebar(page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
   await expect(editor(page)).toContainText(line, { timeout: 30_000 });
 }
+/** Opens chat from the page list, unless it's open (on a phone the page list is behind it then). */
+async function openChat(page: Page) {
+  if ((await chat(page).count()) === 0) await (await openSidebar(page)).getByRole("button", { name: "Chat" }).click({ timeout: 30_000 });
+  await expect(chat(page)).toBeVisible();
+}
 async function say(page: Page, words: string) {
-  const sidebar = await openSidebar(page);
-  if ((await chat(page).count()) === 0) await sidebar.getByRole("button", { name: "Chat" }).click({ timeout: 30_000 });
+  await openChat(page);
   await chat(page).getByLabel("Message").fill(words);
   await chat(page).getByRole("button", { name: "Send" }).click();
 }
@@ -98,14 +103,19 @@ test.describe("edge cases", () => {
     await say(owner.page, "Rewrite the start [[replace]]");
     const proposal = chat(owner.page).getByRole("region", { name: "Proposed: Change “Plan”" });
     await expect(proposal).toContainText("Replaced by the stand-in.", { timeout: 30_000 });
-    // The block changes before Apply.
+    // The block changes before Apply. On a phone the page is behind the chat: it's closed to edit, and opened again
+    // with the proposal still in it.
+    if (phone()) await chat(owner.page).getByRole("button", { name: "Close chat" }).click();
     await editor(owner.page).locator("p", { hasText: "first words" }).click();
     await editor(owner.page).press("End");
     await type(owner.page, " and more");
     await saved(owner.page);
+    await openChat(owner.page);
     await proposal.getByRole("button", { name: "Apply" }).click();
     await expect(proposal).toContainText("The page changed since this was proposed", { timeout: 30_000 });
-    await expect(editor(owner.page)).toContainText("first words and more");
+    // The person's words stay (where they went in the line doesn't matter: WebKit on a phone has no End key).
+    await expect(editor(owner.page)).toContainText("and more");
+    await expect(editor(owner.page)).toContainText("first words");
     await expect(editor(owner.page)).not.toContainText("Replaced by the stand-in.");
   });
 });

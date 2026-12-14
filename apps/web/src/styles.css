@@ -575,6 +575,8 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .chat-panel.sheet { position: fixed; inset: 0; z-index: 30; height: auto; border-left: 0; padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); }
 /* Above the update notice, as the other sheets are. */
 .notice-up .chat-panel.sheet { padding-bottom: 120px; }
+/* Closed, the panel is kept with its conversation, and out of sight and reach. */
+.chat-panel[hidden] { display: none; }
 .chat-panel header { display: flex; align-items: baseline; gap: 12px; }
 .chat-panel header h2 { margin: 0; font-size: 16px; flex: 1; }
 .chat-panel p { margin: 0; }

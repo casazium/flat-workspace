@@ -8,6 +8,11 @@ import type { AiStatus, ApplyRequest, ChatLine, ChatMessage, ChatProposal, ChatR
  * clicks Apply, as their own change, then. The conversation lives here, in this tab: the server keeps none of it.
  */
 export type ChatPanelProps = {
+  /**
+   * Closed but kept: the conversation and its proposals stay for when it opens again (on a phone the page is out of
+   * reach behind the panel, so a person closes it to look, then comes back to Apply).
+   */
+  hidden?: boolean;
   /** What the server says about AI here; null while it hasn't said. */
   status: AiStatus | null;
   online: boolean;
@@ -119,7 +124,7 @@ export function proposalTitle(p: ChatProposal): string {
 /** Where an applied proposal's change can be seen. */
 const madeAt = (p: ChatProposal, result: Record<string, string>): string | null => result["pageId"] ?? result["rowId"] ?? ("page" in p.preview ? p.preview.page.id : null);
 
-export function ChatPanel({ status, online, pageId, privatePage, narrow, ask, apply, allowPrivate, pageHref, onOpenPage, onClose, onStale }: ChatPanelProps) {
+export function ChatPanel({ hidden = false, status, online, pageId, privatePage, narrow, ask, apply, allowPrivate, pageHref, onOpenPage, onClose, onStale }: ChatPanelProps) {
   const [chatId, setChatId] = useState(() => newId("chat"));
   const [entries, setEntries] = useState<Entry[]>([]);
   const [draft, setDraft] = useState("");
@@ -133,8 +138,8 @@ export function ChatPanel({ status, online, pageId, privatePage, narrow, ask, ap
   const following = useRef(true);
   // Braces: an effect's value is its cleanup, and newer browsers' scrollIntoView returns a promise.
   useEffect(() => {
-    input.current?.focus();
-  }, []);
+    if (!hidden) input.current?.focus();
+  }, [hidden]);
   useEffect(() => () => controller.current?.abort(), []);
   useEffect(() => {
     const el = log.current;
@@ -252,6 +257,7 @@ export function ChatPanel({ status, online, pageId, privatePage, narrow, ask, ap
   return (
     <aside
       className={narrow ? "chat-panel sheet" : "chat-panel"}
+      hidden={hidden}
       aria-label="Chat"
       {...(narrow ? { role: "dialog", "aria-modal": true } : {})}
       onKeyDown={(e) => {

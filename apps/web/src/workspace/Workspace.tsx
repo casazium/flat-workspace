@@ -654,6 +654,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [sheetUp, setSheetUp] = useState(false);
   /** Chat (M6 PR 2c): a panel beside the page, or a sheet over it on a phone. */
   const [chatOpen, setChatOpen] = useState(false);
+  /** Once opened, the panel stays, hidden when closed, so its conversation lasts as long as the tab. */
+  const [chatKept, setChatKept] = useState(false);
+  useEffect(() => {
+    if (chatOpen) setChatKept(true);
+  }, [chatOpen]);
   const drawerButton = useRef<HTMLButtonElement>(null);
   const chatButton = useRef<HTMLButtonElement>(null);
   /** Closes chat, giving the focus back to what opened it: the Chat button, or on a phone the button to the page list. */
@@ -1472,9 +1477,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           />
         ) : null}
       </main>
-      {chatOpen && !guest ? (
+      {(chatOpen || chatKept) && !guest ? (
         <ChatPanel
           key={load.me.workspace.id}
+          hidden={!chatOpen}
           status={aiStatus}
           online={online}
           pageId={open?.id ?? null}
