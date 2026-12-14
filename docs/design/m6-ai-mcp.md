@@ -1,6 +1,6 @@
 # M6 plan: AI and MCP
 
-Status: **draft, waiting for answers** (questions at the end). Reviewed independently on 2026-12-13 and changed for it; what changed is under "The review". Milestone M6 of [the week-2 re-plan](replan-week-2.md): "Managed AI at cost with metering; your own key or a local endpoint; chat and inline assist; the MCP server with scoped tokens; agent edits in history." Research behind it, with sources: [MCP](../research/m6/mcp.md) and [AI providers](../research/m6/ai-providers.md), both 2026-12-13.
+Status: **approved 2026-12-14 with the recommended answers** (questions at the end). Reviewed independently on 2026-12-13 and changed for it; what changed is under "The review". Milestone M6 of [the week-2 re-plan](replan-week-2.md): "Managed AI at cost with metering; your own key or a local endpoint; chat and inline assist; the MCP server with scoped tokens; agent edits in history." Research behind it, with sources: [MCP](../research/m6/mcp.md) and [AI providers](../research/m6/ai-providers.md), both 2026-12-13.
 
 ## Goal
 
