@@ -9,6 +9,8 @@
     "typecheck": "tsc --noEmit -p ."
   },
   "dependencies": {
+    "@modelcontextprotocol/fastify": "2.0.1",
+    "@modelcontextprotocol/server": "2.5.0",
     "@workspace/access": "workspace:*",
     "@workspace/ai": "workspace:*",
     "@workspace/db": "workspace:*",
@@ -19,8 +21,8 @@
     "@workspace/notify": "workspace:*",
     "@workspace/schema": "workspace:*",
     "@workspace/search": "workspace:*",
-    "@workspace/templates": "workspace:*",
     "@workspace/sync": "workspace:*",
+    "@workspace/templates": "workspace:*",
     "@workspace/tokens": "workspace:*",
     "better-auth": "1.7.29",
     "fastify": "5.12.8",
@@ -29,6 +31,7 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@modelcontextprotocol/client": "2.5.0",
     "@powersync/common": "2.5.0",
     "@powersync/node": "1.3.1",
     "@types/pg": "^8.23.1",

@@ -12,7 +12,8 @@
 {$SITE_ADDRESS} {
 	# Not AI's streamed answers (M6, decision 0079): a compressor holds text back until it has enough to compress, and
 	# a person waiting on an answer should see each line as it is written.
-	@compressible not path /api/ai/inline
+	# Nor the MCP server's (M6 PR 3b), which streams progress the same way.
+	@compressible not path /api/ai/inline /mcp
 	encode @compressible zstd gzip
 
 	header {
@@ -30,6 +31,15 @@
 
 	# AI's streamed answers: each line passed on as the API writes it, as for PowerSync's stream below.
 	handle /api/ai/inline {
+		reverse_proxy server:4323 {
+			header_up X-Real-IP {client_ip}
+			flush_interval -1
+		}
+	}
+
+	# The MCP server (M6 PR 3b, decision 0084): AI tools post here with their token. Streamed replies are passed on as
+	# they are written. Only /mcp itself: nothing under it is served.
+	handle /mcp {
 		reverse_proxy server:4323 {
 			header_up X-Real-IP {client_ip}
 			flush_interval -1

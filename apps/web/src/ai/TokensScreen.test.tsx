@@ -71,6 +71,8 @@ describe("positive", () => {
     expect(shown.readOnly).toBe(true);
     const box = screen.getByRole("group", { name: "Your new token" });
     expect(within(box).getByText(/it won't be shown again/)).toBeTruthy();
+    // Where to point the tool: this origin's /mcp.
+    expect(within(box).getByText(`${location.origin}/mcp`).tagName).toBe("CODE");
     // It has the keyboard, and a screen reader is told, in a region that was there before.
     expect(document.activeElement).toBe(shown);
     expect(screen.getByRole("status").textContent).toBe("Token “Claude Code” made. Copy it now: it won't be shown again.");

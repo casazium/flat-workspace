@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Account, AiStatus, Tokens } from "./api.ts";
+import type { Account, AiSettings, AiStatus, Tokens } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { TOKENS_PATH, Workspace } from "./Workspace.tsx";
+import { AI_PATH, TOKENS_PATH, Workspace } from "./Workspace.tsx";
 
 /** The Tokens screen in the workspace (M6 PR 3a): reached from the sidebar by members and up, only while MCP is on. */
 afterEach(cleanup);
@@ -66,6 +66,37 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("an owner who turns MCP on on the AI screen gets the Tokens link at once, without leaving the screen", async () => {
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })], as("owner"));
+    let mcp = false;
+    const settings = (): AiSettings => ({
+      aiEnabled: true,
+      mcpEnabled: mcp,
+      mode: "managed",
+      model: "claude-opus-5-5",
+      keyHint: null,
+      endpointUrl: null,
+      keyBroken: false,
+      monthlyCapMicros: null,
+      personCapMicros: null,
+      serverCapMicros: 10_000_000,
+      managedAvailable: true,
+      ownKeysAvailable: true,
+      claudeModels: ["claude-opus-5-5"],
+      month: { month: "2026-12-01", spentMicros: 0, reservedMicros: 0, requests: 0, byPerson: [], byFeature: [] },
+    });
+    api.aiStatus = async () => status(mcp);
+    api.aiSettings = async () => settings();
+    api.saveAiSettings = async (change) => {
+      mcp = change.mcpEnabled ?? mcp;
+      return settings();
+    };
+    const connector = fakeConnector();
+    render(<Workspace api={api} connect={connector.connect} rows={rows} path={AI_PATH} navigate={() => undefined} />);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "MCP for Studio" }));
+    await waitFor(() => expect(tokensLink()).not.toBeNull());
+  });
+
   it("opened at its address while MCP is off, the screen says so and the link stays while it's shown", async () => {
     setup(as("member"), TOKENS_PATH, false);
     await screen.findByText(/MCP isn't on in Studio/);

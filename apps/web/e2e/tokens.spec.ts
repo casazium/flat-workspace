@@ -6,7 +6,7 @@ import { inviteFrom, query } from "./sharing.ts";
 /**
  * API tokens (M6 PR 3a; docs/design/m6-ai-mcp.md, "API tokens"; decision 0083). A member makes a token on the Tokens
  * screen while MCP is on and sees it once; the server keeps its hash only; an owner sees and revokes everyone's.
- * MCP's switch comes with the MCP server (PR 3b), so these tests turn it on in the database.
+ * These tests turn MCP on in the database; e2e/mcp.spec.ts turns it on with the AI screen's switch (PR 3b).
  */
 const mcp = (workspaceId: string, on: boolean) =>
   query("INSERT INTO app.ai_setting (workspace_id, mcp_enabled) VALUES ($1, $2) ON CONFLICT (workspace_id) DO UPDATE SET mcp_enabled = $2", [workspaceId, on]);

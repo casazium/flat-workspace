@@ -9,6 +9,8 @@ import { precache, servedAsDeployed } from "./src/offline/precache.ts";
 const powersync = `http://127.0.0.1:${process.env["POWERSYNC_PORT"] ?? "8090"}`;
 const proxy = {
   "/api": "http://127.0.0.1:4323",
+  // The MCP server (M6 PR 3b): AI tools connect to the app's own origin, as they would on staging.
+  "/mcp": "http://127.0.0.1:4323",
   "/sync": { target: "ws://127.0.0.1:4322", ws: true },
   "^/powersync/": { target: powersync, ws: true, rewrite: (path: string) => path.replace(/^\/powersync/, "") },
 };
