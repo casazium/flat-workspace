@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, networkSwitch, newPage, newWorkspace, signIn } from "./helpers.ts";
+import { closeContexts, networkSwitch, newPage, newWorkspace, signIn, openSidebar } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -44,8 +44,8 @@ async function titledPage(page: Page, text: string): Promise<string> {
 }
 /** A new page called `text` inside the page called `parent`; returns its id once the server has it. */
 async function subpage(page: Page, parent: string, text: string): Promise<string> {
-  await sidebar(page).getByRole("link", { name: parent, exact: true }).hover();
-  await sidebar(page).getByRole("button", { name: `New page inside ${parent}` }).click();
+  await (await openSidebar(page)).getByRole("link", { name: parent, exact: true }).hover();
+  await (await openSidebar(page)).getByRole("button", { name: `New page inside ${parent}` }).click();
   await page.waitForURL(/\/p\//);
   await expect(page.getByLabel("Page title")).toHaveValue("");
   await title(page, text);
@@ -64,7 +64,7 @@ async function moveTo(page: Page, place: string) {
 async function ownerAndMember(browser: Parameters<typeof signIn>[0]) {
   const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
   const owner = await signIn(browser, invite, "Olu");
-  await sidebar(owner.page).getByRole("link", { name: "Members" }).click();
+  await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
   await owner.page.getByRole("button", { name: "Make an invite link" }).click();
   const url = new URL(await owner.page.getByLabel("Invite link").inputValue());
   const grace = await signIn(browser, url.pathname + url.hash, "Grace");
@@ -130,7 +130,7 @@ test.describe("negative", () => {
     const { owner, grace } = await ownerAndMember(browser);
     await titledPage(owner.page, "Plan");
     await titledPage(grace.page, "Grace's page");
-    await sidebar(owner.page).getByRole("link", { name: "Grace's page" }).click({ timeout: 30_000 });
+    await (await openSidebar(owner.page)).getByRole("link", { name: "Grace's page" }).click({ timeout: 30_000 });
     await owner.page.getByRole("button", { name: "Move", exact: true }).click();
     const dialog = owner.page.getByRole("dialog", { name: "Move “Grace's page”" });
     await expect(dialog.getByText("It can't go into Private: only pages you made, with no pages others made inside them, can go there.")).toBeVisible();
@@ -142,7 +142,7 @@ test.describe("edge cases", () => {
   test("moving a shared page into Private stops its shares in the same step", async ({ browser }) => {
     const { owner } = await ownerAndMember(browser);
     const plan = await titledPage(owner.page, "Plan");
-    await sidebar(owner.page).getByRole("link", { name: "Members" }).click();
+    await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
     await owner.page.getByLabel("Invite as").selectOption("guest");
     await owner.page.getByRole("button", { name: "Make an invite link" }).click();
     const url = new URL(await owner.page.getByLabel("Invite link").inputValue());
@@ -152,6 +152,8 @@ test.describe("edge cases", () => {
     await owner.page.getByRole("button", { name: "Share" }).click();
     await owner.page.getByRole("dialog", { name: "Share “Plan”" }).getByRole("button", { name: "Share", exact: true }).click();
     await expect(sidebar(gus.page).getByRole("link", { name: "Plan" })).toBeVisible({ timeout: 30_000 });
+    // Done sharing: on a phone the dialog covers the page's Move.
+    await owner.page.getByRole("dialog", { name: "Share “Plan”" }).getByRole("button", { name: "Done" }).click();
     const dialog = await moveTo(owner.page, "private:");
     await expect(dialog.getByRole("note")).toContainText("Moving it into Private stops sharing it.");
     await dialog.getByRole("button", { name: "Stop sharing and move" }).click();

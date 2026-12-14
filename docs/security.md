@@ -22,6 +22,8 @@ This page is for workspace owners and the people who review our product for them
 - **A page's history goes with editing it.** Everyone who can edit a page can read its old versions, kept for 30 days, and put one back. People who can only view or comment, and a link's viewers, get none of it. So text taken out of a page can still be read by its editors until its versions expire, including people given edit access later, and everyone in the workspace once a Private page is moved out of Private. To leave text behind for good, copy what you want to keep into a new page. Deleting a page deletes its versions.
 - **Read-only links** need no account, and show a page's text only, never a database's rows. A viewer sees the page live but sees nobody's presence, and nobody sees theirs. Links can be revoked one by one, or turned off for the whole workspace by an owner or admin. A link lasts as long as its maker's membership: when they leave, are removed or become a guest, their links stop working, unless the owner or admin removing them chooses to keep them.
 - **Favorites are each person's own.** Nobody else sees what someone starred, owners and admins included. A star is deleted when its person loses the page.
+- **Search finds only what you can read.** The server checks access as each search runs, by the same rules as opening the page: a page in someone else's Private section, or one you've lost access to, is never found, not even its title ([decision 0073](decisions/0073-search.md)). To search every word, the server keeps a second copy of each page's text, Private pages included, in the same database and its backups. It's deleted with the page, and text taken out of a page leaves it within seconds. Offline, the app searches only the titles already on the device. The pages you opened last are remembered on the device, and deleted with the rest of its copies when you sign out.
+- **Templates are ours, and write as the member who uses one.** The ten starter templates are written by us and hold nothing from any workspace. Only members can use them, and a copy goes only where they could have made the page themselves, through the same checks as their own edits ([decision 0075](decisions/0075-templates.md)).
 
 ## Uploads and imports
 
@@ -78,5 +80,5 @@ A copy on someone's device can only be removed by that device. So there are limi
 ## Where to go next
 
 - [How removal and these limits were designed](design/m2-sync.md), and the decision behind them ([0006](decisions/0006-row-sync-powersync.md), condition 4).
-- [Which tests show each of these rules](design/m2-acceptance.md), and [those for databases](design/m3-acceptance.md).
+- [Which tests show each of these rules](design/m2-acceptance.md), [those for databases](design/m3-acceptance.md), and [those for search, favorites, link cards, templates and the installed app](design/m1b-acceptance.md).
 - What a guest's formulas may learn: [decision 0053](decisions/0053-formula-graph-status.md) and [formula semantics](design/formula-semantics.md), section 12.

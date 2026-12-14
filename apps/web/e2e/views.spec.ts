@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { cellsOf, grid, one, sidebar, tableWithStatus } from "./databases.ts";
-import { closeContexts, networkSwitch, newWorkspace, signIn } from "./helpers.ts";
+import { closeContexts, networkSwitch, newWorkspace, signIn, openSidebar, phone } from "./helpers.ts";
 
 /**
  * Views on the whole stack (M3 PR 4): a board whose cards are dragged between columns, by mouse and on a phone's touch
@@ -63,7 +63,7 @@ const middle = async (page: Page, title: string) => {
  */
 async function touchDrag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }): Promise<void> {
   const steps = Array.from({ length: 10 }, (_, i) => ({ x: from.x + ((to.x - from.x) * (i + 1)) / 10, y: from.y + ((to.y - from.y) * (i + 1)) / 10 }));
-  if (test.info().project.name === "chromium") {
+  if (test.info().project.use.browserName === "chromium") {
     const cdp = await page.context().newCDPSession(page);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [from] });
     await page.waitForTimeout(500);
@@ -88,6 +88,9 @@ test.afterEach(closeContexts);
 
 test.describe("positive", () => {
   test("a card dragged to another column sets its value on the server and on another member's board", async ({ browser }) => {
+    // At 375 px the board's last column is off the screen, and the board doesn't scroll while a card is dragged; on a
+    // phone a card's value is set by opening it (docs/design/m1b-acceptance.md, "Phones").
+    test.skip(phone(), "the board doesn't scroll while dragging: the target column is off a phone's screen");
     const { invite } = newWorkspace();
     const a = await signIn(browser, invite, "Ada");
     const b = await signIn(browser, invite, "Grace");
@@ -102,7 +105,7 @@ test.describe("positive", () => {
     const doneId = await optionId(databaseId, "Done");
     await expect.poll(async () => Object.values((await cellsOf(rowId)) ?? {}), { timeout: 30_000 }).toEqual([doneId]);
     // The other member has the board too, with the card where it was dropped.
-    await sidebar(b.page).getByRole("link", { name: /Untitled/ }).click({ timeout: 30_000 });
+    await (await openSidebar(b.page)).getByRole("link", { name: /Untitled/ }).click({ timeout: 30_000 });
     await b.page.getByRole("tab", { name: /Board/ }).click({ timeout: 30_000 });
     await expect(column(b.page, "Done").locator(".card")).toHaveText([/Second/, /First/], { timeout: 30_000 });
     // Deleting the board takes it off the server, and off the other member's tabs.
@@ -132,7 +135,7 @@ test.describe("positive", () => {
     await expect(grid(a.page).getByRole("rowheader")).toHaveText([/First/]);
     await expect.poll(async () => (await storedView(databaseId, "Table"))?.filters.length, { timeout: 30_000 }).toBe(1);
     expect((await storedView(databaseId, "Table"))!.sorts).toEqual([{ propertyId: "title", direction: "desc" }]);
-    await sidebar(b.page).getByRole("link", { name: /Untitled/ }).click({ timeout: 30_000 });
+    await (await openSidebar(b.page)).getByRole("link", { name: /Untitled/ }).click({ timeout: 30_000 });
     await expect(grid(b.page).getByRole("rowheader")).toHaveText([/First/], { timeout: 30_000 });
     // Taking the filter off on the other device shows every row in the shared sort.
     await b.page.getByRole("button", { name: "Filter (1)" }).click();
@@ -177,6 +180,8 @@ test.describe("edge cases", () => {
       .not.toBe("");
     await addBoard(a.page);
     await a.page.setViewportSize({ width: 390, height: 844 });
+    // The app lays itself out for a phone a moment after the window narrows (the phone bar, its Pages button): measure after.
+    await expect(a.page.getByRole("button", { name: /^Pages/ })).toBeVisible();
     // Third has no Status; Doing is the next column, partly on screen beside it.
     await expect(column(a.page, "No value").locator(".card")).toHaveText([/Third/]);
     const doing = (await column(a.page, "Doing").boundingBox())!;

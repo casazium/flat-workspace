@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newWorkspace, saved, signIn, type } from "./helpers.ts";
+import { closeComments, closeContexts, editor, newWorkspace, openComments, openSidebar, saved, signIn, type } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -44,7 +44,7 @@ test.describe("positive", () => {
     const planId = await planWithVersion(owner.page);
     const mel = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");
     await visit(owner.page, `/p/${planId}`);
-    await sidebar(mel.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(mel.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(editor(mel.page)).toContainText("First draft", { timeout: 30_000 });
     await rewrite(mel.page, "First draft", "Second draft");
     await owner.page.getByLabel("Page title").fill("Plan B");
@@ -94,7 +94,7 @@ test.describe("negative", () => {
     await saved(owner.page);
     const dialog = await shareWithGus(owner.page, "comment");
     await dialog.getByRole("button", { name: "Done" }).click();
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(editor(gus.page)).toContainText("Secret figures", { timeout: 30_000 });
     await expect(owner.page.getByRole("button", { name: "History" })).toBeVisible();
     await expect(gus.page.getByRole("button", { name: "History" })).toHaveCount(0);
@@ -108,12 +108,14 @@ test.describe("edge cases", () => {
     const { invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");
     await planWithVersion(owner.page);
-    const comments = owner.page.getByRole("complementary", { name: "Comments" });
+    const comments = owner.page.getByRole("complementary", { name: "Comments", includeHidden: true });
     await editor(owner.page).locator("p", { hasText: "Keep this" }).selectText();
+    await openComments(owner.page);
     await comments.getByRole("button", { name: "Comment", exact: true }).click();
     await comments.getByLabel("New comment on “Keep this”").fill("Why?");
     await comments.getByRole("button", { name: "Comment", exact: true }).last().click();
     await expect(editor(owner.page).locator(".comment-anchor")).toHaveText("Keep this");
+    await closeComments(owner.page);
     await editor(owner.page).locator("p", { hasText: "Keep this" }).selectText();
     await owner.page.keyboard.press("Backspace");
     await owner.page.keyboard.press("Backspace");
@@ -126,6 +128,6 @@ test.describe("edge cases", () => {
     await oldVersion(owner.page).getByRole("button", { name: "Restore this version" }).click();
     await expect(editor(owner.page).locator(".comment-anchor")).toHaveText("Keep this", { timeout: 30_000 });
     await history(owner.page).getByRole("button", { name: "Close" }).click();
-    await expect(comments.getByRole("listitem", { name: "Thread on “Keep this”" })).toContainText("Why?");
+    await expect(comments.getByRole("listitem", { name: "Thread on “Keep this”", includeHidden: true })).toContainText("Why?");
   });
 });

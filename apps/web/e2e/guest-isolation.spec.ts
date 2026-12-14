@@ -1,7 +1,7 @@
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/provider";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import * as Y from "yjs";
-import { closeContexts, editor, needsAnotherLoad, presenceFrames, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, needsAnotherLoad, presenceFrames, saved, signIn, type, openSidebar } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, query, shareWith, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -206,7 +206,7 @@ test.describe("edge cases", () => {
 
   test("stopping a share closes the guest's open page and leaves no copy of it on their device", async ({ browser }) => {
     const { gus, planId, dialog } = await workspace(browser);
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click();
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click();
     await expect(editor(gus.page)).toContainText("The plan.", { timeout: 30_000 });
     await expect.poll(() => copiesOf(gus.page, planId), { timeout: 30_000 }).toHaveLength(1);
     await dialog.getByRole("button", { name: "Stop sharing with Gus" }).click();
@@ -218,7 +218,7 @@ test.describe("edge cases", () => {
   test("a share stopped while the guest's app is closed leaves no copy once they open it again", async ({ browser }) => {
     needsAnotherLoad();
     const { gus, planId, dialog } = await workspace(browser);
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click();
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click();
     await expect(editor(gus.page)).toContainText("The plan.", { timeout: 30_000 });
     await expect.poll(() => copiesOf(gus.page, planId), { timeout: 30_000 }).toHaveLength(1);
     await gus.page.close();

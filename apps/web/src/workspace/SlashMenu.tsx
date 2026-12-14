@@ -1,7 +1,7 @@
 import { isSafeUrl } from "@workspace/editor";
 import { pageLabel, RefStore, runSlashItem, setSlash, slashState, uploadFromSlash, type AttachmentSource, type SlashItemId, type SlashState } from "@workspace/editor/tiptap";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { placeAt, type MenuPlace } from "./menuPlace.ts";
+import { placeAt, useSeen, type MenuPlace } from "./menuPlace.ts";
 
 type Editor = Parameters<typeof runSlashItem>[0];
 
@@ -19,6 +19,7 @@ export function SlashMenu({ editor, refs = new RefStore(), attachments }: { edit
     editor.on("transaction", update);
     return () => void editor.off("transaction", update);
   }, [editor]);
+  useSeen();
   if (!menu.active) return null;
 
   const style = placeAt(editor, menu.from);

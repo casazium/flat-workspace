@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { closeContexts, newWorkspace, signIn } from "./helpers.ts";
+import { closeContexts, newWorkspace, signIn, openSidebar } from "./helpers.ts";
 import { ownerAndGuest, query, sharesOf, shareWithGus, sidebar, visit } from "./sharing.ts";
 
 /**
@@ -17,7 +17,7 @@ test.describe("positive", () => {
     const dialog = await shareWithGus(owner.page, "view");
     await expect.poll(() => sharesOf(planId), { timeout: 30_000 }).toEqual([{ email: gus.email, level: "view" }]);
     await expect(sidebar(gus.page).getByRole("link", { name: "Plan" })).toBeVisible({ timeout: 30_000 });
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click();
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click();
     await expect(gus.page.getByLabel("Page title")).toHaveValue("Plan");
     // Guests don't share.
     await expect(gus.page.getByRole("button", { name: "Share" })).toHaveCount(0);
@@ -30,7 +30,7 @@ test.describe("negative", () => {
   test("a Private page has no Share button", async ({ browser }) => {
     const { invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");
-    await sidebar(owner.page).getByRole("button", { name: "New private page" }).click();
+    await (await openSidebar(owner.page)).getByRole("button", { name: "New private page" }).click();
     await expect(owner.page.getByText("Private: only you can see this page.")).toBeVisible();
     await expect(owner.page.getByRole("button", { name: "Move to trash" })).toBeVisible();
     await expect(owner.page.getByRole("button", { name: "Share" })).toHaveCount(0);
@@ -55,8 +55,8 @@ test.describe("edge cases", () => {
   test("sharing a page shares the pages inside it, and stopping takes both away from the guest's open app", async ({ browser }) => {
     const { owner, gus, planId } = await ownerAndGuest(browser);
     // The add button shows on hovering its row.
-    await sidebar(owner.page).getByRole("link", { name: "Plan" }).hover();
-    await sidebar(owner.page).getByRole("button", { name: "New page inside Plan" }).click();
+    await (await openSidebar(owner.page)).getByRole("link", { name: "Plan" }).hover();
+    await (await openSidebar(owner.page)).getByRole("button", { name: "New page inside Plan" }).click();
     await owner.page.waitForURL((u) => !u.pathname.endsWith(planId));
     await owner.page.getByLabel("Page title").fill("Steps");
     await owner.page.getByLabel("Page title").press("Enter");

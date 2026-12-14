@@ -1,6 +1,6 @@
 import { insertMention, mentionState, setMention, type MentionState } from "@workspace/editor/tiptap";
 import { useEffect, useState } from "react";
-import { placeAt } from "./menuPlace.ts";
+import { placeAt, useSeen } from "./menuPlace.ts";
 
 type Editor = Parameters<typeof insertMention>[0];
 const KIND: Record<string, string> = { user: "Person", page: "Page", date: "Date" };
@@ -13,6 +13,7 @@ export function MentionMenu({ editor }: { editor: Editor }) {
     editor.on("transaction", update);
     return () => void editor.off("transaction", update);
   }, [editor]);
+  useSeen();
   if (!menu.active || menu.items.length === 0) return null;
   return (
     <ul className="slash-menu mention-menu" style={placeAt(editor, menu.from)} role="listbox" aria-label="Mention">

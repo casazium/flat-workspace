@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newContext, newWorkspace, notificationMail, saved, signIn, signInWithCode, type } from "./helpers.ts";
+import { closeContexts, editor, newContext, newWorkspace, notificationMail, openComments, saved, signIn, signInWithCode, type, openSidebar } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage } from "./sharing.ts";
 
 /**
@@ -9,8 +9,11 @@ import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage } f
  */
 
 const inboxLink = (page: Page) => sidebar(page).getByRole("link", { name: /^Inbox/ });
+/** Opens the inbox from the page list, the phone's drawer opened for it first. */
+const openInbox = async (page: Page) => (await openSidebar(page)).getByRole("link", { name: /^Inbox/ }).click();
 const inbox = (page: Page) => page.getByRole("region", { name: "Inbox" });
-const panel = (page: Page) => page.getByRole("complementary", { name: "Comments" });
+// Hidden too: on a phone the panel is in a closed sheet, and its text is still checked there.
+const panel = (page: Page) => page.getByRole("complementary", { name: "Comments", includeHidden: true });
 const notified = (pageId: string) =>
   query<{ email: string; kind: string }>(`SELECT u.email, n.kind FROM app.notification n JOIN auth."user" u ON u.id = n.user_id WHERE n.page_id = $1 ORDER BY n.created_at, u.email`, [pageId]);
 
@@ -35,7 +38,7 @@ test.describe("positive", () => {
 
     // Mel can be mentioned once their membership has reached this device.
     await expect(olu.page.getByRole("list", { name: "Members" })).toContainText("Mel", { timeout: 30_000 });
-    await sidebar(olu.page).getByRole("link", { name: "Plan" }).click();
+    await (await openSidebar(olu.page)).getByRole("link", { name: "Plan" }).click();
     await editor(olu.page).click();
     // Enough above it that the block is off the screen when the page opens.
     for (let i = 0; i < 40; i++) {
@@ -48,7 +51,7 @@ test.describe("positive", () => {
 
     await expect(inboxLink(mel.page)).toHaveText("Inbox1 unread", { timeout: 30_000 });
     await expect(inboxLink(melToo)).toHaveText("Inbox1 unread", { timeout: 30_000 });
-    await inboxLink(mel.page).click();
+    await openInbox(mel.page);
     const item = inbox(mel.page).getByRole("listitem");
     await expect(item).toContainText("Olu mentioned you in the page");
     await expect(item).toContainText("Over to you @Mel please");
@@ -69,7 +72,7 @@ test.describe("positive", () => {
     await dialog.getByRole("button", { name: "Done" }).click();
 
     await editor(owner.page).locator("p", { hasText: "Budget is final" }).selectText();
-    await panel(owner.page).getByRole("button", { name: "Comment", exact: true }).click();
+    await (await openComments(owner.page)).getByRole("button", { name: "Comment", exact: true }).click();
     const box = panel(owner.page).getByLabel("New comment on “Budget is final”");
     await box.pressSequentially("Is it, @Gu");
     await panel(owner.page).getByRole("option", { name: "Gus" }).click();
@@ -77,7 +80,7 @@ test.describe("positive", () => {
     await panel(owner.page).getByRole("button", { name: "Comment", exact: true }).last().click();
 
     await expect(inboxLink(gus.page)).toHaveText("Inbox1 unread", { timeout: 30_000 });
-    await inboxLink(gus.page).click();
+    await openInbox(gus.page);
     await inbox(gus.page).getByText("Is it, @Gus").click();
     const thread = panel(gus.page).getByRole("listitem", { name: "Thread on “Budget is final”" });
     await expect(thread).toHaveClass(/active/, { timeout: 30_000 });
@@ -85,7 +88,7 @@ test.describe("positive", () => {
     await thread.getByRole("button", { name: "Reply" }).click();
 
     await expect(inboxLink(owner.page)).toHaveText("Inbox1 unread", { timeout: 30_000 });
-    await inboxLink(owner.page).click();
+    await openInbox(owner.page);
     await expect(inbox(owner.page).getByRole("listitem")).toContainText("Gus replied in a thread you're in");
     expect(await notified(planId)).toEqual([
       { email: gus.email, kind: "comment_mention" },
@@ -105,7 +108,7 @@ test.describe("positive, email (M5 PR 3)", () => {
     await saved(owner.page);
     await (await shareWithGus(owner.page, "comment")).getByRole("button", { name: "Done" }).click();
     await editor(owner.page).locator("p", { hasText: "Budget is final" }).selectText();
-    await panel(owner.page).getByRole("button", { name: "Comment", exact: true }).click();
+    await (await openComments(owner.page)).getByRole("button", { name: "Comment", exact: true }).click();
     const box = panel(owner.page).getByLabel("New comment on “Budget is final”");
     await box.pressSequentially("Is it, @Gu");
     await panel(owner.page).getByRole("option", { name: "Gus" }).click();
@@ -126,7 +129,7 @@ test.describe("positive, email (M5 PR 3)", () => {
     await expect(inboxLink(gus.page)).toHaveText("Inbox", { timeout: 30_000 });
 
     // Opened in a browser with no one signed in, as a mail app's would be.
-    await inboxLink(gus.page).click();
+    await openInbox(gus.page);
     const setting = inbox(gus.page).getByRole("checkbox", { name: /Email me/ });
     await expect(setting).toBeChecked();
     const elsewhere = await (await newContext(browser)).newPage();
@@ -174,7 +177,7 @@ test.describe("edge cases", () => {
     await editor(owner.page).click();
     await mention(owner.page, "Look here", "Gus");
     await saved(owner.page);
-    await inboxLink(gus.page).click();
+    await openInbox(gus.page);
     await expect(inbox(gus.page).getByRole("listitem")).toContainText("Look here @Gus", { timeout: 30_000 });
 
     await owner.page.getByRole("button", { name: "Share" }).click();

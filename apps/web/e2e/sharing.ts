@@ -1,6 +1,6 @@
 import { expect, type Page } from "@playwright/test";
 import pg from "pg";
-import { networkSwitch, newPage, newWorkspace, signIn } from "./helpers.ts";
+import { networkSwitch, newPage, newWorkspace, signIn, openSidebar } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /** Steps the sharing specs share (M2 PRs 11b and 11d): an owner, a guest who joined by invite, and shares between them. */
@@ -38,7 +38,7 @@ export async function titledPage(owner: Page, title: string): Promise<string> {
 }
 /** The owner makes an invite link for `role` on the members screen; returns its path. */
 export async function inviteFrom(owner: Page, role: "owner" | "admin" | "member" | "guest"): Promise<string> {
-  await sidebar(owner).getByRole("link", { name: "Members" }).click();
+  await (await openSidebar(owner)).getByRole("link", { name: "Members" }).click();
   await owner.getByLabel("Invite as").selectOption(role);
   await owner.getByRole("button", { name: "Make an invite link" }).click();
   const url = new URL(await owner.getByLabel("Invite link").inputValue());
@@ -54,7 +54,7 @@ export async function ownerAndGuest(browser: Parameters<typeof signIn>[0], gusBe
   const owner = await signIn(browser, invite, "Olu");
   const network = await networkSwitch(owner.context);
   const planId = await titledPage(owner.page, "Plan");
-  await sidebar(owner.page).getByRole("link", { name: "Members" }).click();
+  await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
   await owner.page.getByLabel("Invite as").selectOption("guest");
   await owner.page.getByRole("button", { name: "Make an invite link" }).click();
   const url = new URL(await owner.page.getByLabel("Invite link").inputValue());

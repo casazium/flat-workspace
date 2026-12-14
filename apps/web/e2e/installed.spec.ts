@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { preview, type PreviewServer } from "vite";
-import { closeContexts, editor, newContext, newWorkspace, saved, signIn, signInWithCode, type } from "./helpers.ts";
+import { closeContexts, editor, newContext, newWorkspace, saved, signIn, signInWithCode, type, openSidebar } from "./helpers.ts";
 import { query, titledPage } from "./sharing.ts";
 
 /**
@@ -195,6 +195,8 @@ test.describe("edge cases", () => {
     const { context, page } = await signIn(browser, invite, "Ada", undefined, iphone, { viewport: { width: 390, height: 844 }, hasTouch: true });
     const note = (p: Page) => p.getByRole("note", { name: "Add to your Home Screen" });
     await expect(note(page)).toContainText("Add to Home Screen");
+    // At an iPhone's width the note is in the page list's drawer.
+    await openSidebar(page);
     await note(page).getByRole("button", { name: "Don't show this again" }).click();
     await expect(note(page)).toHaveCount(0);
     const again = await context.newPage();

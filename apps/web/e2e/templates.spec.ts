@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { closeContexts, editor, newWorkspace, signIn } from "./helpers.ts";
+import { closeContexts, editor, newWorkspace, signIn, openSidebar } from "./helpers.ts";
 import { ownerAndGuest, pageIdOf, query, sidebar } from "./sharing.ts";
 
 /**
@@ -39,7 +39,7 @@ test.describe("positive", () => {
   test("a template from the sidebar goes into Private, with the day it was made", async ({ browser }) => {
     const { workspaceId, invite } = newWorkspace();
     const { page } = await signIn(browser, invite, "Ada");
-    await page.getByRole("button", { name: "+ From a template" }).click();
+    await (await openSidebar(page)).getByRole("button", { name: "+ From a template" }).click();
     const dialog = page.getByRole("dialog", { name: "Start a page" });
     await dialog.getByLabel("Put it in").selectOption({ label: "Private (only you)" });
     await dialog.getByRole("button", { name: /^Meeting notes/ }).click();

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, networkSwitch, newContext, newWorkspace, signIn } from "./helpers.ts";
+import { closeContexts, networkSwitch, newContext, newWorkspace, signIn, openSidebar } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -31,7 +31,7 @@ const membersList = (page: Page) => page.getByRole("list", { name: "Members" });
 
 /** The owner opens the members screen and makes an invite link for `role`; returns its path. */
 async function inviteFrom(owner: Page, role: string): Promise<string> {
-  await sidebar(owner).getByRole("link", { name: "Members" }).click();
+  await (await openSidebar(owner)).getByRole("link", { name: "Members" }).click();
   await owner.getByLabel("Invite as").selectOption(role);
   await owner.getByRole("button", { name: "Make an invite link" }).click();
   const link = new URL(await owner.getByLabel("Invite link").inputValue());

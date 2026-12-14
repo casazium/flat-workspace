@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newWorkspace, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, newWorkspace, saved, signIn, type, openSidebar } from "./helpers.ts";
 import { ownerAndGuest, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -89,7 +89,7 @@ test.describe("edge cases", () => {
     await titledPage(ada.page, "Packing list");
     await ada.page.setViewportSize({ width: 375, height: 740 });
     await visit(ada.page, "/");
-    await ada.page.getByRole("button", { name: /^Search/ }).click();
+    await (await openSidebar(ada.page)).getByRole("button", { name: /^Search/ }).click();
     const box_ = await dialog(ada.page).boundingBox();
     expect(box_?.width).toBe(375);
     expect(box_?.height).toBe(740);

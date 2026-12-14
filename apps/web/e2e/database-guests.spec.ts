@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { addProperty, cell, cellsOf, grid, newDatabase, one, tableWithStatus, toggleLink } from "./databases.ts";
-import { closeContexts } from "./helpers.ts";
+import { closeContexts, openSidebar } from "./helpers.ts";
 import { ownerAndGuest, shareWithGus, sidebar, visit } from "./sharing.ts";
 
 /**
@@ -28,7 +28,7 @@ async function sharedTasks(owner: Page, level: "view" | "edit"): Promise<{ datab
 }
 /** Gus opens "Tasks" from his sidebar, once it has arrived, and waits for its row. */
 async function openTasks(gus: Page): Promise<void> {
-  await sidebar(gus).getByRole("link", { name: "Tasks" }).click({ timeout: 30_000 });
+  await (await openSidebar(gus)).getByRole("link", { name: "Tasks" }).click({ timeout: 30_000 });
   await expect(grid(gus).getByRole("rowheader")).toHaveText(/First/, { timeout: 30_000 });
 }
 
@@ -113,7 +113,7 @@ test.describe("edge cases", () => {
     await expect.poll(async () => (await one<{ state: string }>("SELECT state FROM app.formula_graph_status WHERE database_id = $1", [projects]))?.state, { timeout: 30_000 }).toBe("ok");
     await share(owner.page, "Projects", "view");
 
-    await sidebar(gus.page).getByRole("link", { name: "Projects" }).click({ timeout: 30_000 });
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Projects" }).click({ timeout: 30_000 });
     await expect(grid(gus.page).getByRole("rowheader")).toHaveText(/Apollo/, { timeout: 30_000 });
     // Tasks' rows and links never reached Gus: no count of them, no titles, and nothing to say they exist.
     await expect(cell(gus.page, "Task count", "Apollo")).toHaveText("0", { timeout: 30_000 });

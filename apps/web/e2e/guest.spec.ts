@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, networkSwitch, saved, type } from "./helpers.ts";
+import { closeContexts, editor, networkSwitch, saved, type, openSidebar } from "./helpers.ts";
 import { ownerAndGuest, pageIdOf, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -17,8 +17,8 @@ const pageRow = (id: string) =>
 async function pageInside(page: Page, parent: string, title: string): Promise<string> {
   const before = page.url();
   // The add button shows on hovering its row.
-  await sidebar(page).getByRole("link", { name: parent, exact: true }).hover();
-  await sidebar(page).getByRole("button", { name: `New page inside ${parent}` }).click();
+  await (await openSidebar(page)).getByRole("link", { name: parent, exact: true }).hover();
+  await (await openSidebar(page)).getByRole("button", { name: `New page inside ${parent}` }).click();
   await page.waitForURL((u) => u.href !== before);
   await expect(page.getByLabel("Page title")).toHaveValue("");
   await page.getByLabel("Page title").fill(title);
@@ -33,7 +33,7 @@ test.describe("positive", () => {
   test("a guest with edit access adds a page inside the shared one, writes in it, and renames the shared page; the owner sees both", async ({ browser }) => {
     const { owner, gus, planId } = await ownerAndGuest(browser);
     await shareWithGus(owner.page, "edit");
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(gus.page.getByLabel("Page title")).toHaveValue("Plan");
     // Only what is shared: no top level, no Private section.
     await expect(sidebar(gus.page).getByRole("region", { name: "Shared with you" })).toBeVisible();
@@ -53,14 +53,14 @@ test.describe("positive", () => {
     await gus.page.getByLabel("Page title").press("Enter");
     await expect.poll(async () => (await pageRow(planId))[0]?.title, { timeout: 30_000 }).toBe("Plan, with Gus");
     await expect(sidebar(owner.page).getByRole("link", { name: "Plan, with Gus" })).toBeVisible({ timeout: 30_000 });
-    await sidebar(owner.page).getByRole("link", { name: "Notes" }).click({ timeout: 30_000 });
+    await (await openSidebar(owner.page)).getByRole("link", { name: "Notes" }).click({ timeout: 30_000 });
     await expect(editor(owner.page)).toContainText("Agenda from Gus", { timeout: 30_000 });
   });
 
   test("a guest moves a page into another inside the shared page, and trashes and restores it", async ({ browser }) => {
     const { owner, gus, planId } = await ownerAndGuest(browser);
     await shareWithGus(owner.page, "edit");
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     const aId = await pageInside(gus.page, "Plan", "Step A");
     await visit(gus.page, `/p/${planId}`);
     const bId = await pageInside(gus.page, "Plan", "Step B");
@@ -76,7 +76,7 @@ test.describe("positive", () => {
 
     await gus.page.getByRole("button", { name: "Move to trash" }).click();
     await expect.poll(async () => (await pageRow(bId))[0]?.trashed, { timeout: 30_000 }).toBe(true);
-    await sidebar(gus.page).getByRole("button", { name: "Trash" }).click();
+    await (await openSidebar(gus.page)).getByRole("button", { name: "Trash" }).click();
     await gus.page.getByRole("list", { name: "Trash" }).getByRole("button", { name: "Restore" }).click();
     await expect.poll(async () => (await pageRow(bId))[0]?.trashed, { timeout: 30_000 }).toBe(false);
     await expect(sidebar(owner.page).getByRole("link", { name: "Step B" })).toBeVisible({ timeout: 30_000 });
@@ -89,12 +89,12 @@ test.describe("negative", () => {
     await titledPage(owner.page, "Secret");
     await visit(owner.page, `/p/${planId}`);
     await shareWithGus(owner.page, "view");
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(gus.page.getByLabel("Page title")).toHaveValue("Plan");
     await expect(gus.page.getByLabel("Page title")).toHaveAttribute("readonly", "");
     await expect(gus.page.getByRole("button", { name: "Move", exact: true })).toHaveCount(0);
     await expect(gus.page.getByRole("button", { name: "Move to trash" })).toHaveCount(0);
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).hover();
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).hover();
     await expect(sidebar(gus.page).getByRole("button", { name: "New page inside Plan" })).toHaveCount(0);
     await expect(sidebar(gus.page).getByRole("link", { name: "Secret" })).toHaveCount(0);
   });
@@ -102,7 +102,7 @@ test.describe("negative", () => {
   test("a guest's rename made offline, after the owner lowers their access to view, is listed under \"Couldn't save\"", async ({ browser }) => {
     const { owner, gus, planId } = await ownerAndGuest(browser);
     const dialog = await shareWithGus(owner.page, "edit");
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(gus.page.getByLabel("Page title")).not.toHaveAttribute("readonly", "");
     const gusNetwork = await networkSwitch(gus.context);
     await gusNetwork.off();
@@ -123,7 +123,7 @@ test.describe("edge cases", () => {
   test("a page a guest adds offline reaches the server and the owner once they reconnect", async ({ browser }) => {
     const { owner, gus, planId } = await ownerAndGuest(browser);
     await shareWithGus(owner.page, "edit");
-    await sidebar(gus.page).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(gus.page.getByLabel("Page title")).not.toHaveAttribute("readonly", "");
     const gusNetwork = await networkSwitch(gus.context);
     await gusNetwork.off();

@@ -199,3 +199,47 @@ jobs:
           path: apps/web/test-results/
           retention-days: 5
           if-no-files-found: ignore
+
+  # The same end-to-end tests at a phone's size, 375 px by touch, where the page list is a drawer (M1b PR 5; the
+  # "-phone" projects in apps/web/playwright.config.ts). A job of its own, beside the desktop's, so CI takes no longer.
+  e2e-phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - name: Name the runner's image, for the system packages' cache
+        id: scope
+        run: echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Restore Playwright's browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-chromium webkit
+          restore-keys: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
+      - name: Restore the browsers' system packages
+        id: apt-cache
+        uses: actions/cache/restore@v6
+        with:
+          path: ~/apt-archives
+          key: apt-${{ steps.scope.outputs.image }}-${{ hashFiles('pnpm-lock.yaml') }}-chromium webkit
+          restore-keys: apt-
+      - name: Install the browsers' system libraries
+        timeout-minutes: 12
+        run: tools/ci/browser-deps.sh chromium webkit
+      - run: pnpm --filter @workspace/web exec playwright install chromium webkit
+      - name: Start Postgres
+        run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres
+      - run: pnpm --filter @workspace/web e2e:phone
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: e2e-phone-traces
+          path: apps/web/test-results/
+          retention-days: 5
+          if-no-files-found: ignore

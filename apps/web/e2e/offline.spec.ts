@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, networkSwitch, newWorkspace, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, networkSwitch, newWorkspace, saved, signIn, type, openSidebar } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -74,7 +74,7 @@ async function rename(page: Page, title: string) {
 }
 /** Opens the page called `title` from the sidebar. */
 async function open(page: Page, title: string) {
-  await sidebar(page).getByRole("link", { name: title, exact: true }).click();
+  await (await openSidebar(page)).getByRole("link", { name: title, exact: true }).click();
   await expect(page.getByLabel("Page title")).toHaveValue(title);
 }
 /** Moves the open page inside the page `parentId` with the move dialog. */
@@ -88,16 +88,16 @@ async function moveInside(page: Page, parentId: string) {
 /** A new top-level page called `title`, made on the device: offline, the server can't save it yet. */
 async function offlinePage(page: Page, title: string) {
   const before = page.url();
-  await page.getByRole("button", { name: "+ New page" }).click();
+  await (await openSidebar(page)).getByRole("button", { name: "+ New page" }).click();
   await page.waitForURL((url) => url.href !== before && url.pathname.startsWith("/p/"));
   await expect(page.getByLabel("Page title")).toHaveValue("");
   await rename(page, title);
 }
 /** A new page called `title` inside the page called `parent`, made from the sidebar. */
 async function pageInside(page: Page, parent: string, title: string) {
-  await sidebar(page).getByRole("link", { name: parent, exact: true }).hover();
+  await (await openSidebar(page)).getByRole("link", { name: parent, exact: true }).hover();
   const before = page.url();
-  await sidebar(page).getByRole("button", { name: `New page inside ${parent}` }).click();
+  await (await openSidebar(page)).getByRole("button", { name: `New page inside ${parent}` }).click();
   await page.waitForURL((url) => url.href !== before && url.pathname.startsWith("/p/"));
   await expect(page.getByLabel("Page title")).toHaveValue("");
   await rename(page, title);
@@ -200,7 +200,7 @@ test.describe("negative", () => {
     poisoned = true;
     await rename(grace.page, "Grace's plan");
     await expect.poll(() => refusals, { timeout: 30_000 }).toBeGreaterThan(0);
-    await sidebar(owner.page).getByRole("link", { name: "Members" }).click();
+    await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
     await owner.page.getByRole("button", { name: "Remove Grace" }).click();
     await owner.page.getByRole("alertdialog", { name: "Remove Grace" }).getByRole("button", { name: "Remove" }).click();
     await expect(grace.page.getByRole("heading", { name: "No longer in E2E Studio" })).toBeVisible({ timeout: 90_000 });
@@ -273,7 +273,7 @@ test.describe("edge cases", () => {
     await gus.page.keyboard.press("End");
     await type(gus.page, " Written while offline.");
     // Opened again from this device's copy, the words are from an earlier opening of the page, not from this one.
-    await gus.page.getByRole("link", { name: /^Inbox/ }).click();
+    await (await openSidebar(gus.page)).getByRole("link", { name: /^Inbox/ }).click();
     await expect(editor(gus.page)).toHaveCount(0);
     await open(gus.page, "Plan");
     await expect(editor(gus.page)).toContainText("Agreed. Written while offline.");

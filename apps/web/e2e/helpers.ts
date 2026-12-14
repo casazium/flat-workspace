@@ -109,14 +109,79 @@ export async function signIn(
   await signInWithCode(page, email);
   await page.getByLabel("Your name").fill(name);
   await page.getByRole("button", { name: "Join" }).click();
-  await page.getByRole("navigation", { name: "Pages" }).waitFor();
+  // On a phone the list is a drawer, closed on a page: there it need only be attached.
+  await page.getByRole("navigation", { name: "Pages" }).waitFor({ state: phone() ? "attached" : "visible" });
   return { context, page, email };
+}
+
+/** Whether the test runs in WebKit, at a desktop's size or a phone's. */
+export const webkit = () => test.info().project.use.browserName === "webkit";
+/** Whether the test runs at a phone's size (playwright.config.ts), where the page list is a drawer. */
+export const phone = () => test.info().project.name.endsWith("-phone");
+
+/**
+ * The page list, to use something in it. On a phone it's a drawer over the page, opened by its button when it's closed;
+ * at a desktop's size, and on a phone where it's already open, it's simply there. Following a link or making a page
+ * closes the drawer again; anything else done in it leaves it open, to be closed with `closeSidebar`.
+ */
+export async function openSidebar(page: Page) {
+  const list = page.getByRole("navigation", { name: "Pages" });
+  // By the window's own width: a desktop project's test can use a phone's (installed.spec.ts's iPhone).
+  if (phone() || (page.viewportSize()?.width ?? Infinity) <= 720) {
+    // The page's comments or history, or a page's Share dialog left open, are over the screen and hide the drawer's
+    // button: they close first, as a person on a phone would close them.
+    await closeSheet(page);
+    const share = page.locator(".share-dialog");
+    if ((await share.count()) > 0 && (await share.isVisible())) await share.getByRole("button", { name: "Done" }).click();
+    const opener = page.getByRole("button", { name: /^Pages\b/ });
+    await expect(async () => {
+      if ((await list.getAttribute("class"))?.includes("open") !== true) await opener.click({ timeout: 2_000 });
+      // Open, not merely visible: closed, it's off the screen, which Playwright still counts as visible.
+      await expect(list).toHaveClass(/\bopen\b/, { timeout: 2_000 });
+    }).toPass({ timeout: 30_000 });
+  }
+  return list;
+}
+
+/** Closes the phone's drawer if it's open, as Escape does; nothing at a desktop's size. */
+export async function closeSidebar(page: Page): Promise<void> {
+  if (!phone()) return;
+  const list = page.getByRole("navigation", { name: "Pages" });
+  if ((await list.getAttribute("class"))?.includes("open") === true) await page.getByRole("button", { name: "Close the page list" }).click();
+  await expect(list).not.toHaveClass(/\bopen\b/);
+}
+
+/**
+ * Brings the page's comments into reach. On a phone they're a sheet over the page (M1b PR 5), opened by the header's
+ * Comments button, which keeps the page's selection for the sheet's Comment to read; at a desktop's size they're beside
+ * the page already.
+ */
+export async function openComments(page: Page) {
+  const sheet = page.locator("#page-sheet");
+  if (phone() && !(await sheet.isVisible())) {
+    await page.getByRole("button", { name: "Comments", exact: true }).click();
+    await expect(sheet).toBeVisible();
+  }
+  return page.getByRole("complementary", { name: "Comments" });
+}
+
+/** Closes the phone's comments or history sheet if it's open, as Escape on it does, to reach the page under it. */
+async function closeSheet(page: Page): Promise<void> {
+  const sheet = page.locator("#page-sheet");
+  if ((await sheet.count()) === 0 || !(await sheet.isVisible())) return;
+  await sheet.press("Escape");
+  await expect(sheet).toBeHidden();
+}
+
+/** Closes the phone's comment sheet if it's open, to reach the page under it; nothing at a desktop's size. */
+export async function closeComments(page: Page): Promise<void> {
+  if (phone()) await closeSheet(page);
 }
 
 export const editor = (page: Page) => page.locator(".editor .ProseMirror");
 /** Waits for "Saved": 20 s, or 45 s in WebKit, whose page loads wait longer on CI (see playwright.config.ts). */
 export const saved = (page: Page) =>
-  page.getByRole("status").filter({ hasText: /^Saved$/ }).waitFor({ timeout: test.info().project.name === "webkit" ? 45_000 : 20_000 });
+  page.getByRole("status").filter({ hasText: /^Saved$/ }).waitFor({ timeout: webkit() ? 45_000 : 20_000 });
 
 /**
  * Marks the calling test fixme in WebKit on Linux CI only. There, a page load after another in the same browser context
@@ -125,13 +190,13 @@ export const saved = (page: Page) =>
  */
 export const needsAnotherLoad = () =>
   test.fixme(
-    test.info().project.name === "webkit" && process.platform === "linux" && process.env.CI !== undefined && process.env.CI !== "",
+    webkit() && process.platform === "linux" && process.env.CI !== undefined && process.env.CI !== "",
     "Linux WebKit on CI stalls opening PowerSync's database on a later page load (decision 0026)",
   );
 
 /** Creates a page and returns its path once the editor is ready. */
 export async function newPage(page: Page): Promise<string> {
-  await page.getByRole("button", { name: "+ New page" }).click();
+  await (await openSidebar(page)).getByRole("button", { name: "+ New page" }).click();
   await page.waitForURL(/\/p\//);
   await editor(page).waitFor();
   await saved(page);

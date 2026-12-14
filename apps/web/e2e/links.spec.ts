@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, messageType, newContext, newWorkspace, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, messageType, newContext, newWorkspace, saved, signIn, type, openSidebar } from "./helpers.ts";
 import { query, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -56,7 +56,9 @@ function presenceSeen(page: Page): { messages: number; presence: number } {
 
 test.describe("positive", () => {
   test("a link opens its page without signing in, read-only, and follows the owner's edits live", async ({ browser }) => {
-    const { owner, link } = await ownerWithLink(browser);
+    const { owner, dialog, link } = await ownerWithLink(browser);
+    // Done with sharing: on a phone the dialog covers the page the owner goes on writing in.
+    await dialog.getByRole("button", { name: "Done" }).click();
     const page = await viewer(browser, link);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Plan");
     await expect(editor(page)).toHaveText("Ship in week 14.", { timeout: 30_000 });
@@ -94,7 +96,7 @@ test.describe("negative", () => {
     const { owner, planId, link, dialog } = await ownerWithLink(browser);
     // A second member opens the page too, so presence is flowing on it.
     await dialog.getByRole("button", { name: "Done" }).click();
-    await sidebar(owner.page).getByRole("link", { name: "Members" }).click();
+    await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
     await owner.page.getByLabel("Invite as").selectOption("member");
     await owner.page.getByRole("button", { name: "Make an invite link" }).click();
     const url = new URL(await owner.page.getByLabel("Invite link").inputValue());
@@ -130,7 +132,7 @@ test.describe("edge cases", () => {
     const page = await viewer(browser, link);
     await expect(editor(page)).toHaveText("Ship in week 14.", { timeout: 30_000 });
     await dialog.getByRole("button", { name: "Done" }).click();
-    await sidebar(owner.page).getByRole("link", { name: "Links" }).click();
+    await (await openSidebar(owner.page)).getByRole("link", { name: "Links" }).click();
     const allow = owner.page.getByLabel("Let members share pages by link");
     // The switch follows the workspace's row, which changes once the write comes back through sync.
     await allow.click();

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { grid, one, pageIdOf, waitForRow } from "./databases.ts";
-import { closeContexts, newWorkspace, signIn } from "./helpers.ts";
+import { closeContexts, newWorkspace, signIn, openSidebar } from "./helpers.ts";
 
 /**
  * Formulas on the whole stack (M3 PR 5b): one made and edited in the editor is stored by id and computed for another
@@ -12,7 +12,7 @@ test.afterEach(closeContexts);
 
 async function newDatabase(page: Page, titles: string[]): Promise<string> {
   const before = page.url();
-  await page.getByRole("button", { name: "+ New database" }).click();
+  await (await openSidebar(page)).getByRole("button", { name: "+ New database" }).click();
   await page.waitForURL((url) => url.pathname.startsWith("/p/") && url.href !== before);
   const id = pageIdOf(page);
   await grid(page).waitFor();

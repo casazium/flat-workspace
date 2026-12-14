@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { Property } from "@workspace/schema";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { newProperty } from "../rows/databases.ts";
-import { DEFAULT_VIEWPORT, HEADER_HEIGHT, OVERSCAN, ROW_HEIGHT } from "./grid.ts";
+import { COLUMN_WIDTH, DEFAULT_VIEWPORT, HEADER_HEIGHT, OVERSCAN, PHONE_TITLE_WIDTH, ROW_HEIGHT, TITLE_WIDTH } from "./grid.ts";
 import { cellsOf, PROPS, seedDatabase, sqliteRows, Table } from "./testing.tsx";
 
 /**
@@ -11,7 +11,10 @@ import { cellsOf, PROPS, seedDatabase, sqliteRows, Table } from "./testing.tsx";
  * changing properties. Writes go through the app's real SQL on node:sqlite; what reaches the queue is checked as
  * PowerSync would record it.
  */
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 function setup(seed: Parameters<typeof seedDatabase>[1] = {}, editable = true) {
   const rows = sqliteRows();
@@ -252,6 +255,22 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("narrows the names' column on a phone, to leave room for a column of cells beside it (M1b PR 5)", async () => {
+    const narrow = (matches: boolean) =>
+      vi.spyOn(window, "matchMedia").mockImplementation(() => ({ matches, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
+    narrow(true);
+    setup({ count: 3 });
+    await waitFor(() => expect(shownRows().length).toBe(3));
+    const widths = () => [...grid().querySelectorAll<HTMLElement>(".title-cell")].map((c) => c.style.width);
+    expect(new Set(widths())).toEqual(new Set([`${PHONE_TITLE_WIDTH}px`]));
+    expect(PHONE_TITLE_WIDTH + COLUMN_WIDTH).toBeLessThanOrEqual(375 - 32);
+    cleanup();
+    narrow(false);
+    setup({ count: 3 });
+    await waitFor(() => expect(shownRows().length).toBe(3));
+    expect(new Set(widths())).toEqual(new Set([`${TITLE_WIDTH}px`]));
+  });
+
   /** Holds each "New row" until `release`, after the row is written and drawn, as a slow device would. */
   function slowRows(rows: ReturnType<typeof setup>["rows"]) {
     const waiting: Array<() => void> = [];

@@ -4,7 +4,8 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEven
 import type { DatabaseChoice, DatabaseData, DatabaseRow, DatabaseWrites } from "../rows/databases.ts";
 import { CellEditor, CellValue, commitCell } from "./Cell.tsx";
 import type { Person } from "./cells.ts";
-import { COLUMN_WIDTH, DEFAULT_VIEWPORT, HEADER_HEIGHT, moved, ROW_HEIGHT, scrollTo, TITLE_WIDTH, windowOf, type Cell } from "./grid.ts";
+import { COLUMN_WIDTH, DEFAULT_VIEWPORT, HEADER_HEIGHT, moved, PHONE_TITLE_WIDTH, ROW_HEIGHT, scrollTo, TITLE_WIDTH, windowOf, type Cell } from "./grid.ts";
+import { useNarrow } from "../workspace/narrow.ts";
 import { NewProperty } from "./NewProperty.tsx";
 import { PropertyMenu } from "./PropertyMenu.tsx";
 import { RelationPicker } from "./RelationPicker.tsx";
@@ -66,6 +67,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
   /** A row being dragged by its handle, and where it would go. */
   const [drag, setDrag] = useState<{ id: string; index: number } | null>(null);
 
+  const titleWidth = useNarrow() ? PHONE_TITLE_WIDTH : TITLE_WIDTH;
   const all = data.properties.filter((p) => p.property.deletedAt === null).map((p) => p.property);
   const live = all.filter((p) => !hidden.includes(p.id));
   const gone = data.properties.filter((p) => p.property.deletedAt !== null).map((p) => p.property);
@@ -84,8 +86,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
   }, []);
 
   const shownRows = windowOf(scroll.top, viewport.height - HEADER_HEIGHT, ROW_HEIGHT, rows.length);
-  const shownCols = windowOf(scroll.left, viewport.width - TITLE_WIDTH, COLUMN_WIDTH, live.length);
-  const width = TITLE_WIDTH + live.length * COLUMN_WIDTH + (editable ? ADD_WIDTH : 0);
+  const shownCols = windowOf(scroll.left, viewport.width - titleWidth, COLUMN_WIDTH, live.length);
+  const width = titleWidth + live.length * COLUMN_WIDTH + (editable ? ADD_WIDTH : 0);
 
   const run = (work: () => Promise<unknown>) => void work().catch(onError);
   const focusGrid = () => grid.current?.focus();
@@ -93,7 +95,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
     const el = grid.current;
     if (el === null) return;
     const top = scrollTo(cell.row, el.scrollTop, viewport.height, ROW_HEIGHT, HEADER_HEIGHT);
-    const left = cell.column === 0 ? el.scrollLeft : scrollTo(cell.column - 1, el.scrollLeft, viewport.width, COLUMN_WIDTH, TITLE_WIDTH);
+    const left = cell.column === 0 ? el.scrollLeft : scrollTo(cell.column - 1, el.scrollLeft, viewport.width, COLUMN_WIDTH, titleWidth);
     el.scrollTop = top;
     el.scrollLeft = left;
     setScroll({ top, left });
@@ -237,7 +239,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
       >
         <div className="grid-inner" style={{ height: HEADER_HEIGHT + rows.length * ROW_HEIGHT, width }}>
           <div className="grid-header" role="row" aria-rowindex={1} style={{ width, height: HEADER_HEIGHT }}>
-            <div className="cell title-cell" role="columnheader" aria-colindex={1} style={{ width: TITLE_WIDTH }}>
+            <div className="cell title-cell" role="columnheader" aria-colindex={1} style={{ width: titleWidth }}>
               Name
             </div>
             <div className="spacer" style={{ width: shownCols.start * COLUMN_WIDTH }} />
@@ -274,7 +276,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
                   role="rowheader"
                   aria-colindex={1}
                   aria-selected={here(0)}
-                  style={{ width: TITLE_WIDTH }}
+                  style={{ width: titleWidth }}
                   onClick={() => setActive({ row: r, column: 0 })}
                   onDoubleClick={() => startEditing({ row: r, column: 0 })}
                 >
