@@ -35,12 +35,25 @@ export type Identity = { sub: string; name: string };
  */
 /**
  * `keep`, only with `page`, has the sync service keep the page as a version just before this token's holder first
- * changes it, and says what changed it: a version restored, or a re-import (M5 PR 4).
+ * changes it, and says what changed it: a version restored, or a re-import (M5 PR 4). `agent` (M6 PR 2b) keeps the page
+ * after each change as well, as a version of its own, and needs `agent`: how the agent was reached and, for one
+ * reached through a token, the token's name. Several changes with the same `agent.key` become one version.
  */
-export const KEEP_KINDS = ["restore", "import"] as const;
+export const KEEP_KINDS = ["restore", "import", "agent"] as const;
 export type KeepKind = (typeof KEEP_KINDS)[number];
 const isKeep = (value: unknown): value is KeepKind => (KEEP_KINDS as readonly unknown[]).includes(value);
-export type Claims = Identity & { aud: string; iat: number; exp: number; page?: string; keep?: KeepKind };
+export const AGENT_VIAS = ["chat", "mcp"] as const;
+/** `key` names the chat panel or the API token the changes came through; `name` is the token's name. */
+export type AgentNote = { via: (typeof AGENT_VIAS)[number]; key: string; name?: string };
+/** A well-formed note, copied so nothing else a signer added comes with it; null otherwise. */
+export function agentNote(value: unknown): AgentNote | null {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const { via, key, name } = value as Record<string, unknown>;
+  if (!(AGENT_VIAS as readonly unknown[]).includes(via) || !isId(key)) return null;
+  if (name !== undefined && (via !== "mcp" || !isDisplayName(name))) return null;
+  return { via: via as AgentNote["via"], key, ...(name === undefined ? {} : { name }) };
+}
+export type Claims = Identity & { aud: string; iat: number; exp: number; page?: string; keep?: KeepKind; agent?: AgentNote };
 
 export class TokenError extends Error {
   override name = "TokenError";
@@ -64,17 +77,20 @@ export function checkSecret(secret: string | undefined, production: boolean): st
   return secret;
 }
 
-export type IssueOptions = { secret: string; audience?: string; lifetimeS?: number; now?: number; page?: string; keep?: KeepKind };
+export type IssueOptions = { secret: string; audience?: string; lifetimeS?: number; now?: number; page?: string; keep?: KeepKind; agent?: AgentNote };
 
-export function issueToken(identity: Identity, { secret, audience = AUDIENCE, lifetimeS = 15 * 60, now = Date.now(), page, keep }: IssueOptions): string {
+export function issueToken(identity: Identity, { secret, audience = AUDIENCE, lifetimeS = 15 * 60, now = Date.now(), page, keep, agent }: IssueOptions): string {
   if (!isId(identity.sub)) throw new RangeError("sub must be 1 to 200 characters with no whitespace");
   if (!isDisplayName(identity.name)) throw new RangeError(`name must be visible text of at most ${MAX_NAME_UNITS} UTF-16 units`);
   if (!Number.isInteger(lifetimeS) || lifetimeS < 1 || lifetimeS > MAX_LIFETIME_S) throw new RangeError(`lifetimeS must be 1 to ${MAX_LIFETIME_S}`);
   if (page !== undefined && !isId(page)) throw new RangeError("page must be 1 to 200 characters with no whitespace");
-  if (keep !== undefined && (!isKeep(keep) || page === undefined)) throw new RangeError("keep must be restore or import, for one page");
+  if (keep !== undefined && (!isKeep(keep) || page === undefined)) throw new RangeError("keep must be restore, import or agent, for one page");
+  const note = agent === undefined ? undefined : agentNote(agent);
+  if (note === null) throw new RangeError("agent must say chat or mcp, with a key, and a name only for mcp");
+  if ((keep === "agent") !== (note !== undefined)) throw new RangeError("agent goes with keep agent, and only with it");
   const iat = Math.floor(now / 1000);
   const header = b64(JSON.stringify({ alg: "HS256", typ: "JWT", kid: KID }));
-  const claims: Claims = { sub: identity.sub, name: identity.name, aud: audience, iat, exp: iat + lifetimeS, ...(page === undefined ? {} : { page }), ...(keep === undefined ? {} : { keep }) };
+  const claims: Claims = { sub: identity.sub, name: identity.name, aud: audience, iat, exp: iat + lifetimeS, ...(page === undefined ? {} : { page }), ...(keep === undefined ? {} : { keep }), ...(note === undefined ? {} : { agent: note }) };
   const payload = b64(JSON.stringify(claims));
   return `${header}.${payload}.${sign(`${header}.${payload}`, secret)}`;
 }
@@ -112,7 +128,18 @@ export function verifyToken(token: string, { secret, audience = AUDIENCE, now = 
   if (claims.iat > nowS + 60) throw new TokenError("issued in the future");
   if (claims.page !== undefined && !isId(claims.page)) throw new TokenError("malformed page");
   if (claims.keep !== undefined && (!isKeep(claims.keep) || claims.page === undefined)) throw new TokenError("malformed keep");
-  return { sub: claims.sub, name: claims.name, aud: claims.aud, iat: claims.iat, exp: claims.exp, ...(claims.page === undefined ? {} : { page: claims.page }), ...(claims.keep === undefined ? {} : { keep: claims.keep }) };
+  const note = claims.agent === undefined ? undefined : agentNote(claims.agent);
+  if (note === null || (claims.keep === "agent") !== (note !== undefined)) throw new TokenError("malformed agent");
+  return {
+    sub: claims.sub,
+    name: claims.name,
+    aud: claims.aud,
+    iat: claims.iat,
+    exp: claims.exp,
+    ...(claims.page === undefined ? {} : { page: claims.page }),
+    ...(claims.keep === undefined ? {} : { keep: claims.keep }),
+    ...(note === undefined ? {} : { agent: note }),
+  };
 }
 
 /** "Bearer <token>" → token, or a TokenError. */

@@ -91,7 +91,8 @@ export class PageWriter {
   private kick(): void {
     if (this.inFlight || this.retryTimer || this.stopped || this.queue.length === 0) return;
     const { author, before } = this.queue[0]!.credit;
-    const other = this.queue.findIndex((q, i) => q.credit.author !== author || (i > 0 && q.credit.before !== undefined));
+    // An agent's change is a row of its own: the version kept after it holds that change and nothing else.
+    const other = this.queue.findIndex((q, i) => q.credit.author !== author || (i > 0 && (q.credit.before !== undefined || before?.kind === "agent")));
     const batch = this.queue.splice(0, other === -1 ? this.queue.length : other);
     const merged = batch.length === 1 ? batch[0]!.update : Y.mergeUpdates(batch.map((b) => b.update));
     const n = Math.max(...batch.map((b) => b.n));

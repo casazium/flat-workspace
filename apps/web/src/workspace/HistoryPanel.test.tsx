@@ -4,7 +4,7 @@ import { jsonToYDoc, replaceBody } from "@workspace/editor";
 import { editingExtensions, mountEditor, RefStore } from "@workspace/editor/tiptap";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type PageVersion, type VersionBody } from "./api.ts";
-import { editedBy, HistoryPanel, VersionView, type HistoryApi, type HistoryPanelProps, type VersionViewProps } from "./HistoryPanel.tsx";
+import { editedBy, HistoryPanel, kindLabel, VersionView, type HistoryApi, type HistoryPanelProps, type VersionViewProps } from "./HistoryPanel.tsx";
 import { fakeConnector, fakeWorld, page, typeInto } from "./testing.ts";
 import { Workspace } from "./Workspace.tsx";
 
@@ -89,6 +89,15 @@ describe("positive", () => {
     fireEvent.click(now);
     expect(shown).toEqual(["vv", null]);
     expect(calls).toEqual(["list ", "read vv"]);
+  });
+
+  it("labels an agent's versions with how the agent was reached, and the API token's name", async () => {
+    const { api } = fakeHistory([version("v", { kind: "agent", agent: { via: "chat", name: null } }), version("vv", { kind: "agent", agent: { via: "mcp", name: "Laptop" } })]);
+    panel(api);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    expect(rows()[1]!.querySelector(".kind")!.textContent).toBe("Changed by AI in chat");
+    expect(rows()[2]!.querySelector(".kind")!.textContent).toBe("Changed by an AI tool (Laptop)");
+    expect(rows()[1]!.querySelector(".authors")!.textContent).toBe("You");
   });
 
   it("marks what changed since against the page in the editor, and follows the page as it is written in", async () => {
@@ -199,6 +208,12 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("labels an agent's version with no token name, or with nothing said of how, all the same", () => {
+    expect(kindLabel({ kind: "agent", agent: { via: "mcp", name: null } })).toBe("Changed by an AI tool");
+    expect(kindLabel({ kind: "agent" })).toBe("Changed by AI");
+    expect(kindLabel({ kind: "edits" })).toBeNull();
+  });
+
   it("shows older versions a page at a time, each once, though a new one arrived meanwhile", async () => {
     const versions = [version("v"), version("vv"), version("vvv")];
     const { api, calls } = fakeHistory(versions);

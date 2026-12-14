@@ -38,6 +38,9 @@ importers:
       '@workspace/editor':
         specifier: workspace:*
         version: link:../../packages/editor
+      '@workspace/export':
+        specifier: workspace:*
+        version: link:../../packages/export
       '@workspace/formula':
         specifier: workspace:*
         version: link:../../packages/formula

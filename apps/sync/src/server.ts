@@ -6,12 +6,13 @@ import * as Y from "yjs";
 import { Authors } from "./authors.ts";
 import { edit } from "./capture.ts";
 import { copyDoc, GateRejection, REJECTED, RESYNC, UpdateGate, type GateOptions } from "./gate.ts";
-import { LINK_AUDIENCE, TokenError, verifyToken, type KeepKind } from "@workspace/tokens";
+import { LINK_AUDIENCE, TokenError, verifyToken, type AgentNote, type KeepKind } from "@workspace/tokens";
 import { mentionsIn, recordMentions } from "./mentions.ts";
 import { CorruptPage, isValid, repair } from "./repair.ts";
 import { acquire, append, compact, createBody, Fenced, load, PageNotFound, recordRepair } from "./store.ts";
 import { listenForAccess, type NoticeListener } from "./notices.ts";
 import { keepPresenceFromUserless, noteClient } from "./presence.ts";
+import type { Before } from "./history.ts";
 import { PageWriter, type Credit } from "./writer.ts";
 import type { AccessNotice } from "@workspace/db";
 import type { LinkLevel } from "./access.ts";
@@ -94,11 +95,12 @@ export type ServerOptions = {
  */
 /**
  * `keep`: the page is kept as a version just before this connection first changes it (M5 PR 4), by a restore, whose
- * mentions are nobody's news, or a re-import; `kept` once it has been.
+ * mentions are nobody's news, or a re-import; `kept` once it has been. For an agent (`agent` says how it was reached:
+ * M6 PR 2b), around every change, and its mentions are nobody's news either.
  * `guest` says the user is a guest in the page's workspace, and `clientId` is the Yjs client the connection publishes
  * presence for: both decide what presence it is sent (presence.ts).
  */
-type Context = { keep?: KeepKind; kept?: boolean; userId?: string; name?: string; exp?: number; generation?: number; stamp?: number; linkId?: string; root?: string | null; guest?: boolean; clientId?: number };
+type Context = { keep?: KeepKind; agent?: AgentNote; kept?: boolean; userId?: string; name?: string; exp?: number; generation?: number; stamp?: number; linkId?: string; root?: string | null; guest?: boolean; clientId?: number };
 
 /** A brand-new body: an empty Yjs document, which reads as a page with one empty paragraph. */
 const EMPTY_BODY = Y.encodeStateAsUpdate(new Y.Doc());
@@ -409,12 +411,21 @@ export async function startPageServer(options: ServerOptions) {
     const keep = connection.context.keep;
     let claimed: ReturnType<Authors["claims"]> = [];
     try {
-      // What a restore brings back isn't written by whoever restored it: its mentions tell nobody.
-      if (keep !== "restore") claimed = state.authors.claims(state.document, payload, user);
+      // What a restore brings back isn't written by whoever restored it, and an agent's mentions aren't the person's
+      // (M6, question 4): they tell nobody.
+      if (keep !== "restore" && keep !== "agent") claimed = state.authors.claims(state.document, payload, user);
     } catch {
       // Not an update Yjs can read: the gate says so below.
     }
-    state.incoming = { author: user, spans: claimed, ...(keep === undefined || connection.context.kept === true ? {} : { before: { kind: keep, snapshot: Y.encodeStateAsUpdate(state.document) } }) };
+    const agent = connection.context.agent;
+    // An agent keeps the page around every change it makes; the others only before their first.
+    const before: Before | undefined =
+      keep === "agent" && agent !== undefined
+        ? { kind: "agent", snapshot: Y.encodeStateAsUpdate(state.document), agent }
+        : keep === undefined || keep === "agent" || connection.context.kept === true
+          ? undefined
+          : { kind: keep, snapshot: Y.encodeStateAsUpdate(state.document) };
+    state.incoming = { author: user, spans: claimed, ...(before === undefined ? {} : { before }) };
     try {
       const result = state.gate.check(payload, { source: "connection", connection });
       state.authors.credit(user, claimed);
@@ -471,7 +482,16 @@ export async function startPageServer(options: ServerOptions) {
       if (!opens(level)) throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
       connectionConfig.readOnly = level !== "edit";
       const guest = await guestOf(claims.sub, documentName);
-      return { userId: claims.sub, name: claims.name, exp: claims.exp, generation: seen, stamp, guest, ...(claims.keep === undefined ? {} : { keep: claims.keep }) };
+      return {
+        userId: claims.sub,
+        name: claims.name,
+        exp: claims.exp,
+        generation: seen,
+        stamp,
+        guest,
+        ...(claims.keep === undefined ? {} : { keep: claims.keep }),
+        ...(claims.agent === undefined ? {} : { agent: claims.agent }),
+      };
     },
 
     async onLoadDocument({ document, documentName }) {
