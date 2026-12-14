@@ -302,6 +302,19 @@ importers:
         specifier: 21.0.4
         version: 21.0.4
 
+  packages/export:
+    dependencies:
+      '@workspace/editor':
+        specifier: workspace:*
+        version: link:../editor
+      prosemirror-model:
+        specifier: ^1.25.13
+        version: 1.25.13
+    devDependencies:
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
+
   packages/formula:
     dependencies:
       '@workspace/schema':
@@ -340,6 +353,16 @@ importers:
       yaml:
         specifier: 2.9.1
         version: 2.9.1
+    devDependencies:
+      '@workspace/export':
+        specifier: workspace:*
+        version: link:../export
+      fast-check:
+        specifier: 4.11.0
+        version: 4.11.0
+      prosemirror-model:
+        specifier: ^1.25.13
+        version: 1.25.13
 
   packages/notify:
     devDependencies:

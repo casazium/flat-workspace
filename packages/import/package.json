@@ -32,5 +32,10 @@
       "browser": "./src/hash.browser.ts",
       "default": "./src/hash.ts"
     }
+  },
+  "devDependencies": {
+    "@workspace/export": "workspace:*",
+    "fast-check": "4.11.0",
+    "prosemirror-model": "^1.25.13"
   }
 }

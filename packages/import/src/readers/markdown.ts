@@ -28,7 +28,7 @@ type Md = {
   identifier?: string;
   label?: string | null;
   align?: (string | null)[] | null;
-  position?: { start: { line: number } };
+  position?: { start: { line: number; offset?: number } };
 };
 
 const processor = unified().use(remarkParse).use(remarkGfm).use(remarkFrontmatter, ["yaml"]);
@@ -48,6 +48,24 @@ const CLOSE_TAG = /^<\/([a-z][a-z0-9]*)\s*>$/i;
  */
 export const ALERT_ICONS: Record<string, string> = { NOTE: "ℹ️", TIP: "💡", IMPORTANT: "❗", WARNING: "⚠️", CAUTION: "🛑" };
 const ALERT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n|$)/i;
+/**
+ * The agent dialect's quotes (packages/export's markdown.ts): GitHub's alerts, `[!TOGGLE]`, and `[!CALLOUT]` with any
+ * icon or none. Only for what a model wrote; the import screen never reads them.
+ */
+const AGENT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|TOGGLE|CALLOUT)(?: ([^\s\]]+))?\][ \t]*(?:\r?\n|$)/i;
+
+/** The longest callout icon the dialect carries, as packages/export writes them. */
+export const ICON_MAX = 64;
+/** A callout icon from the dialect, or null for one that is empty, too long or holds control characters. */
+const decodeIcon = (icon: string): string | null => {
+  let value = icon;
+  try {
+    value = decodeURIComponent(icon);
+  } catch {
+    // Not percent-encoding: the icon as written.
+  }
+  return value !== "" && value.length <= ICON_MAX && !/[\u0000-\u001f\u007f-\u009f]/.test(value) ? value : null;
+};
 
 /** Deterministic checks for input the parser handles badly: deep containers and long delimiter runs. */
 export function preCheckMarkdown(text: string): void {
@@ -98,6 +116,8 @@ function nodeText(root: Md): string {
 
 class MarkdownReader {
   readonly report: Reporter;
+  /** The text being read when it is the agent dialect, for its quotes' markers; null for people's own files. */
+  private readonly agentSource: string | null;
   private readonly definitions = new Map<string, { node: Md; used: boolean }>();
   private readonly footnotes: Md[] = [];
   /** Footnote numbers, in the order the text first refers to them. */
@@ -105,8 +125,9 @@ class MarkdownReader {
   private readonly duplicates: Md[] = [];
   private expanded = 0;
 
-  constructor(report: Reporter) {
+  constructor(report: Reporter, agentSource: string | null = null) {
     this.report = report;
+    this.agentSource = agentSource;
   }
 
   collect(root: Md): void {
@@ -173,7 +194,15 @@ class MarkdownReader {
           out.push(withLink({ k: "break" }));
           break;
         case "link":
-          out.push(...this.link(node, node.url ?? "", node.title ?? null, marks, depth));
+          // GitHub makes links of bare addresses twice: while parsing, which gives the link a place in the source, and
+          // again in the decoded text afterwards, which doesn't. The second finds only addresses the writer escaped,
+          // so in the dialect those stay text, as written; a model's bare address is a link.
+          if (this.agentSource !== null && node.position === undefined) {
+            this.add(node);
+            out.push(...this.inlines(node.children ?? [], marks, link, depth + 1));
+          } else {
+            out.push(...this.link(node, node.url ?? "", node.title ?? null, marks, depth));
+          }
           break;
         case "linkReference": {
           const def = this.definition(node);
@@ -385,29 +414,54 @@ class MarkdownReader {
     return null;
   }
 
-  /** A quote, or a callout when it starts with an alert marker such as `[!NOTE]`. */
+  /** A quote, or a callout when it starts with an alert marker such as `[!NOTE]` (and in the agent dialect, a toggle). */
   private quote(node: Md, depth: number): Block[] {
     const first = node.children?.[0];
     const lead = first?.type === "paragraph" ? first.children?.[0] : undefined;
-    const alert = lead?.type === "text" ? ALERT.exec(lead.value ?? "") : null;
+    const alert = lead?.type === "text" ? (this.agentSource === null ? ALERT : AGENT_MARKER).exec(lead.value ?? "") : null;
     this.add(node);
-    if (!alert || !first || !lead) return [{ k: "quote", children: this.blocks(node.children ?? [], depth + 1) }];
+    // In the dialect, a marker counts only as written: `\[!NOTE]` is the text "[!NOTE]", as escaping says.
+    // A bare address in the line splits its text after parsing, losing the text's place: the paragraph starts there too.
+    const literal = this.agentSource === null || this.agentSource[(lead?.position ?? first?.position)?.start.offset ?? -1] === "[";
+    if (!alert || !first || !lead || !literal) return [{ k: "quote", children: this.blocks(node.children ?? [], depth + 1) }];
     const rest = (lead.value ?? "").slice(alert[0].length);
     const firstChildren = [...(rest === "" ? [] : [{ ...lead, value: rest }]), ...(first.children ?? []).slice(1)];
     // A soft break right after the marker is part of the marker line.
     if (firstChildren[0]?.type === "break") firstChildren.shift();
     const children = [...(firstChildren.length > 0 ? [{ ...first, children: firstChildren }] : []), ...(node.children ?? []).slice(1)];
-    return [{ k: "callout", icon: ALERT_ICONS[alert[1]!.toUpperCase()]!, children: this.blocks(children, depth + 1) }];
+    const kind = alert[1]!.toUpperCase();
+    const blocks = this.blocks(children, depth + 1);
+    if (kind === "TOGGLE") return [{ k: "toggle", children: blocks }];
+    if (kind === "CALLOUT") {
+      const icon = alert[2] === undefined ? null : decodeIcon(alert[2]);
+      return [icon === null ? { k: "callout", children: blocks } : { k: "callout", icon, children: blocks }];
+    }
+    return [{ k: "callout", icon: ALERT_ICONS[kind]!, children: blocks }];
   }
 
   private list(node: Md, depth: number): Block[] {
     const entries: ListEntry[] = (node.children ?? []).map((item) => {
       this.add(item);
+      const empty = this.emptyTask(item);
+      if (empty !== null) return { checked: empty, blocks: [{ k: "paragraph", children: [] }, ...this.blocks((item.children ?? []).slice(1), depth + 2)] };
       return { checked: item.checked ?? null, blocks: this.blocks(item.children ?? [], depth + 2) };
     });
     const { blocks, split } = listBlocks(entries, node.ordered === true, node.start ?? 1);
     this.add(node, split ? "approximate" : "exact", split ? because("list-split") : undefined);
     return blocks;
+  }
+
+  /**
+   * In the dialect, a task with nothing in it: GitHub needs text after the box, so `- [ ]` alone is a list item whose
+   * text is "[ ]". Only as written: `- \[ ]` is the text.
+   */
+  private emptyTask(item: Md): boolean | null {
+    if (this.agentSource === null || (item.checked !== null && item.checked !== undefined)) return null;
+    const first = item.children?.[0];
+    const only = first?.type === "paragraph" && first.children?.length === 1 ? first.children[0] : undefined;
+    const box = only?.type === "text" ? /^\[([ xX])\]$/.exec(only.value ?? "") : null;
+    if (!box || this.agentSource[(only?.position ?? first?.position)?.start.offset ?? -1] !== "[") return null;
+    return box[1] !== " ";
   }
 
   private table(node: Md, depth: number): Block[] {
@@ -521,4 +575,16 @@ export function readMarkdown(text: string, path: string): ParsedPage {
   const headingTitle = firstBlock?.k === "heading" ? textOf(firstBlock.children).trim() : "";
   const title = clean(typeof titleProperty === "string" && titleProperty.trim() !== "" ? titleProperty.trim() : headingTitle || stem(path));
   return { kind: "page", path, title, properties, blocks, report: report.toItems() };
+}
+
+/**
+ * A model's Markdown in the agent dialect, as blocks: no front matter (a page's text starting with `---` is a divider),
+ * and the dialect's quotes. Its links are left for whoever builds the document to resolve (agent.ts).
+ */
+export function readAgentBlocks(text: string, report: Reporter): Block[] {
+  preCheckMarkdown(text);
+  const root = bodyProcessor.parse(text) as unknown as Md;
+  const reader = new MarkdownReader(report, text);
+  reader.collect(root);
+  return [...reader.blocks(root.children ?? [], 1), ...reader.tail(1)];
 }

@@ -68,6 +68,7 @@ export const REASONS = {
   "image-in-table": fixed("tables hold only text; image kept as a reference", "Table cells hold only text, so an image in a table became a link to it."),
   "image-remote": fixed("image address isn't http or https", "An image whose address isn't a web address was kept as a link."),
   "image-missing": fixed("image file not found", "An image the page refers to isn't in the export."),
+  "image-not-kept": fixed("image address a model chose", "An image a model added from the web was kept as a link, so the page never loads an address a model chose."),
 
   // Front matter.
   "yaml-tag": { text: ({ tag }: { tag: string }) => `tag ${tag} kept as its source text`, plain: "A typed value in the page's properties was kept as text." },
