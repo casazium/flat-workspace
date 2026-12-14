@@ -14,10 +14,20 @@ import type { Block, Inline, LinkRef, MarkName, ProseMirrorJson, TableCell } fro
 export type LinkTarget =
   | { kind: "external"; href: string }
   | { kind: "page"; id: string; title: string; fragment: string | null }
-  | { kind: "attachment"; id: string; name: string; size: number; path: string; fragment: string | null }
-  | { kind: "unresolved"; target: string };
+  | { kind: "attachment"; id: string; name: string; size: number | null; path: string; fragment: string | null }
+  | { kind: "unresolved"; target: string }
+  /** The agent dialect only (agent.ts): a mention, and a link card. */
+  | { kind: "mention"; mention: "user" | "page" | "date"; id: string }
+  | { kind: "card"; url: string };
 
-export type BuildContext = { pageId: string; resolve: (href: string) => LinkTarget; report: Reporter };
+/**
+ * Building what a model wrote (agent.ts) rather than an imported file: every block gets a new random id (the page's own
+ * blocks already have the ids an import would make), a link's label never adds text (the dialect's labels are only
+ * for the model to read), and an image from the web is kept only where the page already showed it.
+ */
+export type AgentBuild = { readonly newId: () => string; readonly keepImage: (url: string) => boolean };
+
+export type BuildContext = { pageId: string; resolve: (href: string) => LinkTarget; report: Reporter; agent?: AgentBuild };
 
 type Mode = "flow" | "cell";
 type Pm = ProseMirrorJson;
@@ -98,7 +108,7 @@ export class DocBuilder {
   build(blocks: readonly Block[]): Pm {
     const content = this.renderAll(blocks, "flow", 1);
     const doc: Pm = { type: "doc", content: content.length > 0 ? content : [{ type: "paragraph" }] };
-    assignIds(doc, this.ctx.pageId);
+    assignIds(doc, this.ctx.agent?.newId ?? ((path) => idOf("b", this.ctx.pageId, path)));
     return doc;
   }
 
@@ -196,6 +206,18 @@ export class DocBuilder {
     if (solid.length !== 1 || only?.kind !== "link") return null;
     const target = this.ctx.resolve(only.link.href);
     const label = clean(textOf(only.items)).trim();
+    if (target.kind === "card") {
+      this.noteLink(only.link, "exact");
+      // A label that is the address, or none (which reads as the link's own address), is no title. The label isn't
+      // trimmed: a title's spaces are its own.
+      const whole = clean(textOf(only.items));
+      const title = whole === "" || whole === target.url || whole === only.link.href ? null : whole;
+      return [{ type: "linkCard", attrs: { url: target.url, title } }];
+    }
+    if (this.ctx.agent && (target.kind === "page" || target.kind === "attachment")) {
+      this.noteLink(only.link, "exact");
+      return [target.kind === "page" ? { type: "pageLink", attrs: { pageId: target.id } } : { type: "file", attrs: { attachmentId: target.id, name: clean(target.name) || "file", size: target.size } }];
+    }
     if (target.kind === "page") {
       const extra = this.linkExtras(only.link, target.fragment, only.items);
       if (label === target.title && !extra.reason) {
@@ -275,7 +297,13 @@ export class DocBuilder {
     const extras = [item.title ? ` (${item.title})` : "", item.link ? ` (link: ${item.link.href})` : ""].join("");
     if (item.link) this.noteLink(item.link, "approximate", because("image-link"));
     // An image on the web is kept as a URL image, which loads from its host with no referrer (M4 PR 5); never mailto.
-    const web = target.kind === "external" && /^https?:/i.test(target.href) ? target.href : null;
+    const found = target.kind === "external" && /^https?:/i.test(target.href) ? target.href : null;
+    // A model can't make a page load an address it chose (where page text could ride along): only one already shown.
+    const web = found !== null && this.ctx.agent && !this.ctx.agent.keepImage(found) ? null : found;
+    if (found !== null && web === null) {
+      this.ctx.report.add("image", "approximate", { reason: because("image-not-kept") });
+      return { text: alt === "" ? found : alt, href: found, after: extras.trim() };
+    }
     if ((target.kind === "attachment" || web !== null) && mode === "flow") {
       const exact = alone && !item.title && !item.link;
       this.ctx.report.add("image", exact ? "exact" : "approximate", exact ? {} : { reason: alone ? because("image-title") : because("image-moved") });
@@ -304,12 +332,24 @@ export class DocBuilder {
     };
     const title = link.title ? ` (${link.title})` : "";
     switch (target.kind) {
+      case "mention":
+        run.atom({ type: "mention", attrs: { kind: target.mention, targetId: target.id } });
+        this.noteLink(link, "exact");
+        break;
+      case "card":
+        writeLabel(target.url);
+        this.noteLink(link, "exact");
+        break;
       case "external":
         writeLabel(target.href);
         this.noteLink(link, title ? "approximate" : "exact", title ? because("link-title") : undefined);
         break;
       case "page": {
         run.atom({ type: "mention", attrs: { kind: "page", targetId: target.id } });
+        if (this.ctx.agent) {
+          this.noteLink(link, "exact");
+          break;
+        }
         const relabelled = label.trim() !== "" && label.trim() !== target.title;
         if (relabelled) {
           run.text(" ", []);
@@ -323,12 +363,16 @@ export class DocBuilder {
       }
       case "attachment":
         writeLabel(null);
+        if (this.ctx.agent) {
+          this.noteLink(link, "approximate", because("link-file-reference"));
+          break;
+        }
         run.text(` (${target.path})`, []);
         this.noteLink(link, "approximate", because("link-file-reference"), target.fragment ?? undefined);
         break;
       case "unresolved":
         writeLabel(null);
-        run.text(label.trim() === "" ? target.target : ` (${target.target})`, []);
+        if (!this.ctx.agent || label.trim() === "") run.text(label.trim() === "" ? target.target : ` (${target.target})`, []);
         this.noteLink(link, "approximate", because("link-unresolved"));
         break;
     }
@@ -342,13 +386,13 @@ const labelParagraph = (text: string): Pm => {
   return run.empty ? { type: "paragraph" } : { type: "paragraph", content: run.nodes };
 };
 
-/** Every block with an id attribute gets one from the page id and its position in the tree. */
-function assignIds(doc: Pm, pageId: string): void {
+/** Every block with an id attribute gets one: from the page id and its position in the tree, or a new one. */
+function assignIds(doc: Pm, idAt: (path: string) => string): void {
   const stack: { node: Pm; path: string }[] = (doc.content ?? []).map((node, i) => ({ node, path: String(i) }));
   while (stack.length > 0) {
     const { node, path } = stack.pop()!;
     const spec = schema.nodes[node.type]?.spec.attrs;
-    if (spec && "id" in spec) node.attrs = { id: idOf("b", pageId, path), ...(node.attrs ?? {}) };
+    if (spec && "id" in spec) node.attrs = { id: idAt(path), ...(node.attrs ?? {}) };
     (node.content ?? []).forEach((child, i) => stack.push({ node: child, path: `${path}.${i}` }));
   }
 }

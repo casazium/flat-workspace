@@ -87,13 +87,13 @@ async function place(roles: ReadonlyArray<"owner" | "member" | "guest"> = ["memb
 const share = (page: string, person: Person, level: string) =>
   pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ($1, $2, $3) ON CONFLICT (page_id, user_id) DO UPDATE SET level = EXCLUDED.level", [page, person.id, level]);
 
-type Keep = { doc?: object; raw?: Buffer; title?: string | null; kind?: string; authors?: string[]; minutesAgo?: number; expired?: boolean };
+type Keep = { doc?: object; raw?: Buffer; title?: string | null; kind?: string; authors?: string[]; minutesAgo?: number; expired?: boolean; note?: object | null };
 /** A version of the page, as the page service keeps them. Returns its id. */
-async function keep(page: string, { doc = body("old"), raw, title = "Then", kind = "edits", authors = [], minutesAgo = 60, expired = false }: Keep = {}): Promise<string> {
+async function keep(page: string, { doc = body("old"), raw, title = "Then", kind = "edits", authors = [], minutesAgo = 60, expired = false, note = null }: Keep = {}): Promise<string> {
   const { rows } = await pool.query<{ id: string }>(
-    `INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, title, kind, authors, expires_at)
-     VALUES ($1, now() - make_interval(mins => $2), $3, $4, $5, $6, now() + CASE WHEN $7 THEN interval '-1 second' ELSE interval '1 day' END) RETURNING id`,
-    [page, minutesAgo, raw ?? bytes(doc), title, kind, authors, expired],
+    `INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, title, kind, authors, expires_at, note)
+     VALUES ($1, now() - make_interval(mins => $2), $3, $4, $5, $6, now() + CASE WHEN $7 THEN interval '-1 second' ELSE interval '1 day' END, $8) RETURNING id`,
+    [page, minutesAgo, raw ?? bytes(doc), title, kind, authors, expired, note === null ? null : JSON.stringify(note)],
   );
   return rows[0]!.id;
 }
@@ -240,6 +240,18 @@ describe("negative", () => {
     const hidden = { id: null, name: null };
     expect((await list(gus, url)).versions[0]!.authors).toEqual([{ id: ann.id, name: ann.name }, { id: gus.id, name: gus.name }, hidden, hidden]);
     expect((await list(ann, url)).versions[0]!.authors).toEqual([...[ann, gus, gia].map((p) => ({ id: p.id, name: p.name })), hidden]);
+  });
+
+  it("shows an AI tool's name only where its author is shown: not a hidden guest's token to another guest", async () => {
+    const { page, url, people } = await place(["owner", "guest", "guest"]);
+    const [ann, gus, gia] = people as [Person, Person, Person];
+    for (const g of [gus, gia]) await share(page, g, "edit");
+    const note = (key: string) => ({ via: "mcp", key, name: "Gia's laptop" });
+    const giaVersion = await keep(page, { kind: "agent", authors: [gia.id], minutesAgo: 30, note: note("t_gia") });
+    const annVersion = await keep(page, { kind: "agent", authors: [ann.id], minutesAgo: 20, note: note("t_ann") });
+    const agents = async (p: Person) => Object.fromEntries((await list(p, url)).versions.map((v) => [v.id, v.agent]));
+    expect(await agents(gus)).toEqual({ [giaVersion]: { via: "mcp", name: null }, [annVersion]: { via: "mcp", name: "Gia's laptop" } });
+    expect(await agents(ann)).toEqual({ [giaVersion]: { via: "mcp", name: "Gia's laptop" }, [annVersion]: { via: "mcp", name: "Gia's laptop" } });
   });
 
   it("changes nothing, the title included, when the page service can't take the restore", async () => {

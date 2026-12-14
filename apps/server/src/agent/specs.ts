@@ -1,0 +1,92 @@
+import type { ToolSpec } from "@workspace/ai";
+
+/**
+ * The tools as a model reads them (docs/design/m6-ai-mcp.md, "One layer of tools, two front doors"; decision 0082):
+ * fixed text and schemas, the same bytes on every request, so the prompt cache holds and the model's thinking stays
+ * its own between rounds. Chat offers the readers and five writers; each writer's call becomes a proposal the person
+ * applies or not (apps/server/src/ai/chat.ts). Moving and trashing are not offered in chat (question 6).
+ */
+
+const id = (what: string) => ({ type: "string", minLength: 1, maxLength: 200, description: what });
+const cursor = { type: "string", maxLength: 500, description: "The `next` a list returned, for the page after it." };
+const markdown = (what: string) => ({ type: "string", maxLength: 200_000, description: what });
+const title = { type: "string", maxLength: 1_000, description: "The title, one line." };
+const cells = {
+  type: "object",
+  description: "Stored values by property id, as get_database names them: text as a string, a number, true or false, a select's option id, a date as YYYY-MM-DD.",
+  additionalProperties: true,
+};
+const hash = { type: "string", pattern: "^[0-9a-f]{16}$" };
+const object = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", properties, required, additionalProperties: false });
+
+export const READ_TOOLS: readonly ToolSpec[] = [
+  {
+    name: "search",
+    description: "Finds pages and rows in the workspace by their words. Returns each match's id, title, kind and a snippet.",
+    schema: object({ query: { type: "string", minLength: 1, maxLength: 500 } }, ["query"]),
+  },
+  {
+    name: "list_pages",
+    description: "Lists the pages and databases under a page, or at the top of the workspace when no parent is given, a hundred at a time.",
+    schema: object({ parentId: id("The page whose subpages to list."), cursor }, []),
+  },
+  {
+    name: "get_page",
+    description:
+      "Reads a page's text as Markdown, with its top-level blocks' ids and hashes: name those to change a part of the page. `lost` lists what the Markdown can't show. Mentions are [@Name](fw-mention:user/ID), links to pages [Title](fw-page:ID).",
+    schema: object({ pageId: id("The page to read.") }, ["pageId"]),
+  },
+  {
+    name: "get_database",
+    description: "Reads a database's properties: their ids, names and types, and a select's options with their ids.",
+    schema: object({ databaseId: id("The database.") }, ["databaseId"]),
+  },
+  {
+    name: "get_rows",
+    description: "Reads a database's rows with their stored values by property id, a hundred at a time. Formulas, rollups and relations are worked out on people's devices and aren't here.",
+    schema: object({ databaseId: id("The database."), cursor }, ["databaseId"]),
+  },
+];
+
+export const WRITE_TOOLS: readonly ToolSpec[] = [
+  {
+    name: "create_page",
+    description: "Proposes a new page with a title and Markdown text, under a page, or at the top of the workspace when no parent is given; or, with `private`, at the top of the person's Private pages.",
+    schema: object({ title, markdown: markdown("The page's text."), parentId: id("The page to put it under."), private: { type: "boolean", description: "Make it in the person's Private pages, seen only by them." } }, [
+      "title",
+      "markdown",
+    ]),
+  },
+  {
+    name: "append_to_page",
+    description: "Proposes adding Markdown to a page: at its end, or after one of its top-level blocks, named by its id and hash from get_page.",
+    schema: object({ pageId: id("The page."), markdown: markdown("What to add."), after: id("The block it goes after; leave out for the end."), hash }, ["pageId", "markdown"]),
+  },
+  {
+    name: "update_page",
+    description:
+      "Proposes replacing a run of a page's top-level blocks, from one block to another (the same block for one), with Markdown. Name the blocks by id and give the hash of every block in the run, in order, as get_page gave them. Empty Markdown takes the blocks out.",
+    schema: object({ pageId: id("The page."), from: id("The first block replaced."), to: id("The last block replaced."), hashes: { type: "array", items: hash, minItems: 1, maxItems: 2_000 }, markdown: markdown("What goes in their place.") }, [
+      "pageId",
+      "from",
+      "to",
+      "hashes",
+      "markdown",
+    ]),
+  },
+  {
+    name: "create_row",
+    description: "Proposes a new row in a database, with a title and stored values.",
+    schema: object({ databaseId: id("The database."), title, cells }, ["databaseId"]),
+  },
+  {
+    name: "update_row",
+    description: "Proposes changing a row's title or some of its values; values not named stay as they are.",
+    schema: object({ rowId: id("The row."), title, cells }, ["rowId"]),
+  },
+];
+
+/** Chat's tools, readers first, in a fixed order. */
+export const CHAT_TOOLS: readonly ToolSpec[] = [...READ_TOOLS, ...WRITE_TOOLS];
+
+export const WRITE_NAMES: ReadonlySet<string> = new Set(WRITE_TOOLS.map((t) => t.name));

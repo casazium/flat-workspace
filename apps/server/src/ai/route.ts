@@ -21,7 +21,7 @@ import type pg from "pg";
 import type { Session } from "../accounts.ts";
 import type { AiConfig } from "../config.ts";
 import { checkEndpoint, EndpointRefused } from "./endpoint.ts";
-import { AiRefusal, chargeReserved, monthCsv, monthOf, monthSummary, reserve, settle, type MonthSummary } from "./meter.ts";
+import { AiRefusal, chargeReserved, monthCsv, monthOf, monthSummary, noticeLimits, reserve, settle, type MonthSummary, type ReserveInput } from "./meter.ts";
 import { endpointRules, hintOf, keyOpens, makeProvider, modelOf, providerOf, readSettings, sealKey, unavailable, whereTold, type AiSettings, type ProviderDeps } from "./settings.ts";
 
 /**
@@ -361,7 +361,7 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
       const s = await user(request);
       const settings = await readSettings(pool, s.workspaceId);
       const reason = unavailable(settings, config);
-      if (reason !== null) throw new AiRefusal(reason === "not-set-up" ? 503 : 403, reason, reason === "off" ? "AI is off in this workspace" : reason === "key-broken" ? "the workspace's AI key stopped working: an admin must save a new one" : "AI isn't set up on this server");
+      if (reason !== null) throw refusalFor(reason);
       const body = request.body;
       const level = await loadPageAccess(pool, s.userId, body.pageId);
       const page = (await pool.query<{ workspace_id: string; scope: string }>("SELECT workspace_id, scope FROM app.page WHERE id = $1", [body.pageId])).rows[0];
@@ -387,21 +387,7 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
       const worst = worstCase(model, bytesOf(SYSTEM_PROMPT, turns), INLINE_MAX_TOKENS);
       const managed = settings.mode === "managed";
       const reservedMicros = worst === null ? 0 : managed ? managedCharge(worst) : worst;
-      // A model without a price can't be held to a limit in dollars.
-      const limited = worst !== null;
-      const id = await reserve(pool, {
-        workspaceId: s.workspaceId,
-        userId: s.userId,
-        feature: "inline",
-        mode: settings.mode,
-        model,
-        reservedMicros,
-        capMicros: limited ? settings.monthlyCapMicros : null,
-        serverCapMicros: limited && managed ? config.workspaceCapMicros : null,
-        personCapMicros: limited ? settings.personCapMicros : null,
-        budgetMicros: config.budgetMicros,
-        now: now(),
-      });
+      const id = await reserveFor(pool, config, { workspaceId: s.workspaceId, userId: s.userId, feature: "inline", settings, model, worst, now: now() });
       await stream(request, reply, { id, model, managed, provider, turns, workspaceId: s.workspaceId, reservedMicros, settings });
     },
   );
@@ -445,6 +431,8 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
           line(event);
           continue;
         }
+        // Inline assist offers no tools, so no provider calls one.
+        if (event.type === "tools") continue;
         usage = event.usage;
         const cost = usage === null ? null : costOf(usage);
         if (usage !== null && (cost !== null || !managed)) {
@@ -456,6 +444,7 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
           await chargeReserved(pool, id, now(), usage);
         }
         settled = true;
+        await noticeFor(pool, config, workspaceId, settings, now()).catch((error) => request.log.warn(`AI notices: ${String(error)}`));
         line({ type: "done", stop: event.stop });
       }
     } catch (error) {
@@ -478,6 +467,52 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
       if (!raw.destroyed) raw.end();
     }
   }
+}
+
+/**
+ * Reserves a request at the most it could cost, against every limit that applies: the workspace's month (the admins'
+ * cap, and the server's for managed AI), the person's month, the person's day on managed AI, and the server's budget.
+ * A model without a price can't be held to a limit in dollars, so nothing is reserved for it and only the rate limit
+ * applies. A refusal for the workspace's month tells its owners and admins (`noticeFor`).
+ */
+export async function reserveFor(
+  pool: pg.Pool,
+  config: AiConfig,
+  input: { workspaceId: string; userId: string; feature: ReserveInput["feature"]; settings: AiSettings; model: string; worst: number | null; now: Date },
+): Promise<string> {
+  const managed = input.settings.mode === "managed";
+  const limited = input.worst !== null;
+  const reservedMicros = input.worst === null ? 0 : managed ? managedCharge(input.worst) : input.worst;
+  try {
+    return await reserve(pool, {
+      workspaceId: input.workspaceId,
+      userId: input.userId,
+      feature: input.feature,
+      mode: input.settings.mode,
+      model: input.model,
+      reservedMicros,
+      capMicros: limited ? input.settings.monthlyCapMicros : null,
+      serverCapMicros: limited && managed ? config.workspaceCapMicros : null,
+      personCapMicros: limited ? input.settings.personCapMicros : null,
+      personDayMicros: limited ? config.personDayMicros : null,
+      budgetMicros: config.budgetMicros,
+      now: input.now,
+    });
+  } catch (error) {
+    if (error instanceof AiRefusal && error.code === "cap") await noticeFor(pool, config, input.workspaceId, input.settings, input.now, true).catch(() => {});
+    throw error;
+  }
+}
+
+/** Tells owners and admins at 80% and 100% of the month's limit: the admins' cap, and the server's for managed AI. */
+export function noticeFor(pool: pg.Pool, config: AiConfig, workspaceId: string, settings: AiSettings, now: Date, refused = false) {
+  return noticeLimits(pool, { workspaceId, now, capMicros: settings.monthlyCapMicros, serverCapMicros: settings.mode === "managed" ? config.workspaceCapMicros : null, refused });
+}
+
+/** Why AI can't answer here, as the refusal the person is told. */
+export function refusalFor(reason: "off" | "not-set-up" | "key-broken"): AiRefusal {
+  const words = reason === "off" ? "AI is off in this workspace" : reason === "key-broken" ? "the workspace's AI key stopped working: an admin must save a new one" : "AI isn't set up on this server";
+  return new AiRefusal(reason === "not-set-up" ? 503 : 403, reason, words);
 }
 
 /** What the person is told when an answer fails. */

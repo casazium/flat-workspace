@@ -1,0 +1,17 @@
+{
+  "name": "@workspace/export",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "test": "vitest run --coverage",
+    "typecheck": "tsc --noEmit -p ."
+  },
+  "dependencies": {
+    "@workspace/editor": "workspace:*",
+    "prosemirror-model": "^1.25.13"
+  },
+  "devDependencies": {
+    "fast-check": "4.11.0"
+  }
+}

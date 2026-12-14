@@ -1,7 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { classify } from "./errors.ts";
 import { FALLBACKS } from "./prices.ts";
-import type { ModelUsage, Provider, StopReason, StreamEvent, StreamRequest } from "./types.ts";
+import type { AssistantTurn, ModelUsage, Provider, StopReason, StreamEvent, StreamRequest, ToolCall, Turn } from "./types.ts";
 
 /**
  * Claude, through Anthropic's SDK (decision 0077): our account for managed AI, or a workspace's own key. The key is
@@ -56,9 +56,54 @@ export function usageFrom(requested: string, message: { model: string; usage: Us
 }
 
 export function stopOf(reason: string | null | undefined): StopReason {
-  if (reason === "max_tokens") return "limit";
+  // Cut off by the reply limit or the context window: a call in it may be cut short, and none is run.
+  if (reason === "max_tokens" || reason === "model_context_window_exceeded") return "limit";
   if (reason === "refusal") return "refusal";
+  if (reason === "tool_use") return "tools";
   return "end";
+}
+
+/**
+ * Asked with tools (chat), a request says what to do with a thinking block whose conversation changed since it was
+ * written: drop it and go on. The conversation is only ever added to within an answer, so this happens only where the
+ * server left out old tool results to stay within its budget (apps/server/src/ai/chat.ts).
+ */
+export const BINDING_BETA = "thinking-binding-controls-2026-08-01";
+
+type Block = { type: string; [key: string]: unknown };
+
+/**
+ * The turn to send back, from the final message's content. After a fallback mid-answer the declined model's thinking
+ * and tool calls before the last `fallback` block are left out, its text kept, and the block itself stays where it was,
+ * as the API requires; everything after it goes back as it came. Block types we don't know before it are left out too.
+ */
+export function replayOf(content: readonly Block[]): readonly Block[] {
+  const boundary = content.map((b) => b.type).lastIndexOf("fallback");
+  return content.filter((b, i) => i >= boundary || b.type === "text" || b.type === "fallback");
+}
+
+/** The calls the turn makes: tool calls after the last fallback, which are the model's that answered. */
+export function callsOf(content: readonly Block[]): ToolCall[] {
+  const boundary = content.map((b) => b.type).lastIndexOf("fallback");
+  return content.flatMap((b, i) => (i > boundary && b.type === "tool_use" ? [{ id: String(b["id"]), name: String(b["name"]), input: b["input"] }] : []));
+}
+
+/** The text the turn shows: what came after the last fallback, since text before it was the declined model's. */
+function textOfContent(content: readonly Block[]): string {
+  const boundary = content.map((b) => b.type).lastIndexOf("fallback");
+  return content.flatMap((b, i) => (i > boundary && b.type === "text" ? [String(b["text"])] : [])).join("");
+}
+
+/** A turn as the Messages API takes it. An assistant turn of ours goes back exactly as it came. */
+export function messageOf(turn: Turn): { role: "user" | "assistant"; content: string | unknown[] } {
+  if (turn.role === "user") return { role: "user", content: turn.text };
+  if (turn.role === "tool") return { role: "user", content: turn.results.map((r) => ({ type: "tool_result", tool_use_id: r.callId, content: r.content, ...(r.error ? { is_error: true } : {}) })) };
+  if (turn.raw?.provider === "anthropic") return { role: "assistant", content: [...turn.raw.content] };
+  if (turn.calls === undefined || turn.calls.length === 0) return { role: "assistant", content: turn.text };
+  return {
+    role: "assistant",
+    content: [...(turn.text === "" ? [] : [{ type: "text", text: turn.text }]), ...turn.calls.map((c) => ({ type: "tool_use", id: c.id, name: c.name, input: c.input }))],
+  };
 }
 
 /** Anthropic's API, named so ANTHROPIC_BASE_URL in the server's environment can't send requests elsewhere. */
@@ -86,6 +131,7 @@ export function anthropicProvider(options: AnthropicOptions): Provider {
   return {
     async *stream(request: StreamRequest): AsyncIterable<StreamEvent> {
       const fallback = (FALLBACKS as Record<string, string | null | undefined>)[request.model] ?? null;
+      const tools = request.tools ?? [];
       let final;
       try {
         const stream = client.beta.messages.stream(
@@ -93,10 +139,20 @@ export function anthropicProvider(options: AnthropicOptions): Provider {
             model: request.model,
             max_tokens: request.maxTokens,
             system: request.system,
-            messages: request.turns.map((t) => ({ role: t.role, content: t.text })),
-            thinking: { type: "adaptive" },
+            messages: request.turns.map(messageOf) as Anthropic.Beta.Messages.BetaMessageParam[],
             output_config: { effort: request.effort },
-            ...(fallback === null ? {} : { betas: [FALLBACK_BETA], fallbacks: [{ model: fallback }] }),
+            ...(tools.length === 0
+              ? { thinking: { type: "adaptive" as const }, ...(fallback === null ? {} : { betas: [FALLBACK_BETA], fallbacks: [{ model: fallback }] }) }
+              : {
+                  thinking: { type: "adaptive" as const, block_binding: { prefix_mismatch_behavior: "drop_block" as const } },
+                  tools: tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.schema as Anthropic.Beta.Messages.BetaTool.InputSchema })),
+                  tool_choice: { type: "auto" as const },
+                  // The conversation so far, cached from one round to the next: the system prompt and tools are the same
+                  // bytes every time, and a round only adds to the end.
+                  cache_control: { type: "ephemeral" as const },
+                  betas: fallback === null ? [BINDING_BETA] : [FALLBACK_BETA, BINDING_BETA],
+                  ...(fallback === null ? {} : { fallbacks: [{ model: fallback }] }),
+                }),
           },
           { signal: deadline(request.signal, options.timeoutMs) },
         );
@@ -110,7 +166,15 @@ export function anthropicProvider(options: AnthropicOptions): Provider {
       } catch (error) {
         throw fail(error, request.signal);
       }
-      yield { type: "done", stop: stopOf(final.stop_reason), usage: usageFrom(request.model, final) };
+      const stop = stopOf(final.stop_reason);
+      const content = final.content as unknown as Block[];
+      const calls = callsOf(content);
+      if (stop === "tools" && calls.length > 0 && tools.length > 0) {
+        const turn: AssistantTurn = { role: "assistant", text: textOfContent(content), calls, raw: { provider: "anthropic", content: replayOf(content) } };
+        yield { type: "tools", calls, turn };
+      }
+      // Calls the person's server didn't offer, or a turn that stopped for tools without any, end the answer as it is.
+      yield { type: "done", stop: stop === "tools" && (calls.length === 0 || tools.length === 0) ? "end" : stop, usage: usageFrom(request.model, final) };
     },
 
     async listModels(signal: AbortSignal): Promise<string[]> {

@@ -55,7 +55,7 @@ Chat and the MCP server need the same things, so they are written once, in `apps
 Models read and write Markdown well and our blocks badly. M6 builds the first part of `packages/export`, which CLAUDE.md lists and nothing has made yet: our document as CommonMark with GitHub tables, task lists and alerts. Model answers are read back by the importer's Markdown reader, exported from `packages/import`, with an **agent dialect** that the import screen never turns on, so users' own Markdown files import exactly as before (no new reader version, no fidelity change).
 
 - The agent dialect adds small forms for what Markdown can't hold: mentions, page links, link cards, toggles, underline, and callouts with any icon. Files and images that are attachments are written as references the reader turns back into the same block, and a model can't make new ones.
-- **What's lost is listed, not hidden:** table cells with more than one paragraph or header cells outside the first row, image widths, list start numbers, runs of empty paragraphs and spaces at the edges of marks. The property test checks that writing then reading a page gives the same page up to that list, which is written down in the package with an example of each.
+- **What's lost is listed, not hidden:** table cells with more than one paragraph or header cells outside the first row, image widths, empty paragraphs and a few rarer things (`LOSSES` in `packages/export`; list start numbers and spaces at the edges of marks turned out to be kept, decision 0080). The property test checks that writing then reading a page gives the same page up to that list, which is written down in the package with an example of each.
 - Escaping is tested in every script, right-to-left and mixed text included.
 
 ### Inline assist
@@ -146,8 +146,8 @@ Pages hold text from anyone the workspace shares with, guests and imported files
 ## Pull requests
 
 1. **Foundations and inline assist.** `packages/ai` (interface, Anthropic, OpenAI-compatible, the stand-in, prices), the endpoint fetcher, migration 0030 (AI settings, sealed key, `ai_usage` and reservations), the AI screen, metering and caps, the streaming endpoint with its routes, the selection toolbar and inline assist. Decision records for both SDKs. Reviewed twice: server and metering, then the editor.
-2. **Markdown, the tools, chat and agent edits.** The Markdown writer and the agent dialect, `syncBodies.edit`, the shared tools with their access tests, the chat panel, proposals and Apply, migration 0031 (the `agent` version kind and `agent_action`), the token claim and the page service's version after an agent's change, the 80% and 100% notices.
-3. **API tokens and the MCP server.** Migration 0032 (`api_token`), the Tokens screen and the admin list, `/mcp` with the SDK and its routes, the tools, rate limits; tested with the SDK's client and by hand with Claude Code and Cursor. Decision record for the SDK.
+2. **Markdown, the tools, chat and agent edits** (opened as three: 2a Markdown, 2b agent edits and the tools, 2c chat). The Markdown writer and the agent dialect, `syncBodies.edit`, the shared tools with their access tests, the chat panel, proposals and Apply, migration 0031 (the `agent` version kind and `agent_action`), the token claim and the page service's version after an agent's change, the 80% and 100% notices (migration 0032).
+3. **API tokens and the MCP server.** Migration 0033 (`api_token`), the Tokens screen and the admin list, `/mcp` with the SDK and its routes, the tools, rate limits; tested with the SDK's client and by hand with Claude Code and Cursor. Decision record for the SDK.
 4. **OAuth for MCP, then acceptance.** The authorization server and consent screen (cut first if late), then the acceptance list, demo script, security page (where data goes in each mode, the providers we send to, prompt injection), timings and an upgrade check.
 
 Each leaves the app working, in this order: 3 needs 2's tools.

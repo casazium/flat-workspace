@@ -1,0 +1,376 @@
+import { describe, expect, it } from "vitest";
+import { anthropicProvider, BINDING_BETA, callsOf, FALLBACK_BETA, messageOf, replayOf, stopOf } from "./anthropic.ts";
+import { AiError } from "./errors.ts";
+import { fakeFetch, sse } from "./fake-fetch.ts";
+import { finishOf, looksLikeCall, MAX_CALLS, messagesOf, openAiProvider } from "./openai.ts";
+import { bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, MAX_MESSAGE, PromptError } from "./prompts.ts";
+import { scriptedProvider, standinProvider } from "./standin.ts";
+import type { StreamEvent, StreamRequest, ToolSpec, Turn } from "./types.ts";
+
+/** Tool use (M6 PR 2c): what each provider sends with tools, and the calls and turn it gives back. */
+
+const TOOLS: ToolSpec[] = [{ name: "get_page", description: "Reads a page.", schema: { type: "object", properties: { pageId: { type: "string" } }, required: ["pageId"] } }];
+
+const request = (over: Partial<StreamRequest> = {}): StreamRequest => ({
+  model: "claude-opus-5-5",
+  system: CHAT_SYSTEM_PROMPT,
+  turns: [{ role: "user", text: "What does the plan say?" }],
+  maxTokens: 8000,
+  effort: "medium",
+  signal: new AbortController().signal,
+  tools: TOOLS,
+  ...over,
+});
+
+async function collect(stream: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
+  const out: StreamEvent[] = [];
+  for await (const event of stream) out.push(event);
+  return out;
+}
+
+async function failure(stream: AsyncIterable<StreamEvent>): Promise<AiError> {
+  try {
+    await collect(stream);
+  } catch (error) {
+    if (error instanceof AiError) return error;
+    throw error;
+  }
+  throw new Error("expected the stream to fail");
+}
+
+// Anthropic's stream, as server-sent events.
+const start = (model = "claude-opus-5-5") => ["message_start", { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model, content: [], stop_reason: null, stop_sequence: null, usage: { input_tokens: 50, output_tokens: 1 } } }] as const;
+const thinking = (index: number, signature: string) =>
+  [
+    ["content_block_start", { type: "content_block_start", index, content_block: { type: "thinking", thinking: "", signature: "" } }],
+    ["content_block_delta", { type: "content_block_delta", index, delta: { type: "signature_delta", signature } }],
+    ["content_block_stop", { type: "content_block_stop", index }],
+  ] as const;
+const text = (index: number, words: string) =>
+  [
+    ["content_block_start", { type: "content_block_start", index, content_block: { type: "text", text: "" } }],
+    ["content_block_delta", { type: "content_block_delta", index, delta: { type: "text_delta", text: words } }],
+    ["content_block_stop", { type: "content_block_stop", index }],
+  ] as const;
+const toolUse = (index: number, id: string, name: string, input: unknown) =>
+  [
+    ["content_block_start", { type: "content_block_start", index, content_block: { type: "tool_use", id, name, input: {} } }],
+    ["content_block_delta", { type: "content_block_delta", index, delta: { type: "input_json_delta", partial_json: JSON.stringify(input) } }],
+    ["content_block_stop", { type: "content_block_stop", index }],
+  ] as const;
+const fallback = (index: number) =>
+  [
+    ["content_block_start", { type: "content_block_start", index, content_block: { type: "fallback", from: { model: "claude-opus-5-5" }, to: { model: "claude-opus-4-8" }, trigger: { type: "refusal" } } }],
+    ["content_block_stop", { type: "content_block_stop", index }],
+  ] as const;
+const end = (stop: string) =>
+  [
+    ["message_delta", { type: "message_delta", delta: { stop_reason: stop, stop_sequence: null }, usage: { output_tokens: 30, input_tokens: 50 } }],
+    ["message_stop", { type: "message_stop" }],
+  ] as const;
+
+// OpenAI's stream.
+const chunk = (delta: Record<string, unknown>, finish: string | null = null) => [null, { id: "c1", object: "chat.completion.chunk", created: 1, model: "local", choices: [{ index: 0, delta, finish_reason: finish }] }] as const;
+const done = [null, "[DONE]"] as const;
+const endpoint = (fetch: typeof globalThis.fetch) => openAiProvider({ apiKey: "none", kind: "endpoint", baseURL: "https://models.example.com/v1", fetch });
+
+describe("positive", () => {
+  it("sends Anthropic the tools, asks it to drop thinking whose conversation changed, and caches the conversation", async () => {
+    const { fetch, calls } = fakeFetch([sse([start(), ...thinking(0, "sig-1"), ...toolUse(1, "toolu_1", "get_page", { pageId: "p_1" }), ...end("tool_use")])]);
+    const events = await collect(anthropicProvider({ apiKey: "k", fetch }).stream(request()));
+    expect(calls[0]!.headers.get("anthropic-beta")).toBe(`${FALLBACK_BETA},${BINDING_BETA}`);
+    expect(calls[0]!.body).toMatchObject({
+      tools: [{ name: "get_page", description: "Reads a page.", input_schema: TOOLS[0]!.schema }],
+      tool_choice: { type: "auto" },
+      thinking: { type: "adaptive", block_binding: { prefix_mismatch_behavior: "drop_block" } },
+      cache_control: { type: "ephemeral" },
+      fallbacks: [{ model: "claude-opus-4-8" }],
+    });
+    const calledWith = { id: "toolu_1", name: "get_page", input: { pageId: "p_1" } };
+    expect(events[0]).toEqual({
+      type: "tools",
+      calls: [calledWith],
+      // The turn goes back as it came, thinking and its signature included.
+      turn: {
+        role: "assistant",
+        text: "",
+        calls: [calledWith],
+        raw: { provider: "anthropic", content: [{ type: "thinking", thinking: "", signature: "sig-1" }, { type: "tool_use", ...calledWith }] },
+      },
+    });
+    expect(events[1]).toMatchObject({ type: "done", stop: "tools" });
+  });
+
+  it("sends a turn of Anthropic's back exactly, and what its calls came to as tool results", async () => {
+    const raw = [{ type: "thinking", thinking: "", signature: "s" }, { type: "tool_use", id: "t1", name: "get_page", input: { pageId: "p_1" } }];
+    const turns: Turn[] = [
+      { role: "user", text: "Q" },
+      { role: "assistant", text: "", calls: [{ id: "t1", name: "get_page", input: { pageId: "p_1" } }], raw: { provider: "anthropic", content: raw } },
+      { role: "tool", results: [{ callId: "t1", content: "{\"markdown\":\"x\"}", error: false }] },
+    ];
+    const { fetch, calls } = fakeFetch([sse([start(), ...text(0, "It says x."), ...end("end_turn")])]);
+    const events = await collect(anthropicProvider({ apiKey: "k", fetch }).stream(request({ turns })));
+    expect((calls[0]!.body as { messages: unknown }).messages).toEqual([
+      { role: "user", content: "Q" },
+      { role: "assistant", content: raw },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "{\"markdown\":\"x\"}" }] },
+    ]);
+    expect(events).toEqual([{ type: "text", text: "It says x." }, { type: "done", stop: "end", usage: [{ model: "claude-opus-5-5", input: 50, output: 30, cacheRead: 0, cacheWrite: 0 }] }]);
+  });
+
+  it("gives OpenAI-compatible servers the tools as functions, and puts together calls that come in pieces", async () => {
+    const { fetch, calls } = fakeFetch([
+      sse([
+        chunk({ role: "assistant", content: "" }),
+        chunk({ tool_calls: [{ index: 0, id: "call_a", type: "function", function: { name: "get_page", arguments: "{\"page" } }] }),
+        // Some servers repeat the name in every piece: it is the same name, not more of it.
+        chunk({ tool_calls: [{ index: 0, function: { name: "get_page", arguments: "Id\":\"p_1\"}" } }] }),
+        chunk({ tool_calls: [{ index: 1, id: "call_b", type: "function", function: { name: "get_page", arguments: "" } }] }, "tool_calls"),
+        done,
+      ]),
+    ]);
+    const events = await collect(endpoint(fetch).stream(request({ model: "local" })));
+    expect(calls[0]!.body).toMatchObject({ tools: [{ type: "function", function: { name: "get_page", description: "Reads a page.", parameters: TOOLS[0]!.schema } }], tool_choice: "auto" });
+    const made = [
+      { id: "call_a", name: "get_page", input: { pageId: "p_1" } },
+      // No arguments at all is an empty input, which the tool then refuses for what's missing.
+      { id: "call_b", name: "get_page", input: {} },
+    ];
+    expect(events).toEqual([{ type: "tools", calls: made, turn: { role: "assistant", text: "", calls: made } }, { type: "done", stop: "tools", usage: null }]);
+  });
+
+  it("sends an OpenAI-compatible server the turn of calls, and one tool message for each result", () => {
+    expect(messagesOf({ role: "assistant", text: "Looking.", calls: [{ id: "c1", name: "get_page", input: { pageId: "p" } }], raw: { provider: "anthropic", content: [] } })).toEqual([
+      { role: "assistant", content: "Looking.", tool_calls: [{ id: "c1", type: "function", function: { name: "get_page", arguments: "{\"pageId\":\"p\"}" } }] },
+    ]);
+    expect(messagesOf({ role: "tool", results: [{ callId: "c1", content: "ok", error: false }, { callId: "c2", content: "no such page", error: true }] })).toEqual([
+      { role: "tool", tool_call_id: "c1", content: "ok" },
+      { role: "tool", tool_call_id: "c2", content: "Error: no such page" },
+    ]);
+  });
+
+  it("scripts calls in the stand-in, and the end-to-end stand-in reads the open page, then proposes from what it read", async () => {
+    const scripted = scriptedProvider(() => [{ text: "Let me look." }, { stop: "end", usage: null, calls: [{ id: "c", name: "get_page", input: {} }] }]);
+    expect(await collect(scripted.stream(request()))).toEqual([
+      { type: "text", text: "Let me look." },
+      { type: "tools", calls: [{ id: "c", name: "get_page", input: {} }], turn: { role: "assistant", text: "Let me look.", calls: [{ id: "c", name: "get_page", input: {} }] } },
+      { type: "done", stop: "tools", usage: null },
+    ]);
+    const asked = chatTurn("[[replace]] please", "p_9");
+    const first = await collect(standinProvider().stream(request({ turns: [asked] })));
+    const call = first.find((e) => e.type === "tools");
+    expect(call).toMatchObject({ calls: [{ name: "get_page", input: { pageId: "p_9" } }] });
+    const read = JSON.stringify({ page: { id: "p_9", title: "Plan" }, blocks: [{ id: "b_1", hash: "0123456789abcdef" }] });
+    const turns: Turn[] = [asked, (call as { turn: Turn }).turn, { role: "tool", results: [{ callId: "call_0_get_page", content: read, error: false }] }];
+    const second = await collect(standinProvider().stream(request({ turns })));
+    expect(second.find((e) => e.type === "tools")).toMatchObject({
+      calls: [{ name: "update_page", input: { pageId: "p_9", from: "b_1", to: "b_1", hashes: ["0123456789abcdef"], markdown: "Replaced by the stand-in." } }],
+    });
+  });
+
+  it("tells the model which page is open by id only, and counts tools and every turn in the bytes reserved", () => {
+    expect(chatTurn("  Summarize this  ", "p_1")).toEqual({ role: "user", text: "Summarize this\n\n(The page I have open: p_1)" });
+    expect(chatTurn("Hi", null)).toEqual({ role: "user", text: "Hi" });
+    const turns: Turn[] = [
+      { role: "user", text: "é" },
+      { role: "assistant", text: "a", calls: [{ id: "c", name: "n", input: 1 }] },
+      { role: "tool", results: [{ callId: "c", content: "ü", error: false }] },
+    ];
+    const calls = JSON.stringify([{ id: "c", name: "n", input: 1 }]);
+    expect(bytesOf("s", turns)).toBe(1 + 2 + 1 + calls.length + 1 + 2);
+    expect(bytesOf("s", turns, TOOLS)).toBe(bytesOf("s", turns) + JSON.stringify(TOOLS[0]).length);
+  });
+
+  it("names a stop for tools", () => {
+    expect(stopOf("tool_use")).toBe("tools");
+    expect(finishOf("tool_calls")).toBe("tools");
+  });
+});
+
+describe("negative", () => {
+  it("refuses an answer that writes a tool call as text, in the forms models use", async () => {
+    for (const written of ['{"name": "get_page", "arguments": {"pageId": "p"}}', '<tool_call>{"name":"x"}</tool_call>', "[TOOL_CALLS] get_page", '```json\n[{"name":"get_page","parameters":{}}]\n```', "<function=get_page>{}</function>"]) {
+      expect(looksLikeCall(written, ["get_page", "search"])).toBe(true);
+      const { fetch } = fakeFetch([sse([chunk({ content: written }, "stop"), done])]);
+      const error = await failure(endpoint(fetch).stream(request({ model: "local" })));
+      expect(error).toMatchObject({ code: "invalid" });
+      expect(error.message).toContain("tool call as text");
+    }
+  });
+
+  it("refuses calls whose input isn't JSON, without a name, past the number allowed, or offered no tools", async () => {
+    const cases: Array<[unknown[], string]> = [
+      [[chunk({ tool_calls: [{ index: 0, id: "c", function: { name: "get_page", arguments: "{broken" } }] }, "tool_calls")], "isn't JSON"],
+      [[chunk({ tool_calls: [{ index: 0, id: "c", function: { arguments: "{}" } }] }, "tool_calls")], "without a name"],
+      [[chunk({ tool_calls: [{ index: 1, id: "c", function: { name: "get_page", arguments: "{}" } }] }, "tool_calls")], "without a name"],
+      [[chunk({ tool_calls: [{ index: MAX_CALLS, id: "c", function: { name: "get_page" } }] })], "too many"],
+      [[chunk({ tool_calls: [{ index: -1, id: "c", function: { name: "get_page" } }] })], "too many"],
+      [[chunk({ tool_calls: [{ index: 0, id: "c", function: { name: "get_page", arguments: "x".repeat(400_001) } }] })], "too long"],
+    ];
+    for (const [chunks, words] of cases) {
+      const { fetch } = fakeFetch([sse([...(chunks as Array<readonly [null, unknown]>), done])]);
+      const error = await failure(endpoint(fetch).stream(request({ model: "local" })));
+      expect(error.message).toContain(words);
+    }
+    const { fetch } = fakeFetch([sse([chunk({ tool_calls: [{ index: 0, id: "c", function: { name: "get_page", arguments: "{}" } }] }, "tool_calls"), done])]);
+    expect(await failure(endpoint(fetch).stream(request({ model: "local", tools: [] })))).toMatchObject({ code: "invalid", message: "The endpoint answered with a tool call" });
+  });
+
+  it("refuses an empty message or one too long", () => {
+    expect(() => chatTurn(" \n ", null)).toThrow(PromptError);
+    expect(() => chatTurn("x".repeat(MAX_MESSAGE + 1), null)).toThrow(/at most 20,000/);
+    expect(chatTurn("x".repeat(MAX_MESSAGE), null).text).toHaveLength(MAX_MESSAGE);
+  });
+
+  it("runs no call from a turn cut off at the reply limit or declined", async () => {
+    for (const finish of ["length", "content_filter"]) {
+      const { fetch } = fakeFetch([sse([chunk({ tool_calls: [{ index: 0, id: "c", function: { name: "get_page", arguments: "{\"pageI" } }] }, finish), done])]);
+      const events = await collect(endpoint(fetch).stream(request({ model: "local" })));
+      expect(events).toEqual([{ type: "done", stop: finish === "length" ? "limit" : "refusal", usage: null }]);
+    }
+    const { fetch } = fakeFetch([sse([start(), ...toolUse(0, "t", "get_page", { pageId: "p" }), ...end("max_tokens")])]);
+    const events = await collect(anthropicProvider({ apiKey: "k", fetch }).stream(request()));
+    expect(events.map((e) => e.type)).toEqual(["done"]);
+    expect(events[0]).toMatchObject({ stop: "limit" });
+  });
+
+  it("ends an answer that stops for tools without offering any, or without a call", async () => {
+    const { fetch } = fakeFetch([sse([start(), ...toolUse(0, "t", "get_page", {}), ...end("tool_use")]), sse([start(), ...text(0, "hm"), ...end("tool_use")])]);
+    const provider = anthropicProvider({ apiKey: "k", fetch });
+    expect((await collect(provider.stream(request({ tools: [] })))).map((e) => (e.type === "done" ? e.stop : e.type))).toEqual(["end"]);
+    expect((await collect(provider.stream(request()))).map((e) => (e.type === "done" ? e.stop : e.type))).toEqual(["text", "end"]);
+  });
+});
+
+describe("edge cases", () => {
+  it(`takes exactly ${MAX_CALLS} calls and 400,000 characters of input in all, and not a character more`, async () => {
+    const many = Array.from({ length: MAX_CALLS }, (_, i) => chunk({ tool_calls: [{ index: i, id: `c${i}`, function: { name: "get_page", arguments: "{}" } }] }));
+    const { fetch } = fakeFetch([sse([...many, chunk({}, "tool_calls"), done])]);
+    const events = await collect(endpoint(fetch).stream(request({ model: "local" })));
+    expect((events[0] as unknown as { calls: unknown[] }).calls).toHaveLength(MAX_CALLS);
+    // Two calls of 200,000 characters each are the whole allowance; one more character across them is past it.
+    const big = (n: number) => `{"pageId":"${"x".repeat(n - 13)}"}`;
+    const two = (second: number) => [chunk({ tool_calls: [{ index: 0, id: "a", function: { name: "get_page", arguments: big(200_000) } }] }), chunk({ tool_calls: [{ index: 1, id: "b", function: { name: "get_page", arguments: big(second) } }] }, "tool_calls")];
+    const fits = fakeFetch([sse([...two(200_000), done])]);
+    expect((await collect(endpoint(fits.fetch).stream(request({ model: "local" }))))[0]).toMatchObject({ type: "tools" });
+    const over = fakeFetch([sse([...two(200_001), done])]);
+    expect((await failure(endpoint(over.fetch).stream(request({ model: "local" })))).message).toContain("too long");
+  });
+
+  it("puts together calls whose pieces interleave, with an id that comes after the first piece", async () => {
+    const { fetch } = fakeFetch([
+      sse([
+        chunk({ tool_calls: [{ index: 0, function: { name: "get_page", arguments: '{"pageId":' } }] }),
+        chunk({ tool_calls: [{ index: 1, id: "b", function: { name: "get_page", arguments: '{"pageId":"p_2"}' } }] }),
+        chunk({ tool_calls: [{ index: 0, id: "a", function: { arguments: '"p_1"}' } }] }, "tool_calls"),
+        done,
+      ]),
+    ]);
+    const events = await collect(endpoint(fetch).stream(request({ model: "local" })));
+    expect((events[0] as unknown as { calls: unknown[] }).calls).toEqual([
+      { id: "a", name: "get_page", input: { pageId: "p_1" } },
+      { id: "b", name: "get_page", input: { pageId: "p_2" } },
+    ]);
+  });
+
+  it("runs no Anthropic call from a reply declined or cut off by the context window", async () => {
+    for (const [reason, stop] of [["refusal", "refusal"], ["model_context_window_exceeded", "limit"]] as const) {
+      const { fetch } = fakeFetch([sse([start(), ...toolUse(0, "t", "get_page", { pageId: "p" }), ...end(reason)])]);
+      const events = await collect(anthropicProvider({ apiKey: "k", fetch }).stream(request()));
+      expect(events.map((e) => e.type)).toEqual(["done"]);
+      expect(events[0]).toMatchObject({ stop });
+    }
+  });
+
+  it("stops the stand-in as the providers stop: no call from a reply cut off or declined, and no tools without a call", async () => {
+    const calls = [{ id: "c", name: "get_page", input: {} }];
+    for (const stop of ["limit", "refusal"] as const) {
+      expect(await collect(scriptedProvider(() => [{ stop, usage: null, calls }]).stream(request()))).toEqual([{ type: "done", stop, usage: null }]);
+    }
+    expect(await collect(scriptedProvider(() => [{ stop: "tools", usage: null }]).stream(request()))).toEqual([{ type: "done", stop: "end", usage: null }]);
+  });
+
+  it("after a fallback, sends back the declined model's text but not its thinking or calls, keeping the fallback where it was", async () => {
+    const { fetch } = fakeFetch([
+      sse([
+        start(),
+        ...thinking(0, "declined"),
+        ...text(1, "Starting"),
+        ...toolUse(2, "t_old", "get_page", { pageId: "x" }),
+        ...fallback(3),
+        ...thinking(4, "answering"),
+        ...toolUse(5, "t_new", "get_page", { pageId: "p_1" }),
+        ...end("tool_use"),
+      ]),
+    ]);
+    const events = await collect(anthropicProvider({ apiKey: "k", fetch }).stream(request()));
+    const tools = events.find((e) => e.type === "tools") as Extract<StreamEvent, { type: "tools" }>;
+    expect(tools.calls).toEqual([{ id: "t_new", name: "get_page", input: { pageId: "p_1" } }]);
+    expect(tools.turn.text).toBe("");
+    expect(tools.turn.raw?.content.map((b) => (b as { type: string }).type)).toEqual(["text", "fallback", "thinking", "tool_use"]);
+    expect(events.map((e) => e.type)).toEqual(["text", "restart", "tools", "done"]);
+  });
+
+  it("keeps everything when there was no fallback, and leaves out block types it doesn't know only before one", () => {
+    const blocks = [{ type: "thinking" }, { type: "text", text: "a" }, { type: "tool_use", id: "1", name: "n", input: {} }];
+    expect(replayOf(blocks)).toEqual(blocks);
+    expect(replayOf([{ type: "mystery" }, { type: "fallback" }, { type: "mystery" }])).toEqual([{ type: "fallback" }, { type: "mystery" }]);
+    // Two fallbacks: only the last is the boundary.
+    expect(callsOf([{ type: "tool_use", id: "1", name: "a", input: {} }, { type: "fallback" }, { type: "tool_use", id: "2", name: "b", input: {} }, { type: "fallback" }, { type: "tool_use", id: "3", name: "c", input: 1 }])).toEqual([{ id: "3", name: "c", input: 1 }]);
+  });
+
+  it("sends a turn from another provider as its text and calls, and one without calls as text", () => {
+    expect(messageOf({ role: "assistant", text: "Hi", calls: [{ id: "c", name: "n", input: { a: 1 } }] })).toEqual({
+      role: "assistant",
+      content: [{ type: "text", text: "Hi" }, { type: "tool_use", id: "c", name: "n", input: { a: 1 } }],
+    });
+    expect(messageOf({ role: "assistant", text: "", calls: [{ id: "c", name: "n", input: {} }] })).toEqual({ role: "assistant", content: [{ type: "tool_use", id: "c", name: "n", input: {} }] });
+    expect(messageOf({ role: "assistant", text: "Just words", calls: [] })).toEqual({ role: "assistant", content: "Just words" });
+    expect(messagesOf({ role: "assistant", text: "Words" })).toEqual([{ role: "assistant", content: "Words" }]);
+    expect(messagesOf({ role: "assistant", text: "", calls: [{ id: "c", name: "n", input: undefined }] })).toEqual([{ role: "assistant", content: null, tool_calls: [{ id: "c", type: "function", function: { name: "n", arguments: "{}" } }] }]);
+    expect(messageOf({ role: "tool", results: [{ callId: "c", content: "gone", error: true }] })).toEqual({ role: "user", content: [{ type: "tool_result", tool_use_id: "c", content: "gone", is_error: true }] });
+  });
+
+  it("takes calls that end with stop rather than tool_calls, and names calls without ids", async () => {
+    const { fetch } = fakeFetch([sse([chunk({ content: "Checking. " }), chunk({ tool_calls: [{ index: 0, function: { name: "get_page", arguments: " " } }] }, "stop"), done])]);
+    const events = await collect(endpoint(fetch).stream(request({ model: "local" })));
+    expect(events.filter((e) => e.type !== "text")).toEqual([
+      { type: "tools", calls: [{ id: "call_0", name: "get_page", input: {} }], turn: { role: "assistant", text: "Checking. ", calls: [{ id: "call_0", name: "get_page", input: {} }] } },
+      { type: "done", stop: "tools", usage: null },
+    ]);
+  });
+
+  it("calls an ordinary answer an answer: JSON of another shape, or text that only mentions a call", async () => {
+    for (const written of ['{"name": "Ada"}', "[]", "[1, 2]", "{not json", "Use get_page to read it.", '"name"']) expect(looksLikeCall(written, ["get_page"])).toBe(false);
+    // A schema someone asked for names no tool offered, and an answer about prompt formats only mentions the markers.
+    for (const written of ['{"name":"add_row","parameters":{"type":"object"}}', '```json\n{"name":"add_row","parameters":{}}\n```', "Hermes models wrap calls in <tool_call> tags.", "Mistral uses [TOOL_CALLS] before them."]) {
+      expect(looksLikeCall(written, ["get_page"])).toBe(false);
+    }
+    const { fetch } = fakeFetch([sse([chunk({ content: '{"name": "Ada"}' }, "tool_calls"), done])]);
+    // A server that says tool_calls with no call: the answer simply ends.
+    expect(await collect(endpoint(fetch).stream(request({ model: "local" })))).toEqual([{ type: "text", text: '{"name": "Ada"}' }, { type: "done", stop: "end", usage: null }]);
+  });
+
+  it("runs the end-to-end stand-in's other chat markers", async () => {
+    const stream = (message: string, open: string | null = "p_1") => standinProvider().stream(request({ turns: [chatTurn(message, open)] }));
+    const run = (message: string, open: string | null = "p_1") => collect(stream(message, open));
+    expect((await run("hello there")).filter((e) => e.type === "text").map((e) => (e as { text: string }).text).join("")).toBe("HELLO THERE");
+    expect(await failure(stream("[[busy]]"))).toMatchObject({ code: "busy", retryAfterS: 7 });
+    expect((await run("[[refuse]]")).at(-1)).toMatchObject({ stop: "refusal" });
+    expect(await failure(stream("[[fail]]"))).toMatchObject({ code: "unavailable" });
+    expect((await run("[[loop]]")).find((e) => e.type === "tools")).toMatchObject({ calls: [{ name: "search" }] });
+    expect((await run("[[row]]", "db_1")).find((e) => e.type === "tools")).toMatchObject({ calls: [{ name: "create_row", input: { databaseId: "db_1" } }] });
+    // Without an open page there is nothing to read: the words are answered.
+    expect((await run("[[read]] it", null)).find((e) => e.type === "tools")).toBeUndefined();
+    const asked = chatTurn("[[read]]", "p_1");
+    const first = await collect(standinProvider().stream(request({ turns: [asked] })));
+    const turn = (first.find((e) => e.type === "tools") as { turn: Turn }).turn;
+    // A result that isn't JSON still gets an answer.
+    const second = await collect(standinProvider().stream(request({ turns: [asked, turn, { role: "tool", results: [{ callId: "x", content: "not json", error: true }] }] })));
+    expect(second.filter((e) => e.type === "text").map((e) => (e as { text: string }).text).join("")).toBe("I read [the page](fw-page:p_1).");
+    const appended = await collect(standinProvider().stream(request({ turns: [chatTurn("[[append]]", "p_1"), turn, { role: "tool", results: [{ callId: "x", content: "{}", error: false }] }] })));
+    expect(appended.find((e) => e.type === "tools")).toMatchObject({ calls: [{ name: "append_to_page", input: { pageId: "p_1", markdown: "Added by the stand-in." } }] });
+    const later = await collect(standinProvider().stream(request({ turns: [chatTurn("thanks", null), turn, { role: "tool", results: [] }] })));
+    expect(later.filter((e) => e.type === "text").map((e) => (e as { text: string }).text).join("")).toContain("I proposed a change");
+  });
+});

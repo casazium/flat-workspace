@@ -1,5 +1,5 @@
 import { loadPageAccess } from "@workspace/db/access";
-import { bodyDoc, listVersions, readVersion, wasReimported, type Version, type VersionKind } from "@workspace/sync/history";
+import { bodyDoc, listVersions, readVersion, wasReimported, type Version, type VersionAgent, type VersionKind } from "@workspace/sync/history";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
@@ -30,7 +30,8 @@ const GONE = () => new HistoryError(404, "that version isn't kept any more");
 
 /** Someone who edited: their name where the reader may know it. */
 export type VersionAuthor = { id: string | null; name: string | null };
-export type VersionView = { id: string; takenAt: string; kind: VersionKind; title: string | null; authors: VersionAuthor[] };
+/** `agent`, on an agent's version (M6 PR 2b): how the agent was reached, chat or MCP, and the API token's name. */
+export type VersionView = { id: string; takenAt: string; kind: VersionKind; title: string | null; authors: VersionAuthor[]; agent?: VersionAgent };
 export type VersionBody = VersionView & { doc: object };
 export type RestoreOutcome = { outcome: "restored" | "same" };
 
@@ -62,7 +63,12 @@ async function viewsOf(pool: pg.Pool, page: Page, userId: string, versions: read
     const person = people.get(id);
     return person === undefined || (page.guest && person.role === "guest" && id !== userId) ? { id: null, name: null } : { id, name: person.name };
   };
-  return versions.map((v) => ({ id: v.id, takenAt: v.takenAt.toISOString(), kind: v.kind, title: v.title, authors: v.authors.map(authorOf) }));
+  return versions.map((v) => {
+    const authors = v.authors.map(authorOf);
+    // A token's name can say whose it is: it is shown only where its author is.
+    const agent = v.agent === undefined ? undefined : authors.some((a) => a.id === null) ? { ...v.agent, name: null } : v.agent;
+    return { id: v.id, takenAt: v.takenAt.toISOString(), kind: v.kind, title: v.title, authors, ...(agent === undefined ? {} : { agent }) };
+  });
 }
 
 export async function pageHistory(pool: pg.Pool, userId: string, pageId: string, after: string | null): Promise<{ versions: VersionView[]; more: boolean }> {

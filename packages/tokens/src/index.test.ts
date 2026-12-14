@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { AUDIENCE, bearer, checkSecret, DEV_SECRET, issueToken, MAX_LIFETIME_S, MAX_NAME_UNITS, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "./index.ts";
+import { agentNote, AUDIENCE, bearer, checkSecret, DEV_SECRET, issueToken, MAX_LIFETIME_S, MAX_NAME_UNITS, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "./index.ts";
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 const secret = DEV_SECRET;
@@ -28,6 +28,13 @@ describe("positive", () => {
     expect(verify(issueToken(alice, { secret, now: NOW, page: "p_1" }))).not.toHaveProperty("keep");
   });
 
+  it("carries an agent's note with keep agent, for chat and for a named token", () => {
+    const chat = verify(issueToken(alice, { secret, now: NOW, page: "p_1", keep: "agent", agent: { via: "chat", key: "c_1" } }));
+    expect(chat).toEqual({ ...valid, page: "p_1", keep: "agent", agent: { via: "chat", key: "c_1" } });
+    const mcp = verify(issueToken(alice, { secret, now: NOW, page: "p_1", keep: "agent", agent: { via: "mcp", key: "t_1", name: "Laptop" } }));
+    expect(mcp.agent).toEqual({ via: "mcp", key: "t_1", name: "Laptop" });
+  });
+
   it("round-trips the user, name, audience and times, and names no workspace", () => {
     expect(verify(issue())).toEqual(valid);
     expect(decode(issue().split(".")[1]!)).not.toHaveProperty("ws");
@@ -49,10 +56,28 @@ describe("positive", () => {
 
 describe("negative", () => {
   it("won't issue or accept a reason to keep the page that it doesn't know, or one for no page", () => {
-    expect(() => issueToken(alice, { secret, now: NOW, page: "p_1", keep: "edits" as "import" })).toThrow("keep must be restore or import, for one page");
+    expect(() => issueToken(alice, { secret, now: NOW, page: "p_1", keep: "edits" as "import" })).toThrow("keep must be restore, import or agent, for one page");
     expect(() => issueToken(alice, { secret, now: NOW, keep: "import" })).toThrow(RangeError);
     expect(() => verify(forge({ ...valid, page: "p_1", keep: "edits" }))).toThrow("malformed keep");
     expect(() => verify(forge({ ...valid, keep: "import" }))).toThrow("malformed keep");
+  });
+
+  it("won't issue or accept an agent note without keep agent, keep agent without one, or a malformed one", () => {
+    const base = { secret, now: NOW, page: "p_1" };
+    expect(() => issueToken(alice, { ...base, keep: "agent" })).toThrow("agent goes with keep agent, and only with it");
+    expect(() => issueToken(alice, { ...base, keep: "import", agent: { via: "chat", key: "c_1" } })).toThrow("agent goes with keep agent");
+    expect(() => issueToken(alice, { ...base, agent: { via: "chat", key: "c_1" } })).toThrow(RangeError);
+    expect(() => issueToken(alice, { ...base, keep: "agent", agent: { via: "email" as "chat", key: "c_1" } })).toThrow("agent must say chat or mcp");
+    expect(() => issueToken(alice, { ...base, keep: "agent", agent: { via: "chat", key: "two words" } })).toThrow("agent must say chat or mcp");
+    expect(() => issueToken(alice, { ...base, keep: "agent", agent: { via: "chat", key: "c_1", name: "Laptop" } })).toThrow("a name only for mcp");
+    expect(() => issueToken(alice, { ...base, keep: "agent", agent: { via: "mcp", key: "t_1", name: "line\nbreak" } })).toThrow(RangeError);
+    const signed = { ...valid, page: "p_1" };
+    expect(() => verify(forge({ ...signed, keep: "agent" }))).toThrow("malformed agent");
+    expect(() => verify(forge({ ...signed, keep: "restore", agent: { via: "chat", key: "c_1" } }))).toThrow("malformed agent");
+    expect(() => verify(forge({ ...signed, agent: { via: "chat", key: "c_1" } }))).toThrow("malformed agent");
+    for (const agent of [null, "chat", [], { via: "chat" }, { via: "chat", key: "" }, { via: "mcp", key: "t", name: 7 }]) {
+      expect(() => verify(forge({ ...signed, keep: "agent", agent })), JSON.stringify(agent)).toThrow("malformed agent");
+    }
   });
 
   it("won't issue or accept a page that isn't an id", () => {
@@ -144,6 +169,17 @@ describe("edge cases", () => {
 
   it("returns only the known claims, dropping anything extra a signer added", () => {
     expect(verify(forge({ ...valid, admin: true }))).toEqual(valid);
+    const agent = { via: "mcp", key: "t_1", name: "Laptop", admin: true };
+    expect(verify(forge({ ...valid, page: "p_1", keep: "agent", agent })).agent).toEqual({ via: "mcp", key: "t_1", name: "Laptop" });
+  });
+
+  it("takes an agent key of 200 characters and a token name of the maximum length, and not more", () => {
+    const name = "É".repeat(MAX_NAME_UNITS);
+    expect(agentNote({ via: "mcp", key: "k".repeat(200), name })).toEqual({ via: "mcp", key: "k".repeat(200), name });
+    expect(agentNote({ via: "mcp", key: "k".repeat(201) })).toBeNull();
+    expect(agentNote({ via: "mcp", key: "k", name: `${name}x` })).toBeNull();
+    expect(agentNote({ via: "mcp", key: "k", name: " " })).toBeNull();
+    expect(agentNote({ via: "mcp", key: "k" })).toEqual({ via: "mcp", key: "k" });
   });
 
   it("accepts a token from before M2 PR 6a, and drops the workspace it names", () => {

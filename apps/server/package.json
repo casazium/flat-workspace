@@ -13,6 +13,7 @@
     "@workspace/ai": "workspace:*",
     "@workspace/db": "workspace:*",
     "@workspace/editor": "workspace:*",
+    "@workspace/export": "workspace:*",
     "@workspace/formula": "workspace:*",
     "@workspace/import": "workspace:*",
     "@workspace/notify": "workspace:*",

@@ -1,0 +1,368 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, type AiStatus, type ApplyRequest, type ChatLine, type ChatProposal, type ChatRequest } from "../workspace/api.ts";
+import { ChatPanel, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessages, withLinks, type ChatPanelProps } from "./ChatPanel.tsx";
+
+/** The chat panel (M6 PR 2c): asking, the answer as it streams, pages read, proposals applied or not, and refusals. */
+afterEach(cleanup);
+
+const READY: AiStatus = { available: true, reason: null, where: "Answers by Claude, through Studio's managed AI", privateAsked: false, privateAllowed: false };
+const EDIT: ChatProposal = { id: "pr_1", tool: "edit_page", input: { pageId: "p_1", place: "end", markdown: "Added" }, preview: { page: { id: "p_1", title: "Plan" }, markdown: "Added", removed: null } };
+
+/** An answer the test feeds line by line, ended when it says. */
+function answer() {
+  let feed: ((line: ChatLine) => void) | null = null;
+  let finish: (() => void) | null = null;
+  let fail: ((e: unknown) => void) | null = null;
+  const asked: ChatRequest[] = [];
+  const signals: AbortSignal[] = [];
+  const ask: ChatPanelProps["ask"] = (request, signal, onLine) => {
+    asked.push(request);
+    signals.push(signal);
+    feed = onLine;
+    return new Promise<void>((resolve, reject) => {
+      finish = resolve;
+      fail = reject;
+      signal.addEventListener("abort", () => reject(new DOMException("stopped", "AbortError")));
+    });
+  };
+  return {
+    ask,
+    asked,
+    signals,
+    line: (l: ChatLine) => act(() => feed!(l)),
+    end: async () => act(async () => finish!()),
+    fail: async (e: unknown) => act(async () => fail!(e)),
+  };
+}
+
+function setup(over: Partial<ChatPanelProps> = {}) {
+  const a = answer();
+  const calls: string[] = [];
+  const applied: ApplyRequest[] = [];
+  let applyResult: () => Promise<Record<string, string>> = async () => ({ pageId: "p_1" });
+  const props: ChatPanelProps = {
+    status: READY,
+    online: true,
+    pageId: "p_open",
+    privatePage: false,
+    narrow: false,
+    ask: a.ask,
+    apply: (request) => {
+      applied.push(request);
+      return applyResult();
+    },
+    allowPrivate: async () => void calls.push("allow"),
+    pageHref: (id) => `/p/${id}`,
+    onOpenPage: (id) => void calls.push(`open ${id}`),
+    onClose: () => void calls.push("close"),
+    onStale: () => void calls.push("stale"),
+    ...over,
+  };
+  const view = render(<ChatPanel {...props} />);
+  const box = () => screen.getByLabelText("Message") as HTMLTextAreaElement;
+  const send = (text: string) => {
+    fireEvent.change(box(), { target: { value: text } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+  };
+  return { ...a, calls, applied, box, send, setApply: (f: typeof applyResult) => (applyResult = f), rerender: (more: Partial<ChatPanelProps>) => view.rerender(<ChatPanel {...props} {...more} />) };
+}
+
+describe("positive", () => {
+  it("asks with the open page, streams the answer with the step and the pages it read, and opens a cited page", async () => {
+    const t = setup();
+    t.send("When is the launch?");
+    expect(t.asked[0]).toMatchObject({ pageId: "p_open", messages: [{ role: "user", text: "When is the launch?" }] });
+    expect(t.asked[0]!.chatId).toMatch(/^chat_[0-9a-f-]{36}$/);
+    t.line({ type: "step", tool: "get_page" });
+    expect(screen.getByText("Reading a page…")).toBeTruthy();
+    t.line({ type: "cite", pageId: "p_1", title: "Launch" });
+    t.line({ type: "text", text: "It's on Friday, see [Launch](fw-page:p_1)." });
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    expect(screen.queryByText("Reading a page…")).toBeNull();
+    const links = screen.getAllByRole("link", { name: "Launch" });
+    expect(links.map((l) => l.getAttribute("href"))).toEqual(["/p/p_1", "/p/p_1"]);
+    fireEvent.click(links[0]!);
+    expect(t.calls).toEqual(["open p_1"]);
+    expect(screen.getByText("Answers by Claude, through Studio's managed AI")).toBeTruthy();
+  });
+
+  it("sends the conversation so far, the same chat, on the next question", async () => {
+    const t = setup();
+    t.send("First");
+    t.line({ type: "text", text: "One" });
+    await t.end();
+    t.send("Second");
+    expect(t.asked[1]!.messages).toEqual([
+      { role: "user", text: "First" },
+      { role: "assistant", text: "One" },
+      { role: "user", text: "Second" },
+    ]);
+    expect(t.asked[1]!.chatId).toBe(t.asked[0]!.chatId);
+  });
+
+  it("shows a proposal, applies it with its key, and links to what changed", async () => {
+    const t = setup();
+    t.send("Add a line");
+    t.line({ type: "proposal", proposal: EDIT });
+    await t.end();
+    expect(screen.getByRole("region", { name: "Proposed: Add to “Plan”" })).toBeTruthy();
+    expect(screen.getByText("Added")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    expect(t.applied).toEqual([{ chatId: t.asked[0]!.chatId, tool: "edit_page", input: EDIT.input, idempotencyKey: expect.stringMatching(/^apply_/) }]);
+    fireEvent.click(screen.getByRole("link", { name: "Open it" }));
+    expect(t.calls).toEqual(["open p_1"]);
+    expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
+  });
+
+  it("discards a proposal, and starts a new chat with a new id", async () => {
+    const t = setup();
+    t.send("Add a line");
+    t.line({ type: "proposal", proposal: EDIT });
+    await t.end();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByText("Discarded.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    expect(screen.queryByText("Add a line")).toBeNull();
+    t.send("Again");
+    expect(t.asked[1]!.chatId).not.toBe(t.asked[0]!.chatId);
+    expect(t.asked[1]!.messages).toEqual([{ role: "user", text: "Again" }]);
+  });
+
+  it("sends with Enter, and Shift+Enter makes a new line instead", async () => {
+    const t = setup();
+    fireEvent.change(t.box(), { target: { value: "Hi" } });
+    fireEvent.keyDown(t.box(), { key: "Enter", shiftKey: true });
+    expect(t.asked).toHaveLength(0);
+    fireEvent.keyDown(t.box(), { key: "Enter" });
+    expect(t.asked).toHaveLength(1);
+  });
+});
+
+describe("negative", () => {
+  it("says why chat can't answer, and takes no question", () => {
+    for (const [status, online, words] of [
+      [null, true, "Checking AI…"],
+      [{ ...READY, available: false, reason: "off" }, true, "AI is off in this workspace."],
+      [{ ...READY, available: false, reason: "key-broken" }, true, "The workspace's AI key stopped working: an admin must save a new one."],
+      [READY, false, "Chat needs a connection. Try again once you're online."],
+    ] as const) {
+      const t = setup({ status, online });
+      expect(screen.getByText(words)).toBeTruthy();
+      expect(t.box().disabled).toBe(true);
+      cleanup();
+    }
+  });
+
+  it("shows a refusal in the answer, and asks about AI again where it says AI changed", async () => {
+    const t = setup();
+    t.send("Hi");
+    t.line({ type: "error", code: "off", message: "the workspace's AI settings changed: ask again" });
+    await t.end();
+    expect(screen.getByRole("alert").textContent).toBe("the workspace's AI settings changed: ask again");
+    expect(t.calls).toEqual(["stale"]);
+  });
+
+  it("shows a refusal before the answer starts, and a lost connection in our words", async () => {
+    const t = setup();
+    t.send("Hi");
+    await t.fail(new ApiError(429, "you have reached today's AI limit: it starts again at midnight UTC", "day-cap"));
+    expect(screen.getByRole("alert").textContent).toContain("midnight UTC");
+    // The question goes back in the box, and isn't sent twice when asked again.
+    expect(t.box().value).toBe("Hi");
+    t.send("Hi");
+    expect(t.asked[1]!.messages).toEqual([{ role: "user", text: "Hi" }]);
+    await t.fail(new ApiError(0, "can't reach the server"));
+    expect(screen.getAllByRole("alert").at(-1)!.textContent).toBe("Chat needs a connection. Try again once you're online.");
+    // Private pages disallowed elsewhere: what the app knows about AI is asked again.
+    t.send("Once more");
+    await t.fail(new ApiError(403, "your Private pages aren't sent to the workspace's own AI unless you allow it", "private"));
+    expect(t.calls).toContain("stale");
+  });
+
+  it("says when the page changed before Apply, changes nothing, and asks again", async () => {
+    const t = setup();
+    t.send("Add a line");
+    t.line({ type: "proposal", proposal: EDIT });
+    await t.end();
+    t.setApply(async () => {
+      throw new ApiError(409, "the page changed since it was read; read it again", "changed");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/The page changed since this was proposed/)).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Ask again" }));
+    expect(t.asked[1]!.messages.at(-1)!.text).toMatch(/Read it again and propose the change again/);
+  });
+
+  it("keeps Apply for a failure, and tries again with the same key", async () => {
+    const t = setup();
+    t.send("Add a line");
+    t.line({ type: "proposal", proposal: EDIT });
+    await t.end();
+    t.setApply(async () => {
+      throw new ApiError(503, "the page service didn't answer");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText("the page service didn't answer")).toBeTruthy());
+    t.setApply(async () => ({}));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    expect(t.applied[1]!.idempotencyKey).toBe(t.applied[0]!.idempotencyKey);
+    expect(screen.queryByRole("link", { name: "Open it" })).not.toBeNull();
+  });
+});
+
+describe("edge cases", () => {
+  it("drops the words since the round began when another model takes over", async () => {
+    const t = setup();
+    t.send("Hi");
+    t.line({ type: "text", text: "Let me look. " });
+    t.line({ type: "step", tool: "search" });
+    t.line({ type: "text", text: "Half an ans" });
+    t.line({ type: "restart" });
+    t.line({ type: "text", text: "Found it." });
+    await t.end();
+    expect(screen.getByText("Let me look. Found it.")).toBeTruthy();
+  });
+
+  it("follows the answer to its end, and stays where the person scrolled up to read until they're back at the end", async () => {
+    const t = setup();
+    const log = document.querySelector(".chat-log") as HTMLElement;
+    let top = 0;
+    Object.defineProperty(log, "scrollHeight", { configurable: true, get: () => 1000 });
+    Object.defineProperty(log, "clientHeight", { configurable: true, get: () => 200 });
+    Object.defineProperty(log, "scrollTop", { configurable: true, get: () => top, set: (v: number) => (top = v) });
+    t.send("Hi");
+    t.line({ type: "text", text: "One." });
+    expect(top).toBe(1000);
+    top = 100;
+    fireEvent.scroll(log);
+    t.line({ type: "text", text: " Two." });
+    expect(top).toBe(100);
+    top = 790;
+    fireEvent.scroll(log);
+    t.line({ type: "text", text: " Three." });
+    await t.end();
+    expect(top).toBe(1000);
+  });
+
+  it("starts each round's words, after the tools it used, as a paragraph of its own", async () => {
+    const t = setup();
+    t.send("Hi");
+    t.line({ type: "text", text: "I'll look that up." });
+    t.line({ type: "step", tool: "get_page" });
+    t.line({ type: "cite", pageId: "p_1", title: "Plan" });
+    t.line({ type: "text", text: "The launch is Friday." });
+    await t.end();
+    expect(document.querySelector(".chat-answer .chat-text")!.textContent).toBe("I'll look that up.\n\nThe launch is Friday.");
+    // Sent back as it was shown.
+    t.send("Thanks");
+    expect(t.asked[1]!.messages.map((m) => m.text)).toEqual(["Hi", "I'll look that up.\n\nThe launch is Friday.", "Thanks"]);
+  });
+
+  it("keeps New chat until an Apply in progress has its answer, so its result isn't lost", async () => {
+    const t = setup();
+    let done: (v: Record<string, string>) => void = () => {};
+    t.setApply(() => new Promise((r) => (done = r)));
+    t.send("Add a line");
+    t.line({ type: "proposal", proposal: EDIT });
+    await t.end();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect((screen.getByRole("button", { name: "New chat" }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => done({ pageId: "p_1" }));
+    expect((screen.getByRole("button", { name: "New chat" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps an earlier round's words when another model takes over a round whose calls all went past the limit", async () => {
+    const t = setup();
+    t.send("Hi");
+    t.line({ type: "text", text: "First." });
+    t.line({ type: "step", tool: "get_page" });
+    t.line({ type: "text", text: "Second." });
+    // Steps the server sends for calls it didn't run still end the round.
+    t.line({ type: "step", tool: "get_page" });
+    t.line({ type: "text", text: "Half" });
+    t.line({ type: "restart" });
+    t.line({ type: "text", text: "Third." });
+    await t.end();
+    expect(document.querySelector(".chat-answer .chat-text")!.textContent).toBe("First.\n\nSecond.\n\nThird.");
+  });
+
+  it("doesn't send a Private page the person hasn't allowed, and asks them", async () => {
+    const t = setup({ privatePage: true, status: { ...READY, privateAsked: true } });
+    expect(screen.getByText(/isn't sent with your questions unless you allow it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Allow AI on my Private pages" }));
+    await waitFor(() => expect(t.calls).toEqual(["allow"]));
+    t.send("Hi");
+    expect(t.asked[0]!.pageId).toBeNull();
+    await t.end();
+    // Once allowed, the page goes with the next question.
+    t.rerender({ status: { ...READY, privateAsked: true, privateAllowed: true } });
+    t.send("Again");
+    expect(t.asked[1]!.pageId).toBe("p_open");
+  });
+
+  it("says when allowing Private pages fails, and lets the person try again", async () => {
+    setup({ privatePage: true, status: { ...READY, privateAsked: true }, allowPrivate: async () => Promise.reject(new ApiError(0, "can't reach the server")) });
+    fireEvent.click(screen.getByRole("button", { name: "Allow AI on my Private pages" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Chat needs a connection. Try again once you're online."));
+    expect((screen.getByRole("button", { name: "Allow AI on my Private pages" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("stops an answer with Stop or Escape, and Escape closes it when nothing is asked", async () => {
+    const t = setup();
+    t.send("Hi");
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Stopped."));
+    expect(t.signals[0]!.aborted).toBe(true);
+    t.send("Again");
+    fireEvent.keyDown(t.box(), { key: "Escape" });
+    await waitFor(() => expect(t.signals[1]!.aborted).toBe(true));
+    expect(t.calls).toEqual([]);
+    fireEvent.keyDown(t.box(), { key: "Escape" });
+    expect(t.calls).toEqual(["close"]);
+  });
+
+  it("is a dialog over the screen on a phone", () => {
+    setup({ narrow: true });
+    expect(screen.getByRole("dialog", { name: "Chat" })).toBeTruthy();
+  });
+
+  it("sends the latest of a long conversation, words only, cutting a long answer", () => {
+    const many = Array.from({ length: MAX_SENT_MESSAGES + 10 }, (_, i) => ({ role: "user" as const, text: `m${i}` }));
+    expect(sentMessages(many)).toHaveLength(MAX_SENT_MESSAGES);
+    expect(sentMessages(many).at(-1)!.text).toBe(`m${MAX_SENT_MESSAGES + 9}`);
+    const long = [
+      { role: "user" as const, text: "a".repeat(MAX_SENT_CHARS) },
+      { role: "user" as const, text: "b" },
+    ];
+    expect(sentMessages(long)).toEqual([{ role: "user", text: "b" }]);
+    const answer = { role: "assistant" as const, text: "x".repeat(50_000), step: null, cites: [], proposals: [], problem: null, done: true };
+    const empty = { ...answer, text: " " };
+    expect(sentMessages([{ role: "user", text: "q" }, answer, empty]).map((m) => m.text.length)).toEqual([1, 40_000]);
+  });
+
+  it("titles every kind of proposal, and leaves text without links as it is", () => {
+    expect(proposalTitle({ ...EDIT, preview: { page: { id: "p", title: "" }, markdown: "x", removed: "y" } })).toBe("Change “Untitled”");
+    const page = (parent: { id: string; title: string } | null, priv: boolean) => proposalTitle({ id: "p", tool: "create_page", input: {}, preview: { parent, private: priv, title: "Notes", markdown: "" } });
+    expect([page({ id: "p", title: "Projects" }, false), page(null, true), page(null, false)]).toEqual([
+      "New page “Notes” in “Projects”",
+      "New page “Notes” in your Private pages",
+      "New page “Notes” at the top of the workspace",
+    ]);
+    const row = (r: { id: string; title: string } | null) => proposalTitle({ id: "p", tool: r === null ? "create_row" : "update_row", input: {}, preview: { database: { id: "d", title: "Tasks" }, row: r, title: null, cells: [] } });
+    expect([row(null), row({ id: "r", title: "Ship" })]).toEqual(["New row in “Tasks”", "Change “Ship” in “Tasks”"]);
+    expect(withLinks("no links [here](https://x.test)", (id) => id, () => {})).toEqual(["no links [here](https://x.test)"]);
+  });
+
+  it("shows a row proposal's title and values by their names", async () => {
+    const t = setup();
+    t.send("Add a task");
+    t.line({ type: "proposal", proposal: { id: "pr_r", tool: "create_row", input: {}, preview: { database: { id: "d", title: "Tasks" }, row: null, title: "Ship", cells: [{ propertyId: "s", name: "Status", type: "select", value: "o_done", shown: "Done" }, { propertyId: "n", name: "Points", type: "number", value: 3, shown: "3" }] } } });
+    await t.end();
+    expect([...document.querySelectorAll(".proposal dl div")].map((d) => d.textContent)).toEqual(["TitleShip", "StatusDone", "Points3"]);
+  });
+});

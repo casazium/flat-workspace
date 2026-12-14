@@ -14,7 +14,14 @@ export const KIND_LABELS: Record<VersionKind, string | null> = {
   restore: "Before a version was restored",
   import: "Before a re-import",
   repair: "Before a repair",
+  agent: "Changed by AI",
 };
+/** What a version's label says: for an agent's, how it was reached, and the API token's name. */
+export function kindLabel(version: Pick<PageVersion, "kind" | "agent">): string | null {
+  if (version.kind !== "agent" || version.agent === undefined) return KIND_LABELS[version.kind];
+  if (version.agent.via === "chat") return "Changed by AI in chat";
+  return version.agent.name === null ? "Changed by an AI tool" : `Changed by an AI tool (${version.agent.name})`;
+}
 export type HistoryApi = Pick<Api, "versions" | "version" | "restoreVersion">;
 type EditorRef = CommentsPanelProps["editor"];
 
@@ -190,7 +197,7 @@ export function HistoryPanel({ pageId, me, api, shown, onShow, restored, onClose
             <li key={v.id}>
               <button type="button" aria-current={shown?.id === v.id ? "true" : undefined} aria-busy={opening === v.id} onClick={() => void show(v.id)}>
                 <time dateTime={v.takenAt}>{when(v.takenAt)}</time>
-                {KIND_LABELS[v.kind] === null ? null : <span className="kind">{KIND_LABELS[v.kind]}</span>}
+                {kindLabel(v) === null ? null : <span className="kind">{kindLabel(v)}</span>}
                 {v.authors.length === 0 ? null : <span className="authors">{editedBy(v.authors, me)}</span>}
               </button>
             </li>

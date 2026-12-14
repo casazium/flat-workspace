@@ -103,6 +103,26 @@ describe("PageWriter", () => {
       expect(rows).toEqual([{ author: "ann", before: undefined }, { author: "ann", before: undefined }, { author: "ann", before: "restore" }, { author: "ann", before: "restore" }]);
     });
 
+    it("writes an agent's change as a row of its own, merging nothing after it into it", async () => {
+      const rows: Array<{ before: string | undefined; bytes: number }> = [];
+      let release = () => {};
+      const held = new Promise<void>((r) => (release = r));
+      const writer = new PageWriter({
+        append: async (u, credit) => {
+          await held;
+          return rows.push({ before: credit.before?.kind, bytes: u.length });
+        },
+      });
+      const doc = page(3);
+      const agent = { kind: "agent" as const, snapshot: Y.encodeStateAsUpdate(doc), agent: { via: "chat" as const, key: "c_1" } };
+      [undefined, undefined, agent, undefined, undefined].forEach((b, i) => writer.push(edit(doc, (body) => body.insert(0, [paragraph(`k${i}`)])), i + 1, { author: "ann", spans: [], ...(b === undefined ? {} : { before: b }) }));
+      release();
+      await writer.idle();
+      // The first alone, the second, the agent's alone, then the two after it together.
+      expect(rows.map((r) => r.before)).toEqual([undefined, undefined, "agent", undefined]);
+      expect(writer.persisted).toBe(5);
+    });
+
     it("merges updates that arrive while a write is in flight into one row", async () => {
       const store = fakeStore();
       const writer = new PageWriter({ append: store.append });
