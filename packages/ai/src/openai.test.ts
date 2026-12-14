@@ -166,6 +166,26 @@ describe("edge cases", () => {
     expect((await failure(openAiProvider({ apiKey: "k", kind: "openai", fetch }).stream(request({ signal: aborted.signal })))).code).toBe("cancelled");
   });
 
+  it("a stop or the deadline during the answer is told as such, though the SDK ends the stream quietly", async () => {
+    // The first chunk comes at once, then nothing until the signal fires.
+    const stalled = (request: Request) => {
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(chunk({ content: "Hal" })[1])}\n\n`));
+          request.signal.addEventListener("abort", () => controller.error(new DOMException("aborted", "AbortError")), { once: true });
+        },
+      });
+      return new Response(body, { status: 200, headers: { "content-type": "text/event-stream" } });
+    };
+    const caller = new AbortController();
+    const stopped = openAiProvider({ apiKey: "k", kind: "openai", fetch: fakeFetch([stalled]).fetch, timeoutMs: 60_000 }).stream(request({ signal: caller.signal }));
+    setTimeout(() => caller.abort(), 30);
+    expect((await failure(stopped)).code).toBe("cancelled");
+    const late = await failure(openAiProvider({ apiKey: "k", kind: "endpoint", baseURL: "https://llm.example/v1", fetch: fakeFetch([stalled]).fetch, timeoutMs: 30 }).stream(request()));
+    expect(late.code).toBe("unavailable");
+    expect(late.message).toMatch(/took too long/);
+  });
+
   it("a chunk without choices and a model name keeps the requested model", async () => {
     const { fetch } = fakeFetch([sse([chunk({ content: "a" }, "stop"), [null, { id: "c", object: "chat.completion.chunk", created: 1, model: "", choices: [], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }], done])]);
     const events = await collect(openAiProvider({ apiKey: "k", kind: "openai", fetch }).stream(request()));

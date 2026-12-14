@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { AI_OFF } from "../app.ts";
-import { DEFAULTS, hintOf, makeProvider, modelOf, openKey, providerOf, sealKey, unavailable, whereTold } from "./settings.ts";
+import { DEFAULTS, hintOf, keyOpens, makeProvider, modelOf, openKey, providerOf, sealKey, unavailable, whereTold } from "./settings.ts";
 
 /** A workspace's AI settings read into what a request needs (M6 PR 1, decision 0079). */
 const keyKey = randomBytes(32);
@@ -53,6 +53,21 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("a saved key opens only where this server can open it, and says so as providerOf does", () => {
+    const sealed = sealKey(keyKey, "w1", "sk-own-1234");
+    const endpoint = { ...DEFAULTS, mode: "endpoint" as const, endpointUrl: "https://llm.example.com/v1", sealedKey: sealed };
+    expect(keyOpens(deps.config, "w1", endpoint)).toBe(true);
+    expect(keyOpens(deps.config, "w2", endpoint)).toBe(false);
+    // AI_KEY_KEY taken away: the endpoint's saved key can't be sent, and every request would fail.
+    const noKeyKey = { ...deps.config, keyKey: null };
+    expect(keyOpens(noKeyKey, "w1", endpoint)).toBe(false);
+    expect(providerOf({ ...deps, config: noKeyKey }, "w1", endpoint)).toBeNull();
+    // The stand-in sends nothing anywhere, so it answers; an endpoint without a key, and managed AI, need none.
+    expect(keyOpens({ ...noKeyKey, standin: true }, "w1", endpoint)).toBe(true);
+    expect(keyOpens(noKeyKey, "w1", { ...endpoint, sealedKey: null })).toBe(true);
+    expect(keyOpens(noKeyKey, "w1", DEFAULTS)).toBe(true);
+  });
+
   it("an endpoint without a key gets a provider, and the stand-in answers in every mode when it is on", () => {
     expect(providerOf(deps, "w1", { ...DEFAULTS, mode: "endpoint", endpointUrl: "https://llm.example.com/v1" })).not.toBeNull();
     const standin = { ...deps, config: { ...AI_OFF, standin: true } };

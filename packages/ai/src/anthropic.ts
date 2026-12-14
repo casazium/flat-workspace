@@ -50,13 +50,9 @@ const usageOf = (model: string, u: Usage): ModelUsage => ({
  */
 export function usageFrom(requested: string, message: { model: string; usage: Usage & { iterations?: ReadonlyArray<{ type: string; model?: string | null } & Usage> | null } }): ModelUsage[] {
   const attempts = (message.usage.iterations ?? []).filter((it) => it.type === "message" || it.type === "fallback_message");
-  const each = attempts.length > 0 ? attempts.map((it) => usageOf(it.model ?? requested, it)) : [usageOf(message.model, message.usage)];
-  const byModel = new Map<string, ModelUsage>();
-  for (const u of each) {
-    const seen = byModel.get(u.model);
-    byModel.set(u.model, seen === undefined ? u : { model: u.model, input: seen.input + u.input, output: seen.output + u.output, cacheRead: seen.cacheRead + u.cacheRead, cacheWrite: seen.cacheWrite + u.cacheWrite });
-  }
-  return [...byModel.values()];
+  // Each attempt is kept on its own, even two by one model: a price tier is chosen by one request's prompt, so adding
+  // attempts together could price them at a dearer tier than either was, and above what was reserved.
+  return attempts.length > 0 ? attempts.map((it) => usageOf(it.model ?? requested, it)) : [usageOf(message.model, message.usage)];
 }
 
 export function stopOf(reason: string | null | undefined): StopReason {

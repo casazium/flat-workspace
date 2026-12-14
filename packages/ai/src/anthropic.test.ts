@@ -221,9 +221,12 @@ describe("edge cases", () => {
     expect(events.filter((e) => e.type === "text")).toEqual([{ type: "text", text: "visible" }]);
   });
 
-  it("adds attempts by the same model together, and reads top-level usage without iterations", () => {
+  it("keeps each attempt apart, even two by one model, and reads top-level usage without iterations", () => {
     const u = (model: string | null, input: number) => ({ type: "message", model, input_tokens: input, output_tokens: 1, cache_read_input_tokens: 1, cache_creation_input_tokens: 1 });
-    expect(usageFrom("m", { model: "m", usage: { input_tokens: 0, output_tokens: 0, iterations: [u(null, 5), u("m", 7), { ...u("x", 1), type: "compaction" }] } })).toEqual([{ model: "m", input: 12, output: 2, cacheRead: 2, cacheWrite: 2 }]);
+    expect(usageFrom("m", { model: "m", usage: { input_tokens: 0, output_tokens: 0, iterations: [u(null, 5), u("m", 7), { ...u("x", 1), type: "compaction" }] } })).toEqual([
+      { model: "m", input: 5, output: 1, cacheRead: 1, cacheWrite: 1 },
+      { model: "m", input: 7, output: 1, cacheRead: 1, cacheWrite: 1 },
+    ]);
     expect(usageFrom("m", { model: "served", usage: { input_tokens: 3, output_tokens: 4, cache_read_input_tokens: null, iterations: [] } })).toEqual([{ model: "served", input: 3, output: 4, cacheRead: 0, cacheWrite: 0 }]);
     expect(usageFrom("m", { model: "served", usage: { input_tokens: 3, output_tokens: 4 } })).toEqual([{ model: "served", input: 3, output: 4, cacheRead: 0, cacheWrite: 0 }]);
   });

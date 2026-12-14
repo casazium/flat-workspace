@@ -68,11 +68,11 @@ The `openai` SDK is given this fetcher for endpoints and has no way round it.
 
 ## Decision: inline assist in the page
 
-- **Asking:** from a toolbar beside a selection, Ctrl+J or Cmd+J, or `/ai` on a line, which works on the text above it. Ask AI is listed last in the "/" menu, found only by "ai" and "assist", so habits from before it ("/" then Enter for Text) keep working. A selection dragged to the start of the next block, or from the end of the one before, is trimmed to the text it covers. Only the selection, the page's title and up to 1,000 characters on either side are sent, inside tags that mark them as content. A selection may hold at most 20,000 characters.
+- **Asking:** from a toolbar beside a selection, Ctrl+J or Cmd+J, or `/ai` on a line, which works on the text above it. Ask AI is listed last in the "/" menu, found only by "ai" and "assist", so habits from before it ("/" then Enter for Text) keep working. A selection dragged to the start of the next block, or from the end of the one before, is trimmed to the text it covers. A selection that reaches into a table or toggle from outside it, or from one table cell into another, takes the whole table or toggle, so an answer never breaks cells apart. Only the selection, the page's title and up to 1,000 characters on either side are sent, inside tags that mark them as content. A selection may hold at most 20,000 characters.
 - **Streaming:** the answer streams into a panel as one JSON object a line (`application/x-ndjson`).
   - The answer is never compressed, so each line reaches the browser as it is written. The staging Caddyfile leaves `/api/ai/inline` out of `encode` and flushes it at once.
   - Stop, Escape, closing the panel or leaving the page ends the request at the provider.
-- **Nothing reaches the page until Accept,** which is one edit, undone in one step of its own (typing just before or after it isn't gathered into that step), and synced like any other. If the person lost edit access meanwhile, nothing goes in.
+- **Nothing reaches the page until Accept,** which is one edit, undone in one step of its own (typing just before or after it isn't gathered into that step), and synced like any other. If the person lost edit access meanwhile, nothing goes in. An answer that failed partway can be tried again or discarded, never accepted.
 - **A fallback model starts the answer again:** the server sends a `restart` line and the panel drops the words before it.
 - **The selection is held with Yjs relative positions** while the answer is written. If the selected text changed meanwhile (someone typed inside it, or right before it), the answer goes in below rather than over their words, and the person is told why. Text typed right after the selection isn't part of it.
 - **Placement:**
@@ -80,7 +80,7 @@ The `openai` SDK is given this fetcher for endpoints and has no way round it.
   - A selection reaching into a table, toggle, image, file, divider, page link, link card or code block also gets its answer below.
   - Several paragraphs in a heading are joined into one line; in a code block, line breaks are kept.
 - **The panel says where the answer comes from** ("Answers by Claude, through Studio's managed AI"). Offline, Ask AI stays, greyed out, and says AI needs a connection.
-- **What the app knows about AI is asked again** when the workspace opens, on coming back online, on leaving the AI screen, when the window comes back to the front, and when an answer is refused because AI is off or its key broke. Only the latest answer counts.
+- **What the app knows about AI is asked again** when the workspace opens, on coming back online, on leaving the AI screen, when the window comes back to the front, and when an answer is refused because AI is off or its key broke. Only the latest answer counts, and only a definite no (401, 403, 404) takes AI away: a failed check, such as during a deploy, leaves an open panel and its answer alone.
 
 ## Consequences
 

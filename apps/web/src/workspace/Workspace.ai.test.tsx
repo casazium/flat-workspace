@@ -128,11 +128,15 @@ describe("edge cases", () => {
     act(() => void document.dispatchEvent(new Event("visibilitychange")));
     await waitFor(() => expect(askAi()).toBeNull());
     expect(asked()).toBe(before + 2);
-    // A refusal other than a lost connection takes AI away until the server answers.
+    // A server error, such as one restarting, leaves AI as it was; a definite no takes it away.
     answer(ON);
     act(() => void window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(askAi()).not.toBeNull());
-    answer(new ApiError(500, "broken"));
+    answer(new ApiError(502, "bad gateway"));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(asked()).toBe(before + 4));
+    expect(askAi()).not.toBeNull();
+    answer(new ApiError(403, "no access"));
     act(() => void window.dispatchEvent(new Event("focus")));
     await waitFor(() => expect(askAi()).toBeNull());
   });

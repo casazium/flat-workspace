@@ -277,6 +277,40 @@ describe("edge cases", () => {
     expect([first.state.doc.child(0).textContent, first.state.doc.child(1).textContent]).toEqual(["The very slowest brown fox", "fast"]);
   });
 
+  it("a selection dragged over a table, or from before it into a cell, takes the table whole and never breaks its cells", () => {
+    const state = stateOf(para("Intro"), table(["a1", "b1"], ["a2", "b2"]), para("Out"));
+    const tableAt = state.doc.child(0).nodeSize;
+    const tableEnd = tableAt + state.doc.child(1).nodeSize;
+    // From the end of "Intro" to the very start of "Out": the whole table, which an answer goes below.
+    const over = select(state, at(state, "Intro") + 5, at(state, "Out"));
+    const range = assistRange(over)!;
+    expect([range.from, range.to, range.widened]).toEqual([tableAt, tableEnd, true]);
+    const replaced = acceptAnswer(over, range, range, "replace", "X.")!;
+    expect(replaced.note).toBe("structure");
+    expect(blocksOf(state.apply(replaced.tr))).toEqual(["paragraph:Intro", "paragraph:a1", "paragraph:b1", "paragraph:a2", "paragraph:b2", "paragraph:X.", "paragraph:Out"]);
+    // From the end of "Intro" into "b1".
+    const into = assistRange(select(state, at(state, "Intro") + 5, at(state, "b1") + 1))!;
+    expect([into.from, into.to, into.widened]).toEqual([tableAt, tableEnd, true]);
+    // From one cell into another, inside the table.
+    const cells = assistRange(select(state, at(state, "a1") + 1, at(state, "b1") + 1))!;
+    expect([cells.from, cells.to, cells.widened]).toEqual([tableAt, tableEnd, true]);
+    // Inside one cell, the selection stays as it is.
+    const one = assistRange(select(state, at(state, "a2"), at(state, "a2") + 2))!;
+    expect([one.text, one.widened]).toEqual(["a2", false]);
+  });
+
+  it("trimming a selection into a toggle, from either side, takes the toggle whole", () => {
+    const state = stateOf(para("Intro"), toggle("Summary", "Inside"), para("Out"));
+    const toggleAt = state.doc.child(0).nodeSize;
+    const toggleEnd = toggleAt + state.doc.child(1).nodeSize;
+    // From the end of "Intro" into the toggle's body: trimmed to start in its summary, so the toggle is taken whole.
+    const into = assistRange(select(state, at(state, "Intro") + 5, at(state, "Inside") + 3))!;
+    expect([into.from, into.to, into.widened]).toEqual([toggleAt, toggleEnd, true]);
+    // From inside the summary to the very start of "Out": trimmed to end in its body, so the same.
+    const out = assistRange(select(state, at(state, "Summary") + 2, at(state, "Out")))!;
+    expect([out.from, out.to, out.widened]).toEqual([toggleAt, toggleEnd, true]);
+  });
+
   it("a selection across whole blocks, from before the first to after the last, is trimmed to their text", () => {
     const state = stateOf(para("One."), para("Two."));
     const s = select(state, 1, state.doc.content.size - 1);

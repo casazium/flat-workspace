@@ -67,6 +67,7 @@ export function openAiProvider(options: OpenAiOptions): Provider {
     async *stream(request: StreamRequest): AsyncIterable<StreamEvent> {
       let usage: ModelUsage | null = null;
       let finish: string | null = null;
+      const until = deadline(request.signal, options.timeoutMs);
       try {
         const stream = await client.chat.completions.create(
           {
@@ -76,7 +77,7 @@ export function openAiProvider(options: OpenAiOptions): Provider {
             stream_options: { include_usage: true },
             ...(options.kind === "openai" ? { max_completion_tokens: request.maxTokens } : { max_tokens: request.maxTokens }),
           },
-          { signal: deadline(request.signal, options.timeoutMs) },
+          { signal: until },
         );
         for await (const chunk of stream) {
           if (chunk.usage) usage = usageOfChunk(chunk.model || request.model, chunk.usage);
@@ -91,6 +92,9 @@ export function openAiProvider(options: OpenAiOptions): Provider {
       } catch (error) {
         throw fail(error, request.signal);
       }
+      // The SDK ends a stream quietly when its signal fires, so a stop or the deadline is told here, not as a break.
+      if (request.signal.aborted) throw new AiError("cancelled", "cancelled");
+      if (until.aborted) throw new AiError("unavailable", `${name} took too long`);
       // A stream that ended without saying why didn't finish: the connection went before the end.
       if (finish === null) throw new AiError("unavailable", `${name} stopped before the end of the answer`);
       yield { type: "done", stop: finishOf(finish), usage: usage === null ? null : [usage] };

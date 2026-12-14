@@ -405,7 +405,8 @@ export function InlineAssist({ editor, pageId, title, status, online, privatePag
             </button>
           ) : (
             <>
-              {text.trim() !== "" && !(phase.kind === "done" && phase.stop === "refusal") ? (
+              {/* A failed answer is cut short where it failed, and a refusal isn't an answer: neither goes in. */}
+              {text.trim() !== "" && phase.kind === "done" && phase.stop !== "refusal" ? (
                 <button type="button" onClick={() => accept(text)}>
                   {below ? "Add below" : "Accept"}
                 </button>

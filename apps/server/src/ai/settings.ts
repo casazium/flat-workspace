@@ -126,7 +126,9 @@ export function unavailable(settings: AiSettings, config: AiConfig): "off" | "no
 
 /** Whether a workspace's saved key opens on this server: false when AI_KEY_KEY changed since it was saved. */
 export function keyOpens(config: AiConfig, workspaceId: string, settings: AiSettings): boolean {
-  if (settings.mode === "managed" || settings.sealedKey === null || config.keyKey === null) return true;
+  if (settings.mode === "managed" || settings.sealedKey === null) return true;
+  // A saved key this server can't open at all (AI_KEY_KEY taken away) fails every request, as providerOf says.
+  if (config.keyKey === null) return config.standin;
   return openKey(config.keyKey, workspaceId, settings.sealedKey) !== null;
 }
 

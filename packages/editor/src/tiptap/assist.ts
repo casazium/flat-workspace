@@ -44,6 +44,24 @@ function structureAround($pos: ResolvedPos, other: number): { from: number; to: 
   return null;
 }
 
+const CELLS = new Set(["tableCell", "tableHeader"]);
+/** The cell around `$pos` and the table holding it, if any. */
+function cellAround($pos: ResolvedPos): { cell: number; table: { from: number; to: number } } | null {
+  for (let depth = $pos.depth; depth > 1; depth--) {
+    if (CELLS.has($pos.node(depth).type.name)) {
+      for (let up = depth - 1; up > 0; up--) if ($pos.node(up).type.name === "table") return { cell: $pos.before(depth), table: { from: $pos.before(up), to: $pos.after(up) } };
+    }
+  }
+  return null;
+}
+/** A table whose cells the range's ends are in, when they're different cells: text can't replace across cells. */
+function acrossCells(doc: PMNode, from: number, to: number): { from: number; to: number } | null {
+  const start = cellAround(doc.resolve(from));
+  const end = cellAround(doc.resolve(to));
+  if (start === null || end === null || start.cell === end.cell) return null;
+  return start.table.from <= end.table.from ? start.table : end.table;
+}
+
 /**
  * A range trimmed to the text it covers: a selection dragged to the start of the next block, or from the end of the
  * one before, ends where its text does, so an answer neither joins those blocks nor goes in one block too low. A range
@@ -73,13 +91,22 @@ export function assistRange(state: EditorState, range: { from: number; to: numbe
   const doc = state.doc;
   let { from, to } = trimToText(doc, range.from, range.to);
   let widened = false;
-  // Widen until nothing changes: taking one structure whole can reach into another.
+  // Widen until nothing changes: taking one structure whole can reach into another. An end is checked against the
+  // other end and against where it was before trimming, so trimming into a table or toggle takes it whole too.
   for (let changed = true; changed; ) {
     changed = false;
-    const start = structureAround(doc.resolve(from), to);
-    const end = structureAround(doc.resolve(to), from);
-    if (start !== null && start.from < from) [from, changed, widened] = [start.from, true, true];
-    if (end !== null && end.to > to) [to, changed, widened] = [end.to, true, true];
+    const found = [
+      structureAround(doc.resolve(from), to),
+      structureAround(doc.resolve(from), range.from),
+      structureAround(doc.resolve(to), from),
+      structureAround(doc.resolve(to), range.to),
+      acrossCells(doc, from, to),
+    ];
+    for (const s of found) {
+      if (s === null) continue;
+      if (s.from < from) [from, changed, widened] = [s.from, true, true];
+      if (s.to > to) [to, changed, widened] = [s.to, true, true];
+    }
   }
   const text = textOf(doc, from, to);
   if (text.trim() === "") return null;

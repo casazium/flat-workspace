@@ -225,6 +225,10 @@ describe("edge cases", () => {
     fireEvent.click(button("Ask AI"));
     fireEvent.click(button("Improve writing"));
     expect((await screen.findByRole("alert")).textContent).toBe("the answer stopped before it was finished: try again");
+    // What came is shown, but a cut-short answer can't be put in: only tried again or discarded.
+    expect(screen.getByText("Cut")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+    expect(button("Try again")).toBeTruthy();
     cleanup();
     const held = answering([{ type: "text", text: "x" }], true);
     setup(editor, { ask: held.ask });

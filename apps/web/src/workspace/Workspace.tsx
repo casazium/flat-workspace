@@ -228,9 +228,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       },
       (error: unknown) => {
         if (n !== aiAsked.current) return;
-        // No connection: what was last known stands, so Ask AI shows, greyed out, rather than going away. An earlier
-        // server, or a refusal: no AI buttons until it answers.
-        if (!(error instanceof ApiError && error.status === 0)) setAiStatus(null);
+        // A definite no (an earlier server without AI, or access gone) takes AI away. Anything else, from no connection
+        // to a server restarting, leaves what was last known, so an open panel and its answer stay.
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403 || error.status === 404)) setAiStatus(null);
       },
     );
   };
@@ -1773,7 +1773,9 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
                 attachments={attachments}
                 {...(local === undefined ? {} : { local })}
                 {...(linkTitle === undefined ? {} : { linkTitle: (url: string) => linkTitle(page.id, url) })}
-                {...(comments === undefined ? {} : { comments: { onEditor: setEditor, onSelect: setSelected }, onMention: (id: string) => mention([id], false) })}
+                // Told of the editor even without comments (rows not open yet), since inline assist needs it too.
+                comments={{ onEditor: setEditor, onSelect: setSelected }}
+                {...(comments === undefined ? {} : { onMention: (id: string) => mention([id], false) })}
                 {...(ai === undefined ? {} : { aiSlash: () => ai.status?.available === true && ai.online })}
               />
             </div>
