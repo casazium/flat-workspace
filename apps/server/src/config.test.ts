@@ -32,6 +32,7 @@ describe("positive", () => {
       notificationStream: null,
       notificationMailEveryS: 60,
       slack: null,
+      ai: { managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, endpointPorts: [], privateEndpoints: false, standin: false },
       google: null,
       powersyncStorageUrl: null,
       compactRequestFile: null,
@@ -220,5 +221,59 @@ describe("edge cases", () => {
   it("migrates unless told exactly \"false\"", () => {
     expect(readConfig({ SERVER_MIGRATE: "0" }).migrate).toBe(true);
     expect(readConfig({ SERVER_MIGRATE: "FALSE" }).migrate).toBe(true);
+  });
+});
+
+describe("positive, AI (M6 PR 1)", () => {
+  it("is off by default, with the default cap", () => {
+    expect(readConfig({}).ai).toEqual({ managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, endpointPorts: [], privateEndpoints: false, standin: false });
+  });
+
+  it("reads managed AI's key, the key for own keys, caps, ports and private endpoints, production included", () => {
+    const ai = readConfig({
+      ...prod,
+      AI_ANTHROPIC_KEY: "sk-ant-api03-0123456789abcdef",
+      AI_KEY_KEY: KEY,
+      AI_WORKSPACE_MONTHLY_CAP: "25.50",
+      AI_MONTHLY_BUDGET: "1000",
+      AI_ENDPOINT_PORTS: "11434, 8443,11434,443",
+      AI_PRIVATE_ENDPOINTS: "ON",
+    }).ai;
+    expect(ai).toEqual({ managedKey: "sk-ant-api03-0123456789abcdef", keyKey: Buffer.alloc(32, 7), workspaceCapMicros: 25_500_000, budgetMicros: 1_000_000_000, endpointPorts: [8443, 11434], privateEndpoints: true, standin: false });
+  });
+
+  it("answers from the stand-in for tests", () => {
+    expect(readConfig({ AI_STANDIN: "on" }).ai.standin).toBe(true);
+  });
+});
+
+describe("negative, AI", () => {
+  it("refuses to start with headers from the environment that the AI SDKs would add to every request", () => {
+    expect(() => readConfig({ ANTHROPIC_CUSTOM_HEADERS: "X-Ours: 1" })).toThrow("ANTHROPIC_CUSTOM_HEADERS must not be set");
+    expect(() => readConfig({ OPENAI_CUSTOM_HEADERS: "X-Ours: 1" })).toThrow("OPENAI_CUSTOM_HEADERS must not be set");
+    // Empty is the same as unset, as for every other variable.
+    expect(readConfig({ ANTHROPIC_CUSTOM_HEADERS: "", OPENAI_CUSTOM_HEADERS: "" }).ai.standin).toBe(false);
+  });
+
+  it("refuses the stand-in in production", () => {
+    expect(() => readConfig({ ...prod, AI_STANDIN: "on" })).toThrow("AI_STANDIN is for tests");
+  });
+
+  it("refuses values that aren't what they name", () => {
+    expect(() => readConfig({ AI_ANTHROPIC_KEY: "short" })).toThrow("AI_ANTHROPIC_KEY must be");
+    expect(() => readConfig({ AI_KEY_KEY: "short" })).toThrow(/^AI_KEY_KEY must be 32 random bytes in base64/);
+    for (const bad of ["ten", "-1", "1.234", "1e3", "12345678"]) expect(() => readConfig({ AI_WORKSPACE_MONTHLY_CAP: bad }), bad).toThrow("AI_WORKSPACE_MONTHLY_CAP must be a number of dollars");
+    expect(() => readConfig({ AI_MONTHLY_BUDGET: "lots" })).toThrow("AI_MONTHLY_BUDGET must be");
+    for (const bad of ["0", "65536", "80;443", "a"]) expect(() => readConfig({ AI_ENDPOINT_PORTS: bad }), bad).toThrow("AI_ENDPOINT_PORTS must be");
+    expect(() => readConfig({ AI_PRIVATE_ENDPOINTS: "yes" })).toThrow("AI_PRIVATE_ENDPOINTS must be on or off");
+  });
+});
+
+describe("edge cases, AI", () => {
+  it("treats empty settings as unset, and a cap of nothing as nothing", () => {
+    expect(readConfig({ AI_ANTHROPIC_KEY: "", AI_KEY_KEY: "", AI_MONTHLY_BUDGET: "", AI_ENDPOINT_PORTS: " ", AI_STANDIN: "" }).ai).toMatchObject({ managedKey: null, keyKey: null, budgetMicros: null, endpointPorts: [], standin: false });
+    expect(readConfig({ AI_WORKSPACE_MONTHLY_CAP: "0" }).ai.workspaceCapMicros).toBe(0);
+    expect(readConfig({ AI_WORKSPACE_MONTHLY_CAP: "0.01" }).ai.workspaceCapMicros).toBe(10_000);
+    expect(readConfig({ AI_ENDPOINT_PORTS: "65535,1" }).ai.endpointPorts).toEqual([1, 65535]);
   });
 });

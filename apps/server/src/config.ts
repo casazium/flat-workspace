@@ -2,6 +2,7 @@ import { checkSecret, DEV_SECRET } from "@workspace/tokens";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SLACK_URL } from "./slack/api.ts";
+import { readKey } from "./seal.ts";
 import { TOKEN_KEY_BYTES } from "./slack/install.ts";
 
 /**
@@ -14,6 +15,23 @@ export type MailConfig = { kind: "postmark"; token: string; from: string } | { k
 export type GoogleConfig = { clientId: string; clientSecret: string };
 /** The Slack app workspaces connect to (M5 PR 5), or null: Slack is then left out of the app. `tokenKey` encrypts their tokens. */
 export type SlackConfig = { clientId: string; clientSecret: string; tokenKey: Buffer; url: string };
+/**
+ * AI (M6; docs/design/m6-ai-mcp.md, "Where the model runs" and "Metering and caps"; decision 0079). `managedKey`: our
+ * Anthropic key for managed AI, or null, which leaves managed AI off. `keyKey`: seals workspaces' own provider keys;
+ * without it they can't save one. `workspaceCapMicros`: what one workspace's managed AI may cost a month, raised only
+ * here. `budgetMicros`: what every workspace together may cost a month, or null for no server-wide limit.
+ * `endpointPorts`: ports a workspace's own endpoint may use beside 443. `privateEndpoints`: whether an endpoint may be
+ * on a private address, for a self-hosted install. `standin`: tests only, answers from the stand-in provider.
+ */
+export type AiConfig = {
+  managedKey: string | null;
+  keyKey: Buffer | null;
+  workspaceCapMicros: number;
+  budgetMicros: number | null;
+  endpointPorts: number[];
+  privateEndpoints: boolean;
+  standin: boolean;
+};
 export type Config = {
   databaseUrl: string | undefined;
   host: string;
@@ -36,6 +54,7 @@ export type Config = {
   notificationMailEveryS: number;
   google: GoogleConfig | null;
   slack: SlackConfig | null;
+  ai: AiConfig;
   /** PowerSync's bucket storage, read to measure and defragment it (M2 PR 9c); null turns that off. */
   powersyncStorageUrl: string | null;
   /**
@@ -63,6 +82,8 @@ export const DEFAULT_ATTACHMENTS_DIR = join(tmpdir(), "flat-workspace-attachment
 export const DEFAULT_STORAGE_GB = 2;
 export const DEFAULT_SYNC_URL = "ws://127.0.0.1:4322";
 export const DEFAULT_NOTIFICATION_MAIL_EVERY_S = 60;
+/** Managed AI's monthly cap per workspace, in dollars, until whoever runs the server sets AI_WORKSPACE_MONTHLY_CAP. */
+export const DEFAULT_AI_WORKSPACE_CAP = 10;
 
 export function readConfig(env: Record<string, string | undefined>): Config {
   const production = env["NODE_ENV"] === "production";
@@ -121,6 +142,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     mail: readMail(env, production),
     google: readGoogle(env),
     slack: readSlack(env, production),
+    ai: readAi(env, production),
     databaseUrl: env["DATABASE_URL"],
     host: env["SERVER_HOST"] ?? "127.0.0.1",
     port: Number(portText),
@@ -153,6 +175,52 @@ function readSlack(env: Record<string, string | undefined>, production: boolean)
   // The end-to-end tests' stand-in for Slack. Production only ever sends tokens to Slack itself.
   if (production && url !== SLACK_URL) throw new RangeError("SLACK_URL is for tests; production uses Slack's own address");
   return { clientId, clientSecret, tokenKey, url };
+}
+
+/** Dollars, up to two decimal places, as millionths of a dollar. */
+function dollars(name: string, text: string): number {
+  if (!/^[0-9]{1,7}(\.[0-9]{1,2})?$/.test(text)) throw new RangeError(`${name} must be a number of dollars, such as 10 or 2.50, not ${JSON.stringify(text)}`);
+  return Math.round(Number(text) * 100) * 10_000;
+}
+
+/**
+ * Headers the AI SDKs add to every request from the environment, with no option to turn them off (decisions 0077 and
+ * 0078). Set on the server, they would go to every provider and endpoint a workspace chose, its own included.
+ */
+export const AI_HEADER_VARIABLES = ["ANTHROPIC_CUSTOM_HEADERS", "OPENAI_CUSTOM_HEADERS"] as const;
+
+function readAi(env: Record<string, string | undefined>, production: boolean): AiConfig {
+  for (const name of AI_HEADER_VARIABLES) {
+    if ((env[name] ?? "") !== "") throw new RangeError(`${name} must not be set: AI requests would carry its headers to every workspace's provider`);
+  }
+  const managedKey = env["AI_ANTHROPIC_KEY"] || null;
+  if (managedKey !== null && !/^\S{20,400}$/.test(managedKey)) throw new RangeError("AI_ANTHROPIC_KEY must be an Anthropic API key");
+  const keyText = env["AI_KEY_KEY"] || null;
+  const keyKey = keyText === null ? null : readKey("AI_KEY_KEY", keyText);
+  const capText = env["AI_WORKSPACE_MONTHLY_CAP"] || String(DEFAULT_AI_WORKSPACE_CAP);
+  const budgetText = env["AI_MONTHLY_BUDGET"] || null;
+  const portsText = (env["AI_ENDPOINT_PORTS"] || "").trim();
+  const endpointPorts = portsText === "" ? [] : portsText.split(",").map((p) => p.trim());
+  for (const port of endpointPorts) {
+    if (!/^[0-9]{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) throw new RangeError(`AI_ENDPOINT_PORTS must be port numbers separated by commas, not ${JSON.stringify(portsText)}`);
+  }
+  const onOff = (name: string) => {
+    const value = (env[name] || "off").toLowerCase();
+    if (value !== "on" && value !== "off") throw new RangeError(`${name} must be on or off, not ${JSON.stringify(env[name])}`);
+    return value === "on";
+  };
+  const standin = onOff("AI_STANDIN");
+  // The stand-in answers every request with the selection in capitals: never in front of real people.
+  if (production && standin) throw new RangeError("AI_STANDIN is for tests; production answers with a real provider");
+  return {
+    managedKey,
+    keyKey,
+    workspaceCapMicros: dollars("AI_WORKSPACE_MONTHLY_CAP", capText),
+    budgetMicros: budgetText === null ? null : dollars("AI_MONTHLY_BUDGET", budgetText),
+    endpointPorts: [...new Set(endpointPorts.map(Number))].filter((p) => p !== 443).sort((a, b) => a - b),
+    privateEndpoints: onOff("AI_PRIVATE_ENDPOINTS"),
+    standin,
+  };
 }
 
 function readMail(env: Record<string, string | undefined>, production: boolean): MailConfig {

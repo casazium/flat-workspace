@@ -266,6 +266,18 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("starts a thread for each press of the page's own Comment, and none for a press made before it mounted", () => {
+    const { editor, view, props } = setup({ startAsked: 3 });
+    select(editor, "brown fox");
+    expect(screen.queryByLabelText("New comment on “brown fox”")).toBeNull();
+    view.rerender(<Harness {...props} startAsked={4} />);
+    expect(screen.getByLabelText("New comment on “brown fox”")).toBeTruthy();
+    // Mounted again, as after History, with the same count: nothing new was pressed.
+    view.unmount();
+    render(<Harness {...props} startAsked={4} />);
+    expect(screen.queryByLabelText("New comment on “brown fox”")).toBeNull();
+  });
+
   it("says a thread's text was removed when it is deleted from the page", async () => {
     const { editor, rows } = setup();
     select(editor, "over");

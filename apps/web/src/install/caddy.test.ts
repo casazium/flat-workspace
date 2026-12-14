@@ -18,6 +18,15 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("neither holds back nor compresses AI's streamed answers (M6)", () => {
+    expect(block("handle /api/ai/inline")).toContain("flush_interval -1");
+    expect(block("handle /api/ai/inline")).toContain("header_up X-Real-IP {client_ip}");
+    expect(caddyfile).toContain("@compressible not path /api/ai/inline\n\tencode @compressible zstd gzip");
+    expect(caddyfile).not.toMatch(/^\tencode zstd/m);
+    // Caddy picks the first handle that matches, in the order written, so the stream's must come before /api/*'s.
+    expect(caddyfile.indexOf("handle /api/ai/inline {")).toBeLessThan(caddyfile.indexOf("handle /api/* {"));
+  });
+
   it("never answers a missing built file with the app's page", () => {
     expect(block("handle /assets/*")).toContain("file_server");
     expect(block("handle /assets/*")).not.toMatch(/try_files|rewrite|index\.html/);

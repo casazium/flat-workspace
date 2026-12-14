@@ -1,0 +1,316 @@
+import { useEffect, useState, type FormEvent } from "react";
+import type { AiMode, AiOwn, AiSettings, AiSettingsChange } from "../workspace/api.ts";
+
+/**
+ * The AI screen, beside Members, for owners and admins (M6 PR 1; docs/design/m6-ai-mcp.md, "Where the model runs" and
+ * "Metering and caps"). It switches AI on and off, says where requests go, takes a workspace's own key or endpoint
+ * (checked by listing its models before it is saved, and never shown again but for its last four characters), sets the
+ * model and caps, and shows the month's use. It needs the network: nothing of it is kept on the device.
+ */
+export type AiScreenProps = {
+  workspaceName: string;
+  settings: () => Promise<AiSettings>;
+  save: (change: AiSettingsChange) => Promise<AiSettings>;
+  check: (own: AiOwn) => Promise<string[]>;
+  saveKey: (own: AiOwn & { model: string }) => Promise<AiSettings>;
+  forgetKey: () => Promise<AiSettings>;
+  csv: (month?: string) => Promise<string>;
+  /** Saves a file the person asked for. */
+  download?: (name: string, text: string) => void;
+};
+
+const MODEL_NAMES: Readonly<Record<string, string>> = {
+  "claude-opus-5-5": "Claude Opus 5.5 (best answers)",
+  "claude-sonnet-5-5": "Claude Sonnet 5.5 (faster, half the price)",
+  "claude-haiku-5-5": "Claude Haiku 5.5 (fastest, cheapest)",
+};
+const MODES: ReadonlyArray<{ mode: AiMode; label: string }> = [
+  { mode: "managed", label: "Managed by us" },
+  { mode: "anthropic-key", label: "Your own Anthropic key" },
+  { mode: "openai-key", label: "Your own OpenAI key" },
+  { mode: "endpoint", label: "Your own endpoint (OpenAI-compatible)" },
+];
+
+/** Millionths of a dollar as dollars and cents, rounded up so a cost never reads lower than it is. */
+export const dollars = (micros: number): string => `$${(Math.ceil(micros / 10_000) / 100).toFixed(2)}`;
+/** A typed amount of dollars as millionths; null for an empty field, undefined for one that isn't an amount. */
+export function microsOf(text: string): number | null | undefined {
+  const t = text.trim().replace(/^\$/, "");
+  if (t === "") return null;
+  if (!/^\d{1,9}(\.\d{1,2})?$/.test(t)) return undefined;
+  return Math.round(Number(t) * 100) * 10_000;
+}
+const fieldOf = (micros: number | null) => (micros === null ? "" : (micros / 1_000_000).toFixed(2));
+
+const saveFile = (name: string, text: string) => {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  // Some browsers start the download after the click returns: the address is let go once they have.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+};
+
+export function AiScreen({ workspaceName, settings, save, check, saveKey, forgetKey, csv, download = saveFile }: AiScreenProps) {
+  const [now, setNow] = useState<AiSettings | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  // A key or endpoint being set up: the mode chosen, what was typed, and the models a check found.
+  const [own, setOwn] = useState<{ mode: Exclude<AiMode, "managed">; key: string; endpointUrl: string; models: string[] | null; model: string } | null>(null);
+  const [caps, setCaps] = useState({ monthly: "", person: "" });
+  const [forgetting, setForgetting] = useState(false);
+
+  const failed = (what: string) => (e: unknown) => setProblem((e as { status?: number }).status === 0 ? `${what} needs a connection. Try again once you're online.` : `${what} didn't work: ${(e as Error).message}`);
+  const shown = (s: AiSettings) => {
+    setNow(s);
+    setCaps({ monthly: fieldOf(s.monthlyCapMicros), person: fieldOf(s.personCapMicros) });
+  };
+  useEffect(() => {
+    let live = true;
+    settings().then(
+      (s) => live && shown(s),
+      (e: unknown) => live && failed("Seeing the AI settings")(e),
+    );
+    return () => {
+      live = false;
+    };
+    // Asked once, when the screen opens: `settings` is made again on every render.
+  }, []);
+
+  const act = async (what: string, work: () => Promise<void>, said: string | null = null) => {
+    setProblem(null);
+    setDone(null);
+    setBusy(true);
+    try {
+      await work();
+      setDone(said);
+    } catch (e) {
+      failed(what)(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (now === null) {
+    return (
+      <section className="members ai" aria-labelledby="ai-heading">
+        <h2 id="ai-heading">AI</h2>
+        {problem === null ? <p className="hint">Loading…</p> : <p className="problem" role="alert">{problem}</p>}
+      </section>
+    );
+  }
+
+  const choose = (mode: AiMode) => {
+    setProblem(null);
+    setDone(null);
+    if (mode === "managed") {
+      if (now.mode !== "managed") setForgetting(true);
+      setOwn(null);
+      return;
+    }
+    setForgetting(false);
+    setOwn({ mode, key: "", endpointUrl: mode === "endpoint" ? (now.endpointUrl ?? "") : "", models: null, model: "" });
+  };
+  const ownBody = (o: NonNullable<typeof own>): AiOwn => ({ mode: o.mode, ...(o.key.trim() === "" ? {} : { key: o.key.trim() }), ...(o.mode === "endpoint" ? { endpointUrl: o.endpointUrl.trim() } : {}) });
+  const runCheck = (e: FormEvent) => {
+    e.preventDefault();
+    if (own === null) return;
+    void act("Checking", async () => {
+      const models = await check(ownBody(own));
+      setOwn({ ...own, models, model: models.includes(now.model) ? now.model : (models[0] ?? "") });
+    });
+  };
+  const saveOwn = () => {
+    if (own === null) return;
+    void act(
+      "Saving",
+      async () => {
+        shown(await saveKey({ ...ownBody(own), model: own.model }));
+        setOwn(null);
+      },
+      "Saved. Requests go there from now on.",
+    );
+  };
+  const saveCaps = (e: FormEvent) => {
+    e.preventDefault();
+    const monthly = microsOf(caps.monthly);
+    const person = microsOf(caps.person);
+    if (monthly === undefined || person === undefined) return setProblem("Write each limit as dollars, such as 25 or 12.50, or leave it empty for none.");
+    void act("Saving the limits", async () => shown(await save({ monthlyCapMicros: monthly, personCapMicros: person })), "Limits saved.");
+  };
+
+  const claude = now.mode === "managed" || now.mode === "anthropic-key";
+  // The server's cap holds for managed AI only; a workspace's own key or endpoint has only the admins' cap.
+  const capMicros = now.mode === "managed" ? Math.min(now.serverCapMicros, now.monthlyCapMicros ?? Number.MAX_SAFE_INTEGER) : now.monthlyCapMicros;
+  const month = now.month;
+  return (
+    <section className="members ai" aria-labelledby="ai-heading">
+      <h2 id="ai-heading">AI</h2>
+      <label className="switch">
+        <input type="checkbox" checked={now.aiEnabled} disabled={busy} onChange={(e) => void act("Switching AI", async () => shown(await save({ aiEnabled: e.target.checked })))} />
+        AI for {workspaceName}
+      </label>
+      <p className="hint">Members can ask AI to improve, shorten, fix, summarize, translate or continue text they select. Only that text, the page's title and a little text around it are sent. Guests never see AI.</p>
+      {now.keyBroken ? (
+        <p className="problem" role="alert">
+          The provider no longer takes this workspace's key, so AI is off until a new one is saved.
+        </p>
+      ) : null}
+
+      <h2>Where AI runs</h2>
+      <fieldset className="ai-modes" disabled={busy} aria-label="Where AI runs">
+        {MODES.map(({ mode, label }) => {
+          const unavailable = mode === "managed" ? !now.managedAvailable : mode !== "endpoint" && !now.ownKeysAvailable;
+          return (
+            <label key={mode}>
+              <input type="radio" name="ai-mode" checked={(own?.mode ?? (forgetting ? "managed" : now.mode)) === mode} disabled={unavailable} onChange={() => choose(mode)} />
+              {label}
+              {unavailable ? <span className="hint"> (not set up on this server)</span> : null}
+            </label>
+          );
+        })}
+      </fieldset>
+      {now.mode === "managed" && own === null && !forgetting ? <p className="hint">The workspace pays what the provider charges plus 10%.</p> : null}
+      {now.mode !== "managed" && own === null && !forgetting ? (
+        <p>
+          {now.mode === "endpoint" ? (
+            <>
+              Requests go to <strong>{now.endpointUrl}</strong>
+              {now.keyHint === null ? "" : `, with a key ending in ${now.keyHint}`}.
+            </>
+          ) : (
+            <>Using the workspace's key ending in {now.keyHint}.</>
+          )}{" "}
+          Members' Private pages are left out unless each one's owner allows it, since whoever holds the key could read what's sent.
+        </p>
+      ) : null}
+      {forgetting ? (
+        <div className="confirm" role="alertdialog" aria-label="Go back to managed AI">
+          <p>The saved {now.mode === "endpoint" ? "endpoint" : "key"} is forgotten, and requests go through managed AI, which the workspace pays for.</p>
+          <button type="button" disabled={busy} onClick={() => void act("Going back to managed AI", async () => (shown(await forgetKey()), setForgetting(false)), "Back to managed AI.")}>
+            Use managed AI
+          </button>
+          <button type="button" className="link" onClick={() => setForgetting(false)}>
+            Cancel
+          </button>
+        </div>
+      ) : null}
+      {own === null ? null : (
+        <form className="ai-own" onSubmit={runCheck}>
+          {own.mode === "endpoint" ? (
+            <label>
+              Endpoint address
+              <input type="url" required placeholder="https://llm.example.com/v1" value={own.endpointUrl} onChange={(e) => setOwn({ ...own, endpointUrl: e.target.value, models: null })} />
+            </label>
+          ) : null}
+          {own.mode !== "endpoint" || now.ownKeysAvailable ? (
+            <label>
+              {own.mode === "endpoint" ? "Key (if the endpoint needs one)" : "Key"}
+              <input type="password" autoComplete="off" spellCheck={false} required={own.mode !== "endpoint"} value={own.key} onChange={(e) => setOwn({ ...own, key: e.target.value, models: null })} />
+            </label>
+          ) : null}
+          <p className="hint">It's checked by listing its models, kept sealed on the server and never shown again but for its last four characters.</p>
+          <div className="actions">
+            <button type="submit" disabled={busy}>
+              Check
+            </button>
+            <button type="button" className="link" onClick={() => setOwn(null)}>
+              Cancel
+            </button>
+          </div>
+          {own.models === null ? null : own.models.length === 0 ? (
+            <p className="problem" role="alert">
+              It works, but offers no model to use.
+            </p>
+          ) : (
+            <div className="ai-pick">
+              <label>
+                Model
+                <select value={own.model} onChange={(e) => setOwn({ ...own, model: e.target.value })}>
+                  {own.models.map((m) => (
+                    <option key={m} value={m}>
+                      {MODEL_NAMES[m] ?? m}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <button type="button" disabled={busy || own.model === ""} onClick={saveOwn}>
+                Save
+              </button>
+            </div>
+          )}
+        </form>
+      )}
+
+      {claude && own === null ? (
+        <label className="ai-model">
+          Model
+          <select value={now.model} disabled={busy} onChange={(e) => void act("Choosing the model", async () => shown(await save({ model: e.target.value })), "Model saved.")}>
+            {now.claudeModels.map((m) => (
+              <option key={m} value={m}>
+                {MODEL_NAMES[m] ?? m}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      {!claude && own === null ? <p className="hint">Model: {now.model}. To use another, set the key or endpoint up again.</p> : null}
+
+      <h2>Limits</h2>
+      <form className="ai-caps" onSubmit={saveCaps}>
+        <label>
+          Each month, for the workspace (dollars)
+          <input inputMode="decimal" value={caps.monthly} placeholder="No limit" onChange={(e) => setCaps({ ...caps, monthly: e.target.value })} />
+        </label>
+        <label>
+          Each month, for each person (dollars)
+          <input inputMode="decimal" value={caps.person} placeholder="No limit" onChange={(e) => setCaps({ ...caps, person: e.target.value })} />
+        </label>
+        {now.mode === "managed" ? <p className="hint">This server allows managed AI at most {dollars(now.serverCapMicros)} a month for a workspace.</p> : null}
+        {now.mode === "openai-key" || now.mode === "endpoint" ? <p className="hint">Costs aren't known for this provider, so these limits count nothing until they are.</p> : null}
+        <button type="submit" disabled={busy}>
+          Save limits
+        </button>
+      </form>
+
+      <h2>This month</h2>
+      <p>
+        {dollars(month.spentMicros)}
+        {capMicros === null ? "" : ` of ${dollars(capMicros)}`} in {month.requests === 1 ? "1 request" : `${month.requests} requests`}
+        {month.reservedMicros > 0 ? `, ${dollars(month.reservedMicros)} of it held for answers still being written` : ""}.
+      </p>
+      {month.byPerson.length === 0 ? null : (
+        <table className="ai-usage">
+          <thead>
+            <tr>
+              <th scope="col">Person</th>
+              <th scope="col">Requests</th>
+              <th scope="col">Cost</th>
+            </tr>
+          </thead>
+          <tbody>
+            {month.byPerson.map((p) => (
+              <tr key={p.userId ?? "gone"}>
+                <td>{p.name ?? "A deleted account"}</td>
+                <td>{p.requests}</td>
+                <td>{dollars(p.spentMicros)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      <button type="button" className="link" disabled={busy} onClick={() => void act("Downloading the month", async () => download(`ai-usage-${month.month.slice(0, 7)}.csv`, await csv(month.month.slice(0, 7))))}>
+        Download as CSV
+      </button>
+
+      {done === null ? null : <p role="status">{done}</p>}
+      {problem === null ? null : (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </section>
+  );
+}

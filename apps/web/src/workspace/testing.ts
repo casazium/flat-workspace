@@ -1,6 +1,6 @@
 import type { PageStatus } from "@workspace/sync/client";
 import * as Y from "yjs";
-import { ApiError, type Account, type Api, type Me, type Page, type SearchAnswer, type TemplateCopyRequest } from "./api.ts";
+import { ApiError, type Account, type AiStatus, type Api, type Me, type Page, type SearchAnswer, type TemplateCopyRequest } from "./api.ts";
 import type { Connect, PageConnection } from "./connection.ts";
 import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
 
@@ -147,6 +147,10 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
         return this.copying(request);
       }).then((id) => id);
     },
+    // AI is off in the fake server until a test says otherwise (M6 PR 1).
+    aiStatus: () => scoped((): AiStatus => ({ available: false, reason: "off", where: null, privateAsked: false, privateAllowed: false })),
+    setAiPrivate: (allowed: boolean) => scoped(() => void calls.push(`ai private ${allowed}`)),
+    askInline: () => refuse(503, "AI isn't set up on this server"),
     powersyncToken: async () => (current === null ? refuse(401, "sign in first") : { token: "ps-token", expiresAt: "2026-12-09T00:00:00Z" }),
   };
   return api as unknown as FakeApi;

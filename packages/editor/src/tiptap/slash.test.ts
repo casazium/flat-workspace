@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { yDocToDoc } from "../index.ts";
 import { cursorIn, mountBlocks, p, unmountAll } from "./setup.ts";
-import { filterSlashItems, runSlashItem, setSlash, SLASH_ITEMS, slashState } from "./slash.ts";
+import { AI_ITEM, filterSlashItems, runSlashItem, setSlash, SLASH_ITEMS, slashState, takeSlashQuery } from "./slash.ts";
 import { press, typeText } from "./testing.ts";
 
 afterEach(unmountAll);
@@ -85,6 +85,36 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("lists Ask AI last only while the app says AI is on, and asks for it rather than running it (M6)", () => {
+    let on = false;
+    const mounted = mountBlocks([p("", "b_p")], { editing: { ai: () => on } });
+    cursorIn(mounted.editor, "");
+    typeText(mounted.editor, "/");
+    const off = slashState(mounted.editor.state);
+    expect(off.active && off.items.some((i) => i.id === "ai")).toBe(false);
+    on = true;
+    typeText(mounted.editor, "ai");
+    const listed = slashState(mounted.editor.state);
+    expect(listed.active && listed.items).toEqual([AI_ITEM]);
+    expect(press(mounted.editor, "Enter")).toBe(true);
+    const asking = slashState(mounted.editor.state);
+    expect(asking.active && asking.asking).toBe("ai");
+    // The app, not the editor, answers it.
+    expect(runSlashItem(mounted.editor, "ai")).toBe(false);
+    expect(takeSlashQuery(mounted.editor)).toBe(true);
+    expect(slashState(mounted.editor.state).active).toBe(false);
+    expect(mounted.editor.state.doc.textContent).toBe("");
+    // With the menu closed there's nothing to take.
+    expect(takeSlashQuery(mounted.editor)).toBe(false);
+    expect(filterSlashItems("assist", false, true).map((i) => i.id)).toEqual(["ai"]);
+    expect(filterSlashItems("assist", false, false)).toEqual([]);
+    // Habits from before AI keep working: "/" then Enter is still Text, and so is "/t".
+    expect(filterSlashItems("", true, true).at(-1)).toEqual(AI_ITEM);
+    expect(filterSlashItems("", true, true)[0]!.id).toBe("text");
+    expect(filterSlashItems("t", false, true)[0]!.id).toBe("text");
+    for (const word of ["write", "continue", "summarize", "w", "c", "s"]) expect(filterSlashItems(word, true, true).some((i) => i.id === "ai")).toBe(false);
+  });
+
   it("stays closed after Escape until the paragraph stops being a slash query", () => {
     const { editor } = opened("ta");
     press(editor, "Escape");

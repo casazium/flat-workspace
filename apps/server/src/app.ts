@@ -28,6 +28,8 @@ import { registerUnsubscribe } from "./unsubscribe.ts";
 import { DEFAULT_RULES } from "./previews/address.ts";
 import { fetchTitle } from "./previews/fetch.ts";
 import { PreviewError, registerPreviews, type PreviewDeps } from "./previews/route.ts";
+import { AiRefusal } from "./ai/meter.ts";
+import { registerAi, type AiRouteDeps } from "./ai/route.ts";
 import { registerSearch, SearchError } from "./search/route.ts";
 import { TemplateRequestError } from "./templates/copy.ts";
 import { registerTemplates } from "./templates/route.ts";
@@ -77,7 +79,12 @@ export type AppOptions = {
   templateLimiter?: LinkLimiter;
   /** Link cards' titles (M1b PR 3): off with LINK_PREVIEWS=off; tests give their own fetch and timing. */
   linkPreviews?: Pick<PreviewDeps, "enabled" | "fetch" | "answerMs" | "maxAtOnce">;
+  /** AI (M6 PR 1): the server's AI settings; tests give their own provider and clock. Off unless configured. */
+  ai?: Pick<AiRouteDeps, "config" | "providerFor" | "now">;
 };
+
+/** AI with nothing configured: managed AI off, no own keys, the default cap. */
+export const AI_OFF: AiRouteDeps["config"] = { managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, endpointPorts: [], privateEndpoints: false, standin: false };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
 /**
@@ -133,6 +140,7 @@ export function buildApp({
   searchLimiter,
   templateLimiter,
   linkPreviews = { enabled: true },
+  ai = { config: AI_OFF },
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
@@ -155,6 +163,7 @@ export function buildApp({
     if (error instanceof SearchError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof PreviewError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof TemplateRequestError) return reply.status(error.status).send({ error: error.message });
+    if (error instanceof AiRefusal) return reply.status(error.status).send({ error: error.message, code: error.code });
     if (error instanceof OutOfOrder) return reply.status(409).send({ error: error.message, received: error.received });
     // Our own RangeErrors are bad input; Fastify's (a body over the limit) carry their own status.
     if (error instanceof RangeError && error.statusCode === undefined) return reply.status(400).send({ error: error.message });
@@ -477,6 +486,7 @@ export function buildApp({
 
   /** Connecting a workspace to Slack (M5 PR 5; decision 0069). */
   registerSlack(app, { pool, slack, publicUrl, secret: authSecret, account: accountOf, session });
+  registerAi(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), ...ai });
 
   /** The unsubscribe link in notification emails (M5 PR 3; decision 0067): no session, only its own signed token. */
   registerUnsubscribe(app, { pool, secret: authSecret });

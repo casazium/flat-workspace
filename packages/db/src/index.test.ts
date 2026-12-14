@@ -32,6 +32,10 @@ describe("positive", () => {
     expect(ran[0]).toBe("0001_page_bodies");
     expect(await tables("page_bodies")).toEqual(["page_author", "page_body", "page_history", "page_update"]);
     expect(await tables("app")).toEqual([
+      "ai_month_total",
+      "ai_person_setting",
+      "ai_setting",
+      "ai_usage",
       "attachment",
       "code_request",
       "comment",

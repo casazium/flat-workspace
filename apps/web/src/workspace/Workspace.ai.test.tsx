@@ -1,0 +1,179 @@
+// @vitest-environment happy-dom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { mountEditor } from "@workspace/editor/tiptap";
+import { afterEach, describe, expect, it } from "vitest";
+import { ApiError, type Account, type AiSettings, type AiStatus } from "./api.ts";
+import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
+import { AI_PATH, Workspace } from "./Workspace.tsx";
+
+/** AI in the workspace (M6 PR 1): the AI screen for owners and admins, and inline assist on pages people can edit. */
+afterEach(cleanup);
+
+const as = (role: Account["workspaces"][number]["role"]): Account => ({ ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role }] });
+const ON: AiStatus = { available: true, reason: null, where: "Answers by Claude, through Studio's managed AI", privateAsked: false, privateAllowed: false };
+const SETTINGS: AiSettings = {
+  aiEnabled: true,
+  mcpEnabled: false,
+  mode: "managed",
+  model: "claude-opus-5-5",
+  keyHint: null,
+  endpointUrl: null,
+  keyBroken: false,
+  monthlyCapMicros: null,
+  personCapMicros: null,
+  serverCapMicros: 10_000_000,
+  managedAvailable: true,
+  ownKeysAvailable: false,
+  claudeModels: ["claude-opus-5-5"],
+  month: { month: "2026-12-01", spentMicros: 0, reservedMicros: 0, requests: 0, byPerson: [], byFeature: [] },
+};
+
+function setup(account: Account, path: string, status: AiStatus | Error = ON, edit: ReadonlySet<string> = new Set()) {
+  const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })], account, { edit });
+  let asked = 0;
+  let current = status;
+  api.aiStatus = async () => {
+    asked++;
+    if (current instanceof Error) throw current;
+    return current;
+  };
+  api.aiSettings = async () => SETTINGS;
+  const connector = fakeConnector();
+  const visited: string[] = [];
+  const view = (at: string) => <Workspace api={api} connect={connector.connect} rows={rows} path={at} navigate={(p) => visited.push(p)} />;
+  const rendered = render(view(path));
+  return { api, connector, visited, asked: () => asked, go: (at: string) => rendered.rerender(view(at)), answer: (next: AiStatus | Error) => (current = next) };
+}
+const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
+const aiLink = () => within(sidebar()).queryByRole("link", { name: "AI" });
+/** Opens the page's editor, and selects its first word with the page focused. */
+async function editorReady(connector: ReturnType<typeof fakeConnector>) {
+  await waitFor(() => expect(connector.made).toHaveLength(1));
+  act(() => connector.made[0]!.set("open", true));
+  await waitFor(() => expect(document.querySelector(".editor .ProseMirror")).not.toBeNull());
+  const editor = (document.querySelector(".editor .ProseMirror") as unknown as { editor: ReturnType<typeof mountEditor> }).editor;
+  act(() => {
+    editor.commands.insertContent("Hello world");
+    editor.commands.setTextSelection({ from: 1, to: 6 });
+    editor.emit("focus", { editor, event: new FocusEvent("focus"), transaction: editor.state.tr });
+  });
+  return editor;
+}
+
+describe("positive", () => {
+  it("shows owners and admins an AI link that opens the AI screen", async () => {
+    const { visited, go } = setup(as("admin"), "/");
+    await waitFor(() => expect(aiLink()).not.toBeNull());
+    fireEvent.click(aiLink()!);
+    expect(visited).toEqual([AI_PATH]);
+    go(AI_PATH);
+    await screen.findByText(/Where AI runs/);
+    expect(aiLink()!.getAttribute("aria-current")).toBe("page");
+  });
+
+  it("offers Ask AI on a page a member can edit, and asks again for the status on leaving the AI screen", async () => {
+    const { connector, asked, go } = setup(as("owner"), "/p/p_a");
+    await editorReady(connector);
+    const toolbar = await screen.findByRole("toolbar", { name: "Selected text" });
+    expect(within(toolbar).getByRole("button", { name: "Ask AI" })).toBeTruthy();
+    const before = asked();
+    go(AI_PATH);
+    await screen.findByText(/Where AI runs/);
+    go("/p/p_a");
+    await waitFor(() => expect(asked()).toBeGreaterThanOrEqual(before + 2));
+  });
+});
+
+describe("negative", () => {
+  it("has no AI link or screen for members, and never asks for a guest's status", async () => {
+    setup(as("member"), AI_PATH);
+    await screen.findByText("Only the workspace's owners and admins manage its AI.");
+    expect(aiLink()).toBeNull();
+    cleanup();
+    const guest = setup(as("guest"), "/p/p_a", ON, new Set(["p_a"]));
+    await editorReady(guest.connector);
+    // The toolbar is there, for commenting, without Ask AI.
+    const toolbar = await screen.findByRole("toolbar", { name: "Selected text" });
+    expect(within(toolbar).getByRole("button", { name: "Comment" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
+    expect(guest.asked()).toBe(0);
+  });
+
+  it("an older server without AI, or AI switched off, shows no Ask AI, and Comment stays", async () => {
+    const { connector } = setup(as("member"), "/p/p_a", new ApiError(404, "not found"));
+    await editorReady(connector);
+    const toolbar = await screen.findByRole("toolbar", { name: "Selected text" });
+    expect(within(toolbar).queryByRole("button", { name: "Ask AI" })).toBeNull();
+    expect(within(toolbar).getByRole("button", { name: "Comment" })).toBeTruthy();
+  });
+});
+
+describe("edge cases", () => {
+  it("asks for the status again when the window comes back; without a connection what was known stands", async () => {
+    const { connector, asked, answer } = setup(as("member"), "/p/p_a");
+    await editorReady(connector);
+    const askAi = () => within(screen.getByRole("toolbar", { name: "Selected text" })).queryByRole("button", { name: "Ask AI" });
+    await waitFor(() => expect(askAi()).not.toBeNull());
+    const before = asked();
+    answer(new ApiError(0, "can't reach the server"));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(asked()).toBe(before + 1));
+    expect(askAi()).not.toBeNull();
+    // A hidden window isn't asked; one shown again is.
+    answer({ ...ON, available: false, reason: "off" });
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+    expect(asked()).toBe(before + 1);
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    await waitFor(() => expect(askAi()).toBeNull());
+    expect(asked()).toBe(before + 2);
+    // A server error, such as one restarting, leaves AI as it was; a definite no takes it away.
+    answer(ON);
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(askAi()).not.toBeNull());
+    answer(new ApiError(502, "bad gateway"));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(asked()).toBe(before + 4));
+    expect(askAi()).not.toBeNull();
+    answer(new ApiError(403, "no access"));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(askAi()).toBeNull());
+  });
+
+  it("only the latest status counts, however the answers come back", async () => {
+    const { api, connector } = setup(as("member"), "/p/p_a");
+    await editorReady(connector);
+    await screen.findByRole("button", { name: "Ask AI" });
+    const pending: Array<(s: AiStatus) => void> = [];
+    api.aiStatus = () => new Promise<AiStatus>((resolve) => pending.push(resolve));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    act(() => void window.dispatchEvent(new Event("focus")));
+    await waitFor(() => expect(pending).toHaveLength(2));
+    // The second, newer answer says AI is off; the first, older one comes back after it saying it's on.
+    await act(async () => pending[1]!({ ...ON, available: false, reason: "off" }));
+    await act(async () => pending[0]!(ON));
+    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
+  });
+
+  it("an answer refused because AI was turned off asks for the status again", async () => {
+    const { api, connector, asked, go } = setup(as("member"), "/p/p_a");
+    api.askInline = async () => {
+      throw new ApiError(403, "AI is off in this workspace", "off");
+    };
+    go("/p/p_a");
+    await editorReady(connector);
+    fireEvent.click(await screen.findByRole("button", { name: "Ask AI" }));
+    const before = asked();
+    fireEvent.click(screen.getByRole("button", { name: "Improve writing" }));
+    await screen.findByText("AI is off in this workspace");
+    await waitFor(() => expect(asked()).toBe(before + 1));
+  });
+
+  it("the toolbar's Comment starts a thread on the selection in the comments panel", async () => {
+    const { connector } = setup(as("member"), "/p/p_a");
+    await editorReady(connector);
+    fireEvent.click(within(await screen.findByRole("toolbar", { name: "Selected text" })).getByRole("button", { name: "Comment" }));
+    expect(await screen.findByLabelText("New comment on “Hello”")).toBeTruthy();
+  });
+});

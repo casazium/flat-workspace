@@ -1,0 +1,116 @@
+import { describe, expect, it } from "vitest";
+import { AiError } from "./errors.ts";
+import { inlineTurn, SYSTEM_PROMPT } from "./prompts.ts";
+import { chunks, scriptedProvider, standinProvider } from "./standin.ts";
+import type { StreamEvent, StreamRequest } from "./types.ts";
+
+const request = (selection: string, signal = new AbortController().signal): StreamRequest => ({
+  model: "claude-opus-5-5",
+  system: SYSTEM_PROMPT,
+  turns: [inlineTurn({ action: "improve", selection, title: "T", before: "", after: "" })],
+  maxTokens: 4000,
+  effort: "low",
+  signal,
+});
+
+async function run(stream: AsyncIterable<StreamEvent>): Promise<{ events: StreamEvent[]; error: AiError | null }> {
+  const events: StreamEvent[] = [];
+  try {
+    for await (const event of stream) events.push(event);
+  } catch (error) {
+    if (!(error instanceof AiError)) throw error;
+    return { events, error };
+  }
+  return { events, error: null };
+}
+
+const text = (events: StreamEvent[]) => events.flatMap((e) => (e.type === "text" ? [e.text] : [])).join("");
+
+describe("positive", () => {
+  it("answers with the selection in capitals, in chunks, with usage", async () => {
+    const { events, error } = await run(standinProvider().stream(request("hello world")));
+    expect(error).toBeNull();
+    expect(text(events)).toBe("HELLO WORLD");
+    expect(events.filter((e) => e.type === "text").length).toBeGreaterThan(1);
+    expect(events.at(-1)).toMatchObject({ type: "done", stop: "end", usage: [{ model: "claude-opus-5-5" }] });
+  });
+
+  it("a script runs as written", async () => {
+    const provider = scriptedProvider(() => [{ text: "a" }, { restart: true }, { text: "b" }, { stop: "limit", usage: null }], ["m1", "m2"]);
+    expect(await run(provider.stream(request("x")))).toEqual({ events: [{ type: "text", text: "a" }, { type: "restart" }, { type: "text", text: "b" }, { type: "done", stop: "limit", usage: null }], error: null });
+    expect(await provider.listModels(new AbortController().signal)).toEqual(["m1", "m2"]);
+  });
+
+  it("long answers come in paragraphs", async () => {
+    expect(text((await run(standinProvider().stream(request("[[long]]")))).events)).toBe("FIRST PARAGRAPH.\n\nSECOND PARAGRAPH.\n\nTHIRD PARAGRAPH.");
+  });
+});
+
+describe("negative", () => {
+  it("markers fail the way they say", async () => {
+    const busy = await run(standinProvider().stream(request("[[busy]]")));
+    expect([busy.error?.code, busy.error?.retryAfterS]).toEqual(["busy", 7]);
+    const fail = await run(standinProvider().stream(request("abcdefgh [[fail]]")));
+    expect(fail.error?.code).toBe("unavailable");
+    expect(text(fail.events)).toBe("ABCD");
+    const refuse = await run(standinProvider().stream(request("[[refuse]]")));
+    expect(refuse.events).toEqual([{ type: "done", stop: "refusal", usage: [expect.objectContaining({ output: 0 })] }]);
+  });
+
+  it("a script that ends without a stop broke off", async () => {
+    expect((await run(scriptedProvider(() => [{ text: "a" }]).stream(request("x")))).error?.code).toBe("unavailable");
+  });
+
+  it("a cancelled signal stops listing models", async () => {
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(standinProvider().listModels(aborted.signal)).rejects.toMatchObject({ code: "cancelled" });
+  });
+});
+
+describe("edge cases", () => {
+  it("a cancel during a slow answer stops it at once", async () => {
+    const controller = new AbortController();
+    const started = Date.now();
+    setTimeout(() => controller.abort(), 50);
+    const { events, error } = await run(standinProvider().stream(request("slow [[slow]] answer here", controller.signal)));
+    expect(error?.code).toBe("cancelled");
+    expect(Date.now() - started).toBeLessThan(400);
+    expect(events.some((e) => e.type === "done")).toBe(false);
+  });
+
+  it("a signal already aborted stops before the first chunk", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    expect(await run(scriptedProvider(() => [{ text: "a" }, { stop: "end", usage: null }]).stream(request("x", controller.signal)))).toEqual({ events: [], error: expect.objectContaining({ code: "cancelled" }) });
+  });
+
+  it("a signal aborted between steps stops before the next", async () => {
+    const controller = new AbortController();
+    const events: StreamEvent[] = [];
+    let error: unknown;
+    try {
+      for await (const event of scriptedProvider(() => [{ text: "a" }, { text: "b" }, { stop: "end", usage: null }]).stream(request("x", controller.signal))) {
+        events.push(event);
+        controller.abort();
+      }
+    } catch (e) {
+      error = e;
+    }
+    expect(events).toEqual([{ type: "text", text: "a" }]);
+    expect(error).toMatchObject({ code: "cancelled" });
+  });
+
+  it("usage can be left out", async () => {
+    expect((await run(standinProvider().stream(request("x [[nousage]]")))).events.at(-1)).toEqual({ type: "done", stop: "end", usage: null });
+  });
+
+  it("chunks never split a character made of two code units", () => {
+    expect(chunks("😀😀😀", 2)).toEqual(["😀😀", "😀"]);
+    expect(chunks("", 4)).toEqual([]);
+  });
+
+  it("a failure on an empty answer still fails", async () => {
+    expect((await run(standinProvider().stream(request("[[fail]]")))).error?.code).toBe("unavailable");
+  });
+});

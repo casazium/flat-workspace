@@ -10,8 +10,8 @@ import { askForTitle } from "./link-previews.ts";
  * Every item makes only nodes and attributes from our schema, and a test checks each against parseDoc.
  */
 /** `asks` names what the menu must ask before making the block: a web link, a page of this workspace, or files to upload. */
-export type SlashItem = { id: SlashItemId; label: string; hint: string; keywords: string[]; asks?: "url" | "page" | "file" };
-export type SlashItemId = "upload" | "text" | "h1" | "h2" | "h3" | "bullets" | "numbers" | "todo" | "toggle" | "quote" | "callout" | "code" | "divider" | "table" | "image" | "linkCard" | "pageLink";
+export type SlashItem = { id: SlashItemId; label: string; hint: string; keywords: string[]; asks?: "url" | "page" | "file" | "ai" };
+export type SlashItemId = "ai" | "upload" | "text" | "h1" | "h2" | "h3" | "bullets" | "numbers" | "todo" | "toggle" | "quote" | "callout" | "code" | "divider" | "table" | "image" | "linkCard" | "pageLink";
 
 export const SLASH_ITEMS: readonly SlashItem[] = [
   { id: "text", label: "Text", hint: "A plain paragraph", keywords: ["paragraph", "plain"] },
@@ -35,9 +35,16 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
 /** Uploading files (M4 PR 1): listed only where the editor can upload, after Image. */
 export const UPLOAD_ITEM: SlashItem = { id: "upload", label: "Upload", hint: "An image or file from your computer", keywords: ["file", "attachment", "image", "picture", "photo", "pdf"], asks: "file" };
 
+/**
+ * Asks AI about the text above (M6 PR 1), where the workspace has AI. Listed last, with only its own words to find it
+ * by, so "/" and Enter, or "/t" for Text, do what they did before AI came.
+ */
+export const AI_ITEM: SlashItem = { id: "ai", label: "Ask AI", hint: "Work on the text above with AI", keywords: ["ai", "assist"], asks: "ai" };
+
 /** Items whose label or keywords start with the query, ignoring case; the order stays fixed. */
-export function filterSlashItems(query: string, uploads = false): SlashItem[] {
-  const all = uploads ? SLASH_ITEMS.flatMap((item) => (item.id === "image" ? [item, UPLOAD_ITEM] : [item])) : SLASH_ITEMS;
+export function filterSlashItems(query: string, uploads = false, ai = false): SlashItem[] {
+  const listed = uploads ? SLASH_ITEMS.flatMap((item) => (item.id === "image" ? [item, UPLOAD_ITEM] : [item])) : SLASH_ITEMS;
+  const all = ai ? [...listed, AI_ITEM] : listed;
   const q = query.trim().toLowerCase();
   if (q === "") return [...all];
   return all.filter((item) => item.label.toLowerCase().split(/\s+/).some((word) => word.startsWith(q)) || item.label.toLowerCase().startsWith(q) || item.keywords.some((k) => k.startsWith(q)));
@@ -61,12 +68,12 @@ function trigger(state: EditorState): { from: number; to: number; query: string 
   return match === null ? null : { from: $from.start(), to: $from.pos, query: match[1]! };
 }
 
-function next(prev: SlashState, meta: SlashMeta | undefined, state: EditorState, uploads: boolean): SlashState {
+function next(prev: SlashState, meta: SlashMeta | undefined, state: EditorState, uploads: boolean, ai: boolean): SlashState {
   const found = trigger(state);
   if (found === null) return INACTIVE;
   if (meta !== undefined && "close" in meta) return { active: false, dismissedAt: found.from };
   if (!prev.active && prev.dismissedAt === found.from) return prev;
-  const items = filterSlashItems(found.query, uploads);
+  const items = filterSlashItems(found.query, uploads, ai);
   const same = prev.active && prev.from === found.from && prev.query === found.query;
   let index = same ? prev.index : 0;
   let asking = prev.active && prev.from === found.from ? prev.asking : null;
@@ -77,6 +84,14 @@ function next(prev: SlashState, meta: SlashMeta | undefined, state: EditorState,
 }
 
 export const slashState = (state: EditorState): SlashState => slashKey.getState(state) ?? INACTIVE;
+
+/** Takes the "/query" away, leaving the empty line it was typed on, and so closes the menu. */
+export function takeSlashQuery(editor: Editor): boolean {
+  const menu = slashState(editor.state);
+  if (!menu.active) return false;
+  editor.view.dispatch(editor.state.tr.delete(menu.from, menu.to));
+  return true;
+}
 
 /** Change the menu: move the highlight, highlight an item, close it, or start or stop asking for an image's URL. */
 export function setSlash(editor: Editor, meta: SlashMeta): void {
@@ -157,23 +172,29 @@ export function runSlashItem(editor: Editor, id: SlashItemId, options: { url?: s
     case "upload":
       // Files come from a picker and take a while to store: attachments.ts's uploadFromSlash makes their blocks.
       return false;
+    case "ai":
+      // The app opens its AI panel on the text above: takeSlashQuery clears the line first.
+      return false;
   }
 }
 
-/** `uploads`: list the Upload item; the app turns it on where the reader can add files. */
-export const SlashCommands = Extension.create<{ uploads: boolean }>({
+/**
+ * `uploads`: list the Upload item; the app turns it on where the reader can add files. `ai`: whether to list Ask AI,
+ * asked each time the menu changes, since whether the workspace has AI is learned after the page opens.
+ */
+export const SlashCommands = Extension.create<{ uploads: boolean; ai: () => boolean }>({
   name: "slashCommands",
-  addOptions: () => ({ uploads: false }),
+  addOptions: () => ({ uploads: false, ai: () => false }),
 
   addProseMirrorPlugins() {
     const editor = this.editor;
-    const { uploads } = this.options;
+    const { uploads, ai } = this.options;
     return [
       new Plugin<SlashState>({
         key: slashKey,
         state: {
           init: () => INACTIVE,
-          apply: (tr, prev, _old, state) => next(prev, tr.getMeta(slashKey) as SlashMeta | undefined, state, uploads),
+          apply: (tr, prev, _old, state) => next(prev, tr.getMeta(slashKey) as SlashMeta | undefined, state, uploads, ai()),
         },
         props: {
           handleKeyDown(view, event) {

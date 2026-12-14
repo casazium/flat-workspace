@@ -76,6 +76,24 @@ An owner or admin can connect their workspace to a Slack team, and people then g
 
 If Slack shows `bad_redirect_uri`, the address in the app doesn't match `PUBLIC_URL` plus `/api/slack/callback`.
 
+## AI
+
+Members can ask AI to rewrite, shorten, fix, summarize, translate or continue text they select (decisions 0077 to 0079). Each workspace's owners and admins choose where requests go: managed AI on our Anthropic account, the workspace's own Anthropic or OpenAI key, or an OpenAI-compatible endpoint they run. Every setting below is optional.
+
+- `AI_ANTHROPIC_KEY`: our Anthropic API key, from the Claude Console, for managed AI. Without it, workspaces aren't offered managed AI. Give it a spending limit in the Console too.
+- `AI_KEY_KEY`: a key to seal workspaces' own provider keys with, made with `openssl rand -base64 32` and kept with the other secrets. Without it, workspaces can't save a key of their own. Changing it later makes every saved key unreadable: admins must save theirs again.
+- `AI_WORKSPACE_MONTHLY_CAP`: the most managed AI may charge a workspace in a month, in dollars; 10 when empty. Admins may set lower caps, never higher.
+- `AI_MONTHLY_BUDGET`: the most managed AI may spend on the whole server in a month, in dollars; no limit when empty.
+- `AI_ENDPOINT_PORTS`: ports beside 443 that workspaces' own endpoints may use, separated by commas. `AI_PRIVATE_ENDPOINTS=on` lets endpoints on private addresses, and http, through: only on a self-hosted install where the private network holds nothing else.
+
+The server refuses to start with `ANTHROPIC_CUSTOM_HEADERS` or `OPENAI_CUSTOM_HEADERS` set, since the SDKs would add those headers to every workspace's requests. Workspaces made before AI arrived start with it off; new ones start with managed AI on.
+
+**Check it by hand.** The tests answer with a stand-in, so this is the only check of the real providers:
+1. As an owner, open **AI** below the page list and switch AI on. Select a sentence on a page, choose **Ask AI**, then **Improve writing**. The answer should stream in a few words at a time, not all at once; if it arrives in one piece, something between the browser and the server buffers or compresses `/api/ai/inline`. Choose **Accept**, then undo it in one step.
+2. Choose **Stop** while an answer is being written. **AI** should count one request for the month.
+3. Choose **Your own Anthropic key**, paste a key and choose **Check**: its models should be listed. Save it, ask again, then go back to **Managed by us**, which should forget the key.
+4. In Postgres, `SELECT encode(sealed_key, 'escape') FROM app.ai_setting` should show no `sk-`.
+
 ## Google sign-in
 
 Without Google settings, the sign-in screens show only the code form.

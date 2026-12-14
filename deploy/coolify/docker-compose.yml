@@ -65,6 +65,14 @@ services:
       SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:-}
       SLACK_CLIENT_SECRET: ${SLACK_CLIENT_SECRET:-}
       SLACK_TOKEN_KEY: ${SLACK_TOKEN_KEY:-}
+      # AI (M6; decisions 0077-0079): our Anthropic key for managed AI, and a key to seal workspaces' own keys with.
+      # Both optional (deploy/sign-in.md, "AI"); the server refuses ANTHROPIC_CUSTOM_HEADERS and OPENAI_CUSTOM_HEADERS.
+      AI_ANTHROPIC_KEY: ${AI_ANTHROPIC_KEY:-}
+      AI_KEY_KEY: ${AI_KEY_KEY:-}
+      AI_WORKSPACE_MONTHLY_CAP: ${AI_WORKSPACE_MONTHLY_CAP:-}
+      AI_MONTHLY_BUDGET: ${AI_MONTHLY_BUDGET:-}
+      AI_ENDPOINT_PORTS: ${AI_ENDPOINT_PORTS:-}
+      AI_PRIVATE_ENDPOINTS: ${AI_PRIVATE_ENDPOINTS:-}
       # PowerSync's storage, measured on /api/health and defragmented nightly (decision 0025).
       POWERSYNC_STORAGE_URL: postgresql://powersync_storage:${SERVICE_PASSWORD_64_POWERSYNCSTORAGE}@postgres:5432/powersync_storage
       SERVER_HOST: 0.0.0.0

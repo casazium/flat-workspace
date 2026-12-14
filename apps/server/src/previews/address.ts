@@ -10,7 +10,7 @@ import { BlockList, isIP } from "node:net";
 export const USUAL_PORTS: Readonly<Record<string, string>> = { "http:": "80", "https:": "443" };
 
 /** Names that never belong to a public server, by their last labels. */
-const LOCAL_SUFFIXES = [".internal", ".local", ".localhost", ".home.arpa", ".lan", ".intranet", ".corp", ".private"];
+export const LOCAL_SUFFIXES = [".internal", ".local", ".localhost", ".home.arpa", ".lan", ".intranet", ".corp", ".private"];
 
 // IPv4: everything except what isn't public (RFC 6890's special-purpose registry, and multicast and the reserved block).
 const refusedV4 = new BlockList();
