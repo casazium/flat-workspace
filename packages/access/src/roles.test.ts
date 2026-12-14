@@ -9,12 +9,15 @@ const ids = (ms: readonly Member[]) => ms.map((m) => m.userId).sort();
 describe("positive", () => {
   it("gives owners everything, admins all but owners and deleting the workspace, members page work, guests nothing", () => {
     const all = [...ROLE_TABLE.owner];
-    expect(all).toHaveLength(13);
+    expect(all).toHaveLength(15);
     expect(all.filter((c) => !may("admin", c))).toEqual(["manageOwners", "deleteWorkspace"]);
-    expect(all.filter((c) => may("member", c))).toEqual(["editWorkspacePages", "createTopLevel", "privateSection", "share", "createLink", "useAi"]);
+    expect(all.filter((c) => may("member", c))).toEqual(["editWorkspacePages", "createTopLevel", "privateSection", "share", "createLink", "useAi", "makeTokens"]);
     // AI is used by members and up, and managed by owners and admins (M6).
     expect(ROLES.filter((r) => may(r, "manageAi"))).toEqual(["owner", "admin"]);
     expect(ROLES.filter((r) => may(r, "useAi"))).toEqual(["owner", "admin", "member"]);
+    // API tokens: made by members and up, seen and revoked for everyone by owners and admins (M6 PR 3a).
+    expect(ROLES.filter((r) => may(r, "makeTokens"))).toEqual(["owner", "admin", "member"]);
+    expect(ROLES.filter((r) => may(r, "manageTokens"))).toEqual(["owner", "admin"]);
     expect(all.filter((c) => may("guest", c))).toEqual([]);
     expect(ROLES).toEqual(["owner", "admin", "member", "guest"]);
   });

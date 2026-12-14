@@ -51,7 +51,31 @@ export type SearchAnswer = { results: SearchResult[]; preparing: boolean };
 /** Why AI can't answer here (M6 PR 1): a guest, switched off, not set up on this server, or a key that stopped working. */
 export type AiUnavailable = "guest" | "off" | "not-set-up" | "key-broken";
 /** What a member is told about AI: whether it answers, where requests go, and their Private pages' choice. */
-export type AiStatus = { available: boolean; reason: AiUnavailable | null; where: string | null; privateAsked: boolean; privateAllowed: boolean };
+export type AiStatus = {
+  available: boolean;
+  reason: AiUnavailable | null;
+  where: string | null;
+  privateAsked: boolean;
+  privateAllowed: boolean;
+  /** Whether MCP is on in the workspace, so the person can make tokens (M6 PR 3a). */
+  mcpEnabled: boolean;
+};
+/** API tokens (M6 PR 3a, decision 0083): what a token may do, and how one is seen; never the token but once. */
+export type TokenLevel = "read" | "write" | "trash";
+export type TokenView = {
+  id: string;
+  name: string;
+  level: TokenLevel;
+  prefix: string;
+  createdAt: string;
+  expiresAt: string | null;
+  lastUsedAt: string | null;
+  expired: boolean;
+  person: { id: string; name: string | null };
+};
+export type Tokens = { mcpEnabled: boolean; mine: TokenView[]; everyone: TokenView[] | null };
+export type NewToken = { name: string; level: TokenLevel; expiresInDays: number | null };
+export type MadeToken = { token: string; view: TokenView };
 export type AiMode = "managed" | "anthropic-key" | "openai-key" | "endpoint";
 export type AiMonth = {
   month: string;
@@ -216,6 +240,9 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     /** This member's choice for their Private pages, where the workspace's own key or endpoint is used. */
     setAiPrivate: async (privateAllowed: boolean) => void (await scoped("PUT", "/api/ai/me", { privateAllowed })),
     aiSettings: () => scoped<AiSettings>("GET", "/api/ai/settings"),
+    tokens: () => scoped<Tokens>("GET", "/api/tokens"),
+    makeToken: (input: NewToken) => scoped<MadeToken>("POST", "/api/tokens", input),
+    revokeToken: async (id: string) => void (await scoped("DELETE", `/api/tokens/${encodeURIComponent(id)}`)),
     saveAiSettings: (change: AiSettingsChange) => scoped<AiSettings>("PUT", "/api/ai/settings", change),
     /** The models a key or endpoint offers, which also checks that it works; nothing is saved. */
     checkAi: async (own: AiOwn) => (await scoped<{ models: string[] }>("POST", "/api/ai/check", own)).models,

@@ -30,10 +30,14 @@ export type Capability =
   | "useAi"
   /** Switch AI and MCP, choose where AI runs and its model, set caps, and see the workspace's usage. */
   | "manageAi"
+  /** Make API tokens for themselves, for the MCP server: not guests, in M6 (question 13). */
+  | "makeTokens"
+  /** See and revoke everyone's API tokens in the workspace. */
+  | "manageTokens"
   | "deleteWorkspace";
 
-const MEMBER: readonly Capability[] = ["editWorkspacePages", "createTopLevel", "privateSection", "share", "createLink", "useAi"];
-const ADMIN: readonly Capability[] = [...MEMBER, "manageMembers", "deleteFromTrash", "switchLinks", "connectSlack", "manageAi"];
+const MEMBER: readonly Capability[] = ["editWorkspacePages", "createTopLevel", "privateSection", "share", "createLink", "useAi", "makeTokens"];
+const ADMIN: readonly Capability[] = [...MEMBER, "manageMembers", "deleteFromTrash", "switchLinks", "connectSlack", "manageAi", "manageTokens"];
 const OWNER: readonly Capability[] = [...ADMIN, "manageOwners", "deleteWorkspace"];
 
 export const ROLE_TABLE: Readonly<Record<Role, ReadonlySet<Capability>>> = {

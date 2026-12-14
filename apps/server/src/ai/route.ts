@@ -53,6 +53,8 @@ export type AiStatus = {
   /** Whether Private pages are left out unless the person allows them: true with a workspace's own key or endpoint. */
   privateAsked: boolean;
   privateAllowed: boolean;
+  /** Whether MCP is on in the workspace, so members can make tokens (M6 PR 3a); false for guests. */
+  mcpEnabled: boolean;
 };
 
 /** What owners and admins see and change. The key itself never leaves the server: only its last four characters. */
@@ -155,7 +157,7 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
   app.get("/api/ai", async (request, reply): Promise<AiStatus> => {
     const s = await deps.session(request);
     reply.header("cache-control", "no-store");
-    if (!may(s.role, "useAi")) return { available: false, reason: "guest", where: null, privateAsked: false, privateAllowed: false };
+    if (!may(s.role, "useAi")) return { available: false, reason: "guest", where: null, privateAsked: false, privateAllowed: false, mcpEnabled: false };
     const settings = await readSettings(pool, s.workspaceId);
     // A key that no longer opens (AI_KEY_KEY changed) fails every request, so it's told as broken: admins save it again.
     const reason = unavailable(settings, config) ?? (keyOpens(config, s.workspaceId, settings) ? null : "key-broken");
@@ -165,6 +167,7 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
       where: reason === null ? whereTold(settings, await workspaceName(s.workspaceId)) : null,
       privateAsked: settings.mode !== "managed",
       privateAllowed: await privateAllowed(s.userId, s.workspaceId),
+      mcpEnabled: settings.mcpEnabled,
     };
   });
 

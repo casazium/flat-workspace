@@ -10,7 +10,7 @@ import { AI_PATH, Workspace } from "./Workspace.tsx";
 afterEach(cleanup);
 
 const as = (role: Account["workspaces"][number]["role"]): Account => ({ ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role }] });
-const ON: AiStatus = { available: true, reason: null, where: "Answers by Claude, through Studio's managed AI", privateAsked: false, privateAllowed: false };
+const ON: AiStatus = { available: true, reason: null, where: "Answers by Claude, through Studio's managed AI", privateAsked: false, privateAllowed: false, mcpEnabled: false };
 const SETTINGS: AiSettings = {
   aiEnabled: true,
   mcpEnabled: false,

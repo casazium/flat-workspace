@@ -139,7 +139,10 @@ describe("positive", () => {
     const res = await member.call("GET", "/api/ai");
     expect(res.statusCode).toBe(200);
     expect(res.headers["cache-control"]).toBe("no-store");
-    expect(res.json()).toEqual({ available: true, reason: null, where: "Answers by Claude, through Acme's managed AI", privateAsked: false, privateAllowed: false });
+    expect(res.json()).toEqual({ available: true, reason: null, where: "Answers by Claude, through Acme's managed AI", privateAsked: false, privateAllowed: false, mcpEnabled: false });
+    // Whether MCP is on, so members see the Tokens screen (M6 PR 3a).
+    await pool.query("INSERT INTO app.ai_setting (workspace_id, mcp_enabled) VALUES ($1, true)", [WS]);
+    expect((await member.call("GET", "/api/ai")).json().mcpEnabled).toBe(true);
   });
 
   it("streams an inline answer line by line, then settles it at its cost plus 10%", async () => {
@@ -237,7 +240,9 @@ describe("positive", () => {
 
 describe("negative", () => {
   it("guests have no AI", async () => {
-    expect((await guest.call("GET", "/api/ai")).json()).toEqual({ available: false, reason: "guest", where: null, privateAsked: false, privateAllowed: false });
+    // A guest isn't told MCP is on: they can't have tokens.
+    await pool.query("INSERT INTO app.ai_setting (workspace_id, mcp_enabled) VALUES ($1, true)", [WS]);
+    expect((await guest.call("GET", "/api/ai")).json()).toEqual({ available: false, reason: "guest", where: null, privateAsked: false, privateAllowed: false, mcpEnabled: false });
     const res = await guest.call("POST", "/api/ai/inline", inline());
     expect([res.statusCode, res.json().code]).toEqual([403, "guest"]);
     expect((await guest.call("PUT", "/api/ai/me", { privateAllowed: true })).statusCode).toBe(403);

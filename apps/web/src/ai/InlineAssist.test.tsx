@@ -23,7 +23,7 @@ function editorOf(...texts: string[]) {
   editors.push(editor);
   return editor;
 }
-const ON: AiStatus = { available: true, reason: null, where: "Answers by Claude, through Studio's managed AI", privateAsked: false, privateAllowed: false };
+const ON: AiStatus = { available: true, reason: null, where: "Answers by Claude, through Studio's managed AI", privateAsked: false, privateAllowed: false, mcpEnabled: false };
 
 /** A provider that answers with `lines`, recording what it was asked; `hold` keeps the answer open until released. */
 function answering(lines: InlineLine[], hold = false) {
