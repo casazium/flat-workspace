@@ -180,6 +180,8 @@ test.describe("edge cases", () => {
       .not.toBe("");
     await addBoard(a.page);
     await a.page.setViewportSize({ width: 390, height: 844 });
+    // The app lays itself out for a phone a moment after the window narrows (the phone bar, its Pages button): measure after.
+    await expect(a.page.getByRole("button", { name: /^Pages/ })).toBeVisible();
     // Third has no Status; Doing is the next column, partly on screen beside it.
     await expect(column(a.page, "No value").locator(".card")).toHaveText([/Third/]);
     const doing = (await column(a.page, "Doing").boundingBox())!;

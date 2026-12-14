@@ -480,7 +480,9 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
   .main { min-width: 0; padding: 0 16px 64px; padding-bottom: max(64px, env(safe-area-inset-bottom)); }
   .import-table { overflow-x: auto; }
   .import-table select, .import-destination select { max-width: 100%; }
-  .sidebar.drawer {
+  /* .sidebar, not .sidebar.drawer: the stylesheet goes to one column the moment the window narrows, before the app
+     re-renders and adds .drawer, and the list mustn't push the page down meanwhile (a turned phone's jump). */
+  .sidebar {
     position: fixed; inset: 0 auto 0 0; z-index: 30; box-sizing: border-box; width: min(320px, 86vw);
     overflow-y: auto; overscroll-behavior: contain; background: var(--paper); border-right: 1px solid var(--line);
     padding-top: max(16px, env(safe-area-inset-top)); padding-bottom: max(16px, env(safe-area-inset-bottom));
@@ -526,7 +528,7 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
   .slash-menu li { min-height: 44px; align-content: center; }
 }
 @media (max-width: 720px) and (prefers-reduced-motion: reduce) {
-  .sidebar.drawer, .sidebar.drawer.open { transition: none; }
+  .sidebar, .sidebar.drawer.open { transition: none; }
 }
 /* Touched with a finger, on a phone or any touch screen (a phone turned past 720 px too): 44 px at least, and the
    buttons hidden until hovered are always there. */
