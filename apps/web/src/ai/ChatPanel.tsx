@@ -1,0 +1,461 @@
+import { MAX_MESSAGE } from "@workspace/ai/prompts";
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import type { AiStatus, ApplyRequest, ChatLine, ChatMessage, ChatProposal, ChatRequest } from "../workspace/api.ts";
+
+/**
+ * Chat (M6 PR 2c; docs/design/m6-ai-mcp.md, "Chat"; decision 0082). The person asks about the workspace; the answer
+ * streams in with the pages it read. A change the model wants is shown as a proposal and made only when the person
+ * clicks Apply, as their own change, then. The conversation lives here, in this tab: the server keeps none of it.
+ */
+export type ChatPanelProps = {
+  /**
+   * Closed but kept: the conversation and its proposals stay for when it opens again (on a phone the page is out of
+   * reach behind the panel, so a person closes it to look, then comes back to Apply).
+   */
+  hidden?: boolean;
+  /** What the server says about AI here; null while it hasn't said. */
+  status: AiStatus | null;
+  online: boolean;
+  /** The page open beside the chat, sent with each question; null where none is. */
+  pageId: string | null;
+  /** Whether that page is one of the reader's own Private pages. */
+  privatePage: boolean;
+  /** A sheet over the screen, on a phone, rather than a panel beside the page. */
+  narrow: boolean;
+  ask: (request: ChatRequest, signal: AbortSignal, onLine: (line: ChatLine) => void) => Promise<void>;
+  apply: (request: ApplyRequest) => Promise<Record<string, string>>;
+  allowPrivate: () => Promise<void>;
+  /** A page's address, for links to it. */
+  pageHref: (pageId: string) => string;
+  onOpenPage: (pageId: string) => void;
+  onClose: () => void;
+  /** Asks the server about AI again: an answer was refused because AI was turned off or its key stopped working. */
+  onStale?: () => void;
+};
+
+/** The earlier conversation the server takes: at most this many messages and characters, the latest kept. */
+export const MAX_SENT_MESSAGES = 60;
+export const MAX_SENT_CHARS = 200_000;
+/** One earlier answer as sent back, at most (the server takes twice a question's length). */
+const MAX_SENT_ANSWER = MAX_MESSAGE * 2;
+
+/** Refusals that mean what the app was told about AI here is out of date. */
+const STALE = new Set(["off", "not-set-up", "key-broken", "key", "private"]);
+const STEP: Record<string, string> = {
+  search: "Searching the workspace",
+  list_pages: "Looking through pages",
+  get_page: "Reading a page",
+  get_database: "Reading a database",
+  get_rows: "Reading rows",
+};
+const UNAVAILABLE: Record<string, string> = {
+  guest: "Guests can't use AI in this workspace.",
+  off: "AI is off in this workspace.",
+  "not-set-up": "AI isn't set up on this server.",
+  "key-broken": "The workspace's AI key stopped working: an admin must save a new one.",
+};
+
+type ProposalState = "open" | "applying" | "applied" | "discarded" | "changed" | "failed";
+type Proposed = { proposal: ChatProposal; state: ProposalState; key: string; problem: string | null; made: string | null };
+type Answer = { role: "assistant"; text: string; step: string | null; cites: Array<{ pageId: string; title: string }>; proposals: Proposed[]; problem: string | null; done: boolean };
+type Entry = { role: "user"; text: string } | Answer;
+
+const newId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
+const messageOf = (e: unknown): string => ((e as { status?: number }).status === 0 ? "Chat needs a connection. Try again once you're online." : e instanceof Error ? e.message : String(e));
+
+/** The conversation as the server takes it back: words only, the latest that fit. */
+export function sentMessages(entries: readonly Entry[]): ChatMessage[] {
+  const all = entries.flatMap((e, i): ChatMessage[] => {
+    // A question whose answer came to nothing (refused, stopped, lost) is left out: asked again, it isn't sent twice.
+    const next = entries[i + 1];
+    if (e.role === "user" && next?.role === "assistant" && next.text.trim() === "") return [];
+    const text = e.role === "user" ? e.text : e.text.slice(0, MAX_SENT_ANSWER);
+    return text.trim() === "" ? [] : [{ role: e.role, text }];
+  });
+  const kept: ChatMessage[] = [];
+  let chars = 0;
+  for (let i = all.length - 1; i >= 0 && kept.length < MAX_SENT_MESSAGES; i--) {
+    chars += all[i]!.text.length;
+    if (chars > MAX_SENT_CHARS) break;
+    kept.unshift(all[i]!);
+  }
+  // The server takes a conversation that ends with the person; one that starts with an answer is read as earlier.
+  return kept;
+}
+
+/** The answer's words, with links to pages it cites as links in the app. */
+export function withLinks(text: string, pageHref: (pageId: string) => string, open: (pageId: string) => void): ReactNode[] {
+  const out: ReactNode[] = [];
+  const link = /\[([^\]\n]{1,500})\]\(fw-page:([A-Za-z0-9_-]{1,64})\)/g;
+  let last = 0;
+  for (const m of text.matchAll(link)) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    const pageId = m[2]!;
+    out.push(
+      <a
+        key={`${m.index}`}
+        href={pageHref(pageId)}
+        onClick={(e) => {
+          e.preventDefault();
+          open(pageId);
+        }}
+      >
+        {m[1]}
+      </a>,
+    );
+    last = m.index + m[0].length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
+/** What a proposal does, in a line. */
+export function proposalTitle(p: ChatProposal): string {
+  const v = p.preview;
+  if (p.tool === "edit_page" && "page" in v) return v.removed === null ? `Add to “${v.page.title || "Untitled"}”` : `Change “${v.page.title || "Untitled"}”`;
+  if (p.tool === "create_page" && "parent" in v) {
+    const where = v.parent !== null ? ` in “${v.parent.title || "Untitled"}”` : v.private ? " in your Private pages" : " at the top of the workspace";
+    return `New page “${v.title || "Untitled"}”${where}`;
+  }
+  if ("database" in v) return v.row === null ? `New row in “${v.database.title || "Untitled"}”` : `Change “${v.row.title || "Untitled"}” in “${v.database.title || "Untitled"}”`;
+  return "A change";
+}
+
+/** Where an applied proposal's change can be seen. */
+const madeAt = (p: ChatProposal, result: Record<string, string>): string | null => result["pageId"] ?? result["rowId"] ?? ("page" in p.preview ? p.preview.page.id : null);
+
+export function ChatPanel({ hidden = false, status, online, pageId, privatePage, narrow, ask, apply, allowPrivate, pageHref, onOpenPage, onClose, onStale }: ChatPanelProps) {
+  const [chatId, setChatId] = useState(() => newId("chat"));
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [allowing, setAllowing] = useState(false);
+  const [allowProblem, setAllowProblem] = useState<string | null>(null);
+  const controller = useRef<AbortController | null>(null);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const log = useRef<HTMLDivElement>(null);
+  /** Whether the log follows the answer: it does until the person scrolls up to read, and again once back at the end. */
+  const following = useRef(true);
+  // Braces: an effect's value is its cleanup, and newer browsers' scrollIntoView returns a promise.
+  useEffect(() => {
+    if (!hidden) input.current?.focus();
+  }, [hidden]);
+  useEffect(() => () => controller.current?.abort(), []);
+  useEffect(() => {
+    const el = log.current;
+    if (el !== null && following.current) el.scrollTop = el.scrollHeight;
+  }, [entries]);
+
+  const available = status?.available === true && online;
+  /** A Private page goes with the question only where the person allowed it, or the workspace's own AI isn't used. */
+  const consentNeeded = privatePage && status?.privateAsked === true && !status.privateAllowed;
+  const sentPage = consentNeeded ? null : pageId;
+
+  /** Changes the answer being written: always the last entry. */
+  const update = (change: (a: Answer) => Answer) =>
+    setEntries((list) => {
+      const last = list.at(-1);
+      return last === undefined || last.role !== "assistant" ? list : [...list.slice(0, -1), change(last)];
+    });
+
+  async function send(text: string) {
+    const words = text.trim();
+    if (words === "" || busy || !available) return;
+    const asked: Entry[] = [...entries, { role: "user", text: words }];
+    setEntries([...asked, { role: "assistant", text: "", step: null, cites: [], proposals: [], problem: null, done: false }]);
+    setDraft("");
+    setBusy(true);
+    const abort = new AbortController();
+    controller.current = abort;
+    following.current = true;
+    // Where this round's words began: a restart drops what came since. A round ends where the model used a tool, and
+    // the next round's words start a paragraph of their own.
+    let round = 0;
+    let between = false;
+    let heard = false;
+    let text_ = "";
+    try {
+      await ask({ chatId, pageId: sentPage, messages: sentMessages(asked) }, abort.signal, (line) => {
+        heard = true;
+        if (line.type !== "text" && line.type !== "restart" && !between) {
+          round = text_.length;
+          between = true;
+        }
+        if (line.type === "text") {
+          if (between && text_.trim() !== "" && !/\s$/.test(text_)) text_ += "\n\n";
+          between = false;
+          text_ += line.text;
+          update((a) => ({ ...a, text: text_, step: null }));
+        } else if (line.type === "restart") {
+          // The round's words start again, a paragraph of their own as before.
+          text_ = text_.slice(0, round);
+          between = true;
+          update((a) => ({ ...a, text: text_ }));
+        } else if (line.type === "step") {
+          update((a) => ({ ...a, step: STEP[line.tool] ?? "Preparing a change" }));
+        } else if (line.type === "cite") {
+          update((a) => (a.cites.some((c) => c.pageId === line.pageId) ? a : { ...a, cites: [...a.cites, { pageId: line.pageId, title: line.title }] }));
+        } else if (line.type === "proposal") {
+          update((a) => ({ ...a, proposals: [...a.proposals, { proposal: line.proposal, state: "open", key: newId("apply"), problem: null, made: null }] }));
+        } else if (line.type === "error") {
+          if (STALE.has(line.code)) onStale?.();
+          update((a) => ({ ...a, problem: line.message, step: null }));
+        } else {
+          update((a) => ({ ...a, step: null, problem: line.stop === "limit" ? (a.problem ?? "The answer reached its length limit.") : line.stop === "refusal" ? (a.problem ?? "The model declined to answer that.") : a.problem }));
+        }
+      });
+    } catch (e) {
+      if (!abort.signal.aborted && STALE.has((e as { code?: string }).code ?? "")) onStale?.();
+      // Refused before the answer began: the question goes back in the box, to send again as it was.
+      if (!heard && !abort.signal.aborted) setDraft((d) => (d === "" ? words : d));
+      update((a) => ({ ...a, problem: abort.signal.aborted ? "Stopped." : messageOf(e), step: null }));
+    } finally {
+      update((a) => ({ ...a, done: true, step: null }));
+      setBusy(false);
+      controller.current = null;
+    }
+  }
+
+  const setProposal = (id: string, change: Partial<Proposed>) =>
+    setEntries((list) => list.map((e) => (e.role !== "assistant" ? e : { ...e, proposals: e.proposals.map((p) => (p.proposal.id === id ? { ...p, ...change } : p)) })));
+
+  async function applyOne(p: Proposed) {
+    setProposal(p.proposal.id, { state: "applying", problem: null });
+    try {
+      // The same key on every try: a retry after a lost answer makes the change once.
+      const result = await apply({ chatId, tool: p.proposal.tool, input: p.proposal.input, idempotencyKey: p.key });
+      setProposal(p.proposal.id, { state: "applied", made: madeAt(p.proposal, result) });
+    } catch (e) {
+      const status_ = (e as { status?: number }).status;
+      if (status_ === 409) setProposal(p.proposal.id, { state: "changed" });
+      else setProposal(p.proposal.id, { state: "failed", problem: messageOf(e) });
+    }
+  }
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    void send(draft);
+  };
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      void send(draft);
+    }
+  };
+  const applying = entries.some((e) => e.role === "assistant" && e.proposals.some((p) => p.state === "applying"));
+  const fresh = () => {
+    setEntries([]);
+    setChatId(newId("chat"));
+    input.current?.focus();
+  };
+
+  let notice: ReactNode = null;
+  if (status === null) notice = <p role="status">Checking AI…</p>;
+  else if (!status.available) notice = <p role="status">{UNAVAILABLE[status.reason ?? "off"] ?? UNAVAILABLE["off"]}</p>;
+  else if (!online) notice = <p role="status">Chat needs a connection. Try again once you're online.</p>;
+
+  return (
+    <aside
+      className={narrow ? "chat-panel sheet" : "chat-panel"}
+      hidden={hidden}
+      aria-label="Chat"
+      {...(narrow ? { role: "dialog", "aria-modal": true } : {})}
+      onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.defaultPrevented && !e.nativeEvent.isComposing) {
+          if (busy) controller.current?.abort();
+          else onClose();
+        }
+      }}
+    >
+      <header>
+        <h2>Chat</h2>
+        <button type="button" className="link" onClick={fresh} disabled={busy || applying || entries.length === 0}>
+          New chat
+        </button>
+        <button type="button" className="link" aria-label="Close chat" onClick={onClose}>
+          Close
+        </button>
+      </header>
+      <div
+        className="chat-log"
+        aria-live="polite"
+        ref={log}
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+      >
+        {entries.length === 0 ? <p className="hint">Ask about your pages and databases, or ask for a change. Changes are only proposed: nothing changes until you apply it.</p> : null}
+        {entries.map((entry, i) =>
+          entry.role === "user" ? (
+            <p key={i} className="chat-you">
+              <span className="visually-hidden">You: </span>
+              {entry.text}
+            </p>
+          ) : (
+            <div key={i} className="chat-answer" aria-busy={!entry.done}>
+              {entry.text === "" ? null : <p className="chat-text">{withLinks(entry.text, pageHref, onOpenPage)}</p>}
+              {entry.step === null ? null : <p className="hint chat-step">{entry.step}…</p>}
+              {entry.cites.length === 0 ? null : (
+                <p className="chat-cites">
+                  Read:{" "}
+                  {entry.cites.map((c, j) => (
+                    <span key={c.pageId}>
+                      {j === 0 ? null : ", "}
+                      <a
+                        href={pageHref(c.pageId)}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          onOpenPage(c.pageId);
+                        }}
+                      >
+                        {c.title.trim() === "" ? "Untitled" : c.title}
+                      </a>
+                    </span>
+                  ))}
+                </p>
+              )}
+              {entry.proposals.map((p) => (
+                <ProposalCard key={p.proposal.id} p={p} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onAgain={() => void send("The page changed before I could apply your change. Read it again and propose the change again.")} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
+              ))}
+              {entry.problem === null ? null : (
+                <p className="problem" role="alert">
+                  {entry.problem}
+                </p>
+              )}
+            </div>
+          ),
+        )}
+      </div>
+      {notice}
+      {consentNeeded && available ? (
+        <div className="chat-private">
+          <p>This is one of your Private pages. Your workspace's admins chose where AI requests go, so it isn't sent with your questions unless you allow it.</p>
+          <button
+            type="button"
+            disabled={allowing}
+            onClick={() => {
+              setAllowing(true);
+              setAllowProblem(null);
+              allowPrivate().then(
+                () => setAllowing(false),
+                (e: unknown) => {
+                  setAllowing(false);
+                  setAllowProblem(messageOf(e));
+                },
+              );
+            }}
+          >
+            Allow AI on my Private pages
+          </button>
+          {allowProblem === null ? null : (
+            <p className="problem" role="alert">
+              {allowProblem}
+            </p>
+          )}
+        </div>
+      ) : null}
+      <form onSubmit={submit}>
+        <textarea
+          ref={input}
+          aria-label="Message"
+          placeholder="Ask about your workspace…"
+          value={draft}
+          maxLength={MAX_MESSAGE}
+          rows={3}
+          disabled={!available}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={onKey}
+        />
+        <div className="actions">
+          {busy ? (
+            <button type="button" onClick={() => controller.current?.abort()}>
+              Stop
+            </button>
+          ) : (
+            <button type="submit" disabled={!available || draft.trim() === ""}>
+              Send
+            </button>
+          )}
+        </div>
+      </form>
+      {status?.where === null || status?.where === undefined ? null : <p className="hint ai-where">{status.where}</p>}
+    </aside>
+  );
+}
+
+type CardProps = { p: Proposed; busy: boolean; onApply: () => void; onDiscard: () => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
+
+function ProposalCard({ p, busy, onApply, onDiscard, onAgain, pageHref, onOpenPage }: CardProps) {
+  const v = p.proposal.preview;
+  const title = proposalTitle(p.proposal);
+  return (
+    <section className={`proposal ${p.state}`} aria-label={`Proposed: ${title}`}>
+      <h3>{title}</h3>
+      {"removed" in v && v.removed !== null ? (
+        <>
+          <p className="hint">Takes out</p>
+          <pre className="removed">{v.removed}</pre>
+          <p className="hint">Puts in</p>
+        </>
+      ) : null}
+      {"markdown" in v && v.markdown !== "" ? <pre>{v.markdown}</pre> : null}
+      {"cells" in v ? (
+        <dl>
+          {v.title === null ? null : (
+            <div>
+              <dt>Title</dt>
+              <dd>{v.title}</dd>
+            </div>
+          )}
+          {v.cells.map((c) => (
+            <div key={c.propertyId}>
+              <dt>{c.name}</dt>
+              <dd>{c.shown}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {p.state === "open" || p.state === "failed" || p.state === "applying" ? (
+        <div className="actions">
+          <button type="button" onClick={onApply} disabled={p.state === "applying"}>
+            {p.state === "applying" ? "Applying…" : "Apply"}
+          </button>
+          <button type="button" className="link" onClick={onDiscard} disabled={p.state === "applying"}>
+            Discard
+          </button>
+        </div>
+      ) : null}
+      {p.state === "applied" ? (
+        <p role="status">
+          Applied.{" "}
+          {p.made === null ? null : (
+            <a
+              href={pageHref(p.made)}
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenPage(p.made!);
+              }}
+            >
+              Open it
+            </a>
+          )}
+        </p>
+      ) : null}
+      {p.state === "discarded" ? <p role="status">Discarded.</p> : null}
+      {p.state === "changed" ? (
+        <p role="alert">
+          The page changed since this was proposed, so nothing was changed.{" "}
+          <button type="button" className="link" onClick={onAgain} disabled={busy}>
+            Ask again
+          </button>
+        </p>
+      ) : null}
+      {p.problem === null ? null : (
+        <p className="problem" role="alert">
+          {p.problem}
+        </p>
+      )}
+    </section>
+  );
+}

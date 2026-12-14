@@ -156,7 +156,7 @@ describe("positive", () => {
     const cost = costOf([{ model: "claude-opus-5-5", input: 300, output: 50, cacheRead: 0, cacheWrite: 0 }])!;
     expect(await lastUsage()).toMatchObject({ state: "settled", mode: "managed", model: "claude-opus-5-5", feature: "inline", charged: managedCharge(cost), cost });
     expect(asked[0]).toMatchObject({ model: "claude-opus-5-5", maxTokens: 4000, effort: "low" });
-    expect(asked[0]!.turns[0]!.text).toContain("<selection>Teh fox.</selection>");
+    expect((asked[0]!.turns[0] as { text: string }).text).toContain("<selection>Teh fox.</selection>");
     expect(made).toEqual([{ mode: "managed", key: null, endpointUrl: null }]);
   });
 

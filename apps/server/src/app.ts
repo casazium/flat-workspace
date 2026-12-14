@@ -30,6 +30,7 @@ import { fetchTitle } from "./previews/fetch.ts";
 import { PreviewError, registerPreviews, type PreviewDeps } from "./previews/route.ts";
 import { AiRefusal } from "./ai/meter.ts";
 import { registerAi, type AiRouteDeps } from "./ai/route.ts";
+import { registerChat, type ChatDeps } from "./ai/chat.ts";
 import { registerSearch, SearchError } from "./search/route.ts";
 import { TemplateRequestError } from "./templates/copy.ts";
 import { registerTemplates } from "./templates/route.ts";
@@ -69,8 +70,8 @@ export type AppOptions = {
   attachmentLimits?: { maxBytes: number; quotaBytes: number };
   /** Import jobs' uploads (M4 PR 2), beside the attachments; null answers the import routes with 503. */
   imports?: { raw: RawFiles; runner: ImportRunner | null } | null;
-  /** Page bodies through apps/sync, for restoring a version (M5 PR 4); null answers restores with 503. */
-  bodies?: Pick<Bodies, "restore"> | null;
+  /** Page bodies through apps/sync: restoring a version (M5 PR 4) and chat's reads and changes (M6); null answers those with 503. */
+  bodies?: Pick<Bodies, "restore" | "read" | "edit"> | null;
   /** Slack (M5 PR 5); null answers its routes with 503, and the members screen leaves it out. */
   slack?: SlackService | null;
   /** How many searches each person may make (M1b PR 2); 60 a minute unless a test says otherwise. */
@@ -80,11 +81,11 @@ export type AppOptions = {
   /** Link cards' titles (M1b PR 3): off with LINK_PREVIEWS=off; tests give their own fetch and timing. */
   linkPreviews?: Pick<PreviewDeps, "enabled" | "fetch" | "answerMs" | "maxAtOnce">;
   /** AI (M6 PR 1): the server's AI settings; tests give their own provider and clock. Off unless configured. */
-  ai?: Pick<AiRouteDeps, "config" | "providerFor" | "now">;
+  ai?: Pick<AiRouteDeps, "config" | "providerFor" | "now"> & Pick<ChatDeps, "answerMs">;
 };
 
 /** AI with nothing configured: managed AI off, no own keys, the default cap. */
-export const AI_OFF: AiRouteDeps["config"] = { managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, endpointPorts: [], privateEndpoints: false, standin: false };
+export const AI_OFF: AiRouteDeps["config"] = { managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, personDayMicros: 5_000_000, answerMicros: 500_000, endpointPorts: [], privateEndpoints: false, standin: false };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
 /**
@@ -487,6 +488,8 @@ export function buildApp({
   /** Connecting a workspace to Slack (M5 PR 5; decision 0069). */
   registerSlack(app, { pool, slack, publicUrl, secret: authSecret, account: accountOf, session });
   registerAi(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), ...ai });
+  // Chat reads and changes page text through the page service, as the person; without it those tools say so.
+  registerChat(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), bodies: bodies ?? undefined, ...ai });
 
   /** The unsubscribe link in notification emails (M5 PR 3; decision 0067): no session, only its own signed token. */
   registerUnsubscribe(app, { pool, secret: authSecret });

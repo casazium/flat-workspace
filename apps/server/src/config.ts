@@ -28,6 +28,10 @@ export type AiConfig = {
   keyKey: Buffer | null;
   workspaceCapMicros: number;
   budgetMicros: number | null;
+  /** What one person may spend on managed AI in a UTC day, across workspaces (AI_PERSON_DAILY_CAP). */
+  personDayMicros: number;
+  /** What one chat answer may cost before it stops asking the model again (AI_CHAT_ANSWER_CAP). */
+  answerMicros: number;
   endpointPorts: number[];
   privateEndpoints: boolean;
   standin: boolean;
@@ -84,6 +88,9 @@ export const DEFAULT_SYNC_URL = "ws://127.0.0.1:4322";
 export const DEFAULT_NOTIFICATION_MAIL_EVERY_S = 60;
 /** Managed AI's monthly cap per workspace, in dollars, until whoever runs the server sets AI_WORKSPACE_MONTHLY_CAP. */
 export const DEFAULT_AI_WORKSPACE_CAP = 10;
+/** Managed AI's daily limit per person, and chat's limit per answer, in dollars (M6 question 7). */
+export const DEFAULT_AI_PERSON_DAILY_CAP = 5;
+export const DEFAULT_AI_CHAT_ANSWER_CAP = 0.5;
 
 export function readConfig(env: Record<string, string | undefined>): Config {
   const production = env["NODE_ENV"] === "production";
@@ -217,6 +224,8 @@ function readAi(env: Record<string, string | undefined>, production: boolean): A
     keyKey,
     workspaceCapMicros: dollars("AI_WORKSPACE_MONTHLY_CAP", capText),
     budgetMicros: budgetText === null ? null : dollars("AI_MONTHLY_BUDGET", budgetText),
+    personDayMicros: dollars("AI_PERSON_DAILY_CAP", env["AI_PERSON_DAILY_CAP"] || String(DEFAULT_AI_PERSON_DAILY_CAP)),
+    answerMicros: dollars("AI_CHAT_ANSWER_CAP", env["AI_CHAT_ANSWER_CAP"] || String(DEFAULT_AI_CHAT_ANSWER_CAP)),
     endpointPorts: [...new Set(endpointPorts.map(Number))].filter((p) => p !== 443).sort((a, b) => a - b),
     privateEndpoints: onOff("AI_PRIVATE_ENDPOINTS"),
     standin,

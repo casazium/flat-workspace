@@ -14,7 +14,7 @@ export const RESERVATION_MINUTES = 10;
 export const PER_MINUTE = 30;
 export const KEEP_MONTHS = 13;
 
-export type AiRefusalCode = "off" | "not-set-up" | "key-broken" | "guest" | "rate" | "cap" | "person-cap" | "budget" | "private" | "page" | "input";
+export type AiRefusalCode = "off" | "not-set-up" | "key-broken" | "guest" | "rate" | "cap" | "person-cap" | "day-cap" | "budget" | "private" | "page" | "input" | "answer-cap";
 
 /** A refusal the person is told about: its status, a code the app words, and what to say. */
 export class AiRefusal extends Error {
@@ -52,6 +52,11 @@ export type ReserveInput = {
   readonly personCapMicros: number | null;
   /** Every workspace together, this month, or null for none; only managed AI counts towards it. */
   readonly budgetMicros: number | null;
+  /**
+   * What one person may spend on managed AI in a UTC day, across their workspaces (question 7: $5), or null, or left
+   * out, for none. Counted like the other limits, reservations included, so it holds before the money is spent.
+   */
+  readonly personDayMicros?: number | null;
   readonly now: Date;
 };
 
@@ -93,6 +98,17 @@ export async function reserve(pool: pg.Pool, input: ReserveInput): Promise<strin
     if (input.capMicros !== null && workspaceSpent + input.reservedMicros > input.capMicros) throw new AiRefusal(429, "cap", "this workspace has reached its AI limit for the month");
     if (serverCap !== null && managedSpent + input.reservedMicros > serverCap) throw new AiRefusal(429, "cap", "this workspace has reached its AI limit for the month");
     if (input.personCapMicros !== null && personSpent + input.reservedMicros > input.personCapMicros) throw new AiRefusal(429, "person-cap", "you have reached your AI limit in this workspace for the month");
+    const dayCap = input.personDayMicros ?? null;
+    if (input.mode === "managed" && dayCap !== null) {
+      // Every workspace's managed AI: the server pays for all of it. The person's lock is held, so their requests
+      // elsewhere wait for this one.
+      const today = await client.query<{ spent: string }>(
+        `SELECT coalesce(sum(coalesce(charged_micros, reserved_micros)), 0)::text AS spent FROM app.ai_usage
+          WHERE user_id = $1 AND mode = 'managed' AND started_at >= date_trunc('day', $2::timestamptz AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'`,
+        [input.userId, input.now],
+      );
+      if (Number(today.rows[0]!.spent) + input.reservedMicros > dayCap) throw new AiRefusal(429, "day-cap", "you have reached today's AI limit: it starts again at midnight UTC");
+    }
     if (input.mode === "managed") {
       if (input.budgetMicros !== null && input.reservedMicros > input.budgetMicros) throw new AiRefusal(503, "budget", "AI is busy on this server: try again later");
       const total = await client.query(
@@ -170,6 +186,7 @@ export async function chargeReserved(pool: pg.Pool, id: string, now: Date, usage
 export async function sweep(pool: pg.Pool, now: Date): Promise<{ charged: number; deleted: number }> {
   const charged = await chargeStale(pool, now, null);
   const { rowCount } = await pool.query("DELETE FROM app.ai_usage WHERE started_at < $1::timestamptz - make_interval(months => $2)", [now, KEEP_MONTHS]);
+  await pool.query("DELETE FROM app.ai_notice WHERE month < date_trunc('month', $1::timestamptz AT TIME ZONE 'UTC') - make_interval(months => $2)", [now, KEEP_MONTHS]);
   await pool.query("DELETE FROM app.ai_month_total WHERE month < date_trunc('month', $1::timestamptz AT TIME ZONE 'UTC') - make_interval(months => $2)", [now, KEEP_MONTHS]);
   return { charged, deleted: rowCount ?? 0 };
 }
@@ -240,4 +257,68 @@ export async function monthCsv(pool: pg.Pool, workspaceId: string, month: string
     );
   }
   return `${lines.join("\n")}\n`;
+}
+
+export type NoticeInput = {
+  readonly workspaceId: string;
+  readonly now: Date;
+  /** The admins' monthly limit, counting every mode, or null for none. */
+  readonly capMicros: number | null;
+  /** The server's monthly limit for the workspace's managed AI, counting managed requests only, or null. */
+  readonly serverCapMicros: number | null;
+  /** A request was just refused for the workspace's limit: it is reached, whatever the sums say. */
+  readonly refused?: boolean;
+};
+
+/** The levels a workspace's owners and admins are told of. */
+export const NOTICE_PERCENTS = [80, 100] as const;
+
+/**
+ * Tells a workspace's owners and admins, in their inbox, when its AI has used 80% of the month's limit, and again when
+ * it has used all of it (docs/design/m6-ai-mcp.md, "Metering and caps"). Each level goes out once a month, however many
+ * requests cross it together: `app.ai_notice` records it in the transaction that tells them. Jumping past both at once
+ * sends only the 100% one. Returns the level told, or null.
+ */
+export async function noticeLimits(pool: pg.Pool, input: NoticeInput): Promise<80 | 100 | null> {
+  if (input.capMicros === null && input.serverCapMicros === null) return null;
+  const month = monthOf(input.now);
+  // What was spent: requests still running hold a reservation, which isn't spending yet (they often settle far below
+  // it), so a burst of them neither crosses a level early nor makes a refusal look like the month's end.
+  const { rows } = await pool.query<{ workspace: string; managed: string; running: boolean }>(
+    `SELECT coalesce(sum(charged_micros) FILTER (WHERE state <> 'reserved'), 0)::text AS workspace,
+            coalesce(sum(charged_micros) FILTER (WHERE state <> 'reserved' AND mode = 'managed'), 0)::text AS managed,
+            bool_or(state = 'reserved') IS TRUE AS running
+       FROM app.ai_usage WHERE workspace_id = $1 AND month = $2`,
+    [input.workspaceId, month],
+  );
+  // Used, as a share of each limit; the nearer limit decides. A limit of nothing is used up by anything at all.
+  const share = (spent: number, cap: number | null) => (cap === null ? 0 : cap === 0 ? (spent > 0 ? 1 : 0) : spent / cap);
+  const used = Math.max(share(Number(rows[0]!.workspace), input.capMicros), share(Number(rows[0]!.managed), input.serverCapMicros));
+  // A refusal with nothing else running means not even one more request fits this month: that is the limit reached.
+  const level = (input.refused === true && !rows[0]!.running) || used >= 1 ? 100 : used >= 0.8 ? 80 : null;
+  if (level === null) return null;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const told = await client.query<{ percent: number }>(
+      "INSERT INTO app.ai_notice (workspace_id, month, percent, at) SELECT $1, $2, p, $4 FROM unnest($3::smallint[]) AS p ON CONFLICT DO NOTHING RETURNING percent",
+      [input.workspaceId, month, level === 100 ? [80, 100] : [80], input.now],
+    );
+    const sent = told.rows.some((r) => r.percent === level);
+    if (sent) {
+      await client.query(
+        `INSERT INTO app.notification (user_id, workspace_id, page_id, kind, excerpt, created_at)
+           SELECT user_id, workspace_id, NULL, 'ai_limit', $2, $3 FROM app.workspace_member
+            WHERE workspace_id = $1 AND removed_at IS NULL AND role IN ('owner', 'admin')`,
+        [input.workspaceId, String(level), input.now],
+      );
+    }
+    await client.query("COMMIT");
+    return sent ? level : null;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
 }

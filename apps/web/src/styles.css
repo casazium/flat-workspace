@@ -566,3 +566,41 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .ai-panel input { font: inherit; padding: 4px 6px; }
 .ai-panel .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .ai-note { position: fixed; z-index: 12; left: 50%; bottom: 16px; transform: translateX(-50%); margin: 0; padding: 8px 12px; max-width: min(520px, calc(100vw - 16px)); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); font-size: 14px; }
+
+/* Chat (M6 PR 2c): a column beside the page on a wide screen, a sheet over everything on a phone. */
+.workspace.with-chat { grid-template-columns: minmax(200px, 260px) minmax(0, 1fr) minmax(300px, 380px); }
+.sidebar .chat-button { flex: none; text-align: left; background: none; border: 0; padding: 4px 0; font: inherit; color: inherit; cursor: pointer; }
+.sidebar .chat-button[aria-expanded="true"] { font-weight: 600; }
+.chat-panel { position: sticky; top: 0; height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto auto; gap: 8px; padding: 12px; border-left: 1px solid var(--line); background: var(--paper); font-size: 14px; box-sizing: border-box; }
+.chat-panel.sheet { position: fixed; inset: 0; z-index: 30; height: auto; border-left: 0; padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); }
+/* Above the update notice, as the other sheets are. */
+.notice-up .chat-panel.sheet { padding-bottom: 120px; }
+/* Closed, the panel is kept with its conversation, and out of sight and reach. */
+.chat-panel[hidden] { display: none; }
+.chat-panel header { display: flex; align-items: baseline; gap: 12px; }
+.chat-panel header h2 { margin: 0; font-size: 16px; flex: 1; }
+.chat-panel p { margin: 0; }
+.chat-panel .hint { color: var(--muted); font-size: 12px; }
+.chat-log { overflow-y: auto; display: grid; gap: 12px; align-content: start; }
+.chat-you { justify-self: end; max-width: 90%; background: var(--wash, #f3f3f3); border-radius: 10px; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-answer { display: grid; gap: 6px; }
+.chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-cites { color: var(--muted); font-size: 12px; }
+.proposal { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
+.proposal h3 { margin: 0; font-size: 14px; }
+.proposal pre { margin: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; background: var(--wash, #f6f6f6); padding: 6px 8px; border-radius: 6px; }
+.proposal pre.removed { text-decoration: line-through; color: var(--muted); }
+.proposal dl { margin: 0; display: grid; gap: 2px; }
+.proposal dl div { display: grid; grid-template-columns: max-content 1fr; gap: 8px; }
+.proposal dt { color: var(--muted); }
+.proposal dd { margin: 0; }
+.proposal.applied, .proposal.discarded { opacity: 0.75; }
+.chat-panel form { display: grid; gap: 6px; }
+.chat-panel textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; }
+.chat-panel .actions { display: flex; gap: 8px; justify-content: flex-end; }
+.chat-private { display: grid; gap: 6px; justify-items: start; }
+@media (max-width: 1000px) {
+  .workspace.with-chat { grid-template-columns: minmax(200px, 260px) minmax(0, 1fr) minmax(280px, 320px); }
+  /* Beside chat, the page keeps its width for text rather than for margins. */
+  .workspace.with-chat .main { padding-left: 20px; padding-right: 20px; }
+}

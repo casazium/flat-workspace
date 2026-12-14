@@ -34,6 +34,7 @@ describe("positive", () => {
     expect(await tables("app")).toEqual([
       "agent_action",
       "ai_month_total",
+      "ai_notice",
       "ai_person_setting",
       "ai_setting",
       "ai_usage",

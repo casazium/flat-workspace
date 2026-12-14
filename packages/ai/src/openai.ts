@@ -1,7 +1,7 @@
 import OpenAI, { APIError } from "openai";
 import { deadline, MAX_RETRIES, TIMEOUT_MS } from "./anthropic.ts";
 import { AiError, classify } from "./errors.ts";
-import type { ModelUsage, Provider, StopReason, StreamEvent, StreamRequest } from "./types.ts";
+import type { ModelUsage, Provider, StopReason, StreamEvent, StreamRequest, ToolCall, Turn } from "./types.ts";
 
 /**
  * OpenAI with a workspace's own key, and OpenAI-compatible endpoints (Ollama, LM Studio, vLLM, LiteLLM), through the
@@ -29,8 +29,49 @@ const MAX_LISTED = 1_000;
 export function finishOf(reason: string | null | undefined): StopReason {
   if (reason === "length") return "limit";
   if (reason === "content_filter") return "refusal";
+  if (reason === "tool_calls") return "tools";
   return "end";
 }
+
+/** At most this many calls in one turn, and this many characters of their inputs together, from a compatible server. */
+export const MAX_CALLS = 20;
+export const MAX_ARGUMENTS = 400_000;
+
+/** The messages a turn makes. What a turn's calls came to is one `tool` message per call. */
+export function messagesOf(turn: Turn): OpenAI.Chat.Completions.ChatCompletionMessageParam[] {
+  if (turn.role === "user") return [{ role: "user", content: turn.text }];
+  if (turn.role === "tool") return turn.results.map((r) => ({ role: "tool" as const, tool_call_id: r.callId, content: r.error ? `Error: ${r.content}` : r.content }));
+  if (turn.calls === undefined || turn.calls.length === 0) return [{ role: "assistant", content: turn.text }];
+  return [
+    {
+      role: "assistant",
+      content: turn.text === "" ? null : turn.text,
+      tool_calls: turn.calls.map((c) => ({ id: c.id, type: "function" as const, function: { name: c.name, arguments: JSON.stringify(c.input ?? {}) } })),
+    },
+  ];
+}
+
+/**
+ * Whether an answer is a tool call written out as text, which some models behind compatible servers do when the
+ * server doesn't handle tools. Such calls are refused, never run (docs/design/m6-ai-mcp.md, "Where the model runs").
+ */
+export function looksLikeCall(text: string, names: readonly string[]): boolean {
+  // A call's markers open the answer; an answer that only mentions them (about prompt formats, say) is an answer.
+  if (/^\s*(?:<\|?tool_call\|?>|\[TOOL_CALLS\]|<function=|<\|python_tag\|>)/i.test(text)) return true;
+  const trimmed = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/, "$1");
+  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return false;
+  try {
+    const parsed: unknown = JSON.parse(trimmed);
+    // Only a call of a tool that was offered: JSON naming anything else (a schema someone asked for) is an answer.
+    const one = (v: unknown) =>
+      typeof v === "object" && v !== null && names.includes((v as { name?: unknown }).name as string) && ("arguments" in v || "parameters" in v);
+    return Array.isArray(parsed) ? parsed.length > 0 && parsed.every(one) : one(parsed);
+  } catch {
+    return false;
+  }
+}
+
+type Partial = { id: string; name: string; arguments: string };
 
 type ChunkUsage = { prompt_tokens: number; completion_tokens: number; prompt_tokens_details?: { cached_tokens?: number | null } | null };
 
@@ -67,12 +108,17 @@ export function openAiProvider(options: OpenAiOptions): Provider {
     async *stream(request: StreamRequest): AsyncIterable<StreamEvent> {
       let usage: ModelUsage | null = null;
       let finish: string | null = null;
+      const tools = request.tools ?? [];
+      const partial: Partial[] = [];
+      let argued = 0;
+      let text = "";
       const until = deadline(request.signal, options.timeoutMs);
       try {
         const stream = await client.chat.completions.create(
           {
             model: request.model,
-            messages: [{ role: "system", content: request.system }, ...request.turns.map((t) => ({ role: t.role, content: t.text }))],
+            messages: [{ role: "system", content: request.system }, ...request.turns.flatMap(messagesOf)],
+            ...(tools.length === 0 ? {} : { tools: tools.map((t) => ({ type: "function" as const, function: { name: t.name, description: t.description, parameters: t.schema as Record<string, unknown> } })), tool_choice: "auto" as const }),
             stream: true,
             stream_options: { include_usage: true },
             ...(options.kind === "openai" ? { max_completion_tokens: request.maxTokens } : { max_tokens: request.maxTokens }),
@@ -83,10 +129,25 @@ export function openAiProvider(options: OpenAiOptions): Provider {
           if (chunk.usage) usage = usageOfChunk(chunk.model || request.model, chunk.usage);
           const choice = chunk.choices[0];
           if (choice === undefined) continue;
-          // No tools are offered, so a tool call is something the interface doesn't promise.
-          if ((choice.delta.tool_calls?.length ?? 0) > 0) throw new AiError("invalid", `${name} answered with a tool call`);
-          const text = choice.delta.content;
-          if (typeof text === "string" && text !== "") yield { type: "text", text };
+          for (const delta of choice.delta.tool_calls ?? []) {
+            // With no tools offered, a tool call is something the interface doesn't promise.
+            if (tools.length === 0) throw new AiError("invalid", `${name} answered with a tool call`);
+            if (!Number.isInteger(delta.index) || delta.index < 0 || delta.index >= MAX_CALLS) throw new AiError("invalid", `${name} answered with too many tool calls`);
+            const call = (partial[delta.index] ??= { id: "", name: "", arguments: "" });
+            if (delta.id) call.id = delta.id;
+            // A name comes whole, once (some servers repeat it in every piece): it is set, never joined.
+            if (delta.function?.name) call.name = delta.function.name;
+            if (delta.function?.arguments) {
+              call.arguments += delta.function.arguments;
+              argued += delta.function.arguments.length;
+            }
+            if (argued > MAX_ARGUMENTS) throw new AiError("invalid", `${name} answered with tool calls too long to take`);
+          }
+          const piece = choice.delta.content;
+          if (typeof piece === "string" && piece !== "") {
+            text += piece;
+            yield { type: "text", text: piece };
+          }
           if (choice.finish_reason) finish = choice.finish_reason;
         }
       } catch (error) {
@@ -97,7 +158,27 @@ export function openAiProvider(options: OpenAiOptions): Provider {
       if (until.aborted) throw new AiError("unavailable", `${name} took too long`);
       // A stream that ended without saying why didn't finish: the connection went before the end.
       if (finish === null) throw new AiError("unavailable", `${name} stopped before the end of the answer`);
-      yield { type: "done", stop: finishOf(finish), usage: usage === null ? null : [usage] };
+      if (tools.length > 0 && looksLikeCall(text, tools.map((t) => t.name))) throw new AiError("invalid", `${name} wrote a tool call as text, which isn't run`);
+      let stop = finishOf(finish);
+      // A turn cut off at the reply limit, or declined, may hold a call cut short: none is run.
+      const finished = stop === "end" || stop === "tools";
+      // Array.from, so a call missing from the middle (index 2 without 1) is seen, not skipped as a hole.
+      const calls: ToolCall[] = Array.from(finished ? partial : [], (p, i) => {
+        if (p === undefined || p.name === "") throw new AiError("invalid", `${name} answered with a tool call without a name`);
+        let input: unknown;
+        try {
+          input = p.arguments.trim() === "" ? {} : JSON.parse(p.arguments);
+        } catch {
+          throw new AiError("invalid", `${name} answered with a tool call whose input isn't JSON`);
+        }
+        return { id: p.id === "" ? `call_${i}` : p.id, name: p.name, input };
+      });
+      // Some servers end a turn of calls with "stop": the calls decide.
+      if (calls.length > 0) {
+        yield { type: "tools", calls, turn: { role: "assistant", text, calls } };
+        stop = "tools";
+      } else if (stop === "tools") stop = "end";
+      yield { type: "done", stop, usage: usage === null ? null : [usage] };
     },
 
     async listModels(signal: AbortSignal): Promise<string[]> {

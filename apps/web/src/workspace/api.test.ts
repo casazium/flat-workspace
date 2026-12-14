@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, createApi, WORKSPACE_HEADER, type InlineLine } from "./api.ts";
+import { ApiError, createApi, WORKSPACE_HEADER, type ChatLine, type InlineLine } from "./api.ts";
 
 type Seen = { url: string; init: RequestInit };
 function server(status: number, body: unknown, seen: Seen[] = []) {
@@ -370,5 +370,51 @@ describe("edge cases, AI", () => {
     const lines: InlineLine[] = [];
     await streaming([]).askInline(ask, new AbortController().signal, (l) => lines.push(l));
     expect(lines).toEqual([]);
+  });
+});
+
+const chat = { chatId: "chat_12345678", pageId: "p_1", messages: [{ role: "user" as const, text: "When is the launch?" }] };
+
+describe("positive, chat (M6 PR 2c)", () => {
+  it("streams a chat answer's lines, steps, pages read and proposals, to the chat route in the workspace", async () => {
+    const seen: Seen[] = [];
+    const lines: ChatLine[] = [];
+    const proposal = { id: "pr_1", tool: "edit_page", input: { pageId: "p_1", place: "end", markdown: "x" }, preview: { page: { id: "p_1", title: "Doc" }, markdown: "x", removed: null } };
+    const api = streaming([`{"type":"step","tool":"get_page"}\n{"type":"cite","pageId":"p_1","title":"Doc"}\n{"type":"proposal","proposal":${JSON.stringify(proposal)}}\n`, '{"type":"done","stop":"end"}'], seen);
+    await api.askChat(chat, new AbortController().signal, (l) => lines.push(l));
+    expect(lines.map((l) => l.type)).toEqual(["step", "cite", "proposal", "done"]);
+    expect(seen[0]!.url).toBe("https://app.test/api/ai/chat");
+    expect(JSON.parse(seen[0]!.init.body as string)).toEqual(chat);
+    expect(headers(seen[0]!)[WORKSPACE_HEADER]).toBe("w_1");
+  });
+
+  it("applies a proposal and returns what it made", async () => {
+    const seen: Seen[] = [];
+    const api = server(200, { pageId: "p_new" }, seen);
+    api.useWorkspace("w_1");
+    expect(await api.applyChat({ chatId: "chat_12345678", tool: "create_page", input: { title: "x", markdown: "" }, idempotencyKey: "apply_12345678" })).toEqual({ pageId: "p_new" });
+    expect([seen[0]!.url, seen[0]!.init.method]).toEqual(["https://app.test/api/ai/apply", "POST"]);
+  });
+});
+
+describe("negative, chat", () => {
+  it("a page that changed since the proposal is a 409 with its code", async () => {
+    const api = server(409, { error: "the page changed since it was read; read it again", code: "changed" });
+    api.useWorkspace("w_1");
+    await expect(api.applyChat({ chatId: "chat_12345678", tool: "edit_page", input: {}, idempotencyKey: "apply_12345678" })).rejects.toMatchObject({ status: 409, code: "changed" });
+  });
+
+  it("a refusal before the answer starts is an ApiError with its code", async () => {
+    const api = server(403, { error: "your Private pages aren't sent to the workspace's own AI unless you allow it", code: "private" });
+    await expect(api.askChat(chat, new AbortController().signal, () => {})).rejects.toMatchObject({ status: 403, code: "private" });
+  });
+});
+
+describe("edge cases, chat", () => {
+  it("an answer cut short mid-line is broken off, after the lines before it", async () => {
+    const lines: ChatLine[] = [];
+    const error = await streaming(['{"type":"text","text":"So"}\n{"type":"pro']).askChat(chat, new AbortController().signal, (l) => lines.push(l)).catch((e: unknown) => e);
+    expect(lines).toEqual([{ type: "text", text: "So" }]);
+    expect((error as ApiError).status).toBe(502);
   });
 });

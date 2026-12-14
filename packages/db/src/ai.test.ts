@@ -80,7 +80,7 @@ describe("negative", () => {
   });
 
   it("usage refuses unknown features and modes, months not on the 1st, and negative amounts", async () => {
-    await expect(usage({ feature: "chat" })).rejects.toThrow(/check/);
+    await expect(usage({ feature: "unknown" })).rejects.toThrow(/check/);
     await expect(usage({ mode: "free" })).rejects.toThrow(/check/);
     await expect(usage({ month: "2026-12-02" })).rejects.toThrow(/check/);
     await expect(usage({ reserved_micros: -1 })).rejects.toThrow(/check/);

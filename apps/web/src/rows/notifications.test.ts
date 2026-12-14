@@ -72,6 +72,17 @@ describe("positive, Slack (M5 PR 5)", () => {
   });
 });
 
+describe("positive, AI notices (M6 PR 2c)", () => {
+  it("lists a notice about the workspace's AI, which has no page, with the rest", async () => {
+    const { rows } = setup();
+    note(rows, { id: "page" });
+    note(rows, { id: "ai", page_id: null, kind: "ai_limit", thread_id: null, block_id: null, actor_id: null, excerpt: "80", created_at: "2026-12-12T11:00:00Z" });
+    const list = await rows.notifications("w_1");
+    expect(list.map((x) => x.id)).toEqual(["ai", "page"]);
+    expect(list[0]).toMatchObject({ kind: "ai_limit", pageId: null, title: "", excerpt: "80", read: false });
+  });
+});
+
 describe("negative", () => {
   it("queues nothing for the choice already made", async () => {
     const { rows } = setup();
@@ -86,6 +97,8 @@ describe("negative", () => {
     rows.put("guest_page", { id: "u:p_gt", page_id: "p_gt", workspace_id: "w_1", title: "x", trashed_at: "2026-12-12" });
     for (const page_id of ["p_t", "p_gt", "p_none"]) note(rows, { page_id });
     note(rows, { kind: "birthday" });
+    // Only a notice about AI goes without a page.
+    note(rows, { kind: "reply", page_id: null });
     expect(await ids(rows)).toEqual([]);
     page("p_t", { trashed_at: null });
     expect(await ids(rows)).toHaveLength(1);
