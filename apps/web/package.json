@@ -23,6 +23,7 @@
     "@powersync/common": "2.5.1",
     "@powersync/shared-internals": "1.6.1",
     "@powersync/web": "2.7.1",
+    "@workspace/ai": "workspace:*",
     "@workspace/editor": "workspace:*",
     "@workspace/formula": "workspace:*",
     "@workspace/import": "workspace:*",

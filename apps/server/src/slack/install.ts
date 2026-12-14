@@ -1,5 +1,6 @@
-import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type pg from "pg";
+import { seal, SEAL_KEY_BYTES, unseal } from "../seal.ts";
 import type { Grant, SlackApi } from "./api.ts";
 
 /**
@@ -7,25 +8,16 @@ import type { Grant, SlackApi } from "./api.ts";
  * encrypted at rest, and the state that ties Slack's answer to who asked. A copy of the database alone can't send to
  * anyone's Slack: the key is in the server's environment.
  */
-export const TOKEN_KEY_BYTES = 32;
+export const TOKEN_KEY_BYTES = SEAL_KEY_BYTES;
 
-/** AES-256-GCM: nonce, tag, ciphertext. The workspace is authenticated with it, so a token moved to another's row doesn't open. */
+/** The token sealed for its workspace (seal.ts): a token moved to another workspace's row doesn't open. */
 export function sealToken(key: Buffer, workspaceId: string, token: string): Buffer {
-  const nonce = randomBytes(12);
-  const cipher = createCipheriv("aes-256-gcm", key, nonce).setAAD(Buffer.from(workspaceId, "utf8"));
-  const sealed = Buffer.concat([cipher.update(token, "utf8"), cipher.final()]);
-  return Buffer.concat([nonce, cipher.getAuthTag(), sealed]);
+  return seal(key, workspaceId, token);
 }
 
 /** The token, or null when it was sealed with another key or for another workspace, or was changed. */
 export function openToken(key: Buffer, workspaceId: string, sealed: Buffer): string | null {
-  try {
-    const decipher = createDecipheriv("aes-256-gcm", key, sealed.subarray(0, 12), { authTagLength: 16 }).setAAD(Buffer.from(workspaceId, "utf8"));
-    decipher.setAuthTag(sealed.subarray(12, 28));
-    return Buffer.concat([decipher.update(sealed.subarray(28)), decipher.final()]).toString("utf8");
-  } catch {
-    return null;
-  }
+  return unseal(key, workspaceId, sealed);
 }
 
 /** How long someone has to say yes in Slack. Slack's own code lasts as long. */

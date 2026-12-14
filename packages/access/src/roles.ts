@@ -26,10 +26,14 @@ export type Capability =
   | "switchLinks"
   /** Connect the workspace to a Slack team, or disconnect it. */
   | "connectSlack"
+  /** Use AI in the workspace: not guests, in M6 (docs/design/m6-ai-mcp.md, question 13). */
+  | "useAi"
+  /** Switch AI and MCP, choose where AI runs and its model, set caps, and see the workspace's usage. */
+  | "manageAi"
   | "deleteWorkspace";
 
-const MEMBER: readonly Capability[] = ["editWorkspacePages", "createTopLevel", "privateSection", "share", "createLink"];
-const ADMIN: readonly Capability[] = [...MEMBER, "manageMembers", "deleteFromTrash", "switchLinks", "connectSlack"];
+const MEMBER: readonly Capability[] = ["editWorkspacePages", "createTopLevel", "privateSection", "share", "createLink", "useAi"];
+const ADMIN: readonly Capability[] = [...MEMBER, "manageMembers", "deleteFromTrash", "switchLinks", "connectSlack", "manageAi"];
 const OWNER: readonly Capability[] = [...ADMIN, "manageOwners", "deleteWorkspace"];
 
 export const ROLE_TABLE: Readonly<Record<Role, ReadonlySet<Capability>>> = {

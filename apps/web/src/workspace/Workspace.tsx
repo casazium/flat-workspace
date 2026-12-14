@@ -10,9 +10,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { DatabaseView } from "../database/DatabaseView.tsx";
 import { RowProperties } from "../database/RowProperties.tsx";
 import type { DatabaseData, RowPage } from "../rows/databases.ts";
-import { ApiError, type Api, type Me, type Page, type Role, type VersionBody } from "./api.ts";
+import { ApiError, type AiStatus, type Api, type InlineRequest, type InlineLine, type Me, type Page, type Role, type VersionBody } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
+import { AiScreen } from "../ai/AiScreen.tsx";
+import { InlineAssist } from "../ai/InlineAssist.tsx";
 import { Members } from "./Members.tsx";
 import { SlackConnection, type SlackOutcome } from "./SlackConnection.tsx";
 import { MoveDialog } from "./MoveDialog.tsx";
@@ -29,7 +31,7 @@ import type { Device } from "../install/device.ts";
 import { DevicePanel, InstallSteps, UpdateNotice, type Waiting } from "./DevicePanel.tsx";
 import { Favorites } from "./Favorites.tsx";
 import { SearchDialog, type Titled } from "./SearchDialog.tsx";
-import { TemplatePicker, type PendingRequest, type Place } from "./TemplatePicker.tsx";
+import { TemplatePicker, useOnline, type PendingRequest, type Place } from "./TemplatePicker.tsx";
 import { HistoryPanel, VersionView, type HistoryApi } from "./HistoryPanel.tsx";
 import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
 import type { CommentWrites } from "../rows/comments.ts";
@@ -100,6 +102,8 @@ export const pagePath = (id: string) => `/p/${encodeURIComponent(id)}`;
 export const MEMBERS_PATH = "/members";
 /** The workspace's links and their switch, for owners and admins (M2 PR 12d). */
 export const LINKS_PATH = "/links";
+/** The AI screen, for owners and admins (M6 PR 1). */
+export const AI_PATH = "/ai";
 /** The import screen, for members (M4 PR 3). */
 export const IMPORT_PATH = "/import";
 /** What others said to the reader (M5 PR 2). */
@@ -205,6 +209,45 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   useEffect(() => {
     templatePending.current = null;
   }, [workspaceId]);
+  // Whether AI answers here and where requests go (M6 PR 1): asked when the workspace opens, on coming back online, on
+  // leaving the AI screen, when the window comes back to the front, and when an answer was refused because AI was
+  // turned off or its key stopped working: an admin may have changed it from another device. Guests have none.
+  const online = useOnline();
+  const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
+  const role = ready ? load.role : null;
+  const onAiScreen = path === AI_PATH;
+  // Only the latest question's answer counts: an earlier one that comes back later is out of date.
+  const aiAsked = useRef(0);
+  const askAiStatus = () => {
+    const n = ++aiAsked.current;
+    if (workspaceId === null || role === null || role === "guest") return setAiStatus(null);
+    const asked = workspaceId;
+    api.aiStatus().then(
+      (status) => {
+        if (n === aiAsked.current && api.workspace() === asked) setAiStatus(status);
+      },
+      (error: unknown) => {
+        if (n !== aiAsked.current) return;
+        // No connection: what was last known stands, so Ask AI shows, greyed out, rather than going away. An earlier
+        // server, or a refusal: no AI buttons until it answers.
+        if (!(error instanceof ApiError && error.status === 0)) setAiStatus(null);
+      },
+    );
+  };
+  useEffect(askAiStatus, [workspaceId, role, online, onAiScreen]);
+  const askAiStatusLater = useRef(askAiStatus);
+  askAiStatusLater.current = askAiStatus;
+  useEffect(() => {
+    const again = () => {
+      if (document.visibilityState === "visible") askAiStatusLater.current();
+    };
+    document.addEventListener("visibilitychange", again);
+    window.addEventListener("focus", again);
+    return () => {
+      document.removeEventListener("visibilitychange", again);
+      window.removeEventListener("focus", again);
+    };
+  }, []);
   const showingTrash = trash !== null;
   // The share dialog belongs to the page it was opened on.
   useEffect(() => {
@@ -818,6 +861,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   );
   const manager = load.role === "owner" || load.role === "admin";
   const showingMembers = path === MEMBERS_PATH;
+  const showingAi = path === AI_PATH;
   const showingLinks = path === LINKS_PATH;
   const showingImport = path === IMPORT_PATH;
   const showingInbox = path === INBOX_PATH;
@@ -825,7 +869,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const unread = notifications.filter((n) => !n.read).length;
   // An empty workspace's members start with the templates in the page's place (M1b PR 4).
   const startHere = selected === null && writer && !picking && (starting || (synced && pages.length === 0 && privatePages.length === 0));
-  const elsewhereShown = showingMembers || showingLinks || showingImport || showingInbox || showingDevice;
+  const elsewhereShown = showingMembers || showingAi || showingLinks || showingImport || showingInbox || showingDevice;
   // Left closed until the first sync says whether the workspace has pages: opened before, it would close again under
   // the reader's finger once an empty workspace's templates take the page's place.
   const drawerOpen = narrow && (drawer ?? (synced && selected === null && !elsewhereShown && !startHere && !picking && searching === null));
@@ -992,6 +1036,19 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               }}
             >
               Members
+            </a>
+          ) : null}
+          {manager ? (
+            <a
+              href={AI_PATH}
+              className="link"
+              aria-current={showingAi ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(AI_PATH);
+              }}
+            >
+              AI
             </a>
           ) : null}
           {writer ? (
@@ -1168,6 +1225,21 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           ) : (
             <p className="empty">Only the workspace's owners and admins manage its members.</p>
           )
+        ) : showingAi ? (
+          manager ? (
+            <AiScreen
+              key={load.me.workspace.id}
+              workspaceName={load.me.workspace.name}
+              settings={api.aiSettings}
+              save={api.saveAiSettings}
+              check={api.checkAi}
+              saveKey={api.saveAiKey}
+              forgetKey={api.forgetAiKey}
+              csv={api.aiUsageCsv}
+            />
+          ) : (
+            <p className="empty">Only the workspace's owners and admins manage its AI.</p>
+          )
         ) : showingLinks ? (
           !manager ? (
             <p className="empty">Only the workspace's owners and admins manage its links. A page's own links are in its Share dialog.</p>
@@ -1254,6 +1326,20 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                 })}
             {...(canEdit(open.id) && load.offline !== true ? { history: api } : {})}
             linkTitle={linkTitle}
+            {...(open.kind === "database"
+              ? {}
+              : {
+                  ai: {
+                    status: canEdit(open.id) ? aiStatus : null,
+                    online,
+                    ask: api.askInline,
+                    allowPrivate: async () => {
+                      await api.setAiPrivate(true);
+                      askAiStatus();
+                    },
+                    stale: askAiStatus,
+                  },
+                })}
             {...(open.kind === "row" && openRow !== null && openRow !== undefined
               ? {
                   above: (
@@ -1476,11 +1562,22 @@ type PageViewProps = {
   covered?: boolean;
   /** Told whether the page's comments or history are over the screen on a phone. */
   onSheet?: (shown: boolean) => void;
+  /** Inline assist (M6 PR 1); absent where the page's text isn't shown here. */
+  ai?: PageAi;
+};
+/** What inline assist needs: what the server says about AI, given only to someone who can edit the page. */
+type PageAi = {
+  status: AiStatus | null;
+  online: boolean;
+  ask: (request: InlineRequest, signal: AbortSignal, onLine: (line: InlineLine) => void) => Promise<void>;
+  allowPrivate: () => Promise<void>;
+  /** Asks the server about AI again. */
+  stale: () => void;
 };
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
 type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
-function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet }: PageViewProps) {
+function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet, ai }: PageViewProps) {
   // The history panel, and the version shown in the page's place.
   const [inHistory, setInHistory] = useState(false);
   const [version, setVersion] = useState<VersionBody | null>(null);
@@ -1496,6 +1593,8 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
   // stay mounted when it's closed: they draw their threads in the page.
   const narrow = useNarrow();
   const [commentsOpen, setCommentsOpen] = useState(false);
+  // Presses of the selection toolbar's Comment, each starting a thread (M6 PR 1).
+  const [commentAsked, setCommentAsked] = useState(0);
   const commentsButton = useRef<HTMLButtonElement>(null);
   const historyButton = useRef<HTMLButtonElement>(null);
   const versionsBack = useRef<HTMLButtonElement>(null);
@@ -1675,8 +1774,30 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
                 {...(local === undefined ? {} : { local })}
                 {...(linkTitle === undefined ? {} : { linkTitle: (url: string) => linkTitle(page.id, url) })}
                 {...(comments === undefined ? {} : { comments: { onEditor: setEditor, onSelect: setSelected }, onMention: (id: string) => mention([id], false) })}
+                {...(ai === undefined ? {} : { aiSlash: () => ai.status?.available === true && ai.online })}
               />
             </div>
+            {editor === null || browsing || ai === undefined ? null : (
+              <InlineAssist
+                editor={editor}
+                pageId={page.id}
+                title={page.title}
+                status={ai.status}
+                online={ai.online}
+                privatePage={mine}
+                ask={ai.ask}
+                allowPrivate={ai.allowPrivate}
+                onStale={ai.stale}
+                {...(comments?.mayComment === true
+                  ? {
+                      onComment: () => {
+                        if (narrow) setCommentsOpen(true);
+                        setCommentAsked((n) => n + 1);
+                      },
+                    }
+                  : {})}
+              />
+            )}
             {browsing && version !== null && narrow ? (
               <button ref={versionsBack} type="button" className="link versions-back" onClick={() => show(null)}>
                 ← All versions
@@ -1724,7 +1845,7 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
               onClose={closeSheet}
             />
           ) : (
-            <PageCommentsPanel pageId={page.id} comments={comments} editor={editor} selected={selected} onSelected={setSelected} focus={threadTarget} onMentioned={(ids) => mention(ids, true)} />
+            <PageCommentsPanel pageId={page.id} comments={comments} editor={editor} selected={selected} onSelected={setSelected} focus={threadTarget} onMentioned={(ids) => mention(ids, true)} startAsked={commentAsked} />
               )}
             </div>
           )}
@@ -1769,8 +1890,9 @@ type PageCommentsPanelProps = {
   onSelected: (id: string | null) => void;
   focus: string | null;
   onMentioned: (userIds: string[]) => void;
+  startAsked: number;
 };
-function PageCommentsPanel({ pageId, comments, editor, selected, onSelected, focus, onMentioned }: PageCommentsPanelProps) {
+function PageCommentsPanel({ pageId, comments, editor, selected, onSelected, focus, onMentioned, startAsked }: PageCommentsPanelProps) {
   const threads = useThreads(comments.rows, pageId);
   return (
     <CommentsPanel
@@ -1789,6 +1911,7 @@ function PageCommentsPanel({ pageId, comments, editor, selected, onSelected, foc
       focus={focus}
       onMentioned={onMentioned}
       onError={comments.onError}
+      startAsked={startAsked}
     />
   );
 }

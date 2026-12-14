@@ -540,3 +540,29 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
   .sidebar a, .sidebar .inbox-link { display: flex; align-items: center; }
   .sidebar .add, .database .title-cell .link { visibility: visible; min-width: 44px; }
 }
+
+/* AI (M6 PR 1): the screen beside Members, the selection toolbar and the inline panel. */
+.members.ai label { display: grid; gap: 4px; margin: 8px 0; }
+.members.ai label.switch, .members.ai .ai-modes label { display: flex; gap: 8px; align-items: center; }
+.members.ai fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; }
+.members.ai input:not([type="checkbox"]):not([type="radio"]), .members.ai select { font: inherit; padding: 4px 6px; max-width: 420px; }
+.members.ai .actions, .members.ai .ai-pick { display: flex; gap: 12px; align-items: end; margin: 8px 0; }
+.members.ai .hint { color: var(--muted); font-size: 13px; }
+.members.ai .confirm { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.members.ai .confirm p { margin: 0; flex-basis: 100%; }
+.ai-usage { border-collapse: collapse; margin: 8px 0; font-size: 14px; }
+.ai-usage th, .ai-usage td { text-align: left; padding: 4px 12px 4px 0; border-bottom: 1px solid var(--line); }
+.selection-toolbar { position: fixed; z-index: 11; display: flex; gap: 4px; padding: 4px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); }
+.selection-toolbar button { font: inherit; font-size: 13px; padding: 4px 10px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; }
+.selection-toolbar button:hover:not(:disabled) { background: color-mix(in srgb, var(--line) 60%, transparent); }
+.ai-panel { position: fixed; z-index: 12; width: min(420px, calc(100vw - 16px)); overflow-y: auto; padding: 12px; display: grid; gap: 8px; align-content: start; justify-items: start; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.16); font-size: 14px; }
+.ai-panel.ai-sheet { left: 0; right: 0; bottom: 0; width: auto; max-height: 70vh; border-radius: 12px 12px 0 0; }
+.ai-panel p { margin: 0; }
+.ai-panel .hint { color: var(--muted); font-size: 12px; }
+.ai-panel .ai-choices { justify-self: stretch; list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.ai-panel .ai-choices button { width: 100%; text-align: left; padding: 6px 4px; }
+.ai-panel .ai-answer { justify-self: stretch; display: block; white-space: pre-wrap; max-height: 40vh; overflow-y: auto; padding: 8px; border-radius: 6px; background: color-mix(in srgb, var(--line) 35%, transparent); }
+.ai-panel .ai-ask label { display: grid; gap: 4px; }
+.ai-panel input { font: inherit; padding: 4px 6px; }
+.ai-panel .actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.ai-note { position: fixed; z-index: 12; left: 50%; bottom: 16px; transform: translateX(-50%); margin: 0; padding: 8px 12px; max-width: min(520px, calc(100vw - 16px)); background: var(--paper); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.12); font-size: 14px; }

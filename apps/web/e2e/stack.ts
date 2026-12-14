@@ -50,7 +50,7 @@ async function freshDatabases(): Promise<void> {
 
 const children: ChildProcess[] = [];
 function start(name: string, command: string, args: string[], cwd: string): void {
-  const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321", MAIL_TRANSPORT: "file", MAIL_FILE: E2E_MAIL_FILE, POWERSYNC_PORT: "8091", NOTIFICATION_MAIL_EVERY_S: "2", ...SLACK_ENV };
+  const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321", MAIL_TRANSPORT: "file", MAIL_FILE: E2E_MAIL_FILE, POWERSYNC_PORT: "8091", NOTIFICATION_MAIL_EVERY_S: "2", AI_STANDIN: "on", ...SLACK_ENV };
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"] });
   child.on("exit", (code) => {
     if (code !== 0 && code !== null) console.error(`e2e stack: ${name} exited with ${code}`);

@@ -35,6 +35,49 @@ export type SearchResult = { pageId: string; title: string; kind: "page" | "data
 /** `preparing`: some pages the person can read are still waiting to be read for search, after an update. */
 export type SearchAnswer = { results: SearchResult[]; preparing: boolean };
 
+/** Why AI can't answer here (M6 PR 1): a guest, switched off, not set up on this server, or a key that stopped working. */
+export type AiUnavailable = "guest" | "off" | "not-set-up" | "key-broken";
+/** What a member is told about AI: whether it answers, where requests go, and their Private pages' choice. */
+export type AiStatus = { available: boolean; reason: AiUnavailable | null; where: string | null; privateAsked: boolean; privateAllowed: boolean };
+export type AiMode = "managed" | "anthropic-key" | "openai-key" | "endpoint";
+export type AiMonth = {
+  month: string;
+  spentMicros: number;
+  reservedMicros: number;
+  requests: number;
+  byPerson: Array<{ userId: string | null; name: string | null; spentMicros: number; requests: number }>;
+  byFeature: Array<{ feature: string; spentMicros: number; requests: number }>;
+};
+/** A workspace's AI settings, for its owners and admins. Amounts are millionths of a dollar. */
+export type AiSettings = {
+  aiEnabled: boolean;
+  mcpEnabled: boolean;
+  mode: AiMode;
+  model: string;
+  keyHint: string | null;
+  endpointUrl: string | null;
+  keyBroken: boolean;
+  monthlyCapMicros: number | null;
+  personCapMicros: number | null;
+  /** The most managed AI may cost a workspace a month on this server. */
+  serverCapMicros: number;
+  managedAvailable: boolean;
+  ownKeysAvailable: boolean;
+  claudeModels: string[];
+  month: AiMonth;
+};
+export type AiSettingsChange = Partial<Pick<AiSettings, "aiEnabled" | "mcpEnabled" | "model" | "monthlyCapMicros" | "personCapMicros">> & { mode?: "managed" };
+/** A workspace's own key or endpoint, to check or save. */
+export type AiOwn = { mode: Exclude<AiMode, "managed">; key?: string; endpointUrl?: string };
+export type InlineRequest = { pageId: string; action: string; selection: string; title: string; before: string; after: string; language?: string; instruction?: string };
+/** A line of a streamed answer: more text, the end, or why it stopped. */
+export type InlineLine =
+  | { type: "text"; text: string }
+  /** A fallback model took over and starts the answer again: what came so far is dropped. */
+  | { type: "restart" }
+  | { type: "done"; stop: "end" | "limit" | "refusal" }
+  | { type: "error"; code: string; message: string; retryAfterS?: number };
+
 export const WORKSPACE_HEADER = "x-workspace-id";
 /** Digits in an emailed sign-in code (apps/server's CODE_DIGITS). */
 export const CODE_DIGITS = 8;
@@ -60,7 +103,8 @@ export type TemplateCopyRequest = { requestId: string; template: string; destina
 
 export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), base = "") {
   let workspace: string | null = null;
-  async function call<T>(method: string, path: string, body?: unknown, scoped = false, signal?: AbortSignal): Promise<T> {
+  /** The server's answer, or an ApiError for one that failed. */
+  async function send(method: string, path: string, body?: unknown, scoped = false, signal?: AbortSignal): Promise<Response> {
     const headers: Record<string, string> = {};
     const init: RequestInit = { method, credentials: "same-origin", headers, ...(signal === undefined ? {} : { signal }) };
     if (body !== undefined) {
@@ -71,17 +115,23 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     let response: Response;
     try {
       response = await fetcher(`${base}${path}`, init);
-    } catch {
+    } catch (error) {
+      if (signal?.aborted === true) throw error;
       throw new ApiError(0, "can't reach the server");
     }
-    // Our routes answer { error }; Better Auth's answer { message, code }.
-    const data = (await response.json().catch(() => null)) as { error?: unknown; message?: unknown; code?: unknown } | null;
     if (!response.ok) {
+      // Our routes answer { error }; Better Auth's answer { message, code }.
+      const data = (await response.json().catch(() => null)) as { error?: unknown; message?: unknown; code?: unknown } | null;
       const message = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : `request failed (${response.status})`;
       throw new ApiError(response.status, message, typeof data?.code === "string" ? data.code : null);
     }
-    return data as T;
+    return response;
   }
+  async function call<T>(method: string, path: string, body?: unknown, scoped = false, signal?: AbortSignal): Promise<T> {
+    const response = await send(method, path, body, scoped, signal);
+    return (await response.json().catch(() => null)) as T;
+  }
+  const monthQuery = (month?: string) => (month === undefined ? "" : `?month=${encodeURIComponent(month)}`);
   const scoped = <T>(method: string, path: string, body?: unknown) => call<T>(method, path, body, true);
   return {
     /** The workspace that sync token requests are about; null until one is chosen. */
@@ -128,6 +178,51 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
      * top page. `requestId` names the request: sending it again answers with the same copy, never a second one.
      */
     copyTemplate: async (request: TemplateCopyRequest) => (await call<{ pageId: string }>("POST", "/api/templates", request, true)).pageId,
+    /** Whether AI answers this member here, and where requests go (M6 PR 1). */
+    aiStatus: () => scoped<AiStatus>("GET", "/api/ai"),
+    /** This member's choice for their Private pages, where the workspace's own key or endpoint is used. */
+    setAiPrivate: async (privateAllowed: boolean) => void (await scoped("PUT", "/api/ai/me", { privateAllowed })),
+    aiSettings: () => scoped<AiSettings>("GET", "/api/ai/settings"),
+    saveAiSettings: (change: AiSettingsChange) => scoped<AiSettings>("PUT", "/api/ai/settings", change),
+    /** The models a key or endpoint offers, which also checks that it works; nothing is saved. */
+    checkAi: async (own: AiOwn) => (await scoped<{ models: string[] }>("POST", "/api/ai/check", own)).models,
+    saveAiKey: (own: AiOwn & { model: string }) => scoped<AiSettings>("POST", "/api/ai/key", own),
+    /** Back to managed AI, forgetting the key or endpoint. */
+    forgetAiKey: () => scoped<AiSettings>("DELETE", "/api/ai/key"),
+    aiUsage: (month?: string) => scoped<AiMonth>("GET", `/api/ai/usage${monthQuery(month)}`),
+    aiUsageCsv: async (month?: string) => (await send("GET", `/api/ai/usage.csv${monthQuery(month)}`, undefined, true)).text(),
+    /**
+     * Asks for an inline answer (M6 PR 1), calling `onLine` with each line as it comes. Resolves when the answer ends;
+     * refusals before it starts throw an ApiError, and aborting `signal` stops it at the provider too.
+     */
+    askInline: async (request: InlineRequest, signal: AbortSignal, onLine: (line: InlineLine) => void): Promise<void> => {
+      const response = await send("POST", "/api/ai/inline", request, true, signal);
+      const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+      // A line that isn't whole JSON (the connection broke mid-line) ends the answer as broken off, in our words.
+      const parse = (line: string): InlineLine => {
+        try {
+          return JSON.parse(line) as InlineLine;
+        } catch {
+          throw new ApiError(502, "the answer broke off: try again");
+        }
+      };
+      let pending = "";
+      for (;;) {
+        let chunk: ReadableStreamReadResult<string>;
+        try {
+          chunk = await reader.read();
+        } catch (error) {
+          if (signal.aborted) throw error;
+          throw new ApiError(0, "can't reach the server");
+        }
+        if (chunk.done) break;
+        pending += chunk.value;
+        const lines = pending.split("\n");
+        pending = lines.pop()!;
+        for (const line of lines) if (line.trim() !== "") onLine(parse(line));
+      }
+      if (pending.trim() !== "") onLine(parse(pending));
+    },
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */
     powersyncToken: () => call<{ token: string; expiresAt: string }>("POST", "/api/powersync/token"),
   };

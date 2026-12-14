@@ -23,9 +23,11 @@ const ORIGIN = "http://localhost:5173";
 const mail = memoryTransport();
 const WS = "w_templates";
 const OTHER_WS = "w_templates_other";
-// Noon UTC, so the person's day is the server's, give or take one.
-const NOW = Date.UTC(2026, 11, 13, 12);
-const TODAY = "2026-12-13";
+// Noon UTC today, so the person's day is the server's, give or take one. Today, not a fixed day: the route reads the
+// real clock, so a fixed day stops being plausible once it is two days old.
+const TODAY = new Date().toISOString().slice(0, 10);
+const NOW = Date.parse(`${TODAY}T12:00:00Z`);
+const TOMORROW = addDays(TODAY, 1);
 let now = NOW;
 const rowsWritten: number[] = [];
 let app: FastifyInstance;
@@ -156,15 +158,15 @@ describe("positive", () => {
   });
 
   it("fills in the day the device sent and the person who asked", async () => {
-    const made = await copy(member, { template: "project-brief", today: "2026-12-14" });
+    const made = await copy(member, { template: "project-brief", today: TOMORROW });
     const text = JSON.stringify((await bodyOf(made.pageId))!.toJSON());
-    expect(text).toContain('"targetId":"2026-12-14"');
-    expect(text).toContain(`"targetId":"${addDays("2026-12-14", 60)}"`);
+    expect(text).toContain(`"targetId":"${TOMORROW}"`);
+    expect(text).toContain(`"targetId":"${addDays(TOMORROW, 60)}"`);
     expect(text).toContain(`"targetId":"${member.id}"`);
     const board = await copy(member, { template: "task-board" });
     const cells = (await pool.query<{ cells: Record<string, unknown> }>("SELECT cells FROM app.row_values WHERE database_id = $1", [board.pageId])).rows.map((r) => r.cells);
     expect(cells.some((c) => Object.values(c).includes(member.id))).toBe(true);
-    expect(cells.some((c) => Object.values(c).includes("2026-12-14"))).toBe(true);
+    expect(cells.some((c) => Object.values(c).includes(TODAY))).toBe(true);
   });
 
   it("puts a copy in the person's Private section, where nobody else sees it", async () => {
@@ -218,8 +220,8 @@ describe("negative", () => {
       [{ template: "constructor" }, /no such template/],
       [{ requestId: "short" }, /request id/],
       [{ requestId: "has spaces in it, sixteen+" }, /request id/],
-      [{ today: "2026-12-11" }, /more than a day from the server's/],
-      [{ today: "2026-12-15" }, /more than a day from the server's/],
+      [{ today: addDays(TODAY, -2) }, /more than a day from the server's/],
+      [{ today: addDays(TODAY, 2) }, /more than a day from the server's/],
       [{ today: "2026-02-30" }, /more than a day from the server's/],
       [{ today: "13/12/2026" }, /more than a day from the server's/],
     ] as const) {
@@ -489,10 +491,10 @@ describe("edge cases", () => {
   it("answers a retry sent after midnight with the copy made the day before", async () => {
     const requestId = fresh();
     const first = await copy(member, { requestId });
-    const later = await copy(member, { requestId, today: "2026-12-14" }, Date.UTC(2026, 11, 14, 12));
+    const later = await copy(member, { requestId, today: TOMORROW }, NOW + 24 * 3600 * 1000);
     expect(later).toEqual({ pageId: first.pageId, repeated: true });
     // Even when the new day would have been refused as a fresh request.
-    const stale = await copy(member, { requestId, today: "2026-12-14" }, Date.UTC(2026, 11, 20, 12));
+    const stale = await copy(member, { requestId, today: TOMORROW }, NOW + 7 * 24 * 3600 * 1000);
     expect(stale).toEqual({ pageId: first.pageId, repeated: true });
   });
 

@@ -23,6 +23,8 @@ export type CommentsPanelProps = {
   /** The page's editor once it is mounted: the panel draws its threads there and reads the selection. */
   editor: Editor | null;
   mayComment: boolean;
+  /** Counts presses of the selection toolbar's Comment (M6 PR 1): each one starts a thread on the selection. */
+  startAsked?: number;
   /** An owner or admin on a workspace page: may delete anyone's comment. */
   moderator: boolean;
   /** A person's name by user id; a person the device doesn't know is "Someone". */
@@ -102,7 +104,7 @@ const unplacedOf = (editor: Editor | null): string => {
   return gone.sort().join(" ");
 };
 
-export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor, mayComment, moderator, nameOf, selected, onSelected, onError, people = NOBODY, onMentioned = () => {}, focus = null }: CommentsPanelProps) {
+export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor, mayComment, moderator, nameOf, selected, onSelected, onError, people = NOBODY, onMentioned = () => {}, focus = null, startAsked = 0 }: CommentsPanelProps) {
   const [showResolved, setShowResolved] = useState(false);
   const [anchor, setAnchor] = useState<NewAnchor | null>(null);
   const [hint, setHint] = useState<string | null>(null);
@@ -143,6 +145,15 @@ export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor
     if (found === null) return setHint("Select text in the page to comment on it.");
     setAnchor(found);
   };
+
+  // Only a press made while the panel is up starts one: a panel mounted again later (after History, say) doesn't act
+  // on a press it has already answered.
+  const answered = useRef(startAsked);
+  useEffect(() => {
+    if (startAsked === answered.current) return;
+    answered.current = startAsked;
+    if (mayComment) startThread();
+  }, [startAsked]);
 
   const choose = (thread: Thread) => {
     onSelected(thread.id);

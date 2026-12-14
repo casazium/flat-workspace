@@ -1,0 +1,201 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { ApiError, type AiOwn, type AiSettings, type AiSettingsChange } from "../workspace/api.ts";
+import { AiScreen, dollars, microsOf, type AiScreenProps } from "./AiScreen.tsx";
+
+/** The AI screen beside Members (M6 PR 1): switching AI, where it runs, own keys, the model, limits and the month. */
+afterEach(cleanup);
+
+const MONTH = { month: "2026-12-01", spentMicros: 1_234_567, reservedMicros: 0, requests: 3, byPerson: [{ userId: "u1", name: "Ada", spentMicros: 1_234_567, requests: 2 }, { userId: null, name: null, spentMicros: 0, requests: 1 }], byFeature: [] };
+const BASE: AiSettings = {
+  aiEnabled: true,
+  mcpEnabled: false,
+  mode: "managed",
+  model: "claude-opus-5-5",
+  keyHint: null,
+  endpointUrl: null,
+  keyBroken: false,
+  monthlyCapMicros: null,
+  personCapMicros: null,
+  serverCapMicros: 10_000_000,
+  managedAvailable: true,
+  ownKeysAvailable: true,
+  claudeModels: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
+  month: MONTH,
+};
+
+function setup(start: AiSettings | Error = BASE, over: Partial<AiScreenProps> = {}) {
+  const calls: string[] = [];
+  let now = start instanceof Error ? BASE : start;
+  const props: AiScreenProps = {
+    workspaceName: "Studio",
+    settings: async () => {
+      if (start instanceof Error) throw start;
+      return now;
+    },
+    save: async (change: AiSettingsChange) => {
+      calls.push(`save ${JSON.stringify(change)}`);
+      now = { ...now, ...change } as AiSettings;
+      return now;
+    },
+    check: async (own: AiOwn) => {
+      calls.push(`check ${JSON.stringify(own)}`);
+      return ["gpt-x", "gpt-y"];
+    },
+    saveKey: async (own) => {
+      calls.push(`key ${JSON.stringify(own)}`);
+      now = { ...now, mode: own.mode, model: own.model, keyHint: own.key === undefined ? null : own.key.slice(-4), endpointUrl: own.endpointUrl ?? null };
+      return now;
+    },
+    forgetKey: async () => {
+      calls.push("forget");
+      now = { ...now, mode: "managed", keyHint: null, endpointUrl: null, model: "claude-opus-5-5" };
+      return now;
+    },
+    csv: async (month) => (calls.push(`csv ${month}`), "a,b\n"),
+    download: (name, text) => void calls.push(`download ${name} ${JSON.stringify(text)}`),
+    ...over,
+  };
+  return { calls, ...render(<AiScreen {...props} />) };
+}
+const radio = (name: RegExp) => screen.getByRole("radio", { name }) as HTMLInputElement;
+
+describe("positive", () => {
+  it("shows managed AI, its model, the server's cap and the month by person", async () => {
+    const { container } = setup();
+    await screen.findByText(/Where AI runs/);
+    expect((screen.getByRole("checkbox", { name: "AI for Studio" }) as HTMLInputElement).checked).toBe(true);
+    expect(radio(/Managed by us/).checked).toBe(true);
+    expect((screen.getByRole("combobox", { name: "Model" }) as HTMLSelectElement).value).toBe("claude-opus-5-5");
+    expect(container.textContent).toContain("This server allows managed AI at most $10.00 a month for a workspace.");
+    expect(container.textContent).toContain("$1.24 of $10.00 in 3 requests.");
+    expect(screen.getByRole("cell", { name: "A deleted account" })).toBeTruthy();
+  });
+
+  it("switches AI off, and chooses a cheaper model", async () => {
+    const { calls } = setup();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "AI for Studio" }));
+    await waitFor(() => expect(calls).toEqual(['save {"aiEnabled":false}']));
+    fireEvent.change(screen.getByRole("combobox", { name: "Model" }), { target: { value: "claude-haiku-5-5" } });
+    await screen.findByText("Model saved.");
+    expect(calls.at(-1)).toBe('save {"model":"claude-haiku-5-5"}');
+  });
+
+  it("checks an own OpenAI key, lets one of its models be chosen, and saves it", async () => {
+    const { calls, container } = setup();
+    await screen.findByText(/Where AI runs/);
+    fireEvent.click(radio(/Your own OpenAI key/));
+    fireEvent.change(screen.getByLabelText("Key"), { target: { value: " sk-own-1234 " } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    const model = (await screen.findByRole("combobox", { name: "Model" })) as HTMLSelectElement;
+    expect([...model.options].map((o) => o.value)).toEqual(["gpt-x", "gpt-y"]);
+    fireEvent.change(model, { target: { value: "gpt-y" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved. Requests go there from now on.");
+    expect(calls).toEqual(['check {"mode":"openai-key","key":"sk-own-1234"}', 'key {"mode":"openai-key","key":"sk-own-1234","model":"gpt-y"}']);
+    expect(container.textContent).toContain("Using the workspace's key ending in 1234.");
+    expect(container.textContent).toContain("Costs aren't known for this provider");
+    expect(container.textContent).not.toContain("sk-own");
+  });
+
+  it("saves an endpoint without a key, and goes back to managed once it's confirmed", async () => {
+    const { calls, container } = setup();
+    await screen.findByText(/Where AI runs/);
+    fireEvent.click(radio(/Your own endpoint/));
+    fireEvent.change(screen.getByLabelText("Endpoint address"), { target: { value: "https://llm.example.com/v1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+    await screen.findByText(/Requests go to/);
+    expect(container.textContent).toContain("Requests go to https://llm.example.com/v1.");
+    fireEvent.click(radio(/Managed by us/));
+    fireEvent.click(screen.getByRole("button", { name: "Use managed AI" }));
+    await screen.findByText("Back to managed AI.");
+    expect(calls.slice(-1)).toEqual(["forget"]);
+    expect(calls[0]).toBe('check {"mode":"endpoint","endpointUrl":"https://llm.example.com/v1"}');
+  });
+
+  it("saves limits in dollars, and downloads the month", async () => {
+    const { calls } = setup();
+    fireEvent.change(await screen.findByLabelText(/for the workspace/), { target: { value: "$25.5" } });
+    fireEvent.change(screen.getByLabelText(/for each person/), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+    await screen.findByText("Limits saved.");
+    expect(calls).toEqual(['save {"monthlyCapMicros":25500000,"personCapMicros":3000000}']);
+    fireEvent.click(screen.getByRole("button", { name: "Download as CSV" }));
+    await waitFor(() => expect(calls.slice(-2)).toEqual(["csv 2026-12", 'download ai-usage-2026-12.csv "a,b\\n"']));
+  });
+});
+
+describe("negative", () => {
+  it("says when the settings can't be read, offline and otherwise", async () => {
+    setup(new ApiError(0, "can't reach the server"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Seeing the AI settings needs a connection. Try again once you're online.");
+    cleanup();
+    setup(new ApiError(403, "only owners and admins manage AI"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Seeing the AI settings didn't work: only owners and admins manage AI");
+  });
+
+  it("refuses a limit that isn't dollars, and shows a key the provider refused", async () => {
+    const { calls } = setup(BASE, {
+      check: async () => {
+        throw new ApiError(400, "the provider refused that key");
+      },
+    });
+    fireEvent.change(await screen.findByLabelText(/for the workspace/), { target: { value: "ten" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Write each limit as dollars/);
+    expect(calls).toEqual([]);
+    fireEvent.click(radio(/Your own Anthropic key/));
+    fireEvent.change(screen.getByLabelText("Key"), { target: { value: "sk-bad" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Checking didn't work: the provider refused that key");
+  });
+
+  it("shows options this server can't offer as unavailable, and a broken key", async () => {
+    setup({ ...BASE, mode: "anthropic-key", keyHint: "abcd", keyBroken: true, managedAvailable: false, ownKeysAvailable: false });
+    expect((await screen.findByRole("alert")).textContent).toMatch(/no longer takes this workspace's key/);
+    expect(radio(/Managed by us/).disabled).toBe(true);
+    expect(radio(/Your own OpenAI key/).disabled).toBe(true);
+    expect(radio(/Your own endpoint/).disabled).toBe(false);
+  });
+});
+
+describe("edge cases", () => {
+  it("reads dollars as millionths, and never shows a cost lower than it is", () => {
+    expect([microsOf(""), microsOf(" "), microsOf("0"), microsOf("0.01"), microsOf("$12.50"), microsOf("999999999.99")]).toEqual([null, null, 0, 10_000, 12_500_000, 999_999_999_990_000]);
+    for (const bad of ["1.234", "-1", "1e3", "ten", "1,000", "1234567890"]) expect(microsOf(bad), bad).toBeUndefined();
+    expect([dollars(0), dollars(1), dollars(10_000), dollars(10_001), dollars(1_234_567)]).toEqual(["$0.00", "$0.01", "$0.01", "$0.02", "$1.24"]);
+  });
+
+  it("an own key's cap is the admins' alone, and a check finding no model says so", async () => {
+    const { container } = setup({ ...BASE, mode: "anthropic-key", keyHint: "abcd", monthlyCapMicros: 50_000_000 }, { check: async () => [] });
+    await screen.findByText(/Where AI runs/);
+    expect(container.textContent).toContain("of $50.00");
+    expect(container.textContent).not.toContain("This server allows");
+    fireEvent.click(radio(/Your own OpenAI key/));
+    fireEvent.change(screen.getByLabelText("Key"), { target: { value: "sk" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("It works, but offers no model to use.");
+  });
+
+  it("cancelling a key or a move back to managed changes nothing", async () => {
+    const { calls } = setup({ ...BASE, mode: "openai-key", keyHint: "wxyz", model: "gpt-x" });
+    await screen.findByText(/key ending in wxyz/);
+    fireEvent.click(radio(/Managed by us/));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(radio(/Your own OpenAI key/).checked).toBe(true);
+    fireEvent.click(radio(/Your own Anthropic key/));
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(radio(/Your own OpenAI key/).checked).toBe(true);
+    expect(calls).toEqual([]);
+    expect(screen.getByText(/Model: gpt-x/)).toBeTruthy();
+  });
+
+  it("an empty month has no table, and one request is said so", async () => {
+    const { container } = setup({ ...BASE, month: { ...MONTH, requests: 1, spentMicros: 5, reservedMicros: 20_000, byPerson: [] } });
+    await screen.findByText(/This month/);
+    expect(container.querySelector("table")).toBeNull();
+    expect(container.textContent).toContain("$0.01 of $10.00 in 1 request, $0.02 of it held for answers still being written.");
+  });
+});

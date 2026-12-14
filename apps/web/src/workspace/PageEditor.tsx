@@ -94,12 +94,16 @@ export type PageEditorProps = {
   onMention?: (userId: string) => void;
   /** Reads a link card's title (M1b PR 3); absent where the page can't ask, as for a link's viewer. Only an editable page asks. */
   linkTitle?: (url: string) => Promise<string | null>;
+  /** Whether the slash menu offers Ask AI (M6 PR 1): asked as the menu opens, so AI switched on or off needs no remount. */
+  aiSlash?: () => boolean;
 };
 
 const NO_REFS = new RefStore();
 const isOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
 
-export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels, attachments, comments, onMention, linkTitle }: PageEditorProps) {
+export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels, attachments, comments, onMention, linkTitle, aiSlash }: PageEditorProps) {
+  const aiHook = useRef(aiSlash);
+  aiHook.current = aiSlash;
   const mentionHook = useRef(onMention);
   mentionHook.current = onMention;
   const commentHooks = useRef(comments);
@@ -206,6 +210,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
                 },
                 ...(source === undefined ? {} : { attachments: source }),
                 linkTitle: titles,
+                ai: () => aiHook.current?.() ?? false,
               }),
               Comments.configure({ onSelect: (id) => commentHooks.current?.onSelect(id) }),
             ],

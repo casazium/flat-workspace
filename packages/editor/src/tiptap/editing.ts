@@ -27,13 +27,15 @@ export type EditingOptions = {
   onMention?: (item: MentionItem) => void;
   /** Reads a link card's title (M1b PR 3): null where the reader can't ask, as on a read-only link. */
   linkTitle?: LinkTitle | null;
+  /** Whether the slash menu lists Ask AI (M6 PR 1): asked as the menu opens, since AI can be switched on and off. */
+  ai?: () => boolean;
 };
 
 /**
  * Everything the app's editor adds on top of our schema. The menus come first so their keys win while open; ids come
  * last, so they see every other change. `refs` supplies page titles and member names for links and mentions.
  */
-export function editingExtensions({ refs = new RefStore(), openPage = () => {}, now = () => new Date(), partial = false, attachments = NO_SOURCE, onMention = () => {}, linkTitle = null }: EditingOptions = {}): AnyExtension[] {
+export function editingExtensions({ refs = new RefStore(), openPage = () => {}, now = () => new Date(), partial = false, attachments = NO_SOURCE, onMention = () => {}, linkTitle = null, ai = () => false }: EditingOptions = {}): AnyExtension[] {
   const refOptions = { refs, openPage };
   // With partial mounting on, it decides every block's view and hands awake blocks to ours, so the plugins that would
   // otherwise register those views are left out: two plugins claiming one node type would depend on plugin order.
@@ -57,7 +59,7 @@ export function editingExtensions({ refs = new RefStore(), openPage = () => {}, 
         ];
   return [
     ...partialMount,
-    SlashCommands.configure({ uploads: attachments.upload !== undefined }),
+    SlashCommands.configure({ uploads: attachments.upload !== undefined, ai }),
     Attachments.configure({ source: attachments, views: partial === false }),
     LinkPreviews.configure({ title: linkTitle }),
     Mentions.configure({ refs, now, onInsert: onMention }),

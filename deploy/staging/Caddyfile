@@ -10,7 +10,10 @@
 
 # One origin for everything, so the web app keeps connect-src 'self' and the session cookie stays first-party.
 {$SITE_ADDRESS} {
-	encode zstd gzip
+	# Not AI's streamed answers (M6, decision 0079): a compressor holds text back until it has enough to compress, and
+	# a person waiting on an answer should see each line as it is written.
+	@compressible not path /api/ai/inline
+	encode @compressible zstd gzip
 
 	header {
 		Strict-Transport-Security "max-age=31536000"
@@ -24,6 +27,14 @@
 	# On its own: a header block that deletes a header is applied as the response is written, after everything else,
 	# and would put the site's policy back over the stricter ones /s/ and /check/ set below.
 	header -Server
+
+	# AI's streamed answers: each line passed on as the API writes it, as for PowerSync's stream below.
+	handle /api/ai/inline {
+		reverse_proxy server:4323 {
+			header_up X-Real-IP {client_ip}
+			flush_interval -1
+		}
+	}
 
 	handle /api/* {
 		reverse_proxy server:4323 {

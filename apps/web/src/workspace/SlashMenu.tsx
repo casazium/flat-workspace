@@ -24,6 +24,8 @@ export function SlashMenu({ editor, refs = new RefStore(), attachments }: { edit
 
   const style = placeAt(editor, menu.from);
   if (menu.asking === "pageLink") return <PagePicker editor={editor} refs={refs} style={style} />;
+  // Ask AI is answered by the page's AI panel (M6 PR 1), which takes the "/ai" away.
+  if (menu.asking === "ai") return null;
   if (menu.asking === "upload") return attachments === undefined ? null : <FilePicker editor={editor} source={attachments} style={style} />;
   if (menu.asking !== null) return <LinkForm editor={editor} item={menu.asking} style={style} />;
   if (menu.items.length === 0) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ApiError, createApi, WORKSPACE_HEADER } from "./api.ts";
+import { ApiError, createApi, WORKSPACE_HEADER, type InlineLine } from "./api.ts";
 
 type Seen = { url: string; init: RequestInit };
 function server(status: number, body: unknown, seen: Seen[] = []) {
@@ -227,5 +227,148 @@ describe("edge cases", () => {
       globalThis.fetch = original;
     }
     expect(urls).toEqual(["/api/account"]);
+  });
+});
+
+/** A server that streams `chunks` as one answer's body, in the pieces given. */
+function streaming(chunks: string[], seen: Seen[] = [], status = 200) {
+  const fetcher = (async (url: string, init: RequestInit) => {
+    seen.push({ url, init });
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const c of chunks) controller.enqueue(new TextEncoder().encode(c));
+        controller.close();
+      },
+    });
+    return new Response(body, { status, headers: { "content-type": "application/x-ndjson" } });
+  }) as unknown as typeof fetch;
+  const api = createApi(fetcher, "https://app.test");
+  api.useWorkspace("w_1");
+  return api;
+}
+const ask = { pageId: "p_1", action: "improve", selection: "Teh fox", title: "Doc", before: "", after: "" };
+
+describe("positive, AI (M6 PR 1)", () => {
+  it("reads a streamed answer line by line, however the lines are cut", async () => {
+    const seen: Seen[] = [];
+    const lines: InlineLine[] = [];
+    const api = streaming(['{"type":"text","text":"Th', 'e"}\n{"type":"text","text":" fox"}\n', '{"type":"done","stop":"end"}'], seen);
+    await api.askInline(ask, new AbortController().signal, (l) => lines.push(l));
+    expect(lines).toEqual([
+      { type: "text", text: "The" },
+      { type: "text", text: " fox" },
+      { type: "done", stop: "end" },
+    ]);
+    expect(seen[0]!.url).toBe("https://app.test/api/ai/inline");
+    expect(headers(seen[0]!)[WORKSPACE_HEADER]).toBe("w_1");
+    expect(JSON.parse(seen[0]!.init.body as string)).toEqual(ask);
+  });
+
+  it("calls each AI route with the workspace", async () => {
+    const seen: Seen[] = [];
+    const api = server(200, { models: ["m1"] }, seen);
+    api.useWorkspace("w_1");
+    await api.aiStatus();
+    await api.setAiPrivate(true);
+    await api.aiSettings();
+    await api.saveAiSettings({ model: "claude-haiku-5-5" });
+    expect(await api.checkAi({ mode: "openai-key", key: "sk" })).toEqual(["m1"]);
+    await api.saveAiKey({ mode: "endpoint", endpointUrl: "https://llm.example/v1", model: "m1" });
+    await api.forgetAiKey();
+    await api.aiUsage("2026-12");
+    expect(await api.aiUsageCsv()).toBe('{"models":["m1"]}');
+    expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")}`)).toEqual([
+      "GET /api/ai",
+      "PUT /api/ai/me",
+      "GET /api/ai/settings",
+      "PUT /api/ai/settings",
+      "POST /api/ai/check",
+      "POST /api/ai/key",
+      "DELETE /api/ai/key",
+      "GET /api/ai/usage?month=2026-12",
+      "GET /api/ai/usage.csv",
+    ]);
+    expect(seen.every((s) => headers(s)[WORKSPACE_HEADER] === "w_1")).toBe(true);
+  });
+});
+
+describe("negative, AI", () => {
+  it("a refusal before the answer starts is an ApiError with its code", async () => {
+    const api = server(429, { error: "the workspace has reached its AI limit for the month", code: "cap" });
+    await expect(api.askInline(ask, new AbortController().signal, () => {})).rejects.toMatchObject({ status: 429, code: "cap", message: "the workspace has reached its AI limit for the month" });
+  });
+
+  it("stopping an answer is the abort, not a lost connection", async () => {
+    const controller = new AbortController();
+    const fetcher = (async (_url: string, init: RequestInit) => {
+      controller.abort();
+      throw init.signal!.reason;
+    }) as unknown as typeof fetch;
+    const error = await createApi(fetcher).askInline(ask, controller.signal, () => {}).catch((e: unknown) => e);
+    expect(error).not.toBeInstanceOf(ApiError);
+    expect((error as Error).name).toBe("AbortError");
+  });
+});
+
+describe("edge cases, AI", () => {
+  it("skips blank lines and reads a last line without its line break", async () => {
+    const lines: InlineLine[] = [];
+    await streaming(["\n\n", '{"type":"error","code":"busy","message":"slow down","retryAfterS":3}']).askInline(ask, new AbortController().signal, (l) => lines.push(l));
+    expect(lines).toEqual([{ type: "error", code: "busy", message: "slow down", retryAfterS: 3 }]);
+  });
+
+  it("passes a restart on, and splits a line cut in the middle of a character", async () => {
+    const lines: InlineLine[] = [];
+    // "é" is two bytes in UTF-8; the cut falls between them.
+    const bytes = new TextEncoder().encode('{"type":"text","text":"é"}\n{"type":"restart"}\n');
+    const fetcher = (async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(c) {
+            c.enqueue(bytes.slice(0, 24));
+            c.enqueue(bytes.slice(24));
+            c.close();
+          },
+        }),
+        { status: 200 },
+      )) as unknown as typeof fetch;
+    await createApi(fetcher).askInline(ask, new AbortController().signal, (l) => lines.push(l));
+    expect(lines).toEqual([{ type: "text", text: "é" }, { type: "restart" }]);
+  });
+
+  it("a last line cut short is a broken-off answer in our words, after the whole lines before it", async () => {
+    const lines: InlineLine[] = [];
+    const error = await streaming(['{"type":"text","text":"Th"}\n{"type":"te']).askInline(ask, new AbortController().signal, (l) => lines.push(l)).catch((e: unknown) => e);
+    expect(lines).toEqual([{ type: "text", text: "Th" }]);
+    expect(error).toBeInstanceOf(ApiError);
+    expect([(error as ApiError).status, (error as ApiError).message]).toEqual([502, "the answer broke off: try again"]);
+  });
+
+  it("a connection lost mid-answer is a lost connection; aborting mid-answer stays an abort", async () => {
+    const midway = (abortFirst: AbortController | null) =>
+      (async () =>
+        new Response(
+          new ReadableStream<Uint8Array>({
+            start(c) {
+              c.enqueue(new TextEncoder().encode('{"type":"text","text":"Th"}\n'));
+            },
+            pull(c) {
+              abortFirst?.abort();
+              c.error(new TypeError("network error"));
+            },
+          }),
+          { status: 200 },
+        )) as unknown as typeof fetch;
+    const lost = await createApi(midway(null)).askInline(ask, new AbortController().signal, () => {}).catch((e: unknown) => e);
+    expect([(lost as ApiError).status, (lost as ApiError).message]).toEqual([0, "can't reach the server"]);
+    const controller = new AbortController();
+    const stopped = await createApi(midway(controller)).askInline(ask, controller.signal, () => {}).catch((e: unknown) => e);
+    expect(stopped).not.toBeInstanceOf(ApiError);
+  });
+
+  it("an empty answer calls nothing", async () => {
+    const lines: InlineLine[] = [];
+    await streaming([]).askInline(ask, new AbortController().signal, (l) => lines.push(l));
+    expect(lines).toEqual([]);
   });
 });

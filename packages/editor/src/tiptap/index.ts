@@ -4,6 +4,7 @@
  */
 export { BlockIds, blockIdsKey, mayAddBlocks, newBlockId, type BlockIdsOptions } from "./block-ids.ts";
 export { schemaExtensions } from "./extensions.ts";
+export { acceptAnswer, ASSIST_CONTEXT, assistRange, findHeld, holdRange, NOTES, paragraphsOf, PLACEMENT, rangeAbove, separateUndo, type AcceptNote, type AssistPlacement, type AssistRange, type HeldRange } from "./assist.ts";
 export { anchorFromSelection, Comments, commentsKey, commentsState, findBlock, MAX_QUOTE, placeThreads, setActiveThread, setThreads, threadAt, type CommentsOptions, type NewAnchor, type Placement, type ThreadAnchor } from "./comments.ts";
 export { Attachments, attachmentsKey, blockFor, fileView, formatSize, imageView, insertFiles, NO_SOURCE, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
 export { editingExtensions, type EditingOptions } from "./editing.ts";
@@ -18,4 +19,4 @@ export { dateLabel, localDate, pageLabel, RefStore, type MemberRef, type PageRef
 export { linkCardView, mentionView, pageLinkView, WorkspaceRefs } from "./refviews.ts";
 export { DEFAULT_BUDGET, dormantCount, initialState, PartialMount, partialKey, wakeBlocks, type PartialOptions } from "./partial.ts";
 export { MarkdownShortcuts } from "./shortcuts.ts";
-export { filterSlashItems, runSlashItem, setSlash, SLASH_ITEMS, SlashCommands, slashKey, slashState, UPLOAD_ITEM, type SlashItem, type SlashItemId, type SlashState } from "./slash.ts";
+export { AI_ITEM, filterSlashItems, runSlashItem, setSlash, SLASH_ITEMS, takeSlashQuery, SlashCommands, slashKey, slashState, UPLOAD_ITEM, type SlashItem, type SlashItemId, type SlashState } from "./slash.ts";

@@ -1,3 +1,4 @@
+import { sweep as sweepAi } from "./ai/meter.ts";
 import { migrate, newPool } from "@workspace/db";
 import { buildApp } from "./app.ts";
 import { fileUsed, MAX_ATTACHMENT_BYTES } from "./attachments/attachments.ts";
@@ -56,6 +57,9 @@ const runner = new ImportRunner({
   bodies,
   log: (message, error) => console.error(`server: ${message}`, error ?? ""),
 });
+if (config.ai.managedKey === null && !config.ai.standin) console.log("server: managed AI is off (no AI_ANTHROPIC_KEY)");
+if (config.ai.keyKey === null) console.log("server: workspaces can't save their own AI keys (no AI_KEY_KEY)");
+if (config.ai.standin) console.warn("server: AI answers from the stand-in provider (AI_STANDIN=on), for tests");
 if (config.mail.kind === "off") console.warn("server: sign-in mail is off (no POSTMARK_SERVER_TOKEN); accounts can't sign in by code");
 const app = buildApp({
   pool,
@@ -75,6 +79,7 @@ const app = buildApp({
   bodies,
   slack,
   linkPreviews: { enabled: config.linkPreviews },
+  ai: { config: config.ai },
 });
 await app.listen({ host: config.host, port: config.port });
 // Jobs a stopped server left reading or writing are taken up again.
@@ -130,6 +135,16 @@ void refreshMissingGraphStatus(pool).then(
 );
 const pruning = setInterval(() => void prune(), 24 * 60 * 60 * 1000);
 pruning.unref();
+// AI reservations a stopped server left unsettled are charged after ten minutes; usage past 13 months is deleted.
+const aiSweep = setInterval(
+  () =>
+    void sweepAi(pool, new Date()).then(
+      (n) => n.charged + n.deleted > 0 && console.log(`server: AI usage: ${n.charged} unsettled reservations charged, ${n.deleted} old rows deleted`),
+      (error: unknown) => console.error("server: sweeping AI usage failed", error),
+    ),
+  60 * 1000,
+);
+aiSweep.unref();
 
 let stopping = false;
 const shutdown = async (signal: string) => {
@@ -137,6 +152,7 @@ const shutdown = async (signal: string) => {
   stopping = true;
   console.log(`server: ${signal}, closing`);
   clearInterval(pruning);
+  clearInterval(aiSweep);
   storageJobs?.stop();
   await runner.stop();
   await Promise.all([...notifiers.map((n) => n.stop()), indexer.stop()]);
