@@ -126,7 +126,8 @@ export const phone = () => test.info().project.name.endsWith("-phone");
  */
 export async function openSidebar(page: Page) {
   const list = page.getByRole("navigation", { name: "Pages" });
-  if (phone()) {
+  // By the window's own width: a desktop project's test can use a phone's (installed.spec.ts's iPhone).
+  if (phone() || (page.viewportSize()?.width ?? Infinity) <= 720) {
     // The page's comments or history, or a page's Share dialog left open, are over the screen and hide the drawer's
     // button: they close first, as a person on a phone would close them.
     await closeSheet(page);
