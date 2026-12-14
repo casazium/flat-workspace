@@ -1,5 +1,6 @@
 import pg from "pg";
-import { HISTORY_INTERVAL_MS, keepVersion, leaveUnkept, type KeepOptions } from "./history.ts";
+import * as Y from "yjs";
+import { HISTORY_INTERVAL_MS, keepAgentAfter, keepAgentBefore, keepVersion, leaveUnkept, type KeepOptions } from "./history.ts";
 import type { Credit, Span } from "./writer.ts";
 
 /**
@@ -117,9 +118,13 @@ export async function append(pool: pg.Pool, pageId: string, epoch: number, updat
   if (!(update instanceof Uint8Array) || update.length === 0) throw new RangeError("update must be non-empty bytes");
   return tx(pool, "READ COMMITTED", async (c) => {
     await checkEpoch(c, pageId, epoch, credit.before === undefined ? "SHARE" : "UPDATE");
-    // The page as it was before this update goes into its history with it, or neither does (M5 PR 4).
-    if (credit.before !== undefined) await keepVersion(c, pageId, credit.before.kind, credit.before.snapshot, keep);
+    // The page as it was before this update goes into its history with it, or neither does (M5 PR 4). An agent's
+    // change keeps what people wrote before it, then the page after it (M6 PR 2b).
+    const before = credit.before;
+    if (before?.kind === "agent") await keepAgentBefore(c, pageId, before.snapshot, keep);
+    else if (before !== undefined) await keepVersion(c, pageId, before.kind, before.snapshot, keep);
     const res = await c.query<{ seq: string }>("INSERT INTO page_bodies.page_update (page_id, update, author_id) VALUES ($1, $2, $3) RETURNING seq", [pageId, update, credit.author]);
+    if (before?.kind === "agent") await keepAgentAfter(c, pageId, Y.mergeUpdates([before.snapshot, update]), Number(res.rows[0]!.seq), credit.author, before.agent, keep);
     if (credit.spans.length > 0) {
       await c.query(
         `INSERT INTO page_bodies.page_author (page_id, client_id, from_clock, user_id)

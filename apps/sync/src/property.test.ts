@@ -69,7 +69,8 @@ describe("gate property test", () => {
       // The generator must exercise both outcomes heavily, or agreement means little.
       expect(out.accepted).toBeGreaterThan(500);
       expect(out.rejected).toBeGreaterThan(300);
-    }, 120_000);
+      // 300 s: on a busy shared CI runner the 2,000 edits have taken more than 120 s (approved 2026-12-14).
+    }, 300_000);
   });
 
   describe("negative", () => {

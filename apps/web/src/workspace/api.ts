@@ -19,10 +19,23 @@ export type SignInMethods = { code: boolean; google: boolean };
 /** Where Google sends the person back to: the workspace, or the invite they were joining (M2 PR 7). */
 export type GoogleNext = "workspace" | "invite";
 
-/** Why a version was kept: while people were editing, or just before something replaced the page (M5 PR 4). */
-export type VersionKind = "edits" | "restore" | "import" | "repair";
-/** A version of a page: who edited since the one before, without names this person may not know. */
-export type PageVersion = { id: string; takenAt: string; kind: VersionKind; title: string | null; authors: Array<{ id: string | null; name: string | null }> };
+/**
+ * Why a version was kept: while people were editing, just before something replaced the page (M5 PR 4), or just after
+ * an agent changed it (M6 PR 2b).
+ */
+export type VersionKind = "edits" | "restore" | "import" | "repair" | "agent";
+/**
+ * A version of a page: who edited since the one before, without names this person may not know. An agent's says how
+ * the agent was reached, and through which API token.
+ */
+export type PageVersion = {
+  id: string;
+  takenAt: string;
+  kind: VersionKind;
+  title: string | null;
+  authors: Array<{ id: string | null; name: string | null }>;
+  agent?: { via: "chat" | "mcp"; name: string | null };
+};
 export type VersionBody = PageVersion & { doc: object };
 
 /** A workspace's Slack connection (M5 PR 5). `broken`: Slack stopped taking it, so someone must connect again. */

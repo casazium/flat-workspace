@@ -1,4 +1,5 @@
 import { decodeDoc, yDocToDoc } from "@workspace/editor";
+import type { AgentNote } from "@workspace/tokens";
 import type pg from "pg";
 import * as Y from "yjs";
 import { isValid, repair } from "./repair.ts";
@@ -16,10 +17,16 @@ export const HISTORY_INTERVAL_MS = 10 * 60 * 1000;
 export const HISTORY_DAYS = 30;
 export const RETENTION_MS = HISTORY_DAYS * 24 * 60 * 60 * 1000;
 
-/** `edits`: kept while people were editing. Others: the page just before a restore, a re-import or a repair. */
-export type VersionKind = "edits" | "restore" | "import" | "repair";
-/** Set by a token (packages/tokens): the page's state is kept before this connection first changes it. */
-export type Before = { kind: "restore" | "import"; snapshot: Uint8Array };
+/**
+ * `edits`: kept while people were editing. `agent`: the page just after an agent changed it (M6 PR 2b). Others: the
+ * page just before a restore, a re-import or a repair.
+ */
+export type VersionKind = "edits" | "restore" | "import" | "repair" | "agent";
+/**
+ * Set by a token (packages/tokens): the page's state is kept before this connection first changes it; for an agent,
+ * before each change, with the page after it kept too (keepAgentVersion).
+ */
+export type Before = { kind: "restore" | "import"; snapshot: Uint8Array } | { kind: "agent"; snapshot: Uint8Array; agent: AgentNote };
 export type KeepOptions = { historyIntervalMs?: number | undefined; retentionMs?: number | undefined };
 
 type Queryable = Pick<pg.ClientBase, "query">;
@@ -64,9 +71,52 @@ export async function keepVersion(db: Queryable, pageId: string, kind: VersionKi
   await db.query("UPDATE page_bodies.page_body SET unkept_authors = NULL, unkept_title = NULL, credited_seq = $2 WHERE page_id = $1", [pageId, body.last_seq]);
 }
 
+/**
+ * An agent's change (M6 PR 2b; decision 0081), in the transaction that stores it. What people wrote since the last
+ * version is kept first, as `edits`, so their words and the agent's are never in one version; then the page after the
+ * change is kept as an `agent` version, or, if the newest version is this same chat's or token's agent version from
+ * less than HISTORY_INTERVAL_MS ago, that one is brought up to date instead. The caller holds the body's row FOR
+ * UPDATE, and calls keepAgentBefore before inserting the update and keepAgentAfter with its seq after.
+ */
+export async function keepAgentBefore(db: Queryable, pageId: string, before: Uint8Array, keep: KeepOptions = {}): Promise<void> {
+  const body = await standing(db, pageId, keep.historyIntervalMs ?? HISTORY_INTERVAL_MS);
+  // A page nobody has written in yet (an empty Yjs document is two bytes) has nothing to keep.
+  if (body.changed || (body.unkept !== null && before.length > 2)) await keepVersion(db, pageId, "edits", before, keep);
+}
+
+export async function keepAgentAfter(
+  db: Queryable,
+  pageId: string,
+  after: Uint8Array,
+  seq: number,
+  author: string | null,
+  agent: AgentNote,
+  { historyIntervalMs = HISTORY_INTERVAL_MS, retentionMs = RETENTION_MS }: KeepOptions = {},
+): Promise<void> {
+  const authors = author === null ? [] : [author];
+  const updated = await db.query(
+    `UPDATE page_bodies.page_history h SET snapshot = $2, taken_at = clock_timestamp(), title = p.title,
+            authors = ARRAY(SELECT DISTINCT a FROM unnest(h.authors || $3::text[]) a ORDER BY 1),
+            expires_at = clock_timestamp() + make_interval(secs => $7::double precision / 1000)
+       FROM app.page p
+      WHERE p.id = $1 AND h.page_id = $1 AND h.kind = 'agent' AND h.note ->> 'via' = $4 AND h.note ->> 'key' = $5 AND h.authors = $3::text[]
+        AND h.taken_at > clock_timestamp() - make_interval(secs => $6::double precision / 1000)
+        AND h.taken_at = (SELECT max(taken_at) FROM page_bodies.page_history WHERE page_id = $1)`,
+    [pageId, after, authors, agent.via, agent.key, historyIntervalMs, retentionMs],
+  );
+  if (updated.rowCount === 0) {
+    const title = await db.query<{ title: string }>("SELECT title FROM app.page WHERE id = $1", [pageId]);
+    await db.query(INSERT, [pageId, null, after, "agent", title.rows[0]?.title ?? null, authors, JSON.stringify(agent), retentionMs]);
+  }
+  // Everything up to the agent's change is in a version now.
+  await db.query("UPDATE page_bodies.page_body SET unkept_authors = NULL, unkept_title = NULL, credited_seq = GREATEST(credited_seq, $2) WHERE page_id = $1", [pageId, seq]);
+}
+
 /** Notes that the snapshot about to be stored is in no version, with who edited since the last one. */
 export async function leaveUnkept(db: Queryable, pageId: string): Promise<void> {
   const body = await standing(db, pageId, HISTORY_INTERVAL_MS);
+  // Nothing since the last version (an agent's change is in its own): the snapshot about to be stored is in one.
+  if (!body.changed) return;
   await db.query("UPDATE page_bodies.page_body SET unkept_authors = $2, unkept_title = $3, credited_seq = $4 WHERE page_id = $1", [pageId, union(body.unkept ?? [], body.authors), body.title, body.last_seq]);
 }
 
@@ -76,14 +126,20 @@ export async function pruneHistory(pool: Queryable): Promise<number> {
   return res.rowCount ?? 0;
 }
 
-export type Version = { id: string; takenAt: Date; kind: VersionKind; title: string | null; authors: string[] };
-type VersionRow = { id: string; taken_at: Date; kind: VersionKind; title: string | null; authors: string[] };
-const versionOf = (r: VersionRow): Version => ({ id: r.id, takenAt: r.taken_at, kind: r.kind, title: r.title, authors: r.authors });
+/** How an agent version's agent was reached; the chat's or token's key stays on the server. */
+export type VersionAgent = { via: AgentNote["via"]; name: string | null };
+export type Version = { id: string; takenAt: Date; kind: VersionKind; title: string | null; authors: string[]; agent?: VersionAgent };
+type VersionRow = { id: string; taken_at: Date; kind: VersionKind; title: string | null; authors: string[]; note: unknown };
+const agentOf = (note: unknown): VersionAgent => {
+  const { via, name } = (note ?? {}) as { via?: unknown; name?: unknown };
+  return { via: via === "mcp" ? "mcp" : "chat", name: typeof name === "string" ? name : null };
+};
+const versionOf = (r: VersionRow): Version => ({ id: r.id, takenAt: r.taken_at, kind: r.kind, title: r.title, authors: r.authors, ...(r.kind === "agent" ? { agent: agentOf(r.note) } : {}) });
 
 /** A page's versions, newest first, after the one named `after` if given. */
 export async function listVersions(pool: Queryable, pageId: string, { after = null, limit }: { after?: string | null; limit: number }): Promise<Version[]> {
   const { rows } = await pool.query<VersionRow>(
-    `SELECT id, taken_at, kind, title, authors FROM page_bodies.page_history
+    `SELECT id, taken_at, kind, title, authors, note FROM page_bodies.page_history
      WHERE page_id = $1 AND expires_at > clock_timestamp() AND ($2::text IS NULL OR taken_at < (SELECT taken_at FROM page_bodies.page_history WHERE page_id = $1 AND id = $2))
      ORDER BY taken_at DESC LIMIT $3`,
     [pageId, after, limit],
@@ -93,7 +149,7 @@ export async function listVersions(pool: Queryable, pageId: string, { after = nu
 
 /** One of the page's versions, with its body as stored; null if the page has no such version, or it has expired. */
 export async function readVersion(pool: Queryable, pageId: string, id: string): Promise<(Version & { snapshot: Uint8Array }) | null> {
-  const { rows } = await pool.query<VersionRow & { snapshot: Buffer }>("SELECT id, taken_at, kind, title, authors, snapshot FROM page_bodies.page_history WHERE page_id = $1 AND id = $2 AND expires_at > clock_timestamp()", [pageId, id]);
+  const { rows } = await pool.query<VersionRow & { snapshot: Buffer }>("SELECT id, taken_at, kind, title, authors, note, snapshot FROM page_bodies.page_history WHERE page_id = $1 AND id = $2 AND expires_at > clock_timestamp()", [pageId, id]);
   const row = rows[0];
   return row === undefined ? null : { ...versionOf(row), snapshot: new Uint8Array(row.snapshot) };
 }

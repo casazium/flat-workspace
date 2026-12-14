@@ -33,6 +33,8 @@ let script: (request: StreamRequest) => ReturnType<Parameters<typeof scriptedPro
 ];
 let models: string[] = ["claude-opus-5-5", "claude-haiku-5-5", "something-else"];
 let listFails: AiError | null = null;
+/** When set, a request waits at the provider: `reached` says it got there, and it goes on once `until` settles. */
+let hold: { reached: () => void; until: Promise<void> } | null = null;
 const providerFor = (mode: Mode, key: string | null, endpointUrl: string | null): Provider => {
   made.push({ mode, key, endpointUrl });
   const inner = scriptedProvider((r) => {
@@ -40,7 +42,15 @@ const providerFor = (mode: Mode, key: string | null, endpointUrl: string | null)
     return script(r);
   }, models);
   return {
-    stream: (r) => inner.stream(r),
+    stream: (r) =>
+      (async function* () {
+        const held = hold;
+        if (held !== null) {
+          held.reached();
+          await held.until;
+        }
+        yield* inner.stream(r);
+      })(),
     listModels: async (signal) => {
       if (listFails) throw listFails;
       return inner.listModels(signal);
@@ -451,11 +461,22 @@ describe("edge cases", () => {
 
   it("an old key's failure doesn't mark a key saved meanwhile as broken", async () => {
     await owner.call("POST", "/api/ai/key", { mode: "openai-key", key: "sk-openai-1111", model: "something-else" });
-    script = () => [{ error: new AiError("key", "revoked"), delayMs: 300 }];
+    // The new key is saved while the old key's request is with the provider, however slow the runner: the request
+    // waits there until the save is done, then fails as the old key's.
+    script = () => [{ error: new AiError("key", "revoked") }];
+    let reached!: () => void;
+    let release!: () => void;
+    const there = new Promise<void>((r) => (reached = r));
+    hold = { reached, until: new Promise<void>((r) => (release = r)) };
     const pending = member.call("POST", "/api/ai/inline", inline());
-    await new Promise((r) => setTimeout(r, 50));
-    script = () => [{ text: "ok" }, { stop: "end", usage: null }];
-    expect((await owner.call("POST", "/api/ai/key", { mode: "openai-key", key: "sk-openai-2222", model: "something-else" })).statusCode).toBe(200);
+    try {
+      await there;
+      hold = null;
+      expect((await owner.call("POST", "/api/ai/key", { mode: "openai-key", key: "sk-openai-2222", model: "something-else" })).statusCode).toBe(200);
+    } finally {
+      hold = null;
+      release();
+    }
     expect(lines(await pending)).toMatchObject([{ type: "error", code: "key" }]);
     expect((await member.call("GET", "/api/ai")).json()).toMatchObject({ available: true, reason: null });
   });

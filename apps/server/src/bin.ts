@@ -1,3 +1,4 @@
+import { AGENT_ACTION_DAYS, pruneAgentActions } from "./agent/activity.ts";
 import { sweep as sweepAi } from "./ai/meter.ts";
 import { migrate, newPool } from "@workspace/db";
 import { buildApp } from "./app.ts";
@@ -121,6 +122,11 @@ const prune = () =>
     sweepImports(pool, raw).then(
       (n) => n.expired + n.folders + n.records > 0 && console.log(`server: imports: ${n.expired} expired, ${n.folders} upload folders and ${n.records} old records deleted`),
       (error: unknown) => console.error("server: sweeping imports failed", error),
+    ),
+    // What agents did, after 90 days (decision 0081).
+    pruneAgentActions(pool).then(
+      (n) => n > 0 && console.log(`server: deleted ${n} agent actions past ${AGENT_ACTION_DAYS} days`),
+      (error: unknown) => console.error("server: deleting old agent actions failed", error),
     ),
     purgeRemovedPrivate(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} Private pages of members removed over ${PRIVATE_KEEP_DAYS} days ago`),
