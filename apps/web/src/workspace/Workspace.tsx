@@ -1088,7 +1088,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               AI
             </a>
           ) : null}
-          {writer && (aiStatus?.mcpEnabled === true || showingTokens) ? (
+          {writer && (aiStatus?.mcpEnabled === true || aiStatus?.available === true || showingTokens) ? (
             <a
               href={TOKENS_PATH}
               className="link"
@@ -1293,7 +1293,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           )
         ) : showingTokens ? (
           writer ? (
-            <TokensScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} tokens={api.tokens} make={api.makeToken} revoke={api.revokeToken} />
+            <TokensScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} tokens={api.tokens} make={api.makeToken} revoke={api.revokeToken} activity={api.activity} />
           ) : (
             <p className="empty">Guests don't have tokens.</p>
           )

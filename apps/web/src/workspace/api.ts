@@ -77,6 +77,20 @@ export type TokenView = {
   person: { id: string; name: string | null };
 };
 export type Tokens = { mcpEnabled: boolean; mine: TokenView[]; everyone: TokenView[] | null };
+/** What an agent did, other than page text (M6 PR 4b; docs/design/m6-ai-mcp.md, "Agent edits"). */
+export type ActivityAction = {
+  id: string;
+  at: string;
+  via: "chat" | "mcp";
+  tokenName: string | null;
+  action: "create_page" | "move_page" | "trash_page" | "create_row" | "update_row" | "trash_row";
+  person: { id: string; name: string | null } | null;
+  /** Null when the person looking can't see it, or it was deleted for good: `pageMissing` says which. */
+  page: { id: string; title: string; trashed: boolean } | null;
+  pageMissing: "deleted" | "hidden" | null;
+};
+export type ActivityWho = "mine" | "everyone";
+export type Activity = { actions: ActivityAction[]; next: string | null };
 /** What the OAuth consent screen is told about a request (M6 PR 4a; decision 0085). */
 export type OAuthCheck =
   | { state: "untrusted"; message: string }
@@ -262,6 +276,8 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     oauthDeny: (params: Record<string, string>) => call<{ redirect: string }>("POST", "/api/oauth/authorize/deny", { params }),
     makeToken: (input: NewToken) => scoped<MadeToken>("POST", "/api/tokens", input),
     revokeToken: async (id: string) => void (await scoped("DELETE", `/api/tokens/${encodeURIComponent(id)}`)),
+    activity: (who: ActivityWho, cursor: string | null) =>
+      scoped<Activity>("GET", `/api/tokens/activity?who=${who}${cursor === null ? "" : `&cursor=${encodeURIComponent(cursor)}`}`),
     saveAiSettings: (change: AiSettingsChange) => scoped<AiSettings>("PUT", "/api/ai/settings", change),
     /** The models a key or endpoint offers, which also checks that it works; nothing is saved. */
     checkAi: async (own: AiOwn) => (await scoped<{ models: string[] }>("POST", "/api/ai/check", own)).models,

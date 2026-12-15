@@ -1,6 +1,6 @@
 import type { PageStatus } from "@workspace/sync/client";
 import * as Y from "yjs";
-import { ApiError, type Account, type AiStatus, type Api, type Me, type NewToken, type Page, type SearchAnswer, type TemplateCopyRequest, type Tokens } from "./api.ts";
+import { ApiError, type Account, type Activity, type ActivityWho, type AiStatus, type Api, type Me, type NewToken, type Page, type SearchAnswer, type TemplateCopyRequest, type Tokens } from "./api.ts";
 import type { Connect, PageConnection } from "./connection.ts";
 import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
 
@@ -154,6 +154,8 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     tokens: () => scoped((): Tokens => ({ mcpEnabled: false, mine: [], everyone: null })),
     makeToken: (input: NewToken) => scoped(() => void calls.push(`make token ${input.name}`)).then(() => refuse(403, "MCP is off in this workspace")),
     revokeToken: (id: string) => scoped(() => void calls.push(`revoke token ${id}`)),
+    // Nothing done by an agent, until a test says otherwise (M6 PR 4b).
+    activity: (who: ActivityWho, cursor: string | null) => scoped((): Activity => (calls.push(`activity ${who} ${cursor ?? "first"}`), { actions: [], next: null })),
     // An OAuth request the fake server can't vouch for (M6 PR 4a).
     oauthCheck: async () => ({ state: "untrusted", message: "This app isn't one we can send you back to." }),
     oauthApprove: () => refuse(400, "that request isn't valid"),

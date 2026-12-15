@@ -2,12 +2,14 @@ import { may, type Role } from "@workspace/access";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type pg from "pg";
 import type { Session } from "../accounts.ts";
+import { ActivityRefusal, listActivity, type ActivityView } from "../agent/activity.ts";
 import { EXPIRY_DAYS, LEVELS, listTokens, makeToken, NAME_MAX, revokeToken, TokenRefusal, type TokenView } from "./tokens.ts";
 
 /**
  * The Tokens screen's routes (docs/design/m6-ai-mcp.md, "API tokens"; M6 PR 3a; decision 0083). A member sees and
  * makes their own tokens, while MCP is on; owners and admins also see everyone's, and revoke any. Answers are never
- * cached: one holds a token.
+ * cached: one holds a token. Beside them, the activity list: what agents did, the person's own, and the workspace's for
+ * owners and admins (M6 PR 4b).
  */
 export type TokenRouteDeps = {
   readonly pool: pg.Pool;
@@ -66,6 +68,31 @@ export function registerTokens(app: FastifyInstance, deps: TokenRouteDeps): void
       reply.header("cache-control", "no-store");
       const made = await makeToken(pool, s, request.body, now());
       return reply.status(201).send(made);
+    },
+  );
+
+  app.get<{ Querystring: { who?: "mine" | "everyone"; cursor?: string } }>(
+    "/api/tokens/activity",
+    {
+      schema: {
+        querystring: {
+          type: "object",
+          additionalProperties: false,
+          properties: { who: { enum: ["mine", "everyone"] }, cursor: { type: "string", minLength: 1, maxLength: 400 } },
+        },
+      },
+    },
+    async (request, reply): Promise<{ actions: ActivityView[]; next: string | null }> => {
+      const s = await member(request);
+      const everyone = request.query.who === "everyone";
+      if (everyone && !may(s.role, "manageTokens")) throw new TokenRefusal(403, "only owners and admins see everyone's activity");
+      reply.header("cache-control", "no-store");
+      try {
+        return await listActivity(pool, s, everyone ? null : s.userId, request.query.cursor ?? null);
+      } catch (error) {
+        if (error instanceof ActivityRefusal) throw new TokenRefusal(400, error.message);
+        throw error;
+      }
     },
   );
 

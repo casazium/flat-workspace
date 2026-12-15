@@ -19,7 +19,7 @@ Make a page **Plan** with a few lines and a database **Tasks**, and invite Mel a
 7. **Rows.** Open **Tasks** and ask for a row (`[[row]]`): the card names the database and the row's title; **Apply** adds it.
 8. **Limits.** `[[busy]]` shows the provider's refusal in the panel and costs nothing.
 9. **On a phone.** At 375 px, **Chat** opens a sheet over the page. **Close**, or Escape when no answer is being written, goes back, with the focus on the button for the page list. (While an answer is written, Escape stops it.)
-10. **The month's limit.** As Olu, on **AI**, set this month's limit just above what was spent. The next answers pass 80%, then 100%: Olu's **Inbox** says so once for each, and opening one goes to the AI screen. Mel's inbox has neither.
+10. **The month's limit.** As Olu, on **AI**, set this month's limit a little above what was spent. When answers pass 80%, then 100%, Olu's **Inbox** says so once for each; a limit so close that the next request is refused goes straight to the 100% notice, and opening one goes to the AI screen. Mel's inbox has neither.
 
 ## What to check
 

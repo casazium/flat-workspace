@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import type { MadeToken, NewToken, TokenLevel, Tokens, TokenView } from "../workspace/api.ts";
+import type { Activity, ActivityWho, MadeToken, NewToken, TokenLevel, Tokens, TokenView } from "../workspace/api.ts";
+import { AgentActivity } from "./AgentActivity.tsx";
 
 /**
  * The Tokens screen (M6 PR 3a; docs/design/m6-ai-mcp.md, "API tokens"; decision 0083), for members and up while MCP is
@@ -11,6 +12,8 @@ export type TokensScreenProps = {
   tokens: () => Promise<Tokens>;
   make: (input: NewToken) => Promise<MadeToken>;
   revoke: (id: string) => Promise<void>;
+  /** What agents did (M6 PR 4b); the list isn't shown without it. */
+  activity?: (who: ActivityWho, cursor: string | null) => Promise<Activity>;
   /** Copies text for the person; resolves false when the browser wouldn't. */
   copy?: (text: string) => Promise<boolean>;
 };
@@ -49,7 +52,7 @@ const mcpAddress = `${typeof location === "undefined" ? "" : location.origin}/mc
  */
 const called = (t: TokenView) => (t.prefix === null ? `${t.name} (connected app, ${day(t.createdAt)})` : `${t.name} (${t.prefix}…)`);
 
-export function TokensScreen({ workspaceName, tokens, make, revoke, copy = copyText }: TokensScreenProps) {
+export function TokensScreen({ workspaceName, tokens, make, revoke, activity, copy = copyText }: TokensScreenProps) {
   const [list, setList] = useState<Tokens | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -336,6 +339,7 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, copy = copyT
           {others.length === 0 ? <p className="empty">Nobody else has a token here.</p> : table(others, true)}
         </>
       )}
+      {activity === undefined ? null : <AgentActivity activity={activity} everyone={list.everyone !== null} />}
     </section>
   );
 }

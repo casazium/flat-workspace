@@ -68,14 +68,23 @@ test.describe("positive", () => {
 });
 
 test.describe("negative", () => {
-  test("with MCP off, members have no Tokens link", async ({ browser }) => {
+  test("with MCP off, members can't make tokens, and with AI off too, have no Tokens link", async ({ browser }) => {
     const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
     await mcp(workspaceId, false);
     const owner = await signIn(browser, invite, "Olu");
     const mel = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");
+    // AI is on in a new workspace: the link is there for what chat did (M6 PR 4b), but no token can be made.
+    await openTokens(mel.page);
+    await expect(screen(mel.page).getByText(/MCP isn't on in E2E Studio/)).toBeVisible();
+    await expect(screen(mel.page).getByRole("form", { name: "Make a token" })).toHaveCount(0);
+    await expect(screen(mel.page).getByRole("heading", { name: "What agents did" })).toBeVisible();
+    // With AI off as well, opening the app again: once the answer saying so has come, there's no link.
+    await query("UPDATE app.ai_setting SET ai_enabled = false WHERE workspace_id = $1", [workspaceId]);
+    const answered = mel.page.waitForResponse((r) => new URL(r.url()).pathname === "/api/ai" && r.ok());
+    await mel.page.goto("/");
+    await answered;
     const sidebar = await openSidebar(mel.page);
-    // Chat is drawn from the same answer that says whether MCP is on: once it's there, the answer has come.
-    await expect(sidebar.getByRole("button", { name: "Chat" })).toBeVisible({ timeout: 30_000 });
+    await expect(sidebar.getByRole("link", { name: /^Inbox/ })).toBeVisible();
     await expect(sidebar.getByRole("link", { name: "Tokens" })).toHaveCount(0);
   });
 });
