@@ -48,7 +48,7 @@ Each acceptance item from [the M6 plan](m6-ai-mcp.md), with the tests that show 
 ## An MCP server with scoped tokens
 
 - `apps/web/e2e/mcp.spec.ts:58` an owner turns MCP on, a member's token makes a page through `/mcp`, it shows in their sidebar, and the action is the token's; `:94` turned off on the AI screen, every token is refused at once; `:116` through the staging Caddyfile (below).
-- `apps/web/e2e/tokens.spec.ts:32` a member makes a token, sees it once, and the server keeps only its hash; `:53` an owner sees a member's token and revokes it; `:71` with MCP off, members have no Tokens link; `:84` a member removed loses their tokens.
+- `apps/web/e2e/tokens.spec.ts:32` a member makes a token, sees it once, and the server keeps only its hash; `:53` an owner sees a member's token and revokes it; `:71` with MCP off, members can't make tokens, and with AI off too, have no Tokens link; `:93` a member removed loses their tokens.
 - **A 2025 and a 2026 client:** `apps/server/src/mcp/route.test.ts:81` the SDK's client with 2025's handshake and pinned to 2026-07-28 each lists the tools, makes a page and reads it back.
 - **Levels:** `apps/server/src/mcp/route.test.ts:123` a read token sees only the readers, a trash token every tool; `:288` a read token can't call a writer by name; `:424` a write token is refused a trash tool by name. `apps/server/src/agent/tools.test.ts:279` the same rule below MCP.
 - **Signing in:** `apps/server/src/mcp/route.test.ts:166` no token, a malformed, unknown or revoked one all get the same 401; `:191` a session cookie alone is refused; `:196` a page from another site is refused before the token is read; `:267` GET and DELETE get 405.
