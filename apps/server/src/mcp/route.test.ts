@@ -171,12 +171,16 @@ describe("negative", () => {
       post({}),
       post({ authorization: "Bearer nope" }),
       post({ authorization: `Bearer fw_${"A".repeat(43)}` }),
+      // A connected app's access token nobody was given (M6 PR 4a).
+      post({ authorization: `Bearer fwo_${"A".repeat(43)}` }),
       post({ authorization: `Bearer ${token}` }),
       post({ authorization: `Basic ${Buffer.from(`x:${token}`).toString("base64")}` }),
     ]);
-    for (const res of answers) {
+    const challenge = 'Bearer realm="mcp", resource_metadata="http://localhost:4320/.well-known/oauth-protected-resource/mcp", scope="read write"';
+    for (const [i, res] of answers.entries()) {
       expect(res.statusCode).toBe(401);
-      expect(res.headers["www-authenticate"]).toBe('Bearer realm="mcp", error="invalid_token"');
+      // Where to sign in, always; that the token isn't valid, only when one was sent (RFC 6750 §3.1).
+      expect(res.headers["www-authenticate"]).toBe(i === 0 ? challenge : `${challenge}, error="invalid_token"`);
       expect(res.json()).toEqual({ error: "this token isn't valid: it may have been revoked or have expired, or its person may have left the workspace" });
       expect(res.body).not.toContain(token);
     }

@@ -11,6 +11,9 @@ const proxy = {
   "/api": "http://127.0.0.1:4323",
   // The MCP server (M6 PR 3b): AI tools connect to the app's own origin, as they would on staging.
   "/mcp": "http://127.0.0.1:4323",
+  // How an MCP client finds the OAuth server (M6 PR 4a); /oauth/authorize itself is the app's page.
+  "/.well-known/oauth-protected-resource": "http://127.0.0.1:4323",
+  "/.well-known/oauth-authorization-server": "http://127.0.0.1:4323",
   "/sync": { target: "ws://127.0.0.1:4322", ws: true },
   "^/powersync/": { target: powersync, ws: true, rewrite: (path: string) => path.replace(/^\/powersync/, "") },
 };

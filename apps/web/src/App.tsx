@@ -6,6 +6,7 @@ import type { LocalServices } from "./offline/local.ts";
 import type { RowService } from "./rows/store.ts";
 import type { Connect } from "./workspace/connection.ts";
 import { InvitePage } from "./workspace/InvitePage.tsx";
+import { ConsentPage } from "./oauth/ConsentPage.tsx";
 import { outcomeOf } from "./workspace/SlackConnection.tsx";
 import type { Device } from "./install/device.ts";
 import { AI_PATH, DEVICE_PATH, IMPORT_PATH, INBOX_PATH, LINKS_PATH, MEMBERS_PATH, TOKENS_PATH, Workspace } from "./workspace/Workspace.tsx";
@@ -26,7 +27,8 @@ export type AppProps = {
 /**
  * Routes: the workspace at "/" and "/p/<id>" (with "?w=<workspace>" in links from emails), invite links at
  * "/invite#<secret>" (and "/invite?resume" back from Google), the public pricing calculator at "/pricing"
- * (docs/design/partner-demo.md), and a read-only link's page at "/s/<token>" (M2 PR 12c). Services are
+ * (docs/design/partner-demo.md), a read-only link's page at "/s/<token>" (M2 PR 12c), and the OAuth consent screen at
+ * "/oauth/authorize" (and "/oauth/authorize?resume" back from Google; M6 PR 4a). Services are
  * made on first use, so the pricing page never opens a socket and a link's page never opens the workspace's rows.
  */
 export function App({ path, search, hash = "", navigate = () => {}, services, links }: AppProps) {
@@ -36,6 +38,8 @@ export function App({ path, search, hash = "", navigate = () => {}, services, li
     if (token !== null) return <LinkPage key={token} token={token} {...links()} />;
   }
   if (services !== undefined) {
+    // An AI tool asking to connect over OAuth (M6 PR 4a): the consent screen, with the workspace's API only.
+    if (path === "/oauth/authorize") return <ConsentPage api={services().api} search={search} />;
     if (path === "/invite") {
       const { api, local } = services();
       const onJoined = (workspaceId: string) => {

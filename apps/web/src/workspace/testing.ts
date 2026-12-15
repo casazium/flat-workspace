@@ -154,6 +154,10 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     tokens: () => scoped((): Tokens => ({ mcpEnabled: false, mine: [], everyone: null })),
     makeToken: (input: NewToken) => scoped(() => void calls.push(`make token ${input.name}`)).then(() => refuse(403, "MCP is off in this workspace")),
     revokeToken: (id: string) => scoped(() => void calls.push(`revoke token ${id}`)),
+    // An OAuth request the fake server can't vouch for (M6 PR 4a).
+    oauthCheck: async () => ({ state: "untrusted", message: "This app isn't one we can send you back to." }),
+    oauthApprove: () => refuse(400, "that request isn't valid"),
+    oauthDeny: () => refuse(400, "that request isn't valid"),
     askInline: () => refuse(503, "AI isn't set up on this server"),
     askChat: () => refuse(503, "AI isn't set up on this server"),
     applyChat: () => refuse(503, "AI isn't set up on this server"),

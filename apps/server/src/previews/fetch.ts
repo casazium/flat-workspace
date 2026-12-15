@@ -81,7 +81,7 @@ async function addressOf(target: Target, rules: AddressRules, lookup: Lookup, si
 }
 
 /** Sends the request to `address`, naming `target.host`; resolves with the response's head. */
-function request(target: Target, address: string, signal: AbortSignal): Promise<http.IncomingMessage> {
+function request(target: Target, address: string, signal: AbortSignal, accept = "text/html,application/xhtml+xml;q=0.9", userAgent = USER_AGENT): Promise<http.IncomingMessage> {
   const secure = target.url.protocol === "https:";
   const family = isIP(address);
   // Asked for the name, answers the address already checked, never looking it up again.
@@ -94,7 +94,7 @@ function request(target: Target, address: string, signal: AbortSignal): Promise<
     port: target.port,
     path: `${target.url.pathname}${target.url.search}`,
     method: "GET",
-    headers: { "user-agent": USER_AGENT, accept: "text/html,application/xhtml+xml;q=0.9", "accept-encoding": "gzip, deflate, br", connection: "close" },
+    headers: { "user-agent": userAgent, accept, "accept-encoding": "gzip, deflate, br", connection: "close" },
     // An agent of its own, so no connection is shared and no proxy from the environment is used.
     agent: secure ? new https.Agent({ keepAlive: false, maxSockets: 1 }) : new http.Agent({ keepAlive: false, maxSockets: 1 }),
     lookup: pinned,
@@ -185,4 +185,61 @@ export async function fetchTitle(address: string, { rules = DEFAULT_RULES, looku
     if (error instanceof PreviewFailed) throw error;
     throw new PreviewFailed(signal.aborted ? "timed out" : error instanceof Error ? (((error as { code?: string }).code ?? error.name) as string) : "error");
   }
+}
+
+/** Says what asks, and nothing about who. */
+export const JSON_USER_AGENT = "Mozilla/5.0 (compatible; ClientMetadata/1.0; reads an OAuth client's metadata document)";
+export const JSON_MAX_BYTES = 64 * 1024;
+/** https on its usual port only: a client's metadata document (decision 0085). */
+export const JSON_RULES: AddressRules = { ports: { "https:": "443" }, isAllowed: DEFAULT_RULES.isAllowed, ownHost: null };
+
+/**
+ * A JSON document and how long it may be kept (its Cache-Control max-age, in seconds, or null), or PreviewFailed with
+ * why not: an OAuth client's metadata document (M6 PR 4a; decision 0085). Checked as fetchTitle checks an address, but
+ * **no redirect is followed**: an open redirect on a client's own site would otherwise serve anyone's document under
+ * that site's address. Only application/json (or a +json type), at most JSON_MAX_BYTES, read whole or refused.
+ */
+export async function fetchJson(
+  address: string,
+  { rules = JSON_RULES, lookup = lookUp, timeoutMs = FETCH_TIMEOUT_MS, maxBytes = JSON_MAX_BYTES }: FetchOptions = {},
+): Promise<{ value: unknown; maxAgeS: number | null }> {
+  const signal = AbortSignal.timeout(timeoutMs);
+  const deadline = Date.now() + timeoutMs;
+  try {
+    const target = checkUrl(address, rules);
+    if (target === null) throw new PreviewFailed("address refused");
+    const connectTo = await addressOf(target, rules, lookup, signal, Math.max(1, deadline - Date.now()));
+    const response = await request(target, connectTo, signal, "application/json", JSON_USER_AGENT);
+    const status = response.statusCode ?? 0;
+    if (status < 200 || status > 299) {
+      response.destroy();
+      throw new PreviewFailed(REDIRECTS.has(status) ? "redirect refused" : `status ${status}`);
+    }
+    const type = String(response.headers["content-type"] ?? "").split(";")[0]!.trim().toLowerCase();
+    if (type !== "application/json" && !/^application\/[a-z0-9.+-]+\+json$/.test(type)) {
+      response.destroy();
+      throw new PreviewFailed("not json");
+    }
+    // One byte more than allowed, to tell a document that fits from one that was cut.
+    const bytes = await readBody(response, maxBytes + 1, signal);
+    if (bytes.length > maxBytes) throw new PreviewFailed("too large");
+    let value: unknown;
+    try {
+      value = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    } catch {
+      throw new PreviewFailed("not json");
+    }
+    return { value, maxAgeS: maxAgeOf(response.headers["cache-control"]) };
+  } catch (error) {
+    if (error instanceof PreviewFailed) throw error;
+    throw new PreviewFailed(signal.aborted ? "timed out" : error instanceof Error ? (((error as { code?: string }).code ?? error.name) as string) : "error");
+  }
+}
+
+/** A Cache-Control header's max-age in seconds; 0 for no-store or no-cache; null when it says neither. */
+export function maxAgeOf(header: string | string[] | undefined): number | null {
+  const text = (Array.isArray(header) ? header.join(",") : (header ?? "")).toLowerCase();
+  if (/(^|[,\s])(no-store|no-cache)($|[,\s=])/.test(text)) return 0;
+  const m = /(?:^|[,\s])max-age\s*=\s*"?(\d{1,10})"?/.exec(text);
+  return m === null ? null : Number(m[1]);
 }

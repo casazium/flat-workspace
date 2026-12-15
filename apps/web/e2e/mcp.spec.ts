@@ -136,7 +136,22 @@ test.describe("edge cases", () => {
     expect(await under.text()).not.toContain("Route POST:/mcp/anything not found");
     // A missing token is the API's 401, with its challenge, not Caddy's.
     const refused = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
-    expect([refused.status, refused.headers.get("www-authenticate")]).toEqual([401, 'Bearer realm="mcp", error="invalid_token"']);
+    // Through Caddy, the challenge still names where to sign in on this site (no token sent, so no error).
+    expect(refused.status).toBe(401);
+    expect(refused.headers.get("www-authenticate")).toMatch(/^Bearer realm="mcp", resource_metadata="http:\/\/[^"]+\/\.well-known\/oauth-protected-resource\/mcp", scope="read write"$/);
+    // OAuth (M6 PR 4a): the discovery documents reach the API, any site may read them, and no site may frame the app.
+    for (const path of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource", "/.well-known/oauth-authorization-server"]) {
+      const doc = await fetch(`http://127.0.0.1:${port}${path}`);
+      expect([doc.status, doc.headers.get("access-control-allow-origin")], path).toEqual([200, "*"]);
+      // The stack's own address, as the API knows it (PUBLIC_URL), whichever host Caddy was reached by.
+      const body = (await doc.json()) as { resource?: string; issuer?: string };
+      expect(body.resource ?? body.issuer, path).toMatch(/^http:\/\/localhost:4321(\/mcp)?$/);
+    }
+    const tokenEndpoint = await fetch(`http://127.0.0.1:${port}/api/oauth/token`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "grant_type=refresh_token" });
+    expect([tokenEndpoint.status, ((await tokenEndpoint.json()) as { error: string }).error]).toEqual([401, "invalid_client"]);
+    const consent = await fetch(`http://127.0.0.1:${port}/oauth/authorize`);
+    expect(consent.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
+    expect(consent.headers.get("x-frame-options")).toBe("DENY");
   });
 });
 

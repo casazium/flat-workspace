@@ -88,9 +88,12 @@ export function registerMcp(app: FastifyInstance, deps: McpRouteDeps) {
   );
   app.addHook("onClose", async () => handler.close());
 
-  const refuse = (reply: FastifyReply, status: number, message: string) => {
+  // Where a client finds how to sign in (RFC 9728 §5.1; decision 0085), and the scope it should ask for.
+  const challenge = `Bearer realm="mcp", resource_metadata="${own}/.well-known/oauth-protected-resource/mcp", scope="read write"`;
+  const refuse = (reply: FastifyReply, status: number, message: string, tokenSent = false) => {
     reply.header("cache-control", "no-store");
-    if (status === 401) reply.header("www-authenticate", 'Bearer realm="mcp", error="invalid_token"');
+    // Without a token the challenge names no error (RFC 6750 §3.1); with one that isn't valid, it says so.
+    if (status === 401) reply.header("www-authenticate", tokenSent ? `${challenge}, error="invalid_token"` : challenge);
     return reply.status(status).send({ error: message });
   };
 
@@ -110,7 +113,7 @@ export function registerMcp(app: FastifyInstance, deps: McpRouteDeps) {
       } catch (error) {
         if (!(error instanceof TokenRefusal)) throw error;
         if (error.retryAfterS !== undefined) reply.header("retry-after", String(error.retryAfterS));
-        return refuse(reply, error.status, error.message);
+        return refuse(reply, error.status, error.message, request.headers.authorization !== undefined);
       }
       const headers = headersFor(request.headers);
       const auth: AuthInfo = { token: caller.agent.key, clientId: caller.agent.key, scopes: [caller.level], extra: { caller } satisfies Extra };

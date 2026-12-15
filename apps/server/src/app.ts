@@ -32,6 +32,8 @@ import { AiRefusal } from "./ai/meter.ts";
 import { registerAi, type AiRouteDeps } from "./ai/route.ts";
 import { registerTokens } from "./tokens/route.ts";
 import { registerMcp } from "./mcp/route.ts";
+import { ConsentRefusal, registerOAuth } from "./oauth/route.ts";
+import type { MetadataClients } from "./oauth/clients.ts";
 import { TokenRefusal } from "./tokens/tokens.ts";
 import { registerChat, type ChatDeps } from "./ai/chat.ts";
 import { registerSearch, SearchError } from "./search/route.ts";
@@ -86,6 +88,8 @@ export type AppOptions = {
   linkPreviews?: Pick<PreviewDeps, "enabled" | "fetch" | "answerMs" | "maxAtOnce">;
   /** AI (M6 PR 1): the server's AI settings; tests give their own provider and clock. Off unless configured. */
   ai?: Pick<AiRouteDeps, "config" | "providerFor" | "now"> & Pick<ChatDeps, "answerMs">;
+  /** Where OAuth clients' metadata documents come from (M6 PR 4a); tests give their own instead of the network. */
+  oauthDocuments?: MetadataClients;
 };
 
 /** AI with nothing configured: managed AI off, no own keys, the default cap. */
@@ -103,12 +107,13 @@ export const AUTH_ROUTES: ReadonlyArray<{ method: "GET" | "POST"; path: string; 
   { method: "GET", path: "/get-session" },
   { method: "POST", path: "/sign-out" },
   // Google (M2 PR 7). The app names where to return to, from a fixed list; the server fills in the rest (below).
-  { method: "POST", path: "/sign-in/social", body: { type: "object", additionalProperties: false, required: ["provider", "next"], properties: { provider: { const: "google" }, next: { enum: ["workspace", "invite"] } } } },
+  { method: "POST", path: "/sign-in/social", body: { type: "object", additionalProperties: false, required: ["provider", "next"], properties: { provider: { const: "google" }, next: { enum: ["workspace", "invite", "oauth"] } } } },
   { method: "GET", path: "/callback/google" },
 ];
 
 /** Where the app is sent back to after Google, by the `next` it asked for; errors come back to the same place. */
-export const GOOGLE_RETURN = { workspace: "/", invite: "/invite?resume" } as const;
+// The OAuth consent screen (M6 PR 4a) keeps its request in the tab's sessionStorage, so Google's return carries none.
+export const GOOGLE_RETURN = { workspace: "/", invite: "/invite?resume", oauth: "/oauth/authorize?resume" } as const;
 
 /** Sync tokens live 15 minutes; the web app asks for a new one before that. */
 export const SYNC_TOKEN_S = 15 * 60;
@@ -146,6 +151,7 @@ export function buildApp({
   templateLimiter,
   linkPreviews = { enabled: true },
   ai = { config: AI_OFF },
+  oauthDocuments,
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
@@ -170,6 +176,7 @@ export function buildApp({
     if (error instanceof TemplateRequestError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof AiRefusal) return reply.status(error.status).send({ error: error.message, code: error.code });
     if (error instanceof TokenRefusal) return reply.status(error.status).send({ error: error.message });
+    if (error instanceof ConsentRefusal) return reply.status(error.status).send({ error: error.message });
     if (error instanceof OutOfOrder) return reply.status(409).send({ error: error.message, received: error.received });
     // Our own RangeErrors are bad input; Fastify's (a body over the limit) carry their own status.
     if (error instanceof RangeError && error.statusCode === undefined) return reply.status(400).send({ error: error.message });
@@ -495,6 +502,7 @@ export function buildApp({
   registerAi(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), ...ai });
   registerTokens(app, { pool, session });
   registerMcp(app, { pool, bodies: bodies ?? undefined, publicUrl });
+  registerOAuth(app, { pool, publicUrl, account: accountOf, clientAddress, ...(oauthDocuments === undefined ? {} : { documents: oauthDocuments }) });
   // Chat reads and changes page text through the page service, as the person; without it those tools say so.
   registerChat(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), bodies: bodies ?? undefined, ...ai });
 

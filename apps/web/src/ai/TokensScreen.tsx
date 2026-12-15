@@ -43,8 +43,11 @@ const day = (iso: string) => new Date(iso).toLocaleDateString(undefined, { year:
 /** Where an MCP client connects: this server's /mcp, on the same origin as the app. */
 const mcpAddress = `${typeof location === "undefined" ? "" : location.origin}/mcp`;
 
-/** What a token is called on a button: its name and its first characters, since two tokens can share a name. */
-const called = (t: TokenView) => `${t.name} (${t.prefix}…)`;
+/**
+ * What a token is called on a button: its name and its first characters, since two tokens can share a name; a
+ * connected app, which has no token of its own, by its name and when it was connected.
+ */
+const called = (t: TokenView) => (t.prefix === null ? `${t.name} (connected app, ${day(t.createdAt)})` : `${t.name} (${t.prefix}…)`);
 
 export function TokensScreen({ workspaceName, tokens, make, revoke, copy = copyText }: TokensScreenProps) {
   const [list, setList] = useState<Tokens | null>(null);
@@ -219,9 +222,16 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, copy = copyT
           <p className="token-facts">
             {whose ? <span>{t.person.name ?? "Someone who left"}</span> : null}
             <span>{LEVEL_NAMES[t.level]}</span>
-            <span>
-              Starts with <code>{t.prefix}…</code>
-            </span>
+            {t.prefix === null ? (
+              <span>
+                Connected app
+                {t.app?.kind === "metadata" ? `, from ${t.app.host}` : t.app?.kind === "registered" ? ", registered itself" : ""}
+              </span>
+            ) : (
+              <span>
+                Starts with <code>{t.prefix}…</code>
+              </span>
+            )}
             <span>Made {day(t.createdAt)}</span>
             <span>Last used {t.lastUsedAt === null ? "never" : day(t.lastUsedAt)}</span>
             <span>{t.expired ? <strong>Expired</strong> : t.expiresAt === null ? "Never expires" : `Expires ${day(t.expiresAt)}`}</span>

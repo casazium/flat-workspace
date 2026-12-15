@@ -23,7 +23,9 @@
 		Referrer-Policy "no-referrer"
 		# Sent as a header, not only as index.html's <meta>, because a <meta> policy doesn't reach workers, and PowerSync's
 		# client compiles SQLite's WebAssembly in one. 'wasm-unsafe-eval' allows that and nothing else: eval stays blocked.
-		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self'"
+		# frame-ancestors as well as X-Frame-Options: no other site may frame the app, its OAuth consent screen least of
+		# all (M6 PR 4a).
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self'; frame-ancestors 'none'"
 	}
 	# On its own: a header block that deletes a header is applied as the response is written, after everything else,
 	# and would put the site's policy back over the stricter ones /s/ and /check/ set below.
@@ -43,6 +45,15 @@
 		reverse_proxy server:4323 {
 			header_up X-Real-IP {client_ip}
 			flush_interval -1
+		}
+	}
+
+	# How an MCP client finds the OAuth server (M6 PR 4a; decision 0085): the protected resource's metadata, at the
+	# root and suffixed with /mcp, and the authorization server's. The consent screen at /oauth/authorize is the app's.
+	@oauthMetadata path /.well-known/oauth-protected-resource /.well-known/oauth-protected-resource/mcp /.well-known/oauth-authorization-server
+	handle @oauthMetadata {
+		reverse_proxy server:4323 {
+			header_up X-Real-IP {client_ip}
 		}
 	}
 

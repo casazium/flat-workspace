@@ -190,6 +190,12 @@ describe("edge cases", () => {
     expect(registered).toEqual(["/sw.js"]);
   });
 
+  it("routes /oauth/authorize to the consent screen, with the request's query (M6 PR 4a)", async () => {
+    render(<App path="/oauth/authorize" search="?client_id=cli_abcdefghijklmnop&response_type=code" services={services()} />);
+    expect(await screen.findByRole("heading", { name: "Can't connect this app" })).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toBe("This app isn't one we can send you back to.");
+  });
+
   it("strips the # from an invite link and handles a link without one", () => {
     const s = services();
     render(<App path="/invite" search="" services={s} />);
