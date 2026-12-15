@@ -96,6 +96,30 @@ The server refuses to start with `ANTHROPIC_CUSTOM_HEADERS` or `OPENAI_CUSTOM_HE
 3. Choose **Your own Anthropic key**, paste a key and choose **Check**: its models should be listed. Save it, ask again, then go back to **Managed by us**, which should forget the key.
 4. In Postgres, `SELECT encode(sealed_key, 'escape') FROM app.ai_setting` should show no `sk-`.
 
+## Connecting AI tools by OAuth (hand check)
+
+AI tools that can't take a pasted token connect to `/mcp` with OAuth: the tool sends the person to a consent screen in the app ([decision 0085](../docs/decisions/0085-mcp-oauth.md)). It needs no setting of its own. The tests use the MCP SDK's own client, so this is the only check of the real ones. Do it after a redeploy with this release, as an owner with **MCP for** the workspace ticked on **AI**. Each tool's screens change often: if a step's names don't match, follow the tool's current instructions for adding a remote MCP server.
+
+1. **Claude's connectors.** In Claude (claude.ai), in its connector settings, add a custom connector with the address `https://staging.example.com/mcp`, and connect it. Claude reaches the server from its own, so the site must be public.
+2. **Claude Code.** `claude mcp add --transport http staging https://staging.example.com/mcp`, with no header, then start `claude`, run `/mcp` and choose to authenticate. If the command has changed, check `claude mcp add --help`.
+3. **ChatGPT.** With developer mode on, add a connector with the address `https://staging.example.com/mcp`, and choose OAuth if it asks how to sign in.
+
+For each, on the consent screen:
+- It should show your email address, the tool's name as what it "says it is", and either the host of its details document or "the app itself, which registered here: not verified".
+- It should say where approving sends you: the tool's own host, or an app on this computer.
+- Choose **Read and write** and **Connect**. The tool should say it's connected. Ask it who you are in the workspace: `whoami` should name you, with the level you chose.
+- **Tokens** should list it as a connected app. Ask it to add a line to a page: **History** should show it by the tool's name, marked "(connected app)".
+- Revoke it on **Tokens**. Its next call should be refused, and so should its next refresh, so it has to ask you again.
+
+**Record, for each tool**, in the PR or the acceptance list:
+- Whether it named itself by a details document or registered itself: `SELECT client_id, client_kind FROM app.api_token WHERE client_kind IS NOT NULL` gives `metadata` with the document's address, or `registered` with a `cli_…` id.
+- The return addresses it gave. For one that registered, `SELECT id, name, redirect_uris FROM app.oauth_client`. For one with a details document, the `redirect_uris` in that document (`curl` its address).
+- What the consent screen said about where it came from and where it sends you.
+
+A return address on `localhost` must match its port exactly; on `127.0.0.1` or `[::1]` it may come back on any port (decision 0085).
+
+If the consent screen says it can't connect the app, the tool's details or its return address didn't check out. The server's log says why a details document couldn't be used.
+
 ## Google sign-in
 
 Without Google settings, the sign-in screens show only the code form.

@@ -4,7 +4,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, newWorkspace, openSidebar, signIn } from "./helpers.ts";
+import { closeContexts, closeSidebar, newWorkspace, openSidebar, signIn } from "./helpers.ts";
 import { inviteFrom, query } from "./sharing.ts";
 
 /**
@@ -66,9 +66,27 @@ test.describe("positive", () => {
     const made = await callTool(`${baseURL}/mcp`, token, "create_page", { title: "Written by an agent", markdown: "Hello from **MCP**" });
     expect(made["pageId"]).toMatch(/^p_/);
     await expect((await openSidebar(mel.page)).getByRole("link", { name: "Written by an agent" })).toBeVisible({ timeout: 30_000 });
-    // In page history, the change is the token's.
+    // Recorded as the token's in the activity list (M6 PR 4b)...
     const [row] = await query<{ via: string; token_name: string }>("SELECT via, token_name FROM app.agent_action WHERE page_id = $1", [made["pageId"]]);
     expect(row).toEqual({ via: "mcp", token_name: "Claude Code" });
+    // ...which Mel sees on the Tokens screen as their own, and the owner as everyone's, by name.
+    // Mel has had the screen open since making the token: Refresh shows what the agent did since. On a phone the page
+    // list is over the screen, and closes first.
+    await closeSidebar(mel.page);
+    await tokens(mel.page).getByRole("button", { name: "Refresh" }).click();
+    const mine = mel.page.getByRole("list", { name: "What your agents did" }).getByRole("listitem");
+    await expect(mine).toHaveCount(1, { timeout: 30_000 });
+    await expect(mine).toContainText("Made a page “Written by an agent”");
+    await expect(mine).toContainText("Claude Code");
+    await (await openSidebar(owner.page)).getByRole("link", { name: "Tokens" }).click({ timeout: 30_000 });
+    await owner.page.getByRole("radio", { name: "Everyone's" }).check();
+    await expect(owner.page.getByRole("list", { name: "What everyone's agents did" }).getByRole("listitem")).toContainText("Mel", { timeout: 30_000 });
+    // A change to the page's text is the token's in its history (making the page is its first state, not a change).
+    await callTool(`${baseURL}/mcp`, token, "append_to_page", { pageId: made["pageId"], markdown: "And a second line" });
+    await (await openSidebar(mel.page)).getByRole("link", { name: "Written by an agent" }).click();
+    await expect(mel.page.getByRole("textbox").filter({ hasText: "And a second line" })).toBeVisible({ timeout: 30_000 });
+    await mel.page.getByRole("button", { name: "History" }).click();
+    await expect(mel.page.getByRole("complementary", { name: "Page history" })).toContainText("Changed by an AI tool (Claude Code)", { timeout: 30_000 });
   });
 });
 
