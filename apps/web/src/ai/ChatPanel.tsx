@@ -1,5 +1,6 @@
 import { MAX_MESSAGE } from "@workspace/ai/prompts";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useOnline } from "../workspace/online.ts";
 import type { AiStatus, ApplyRequest, ChatLine, ChatMessage, ChatProposal, ChatRequest } from "../workspace/api.ts";
 
 /**
@@ -15,7 +16,8 @@ export type ChatPanelProps = {
   hidden?: boolean;
   /** What the server says about AI here; null while it hasn't said. */
   status: AiStatus | null;
-  online: boolean;
+  /** Whether there's a connection; the browser's word when not given. */
+  online?: boolean | undefined;
   /** The page open beside the chat, sent with each question; null where none is. */
   pageId: string | null;
   /** Whether that page is one of the reader's own Private pages. */
@@ -124,7 +126,9 @@ export function proposalTitle(p: ChatProposal): string {
 /** Where an applied proposal's change can be seen. */
 const madeAt = (p: ChatProposal, result: Record<string, string>): string | null => result["pageId"] ?? result["rowId"] ?? ("page" in p.preview ? p.preview.page.id : null);
 
-export function ChatPanel({ hidden = false, status, online, pageId, privatePage, narrow, ask, apply, allowPrivate, pageHref, onOpenPage, onClose, onStale }: ChatPanelProps) {
+export function ChatPanel({ hidden = false, status, online: given, pageId, privatePage, narrow, ask, apply, allowPrivate, pageHref, onOpenPage, onClose, onStale }: ChatPanelProps) {
+  const browserOnline = useOnline();
+  const online = given ?? browserOnline;
   const [chatId, setChatId] = useState(() => newId("chat"));
   const [entries, setEntries] = useState<Entry[]>([]);
   const [draft, setDraft] = useState("");
