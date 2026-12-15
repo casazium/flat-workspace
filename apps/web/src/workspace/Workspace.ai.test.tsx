@@ -5,7 +5,7 @@ import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Account, type AiSettings, type AiStatus } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { AI_PATH, Workspace } from "./Workspace.tsx";
+import { AI_PATH, sameStatus, Workspace } from "./Workspace.tsx";
 
 /** AI in the workspace (M6 PR 1): the AI screen for owners and admins, and inline assist on pages people can edit. */
 afterEach(() => {
@@ -39,7 +39,8 @@ function setup(account: Account, path: string, status: AiStatus | Error = ON, ed
   api.aiStatus = async () => {
     asked++;
     if (current instanceof Error) throw current;
-    return current;
+    // A new object each time, as the server's answers are.
+    return { ...current };
   };
   api.aiSettings = async () => SETTINGS;
   const connector = fakeConnector();
@@ -52,7 +53,7 @@ function setup(account: Account, path: string, status: AiStatus | Error = ON, ed
     </Profiler>
   );
   const rendered = render(view(path));
-  return { api, connector, visited, asked: () => asked, commits: () => commits, go: (at: string) => rendered.rerender(view(at)), answer: (next: AiStatus | Error) => (current = next) };
+  return { api, connector, visited, asked: () => asked, commits: () => commits, unmount: () => rendered.unmount(), go: (at: string) => rendered.rerender(view(at)), answer: (next: AiStatus | Error) => (current = next) };
 }
 const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
 const aiLink = () => within(sidebar()).queryByRole("link", { name: "AI" });
@@ -121,7 +122,7 @@ describe("negative", () => {
 describe("edge cases", () => {
   it("going offline or online draws nothing of the workspace again; back online, it asks about AI again", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-    const { asked, commits } = setup(as("owner"), "/");
+    const { asked, commits, answer, unmount } = setup(as("owner"), "/");
     await waitFor(() => expect(aiLink()).not.toBeNull());
     await act(async () => await new Promise((done) => setTimeout(done, 0)));
     const drawn = commits();
@@ -135,6 +136,28 @@ describe("edge cases", () => {
     act(() => void dispatchEvent(new Event("online")));
     expect(commits()).toBe(drawn);
     await waitFor(() => expect(asked()).toBe(before + 1));
+    // The same answer as before draws nothing either; a different one does.
+    await act(async () => await new Promise((done) => setTimeout(done, 0)));
+    expect(commits()).toBe(drawn);
+    answer({ ...ON, mcpEnabled: true });
+    act(() => void dispatchEvent(new Event("online")));
+    await waitFor(() => expect(commits()).toBeGreaterThan(drawn));
+    // Gone, it listens no longer.
+    unmount();
+    act(() => void dispatchEvent(new Event("online")));
+    expect(asked()).toBe(before + 2);
+  });
+
+  it("tells answers about AI apart by every field, and null only from null", () => {
+    expect(sameStatus(ON, { ...ON })).toBe(true);
+    expect(sameStatus(null, null)).toBe(true);
+    expect(sameStatus(ON, null)).toBe(false);
+    expect(sameStatus(null, ON)).toBe(false);
+    for (const change of [{ available: false }, { reason: "off" as const }, { where: null }, { privateAsked: true }, { privateAllowed: true }, { mcpEnabled: true }]) {
+      expect(sameStatus(ON, { ...ON, ...change })).toBe(false);
+    }
+    // A field one answer has and the other hasn't, as from a server older or newer than the app.
+    expect(sameStatus(ON, { ...ON, extra: 1 } as AiStatus)).toBe(false);
   });
 
   it("offline, the slash menu leaves Ask AI out and the toolbar's is turned off; back online, both are there", async () => {
@@ -158,6 +181,8 @@ describe("edge cases", () => {
     online.mockReturnValue(true);
     act(() => void dispatchEvent(new Event("online")));
     expect(slash()).toContain("Ask AI");
+    act(() => void editor.commands.setTextSelection({ from: 1, to: 6 }));
+    expect(askAi().disabled).toBe(false);
   });
 
   it("asks for the status again when the window comes back; without a connection what was known stands", async () => {

@@ -17,10 +17,11 @@ PR 1 kept whether the browser was online in the workspace (`useOnline`), so that
   - Ask AI's toolbar (`InlineAssist`) and chat (`ChatPanel`) take `online` only to be told in tests; otherwise they follow the browser. Going offline draws them again, not the page list.
   - The slash menu asks `navigator.onLine` as it opens, as it already asked whether AI is available.
 - **The AI status is asked for again on the window's `online` event**, whether or not the window is in front, as it was when `online` was one of the status effect's inputs. Going offline doesn't ask: the request would fail, and a failure without an answer leaves what was known.
-- A workspace test fires `offline` and `online` with a React `Profiler` around the workspace and expects no commit. If any part of the workspace follows the connection again, the test fails.
+- **An answer the same as the one known is not stored** (`sameStatus`, field by field): each answer is a new object, and storing it would draw the whole workspace again once the answer came, on coming back online and on every focus of the window.
+- A workspace test, with no page open and chat closed, fires `offline` and `online` with a React `Profiler` around the workspace and expects no commit, before the answer comes or after it, when it's unchanged. If the workspace itself follows the connection again, or stores an unchanged answer, the test fails. Parts shown only with a page open or chat open, Ask AI and chat themselves, do draw again on the event, as they should; the test doesn't cover anything else added there.
 
 ## Consequences
 
 - Offline reopen at 4× is back to 331–335 ms against main's 393–440, alternating on one machine; online reopen and the other measures are unchanged.
-- Each open tab now does only small work when the connection changes. A later feature that wants to show the connection should use `useOnline` in its own component, not in the workspace. The hook's comment says so.
+- Each open tab now draws only Ask AI and chat again when the connection changes, and the workspace once more only if the answer about AI changed. A later feature that wants to show the connection should use `useOnline` in its own component, not in the workspace. The hook's comment says so.
 - Nothing is stored, and no migration or dependency is added.

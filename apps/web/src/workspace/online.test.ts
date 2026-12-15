@@ -45,16 +45,13 @@ describe("negative", () => {
 
 describe("edge cases", () => {
   it("stops listening once nothing uses it", () => {
-    const online = say(true);
+    say(true);
     const added = vi.spyOn(window, "addEventListener");
     const removed = vi.spyOn(window, "removeEventListener");
-    const { result, unmount } = renderHook(() => useOnline());
+    const { unmount } = renderHook(() => useOnline());
     const listened = added.mock.calls.filter(([type]) => type === "online" || type === "offline").map(([type]) => type);
     expect(listened.sort()).toEqual(["offline", "online"]);
     unmount();
     expect(removed.mock.calls.filter(([type]) => type === "online" || type === "offline").map(([type]) => type).sort()).toEqual(["offline", "online"]);
-    online.mockReturnValue(false);
-    act(() => void dispatchEvent(new Event("offline")));
-    expect(result.current).toBe(true);
   });
 });

@@ -91,7 +91,7 @@ Each acceptance item from [the M6 plan](m6-ai-mcp.md), with the tests that show 
 - **Members see where requests go:** `apps/server/src/ai/route.test.ts:138`; `apps/server/src/ai/settings.test.ts:31` in each mode.
 - **Private pages under a key or endpoint an admin chose:** `apps/server/src/agent/tools.test.ts:266` left out unless the person allowed it; `apps/server/src/ai/chat.test.ts:340` the same in chat; `apps/server/src/ai/route.test.ts:215` a member allows theirs; `:498` managed AI sends them for their owner without asking; `apps/web/src/ai/InlineAssist.test.tsx:177` the owner is asked first.
 - **Never published to devices:** `packages/db/src/ai.test.ts:95` the settings, key and usage; `packages/db/src/agent-edits.test.ts:109`; `packages/db/src/api-tokens.test.ts:120`; `packages/db/src/oauth.test.ts:89`.
-- **Offline:** `apps/web/src/ai/InlineAssist.test.tsx:163` Ask AI is off; `apps/web/src/ai/ChatPanel.test.tsx:146` chat says it needs a connection; `apps/web/src/ai/AiScreen.test.tsx:149` the settings say they can't be read; `apps/web/src/workspace/Workspace.ai.test.tsx:140` the slash menu leaves Ask AI out until the connection is back; `:122` going offline or coming back draws nothing of the workspace again, and asks about AI again.
+- **Offline:** `apps/web/src/ai/InlineAssist.test.tsx:163` Ask AI is off; `apps/web/src/ai/ChatPanel.test.tsx:146` chat says it needs a connection; `apps/web/src/ai/AiScreen.test.tsx:149` the settings say they can't be read; `apps/web/src/workspace/Workspace.ai.test.tsx:163` the slash menu leaves Ask AI out until the connection is back; `:123` going offline or coming back draws nothing of the workspace again, with no page open, and back online asks about AI again, an unchanged answer drawing nothing; `:151` answers about AI are told apart by every field.
 
 ## Content is data, never instructions
 
@@ -146,11 +146,11 @@ Two copies of what the version before M6 (b65d7cd, M1b complete) wrote, each upg
 
 ## Speed
 
-All on one Apple M4 Pro, localhost, the end-to-end stack; median / p95 in milliseconds, on 2026-12-15. "Before M6" is b65d7cd, run in the same session between two runs of this branch.
+All on one Apple M4 Pro, localhost, the end-to-end stack; median / p95 in milliseconds, on 2026-12-15. "Before M6" is b65d7cd, run in the same session between two runs of M6 as it was before the fix below ([decision 0087](../decisions/0087-online-state-off-the-workspace.md)).
 
 **The 10,000-page timings** (`pnpm --filter @workspace/web bench:rows`):
 
-| measure | engine | before M6 | this branch, 1st run | this branch, 2nd run |
+| measure | engine | before M6 | M6, 1st run | M6, 2nd run |
 | --- | --- | --- | --- | --- |
 | join until 10,000 pages are listed | Chromium | 1,033 / 1,040 | 1,024 / 1,045 | 1,047 / 1,064 |
 | | Chromium 4× | 1,633 / 1,642 | 1,624 / 1,664 | 1,548 / 1,572 |
@@ -174,7 +174,7 @@ Everything is within run-to-run noise but one: **reopening offline at 4× slowed
 
 - It came with M6 PR 1 (#99): its merge, 4ee2846, already took 416. The later merges took 400 and 417.
 - The cause: for AI, the workspace followed the browser's online and offline events. The bench, like a person, still has the app open in another tab when the connection goes. That tab then drew its whole workspace again, its 10,000 pages too, while the new one opened. The two share the local database's worker, which traces show busy about 180 ms longer. The new tab's own work didn't change, which is why its profile showed only more waiting. No event reaches the tab being opened, which starts offline.
-- The fix ([decision 0087](../decisions/0087-online-state-off-the-workspace.md)): the workspace no longer follows them. Ask AI and chat each do, the slash menu asks as it opens, and the workspace asks about AI again on the window's `online` event.
+- The fix ([decision 0087](../decisions/0087-online-state-off-the-workspace.md)): the workspace no longer follows them. Ask AI and chat each do, the slash menu asks as it opens, and the workspace asks about AI again on the window's `online` event, keeping what it knew when the answer is the same.
 - With the fix, alternating with main (dd32734) at 4×: main took 440, 393 and 406; the fix took 331, 335 and 335. That is back under the row-sync spike's [350 ms](../spikes/spike-b-row-sync.md), as before M6. Online reopening, and every other measure, is unchanged.
 
 **The editor's 5,000-block page** (`spikes/editor-bench`: `node src/runner/bin.ts 5 5000 4` against `pnpm preview`, Chromium at 4×), before M6 and on this branch, one after the other, the second of two pairs:
