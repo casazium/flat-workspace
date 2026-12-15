@@ -1,6 +1,6 @@
 # M7 plan: beta, billing and hardening
 
-Status: **draft, waiting for answers** (questions at the end). Reviewed independently on 2026-12-15 and changed for it; what changed is under "The review". Milestone M7 of [the week-2 re-plan](replan-week-2.md): "Stripe flat plans; the backup and restore drill; fixes from the security review; the iOS install test." The proposal's row adds "20 partners moved over". Research behind it, with sources: [Stripe](../research/m7/stripe.md) and [backups and the security review](../research/m7/backups-and-review.md), both 2026-12-15.
+Status: **approved 2026-12-15 with the recommended answers** (questions at the end). Reviewed independently on 2026-12-15 and changed for it; what changed is under "The review". Milestone M7 of [the week-2 re-plan](replan-week-2.md): "Stripe flat plans; the backup and restore drill; fixes from the security review; the iOS install test." The proposal's row adds "20 partners moved over". Research behind it, with sources: [Stripe](../research/m7/stripe.md) and [backups and the security review](../research/m7/backups-and-review.md), both 2026-12-15.
 
 ## Goal
 
