@@ -1,13 +1,17 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { mountEditor } from "@workspace/editor/tiptap";
-import { afterEach, describe, expect, it } from "vitest";
+import { Profiler } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type Account, type AiSettings, type AiStatus } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { AI_PATH, Workspace } from "./Workspace.tsx";
 
 /** AI in the workspace (M6 PR 1): the AI screen for owners and admins, and inline assist on pages people can edit. */
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const as = (role: Account["workspaces"][number]["role"]): Account => ({ ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role }] });
 const ON: AiStatus = { available: true, reason: null, where: "Answers by Claude, through Studio's managed AI", privateAsked: false, privateAllowed: false, mcpEnabled: false };
@@ -40,9 +44,15 @@ function setup(account: Account, path: string, status: AiStatus | Error = ON, ed
   api.aiSettings = async () => SETTINGS;
   const connector = fakeConnector();
   const visited: string[] = [];
-  const view = (at: string) => <Workspace api={api} connect={connector.connect} rows={rows} path={at} navigate={(p) => visited.push(p)} />;
+  // Each time the workspace, or anything in it, is drawn again.
+  let commits = 0;
+  const view = (at: string) => (
+    <Profiler id="workspace" onRender={() => void commits++}>
+      <Workspace api={api} connect={connector.connect} rows={rows} path={at} navigate={(p) => visited.push(p)} />
+    </Profiler>
+  );
   const rendered = render(view(path));
-  return { api, connector, visited, asked: () => asked, go: (at: string) => rendered.rerender(view(at)), answer: (next: AiStatus | Error) => (current = next) };
+  return { api, connector, visited, asked: () => asked, commits: () => commits, go: (at: string) => rendered.rerender(view(at)), answer: (next: AiStatus | Error) => (current = next) };
 }
 const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
 const aiLink = () => within(sidebar()).queryByRole("link", { name: "AI" });
@@ -109,6 +119,47 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("going offline or online draws nothing of the workspace again; back online, it asks about AI again", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const { asked, commits } = setup(as("owner"), "/");
+    await waitFor(() => expect(aiLink()).not.toBeNull());
+    await act(async () => await new Promise((done) => setTimeout(done, 0)));
+    const drawn = commits();
+    const before = asked();
+    online.mockReturnValue(false);
+    act(() => void dispatchEvent(new Event("offline")));
+    // Every open tab would draw its whole page list again: 60 ms at a slow phone's speed with 10,000 pages.
+    expect(commits()).toBe(drawn);
+    expect(asked()).toBe(before);
+    online.mockReturnValue(true);
+    act(() => void dispatchEvent(new Event("online")));
+    expect(commits()).toBe(drawn);
+    await waitFor(() => expect(asked()).toBe(before + 1));
+  });
+
+  it("offline, the slash menu leaves Ask AI out and the toolbar's is turned off; back online, both are there", async () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    const { connector } = setup(as("owner"), "/p/p_a");
+    const editor = await editorReady(connector);
+    const askAi = () => within(screen.getByRole("toolbar", { name: "Selected text" })).getByRole("button", { name: "Ask AI" }) as HTMLButtonElement;
+    await waitFor(() => expect(askAi().disabled).toBe(false));
+    online.mockReturnValue(false);
+    act(() => void dispatchEvent(new Event("offline")));
+    expect(askAi().disabled).toBe(true);
+    const slash = () => {
+      act(() => {
+        editor.commands.setTextSelection(editor.state.doc.content.size - 1);
+        editor.commands.splitBlock();
+        editor.commands.insertContent("/as");
+      });
+      return screen.queryAllByRole("option").map((o) => o.querySelector("strong")?.textContent);
+    };
+    expect(slash()).not.toContain("Ask AI");
+    online.mockReturnValue(true);
+    act(() => void dispatchEvent(new Event("online")));
+    expect(slash()).toContain("Ask AI");
+  });
+
   it("asks for the status again when the window comes back; without a connection what was known stands", async () => {
     const { connector, asked, answer } = setup(as("member"), "/p/p_a");
     await editorReady(connector);

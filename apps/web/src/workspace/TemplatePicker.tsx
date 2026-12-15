@@ -1,6 +1,7 @@
 import { TEMPLATE_CHOICES } from "@workspace/templates";
-import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ApiError, type TemplateCopyRequest } from "./api.ts";
+import { useOnline } from "./online.ts";
 
 /**
  * Starting a page from a template (M1b PR 4; docs/design/m1b-workspace.md, "Templates"; decision 0075). A blank page
@@ -47,16 +48,6 @@ export function randomRequestId(random: (bytes: Uint8Array) => Uint8Array = (b) 
   return btoa(String.fromCharCode(...bytes)).replaceAll("+", "-").replaceAll("/", "_");
 }
 
-const subscribe = (change: () => void) => {
-  addEventListener("online", change);
-  addEventListener("offline", change);
-  return () => {
-    removeEventListener("online", change);
-    removeEventListener("offline", change);
-  };
-};
-/** Whether the browser thinks it's online; it can be wrong one way only, so a copy that fails still says so. */
-export const useOnline = (): boolean => useSyncExternalStore(subscribe, () => navigator.onLine !== false);
 
 const keyOf = (template: string, place: Place) => `${template}\u0000${place.destination}\u0000${place.parentId ?? ""}`;
 

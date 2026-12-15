@@ -203,6 +203,20 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("follows the browser's own sense of being online when not told, as the workspace leaves it to", () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    const editor = editorOf("Some text.");
+    setup(editor, { online: undefined });
+    select(editor, "Some");
+    expect((button("Ask AI") as HTMLButtonElement).disabled).toBe(true);
+    online.mockReturnValue(true);
+    act(() => void dispatchEvent(new Event("online")));
+    expect((button("Ask AI") as HTMLButtonElement).disabled).toBe(false);
+    online.mockReturnValue(false);
+    act(() => void dispatchEvent(new Event("offline")));
+    expect((button("Ask AI") as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it("Stop ends the answer at the provider and keeps what came", async () => {
     const editor = editorOf("Some text.");
     const provider = answering([{ type: "text", text: "Part" }, { type: "done", stop: "end" }], true);
