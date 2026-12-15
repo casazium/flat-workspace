@@ -113,6 +113,35 @@ describe("positive", () => {
     ]);
   });
 
+  it("restoring the version before an agent's change undoes it, and keeps the agent's page as a version", async () => {
+    const p = await place();
+    const server = await start();
+    const other = await open(server, p.page, p.ben);
+    addParagraph(other.doc, "draft");
+    await until(() => other.saved, "the draft to be saved");
+    const agent = await open(server, p.page, p.ann, TOKEN);
+    replaceBody(agent.doc, json("draft", "added by the agent"), "agent");
+    await until(() => agent.saved, "the agent's change to be saved");
+    // The version before the agent's: as the history panel's Restore does, its page goes in as a restore.
+    const before = (await history(pool, p.page)).find((v) => v.kind === "edits")!;
+    const was = new Y.Doc();
+    Y.applyUpdate(was, before.snapshot);
+    const socket = new PageSocket(server.url);
+    sockets.push(socket);
+    const restoring = socket.open(p.page, issueToken({ sub: p.ann, name: "Ann" }, { secret: DEV_SECRET, page: p.page, keep: "restore" }));
+    await until(() => restoring.status === "open", "the restore to open");
+    replaceBody(restoring.doc, yDocToDoc(was).toJSON(), "restore");
+    await until(() => restoring.saved, "the restore to be saved");
+    await until(() => !other.doc.getXmlFragment(BODY).toString().includes("added by the agent"), "the other editor to lose the agent's words");
+    expect(await storedText(pool, p.page)).not.toContain("added by the agent");
+    expect(await storedText(pool, p.page)).toContain("draft");
+    expect((await kept(p.page)).map((v) => [v[0], v[2]])).toEqual([
+      ["edits", ["draft"]],
+      ["agent", ["draft", "added by the agent"]],
+      ["restore", ["draft", "added by the agent"]],
+    ]);
+  });
+
   it("makes one version of an agent's changes through one chat within the interval", async () => {
     const p = await place();
     await p.agent(p.ann, "one");

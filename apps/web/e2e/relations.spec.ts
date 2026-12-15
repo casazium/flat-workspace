@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { addProperty, cell, grid, newDatabase, one, toggleLink } from "./databases.ts";
-import { closeContexts, newWorkspace, signIn } from "./helpers.ts";
+import { closeContexts, needsAnotherLoad, newWorkspace, signIn } from "./helpers.ts";
 
 /**
  * Relations and rollups on the whole stack (M3 PR 5): a two-way relation made on one database shows its links on
@@ -14,6 +14,8 @@ const edges = async (databaseIds: string[]) => (await one<{ n: number }>("SELECT
 
 test.describe("positive", () => {
   test("a two-way relation's links show on both databases, and a rollup counts them for another member", async ({ browser }) => {
+    // Both members load the database a second time; on CI's Linux WebKit, Grace's second load has stalled for over 30 s.
+    needsAnotherLoad();
     const { invite } = newWorkspace();
     const a = await signIn(browser, invite, "Ada");
     const b = await signIn(browser, invite, "Grace");

@@ -1,29 +1,49 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Account, AiSettings, AiStatus, Tokens } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { AI_PATH, TOKENS_PATH, Workspace } from "./Workspace.tsx";
 
-/** The Tokens screen in the workspace (M6 PR 3a): reached from the sidebar by members and up, only while MCP is on. */
+/**
+ * The Tokens screen in the workspace (M6 PR 3a): reached from the sidebar by members and up while MCP is on, or while
+ * AI is, for the activity list of what chat did (M6 PR 4b).
+ */
 afterEach(cleanup);
 
 const as = (role: Account["workspaces"][number]["role"]): Account => ({ ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role }] });
-const status = (mcpEnabled: boolean): AiStatus => ({ available: true, reason: null, where: "Answers by Claude", privateAsked: false, privateAllowed: false, mcpEnabled });
+const status = (mcpEnabled: boolean, available = false): AiStatus => ({
+  available,
+  reason: available ? null : "off",
+  where: available ? "Answers by Claude" : null,
+  privateAsked: false,
+  privateAllowed: false,
+  mcpEnabled,
+});
 
-function setup(account: Account, path: string, mcp: boolean, tokens: Tokens = { mcpEnabled: mcp, mine: [], everyone: null }) {
+function setup(account: Account, path: string, mcp: boolean, tokens: Tokens = { mcpEnabled: mcp, mine: [], everyone: null }, ai = false) {
   const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })], account);
   let statuses = 0;
-  api.aiStatus = async () => {
+  let answered: Promise<AiStatus> = Promise.resolve(status(mcp, ai));
+  api.aiStatus = () => {
     statuses++;
-    return status(mcp);
+    answered = Promise.resolve(status(mcp, ai));
+    return answered;
   };
   api.tokens = async () => tokens;
   const connector = fakeConnector();
   const visited: string[] = [];
   const view = (at: string) => <Workspace api={api} connect={connector.connect} rows={rows} path={at} navigate={(p) => visited.push(p)} />;
   const rendered = render(view(path));
-  return { visited, statuses: () => statuses, go: (at: string) => rendered.rerender(view(at)) };
+  /** Waits until the AI status has been asked for, answered, and the answer drawn. */
+  const drawn = async () => {
+    await waitFor(() => expect(statuses).toBeGreaterThan(0));
+    await act(async () => {
+      await answered;
+      await new Promise((r) => setTimeout(r, 0));
+    });
+  };
+  return { visited, statuses: () => statuses, drawn, go: (at: string) => rendered.rerender(view(at)) };
 }
 const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
 const tokensLink = () => within(sidebar()).queryByRole("link", { name: "Tokens" });
@@ -40,6 +60,20 @@ describe("positive", () => {
     expect(tokensLink()!.getAttribute("aria-current")).toBe("page");
   });
 
+  it("shows it while AI is on and MCP off, for what chat did", async () => {
+    const { drawn } = setup(as("member"), "/", false, undefined, true);
+    await drawn();
+    expect(tokensLink()).not.toBeNull();
+  });
+
+  it("opened while AI is on and MCP off, the screen says tokens can't be made and lists the activity", async () => {
+    setup(as("member"), TOKENS_PATH, false, undefined, true);
+    await waitFor(() => expect(tokensLink()).not.toBeNull());
+    await screen.findByText(/MCP isn't on in Studio/);
+    await screen.findByRole("heading", { name: "What agents did" });
+    expect(screen.queryByRole("form", { name: "Make a token" })).toBeNull();
+  });
+
   it("owners and admins see it too", async () => {
     for (const role of ["owner", "admin"] as const) {
       setup(as(role), "/", true);
@@ -50,10 +84,9 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
-  it("shows no Tokens link while MCP is off", async () => {
-    setup(as("member"), "/", false);
-    // The Chat button is drawn from the same answer: once it's there, the answer has come.
-    await screen.findByRole("button", { name: "Chat" });
+  it("shows no Tokens link while MCP and AI are both off", async () => {
+    const { drawn } = setup(as("member"), "/", false);
+    await drawn();
     expect(tokensLink()).toBeNull();
   });
 

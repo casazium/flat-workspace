@@ -33,7 +33,8 @@ import type { Device } from "../install/device.ts";
 import { DevicePanel, InstallSteps, UpdateNotice, type Waiting } from "./DevicePanel.tsx";
 import { Favorites } from "./Favorites.tsx";
 import { SearchDialog, type Titled } from "./SearchDialog.tsx";
-import { TemplatePicker, useOnline, type PendingRequest, type Place } from "./TemplatePicker.tsx";
+import { onlineNow } from "./online.ts";
+import { TemplatePicker, type PendingRequest, type Place } from "./TemplatePicker.tsx";
 import { HistoryPanel, VersionView, type HistoryApi } from "./HistoryPanel.tsx";
 import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
 import type { CommentWrites } from "../rows/comments.ts";
@@ -106,6 +107,13 @@ export const MEMBERS_PATH = "/members";
 export const LINKS_PATH = "/links";
 /** The AI screen, for owners and admins (M6 PR 1). */
 export const AI_PATH = "/ai";
+
+/** Whether two answers about AI say the same: each of their fields, all plain values, is the same. */
+export function sameStatus(a: AiStatus | null, b: AiStatus | null): boolean {
+  if (a === null || b === null) return a === b;
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof AiStatus>;
+  return [...keys].every((key) => Object.is(a[key], b[key]));
+}
 /** A person's API tokens, and everyone's for owners and admins, while MCP is on (M6 PR 3a). */
 export const TOKENS_PATH = "/tokens";
 /** The import screen, for members (M4 PR 3). */
@@ -216,7 +224,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // Whether AI answers here and where requests go (M6 PR 1): asked when the workspace opens, on coming back online, on
   // leaving the AI screen, when the window comes back to the front, and when an answer was refused because AI was
   // turned off or its key stopped working: an admin may have changed it from another device. Guests have none.
-  const online = useOnline();
+  // Whether the browser is online isn't kept here: a change would draw the whole workspace again, its 10,000 pages
+  // too, in every open tab; Ask AI and chat each follow it themselves.
   const [aiStatus, setAiStatus] = useState<AiStatus | null>(null);
   const role = ready ? load.role : null;
   const onAiScreen = path === AI_PATH;
@@ -228,7 +237,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     const asked = workspaceId;
     api.aiStatus().then(
       (status) => {
-        if (n === aiAsked.current && api.workspace() === asked) setAiStatus(status);
+        // The same answer again keeps what's there, so asking on focus or on coming back online draws nothing.
+        if (n === aiAsked.current && api.workspace() === asked) setAiStatus((known) => (sameStatus(known, status) ? known : status));
       },
       (error: unknown) => {
         if (n !== aiAsked.current) return;
@@ -238,18 +248,22 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       },
     );
   };
-  useEffect(askAiStatus, [workspaceId, role, online, onAiScreen]);
+  useEffect(askAiStatus, [workspaceId, role, onAiScreen]);
   const askAiStatusLater = useRef(askAiStatus);
   askAiStatusLater.current = askAiStatus;
   useEffect(() => {
     const again = () => {
       if (document.visibilityState === "visible") askAiStatusLater.current();
     };
+    // Back online, it is asked whether the window is in front or not, as an answer refused offline left it unknown.
+    const back = () => askAiStatusLater.current();
     document.addEventListener("visibilitychange", again);
     window.addEventListener("focus", again);
+    window.addEventListener("online", back);
     return () => {
       document.removeEventListener("visibilitychange", again);
       window.removeEventListener("focus", again);
+      window.removeEventListener("online", back);
     };
   }, []);
   const showingTrash = trash !== null;
@@ -1083,7 +1097,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               AI
             </a>
           ) : null}
-          {writer && (aiStatus?.mcpEnabled === true || showingTokens) ? (
+          {writer && (aiStatus?.mcpEnabled === true || aiStatus?.available === true || showingTokens) ? (
             <a
               href={TOKENS_PATH}
               className="link"
@@ -1288,7 +1302,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           )
         ) : showingTokens ? (
           writer ? (
-            <TokensScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} tokens={api.tokens} make={api.makeToken} revoke={api.revokeToken} />
+            <TokensScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} tokens={api.tokens} make={api.makeToken} revoke={api.revokeToken} activity={api.activity} />
           ) : (
             <p className="empty">Guests don't have tokens.</p>
           )
@@ -1383,7 +1397,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               : {
                   ai: {
                     status: canEdit(open.id) ? aiStatus : null,
-                    online,
                     ask: api.askInline,
                     allowPrivate: async () => {
                       await api.setAiPrivate(true);
@@ -1506,7 +1519,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           key={load.me.workspace.id}
           hidden={!chatOpen}
           status={aiStatus}
-          online={online}
           pageId={open?.id ?? null}
           privatePage={open !== undefined && open === openPrivate}
           narrow={narrow}
@@ -1644,7 +1656,6 @@ type PageViewProps = {
 /** What inline assist needs: what the server says about AI, given only to someone who can edit the page. */
 type PageAi = {
   status: AiStatus | null;
-  online: boolean;
   ask: (request: InlineRequest, signal: AbortSignal, onLine: (line: InlineLine) => void) => Promise<void>;
   allowPrivate: () => Promise<void>;
   /** Asks the server about AI again. */
@@ -1852,7 +1863,7 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
                 // Told of the editor even without comments (rows not open yet), since inline assist needs it too.
                 comments={{ onEditor: setEditor, onSelect: setSelected }}
                 {...(comments === undefined ? {} : { onMention: (id: string) => mention([id], false) })}
-                {...(ai === undefined ? {} : { aiSlash: () => ai.status?.available === true && ai.online })}
+                {...(ai === undefined ? {} : { aiSlash: () => ai.status?.available === true && onlineNow() })}
               />
             </div>
             {editor === null || browsing || ai === undefined ? null : (
@@ -1861,7 +1872,6 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
                 pageId={page.id}
                 title={page.title}
                 status={ai.status}
-                online={ai.online}
                 privatePage={mine}
                 ask={ai.ask}
                 allowPrivate={ai.allowPrivate}

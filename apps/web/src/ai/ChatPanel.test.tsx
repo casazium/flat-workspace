@@ -216,6 +216,21 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("follows the browser's own sense of being online when not told, as the workspace leaves it to", () => {
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      const t = setup({ online: undefined });
+      expect(screen.getByText("Chat needs a connection. Try again once you're online.")).toBeTruthy();
+      expect(t.box().disabled).toBe(true);
+      online.mockReturnValue(true);
+      act(() => void dispatchEvent(new Event("online")));
+      expect(screen.queryByText("Chat needs a connection. Try again once you're online.")).toBeNull();
+      expect(t.box().disabled).toBe(false);
+    } finally {
+      online.mockRestore();
+    }
+  });
+
   it("drops the words since the round began when another model takes over", async () => {
     const t = setup();
     t.send("Hi");

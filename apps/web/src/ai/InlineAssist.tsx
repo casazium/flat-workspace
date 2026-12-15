@@ -4,6 +4,7 @@ import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 
 import type { AiStatus, InlineLine, InlineRequest } from "../workspace/api.ts";
 import { layoutHeight, placeAt, seenNow, useSeen } from "../workspace/menuPlace.ts";
 import { useNarrow } from "../workspace/narrow.ts";
+import { useOnline } from "../workspace/online.ts";
 
 type Editor = Parameters<typeof runSlashItem>[0];
 
@@ -19,7 +20,8 @@ export type InlineAssistProps = {
   title: string;
   /** What the server says about AI here; null while it hasn't said, or for someone who can't edit the page. */
   status: AiStatus | null;
-  online: boolean;
+  /** Whether there's a connection; the browser's word when not given. */
+  online?: boolean | undefined;
   /** Whether this is one of the reader's own Private pages. */
   privatePage: boolean;
   ask: (request: InlineRequest, signal: AbortSignal, onLine: (line: InlineLine) => void) => Promise<void>;
@@ -55,7 +57,9 @@ type Phase =
 /** What a failure says, from the server's refusal or a line that ended the answer. */
 const messageOf = (e: unknown): string => ((e as { status?: number }).status === 0 ? "AI needs a connection. Try again once you're online." : e instanceof Error ? e.message : String(e));
 
-export function InlineAssist({ editor, pageId, title, status, online, privatePage, ask, allowPrivate, onComment, onStale }: InlineAssistProps) {
+export function InlineAssist({ editor, pageId, title, status, online: given, privatePage, ask, allowPrivate, onComment, onStale }: InlineAssistProps) {
+  const browserOnline = useOnline();
+  const online = given ?? browserOnline;
   const [selected, setSelected] = useState(false);
   // Only while the page has the keyboard: not over a comment or anything else being typed.
   const [focused, setFocused] = useState(() => editor.isFocused);

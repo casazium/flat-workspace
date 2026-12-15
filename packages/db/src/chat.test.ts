@@ -42,9 +42,13 @@ describe("positive", () => {
   it("keeps a notice about AI without a page or a thread, and mentions and replies as before", async () => {
     await notice("ada");
     await q("INSERT INTO app.notification (id, user_id, workspace_id, page_id, kind) VALUES ('m', 'cy', 'w1', 'p1', 'mention')");
-    expect((await q("SELECT id, kind, page_id FROM app.notification ORDER BY id")).rows).toEqual([
-      { id: "ada-n", kind: "ai_limit", page_id: null },
-      { id: "m", kind: "mention", page_id: "p1" },
+    await q("INSERT INTO app.comment_thread (id, page_id, workspace_id, scope, block_id, created_by) VALUES ('t1', 'p1', 'w1', 'workspace', 'b1', 'ada')");
+    await q(`INSERT INTO app.comment (id, thread_id, page_id, workspace_id, scope, author_id, body) VALUES ('c1', 't1', 'p1', 'w1', 'workspace', 'ada', '{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"Yes"}]}]}')`);
+    await q("INSERT INTO app.notification (id, user_id, workspace_id, page_id, kind, thread_id, comment_id) VALUES ('r', 'cy', 'w1', 'p1', 'reply', 't1', 'c1')");
+    expect((await q("SELECT id, kind, page_id, thread_id FROM app.notification ORDER BY id")).rows).toEqual([
+      { id: "ada-n", kind: "ai_limit", page_id: null, thread_id: null },
+      { id: "m", kind: "mention", page_id: "p1", thread_id: null },
+      { id: "r", kind: "reply", page_id: "p1", thread_id: "t1" },
     ]);
   });
 
