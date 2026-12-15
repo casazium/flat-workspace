@@ -11,6 +11,8 @@ import type { ToolLevel } from "../agent/tools.ts";
  */
 
 export const TOKEN = /^fw_[A-Za-z0-9_-]{43}$/;
+/** A connected app's access token (M6 PR 4a; decision 0085). Codes and refresh tokens are never bearer tokens. */
+export const ACCESS_TOKEN = /^fwo_[A-Za-z0-9_-]{43}$/;
 export const LEVELS = ["read", "write", "trash"] as const satisfies readonly ToolLevel[];
 /** At most this many working tokens a person has in a workspace. */
 export const MAX_TOKENS = 25;
@@ -41,7 +43,10 @@ export type TokenView = {
   id: string;
   name: string;
   level: ToolLevel;
-  prefix: string;
+  /** The token's first characters; null for a connected app, which has no token of its own. */
+  prefix: string | null;
+  /** For a connected app (M6 PR 4a): where its details came from, a metadata document's host or "registered". */
+  app: { kind: "metadata"; host: string } | { kind: "registered" } | null;
   createdAt: string;
   expiresAt: string | null;
   lastUsedAt: string | null;
@@ -87,7 +92,9 @@ type Row = {
   id: string;
   name: string;
   level: ToolLevel;
-  prefix: string;
+  prefix: string | null;
+  client_kind: "metadata" | "registered" | null;
+  client_id: string | null;
   created_at: Date;
   expires_at: Date | null;
   last_used_at: Date | null;
@@ -100,6 +107,7 @@ const viewOf = (r: Row, now: Date): TokenView => ({
   name: r.name,
   level: r.level,
   prefix: r.prefix,
+  app: r.client_kind === null ? null : r.client_kind === "metadata" ? { kind: "metadata", host: new URL(r.client_id!).host } : { kind: "registered" },
   createdAt: r.created_at.toISOString(),
   expiresAt: r.expires_at?.toISOString() ?? null,
   lastUsedAt: r.last_used_at?.toISOString() ?? null,
@@ -107,7 +115,7 @@ const viewOf = (r: Row, now: Date): TokenView => ({
   person: { id: r.user_id, name: r.person_name },
 });
 
-const SELECT = `SELECT t.id, t.name, t.level, t.prefix, t.created_at, t.expires_at, t.last_used_at, t.user_id, m.name AS person_name
+const SELECT = `SELECT t.id, t.name, t.level, t.prefix, t.client_kind, t.client_id, t.created_at, t.expires_at, t.last_used_at, t.user_id, m.name AS person_name
   FROM app.api_token t LEFT JOIN app.workspace_member m ON m.workspace_id = t.workspace_id AND m.user_id = t.user_id`;
 
 /** Tokens not revoked, expired ones included (marked), newest first: one person's, or everyone's in the workspace. */
@@ -189,7 +197,7 @@ export async function revokeToken(pool: pg.Pool, who: { userId: string; workspac
 export function bearerOf(header: string | string[] | undefined): string | null {
   if (typeof header !== "string") return null;
   const m = /^Bearer[ \t]+(\S+)[ \t]*$/i.exec(header);
-  if (m === null || !TOKEN.test(m[1]!)) return null;
+  if (m === null || !(TOKEN.test(m[1]!) || ACCESS_TOKEN.test(m[1]!))) return null;
   return m[1]!;
 }
 
@@ -198,7 +206,8 @@ const NOT_VALID = () => new TokenRefusal(401, "this token isn't valid: it may ha
 
 /** Who a token acts as, now, or a refusal. Doesn't count the call: `countCall` does. */
 export async function checkToken(pool: pg.Pool, token: string | null, now = new Date()): Promise<TokenCaller> {
-  if (token === null || !TOKEN.test(token)) throw NOT_VALID();
+  const connected = token !== null && ACCESS_TOKEN.test(token);
+  if (token === null || !(connected || TOKEN.test(token))) throw NOT_VALID();
   const { rows } = await pool.query<{
     id: string;
     name: string;
@@ -210,11 +219,12 @@ export async function checkToken(pool: pg.Pool, token: string | null, now = new 
     role: Role | null;
     mcp_enabled: boolean | null;
   }>(
-    `SELECT t.id, t.name, t.level, t.user_id, t.workspace_id, t.expires_at, t.last_used_at, m.role, s.mcp_enabled
+    `SELECT t.id, t.name, t.level, t.user_id, t.workspace_id, LEAST(t.expires_at, g.access_expires) AS expires_at, t.last_used_at, m.role, s.mcp_enabled
        FROM app.api_token t
+       ${connected ? "JOIN app.oauth_grant_token g ON g.connection = t.id AND g.access_hash = $1" : "LEFT JOIN (SELECT NULL::timestamptz AS access_expires) g ON true"}
        LEFT JOIN app.workspace_member m ON m.workspace_id = t.workspace_id AND m.user_id = t.user_id AND m.removed_at IS NULL
        LEFT JOIN app.ai_setting s ON s.workspace_id = t.workspace_id
-      WHERE t.hash = $1 AND t.revoked_at IS NULL`,
+      WHERE ${connected ? "" : "t.hash = $1 AND "}t.revoked_at IS NULL`,
     [hashOf(token)],
   );
   const t = rows[0];
@@ -223,7 +233,22 @@ export async function checkToken(pool: pg.Pool, token: string | null, now = new 
   if (t.last_used_at === null || now.getTime() - t.last_used_at.getTime() >= LAST_USED_EVERY_MS) {
     await pool.query("UPDATE app.api_token SET last_used_at = $2 WHERE id = $1 AND (last_used_at IS NULL OR last_used_at < $2)", [t.id, now]);
   }
-  return { tokenId: t.id, tokenName: t.name, userId: t.user_id, workspaceId: t.workspace_id, role: t.role, level: t.level };
+  return { tokenId: t.id, tokenName: connected ? connectedName(t.name) : t.name, userId: t.user_id, workspaceId: t.workspace_id, role: t.role, level: t.level };
+}
+
+const CONNECTED = " (connected app)";
+
+/**
+ * A connected app's name as history and the activity list show it: marked, so it can't pass for a person or a token
+ * someone named, and cut at a character boundary to fit history's 100 UTF-16 units with the mark.
+ */
+export function connectedName(name: string): string {
+  let out = "";
+  for (const ch of name) {
+    if (out.length + ch.length + CONNECTED.length > NAME_MAX) break;
+    out += ch;
+  }
+  return `${out.trimEnd()}${CONNECTED}`;
 }
 
 const minuteOf = (now: Date) => new Date(Math.floor(now.getTime() / 60_000) * 60_000);

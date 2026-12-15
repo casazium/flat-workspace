@@ -254,6 +254,22 @@ describe("edge cases", () => {
     await waitFor(() => expect(document.activeElement).toBe(within(form()).getByLabelText("Name")));
   });
 
+  it("shows a connected app by its name, where it came from and when, with no token characters (M6 PR 4a)", async () => {
+    const { revoked } = setup({
+      mcpEnabled: true,
+      mine: [view({ id: "tok_a", name: "Agent", prefix: null, app: { kind: "metadata", host: "agent.example" } }), view({ id: "tok_b", name: "CLI", prefix: null, app: { kind: "registered" } })],
+      everyone: null,
+    });
+    const agent = await screen.findByRole("listitem", { name: /Agent/ });
+    expect(within(agent).getByText(/Connected app, from agent\.example/)).toBeTruthy();
+    expect(within(agent).queryByText(/Starts with/)).toBeNull();
+    expect(within(screen.getByRole("listitem", { name: /CLI/ })).getByText(/Connected app, registered itself/)).toBeTruthy();
+    const day = new Date("2026-12-01T10:00:00.000Z").toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+    fireEvent.click(screen.getByRole("button", { name: `Revoke Agent (connected app, ${day})` }));
+    fireEvent.click(within(screen.getByRole("group", { name: `Revoke Agent (connected app, ${day})?` })).getByRole("button", { name: "Revoke Agent" }));
+    await waitFor(() => expect(revoked).toEqual(["tok_a"]));
+  });
+
   it("two tokens with the same name have Revoke buttons that tell them apart", async () => {
     setup({ mcpEnabled: true, mine: [view(), view({ id: "tok_2", prefix: "fw_zzzZZZ" })], everyone: null });
     await screen.findAllByRole("listitem", { name: /Laptop/ });

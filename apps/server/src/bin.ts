@@ -1,5 +1,7 @@
 import { AGENT_ACTION_DAYS, pruneAgentActions } from "./agent/activity.ts";
 import { pruneTokens } from "./tokens/tokens.ts";
+import { pruneClients } from "./oauth/clients.ts";
+import { pruneGrants } from "./oauth/grants.ts";
 import { sweep as sweepAi } from "./ai/meter.ts";
 import { migrate, newPool } from "@workspace/db";
 import { buildApp } from "./app.ts";
@@ -134,6 +136,13 @@ const prune = () =>
       (n) => n > 0 && console.log(`server: deleted ${n} old token rows and call counts`),
       (error: unknown) => console.error("server: deleting old tokens failed", error),
     ),
+    // Connected apps' codes and tokens that can't be used any more, and registered clients nothing names (decision 0085).
+    pruneGrants(pool)
+      .then(async (n) => n + (await pruneClients(pool)))
+      .then(
+        (n) => n > 0 && console.log(`server: deleted ${n} old OAuth codes, tokens and clients`),
+        (error: unknown) => console.error("server: deleting old OAuth rows failed", error),
+      ),
     purgeRemovedPrivate(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} Private pages of members removed over ${PRIVATE_KEEP_DAYS} days ago`),
       (error: unknown) => console.error("server: deleting removed members' Private pages failed", error),

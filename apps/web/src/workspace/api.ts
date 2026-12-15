@@ -17,7 +17,7 @@ export type Invite = { invite: { id: string; role: Role; expiresAt: string }; li
 /** How this server lets people sign in. */
 export type SignInMethods = { code: boolean; google: boolean };
 /** Where Google sends the person back to: the workspace, or the invite they were joining (M2 PR 7). */
-export type GoogleNext = "workspace" | "invite";
+export type GoogleNext = "workspace" | "invite" | "oauth";
 
 /**
  * Why a version was kept: while people were editing, just before something replaced the page (M5 PR 4), or just after
@@ -66,7 +66,10 @@ export type TokenView = {
   id: string;
   name: string;
   level: TokenLevel;
-  prefix: string;
+  /** The token's first characters; null for a connected app, which has no token of its own (M6 PR 4a). */
+  prefix: string | null;
+  /** For a connected app: where its details came from. */
+  app?: { kind: "metadata"; host: string } | { kind: "registered" } | null;
   createdAt: string;
   expiresAt: string | null;
   lastUsedAt: string | null;
@@ -74,6 +77,17 @@ export type TokenView = {
   person: { id: string; name: string | null };
 };
 export type Tokens = { mcpEnabled: boolean; mine: TokenView[]; everyone: TokenView[] | null };
+/** What the OAuth consent screen is told about a request (M6 PR 4a; decision 0085). */
+export type OAuthCheck =
+  | { state: "untrusted"; message: string }
+  | { state: "back"; message: string; back: string }
+  | {
+      state: "ok";
+      app: { name: string; from: { kind: "metadata"; host: string } | { kind: "registered" }; verified: boolean };
+      redirect: { host: string; loopback: boolean };
+      maxLevel: TokenLevel;
+      account: { email: string; workspaces: Array<{ id: string; name: string; mcpEnabled: boolean; full: boolean }> } | null;
+    };
 export type NewToken = { name: string; level: TokenLevel; expiresInDays: number | null };
 export type MadeToken = { token: string; view: TokenView };
 export type AiMode = "managed" | "anthropic-key" | "openai-key" | "endpoint";
@@ -241,6 +255,11 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     setAiPrivate: async (privateAllowed: boolean) => void (await scoped("PUT", "/api/ai/me", { privateAllowed })),
     aiSettings: () => scoped<AiSettings>("GET", "/api/ai/settings"),
     tokens: () => scoped<Tokens>("GET", "/api/tokens"),
+    // The OAuth consent screen (M6 PR 4a; decision 0085): the request's parameters as they came in its address.
+    oauthCheck: (params: Record<string, string>) => call<OAuthCheck>("POST", "/api/oauth/authorize/check", { params }),
+    oauthApprove: (params: Record<string, string>, choice: { workspaceId: string; level: TokenLevel; expiresInDays: number }) =>
+      call<{ redirect: string }>("POST", "/api/oauth/authorize/approve", { params, ...choice }),
+    oauthDeny: (params: Record<string, string>) => call<{ redirect: string }>("POST", "/api/oauth/authorize/deny", { params }),
     makeToken: (input: NewToken) => scoped<MadeToken>("POST", "/api/tokens", input),
     revokeToken: async (id: string) => void (await scoped("DELETE", `/api/tokens/${encodeURIComponent(id)}`)),
     saveAiSettings: (change: AiSettingsChange) => scoped<AiSettings>("PUT", "/api/ai/settings", change),
