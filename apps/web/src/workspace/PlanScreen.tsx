@@ -67,7 +67,7 @@ export function PlanScreen({ workspaceName, plan }: PlanScreenProps) {
   if (view === null) {
     return (
       <section className="members plan" aria-labelledby="plan-heading">
-        <h2 id="plan-heading">Billing</h2>
+        <h1 id="plan-heading">Billing for {workspaceName}</h1>
         {problem === null ? <p className="hint">Loading…</p> : <p className="problem" role="alert">{problem}</p>}
       </section>
     );
@@ -76,7 +76,7 @@ export function PlanScreen({ workspaceName, plan }: PlanScreenProps) {
   const members = limits.memberCap === null ? (limits.fairUseMembers === null ? `${usage.members}, with no limit` : `${usage.members}, with fair use to ${limits.fairUseMembers}`) : `${usage.members} of ${limits.memberCap}`;
   return (
     <section className="members plan" aria-labelledby="plan-heading">
-      <h2 id="plan-heading">Billing</h2>
+      <h1 id="plan-heading">Billing for {workspaceName}</h1>
       <p>
         {workspaceName} is on <strong>{view.name}</strong>
         {view.compedUntil === null ? "." : `, free through ${lastCompDay(view.compedUntil)}. After that it moves to Free, with nothing deleted.`}
