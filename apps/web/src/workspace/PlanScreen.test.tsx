@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
-import { cleanup, render, screen, within } from "@testing-library/react";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type PlanView } from "./api.ts";
 import { planNoticeText } from "./Inbox.tsx";
 import { seatsLeft } from "./Members.tsx";
-import { bytesText, overText, PlanScreen } from "./PlanScreen.tsx";
+import { bytesText, overText, PAID_READS, PlanScreen, priceText, statusText } from "./PlanScreen.tsx";
+import { BILLING_OFF } from "./testing.ts";
 
 /**
  * The plan screen (M7 PR 1), the inbox's words for plan notices, and the seats the invite screen shows. Run west of
@@ -29,6 +30,7 @@ const VIEW: PlanView = {
   seatsLeft: 6,
   historyKeptDays: 30,
   over: [],
+  billing: BILLING_OFF,
 };
 const show = (view: PlanView | Error) => render(<PlanScreen workspaceName="Studio" plan={async () => (view instanceof Error ? Promise.reject(view) : view)} />);
 /** The screen's list, as term and what it says. */
@@ -123,5 +125,164 @@ describe("edge cases", () => {
     cleanup();
     show({ ...VIEW, compedUntil: "2027-12-31T23:59:59.999Z" });
     expect((await screen.findByText(/is on/)).textContent).toMatch(/free through December 31, 2027\./);
+  });
+});
+
+const OFFERS = [
+  { plan: "starter" as const, name: "Starter", monthlyCents: 3900 },
+  { plan: "team" as const, name: "Team", monthlyCents: 9900 },
+];
+const ON: PlanView["billing"] = { ...BILLING_OFF, enabled: true, canManage: true, offers: OFFERS };
+const FREE: PlanView = { ...VIEW, plan: "free", name: "Free", source: "free", compedUntil: null, billing: ON };
+const PAYING: PlanView = { ...VIEW, plan: "team", name: "Team", source: "stripe", compedUntil: null, billing: { ...ON, status: "active", live: true, hasCustomer: true, periodEnd: "2027-02-17T00:00:00.000Z" } };
+const buying = (view: PlanView, over: Partial<Parameters<typeof PlanScreen>[0]> = {}) => {
+  const went: string[] = [];
+  const asked: string[] = [];
+  render(
+    <PlanScreen
+      workspaceName="Studio"
+      plan={async () => view}
+      checkout={async (plan) => (asked.push(`checkout ${plan}`), `https://checkout.stripe.test/${plan}`)}
+      portal={async () => (asked.push("portal"), "https://billing.stripe.test/p")}
+      go={(url) => went.push(url)}
+      {...over}
+    />,
+  );
+  return { went, asked };
+};
+
+describe("positive, billing (M7 PR 2)", () => {
+  it("offers an owner on Free Starter and Team at their prices, going to Stripe's Checkout", async () => {
+    const { went, asked } = buying(FREE);
+    const offers = within(await screen.findByRole("list", { name: "Plans to buy" })).getAllByRole("button");
+    expect(offers.map((b) => b.textContent)).toEqual(["Upgrade to Starter, $39 a month", "Upgrade to Team, $99 a month"]);
+    fireEvent.click(offers[1]!);
+    await vi.waitFor(() => expect(went).toEqual(["https://checkout.stripe.test/team"]));
+    expect(asked).toEqual(["checkout team"]);
+    expect(screen.queryByRole("button", { name: "Manage billing" })).toBeNull();
+  });
+
+  it("shows a paying owner the renewal and Manage billing, which goes to the portal, and offers nothing to buy", async () => {
+    const { went } = buying(PAYING);
+    expect(await screen.findByText("Renews on February 17, 2027.")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Plans to buy" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Manage billing" }));
+    await vi.waitFor(() => expect(went).toEqual(["https://billing.stripe.test/p"]));
+  });
+
+  it("says what each status means", () => {
+    const at = (billing: Partial<PlanView["billing"]>) => statusText({ name: "Team", billing: { ...ON, ...billing } });
+    expect(at({ status: null })).toBeNull();
+    expect(at({ status: "past_due", live: true })).toMatch(/^A payment didn't go through/);
+    expect(at({ status: "active", live: true, cancelAtPeriodEnd: true, periodEnd: "2027-02-17T00:00:00.000Z" })).toBe("Cancelled: Team stays through February 17, 2027, then the workspace moves to Free, with nothing deleted.");
+    expect(at({ status: "active", live: true, cancelAtPeriodEnd: true })).toContain("until the period ends");
+    expect(at({ status: "active", live: true })).toBeNull();
+    expect(at({ status: "incomplete" })).toMatch(/^The first payment hasn't gone through/);
+    expect(at({ status: "canceled" })).toMatch(/^The subscription has ended/);
+    expect(priceText(3900)).toBe("$39 a month");
+    expect(priceText(3950)).toBe("$39.50 a month");
+  });
+
+  it("tells of a failed payment and a comp's end in the inbox", () => {
+    expect(planNoticeText("past_due:team")).toMatch(/^A payment for the workspace's plan didn't go through/);
+    expect(planNoticeText("comp_end:2028-02-02:team")).toBe("The free Team plan ends after February 2, 2028, and the workspace moves to Free's limits, with nothing deleted. An owner can buy a plan under Billing to keep it.");
+  });
+});
+
+describe("negative, billing", () => {
+  it("gives admins no buttons, and a server without payments says to write to us", async () => {
+    buying({ ...FREE, billing: { ...ON, canManage: false } });
+    expect(await screen.findByText("Only owners change the plan.")).toBeTruthy();
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    cleanup();
+    show({ ...FREE, billing: BILLING_OFF });
+    expect(await screen.findByText("This server doesn't take payments. Write to us and we'll change the plan.")).toBeTruthy();
+  });
+
+  it("says why going to Stripe didn't work, and lets the owner try again", async () => {
+    buying(FREE, { checkout: async () => Promise.reject(new ApiError(409, "this workspace already pays: change its plan under Manage billing")) });
+    fireEvent.click((await screen.findAllByRole("button"))[0]!);
+    expect((await screen.findByRole("alert")).textContent).toBe("That didn't work: this workspace already pays: change its plan under Manage billing");
+    expect((screen.getAllByRole("button")[0] as HTMLButtonElement).disabled).toBe(false);
+    cleanup();
+    buying(FREE, { checkout: async () => Promise.reject(new ApiError(0, "offline")) });
+    fireEvent.click((await screen.findAllByRole("button"))[0]!);
+    expect((await screen.findByRole("alert")).textContent).toBe("Paying needs a connection. Try again once you're online.");
+  });
+
+  it("can't read a comp notice it doesn't understand", () => {
+    expect(planNoticeText("comp_end:soon:team")).toBe("Something about the workspace's plan needs a look.");
+    expect(planNoticeText("comp_end:2028-02-02:gold")).toBe("Something about the workspace's plan needs a look.");
+  });
+});
+
+describe("edge cases, billing", () => {
+  it("drops ?checkout=done from the address, shows a failed re-read, and frees the buttons when the page is shown again", async () => {
+    window.history.replaceState(null, "", "/plan?checkout=done");
+    let fail = false;
+    const { went } = buying(FREE, {
+      paid: true,
+      waitMs: 10,
+      plan: async () => {
+        if (fail) throw new ApiError(500, "down");
+        fail = true;
+        return FREE;
+      },
+    });
+    await screen.findByRole("list", { name: "Plans to buy" });
+    expect(window.location.search).toBe("");
+    expect((await screen.findByRole("alert")).textContent).toBe("Seeing the plan didn't work: down");
+    expect(screen.queryByRole("status")).toBeNull();
+    fireEvent.click(screen.getAllByRole("button")[0]!);
+    await vi.waitFor(() => expect(went).toHaveLength(1));
+    expect((screen.getAllByRole("button")[0] as HTMLButtonElement).disabled).toBe(true);
+    act(() => void window.dispatchEvent(new Event("pageshow")));
+    expect((screen.getAllByRole("button")[0] as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("back from paying, reads the plan again until it has changed, and no more", async () => {
+    vi.useFakeTimers();
+    try {
+      let reads = 0;
+      const views = [FREE, FREE, PAYING];
+      render(<PlanScreen workspaceName="Studio" plan={async () => views[Math.min(reads++, 2)]!} paid waitMs={100} go={() => {}} />);
+      await act(async () => {});
+      expect(screen.getByRole("status").textContent).toBe("Payment received. The plan changes here in a moment.");
+      await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+      await act(async () => void (await vi.advanceTimersByTimeAsync(100)));
+      expect(screen.queryByRole("status")).toBeNull();
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1000)));
+      expect(reads).toBe(3);
+      cleanup();
+      reads = 0;
+      render(<PlanScreen workspaceName="Studio" plan={async () => (reads++, FREE)} paid waitMs={100} go={() => {}} />);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(5000)));
+      expect(reads).toBe(PAID_READS + 1);
+      expect(screen.getByRole("status").textContent).toMatch(/^Stripe hasn't told us of the payment yet/);
+      cleanup();
+      // Closed while still reading: no more reads.
+      reads = 0;
+      render(<PlanScreen workspaceName="Studio" plan={async () => (reads++, FREE)} paid waitMs={100} go={() => {}} />);
+      await act(async () => void (await vi.advanceTimersByTimeAsync(150)));
+      cleanup();
+      const after = reads;
+      await act(async () => void (await vi.advanceTimersByTimeAsync(5000)));
+      expect(reads).toBe(after);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("warns a comped workspace that buying a smaller plan ends its comp, and offers to pay for the same one", async () => {
+    buying({ ...VIEW, plan: "team", name: "Team", billing: ON });
+    const items = within(await screen.findByRole("list", { name: "Plans to buy" })).getAllByRole("listitem");
+    expect(items.map((i) => i.textContent)).toEqual(["Change to Starter, $39 a month Buying it ends the free Team plan at once.", "Pay for Team, $99 a month"]);
+  });
+
+  it("offers buying again after a subscription ended, with the portal for its invoices", async () => {
+    buying({ ...FREE, source: "stripe", billing: { ...ON, status: "canceled", hasCustomer: true } });
+    expect(await screen.findByRole("list", { name: "Plans to buy" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Manage billing" })).toBeTruthy();
+    expect(screen.getByText(/^The subscription has ended/)).toBeTruthy();
   });
 });

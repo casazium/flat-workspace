@@ -1,16 +1,44 @@
+import { PLAN_IDS } from "@workspace/schema/plans";
 import { useEffect, useState } from "react";
 import type { PlanOver, PlanView } from "./api.ts";
 
 /**
  * The plan screen (M7 PR 1; docs/design/m7-beta.md, "Plans and their limits"; decision 0088), for owners and admins:
- * the workspace's plan, what it allows and what the workspace uses, and what it's over with how to fix it. Buying
- * comes with Stripe (M7 PR 2); until then a plan is changed by us. It needs the network: nothing of it is kept on the
- * device.
+ * the workspace's plan, what it allows and what the workspace uses, and what it's over with how to fix it. Owners buy
+ * through Stripe's Checkout and manage the plan in Stripe's portal (M7 PR 2; decision 0089); both are Stripe's own
+ * pages, so no card is ever typed here. It needs the network: nothing of it is kept on the device.
  */
 export type PlanScreenProps = {
   workspaceName: string;
   plan: () => Promise<PlanView>;
+  /** The Checkout page for a plan, and the portal: owners only, when the server takes payments. */
+  checkout?: (plan: PlanView["plan"]) => Promise<string>;
+  portal?: () => Promise<string>;
+  /** Goes to a Stripe page; tests watch it. */
+  go?: (url: string) => void;
+  /** Whether the person just came back from paying (`/plan?checkout=done`). */
+  paid?: boolean;
+  /** How long to wait between reads after paying, until the webhook has changed the plan. */
+  waitMs?: number;
 };
+
+/** How many times the screen reads the plan again after paying, waiting for Stripe's event to arrive. */
+export const PAID_READS = 5;
+
+/** Dollars a month, as the screen prices a plan. */
+export const priceText = (cents: number) => `$${cents % 100 === 0 ? cents / 100 : (cents / 100).toFixed(2)} a month`;
+
+/** What a Stripe plan's status means for the workspace, or null when there's nothing to say. */
+export function statusText(view: Pick<PlanView, "name" | "billing">): string | null {
+  const { status, periodEnd, cancelAtPeriodEnd, live } = view.billing;
+  if (status === null) return null;
+  const end = periodEnd === null ? null : dayText(periodEnd);
+  if (status === "past_due") return "A payment didn't go through. The plan carries on while Stripe tries the card again; an owner can update it under Manage billing.";
+  if (live && cancelAtPeriodEnd) return `Cancelled: ${view.name} stays${end === null ? " until the period ends" : ` through ${end}`}, then the workspace moves to Free, with nothing deleted.`;
+  if (live) return end === null ? null : `Renews on ${end}.`;
+  if (status === "incomplete") return "The first payment hasn't gone through yet, so the workspace is on Free's limits until it does.";
+  return "The subscription has ended, so the workspace is on Free's limits, with nothing deleted. Buying a plan again restores it.";
+}
 
 /** Bytes as the person reads them, in the largest unit that leaves at least one. */
 export function bytesText(bytes: number): string {
@@ -48,21 +76,60 @@ export function overText(over: PlanOver, view: Pick<PlanView, "name" | "limits" 
   }
 }
 
-export function PlanScreen({ workspaceName, plan }: PlanScreenProps) {
+export function PlanScreen({ workspaceName, plan, checkout, portal, go = (url) => window.location.assign(url), paid = false, waitMs = 2000 }: PlanScreenProps) {
   const [view, setView] = useState<PlanView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [buyProblem, setBuyProblem] = useState<string | null>(null);
+  /** Back from paying and still waiting for Stripe's event, until it comes or the screen stops asking. */
+  const [waiting, setWaiting] = useState<"reading" | "gave up" | null>(paid ? "reading" : null);
+
+  // Coming back from Stripe with the browser's Back button can show this page from its cache, buttons still disabled.
+  useEffect(() => {
+    const shown = () => setBusy(false);
+    window.addEventListener("pageshow", shown);
+    return () => window.removeEventListener("pageshow", shown);
+  }, []);
 
   useEffect(() => {
     let live = true;
-    plan().then(
-      (v) => live && setView(v),
-      (e: unknown) => live && setProblem((e as { status?: number }).status === 0 ? "Seeing the plan needs a connection. Try again once you're online." : `Seeing the plan didn't work: ${(e as Error).message}`),
-    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // Back from paying, the plan changes once Stripe's event arrives, usually within seconds: read again until it has.
+    const read = (left: number) =>
+      plan().then(
+        (v) => {
+          if (!live) return;
+          setView(v);
+          setProblem(null);
+          if (!paid) return;
+          if (v.billing.live) setWaiting(null);
+          else if (left > 0) timer = setTimeout(() => void read(left - 1), waitMs);
+          else setWaiting("gave up");
+        },
+        (e: unknown) => {
+          if (!live) return;
+          if (paid) setWaiting(null);
+          setProblem((e as { status?: number }).status === 0 ? "Seeing the plan needs a connection. Try again once you're online." : `Seeing the plan didn't work: ${(e as Error).message}`);
+        },
+      );
+    // The return address's `?checkout=done` has done its work: a reload shouldn't say a payment was just received.
+    if (paid && window.location.search !== "") window.history.replaceState(window.history.state, "", window.location.pathname);
+    void read(PAID_READS);
     return () => {
       live = false;
+      clearTimeout(timer);
     };
     // Asked once, when the screen opens: `plan` is made again on every render.
   }, []);
+
+  const toStripe = (page: () => Promise<string>) => {
+    setBusy(true);
+    setBuyProblem(null);
+    page().then(go, (e: unknown) => {
+      setBusy(false);
+      setBuyProblem((e as { status?: number }).status === 0 ? "Paying needs a connection. Try again once you're online." : `That didn't work: ${(e as Error).message}`);
+    });
+  };
 
   if (view === null) {
     return (
@@ -108,7 +175,58 @@ export function PlanScreen({ workspaceName, plan }: PlanScreenProps) {
         <dt>Managed AI</dt>
         <dd>{limits.managedAi ? "Included, at the provider's cost plus 10%" : "Not on this plan: the workspace's own key or endpoint only"}</dd>
       </dl>
-      <p className="hint">Changing plans in the app comes soon. Until then, write to us and we'll change it.</p>
+      {problem === null ? null : (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+      <Billing view={view} busy={busy} problem={buyProblem} waiting={waiting} onBuy={checkout === undefined ? undefined : (p) => toStripe(() => checkout(p))} onManage={portal === undefined ? undefined : () => toStripe(portal)} />
     </section>
+  );
+}
+
+const rank = (plan: PlanView["plan"]) => PLAN_IDS.indexOf(plan);
+
+/** Buying and managing: what the status means, and for owners the buttons that go to Stripe. */
+function Billing({ view, busy, problem, waiting, onBuy, onManage }: { view: PlanView; busy: boolean; problem: string | null; waiting: "reading" | "gave up" | null; onBuy: ((plan: PlanView["plan"]) => void) | undefined; onManage: (() => void) | undefined }) {
+  const b = view.billing;
+  if (!b.enabled) return <p className="hint">This server doesn't take payments. Write to us and we'll change the plan.</p>;
+  const status = statusText(view);
+  const offers = b.live ? [] : b.offers.filter((o) => o.plan !== view.plan || view.source !== "stripe");
+  return (
+    <div className="billing">
+      {waiting === "reading" ? <p role="status">Payment received. The plan changes here in a moment.</p> : null}
+      {waiting === "gave up" ? <p role="status">Stripe hasn't told us of the payment yet. It usually takes seconds: reload this page in a minute. If the plan still hasn't changed, write to us.</p> : null}
+      {status === null ? null : <p className={b.status === "past_due" ? "problem" : undefined}>{status}</p>}
+      {!b.canManage ? (
+        <p className="hint">Only owners change the plan.</p>
+      ) : (
+        <>
+          {offers.length === 0 ? null : (
+            <ul className="offers" aria-label="Plans to buy">
+              {offers.map((o) => (
+                <li key={o.plan}>
+                  <button type="button" disabled={busy || onBuy === undefined} onClick={() => onBuy?.(o.plan)}>
+                    {view.source === "comped" && o.plan === view.plan ? `Pay for ${o.name}` : rank(o.plan) < rank(view.plan) ? `Change to ${o.name}` : `Upgrade to ${o.name}`}, {priceText(o.monthlyCents)}
+                  </button>
+                  {view.source === "comped" && rank(o.plan) < rank(view.plan) ? <span className="hint"> Buying it ends the free {view.name} plan at once.</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          {b.hasCustomer ? (
+            <button type="button" disabled={busy || onManage === undefined} onClick={() => onManage?.()}>
+              Manage billing
+            </button>
+          ) : null}
+          <p className="hint">Payments, cards and invoices are handled by Stripe.</p>
+        </>
+      )}
+      {problem === null ? null : (
+        <p className="problem" role="alert">
+          {problem}
+        </p>
+      )}
+    </div>
   );
 }

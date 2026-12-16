@@ -60,7 +60,7 @@ describe("positive", () => {
   it("keeps a workspace's plan, and gives the plan in force at a moment", async () => {
     await plan({ comped_until: daysAgo(-30) });
     expect([await planAt(NOW), await planAt(daysAgo(-29)), await planAt(NOW, "w2")]).toEqual(["team", "team", "free"]);
-    await q("UPDATE app.workspace_plan SET plan = 'starter', source = 'stripe', stripe_status = 'active', period_end = $1, comped_until = NULL", [daysAgo(-10)]);
+    await q("UPDATE app.workspace_plan SET plan = 'starter', source = 'stripe', stripe_status = 'active', period_end = $1, comped_until = NULL, subscription_id = 'sub_1'", [daysAgo(-10)]);
     expect(await planAt(daysAgo(-400))).toBe("starter");
   });
 
@@ -87,6 +87,33 @@ describe("positive", () => {
     const columns = (await q("SELECT column_name FROM information_schema.columns WHERE table_schema = 'page_bodies' AND table_name = 'page_history'")).rows.map((r) => r.column_name);
     expect(columns).not.toContain("expires_at");
     expect(await left()).toEqual(["ada-n"]);
+  });
+});
+
+describe("positive, Stripe (0036)", () => {
+  it("keeps a workspace's customer, events seen, a Stripe row on Free and the two new notices", async () => {
+    await q("INSERT INTO app.billing_customer (workspace_id, customer_id) VALUES ('w2', 'cus_A1')");
+    await q("INSERT INTO app.stripe_event (id, type) VALUES ('evt_1', 'invoice.paid')");
+    await q("INSERT INTO app.workspace_plan (workspace_id, plan, source, stripe_status, subscription_id, cancel_at_period_end) VALUES ('w2', 'free', 'stripe', 'canceled', 'sub_A1', true)");
+    expect(await planAt(NOW, "w2")).toBe("free");
+    for (const about of ["past_due", "comp_end:2028-02-02"]) await q("INSERT INTO app.plan_notice (workspace_id, about) VALUES ('w2', $1)", [about]);
+    await q("DELETE FROM app.workspace_plan WHERE workspace_id = 'w2'");
+    await q("DELETE FROM app.plan_notice WHERE workspace_id = 'w2'");
+  });
+});
+
+describe("negative, Stripe (0036)", () => {
+  it("takes no customer, subscription or event id that isn't Stripe's, nor one customer twice", async () => {
+    for (const id of ["", "cus_", "sub_1", "cus_a b"]) await expect(q("INSERT INTO app.billing_customer (workspace_id, customer_id) VALUES ('w2', $1)", [id]), id).rejects.toThrow(/check constraint/);
+    await q("INSERT INTO app.billing_customer (workspace_id, customer_id) VALUES ('w2', 'cus_B1')");
+    await expect(q("INSERT INTO app.billing_customer (workspace_id, customer_id) VALUES ('w1', 'cus_B1')")).rejects.toThrow(/unique/);
+    await expect(q("INSERT INTO app.billing_customer (workspace_id, customer_id) VALUES ('w9', 'cus_B2')")).rejects.toThrow(/foreign key/);
+    for (const id of ["", "evt_", "ev_1"]) await expect(q("INSERT INTO app.stripe_event (id, type) VALUES ($1, 'x')", [id]), id).rejects.toThrow(/check constraint/);
+    await expect(q("INSERT INTO app.stripe_event (id, type) VALUES ('evt_2', '')")).rejects.toThrow(/check constraint/);
+    await expect(q("INSERT INTO app.workspace_plan (workspace_id, plan, source, stripe_status, subscription_id) VALUES ('w2', 'team', 'stripe', 'active', 'cus_1')")).rejects.toThrow(/check constraint/);
+    await expect(q("INSERT INTO app.workspace_plan (workspace_id, plan, source, comped_until, subscription_id) VALUES ('w2', 'team', 'comped', now(), 'sub_1')")).rejects.toThrow(/workspace_plan_subscription/);
+    for (const about of ["past_due:x", "comp_end", "comp_end:2028-2-2"]) await expect(q("INSERT INTO app.plan_notice (workspace_id, about) VALUES ('w2', $1)", [about]), about).rejects.toThrow(/check constraint/);
+    await q("DELETE FROM app.billing_customer WHERE workspace_id = 'w2'");
   });
 });
 

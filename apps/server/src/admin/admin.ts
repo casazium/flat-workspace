@@ -1,9 +1,12 @@
 import { ROLES, type Role } from "@workspace/access";
-import { isPlanId, PLAN_IDS, type PlanId } from "@workspace/schema/plans";
+import { isPlanId, PLAN_IDS, PLAN_LIMITS, type PlanId } from "@workspace/schema/plans";
 import type pg from "pg";
 import { createInvite, ensureWorkspace, revokeInvite } from "../invites.ts";
 import { DEFAULT_QUOTA_BYTES } from "../attachments/attachments.ts";
 import { COMP_MONTHS, planNotices, planOf, PlanError, setPlan } from "../plans/plans.ts";
+import type { StripeApi } from "../stripe/api.ts";
+import { BillingError, lookupKey, type Billing } from "../stripe/billing.ts";
+import { ENDPOINT_EVENTS, WEBHOOK_PATH } from "../stripe/webhook.ts";
 import { seedDemoDatabases } from "./demo-databases.ts";
 import { legacyMembers, linkLegacy } from "./legacy.ts";
 
@@ -22,12 +25,21 @@ import { legacyMembers, linkLegacy } from "./legacy.ts";
  *       show the workspace's plan, or set it by hand (M7 PR 1). A paid plan set here is comped, for COMP_MONTHS
  *       unless --comped-until says otherwise; free ends a comp. Owners and admins are told at once of any limit the
  *       workspace is now over. A workspace that pays through Stripe is changed there, not here.
+ *   checkout <workspace-id> starter|team|business
+ *       print a Stripe Checkout link for an owner to pay for the plan with (M7 PR 2), as for Business, which the plan
+ *       screen doesn't sell (question 1). It expires after 24 hours, and a newer one replaces it.
+ *   stripe-setup
+ *       make or update, in the Stripe account the server's key is for, a product and monthly price for each paid plan
+ *       and the customer portal's settings (M7 PR 2). Safe to run again. Prints the webhook endpoint to add.
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
 export const USAGE =
-  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD]";
+  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup";
 
-export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string, print: (line: string) => void, freeStorageBytes = DEFAULT_QUOTA_BYTES): Promise<number> {
+/** Stripe, for `checkout` and `stripe-setup`; null when the server has no STRIPE_SECRET_KEY. */
+export type AdminBilling = { stripe: StripeApi; billing: Billing } | null;
+
+export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string, print: (line: string) => void, freeStorageBytes = DEFAULT_QUOTA_BYTES, billing: AdminBilling = null): Promise<number> {
   const [command, ...rest] = argv;
   if (command === "invite") {
     const options: { days?: number; maxUses?: number; role?: Role } = {};
@@ -97,8 +109,56 @@ export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string,
     }
   }
   if (command === "plan" && rest.length >= 1) return plan(rest, pool, print, freeStorageBytes);
+  if ((command === "checkout" && rest.length === 2) || (command === "stripe-setup" && rest.length === 0)) {
+    if (billing === null) {
+      print("billing is off: set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET first");
+      return 1;
+    }
+    return command === "checkout" ? checkout(rest as [string, string], pool, print, billing) : stripeSetup(publicUrl, print, billing);
+  }
   print(USAGE);
   return 2;
+}
+
+async function checkout([workspaceId, planName]: [string, string], pool: pg.Pool, print: (line: string) => void, { billing }: NonNullable<AdminBilling>): Promise<number> {
+  if (!isPlanId(planName) || planName === "free") {
+    print("a plan to pay for is one of starter, team, business");
+    return 2;
+  }
+  const found = await pool.query<{ name: string }>("SELECT name FROM app.workspace WHERE id = $1", [workspaceId]);
+  if (found.rowCount === 0) {
+    print(`no workspace ${workspaceId}`);
+    return 1;
+  }
+  try {
+    const url = await billing.startCheckout(workspaceId, found.rows[0]!.name, planName, { operator: true });
+    print(`Checkout for ${workspaceId} on ${PLAN_LIMITS[planName].name}, for one of its owners, valid 24 hours:`);
+    print(url);
+    return 0;
+  } catch (error) {
+    if (!(error instanceof BillingError)) throw error;
+    print(error.message);
+    // The portal doesn't offer Business (question 1), so a workspace that already pays moves to it in the dashboard.
+    if (error.statusCode === 409) print(`To move it to ${PLAN_LIMITS[planName].name}, open its subscription in Stripe's dashboard and change the price to the one with lookup key ${lookupKey(planName)}; the plan follows within seconds, or at the nightly check.`);
+    return 1;
+  }
+}
+
+async function stripeSetup(publicUrl: string, print: (line: string) => void, { stripe }: NonNullable<AdminBilling>): Promise<number> {
+  const prices: string[] = [];
+  for (const id of ["starter", "team", "business"] as const) {
+    const p = PLAN_LIMITS[id];
+    const { price, made } = await stripe.ensurePrice({ lookupKey: lookupKey(id), name: p.name, monthlyCents: p.monthlyCents, plan: id });
+    print(`${p.name}: ${made ? "made" : "already there"}, $${p.monthlyCents / 100} a month (${price}, lookup key ${lookupKey(id)})`);
+    // Business is sold by link only, so the portal never offers to switch to it (question 1).
+    if (id !== "business") prices.push(price);
+  }
+  const { configuration, made } = await stripe.ensurePortal(prices, `${publicUrl}/plan`);
+  print(`Customer portal settings: ${made ? "made" : "updated"} (${configuration})`);
+  print(`Now add a webhook endpoint in Stripe's dashboard, with snapshot events, at ${publicUrl}${WEBHOOK_PATH}`);
+  print(`sending: ${ENDPOINT_EVENTS.join(", ")}`);
+  print("and set its signing secret as STRIPE_WEBHOOK_SECRET.");
+  return 0;
 }
 
 async function plan(rest: string[], pool: pg.Pool, print: (line: string) => void, freeStorageBytes: number): Promise<number> {
@@ -132,7 +192,8 @@ async function plan(rest: string[], pool: pg.Pool, print: (line: string) => void
       return 1;
     }
     const now = await planOf(pool, workspaceId);
-    print(`${workspaceId}: ${now.limits.name}${now.compedUntil === null ? "" : `, comped until ${now.compedUntil.toISOString().slice(0, 10)}`}`);
+    const how = now.compedUntil !== null ? `, comped until ${now.compedUntil.toISOString().slice(0, 10)}` : now.source === "stripe" ? `, through Stripe (${now.stripeStatus ?? "no status"})` : "";
+    print(`${workspaceId}: ${now.limits.name}${how}`);
     return 0;
   }
   try {

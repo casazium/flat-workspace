@@ -22,6 +22,8 @@ import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
 import { syncBodies } from "./imports/bodies.ts";
 import { pruneHistory } from "@workspace/sync/history";
 import { endComps, planNotices } from "./plans/plans.ts";
+import { stripeApi } from "./stripe/api.ts";
+import { createBilling, pruneStripeEvents } from "./stripe/billing.ts";
 import { pruneLedger } from "./upload/apply.ts";
 import { pruneNotifications } from "./upload/notifications.ts";
 import { join } from "node:path";
@@ -66,6 +68,21 @@ if (config.ai.managedKey === null && !config.ai.standin) console.log("server: ma
 if (config.ai.keyKey === null) console.log("server: workspaces can't save their own AI keys (no AI_KEY_KEY)");
 if (config.ai.standin) console.warn("server: AI answers from the stand-in provider (AI_STANDIN=on), for tests");
 if (config.mail.kind === "off") console.warn("server: sign-in mail is off (no POSTMARK_SERVER_TOKEN); accounts can't sign in by code");
+// Stripe (M7 PR 2; decision 0089). Its alerts go to BILLING_ALERT_EMAIL through the sign-in mail, or only to the log.
+const stripe = config.stripe === null ? null : stripeApi(config.stripe);
+const alertTo = config.stripe?.alertEmail ?? null;
+const billing =
+  stripe === null
+    ? null
+    : createBilling({
+        pool,
+        stripe,
+        publicUrl: config.publicUrl,
+        freeStorageBytes: config.storageQuotaBytes,
+        ...(alertTo === null || mail === null ? {} : { alert: (subject: string, text: string) => mail.send({ to: alertTo, subject: `Billing: ${subject}`, text }) }),
+      });
+if (stripe === null) console.log("server: billing is off (no STRIPE_SECRET_KEY)");
+else if (config.stripe!.url !== "https://api.stripe.com") console.warn(`server: Stripe calls go to the stand-in at ${config.stripe!.url}, for tests`);
 const app = buildApp({
   pool,
   tokenSecret: config.tokenSecret,
@@ -83,6 +100,7 @@ const app = buildApp({
   imports: { raw, runner },
   bodies,
   slack,
+  billing: stripe === null || billing === null ? null : { stripe, billing },
   linkPreviews: { enabled: config.linkPreviews },
   ai: { config: config.ai },
 });
@@ -108,6 +126,10 @@ const prune = () =>
       (n) => n > 0 && console.log(`server: pruned ${n} old ledger entries`),
       (error: unknown) => console.error("server: pruning the ledger failed", error),
     ),
+    pruneStripeEvents(pool).then(
+      (n) => n > 0 && console.log(`server: forgot ${n} handled Stripe events`),
+      (error: unknown) => console.error("server: forgetting old Stripe events failed", error),
+    ),
     pruneNotifications(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} old notifications`),
       (error: unknown) => console.error("server: deleting old notifications failed", error),
@@ -116,7 +138,14 @@ const prune = () =>
     // and admins are told of limits passed and of versions going within 14 days; then versions older than their
     // workspace's plan keeps, held 90 days after a plan drops, are deleted.
     // Each step runs whether or not the one before failed: a failed notice never keeps versions past their time.
-    endComps(pool)
+    // Stripe first (M7 PR 2): every workspace's plan matched to its subscriptions, so a lost webhook is mended before
+    // comps end and notices go.
+    (billing === null ? Promise.resolve() : billing.checkAll())
+      .then(
+        (n) => n !== undefined && (n.changed + n.failed > 0) && console.log(`server: billing: checked ${n.checked} customers, ${n.changed} corrected, ${n.failed} failed`),
+        (error: unknown) => console.error("server: billing: the nightly check failed", error),
+      )
+      .then(() => endComps(pool))
       .then(
         (n) => n > 0 && console.log(`server: ${n} comped plans ended`),
         (error: unknown) => console.error("server: ending comped plans failed", error),

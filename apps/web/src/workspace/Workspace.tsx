@@ -113,6 +113,8 @@ export const AI_PATH = "/ai";
  * sidebar lists both. Buying comes to it with Stripe (M7 PR 2).
  */
 export const PLAN_PATH = "/plan";
+/** Whether the person has just come back from Stripe's Checkout, which returns to `/plan?checkout=done` (M7 PR 2). */
+export const backFromCheckout = (search: string = window.location.search): boolean => new URLSearchParams(search).get("checkout") === "done";
 
 /** Whether two answers about AI say the same: each of their fields, all plain values, is the same. */
 export function sameStatus(a: AiStatus | null, b: AiStatus | null): boolean {
@@ -1340,7 +1342,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           )
         ) : showingPlan ? (
           manager ? (
-            <PlanScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} plan={api.plan} />
+            <PlanScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} plan={api.plan} checkout={api.checkout} portal={api.billingPortal} paid={backFromCheckout()} />
           ) : (
             <p className="empty">Only the workspace's owners and admins see its plan.</p>
           )

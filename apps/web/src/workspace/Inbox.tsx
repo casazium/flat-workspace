@@ -1,3 +1,4 @@
+import { PLAN_IDS, PLAN_LIMITS } from "@workspace/schema/plans";
 import type { Elsewhere, Notification } from "../rows/notifications.ts";
 import { dayText } from "./PlanScreen.tsx";
 import type { Target } from "./target.ts";
@@ -28,16 +29,20 @@ export const aiLimitText = (excerpt: string) =>
   excerpt === "100" ? "AI use reached this month's limit: AI stops until next month, or until the limit is raised." : "AI use reached 80% of this month's limit.";
 /** The groups notices about the workspace are listed under, by kind: they have no page. */
 const GROUPS: Readonly<Record<string, string>> = { ai_limit: "AI", plan: "Plan" };
+/** Plans' names, as notices name them. */
+const PLAN_NAMES: Readonly<Record<string, string>> = Object.fromEntries(PLAN_IDS.map((id) => [id, PLAN_LIMITS[id].name]));
 
 /**
  * What a notice about the workspace's plan says (M7 PR 1), from its excerpt: `history:<day>:<days>`, `members:<n>:<cap>`,
- * `fair_use:<n>:<limit>`, `storage:<plan>` or `ai:<plan>`. One it can't read still says where to look.
+ * `fair_use:<n>:<limit>`, `storage:<plan>` or `ai:<plan>`; from M7 PR 2, `past_due:<plan>` and `comp_end:<last free day>:<plan>`.
+ * One it can't read still says where to look.
  */
 export function planNoticeText(excerpt: string): string {
   const [what, a = "", b = ""] = excerpt.split(":");
   const whole = (text: string) => /^\d+$/.test(text);
   // Every part a notice's words need is there.
-  const readable = what === "history" ? /^\d{4}-\d{2}-\d{2}$/.test(a) && whole(b) : what === "members" || what === "fair_use" ? whole(a) && whole(b) : true;
+  const readable =
+    what === "history" ? /^\d{4}-\d{2}-\d{2}$/.test(a) && whole(b) : what === "comp_end" ? /^\d{4}-\d{2}-\d{2}$/.test(a) && PLAN_NAMES[b] !== undefined : what === "members" || what === "fair_use" ? whole(a) && whole(b) : true;
   switch (readable ? what : "") {
     case "history":
       return `Page history older than ${b} days will be deleted on ${dayText(`${a}T00:00:00Z`)}, as the plan now keeps. Change the plan before then to keep it.`;
@@ -49,6 +54,10 @@ export function planNoticeText(excerpt: string): string {
       return "The workspace stores more than its plan allows: uploads and imports are refused until files are removed or the plan changes.";
     case "ai":
       return "The workspace's plan has no managed AI, so AI has stopped: set the workspace's own key or endpoint, or change the plan.";
+    case "past_due":
+      return "A payment for the workspace's plan didn't go through. The plan carries on while Stripe tries again; an owner can update the card under Billing, Manage billing.";
+    case "comp_end":
+      return `The free ${PLAN_NAMES[b]} plan ends after ${dayText(`${a}T00:00:00Z`)}, and the workspace moves to Free's limits, with nothing deleted. An owner can buy a plan under Billing to keep it.`;
     default:
       return "Something about the workspace's plan needs a look.";
   }

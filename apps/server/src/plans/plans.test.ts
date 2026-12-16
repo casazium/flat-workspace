@@ -280,7 +280,41 @@ describe("positive", () => {
       seatsLeft: 7,
       historyKeptDays: 30,
       over: [],
+      billing: {
+        enabled: false,
+        canManage: false,
+        status: null,
+        periodEnd: null,
+        cancelAtPeriodEnd: false,
+        hasCustomer: false,
+        live: false,
+        offers: [
+          { plan: "starter", name: "Starter", monthlyCents: 3900 },
+          { plan: "team", name: "Team", monthlyCents: 9900 },
+        ],
+      },
     });
+    // Billing on: owners may manage, admins see it without buttons.
+    expect((await planView(pool, ws, FREE_BYTES, NOW, { enabled: true, owner: true })).billing).toMatchObject({ enabled: true, canManage: true });
+    expect((await planView(pool, ws, FREE_BYTES, NOW, { enabled: true, owner: false })).billing).toMatchObject({ enabled: true, canManage: false });
+  });
+
+  it("tells owners and admins, and emails owners, two weeks before a comp ends, once for each end (M7 PR 2)", async () => {
+    const { ws, owner } = await workspace();
+    await setPlan(pool, ws, "team", { now: NOW, compedUntil: days(14) });
+    const mail = memoryTransport();
+    const run = await planNotices(pool, { now: NOW, freeStorageBytes: FREE_BYTES, mail, publicUrl: "https://app.test", workspaceId: ws });
+    expect(run).toMatchObject({ told: 1, mailed: 1 });
+    expect(mail.sent.map((m) => [m.to, m.subject])).toEqual([[`${owner}@example.test`, `Space ${n}: the free Team plan ends after ${days(14).toISOString().slice(0, 10)}`]]);
+    expect(mail.sent[0]!.text).toContain("https://app.test/plan");
+    const excerpts = async () => (await pool.query("SELECT excerpt FROM app.notification WHERE workspace_id = $1 AND kind = 'plan'", [ws])).rows.map((r) => r.excerpt as string);
+    // The last free day: the comp ends at noon on it.
+    expect(await excerpts()).toEqual([`comp_end:${days(14).toISOString().slice(0, 10)}:team`]);
+    // Again: nothing more. Extended to a new end, and near it again: told again.
+    expect((await planNotices(pool, { now: NOW, freeStorageBytes: FREE_BYTES, mail, workspaceId: ws })).told).toBe(0);
+    await setPlan(pool, ws, "team", { now: NOW, compedUntil: days(30) });
+    expect((await planNotices(pool, { now: days(20), freeStorageBytes: FREE_BYTES, mail, workspaceId: ws })).told).toBe(1);
+    expect(await excerpts()).toHaveLength(2);
   });
 
   it("sets and shows a plan from the operator's command, telling of limits passed at once", async () => {
@@ -309,9 +343,21 @@ describe("negative", () => {
 
   it("leaves a workspace that pays through Stripe to Stripe", async () => {
     const { ws } = await workspace();
-    await pool.query("INSERT INTO app.workspace_plan (workspace_id, plan, source, stripe_status) VALUES ($1, 'team', 'stripe', 'active')", [ws]);
-    await expect(setPlan(pool, ws, "free")).rejects.toThrow("pays through Stripe");
-    expect((await planOf(pool, ws)).source).toBe("stripe");
+    for (const status of ["active", "trialing", "past_due"]) {
+      await pool.query(
+        "INSERT INTO app.workspace_plan (workspace_id, plan, source, stripe_status, subscription_id) VALUES ($1, 'team', 'stripe', $2, 'sub_1') ON CONFLICT (workspace_id) DO UPDATE SET stripe_status = $2",
+        [ws, status],
+      );
+      await expect(setPlan(pool, ws, "free"), status).rejects.toThrow("pays through Stripe");
+      expect((await planOf(pool, ws)).source).toBe("stripe");
+    }
+  });
+
+  it("refuses a Stripe row without its subscription, and a comp or Free row with one (M7 PR 2)", async () => {
+    const { ws } = await workspace();
+    await expect(pool.query("INSERT INTO app.workspace_plan (workspace_id, plan, source, stripe_status) VALUES ($1, 'team', 'stripe', 'active')", [ws])).rejects.toThrow(/workspace_plan_subscription/);
+    await expect(pool.query("INSERT INTO app.workspace_plan (workspace_id, plan, source, subscription_id) VALUES ($1, 'free', 'free', 'sub_1')", [ws])).rejects.toThrow(/workspace_plan_subscription/);
+    await expect(pool.query("INSERT INTO app.workspace_plan (workspace_id, plan, source, cancel_at_period_end) VALUES ($1, 'free', 'free', true)", [ws])).rejects.toThrow(/workspace_plan_cancelling/);
   });
 
   it("refuses the database's own rules: an unknown plan, a comp without an end, a Free that isn't free", async () => {
@@ -376,6 +422,23 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("tells of a comp's end only within 14 days, and not when `admin plan` leaves history's notices to the nightly run", async () => {
+    const { ws } = await workspace();
+    await setPlan(pool, ws, "starter", { now: NOW, compedUntil: new Date(days(14).getTime() + 1) });
+    expect((await planNotices(pool, { now: NOW, freeStorageBytes: FREE_BYTES, workspaceId: ws })).told).toBe(0);
+    expect((await planNotices(pool, { now: new Date(NOW.getTime() + 1), freeStorageBytes: FREE_BYTES, workspaceId: ws, history: false })).told).toBe(0);
+    expect((await planNotices(pool, { now: new Date(NOW.getTime() + 1), freeStorageBytes: FREE_BYTES, workspaceId: ws })).told).toBe(1);
+  });
+
+  it("comps a workspace whose subscription lapsed, clearing it, since only a live one is Stripe's to change (M7 PR 2)", async () => {
+    const { ws } = await workspace();
+    await pool.query("INSERT INTO app.workspace_plan (workspace_id, plan, source, stripe_status, subscription_id, cancel_at_period_end) VALUES ($1, 'free', 'stripe', 'canceled', 'sub_1', true)", [ws]);
+    expect((await planOf(pool, ws, NOW)).plan).toBe("free");
+    await setPlan(pool, ws, "team", { now: NOW });
+    const { rows } = await pool.query("SELECT plan, source, stripe_status, subscription_id, cancel_at_period_end FROM app.workspace_plan WHERE workspace_id = $1", [ws]);
+    expect(rows[0]).toEqual({ plan: "team", source: "comped", stripe_status: null, subscription_id: null, cancel_at_period_end: false });
+  });
+
   it("tells of each drop in the next 14 days, not only the first: Team, Starter and Free five days apart", async () => {
     const start = days(-86);
     const { ws, owner } = await workspace("team", days(-200, start));
@@ -578,8 +641,8 @@ describe("edge cases", () => {
     expect(addMonths(new Date("2027-01-31T10:00:00Z"), 1)).toEqual(new Date("2027-02-28T10:00:00Z"));
     expect(addMonths(new Date("2028-01-31T10:00:00Z"), 1)).toEqual(new Date("2028-02-29T10:00:00Z"));
     expect(addMonths(new Date("2027-12-15T00:00:00Z"), 12)).toEqual(new Date("2028-12-15T00:00:00Z"));
-    const free: WorkspacePlan = { plan: "free", source: "free", compedUntil: null, limits: PLAN_LIMITS.free };
-    const team: WorkspacePlan = { plan: "team", source: "comped", compedUntil: NOW, limits: PLAN_LIMITS.team };
+    const free: WorkspacePlan = { plan: "free", source: "free", compedUntil: null, limits: PLAN_LIMITS.free, stripeStatus: null };
+    const team: WorkspacePlan = { plan: "team", source: "comped", compedUntil: NOW, limits: PLAN_LIMITS.team, stripeStatus: null };
     const usage = { members: 104, guests: 0, storageBytes: 0, managedAi: true };
     expect(noticeExcerpt("members", free, usage)).toBe("members:104:3");
     expect(noticeExcerpt("fair_use", team, usage)).toBe("fair_use:104:100");

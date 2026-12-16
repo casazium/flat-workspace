@@ -73,6 +73,11 @@ services:
       AI_CHAT_ANSWER_CAP: ${AI_CHAT_ANSWER_CAP:-}
       AI_ENDPOINT_PORTS: ${AI_ENDPOINT_PORTS:-}
       AI_PRIVATE_ENDPOINTS: ${AI_PRIVATE_ENDPOINTS:-}
+      # Payments through Stripe (M7 PR 2; decision 0089): both, or neither for no billing (deploy/sign-in.md, "Stripe").
+      # BILLING_ALERT_EMAIL, optional, is told of anything about billing a person must look at.
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+      BILLING_ALERT_EMAIL: ${BILLING_ALERT_EMAIL:-}
       # PowerSync's storage, measured on /api/health and defragmented nightly (decision 0025).
       POWERSYNC_STORAGE_URL: postgresql://powersync_storage:${SERVICE_PASSWORD_64_POWERSYNCSTORAGE}@postgres:5432/powersync_storage
       SERVER_HOST: 0.0.0.0
