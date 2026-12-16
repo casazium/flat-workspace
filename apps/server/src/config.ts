@@ -16,6 +16,13 @@ export type GoogleConfig = { clientId: string; clientSecret: string };
 /** The Slack app workspaces connect to (M5 PR 5), or null: Slack is then left out of the app. `tokenKey` encrypts their tokens. */
 export type SlackConfig = { clientId: string; clientSecret: string; tokenKey: Buffer; url: string };
 /**
+ * Stripe (M7 PR 2; decision 0089), or null: billing is then off, with no buying, no webhook and no nightly check.
+ * `secretKey` is a secret or restricted key, test or live; `webhookSecret` signs the events Stripe sends; `url` is
+ * Stripe's API, or the end-to-end tests' stand-in. `alertEmail`, when set, is told of anything a person must look at,
+ * such as a second subscription that was cancelled and refunded.
+ */
+export type StripeConfig = { secretKey: string; webhookSecret: string; url: string; alertEmail: string | null };
+/**
  * AI (M6; docs/design/m6-ai-mcp.md, "Where the model runs" and "Metering and caps"; decision 0079). `managedKey`: our
  * Anthropic key for managed AI, or null, which leaves managed AI off. `keyKey`: seals workspaces' own provider keys;
  * without it they can't save one. `workspaceCapMicros`: what one workspace's managed AI may cost a month, raised only
@@ -58,6 +65,7 @@ export type Config = {
   notificationMailEveryS: number;
   google: GoogleConfig | null;
   slack: SlackConfig | null;
+  stripe: StripeConfig | null;
   ai: AiConfig;
   /** PowerSync's bucket storage, read to measure and defragment it (M2 PR 9c); null turns that off. */
   powersyncStorageUrl: string | null;
@@ -149,6 +157,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     mail: readMail(env, production),
     google: readGoogle(env),
     slack: readSlack(env, production),
+    stripe: readStripe(env, production),
     ai: readAi(env, production),
     databaseUrl: env["DATABASE_URL"],
     host: env["SERVER_HOST"] ?? "127.0.0.1",
@@ -182,6 +191,33 @@ function readSlack(env: Record<string, string | undefined>, production: boolean)
   // The end-to-end tests' stand-in for Slack. Production only ever sends tokens to Slack itself.
   if (production && url !== SLACK_URL) throw new RangeError("SLACK_URL is for tests; production uses Slack's own address");
   return { clientId, clientSecret, tokenKey, url };
+}
+
+/** Stripe's own API. Anything else is the end-to-end tests' stand-in, refused in production. */
+export const STRIPE_URL = "https://api.stripe.com";
+
+function readStripe(env: Record<string, string | undefined>, production: boolean): StripeConfig | null {
+  const secretKey = env["STRIPE_SECRET_KEY"] || undefined;
+  const webhookSecret = env["STRIPE_WEBHOOK_SECRET"] || undefined;
+  if (secretKey === undefined && webhookSecret === undefined) return null;
+  if (secretKey === undefined || webhookSecret === undefined) throw new RangeError("set both STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET, or neither");
+  // A publishable key (pk_) is no use to the server, and a secret one pasted in its place is the usual mistake.
+  if (!/^(sk|rk)_(test|live)_[A-Za-z0-9]{10,240}$/.test(secretKey)) throw new RangeError("STRIPE_SECRET_KEY must be a Stripe secret or restricted key, sk_ or rk_ then test_ or live_");
+  if (!/^whsec_[A-Za-z0-9+/=]{10,240}$/.test(webhookSecret)) throw new RangeError("STRIPE_WEBHOOK_SECRET must be the webhook endpoint's signing secret, whsec_…");
+  const url = env["STRIPE_URL"] || STRIPE_URL;
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new RangeError(`STRIPE_URL must be a URL, not ${JSON.stringify(url)}`);
+  }
+  // The end-to-end tests' stand-in. Production only ever sends its key to Stripe itself.
+  if (production && parsed.origin !== STRIPE_URL) throw new RangeError("STRIPE_URL is for tests; production uses Stripe's own address");
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") throw new RangeError("STRIPE_URL must be http or https");
+  if (parsed.origin !== STRIPE_URL && secretKey.includes("_live_")) throw new RangeError("a live STRIPE_SECRET_KEY goes only to Stripe's own address: use a test key with STRIPE_URL");
+  const alertEmail = env["BILLING_ALERT_EMAIL"] || null;
+  if (alertEmail !== null && !/^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/.test(alertEmail)) throw new RangeError("BILLING_ALERT_EMAIL must be an email address");
+  return { secretKey, webhookSecret, url: parsed.origin, alertEmail };
 }
 
 /** Dollars, up to two decimal places, as millionths of a dollar. */

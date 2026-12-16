@@ -32,6 +32,7 @@ describe("positive", () => {
       notificationStream: null,
       notificationMailEveryS: 60,
       slack: null,
+      stripe: null,
       ai: { managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, personDayMicros: 5_000_000, answerMicros: 500_000, endpointPorts: [], privateEndpoints: false, standin: false },
       google: null,
       powersyncStorageUrl: null,
@@ -192,7 +193,56 @@ describe("negative, Slack", () => {
   });
 });
 
+// Made-up keys in Stripe's shapes: no real key is ever in the repository.
+const STRIPE = { STRIPE_SECRET_KEY: "sk_test_0123456789abcdef", STRIPE_WEBHOOK_SECRET: "whsec_0123456789abcdef" };
+
+describe("positive, Stripe (M7 PR 2)", () => {
+  it("reads the keys, with Stripe's own address and no alert address by default", () => {
+    expect(readConfig({ ...prod, ...STRIPE }).stripe).toEqual({ secretKey: STRIPE.STRIPE_SECRET_KEY, webhookSecret: STRIPE.STRIPE_WEBHOOK_SECRET, url: "https://api.stripe.com", alertEmail: null });
+  });
+
+  it("takes restricted and live keys, test keys in production (staging), an alert address and a stand-in in development", () => {
+    expect(readConfig({ ...prod, ...STRIPE, STRIPE_SECRET_KEY: "rk_live_0123456789abcdef" }).stripe!.secretKey).toBe("rk_live_0123456789abcdef");
+    expect(readConfig({ ...STRIPE, BILLING_ALERT_EMAIL: "ops@example.test" }).stripe!.alertEmail).toBe("ops@example.test");
+    expect(readConfig({ ...STRIPE, STRIPE_URL: "http://127.0.0.1:4325/" }).stripe!.url).toBe("http://127.0.0.1:4325");
+  });
+
+  it("leaves billing off without keys", () => {
+    expect(readConfig({}).stripe).toBeNull();
+    expect(readConfig(prod).stripe).toBeNull();
+  });
+});
+
+describe("negative, Stripe", () => {
+  it("wants both keys or neither", () => {
+    for (const name of Object.keys(STRIPE)) expect(() => readConfig({ ...STRIPE, [name]: undefined }), name).toThrow("or neither");
+  });
+
+  it("refuses keys that aren't a secret key and a signing secret", () => {
+    for (const key of ["pk_test_0123456789abcdef", "sk_0123456789abcdef", "sk_test_short", "sk_test_0123456789 abcdef"]) expect(() => readConfig({ ...STRIPE, STRIPE_SECRET_KEY: key }), key).toThrow("STRIPE_SECRET_KEY must be");
+    for (const secret of ["0123456789abcdef", "whsec_short", "whsec_0123456789 abcdef"]) expect(() => readConfig({ ...STRIPE, STRIPE_WEBHOOK_SECRET: secret }), secret).toThrow("STRIPE_WEBHOOK_SECRET must be");
+  });
+
+  it("sends the key nowhere but Stripe in production", () => {
+    expect(() => readConfig({ ...prod, ...STRIPE, STRIPE_URL: "http://127.0.0.1:4325" })).toThrow("STRIPE_URL is for tests");
+    expect(() => readConfig({ ...prod, ...STRIPE, STRIPE_URL: "https://api.stripe.com.example.test" })).toThrow("STRIPE_URL is for tests");
+  });
+
+  it("refuses a stand-in that isn't an http address, and an alert address that isn't one", () => {
+    expect(() => readConfig({ ...STRIPE, STRIPE_URL: "not a url" })).toThrow("STRIPE_URL must be a URL");
+    expect(() => readConfig({ ...STRIPE, STRIPE_URL: "ftp://127.0.0.1" })).toThrow("STRIPE_URL must be http or https");
+    expect(() => readConfig({ ...STRIPE, BILLING_ALERT_EMAIL: "ops" })).toThrow("BILLING_ALERT_EMAIL must be");
+    expect(() => readConfig({ ...STRIPE, STRIPE_SECRET_KEY: "sk_live_0123456789abcdef", STRIPE_URL: "http://127.0.0.1:4325" })).toThrow("a live STRIPE_SECRET_KEY goes only");
+  });
+});
+
 describe("edge cases", () => {
+  it("treats empty Stripe settings as unset, and keeps only a stand-in's origin", () => {
+    expect(readConfig({ STRIPE_SECRET_KEY: "", STRIPE_WEBHOOK_SECRET: "", STRIPE_URL: "", BILLING_ALERT_EMAIL: "" }).stripe).toBeNull();
+    expect(readConfig({ ...STRIPE, STRIPE_URL: "http://127.0.0.1:4325/v1/anything?x=1" }).stripe!.url).toBe("http://127.0.0.1:4325");
+    expect(readConfig({ ...prod, ...STRIPE, STRIPE_URL: "https://api.stripe.com/" }).stripe!.url).toBe("https://api.stripe.com");
+  });
+
   it("treats empty Slack settings as unset", () => {
     expect(readConfig({ SLACK_CLIENT_ID: "", SLACK_CLIENT_SECRET: "", SLACK_TOKEN_KEY: "" }).slack).toBeNull();
   });

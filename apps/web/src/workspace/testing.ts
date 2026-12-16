@@ -4,6 +4,9 @@ import { ApiError, type Account, type Activity, type ActivityWho, type AiStatus,
 import type { Connect, PageConnection } from "./connection.ts";
 import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
 
+/** A server that takes no payments, as the plan screen reads it (M7 PR 2). */
+export const BILLING_OFF: PlanView["billing"] = { enabled: false, canManage: false, status: null, periodEnd: null, cancelAtPeriodEnd: false, hasCustomer: false, live: false, offers: [] };
+
 /** A page connection a test drives by hand: set its status and saved flag, and listeners hear about it. */
 export class FakeConnection implements PageConnection {
   status: PageStatus = "connecting";
@@ -163,6 +166,7 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
           seatsLeft: null,
           historyKeptDays: 365,
           over: [],
+          billing: BILLING_OFF,
         }),
       ),
     // No tokens, and MCP off, until a test says otherwise (M6 PR 3a).

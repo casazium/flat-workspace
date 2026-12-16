@@ -146,6 +146,18 @@ export type PlanView = {
   seatsLeft: number | null;
   historyKeptDays: number;
   over: PlanOver[];
+  /** Buying and managing the plan (M7 PR 2). */
+  billing: PlanBilling;
+};
+export type PlanBilling = {
+  enabled: boolean;
+  canManage: boolean;
+  status: string | null;
+  periodEnd: string | null;
+  cancelAtPeriodEnd: boolean;
+  hasCustomer: boolean;
+  live: boolean;
+  offers: { plan: PlanView["plan"]; name: string; monthlyCents: number }[];
 };
 export type AiSettingsChange = Partial<Pick<AiSettings, "aiEnabled" | "mcpEnabled" | "model" | "monthlyCapMicros" | "personCapMicros">> & { mode?: "managed" };
 /** A workspace's own key or endpoint, to check or save. */
@@ -287,6 +299,10 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     tokens: () => scoped<Tokens>("GET", "/api/tokens"),
     /** The workspace's plan and what it uses, for owners and admins (M7 PR 1). */
     plan: () => scoped<PlanView>("GET", "/api/plan"),
+    /** A Stripe Checkout page for the plan, for owners (M7 PR 2). */
+    checkout: async (plan: PlanView["plan"]) => (await scoped<{ url: string }>("POST", "/api/plan/checkout", { plan })).url,
+    /** Stripe's customer portal, for owners (M7 PR 2). */
+    billingPortal: async () => (await scoped<{ url: string }>("POST", "/api/plan/portal", {})).url,
     // The OAuth consent screen (M6 PR 4a; decision 0085): the request's parameters as they came in its address.
     oauthCheck: (params: Record<string, string>) => call<OAuthCheck>("POST", "/api/oauth/authorize/check", { params }),
     oauthApprove: (params: Record<string, string>, choice: { workspaceId: string; level: TokenLevel; expiresInDays: number }) =>

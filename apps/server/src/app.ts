@@ -32,6 +32,9 @@ import { AiRefusal } from "./ai/meter.ts";
 import { registerAi, type AiRouteDeps } from "./ai/route.ts";
 import { registerTokens } from "./tokens/route.ts";
 import { registerPlan } from "./plans/route.ts";
+import type { StripeApi } from "./stripe/api.ts";
+import type { Billing } from "./stripe/billing.ts";
+import { registerStripeWebhook } from "./stripe/webhook.ts";
 import { registerMcp } from "./mcp/route.ts";
 import { ConsentRefusal, registerOAuth } from "./oauth/route.ts";
 import type { MetadataClients } from "./oauth/clients.ts";
@@ -81,6 +84,8 @@ export type AppOptions = {
   bodies?: Pick<Bodies, "restore" | "read" | "edit"> | null;
   /** Slack (M5 PR 5); null answers its routes with 503, and the members screen leaves it out. */
   slack?: SlackService | null;
+  /** Stripe (M7 PR 2; decision 0089): the API and what keeps plans in step with it. null leaves billing off. */
+  billing?: { stripe: StripeApi; billing: Billing } | null;
   /** How many searches each person may make (M1b PR 2); 60 a minute unless a test says otherwise. */
   searchLimiter?: LinkLimiter;
   /** Template copies per person (M1b PR 4); tests pass a looser one. */
@@ -148,6 +153,7 @@ export function buildApp({
   imports = null,
   bodies = null,
   slack = null,
+  billing = null,
   searchLimiter,
   templateLimiter,
   linkPreviews = { enabled: true },
@@ -502,7 +508,8 @@ export function buildApp({
   registerSlack(app, { pool, slack, publicUrl, secret: authSecret, account: accountOf, session });
   registerAi(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), ...ai });
   registerTokens(app, { pool, session });
-  registerPlan(app, { pool, session, freeStorageBytes: attachmentLimits.quotaBytes });
+  registerPlan(app, { pool, session, freeStorageBytes: attachmentLimits.quotaBytes, billing: billing?.billing ?? null });
+  registerStripeWebhook(app, { pool, stripe: billing?.stripe ?? null, billing: billing?.billing ?? null });
   registerMcp(app, { pool, bodies: bodies ?? undefined, publicUrl });
   registerOAuth(app, { pool, publicUrl, account: accountOf, clientAddress, ...(oauthDocuments === undefined ? {} : { documents: oauthDocuments }) });
   // Chat reads and changes page text through the page service, as the person; without it those tools say so.

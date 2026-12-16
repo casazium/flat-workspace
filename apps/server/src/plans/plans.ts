@@ -21,6 +21,8 @@ export type WorkspacePlan = {
   /** When a comp ends; null when the workspace isn't comped. */
   readonly compedUntil: Date | null;
   readonly limits: PlanLimits;
+  /** A Stripe plan's subscription status (M7 PR 2), such as active or past_due; null for any other. */
+  readonly stripeStatus: string | null;
 };
 
 type Db = Pick<pg.ClientBase, "query">;
@@ -28,14 +30,17 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** How long the operator's comp lasts when no end is given: the 12 months the proposal promises partners. */
 export const COMP_MONTHS = 12;
 
-const FREE: WorkspacePlan = { plan: "free", source: "free", compedUntil: null, limits: PLAN_LIMITS.free };
+const FREE: WorkspacePlan = { plan: "free", source: "free", compedUntil: null, limits: PLAN_LIMITS.free, stripeStatus: null };
 
 /** The plan in force at `now`. A comp that has ended is Free, even before the nightly run records it. */
 export async function planOf(db: Db, workspaceId: string, now: Date = new Date()): Promise<WorkspacePlan> {
-  const { rows } = await db.query<{ plan: string; source: Source; comped_until: Date | null }>("SELECT plan, source, comped_until FROM app.workspace_plan WHERE workspace_id = $1", [workspaceId]);
+  const { rows } = await db.query<{ plan: string; source: Source; comped_until: Date | null; stripe_status: string | null }>(
+    "SELECT plan, source, comped_until, stripe_status FROM app.workspace_plan WHERE workspace_id = $1",
+    [workspaceId],
+  );
   const r = rows[0];
   if (r === undefined || !isPlanId(r.plan) || (r.comped_until !== null && r.comped_until <= now)) return FREE;
-  return { plan: r.plan, source: r.source, compedUntil: r.comped_until, limits: PLAN_LIMITS[r.plan] };
+  return { plan: r.plan, source: r.source, compedUntil: r.comped_until, limits: PLAN_LIMITS[r.plan], stripeStatus: r.stripe_status };
 }
 
 /**
@@ -70,6 +75,14 @@ export async function checkSeat(db: Db, workspaceId: string, role: string, curre
   return seatRefusal(await planOf(db, workspaceId, now), await memberCount(db, workspaceId));
 }
 
+/**
+ * The Stripe statuses under which a subscription gives its plan (docs/design/m7-beta.md, "What each status means"):
+ * one definition for refusing a second Checkout, choosing a workspace's subscription, finding duplicates and refusing a
+ * hand-set plan. `incomplete` isn't: it is Free until paid, and Stripe expires it after 23 hours.
+ */
+export const LIVE_STATUSES = ["active", "trialing", "past_due"] as const;
+export const isLive = (status: string | null | undefined): boolean => status !== null && status !== undefined && (LIVE_STATUSES as readonly string[]).includes(status);
+
 export class PlanError extends Error {
   override name = "PlanError";
 }
@@ -91,11 +104,13 @@ export async function setPlan(pool: pg.Pool, workspaceId: string, plan: PlanId, 
     if (found.rowCount === 0) throw new PlanError(`no workspace ${workspaceId}`);
     // The lock every way of becoming a member holds, so a join never counts seats against a plan being changed.
     await lockWorkspaces(client, [workspaceId]);
-    const current = await client.query<{ source: Source }>("SELECT source FROM app.workspace_plan WHERE workspace_id = $1 FOR UPDATE", [workspaceId]);
-    if (current.rows[0]?.source === "stripe") throw new PlanError(`${workspaceId} pays through Stripe: change its plan there`);
+    const current = await client.query<{ source: Source; stripe_status: string | null }>("SELECT source, stripe_status FROM app.workspace_plan WHERE workspace_id = $1 FOR UPDATE", [workspaceId]);
+    // A subscription that has lapsed (cancelled, unpaid, never paid) can be comped over; a live one is changed in Stripe.
+    const row = current.rows[0];
+    if (row?.source === "stripe" && isLive(row.stripe_status)) throw new PlanError(`${workspaceId} pays through Stripe: change its plan there`);
     await client.query(
       `INSERT INTO app.workspace_plan (workspace_id, plan, source, comped_until, updated_at) VALUES ($1, $2, $3, $4, $5)
-       ON CONFLICT (workspace_id) DO UPDATE SET plan = $2, source = $3, comped_until = $4, stripe_status = NULL, period_end = NULL, updated_at = $5`,
+       ON CONFLICT (workspace_id) DO UPDATE SET plan = $2, source = $3, comped_until = $4, stripe_status = NULL, period_end = NULL, subscription_id = NULL, cancel_at_period_end = false, updated_at = $5`,
       [workspaceId, plan, source, until, now],
     );
     await logChange(client, workspaceId, plan, source, until, by, now);
@@ -106,7 +121,7 @@ export async function setPlan(pool: pg.Pool, workspaceId: string, plan: PlanId, 
   } finally {
     client.release();
   }
-  return { plan, source, compedUntil: until, limits: PLAN_LIMITS[plan] };
+  return { plan, source, compedUntil: until, limits: PLAN_LIMITS[plan], stripeStatus: null };
 }
 
 async function logChange(db: Db, workspaceId: string, plan: PlanId, source: Source, compedUntil: Date | null, by: ChangeBy, at: Date): Promise<void> {
@@ -268,17 +283,28 @@ export async function planNotices(pool: pg.Pool, options: NoticeOptions): Promis
       // Managed AI stopping is news only to a workspace that had it: a new Free workspace never did.
       const hadAi = await hadManagedAi(pool, w.id);
       const over = overLimits(plan, usage, options.freeStorageBytes).filter((o) => o !== "ai" || hadAi);
+      // A failed payment (M7 PR 2) is told like a limit passed: once, and again if it fails again after being paid.
+      const pastDue = plan.source === "stripe" && plan.stripeStatus === "past_due";
+      const standing = pastDue ? [...over, "past_due"] : over;
       const gone = await pool.query(
-        "DELETE FROM app.plan_notice WHERE workspace_id = $1 AND about IN ('members', 'storage', 'ai', 'fair_use') AND NOT (about = ANY($2::text[]))",
-        [w.id, over],
+        "DELETE FROM app.plan_notice WHERE workspace_id = $1 AND about IN ('members', 'storage', 'ai', 'fair_use', 'past_due') AND NOT (about = ANY($2::text[]))",
+        [w.id, standing],
       );
       cleared += gone.rowCount ?? 0;
       for (const about of over) if (await tell(pool, w.id, about, noticeExcerpt(about, plan, usage), now)) told++;
+      if (pastDue && (await tell(pool, w.id, "past_due", `past_due:${plan.plan}`, now))) told++;
+      // A comp ending within HISTORY_NOTICE_DAYS: owners and admins are told, and owners emailed, once for each end.
+      if (plan.source === "comped" && plan.compedUntil !== null && plan.compedUntil <= until && options.history !== false) {
+        if (await tell(pool, w.id, `comp_end:${day(plan.compedUntil)}`, `comp_end:${day(new Date(plan.compedUntil.getTime() - 1))}:${plan.plan}`, now)) {
+          told++;
+          if (options.mail) mailed += await mailOwners(pool, options.mail, w.id, "the comp ending", compMail(w.name, plan.limits.name, plan.compedUntil, options.publicUrl ?? ""), log);
+        }
+      }
       if (options.history === false) continue;
       for (const drop of await historyDrops(pool, w.id, now, until)) {
         if (!(await tell(pool, w.id, `history:${day(drop.at)}`, noticeExcerpt(drop, plan), now))) continue;
         told++;
-        if (options.mail) mailed += await mailOwners(pool, options.mail, { workspaceId: w.id, workspace: w.name, drop, publicUrl: options.publicUrl ?? "" }, log);
+        if (options.mail) mailed += await mailOwners(pool, options.mail, w.id, "history", (to) => historyMail(to, w.name, drop, options.publicUrl ?? ""), log);
       }
     } catch (error) {
       failed++;
@@ -311,13 +337,8 @@ async function tell(pool: pg.Pool, workspaceId: string, about: string, excerpt: 
   }
 }
 
-/** Emails each owner that older versions will go. A failed email is logged, never retried: the notice stays in the inbox, and the other owners are still emailed. */
-async function mailOwners(
-  pool: pg.Pool,
-  mail: Transport,
-  { workspaceId, workspace, drop, publicUrl }: { workspaceId: string; workspace: string; drop: HistoryDrop; publicUrl: string },
-  log: (message: string, error: unknown) => void,
-): Promise<number> {
+/** Emails each owner the message `make` writes for them. A failed email is logged, never retried: the notice stays in the inbox, and the other owners are still emailed. */
+async function mailOwners(pool: pg.Pool, mail: Transport, workspaceId: string, about: string, make: (to: string) => { to: string; subject: string; text: string }, log: (message: string, error: unknown) => void): Promise<number> {
   const { rows } = await pool.query<{ email: string }>(
     `SELECT u.email FROM app.workspace_member m JOIN auth."user" u ON u.id = m.user_id WHERE m.workspace_id = $1 AND m.removed_at IS NULL AND m.role = 'owner' ORDER BY u.email`,
     [workspaceId],
@@ -325,13 +346,29 @@ async function mailOwners(
   let sent = 0;
   for (const { email } of rows) {
     try {
-      await mail.send(historyMail(email, workspace, drop, publicUrl));
+      await mail.send(make(email));
       sent++;
     } catch (error) {
-      log(`server: emailing an owner of ${workspaceId} about history failed`, error);
+      log(`server: emailing an owner of ${workspaceId} about ${about} failed`, error);
     }
   }
   return sent;
+}
+
+/** The email to owners two weeks before a comp ends (docs/design/m7-beta.md, "Comped plans for partners"). */
+export function compMail(workspace: string, planName: string, until: Date, publicUrl: string): (to: string) => { to: string; subject: string; text: string } {
+  const last = day(new Date(until.getTime() - 1));
+  return (to) => ({
+    to,
+    subject: `${workspace}: the free ${planName} plan ends after ${last}`,
+    text: [
+      `${workspace} has been on ${planName} for free. That ends after ${last}, and the workspace moves to Free's limits then.`,
+      "",
+      "Nothing is deleted. Above Free's limits, nobody else can join as a member, uploads and imports stop, and managed AI stops; page history older than Free keeps goes 90 days later, with another notice first.",
+      "",
+      `To keep ${planName}, an owner can buy it on the workspace's plan page: ${publicUrl}/plan`,
+    ].join("\n"),
+  });
 }
 
 export function historyMail(to: string, workspace: string, drop: HistoryDrop, publicUrl: string): { to: string; subject: string; text: string } {

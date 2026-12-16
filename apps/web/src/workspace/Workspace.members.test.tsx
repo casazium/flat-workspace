@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { FakeRows } from "../rows/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
 import { ApiError, type Account, type PlanView } from "./api.ts";
-import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
+import { ACCOUNT, BILLING_OFF, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { MEMBERS_PATH, PLAN_PATH, Workspace } from "./Workspace.tsx";
 
 /**
@@ -140,6 +140,7 @@ describe("edge cases", () => {
       seatsLeft: 1,
       historyKeptDays: 7,
       over: [],
+      billing: BILLING_OFF,
     });
     go(MEMBERS_PATH);
     await others(rows);
@@ -162,6 +163,7 @@ describe("edge cases", () => {
       seatsLeft: 1,
       historyKeptDays: 7,
       over: [],
+      billing: BILLING_OFF,
     };
     const asked: Array<(view: PlanView) => void> = [];
     const { api, rows } = setup(as("owner", [{ id: "w_2", name: "Lab", role: "admin" }]), MEMBERS_PATH);

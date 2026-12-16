@@ -134,6 +134,16 @@ Two known gaps, both in decision 0085:
 1. The protected-resource document at the root of the site, `/.well-known/oauth-protected-resource`, names `/mcp` as the resource. The standard says a document there should name the site itself. This server has one resource, and the clients we know take it as it is.
 2. Someone with many addresses can use up the 2,000 a minute, and keep tools that only register themselves from connecting while they do. Tools with a details document aren't affected.
 
+## Payments
+
+Owners pay through Stripe ([decision 0089](decisions/0089-stripe.md)). We never see a card.
+
+- **Stripe's pages, not ours.** Buying goes to Stripe's hosted Checkout by a full redirect, and changing or cancelling to Stripe's customer portal. No card field is ever on our pages, and no Stripe script runs on them, which keeps us in PCI's SAQ A. Stripe stores the cards and sends the receipts.
+- **Owners only** buy and change the plan. Admins see the plan and its status, members nothing about billing. The routes that make a Checkout or portal page check the role on the server and take only a JSON body, which another site's form can't send.
+- **Stripe's events are checked before anything else:** the signature over the exact bytes received, with the webhook secret, at Stripe's 5-minute tolerance, so an old event replayed is refused; and the mode, so a test event never changes a live workspace. Only then is the database touched. An event only names a customer: the server reads that customer's subscriptions from Stripe itself and maps them to a workspace through the customer ids it stored, never through metadata. A forged or replayed event therefore can't set a plan.
+- **Keys.** The server uses a restricted key with only the permissions it needs and, in live mode, an IP access policy. It is sent to Stripe's address only: the server refuses to start with a live key and any other address. Keys and the webhook secret live in the environment, never in the repository or the log.
+- **Mistakes can't delete.** If an event is lost or wrong, the nightly check corrects the plan from Stripe within a day. A workspace that drops to Free loses nothing at once (see [plans](decisions/0088-plans-and-limits.md)). A price the server doesn't know leaves the plan as it was and alerts the operator.
+
 ## What removing access does
 
 When you remove someone from a workspace, stop a share, lower someone from edit to view, revoke a link or turn links off:

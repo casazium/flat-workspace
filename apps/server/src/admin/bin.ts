@@ -1,12 +1,16 @@
 import { migrate, newPool } from "@workspace/db";
 import { readConfig } from "../config.ts";
+import { stripeApi } from "../stripe/api.ts";
+import { createBilling } from "../stripe/billing.ts";
 import { runAdmin } from "./admin.ts";
 
 const config = readConfig(process.env);
 const pool = newPool(config.databaseUrl, 1);
 if (config.migrate) await migrate(pool);
 try {
-  process.exitCode = await runAdmin(process.argv.slice(2), pool, config.publicUrl, (line) => console.log(line), config.storageQuotaBytes);
+  const stripe = config.stripe === null ? null : stripeApi(config.stripe);
+  const billing = stripe === null ? null : { stripe, billing: createBilling({ pool, stripe, publicUrl: config.publicUrl, freeStorageBytes: config.storageQuotaBytes }) };
+  process.exitCode = await runAdmin(process.argv.slice(2), pool, config.publicUrl, (line) => console.log(line), config.storageQuotaBytes, billing);
 } finally {
   await pool.end();
 }

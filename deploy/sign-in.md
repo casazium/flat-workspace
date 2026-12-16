@@ -120,6 +120,24 @@ A return address on `localhost` must match its port exactly; on `127.0.0.1` or `
 
 If the consent screen says it can't connect the app, the tool's details or its return address didn't check out. The server's log says why a details document couldn't be used.
 
+## Stripe: payments
+
+Owners buy Starter and Team on the plan screen through Stripe's hosted Checkout, and change or cancel them in Stripe's customer portal (M7 PR 2; [decision 0089](../docs/decisions/0089-stripe.md)). Without these settings billing is off: the plan screen sells nothing, the webhook answers 404, and plans are set with `admin plan`. Staging uses a Stripe sandbox (test mode); production a live account.
+
+1. **Key.** In Stripe's dashboard, under Developers, API keys, make a **restricted key** with Write on Customers, Checkout Sessions, Customer portal, Products, Prices, Subscriptions and Refunds (a second subscription made by mistake is refunded), and Read on Invoices. In live mode, give it an IP access policy for the server's address. Set it as `STRIPE_SECRET_KEY` (`rk_test_…` on staging). A secret key (`sk_…`) works too, but gives the server more than it needs.
+2. **Products, prices and portal.** Redeploy, then in the server's container run `node apps/server/src/admin/bin.ts stripe-setup`. It makes a product and monthly price for each paid plan from the plans module, with lookup keys `flat_<plan>_monthly`, and the customer portal's settings: switching between Starter and Team, upgrades charged at once, downgrades and cancelling at the period's end, no pausing. It's safe to run again, and after a price changes in the plans module it moves the lookup key to a new price, leaving those on the old one where they are (the server reads their plan from the price's metadata). A running server keeps selling the price it last looked up for up to 10 minutes; restart it to sell the new one at once.
+3. **Webhook.** Under Developers, Webhooks (event destinations), add an endpoint at `https://<your host>/api/stripe/webhook` with **snapshot** payloads and these events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`, `invoice.payment_failed` and `invoice.created`. Set its signing secret (`whsec_…`) as `STRIPE_WEBHOOK_SECRET` and redeploy.
+4. **Stripe's own emails.** Under Settings, Billing, turn on receipts, failed-payment emails and card-expiry reminders: the server sends none of these. Leave Smart Retries at their default. Stripe Tax stays off for now (question 9); Checkout collects addresses from the start.
+5. **Alerts**, optional: `BILLING_ALERT_EMAIL` is emailed, through the sign-in mail, about a second subscription that was cancelled and refunded, or a price that names no plan. Without it they're only in the server's log.
+
+**Check:** as an owner of a Free workspace, open Billing, press Upgrade to Starter, and pay with Stripe's test card `4242 4242 4242 4242`. Back on the plan screen, Starter shows within seconds. `admin plan <workspace>` says `Starter, through Stripe (active)`. Manage billing opens the portal. For a renewal and a failed payment, use a test clock in the sandbox (card `4000 0000 0000 0341`).
+
+**Rotating the key:** make the new restricted key, set it, redeploy, then delete the old one; Stripe lets an old secret key keep working for up to 7 days when rolled from the dashboard, so the order isn't critical. **Rotating the webhook secret:** roll it in the dashboard with an overlap (Stripe signs with both secrets meanwhile), set the new one and redeploy before the overlap ends.
+
+**Moving a paying workspace to Business:** the portal doesn't offer Business, and `admin checkout <workspace> business` refuses a workspace that already pays. Open its subscription in Stripe's dashboard and change the price to the one with lookup key `flat_business_monthly`; the plan follows within seconds.
+
+**The nightly check** compares every workspace that has a Stripe customer with its subscriptions and corrects the plan, so a webhook missed for three days can't leave a workspace on the wrong plan. Corrections are logged as `server: billing: the nightly check corrected …`.
+
 ## Google sign-in
 
 Without Google settings, the sign-in screens show only the code form.
