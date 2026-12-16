@@ -1,6 +1,9 @@
 import { ROLES, type Role } from "@workspace/access";
+import { isPlanId, PLAN_IDS, type PlanId } from "@workspace/schema/plans";
 import type pg from "pg";
 import { createInvite, ensureWorkspace, revokeInvite } from "../invites.ts";
+import { DEFAULT_QUOTA_BYTES } from "../attachments/attachments.ts";
+import { COMP_MONTHS, planNotices, planOf, PlanError, setPlan } from "../plans/plans.ts";
 import { seedDemoDatabases } from "./demo-databases.ts";
 import { legacyMembers, linkLegacy } from "./legacy.ts";
 
@@ -15,12 +18,16 @@ import { legacyMembers, linkLegacy } from "./legacy.ts";
  *   link-legacy <legacy-id> <account id or email>                     show an account's name in mentions of an M1 member
  *       The account must be, or have been, in the M1 member's workspace. Linking again replaces the link.
  *   seed-database <workspace-id>                                      add the demo Projects and Tasks databases (M3)
+ *   plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD]
+ *       show the workspace's plan, or set it by hand (M7 PR 1). A paid plan set here is comped, for COMP_MONTHS
+ *       unless --comped-until says otherwise; free ends a comp. Owners and admins are told at once of any limit the
+ *       workspace is now over. A workspace that pays through Stripe is changed there, not here.
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
 export const USAGE =
-  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id>";
+  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD]";
 
-export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string, print: (line: string) => void): Promise<number> {
+export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string, print: (line: string) => void, freeStorageBytes = DEFAULT_QUOTA_BYTES): Promise<number> {
   const [command, ...rest] = argv;
   if (command === "invite") {
     const options: { days?: number; maxUses?: number; role?: Role } = {};
@@ -89,6 +96,54 @@ export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string,
       return 1;
     }
   }
+  if (command === "plan" && rest.length >= 1) return plan(rest, pool, print, freeStorageBytes);
   print(USAGE);
   return 2;
+}
+
+async function plan(rest: string[], pool: pg.Pool, print: (line: string) => void, freeStorageBytes: number): Promise<number> {
+  const [workspaceId, ...more] = rest as [string, ...string[]];
+  let chosen: PlanId | undefined;
+  let until: Date | undefined;
+  for (let i = 0; i < more.length; i++) {
+    const word = more[i]!;
+    if (word === "--comped-until") {
+      const value = more[++i] ?? "";
+      const at = /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T00:00:00Z`) : new Date(Number.NaN);
+      if (Number.isNaN(at.getTime()) || at.toISOString().slice(0, 10) !== value) {
+        print("--comped-until needs a date, YYYY-MM-DD");
+        return 2;
+      }
+      until = at;
+    } else if (chosen === undefined && isPlanId(word)) chosen = word;
+    else {
+      print(`a plan is one of ${PLAN_IDS.join(", ")}`);
+      return 2;
+    }
+  }
+  if (chosen === undefined) {
+    if (until !== undefined) {
+      print("name the plan the comp is for");
+      return 2;
+    }
+    const exists = await pool.query("SELECT 1 FROM app.workspace WHERE id = $1", [workspaceId]);
+    if (exists.rowCount === 0) {
+      print(`no workspace ${workspaceId}`);
+      return 1;
+    }
+    const now = await planOf(pool, workspaceId);
+    print(`${workspaceId}: ${now.limits.name}${now.compedUntil === null ? "" : `, comped until ${now.compedUntil.toISOString().slice(0, 10)}`}`);
+    return 0;
+  }
+  try {
+    const set = await setPlan(pool, workspaceId, chosen, { compedUntil: until });
+    print(`${workspaceId}: ${set.limits.name}${set.compedUntil === null ? "" : `, comped until ${set.compedUntil.toISOString().slice(0, 10)}${until === undefined ? ` (${COMP_MONTHS} months)` : ""}`}`);
+  } catch (error) {
+    if (!(error instanceof PlanError)) throw error;
+    print(error.message);
+    return 1;
+  }
+  const notices = await planNotices(pool, { workspaceId, freeStorageBytes, history: false });
+  if (notices.told > 0) print(`told owners and admins of ${notices.told} limit${notices.told === 1 ? "" : "s"} it's over`);
+  return 0;
 }

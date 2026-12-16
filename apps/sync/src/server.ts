@@ -68,7 +68,6 @@ export type ServerOptions = {
   /** Compact after this long without changes. */
   idleMs?: number;
   historyIntervalMs?: number;
-  retentionMs?: number;
   /** Look for new mentions after this long without changes (M5 PR 2). */
   mentionQuietMs?: number;
   /** Compare shadow and live document every N handled messages (0 = never). */
@@ -150,7 +149,7 @@ export async function startPageServer(options: ServerOptions) {
   const compactEvery = options.compactEvery ?? 100;
   const idleMs = options.idleMs ?? 5 * 60 * 1000;
   const mentionQuietMs = options.mentionQuietMs ?? 2_000;
-  const keeping = { historyIntervalMs: options.historyIntervalMs, retentionMs: options.retentionMs };
+  const keeping = { historyIntervalMs: options.historyIntervalMs };
   const selfCheckEvery = options.selfCheckEvery ?? 100;
   const limit = options.rejectLimit ?? { max: 3, windowMs: 60_000, blockMs: 5 * 60_000 };
   const appendRow = options.appendRow ?? append;

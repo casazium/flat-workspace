@@ -6,7 +6,7 @@ import { randomId, type WriteDb, type WriteOptions } from "./writes.ts";
  * deletes them, and only their person's are synced; the device marks them read, which queues for the server like any
  * other change, so a notification read here is read on the person's other devices.
  */
-export type NotificationKind = "mention" | "comment_mention" | "reply" | "new_thread" | "ai_limit";
+export type NotificationKind = "mention" | "comment_mention" | "reply" | "new_thread" | "ai_limit" | "plan";
 export type Notification = {
   id: string;
   kind: NotificationKind;
@@ -21,7 +21,7 @@ export type Notification = {
   createdAt: string;
   read: boolean;
 };
-const KINDS: readonly string[] = ["mention", "comment_mention", "reply", "new_thread", "ai_limit"];
+const KINDS: readonly string[] = ["mention", "comment_mention", "reply", "new_thread", "ai_limit", "plan"];
 
 /**
  * A workspace's notifications, newest first. One whose page is in the trash, or hasn't reached the device, has nowhere
@@ -31,7 +31,7 @@ const KINDS: readonly string[] = ["mention", "comment_mention", "reply", "new_th
 export const NOTIFICATIONS_SQL = `SELECT n.id AS id, n.kind AS kind, n.page_id AS pageId, COALESCE(p.title, g.title, '') AS title, n.thread_id AS threadId, n.block_id AS blockId,
     n.actor_id AS actorId, n.excerpt AS excerpt, n.created_at AS createdAt, n.read_at IS NOT NULL AS read
   FROM notification n LEFT JOIN page p ON p.id = n.page_id LEFT JOIN guest_page g ON g.page_id = n.page_id
-  WHERE n.workspace_id = ?1 AND (n.kind = 'ai_limit' OR (p.id IS NOT NULL AND p.trashed_at IS NULL) OR (p.id IS NULL AND g.id IS NOT NULL AND g.trashed_at IS NULL))
+  WHERE n.workspace_id = ?1 AND (n.kind IN ('ai_limit', 'plan') OR (p.id IS NOT NULL AND p.trashed_at IS NULL) OR (p.id IS NULL AND g.id IS NOT NULL AND g.trashed_at IS NULL))
   ORDER BY n.created_at DESC, n.id`;
 
 export function readNotifications(getAll: GetAll) {

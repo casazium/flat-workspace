@@ -42,7 +42,7 @@ export const MAX_SENT_CHARS = 200_000;
 const MAX_SENT_ANSWER = MAX_MESSAGE * 2;
 
 /** Refusals that mean what the app was told about AI here is out of date. */
-const STALE = new Set(["off", "not-set-up", "key-broken", "key", "private"]);
+const STALE = new Set(["off", "plan", "not-set-up", "key-broken", "key", "private"]);
 const STEP: Record<string, string> = {
   search: "Searching the workspace",
   list_pages: "Looking through pages",
@@ -53,6 +53,7 @@ const STEP: Record<string, string> = {
 const UNAVAILABLE: Record<string, string> = {
   guest: "Guests can't use AI in this workspace.",
   off: "AI is off in this workspace.",
+  plan: "The workspace's plan has no managed AI: an admin can set the workspace's own key or endpoint.",
   "not-set-up": "AI isn't set up on this server.",
   "key-broken": "The workspace's AI key stopped working: an admin must save a new one.",
 };

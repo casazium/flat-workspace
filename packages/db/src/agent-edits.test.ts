@@ -10,7 +10,7 @@ import { testDatabase, type TestDatabase } from "./testing.ts";
 let db: TestDatabase;
 const q = (sql: string, params: unknown[] = []) => db.pool.query(sql, params);
 const version = (kind: string, note: unknown, at = "2026-12-14T10:00:00Z") =>
-  q("INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, kind, note, expires_at) VALUES ('p1', $1, '\\x0000', $2, $3, now() + interval '1 day')", [at, kind, note === null ? null : JSON.stringify(note)]);
+  q("INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, kind, note) VALUES ('p1', $1, '\\x0000', $2, $3)", [at, kind, note === null ? null : JSON.stringify(note)]);
 const action = (over: Record<string, unknown> = {}) => {
   const r = { workspace_id: "w1", user_id: "u1", via: "mcp", key: "t_1", token_name: "Laptop", action: "create_page", page_id: "p1", detail: null, ...over };
   return q("INSERT INTO app.agent_action (workspace_id, user_id, via, key, token_name, action, page_id, detail) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id", [

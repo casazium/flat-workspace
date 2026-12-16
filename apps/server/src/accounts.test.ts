@@ -5,7 +5,8 @@ import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { CODES_PER_HOUR, redeem } from "./accounts.ts";
 import { buildApp, WORKSPACE_HEADER } from "./app.ts";
-import { createInvite, ensureWorkspace, revokeInvite } from "./invites.ts";
+import { createInvite, revokeInvite } from "./invites.ts";
+import { ensureWorkspaceOn } from "./plans/testing.ts";
 import { INVITE_COOKIE } from "./better-auth.ts";
 import { memoryTransport, type Message } from "./mail.ts";
 import { hashSecret, newSecret } from "./secrets.ts";
@@ -22,7 +23,7 @@ const mail = memoryTransport();
 let app: FastifyInstance;
 beforeAll(async () => {
   app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail });
-  for (const [id, name] of [["w_one", "One"], ["w_two", "Two"], ["w_three", "Three"]] as const) await ensureWorkspace(pool, id, name);
+  for (const [id, name] of [["w_one", "One"], ["w_two", "Two"], ["w_three", "Three"]] as const) await ensureWorkspaceOn(pool, id, name);
 });
 afterAll(async () => {
   await app.close();
@@ -103,7 +104,7 @@ const guestPages = async (user: string) =>
 
 /** A workspace with an owner, a page "Shared" with a child "Inside", and "Unshared": what guest tests start from. */
 async function guestWorkspace(id: string): Promise<{ owner: Browser; shared: string }> {
-  await ensureWorkspace(pool, id, id);
+  await ensureWorkspaceOn(pool, id, id);
   const owner = new Browser();
   await join(owner, nextEmail("owner"), (await inviteSecret(id, "owner")).secret, "Olive");
   // Pages are written through the upload endpoint, as the app's queue writes them.

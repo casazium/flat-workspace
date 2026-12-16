@@ -33,7 +33,7 @@ export type InlineAssistProps = {
 };
 
 /** Refusals that mean what the app was told about AI here is out of date. */
-const STALE = new Set(["off", "not-set-up", "key-broken", "key"]);
+const STALE = new Set(["off", "plan", "not-set-up", "key-broken", "key"]);
 /** The shortcut that asks AI about the selection, for those who don't reach the toolbar with a mouse. */
 const isAskKey = (e: KeyboardEvent) => (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "j";
 

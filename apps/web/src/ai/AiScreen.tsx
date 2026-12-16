@@ -171,15 +171,22 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
         </p>
       ) : null}
 
+      {!now.managedOnPlan && now.mode === "managed" && own === null ? (
+        <p className="problem" role="alert">
+          The workspace's plan has no managed AI, so AI is off until the workspace's own key or endpoint is set below, or the plan changes.
+        </p>
+      ) : null}
+
       <h2>Where AI runs</h2>
       <fieldset className="ai-modes" disabled={busy} aria-label="Where AI runs">
         {MODES.map(({ mode, label }) => {
-          const unavailable = mode === "managed" ? !now.managedAvailable : mode !== "endpoint" && !now.ownKeysAvailable;
+          const offPlan = mode === "managed" && now.managedAvailable && !now.managedOnPlan;
+          const unavailable = mode === "managed" ? !now.managedAvailable || offPlan : mode !== "endpoint" && !now.ownKeysAvailable;
           return (
             <label key={mode}>
               <input type="radio" name="ai-mode" checked={(own?.mode ?? (forgetting ? "managed" : now.mode)) === mode} disabled={unavailable} onChange={() => choose(mode)} />
               {label}
-              {unavailable ? <span className="hint"> (not set up on this server)</span> : null}
+              {offPlan ? <span className="hint"> (not on the workspace's plan)</span> : unavailable ? <span className="hint"> (not set up on this server)</span> : null}
             </label>
           );
         })}

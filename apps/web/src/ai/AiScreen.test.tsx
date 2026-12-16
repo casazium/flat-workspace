@@ -20,6 +20,7 @@ const BASE: AiSettings = {
   personCapMicros: null,
   serverCapMicros: 10_000_000,
   managedAvailable: true,
+  managedOnPlan: true,
   ownKeysAvailable: true,
   claudeModels: ["claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-5-5"],
   month: MONTH,
@@ -194,6 +195,18 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("on a plan without managed AI, says AI is off until a key or endpoint is set, and offers managed AI as not on the plan (M7 PR 1)", async () => {
+    setup({ ...BASE, managedOnPlan: false });
+    expect((await screen.findByRole("alert")).textContent).toMatch(/^The workspace's plan has no managed AI, so AI is off/);
+    const managed = radio(/Managed/) as HTMLInputElement;
+    expect(managed.disabled).toBe(true);
+    expect(managed.closest("label")!.textContent).toContain("(not on the workspace's plan)");
+    cleanup();
+    setup({ ...BASE, managedOnPlan: false, mode: "endpoint", endpointUrl: "https://models.test/v1" });
+    await screen.findByText(/Where AI runs/);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("reads dollars as millionths, and never shows a cost lower than it is", () => {
     expect([microsOf(""), microsOf(" "), microsOf("0"), microsOf("0.01"), microsOf("$12.50"), microsOf("999999999.99")]).toEqual([null, null, 0, 10_000, 12_500_000, 999_999_999_990_000]);
     for (const bad of ["1.234", "-1", "1e3", "ten", "1,000", "1234567890"]) expect(microsOf(bad), bad).toBeUndefined();

@@ -9,13 +9,16 @@ const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http:
 
 /**
  * A new workspace and an account invite to it, made with the server's admin command. Returns the invite's path. The
- * invite's role is member unless `role` says otherwise (an owner, for the members screen).
+ * invite's role is member unless `role` says otherwise (an owner, for the members screen). The workspace is comped Team
+ * unless `plan` says otherwise (M7 PR 1), so tests about other things aren't held to Free's three members and lack of
+ * managed AI.
  */
-export function newWorkspace(seed = false, name = "E2E Studio", role: "owner" | "member" = "member"): { workspaceId: string; invite: string } {
+export function newWorkspace(seed = false, name = "E2E Studio", role: "owner" | "member" = "member", plan: "free" | "starter" | "team" | "business" = "team"): { workspaceId: string; invite: string } {
   const workspaceId = `w_e2e_${randomBytes(4).toString("hex")}`;
   const out = execFileSync("node", ["src/admin/bin.ts", "invite", workspaceId, ...name.split(" "), "--uses", "10", "--role", role], { cwd: `${root}apps/server`, env, encoding: "utf8" });
   const link = /link:\s+(\S+)/.exec(out)?.[1];
   if (link === undefined) throw new Error(`no invite link in: ${out}`);
+  execFileSync("node", ["src/admin/bin.ts", "plan", workspaceId, plan], { cwd: `${root}apps/server`, env, encoding: "utf8" });
   if (seed) execFileSync("node", ["src/seed/bin.ts", workspaceId], { cwd: `${root}apps/sync`, env, encoding: "utf8" });
   return { workspaceId, invite: new URL(link).pathname + new URL(link).hash };
 }

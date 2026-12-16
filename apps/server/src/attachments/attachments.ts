@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import type { ReadStream } from "node:fs";
 import type { Readable } from "node:stream";
 import type pg from "pg";
+import { storageQuota } from "../plans/plans.ts";
 import type { FileStore } from "./files.ts";
 import { mediaTypeOf, safeName, type MediaType } from "./kind.ts";
 
@@ -63,8 +64,10 @@ export async function saveAttachment(pool: pg.Pool, files: FileStore, { userId, 
       [workspaceId, received.hash],
     );
     const { bytes, known } = stored.rows[0]!;
-    if (!known && Number(bytes) + received.size > quotaBytes) {
-      throw new AttachmentError(413, `this workspace's storage is full: it holds ${Number(bytes)} of ${quotaBytes} bytes`);
+    // The plan's quota (M7 PR 1); `quotaBytes` is Free's, as the server is set up.
+    const quota = await storageQuota(client, workspaceId, quotaBytes);
+    if (!known && Number(bytes) + received.size > quota) {
+      throw new AttachmentError(413, `this workspace's storage is full: it holds ${Number(bytes)} of ${quota} bytes`);
     }
     const saved: Saved = { id: `a_${randomBytes(18).toString("base64url")}`, size: received.size, mediaType: mediaTypeOf(received.head), name: safeName(name) };
     // Kept before the row commits: a failed commit leaves an unrecorded file, which the sweep removes, never a row

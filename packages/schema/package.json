@@ -6,7 +6,8 @@
     ".": "./src/index.ts",
     "./order": "./src/order.ts",
     "./cells": "./src/cells.ts",
-    "./title": "./src/title.ts"
+    "./title": "./src/title.ts",
+    "./plans": "./src/plans.ts"
   },
   "scripts": {
     "test": "vitest run --coverage",

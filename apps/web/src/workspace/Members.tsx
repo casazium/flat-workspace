@@ -23,7 +23,13 @@ export type MembersProps = {
   createInvite: (role: Role) => Promise<Invite>;
   /** Copies text to the clipboard; absent where the browser offers none. */
   copy?: (text: string) => Promise<void>;
+  /** The plan's name and member cap (M7 PR 1), for the seats left; absent until it's known, and offline. */
+  seats?: { plan: string; cap: number | null };
 };
+
+/** How many members may still join, counted from the members here; null without a cap. Guests take no seat. */
+export const seatsLeft = (members: readonly Pick<MemberRow, "role">[], cap: number | null): number | null =>
+  cap === null ? null : Math.max(0, cap - members.filter((m) => m.role !== "guest").length);
 
 const ROLE_NAMES: Record<Role, string> = { owner: "Owner", admin: "Admin", member: "Member", guest: "Guest" };
 const ALL: readonly Role[] = ["owner", "admin", "member", "guest"];
@@ -43,7 +49,7 @@ export const personName = (m: Pick<MemberRow, "name">): string => (m.name.trim()
 /** The page a link is to, as the confirmation names it. */
 const linkedPage = (l: WorkspaceLinkRow) => (l.title === null ? "a page no longer here" : `“${l.title.trim() === "" ? "Untitled" : l.title}”`);
 
-export function Members({ workspaceName, members, me, onSetRole, onRemove, createInvite, copy, links = [] }: MembersProps) {
+export function Members({ workspaceName, members, me, onSetRole, onRemove, createInvite, copy, links = [], seats }: MembersProps) {
   // The change being confirmed: a removal (role null), or a change to guest of someone with live links.
   const [pending, setPending] = useState<{ member: MemberRow; role: Role | null } | null>(null);
   // The links of theirs kept working, by id.
@@ -150,6 +156,16 @@ export function Members({ workspaceName, members, me, onSetRole, onRemove, creat
         />
       )}
       <h2>Invite someone</h2>
+      {/* Once a plan with a cap is known, one live element for both texts, so taking the last seat is announced. Nothing before the members arrive: one's own row is always among them. */}
+      {seats === undefined || seats.cap === null ? null : (
+        <p className="hint" role="status">
+          {members.length === 0
+            ? null
+            : seatsLeft(members, seats.cap) === 0
+              ? `${seats.plan} has no member seats left, so someone who takes a link as a member, admin or owner can't join until a seat is free. Guests take no seat.`
+              : `${seats.plan}: ${seatsLeft(members, seats.cap)} member ${seatsLeft(members, seats.cap) === 1 ? "seat" : "seats"} left. Guests take no seat.`}
+        </p>
+      )}
       <div className="invite">
         <label>
           Invite as{" "}

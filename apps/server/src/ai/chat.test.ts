@@ -10,7 +10,8 @@ import { CHAT_TOOLS } from "../agent/specs.ts";
 import { callerOf, createPage, createRow, getPage, previewRow, type ToolDeps } from "../agent/tools.ts";
 import { AI_OFF, buildApp } from "../app.ts";
 import { syncBodies } from "../imports/bodies.ts";
-import { createInvite, ensureWorkspace } from "../invites.ts";
+import { createInvite } from "../invites.ts";
+import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
@@ -132,7 +133,7 @@ beforeAll(async () => {
   bodies = syncBodies({ url: sync.url, secret: DEV_SECRET, timeoutMs: 10_000 });
   tools = { pool, bodies };
   app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, bodies, ai: { config, providerFor } });
-  await ensureWorkspace(pool, WS, "Acme");
+  await ensureWorkspaceOn(pool, WS, "Acme");
   owner = await signedIn("owner");
   member = await signedIn("member");
   guest = await signedIn("guest");

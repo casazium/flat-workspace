@@ -2,6 +2,7 @@ import { normalizeImportPath, openDrop, stripRoot } from "@workspace/import";
 import { storedBody } from "@workspace/sync/body";
 import { Readable } from "node:stream";
 import type pg from "pg";
+import { storageQuota } from "../plans/plans.ts";
 import { MAX_ATTACHMENT_BYTES } from "../attachments/attachments.ts";
 import type { FileStore, Received } from "../attachments/files.ts";
 import { mediaTypeOf, safeName } from "../attachments/kind.ts";
@@ -212,13 +213,15 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
       await db.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [job.workspaceId]);
       const stored = await db.query<{ bytes: string }>("SELECT app.workspace_attachment_bytes($1) + app.workspace_import_bytes($1, $2) AS bytes", [job.workspaceId, job.id]);
       let bytes = Number(stored.rows[0]!.bytes);
+      // The plan's quota (M7 PR 1); `quotaBytes` is Free's, as the server is set up.
+      const quota = await storageQuota(db, job.workspaceId, quotaBytes);
       for (const p of prepared) {
         if (p.received === null) {
           left.push({ path: p.write.path, what: "attachment", why: p.problem! });
           continue;
         }
         const known = await db.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 LIMIT 1", [job.workspaceId, p.received.hash]);
-        if (known.rows.length === 0 && bytes + p.received.size > quotaBytes) {
+        if (known.rows.length === 0 && bytes + p.received.size > quota) {
           left.push({ path: p.write.path, what: "attachment", why: "the workspace's storage is full" });
           continue;
         }

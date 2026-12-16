@@ -3,9 +3,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it } from "vitest";
 import type { FakeRows } from "../rows/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
-import { ApiError, type Account } from "./api.ts";
+import { ApiError, type Account, type PlanView } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { MEMBERS_PATH, Workspace } from "./Workspace.tsx";
+import { MEMBERS_PATH, PLAN_PATH, Workspace } from "./Workspace.tsx";
 
 /**
  * The members screen in the workspace (M2 PR 11a): who sees it, role changes and removals written on the device and
@@ -128,6 +128,87 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("shows the seats a Free plan has left, and the plan screen to owners from the sidebar (M7 PR 1)", async () => {
+    const { api, rows, go } = setup(as("owner"), "/");
+    api.plan = async () => ({
+      plan: "free",
+      name: "Free",
+      source: "free",
+      compedUntil: null,
+      limits: { memberCap: 3, fairUseMembers: null, storageBytes: 2 * 1024 ** 3, historyDays: 7, managedAi: false },
+      usage: { members: 2, guests: 1, storageBytes: 0 },
+      seatsLeft: 1,
+      historyKeptDays: 7,
+      over: [],
+    });
+    go(MEMBERS_PATH);
+    await others(rows);
+    // Ada and Bo are members; Gus, a guest, takes no seat.
+    expect((await screen.findByText(/seat left/)).textContent).toBe("Free: 1 member seat left. Guests take no seat.");
+    const link = within(sidebar()).getByRole("link", { name: "Billing" });
+    expect(link.getAttribute("href")).toBe(PLAN_PATH);
+    go(PLAN_PATH);
+    expect((await screen.findByText(/is on/)).textContent).toBe("Studio is on Free.");
+  });
+
+  it("drops a plan's answer that comes after a switch of workspace or a demotion, and asks nothing for a member", async () => {
+    const free: PlanView = {
+      plan: "free",
+      name: "Free",
+      source: "free",
+      compedUntil: null,
+      limits: { memberCap: 3, fairUseMembers: null, storageBytes: 2 * 1024 ** 3, historyDays: 7, managedAi: false },
+      usage: { members: 2, guests: 1, storageBytes: 0 },
+      seatsLeft: 1,
+      historyKeptDays: 7,
+      over: [],
+    };
+    const asked: Array<(view: PlanView) => void> = [];
+    const { api, rows } = setup(as("owner", [{ id: "w_2", name: "Lab", role: "admin" }]), MEMBERS_PATH);
+    // Set before the workspace has loaded, so Studio's question is the first.
+    api.plan = () => new Promise((resolve) => asked.push(resolve));
+    await others(rows);
+    await waitFor(() => expect(names()).toEqual(["Ada (you)", "Bo", "Gus"]));
+    expect(asked.length).toBeGreaterThan(0);
+    const before = asked.length;
+    fireEvent.change(within(sidebar()).getByRole("combobox", { name: "Workspace" }), { target: { value: "w_2" } });
+    await waitFor(() => expect(asked.length).toBeGreaterThan(before));
+    // Studio's answer, late: Lab says nothing of Studio's seats.
+    for (const resolve of asked.slice(0, before)) await act(async () => resolve(free));
+    expect(screen.queryByText(/seat/)).toBeNull();
+    // Lab's answer comes while its admin is made a member: nothing either, and nothing more is asked.
+    const lab = asked.length;
+    await setOwnRole(rows.latest(), "member", "w_2");
+    for (const resolve of asked.slice(before)) await act(async () => resolve(free));
+    expect(screen.queryByText(/seat/)).toBeNull();
+    expect(asked.length).toBe(lab);
+  });
+
+  it("shows an admin the Billing link and the seats, and no seats and no error when the plan can't be read", async () => {
+    const { api, rows, go } = setup(as("admin"), "/");
+    const plan = api.plan;
+    api.plan = async () => ({ ...(await plan()), plan: "starter", name: "Starter", limits: { memberCap: 10, fairUseMembers: null, storageBytes: 50 * 1024 ** 3, historyDays: 30, managedAi: true } });
+    go(MEMBERS_PATH);
+    await others(rows);
+    expect((await screen.findByText(/seats left/)).textContent).toBe("Starter: 8 member seats left. Guests take no seat.");
+    expect(within(sidebar()).getByRole("link", { name: "Billing" })).toBeTruthy();
+    cleanup();
+    const failing = setup(as("owner"), "/");
+    failing.api.plan = () => Promise.reject(new ApiError(0, "offline"));
+    failing.go(MEMBERS_PATH);
+    await others(failing.rows);
+    await waitFor(() => expect(names()).toEqual(["Ada (you)", "Bo", "Gus"]));
+    await act(async () => {});
+    expect(screen.queryByText(/seat/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers members no plan link and no plan screen", async () => {
+    setup(as("member"), PLAN_PATH);
+    expect((await screen.findByText(/see its plan/)).textContent).toBe("Only the workspace's owners and admins see its plan.");
+    expect(within(sidebar()).queryByRole("link", { name: "Billing" })).toBeNull();
+  });
+
   it("follows the role of the workspace that's open only, and drops the last workspace's members on a switch", async () => {
     const { rows } = setup(as("owner", [{ id: "w_2", name: "Lab", role: "member" }]));
     await others(rows);

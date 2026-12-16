@@ -6,7 +6,7 @@ The second part of M6: ask about the workspace in a panel beside the page, and a
 
 As in the [inline assist demo](m6-inline-assist.md#set-up). On the stand-in (`AI_STANDIN=on`), the words in your message decide what it does: `[[read]]` reads the open page and cites it, `[[append]]` proposes a line at its end, `[[replace]]` proposes new text for its first block, `[[row]]` proposes a row in the open database, `[[busy]]` is rate limited. Anything else is answered in capitals.
 
-Make a page **Plan** with a few lines and a database **Tasks**, and invite Mel as a member.
+Put the workspace on Team, as there. Make a page **Plan** with a few lines and a database **Tasks**, and invite Mel as a member.
 
 ## Script
 

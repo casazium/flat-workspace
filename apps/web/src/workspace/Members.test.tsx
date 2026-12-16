@@ -33,8 +33,8 @@ function setup(over: Partial<MembersProps> = {}, { clipboard = true } = {}) {
     ...over,
   };
   if (!clipboard) delete props.copy;
-  render(<Members {...props} />);
-  return { calls };
+  const view = render(<Members {...props} />);
+  return { calls, rerender: (more: Partial<MembersProps>) => view.rerender(<Members {...props} {...more} />) };
 }
 const list = () => screen.getByRole("list", { name: "Members" });
 const rowOf = (name: string) => within(list()).getAllByRole("listitem").find((li) => li.textContent?.startsWith(name))!;
@@ -190,5 +190,39 @@ describe("edge cases", () => {
     fireEvent.change(inviteRole(), { target: { value: "admin" } });
     expect(screen.queryByLabelText("Invite link")).toBeNull();
     expect(calls).toEqual(["invite member"]);
+  });
+});
+
+describe("edge cases: seats (M7 PR 1)", () => {
+  it("shows the member seats left, counting the members here and not guests", () => {
+    setup({ seats: { plan: "Starter", cap: 10 } });
+    expect(screen.getByText(/seats left/).textContent).toBe("Starter: 7 member seats left. Guests take no seat.");
+    cleanup();
+    setup({ seats: { plan: "Starter", cap: 4 } });
+    expect(screen.getByText(/seat left/).textContent).toBe("Starter: 1 member seat left. Guests take no seat.");
+  });
+
+  it("says a full workspace has no seats, and nothing about seats without a cap or a plan", () => {
+    setup({ seats: { plan: "Free", cap: 3 } });
+    expect(screen.getByRole("status").textContent).toMatch(/^Free has no member seats left/);
+    cleanup();
+    setup({ seats: { plan: "Team", cap: null } });
+    expect(screen.queryByText(/seat/)).toBeNull();
+    cleanup();
+    setup();
+    expect(screen.queryByText(/seat/)).toBeNull();
+  });
+
+  it("says nothing of seats before the members have arrived, and announces taking the last one in the same place", () => {
+    const view = setup({ seats: { plan: "Free", cap: 3 }, members: [] });
+    expect(screen.queryByText(/seat/)).toBeNull();
+    const status = screen.getByRole("status");
+    const one = PEOPLE.filter((p) => p.role !== "guest").slice(0, 2);
+    view.rerender({ members: one });
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status.textContent).toBe("Free: 1 member seat left. Guests take no seat.");
+    view.rerender({ members: PEOPLE });
+    expect(screen.getByRole("status")).toBe(status);
+    expect(status.textContent).toMatch(/^Free has no member seats left/);
   });
 });

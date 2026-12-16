@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, AiStatus, ChatLine, ChatRequest } from "./api.ts";
 import type { FakeRows } from "../rows/testing.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { AI_PATH, Workspace } from "./Workspace.tsx";
+import { AI_PATH, PLAN_PATH, Workspace } from "./Workspace.tsx";
 
 /** Chat in the workspace (M6 PR 2c): the Chat button, the panel beside the page or over it on a phone, and AI notices. */
 let narrow = false;
@@ -83,6 +83,17 @@ describe("positive", () => {
     expect(screen.getByRole("region", { name: "AI" })).toBeTruthy();
     fireEvent.click(item.closest("button")!);
     expect(visited).toEqual([AI_PATH]);
+  });
+
+  it("lists a notice about the plan apart from AI's, and opens the plan screen from it (M7 PR 1)", async () => {
+    const { device, visited } = await setup(as("owner"), "/inbox");
+    act(() => device.put("notification", { id: "n_ai", workspace_id: "w_1", page_id: null, kind: "ai_limit", thread_id: null, block_id: null, actor_id: null, excerpt: "80", created_at: "2026-12-12T10:00:00Z", read_at: null }));
+    act(() => device.put("notification", { id: "n_plan", workspace_id: "w_1", page_id: null, kind: "plan", thread_id: null, block_id: null, actor_id: null, excerpt: "history:2027-04-10:7", created_at: "2026-12-12T11:00:00Z", read_at: null }));
+    const item = await screen.findByText(/Page history older than 7 days will be deleted on April 10, 2027/);
+    expect(within(screen.getByRole("region", { name: "Plan" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(screen.getByRole("region", { name: "AI" })).getAllByRole("listitem")).toHaveLength(1);
+    fireEvent.click(item.closest("button")!);
+    expect(visited).toEqual([PLAN_PATH]);
   });
 });
 

@@ -1,6 +1,6 @@
 import type { PageStatus } from "@workspace/sync/client";
 import * as Y from "yjs";
-import { ApiError, type Account, type Activity, type ActivityWho, type AiStatus, type Api, type Me, type NewToken, type Page, type SearchAnswer, type TemplateCopyRequest, type Tokens } from "./api.ts";
+import { ApiError, type Account, type Activity, type ActivityWho, type AiStatus, type Api, type Me, type NewToken, type Page, type PlanView, type SearchAnswer, type TemplateCopyRequest, type Tokens } from "./api.ts";
 import type { Connect, PageConnection } from "./connection.ts";
 import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
 
@@ -150,6 +150,21 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     // AI is off in the fake server until a test says otherwise (M6 PR 1).
     aiStatus: () => scoped((): AiStatus => ({ available: false, reason: "off", where: null, privateAsked: false, privateAllowed: false, mcpEnabled: false })),
     setAiPrivate: (allowed: boolean) => scoped(() => void calls.push(`ai private ${allowed}`)),
+    // Comped Team, with no member cap, until a test says otherwise (M7 PR 1).
+    plan: () =>
+      scoped(
+        (): PlanView => ({
+          plan: "team",
+          name: "Team",
+          source: "comped",
+          compedUntil: "2028-01-01T00:00:00.000Z",
+          limits: { memberCap: null, fairUseMembers: 100, storageBytes: 250 * 1024 ** 3, historyDays: 365, managedAi: true },
+          usage: { members: 1, guests: 0, storageBytes: 0 },
+          seatsLeft: null,
+          historyKeptDays: 365,
+          over: [],
+        }),
+      ),
     // No tokens, and MCP off, until a test says otherwise (M6 PR 3a).
     tokens: () => scoped((): Tokens => ({ mcpEnabled: false, mine: [], everyone: null })),
     makeToken: (input: NewToken) => scoped(() => void calls.push(`make token ${input.name}`)).then(() => refuse(403, "MCP is off in this workspace")),

@@ -78,6 +78,7 @@ describe("positive", () => {
       "page_text_changed",
       "page_text_due",
       "page_words",
+      "plan_notice",
       "profile",
       "property_conflicts",
       "relation_edge",
@@ -86,6 +87,8 @@ describe("positive", () => {
       "template_request",
       "workspace",
       "workspace_member",
+      "workspace_plan",
+      "workspace_plan_change",
       "write_ledger",
     ]);
     expect(await tables("auth")).toEqual(["account", "rate_limit", "session", "user", "verification"]);

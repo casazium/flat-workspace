@@ -21,6 +21,7 @@ import { refreshMissingGraphStatus } from "./graph-status.ts";
 import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
 import { syncBodies } from "./imports/bodies.ts";
 import { pruneHistory } from "@workspace/sync/history";
+import { endComps, planNotices } from "./plans/plans.ts";
 import { pruneLedger } from "./upload/apply.ts";
 import { pruneNotifications } from "./upload/notifications.ts";
 import { join } from "node:path";
@@ -111,11 +112,25 @@ const prune = () =>
       (n) => n > 0 && console.log(`server: deleted ${n} old notifications`),
       (error: unknown) => console.error("server: deleting old notifications failed", error),
     ),
-    // Versions of pages past the days they are kept (HISTORY_DAYS on the page service).
-    pruneHistory(pool).then(
-      (n) => n > 0 && console.log(`server: deleted ${n} expired page versions`),
-      (error: unknown) => console.error("server: deleting expired page versions failed", error),
-    ),
+    // Plans (M7 PR 1; decision 0088), in order: comps that ended are recorded, so history is held from their end; owners
+    // and admins are told of limits passed and of versions going within 14 days; then versions older than their
+    // workspace's plan keeps, held 90 days after a plan drops, are deleted.
+    // Each step runs whether or not the one before failed: a failed notice never keeps versions past their time.
+    endComps(pool)
+      .then(
+        (n) => n > 0 && console.log(`server: ${n} comped plans ended`),
+        (error: unknown) => console.error("server: ending comped plans failed", error),
+      )
+      .then(() => planNotices(pool, { freeStorageBytes: config.storageQuotaBytes, mail: notificationMail, publicUrl: config.publicUrl }))
+      .then(
+        (n) => n.told + n.cleared + n.failed > 0 && console.log(`server: plan notices: ${n.told} sent (${n.mailed} emails), ${n.cleared} cleared, ${n.failed} workspaces failed`),
+        (error: unknown) => console.error("server: plan notices failed", error),
+      )
+      .then(() => pruneHistory(pool))
+      .then(
+        (n) => n > 0 && console.log(`server: deleted ${n} expired page versions`),
+        (error: unknown) => console.error("server: deleting expired page versions failed", error),
+      ),
     // Files no attachment names any more (their pages were deleted for good) and abandoned uploads, a day after.
     files.sweep((workspaceId, hash) => fileUsed(pool, workspaceId, hash), 24 * 60 * 60 * 1000).then(
       (n) => n > 0 && console.log(`server: deleted ${n} unused attachment files`),

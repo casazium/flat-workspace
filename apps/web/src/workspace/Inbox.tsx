@@ -1,4 +1,5 @@
 import type { Elsewhere, Notification } from "../rows/notifications.ts";
+import { dayText } from "./PlanScreen.tsx";
 import type { Target } from "./target.ts";
 
 /**
@@ -16,7 +17,7 @@ export type InboxProps = {
   onElsewhere: (what: "email" | "slack", on: boolean) => void;
 };
 
-const WHAT: Record<Exclude<Notification["kind"], "ai_limit">, string> = {
+const WHAT: Record<Exclude<Notification["kind"], "ai_limit" | "plan">, string> = {
   mention: "mentioned you in the page",
   comment_mention: "mentioned you in a comment",
   reply: "replied in a thread you're in",
@@ -25,8 +26,33 @@ const WHAT: Record<Exclude<Notification["kind"], "ai_limit">, string> = {
 /** What a notice about the workspace's AI says, by its level. */
 export const aiLimitText = (excerpt: string) =>
   excerpt === "100" ? "AI use reached this month's limit: AI stops until next month, or until the limit is raised." : "AI use reached 80% of this month's limit.";
-/** The group notices about AI are listed under. */
-const AI_GROUP = "AI";
+/** The groups notices about the workspace are listed under, by kind: they have no page. */
+const GROUPS: Readonly<Record<string, string>> = { ai_limit: "AI", plan: "Plan" };
+
+/**
+ * What a notice about the workspace's plan says (M7 PR 1), from its excerpt: `history:<day>:<days>`, `members:<n>:<cap>`,
+ * `fair_use:<n>:<limit>`, `storage:<plan>` or `ai:<plan>`. One it can't read still says where to look.
+ */
+export function planNoticeText(excerpt: string): string {
+  const [what, a = "", b = ""] = excerpt.split(":");
+  const whole = (text: string) => /^\d+$/.test(text);
+  // Every part a notice's words need is there.
+  const readable = what === "history" ? /^\d{4}-\d{2}-\d{2}$/.test(a) && whole(b) : what === "members" || what === "fair_use" ? whole(a) && whole(b) : true;
+  switch (readable ? what : "") {
+    case "history":
+      return `Page history older than ${b} days will be deleted on ${dayText(`${a}T00:00:00Z`)}, as the plan now keeps. Change the plan before then to keep it.`;
+    case "members":
+      return `The workspace has ${a} members, more than its plan's ${b}: nobody else can join as a member until there are fewer, or the plan changes.`;
+    case "fair_use":
+      return `The workspace has ${a} members, more than its plan's fair use of ${b}: a workspace this size moves to Business.`;
+    case "storage":
+      return "The workspace stores more than its plan allows: uploads and imports are refused until files are removed or the plan changes.";
+    case "ai":
+      return "The workspace's plan has no managed AI, so AI has stopped: set the workspace's own key or endpoint, or change the plan.";
+    default:
+      return "Something about the workspace's plan needs a look.";
+  }
+}
 
 const when = (at: string) => {
   const date = new Date(at);
@@ -41,8 +67,10 @@ export const placeOf = (n: Pick<Notification, "threadId" | "blockId">): Target |
 export function byPage(notifications: readonly Notification[]): Array<{ pageId: string | null; title: string; items: Notification[] }> {
   const groups = new Map<string | null, { pageId: string | null; title: string; items: Notification[] }>();
   for (const n of notifications) {
-    const group = groups.get(n.pageId);
-    if (group === undefined) groups.set(n.pageId, { pageId: n.pageId, title: n.pageId === null ? AI_GROUP : n.title.trim() === "" ? "Untitled" : n.title, items: [n] });
+    // Notices about the workspace have no page: each kind is a group of its own.
+    const key = n.pageId ?? `:${n.kind}`;
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, { pageId: n.pageId, title: n.pageId === null ? (GROUPS[n.kind] ?? "Workspace") : n.title.trim() === "" ? "Untitled" : n.title, items: [n] });
     else group.items.push(n);
   }
   return [...groups.values()];
@@ -73,7 +101,7 @@ export function Inbox({ notifications, nameOf, onOpen, onMark, elsewhere, onElse
       )}
       {notifications.length === 0 ? <p className="empty">Nothing here yet. You'll see it here when someone mentions you, replies to you, or comments on a page you made.</p> : null}
       {byPage(notifications).map((group) => (
-        <section key={group.pageId ?? ""} aria-label={group.title}>
+        <section key={group.pageId ?? `:${group.title}`} aria-label={group.title}>
           <h2>{group.title}</h2>
           <ul>
             {group.items.map((n) => {
@@ -82,10 +110,10 @@ export function Inbox({ notifications, nameOf, onOpen, onMark, elsewhere, onElse
               return (
                 <li key={n.id} className={n.read ? "notification" : "notification unread"}>
                   <button type="button" className="open" onClick={() => onOpen(n)}>
-                    {n.kind === "ai_limit" ? (
+                    {n.kind === "ai_limit" || n.kind === "plan" ? (
                       <span className="what">
                         {n.read ? null : <span className="dot">Unread: </span>}
-                        {aiLimitText(n.excerpt)} <time dateTime={n.createdAt}>{when(n.createdAt)}</time>
+                        {n.kind === "plan" ? planNoticeText(n.excerpt) : aiLimitText(n.excerpt)} <time dateTime={n.createdAt}>{when(n.createdAt)}</time>
                       </span>
                     ) : (
                       <>

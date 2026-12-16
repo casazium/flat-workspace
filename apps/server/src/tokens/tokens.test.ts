@@ -4,7 +4,8 @@ import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../app.ts";
-import { createInvite, ensureWorkspace } from "../invites.ts";
+import { createInvite } from "../invites.ts";
+import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import {
   bearerOf,
@@ -76,8 +77,8 @@ const who = (p: Person, role: "owner" | "admin" | "member" | "guest" = "member")
 
 beforeAll(async () => {
   app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail });
-  await ensureWorkspace(pool, WS, "Acme");
-  await ensureWorkspace(pool, OTHER, "Other");
+  await ensureWorkspaceOn(pool, WS, "Acme");
+  await ensureWorkspaceOn(pool, OTHER, "Other");
   owner = await signedIn("owner");
   admin = await signedIn("admin");
   member = await signedIn("member");
