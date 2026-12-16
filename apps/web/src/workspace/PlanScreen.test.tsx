@@ -42,7 +42,7 @@ describe("positive", () => {
   it("shows the plan, its comp's end, and what the workspace uses of each limit", async () => {
     show(VIEW);
     expect((await screen.findByText(/is on/)).textContent).toBe("Studio is on Starter, free through February 2, 2028. After that it moves to Free, with nothing deleted.");
-    expect(screen.getByRole("heading").textContent).toBe("Billing");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Billing for Studio");
     expect(await details()).toEqual({
       Members: "4 of 10 (6 seats left)",
       Guests: "2, with no limit on any plan",
@@ -78,6 +78,8 @@ describe("negative", () => {
   it("says the plan needs a connection offline, and what went wrong otherwise", async () => {
     show(new ApiError(0, "offline"));
     expect((await screen.findByRole("alert")).textContent).toBe("Seeing the plan needs a connection. Try again once you're online.");
+    // The screen keeps its heading when the plan can't be read.
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Billing for Studio");
     cleanup();
     show(new ApiError(403, "only owners and admins see the workspace's plan"));
     expect((await screen.findByRole("alert")).textContent).toBe("Seeing the plan didn't work: only owners and admins see the workspace's plan");
