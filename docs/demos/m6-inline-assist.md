@@ -6,7 +6,7 @@ The first part of M6: AI that rewrites, shortens, fixes, summarizes, translates 
 
 As in the [M2 demo](m2-sync.md#set-up). For real answers, start the server with `AI_ANTHROPIC_KEY` set ([sign-in.md](../deploy/sign-in.md#ai)). Without one, start it with `AI_STANDIN=on` (development only): it answers with your selection in capitals, a few letters at a time, and `[[slow]]` in the selection slows it down. To try a workspace's own key, set `AI_KEY_KEY` too (`openssl rand -base64 32`).
 
-Make a page **Plan** with a few lines, and invite Mel as a member.
+Free has no managed AI (M7 PR 1), so put the workspace on Team first: `pnpm --filter @workspace/server admin plan <workspace> team`. Make a page **Plan** with a few lines, and invite Mel as a member.
 
 ## Script
 

@@ -3,7 +3,8 @@ import { DEV_SECRET } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp, GOOGLE_RETURN } from "./app.ts";
-import { createInvite, ensureWorkspace } from "./invites.ts";
+import { createInvite } from "./invites.ts";
+import { ensureWorkspaceOn } from "./plans/testing.ts";
 import { INVITE_REQUIRED } from "./better-auth.ts";
 import { memoryTransport } from "./mail.ts";
 
@@ -23,7 +24,7 @@ let off: FastifyInstance;
 beforeAll(async () => {
   app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, google: GOOGLE });
   off = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail: null });
-  await ensureWorkspace(pool, "w_g", "Gee");
+  await ensureWorkspaceOn(pool, "w_g", "Gee");
 });
 afterAll(async () => {
   await app.close();

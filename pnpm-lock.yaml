@@ -126,6 +126,9 @@ importers:
       '@workspace/notify':
         specifier: workspace:*
         version: link:../../packages/notify
+      '@workspace/schema':
+        specifier: workspace:*
+        version: link:../../packages/schema
       '@workspace/tokens':
         specifier: workspace:*
         version: link:../../packages/tokens

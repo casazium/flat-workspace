@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, networkSwitch, newContext, newWorkspace, signIn, openSidebar } from "./helpers.ts";
+import { closeContexts, networkSwitch, newContext, newEmail, newWorkspace, signIn, signInWithCode, openSidebar } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -94,6 +94,30 @@ test.describe("negative", () => {
 });
 
 test.describe("edge cases", () => {
+  test("on Free, the third member joins, the fourth is told the plan is full, and the owner sees why on the plan screen (M7 PR 1)", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner", "free");
+    const owner = await signIn(browser, invite, "Olu");
+    const link = await inviteFrom(owner.page, "member");
+    await expect(owner.page.getByText("Free: 2 member seats left. Guests take no seat.")).toBeVisible({ timeout: 30_000 });
+    await signIn(browser, link, "Grace");
+    await signIn(browser, await inviteFrom(owner.page, "member"), "Hal");
+    await expect(membersList(owner.page)).toContainText("Hal", { timeout: 30_000 });
+    await expect(owner.page.getByText(/^Free has no member seats left/)).toBeVisible({ timeout: 30_000 });
+    // A link still works for a guest, and refuses a fourth member with the reason.
+    const ivy = await (await newContext(browser)).newPage();
+    await ivy.goto(await inviteFrom(owner.page, "member"));
+    await signInWithCode(ivy, newEmail("Ivy"));
+    await ivy.getByLabel("Your name").fill("Ivy");
+    await ivy.getByRole("button", { name: "Join" }).click();
+    await expect(ivy.getByRole("alert")).toContainText("this workspace is on Free, which allows 3 members, and it has 3");
+    await signIn(browser, await inviteFrom(owner.page, "guest"), "Gus");
+    await expect(membersList(owner.page)).toContainText("Gus", { timeout: 30_000 });
+    await expect(membersList(owner.page)).not.toContainText("Ivy");
+    await (await openSidebar(owner.page)).getByRole("link", { name: "Billing" }).click();
+    await expect(owner.page.getByText("E2E Studio is on Free.")).toBeVisible();
+    await expect(owner.page.getByRole("definition").first()).toHaveText("3 of 3 (no seats left)");
+  });
+
   test("removing someone takes the workspace away from their open app", async ({ browser }) => {
     const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");

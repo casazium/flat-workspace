@@ -3,6 +3,7 @@ import { loadPageAccess } from "@workspace/db/access";
 import { checkReport, folderDatabases, LIMITS, readingsFor, type CheckReport, type ImportBundle, type ImportDatabase, type ImportReport, type ReadingKey } from "@workspace/import";
 import { randomBytes } from "node:crypto";
 import type pg from "pg";
+import { storageQuota } from "../plans/plans.ts";
 import { databaseRefusal, defaultChoice, NO_EARLIER, type Choices, type ColumnChoice, type DatabaseChoice, type Earlier, type Left, type Made } from "./plan.ts";
 
 /**
@@ -200,7 +201,9 @@ export async function declareFile(pool: pg.Pool, job: Job, path: string, size: n
     const { files, bytes, stored } = totals.rows[0]!;
     if (files >= LIMITS.files) throw new ImportError(413, `an import holds at most ${LIMITS.files} files`);
     if (Number(bytes) + size > LIMITS.totalBytes) throw new ImportError(413, `an import holds at most ${LIMITS.totalBytes} bytes`);
-    if (Number(stored) + size > quotaBytes) throw new ImportError(413, `this workspace's storage is full: it holds ${Number(stored)} of ${quotaBytes} bytes`);
+    // The plan's quota (M7 PR 1); `quotaBytes` is Free's, as the server is set up.
+    const quota = await storageQuota(client, job.workspaceId, quotaBytes);
+    if (Number(stored) + size > quota) throw new ImportError(413, `this workspace's storage is full: it holds ${Number(stored)} of ${quota} bytes`);
     await client.query("INSERT INTO app.import_file (job_id, path, size) VALUES ($1, $2, $3)", [job.id, path, size]);
     await client.query("UPDATE app.import_job SET updated_at = now() WHERE id = $1", [job.id]);
     await client.query("COMMIT");

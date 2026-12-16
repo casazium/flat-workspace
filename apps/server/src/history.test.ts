@@ -91,8 +91,9 @@ type Keep = { doc?: object; raw?: Buffer; title?: string | null; kind?: string; 
 /** A version of the page, as the page service keeps them. Returns its id. */
 async function keep(page: string, { doc = body("old"), raw, title = "Then", kind = "edits", authors = [], minutesAgo = 60, expired = false, note = null }: Keep = {}): Promise<string> {
   const { rows } = await pool.query<{ id: string }>(
-    `INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, title, kind, authors, expires_at, note)
-     VALUES ($1, now() - make_interval(mins => $2), $3, $4, $5, $6, now() + CASE WHEN $7 THEN interval '-1 second' ELSE interval '1 day' END, $8) RETURNING id`,
+    // Expired: older than the seven days Free keeps, which a workspace without a plan is on.
+    `INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, title, kind, authors, note)
+     VALUES ($1, now() - CASE WHEN $7 THEN interval '7 days 1 minute' ELSE make_interval(mins => $2) END, $3, $4, $5, $6, $8) RETURNING id`,
     [page, minutesAgo, raw ?? bytes(doc), title, kind, authors, expired, note === null ? null : JSON.stringify(note)],
   );
   return rows[0]!.id;

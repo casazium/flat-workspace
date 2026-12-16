@@ -5,7 +5,8 @@ import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ACTIVITY_PAGE, listActivity, type ActivityView } from "../agent/activity.ts";
 import { buildApp } from "../app.ts";
-import { createInvite, ensureWorkspace } from "../invites.ts";
+import { createInvite } from "../invites.ts";
+import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 
 /**
@@ -96,8 +97,8 @@ const all = async (person: Person, who: "mine" | "everyone") => {
 
 beforeAll(async () => {
   app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail });
-  await ensureWorkspace(pool, WS, "Acme");
-  await ensureWorkspace(pool, OTHER, "Other");
+  await ensureWorkspaceOn(pool, WS, "Acme");
+  await ensureWorkspaceOn(pool, OTHER, "Other");
   owner = await signedIn("owner");
   admin = await signedIn("admin");
   member = await signedIn("member");

@@ -1,4 +1,5 @@
 import { decodeDoc, yDocToDoc } from "@workspace/editor";
+import { PLAN_LIMITS } from "@workspace/schema/plans";
 import type { AgentNote } from "@workspace/tokens";
 import type pg from "pg";
 import * as Y from "yjs";
@@ -13,9 +14,14 @@ import { isValid, repair } from "./repair.ts";
  * snapshot says whether a version holds it, and one left alone that long is kept before newer edits replace it.
  */
 export const HISTORY_INTERVAL_MS = 10 * 60 * 1000;
-/** How long versions are kept, unless the service is told otherwise (HISTORY_DAYS). */
-export const HISTORY_DAYS = 30;
-export const RETENTION_MS = HISTORY_DAYS * 24 * 60 * 60 * 1000;
+/**
+ * How long versions are kept depends on the workspace's plan, and is worked out when they are read and pruned, from
+ * the log of its plan changes (`app.workspace_history_days`, migration 0035; decision 0088): the longest history the
+ * workspace has had on any day in the last 90. Nothing about it is stamped on a version when it is kept.
+ */
+const FREE_DAYS = PLAN_LIMITS.free.historyDays;
+/** SQL: the oldest a version of page `p` (a row of app.page) may be at `$at` and still be kept. */
+const cutoff = (at: string) => `${at}::timestamptz - make_interval(days => app.workspace_history_days(p.workspace_id, ${at}::timestamptz, ${FREE_DAYS}))`;
 
 /**
  * `edits`: kept while people were editing. `agent`: the page just after an agent changed it (M6 PR 2b). Others: the
@@ -27,12 +33,12 @@ export type VersionKind = "edits" | "restore" | "import" | "repair" | "agent";
  * before each change, with the page after it kept too (keepAgentVersion).
  */
 export type Before = { kind: "restore" | "import"; snapshot: Uint8Array } | { kind: "agent"; snapshot: Uint8Array; agent: AgentNote };
-export type KeepOptions = { historyIntervalMs?: number | undefined; retentionMs?: number | undefined };
+export type KeepOptions = { historyIntervalMs?: number | undefined };
 
 type Queryable = Pick<pg.ClientBase, "query">;
 
-const INSERT = `INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, kind, title, authors, note, expires_at)
-  VALUES ($1, COALESCE($2::timestamptz, clock_timestamp()), $3, $4, $5, $6, $7, clock_timestamp() + make_interval(secs => $8::double precision / 1000))
+const INSERT = `INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, kind, title, authors, note)
+  VALUES ($1, COALESCE($2::timestamptz, clock_timestamp()), $3, $4, $5, $6, $7)
   ON CONFLICT (page_id, taken_at) DO NOTHING`;
 
 type Body = { title: string; unkept: string[] | null; unkept_title: string | null; compacted_at: string; settled: boolean; authors: string[]; last_seq: string; changed: boolean };
@@ -58,16 +64,16 @@ const union = (a: readonly string[], b: readonly string[]) => [...new Set([...a,
  * Keeps `snapshot` as a version. If the stored snapshot was left alone for the interval without being in one, that is
  * kept first, dated when it was stored. The caller holds the body's row FOR UPDATE, and stores nothing in between.
  */
-export async function keepVersion(db: Queryable, pageId: string, kind: VersionKind, snapshot: Uint8Array, { historyIntervalMs = HISTORY_INTERVAL_MS, retentionMs = RETENTION_MS }: KeepOptions = {}, note: object | null = null): Promise<void> {
+export async function keepVersion(db: Queryable, pageId: string, kind: VersionKind, snapshot: Uint8Array, { historyIntervalMs = HISTORY_INTERVAL_MS }: KeepOptions = {}, note: object | null = null): Promise<void> {
   const body = await standing(db, pageId, historyIntervalMs);
   let carried = body.unkept ?? [];
   // With nothing written since, the new version is that same text, so one will do.
   if (body.unkept !== null && body.settled && body.changed) {
     const stored = await db.query<{ snapshot: Buffer }>("SELECT snapshot FROM page_bodies.page_body WHERE page_id = $1", [pageId]);
-    await db.query(INSERT, [pageId, body.compacted_at, stored.rows[0]!.snapshot, "edits", body.unkept_title, carried, null, retentionMs]);
+    await db.query(INSERT, [pageId, body.compacted_at, stored.rows[0]!.snapshot, "edits", body.unkept_title, carried, null]);
     carried = [];
   }
-  await db.query(INSERT, [pageId, null, snapshot, kind, body.title, union(carried, body.authors), note === null ? null : JSON.stringify(note), retentionMs]);
+  await db.query(INSERT, [pageId, null, snapshot, kind, body.title, union(carried, body.authors), note === null ? null : JSON.stringify(note)]);
   await db.query("UPDATE page_bodies.page_body SET unkept_authors = NULL, unkept_title = NULL, credited_seq = $2 WHERE page_id = $1", [pageId, body.last_seq]);
 }
 
@@ -91,22 +97,21 @@ export async function keepAgentAfter(
   seq: number,
   author: string | null,
   agent: AgentNote,
-  { historyIntervalMs = HISTORY_INTERVAL_MS, retentionMs = RETENTION_MS }: KeepOptions = {},
+  { historyIntervalMs = HISTORY_INTERVAL_MS }: KeepOptions = {},
 ): Promise<void> {
   const authors = author === null ? [] : [author];
   const updated = await db.query(
     `UPDATE page_bodies.page_history h SET snapshot = $2, taken_at = clock_timestamp(), title = p.title,
-            authors = ARRAY(SELECT DISTINCT a FROM unnest(h.authors || $3::text[]) a ORDER BY 1),
-            expires_at = clock_timestamp() + make_interval(secs => $7::double precision / 1000)
+            authors = ARRAY(SELECT DISTINCT a FROM unnest(h.authors || $3::text[]) a ORDER BY 1)
        FROM app.page p
       WHERE p.id = $1 AND h.page_id = $1 AND h.kind = 'agent' AND h.note ->> 'via' = $4 AND h.note ->> 'key' = $5 AND h.authors = $3::text[]
         AND h.taken_at > clock_timestamp() - make_interval(secs => $6::double precision / 1000)
         AND h.taken_at = (SELECT max(taken_at) FROM page_bodies.page_history WHERE page_id = $1)`,
-    [pageId, after, authors, agent.via, agent.key, historyIntervalMs, retentionMs],
+    [pageId, after, authors, agent.via, agent.key, historyIntervalMs],
   );
   if (updated.rowCount === 0) {
     const title = await db.query<{ title: string }>("SELECT title FROM app.page WHERE id = $1", [pageId]);
-    await db.query(INSERT, [pageId, null, after, "agent", title.rows[0]?.title ?? null, authors, JSON.stringify(agent), retentionMs]);
+    await db.query(INSERT, [pageId, null, after, "agent", title.rows[0]?.title ?? null, authors, JSON.stringify(agent)]);
   }
   // Everything up to the agent's change is in a version now.
   await db.query("UPDATE page_bodies.page_body SET unkept_authors = NULL, unkept_title = NULL, credited_seq = GREATEST(credited_seq, $2) WHERE page_id = $1", [pageId, seq]);
@@ -120,9 +125,14 @@ export async function leaveUnkept(db: Queryable, pageId: string): Promise<void> 
   await db.query("UPDATE page_bodies.page_body SET unkept_authors = $2, unkept_title = $3, credited_seq = $4 WHERE page_id = $1", [pageId, union(body.unkept ?? [], body.authors), body.title, body.last_seq]);
 }
 
-/** Deletes expired versions. Returns how many went. */
-export async function pruneHistory(pool: Queryable): Promise<number> {
-  const res = await pool.query("DELETE FROM page_bodies.page_history WHERE expires_at <= clock_timestamp()");
+/** Deletes versions older than their workspaces keep at `now`. Returns how many went. */
+export async function pruneHistory(pool: Queryable, now: Date = new Date()): Promise<number> {
+  const res = await pool.query(
+    `WITH w AS (SELECT id AS workspace_id, $1::timestamptz - make_interval(days => app.workspace_history_days(id, $1::timestamptz, ${FREE_DAYS})) AS oldest FROM app.workspace)
+     DELETE FROM page_bodies.page_history h USING app.page p, w
+      WHERE p.id = h.page_id AND w.workspace_id = p.workspace_id AND h.taken_at < w.oldest`,
+    [now],
+  );
   return res.rowCount ?? 0;
 }
 
@@ -139,9 +149,10 @@ const versionOf = (r: VersionRow): Version => ({ id: r.id, takenAt: r.taken_at, 
 /** A page's versions, newest first, after the one named `after` if given. */
 export async function listVersions(pool: Queryable, pageId: string, { after = null, limit }: { after?: string | null; limit: number }): Promise<Version[]> {
   const { rows } = await pool.query<VersionRow>(
-    `SELECT id, taken_at, kind, title, authors, note FROM page_bodies.page_history
-     WHERE page_id = $1 AND expires_at > clock_timestamp() AND ($2::text IS NULL OR taken_at < (SELECT taken_at FROM page_bodies.page_history WHERE page_id = $1 AND id = $2))
-     ORDER BY taken_at DESC LIMIT $3`,
+    `SELECT h.id, h.taken_at, h.kind, h.title, h.authors, h.note FROM page_bodies.page_history h JOIN app.page p ON p.id = h.page_id
+     WHERE h.page_id = $1 AND h.taken_at >= ${cutoff("clock_timestamp()")}
+       AND ($2::text IS NULL OR h.taken_at < (SELECT taken_at FROM page_bodies.page_history WHERE page_id = $1 AND id = $2))
+     ORDER BY h.taken_at DESC LIMIT $3`,
     [pageId, after, limit],
   );
   return rows.map(versionOf);
@@ -149,7 +160,8 @@ export async function listVersions(pool: Queryable, pageId: string, { after = nu
 
 /** One of the page's versions, with its body as stored; null if the page has no such version, or it has expired. */
 export async function readVersion(pool: Queryable, pageId: string, id: string): Promise<(Version & { snapshot: Uint8Array }) | null> {
-  const { rows } = await pool.query<VersionRow & { snapshot: Buffer }>("SELECT id, taken_at, kind, title, authors, note, snapshot FROM page_bodies.page_history WHERE page_id = $1 AND id = $2 AND expires_at > clock_timestamp()", [pageId, id]);
+  const { rows } = await pool.query<VersionRow & { snapshot: Buffer }>(`SELECT h.id, h.taken_at, h.kind, h.title, h.authors, h.note, h.snapshot FROM page_bodies.page_history h JOIN app.page p ON p.id = h.page_id
+     WHERE h.page_id = $1 AND h.id = $2 AND h.taken_at >= ${cutoff("clock_timestamp()")}`, [pageId, id]);
   const row = rows[0];
   return row === undefined ? null : { ...versionOf(row), snapshot: new Uint8Array(row.snapshot) };
 }

@@ -44,11 +44,12 @@ After bulk writes to databases (more than 1,000 rows, such as an import), the se
 
 ```bash
 docker compose exec server node apps/server/src/admin/bin.ts invite w_acme "Acme Studio" --days 30 --role owner
+docker compose exec server node apps/server/src/admin/bin.ts plan w_acme team
 docker compose exec sync node apps/sync/src/seed/bin.ts w_acme
 docker compose exec server node apps/server/src/admin/bin.ts seed-database w_acme
 ```
 
-The first command creates the workspace and prints an invite link; the other two add demo pages and two demo databases ([decision 0055](../../docs/decisions/0055-staging-demo-databases.md)). Send the link privately: anyone who has it can join that workspace until it expires. Use `--role admin` or `--role member` for invites after the first owner's.
+The first command creates the workspace and prints an invite link. The second comps it as Team for 12 months, since a new workspace is on Free (3 members, no managed AI). The other two add demo pages and two demo databases ([decision 0055](../../docs/decisions/0055-staging-demo-databases.md)). Send the link privately: anyone who has it can join that workspace until it expires. Use `--role admin` or `--role member` for invites after the first owner's.
 
 Joining signs in with a code mailed by Postmark, or with Google. Set up at least one first, as [sign-in.md](../sign-in.md) says: Postmark's `POSTMARK_SERVER_TOKEN` and `MAIL_FROM`, Google's `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, all in `.env`. With neither, nobody can sign in.
 
@@ -89,11 +90,13 @@ A host first set up in M1, where partners joined by invite link without an accou
 
 ## Uploaded files
 
-Images and files people add to pages (M4 PR 1; [decision 0060](../../docs/decisions/0060-attachments.md)) are kept on the `attachments` volume, named by their SHA-256 under a folder per workspace; Postgres records which page each belongs to. Back the volume up with the database: restoring one without the other leaves pages showing "Image unavailable", or files nothing uses, which the server's daily sweep deletes a day later. `WORKSPACE_STORAGE_GB` sets what each workspace may store (2 unless set).
+Images and files people add to pages (M4 PR 1; [decision 0060](../../docs/decisions/0060-attachments.md)) are kept on the `attachments` volume, named by their SHA-256 under a folder per workspace; Postgres records which page each belongs to. Back the volume up with the database: restoring one without the other leaves pages showing "Image unavailable", or files nothing uses, which the server's daily sweep deletes a day later. `WORKSPACE_STORAGE_GB` sets what a workspace on Free may store (2 unless set); the other plans' quotas are their own ([decision 0088](../../docs/decisions/0088-plans-and-limits.md)).
 
 Link cards get their page's title from the server, which reads the linked page once when the card is made (M1b PR 3; [decision 0074](../../docs/decisions/0074-link-previews.md)). That is the one thing that makes the server contact other sites because a member asked. `LINK_PREVIEWS=off` turns it off; cards then show the site's name and their address. Any value but `on` or `off` (in any case) stops the server at start. The server only connects to public addresses, but it's still worth keeping the server's container off any private network it doesn't need.
 
-Old versions of pages are kept in Postgres for 30 days ([decision 0068](../../docs/decisions/0068-page-history.md)). `HISTORY_DAYS` sets another number, for versions kept from then on.
+Old versions of pages are kept in Postgres as long as each workspace's plan allows: 7 days on Free, 30 on Starter, a year on Team and Business. After a plan's history gets shorter, nothing older is deleted for 90 days, and owners are told 14 days before ([decision 0088](../../docs/decisions/0088-plans-and-limits.md)). `HISTORY_DAYS` is gone; it is ignored if still set.
+
+Workspaces start on Free (3 members, no managed AI). Set a workspace's plan by hand, as a comp, with the admin command, for example `admin plan <workspace-id> team` (12 months) or `admin plan <workspace-id> team --comped-until 2028-02-03`; `admin plan <workspace-id>` shows it. The migration that added plans put every workspace already there on comped Team for 12 months.
 
 Imports (M4 PR 2; [decision 0061](../../docs/decisions/0061-import-jobs.md)) keep their uploads on the same volume under `imports/`, counted toward the workspace's storage while the import is open, and deleted when it ends; the daily sweep deletes any left behind. They don't need backing up.
 

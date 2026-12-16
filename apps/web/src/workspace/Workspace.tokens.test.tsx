@@ -114,6 +114,7 @@ describe("edge cases", () => {
       personCapMicros: null,
       serverCapMicros: 10_000_000,
       managedAvailable: true,
+      managedOnPlan: true,
       ownKeysAvailable: true,
       claudeModels: ["claude-opus-5-5"],
       month: { month: "2026-12-01", spentMicros: 0, reservedMicros: 0, requests: 0, byPerson: [], byFeature: [] },

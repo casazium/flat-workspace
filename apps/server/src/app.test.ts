@@ -4,6 +4,7 @@ import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp, SYNC_TOKEN_S, WORKSPACE_HEADER } from "./app.ts";
 import { createInvite, ensureWorkspace } from "./invites.ts";
+import { ensureWorkspaceOn } from "./plans/testing.ts";
 import { memoryTransport } from "./mail.ts";
 import { newSecret } from "./secrets.ts";
 
@@ -20,8 +21,8 @@ const mail = memoryTransport();
 let app: FastifyInstance;
 beforeAll(async () => {
   app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail });
-  await ensureWorkspace(pool, "w_studio", "Studio");
-  await ensureWorkspace(pool, "w_other", "Other");
+  await ensureWorkspaceOn(pool, "w_studio", "Studio");
+  await ensureWorkspaceOn(pool, "w_other", "Other");
 });
 afterAll(async () => {
   await app.close();
@@ -176,7 +177,7 @@ describe("negative", () => {
 describe("edge cases", () => {
   it("takes a workspace id of 200 characters, and refuses one of 201 without looking it up", async () => {
     const id = "w".repeat(200);
-    await ensureWorkspace(pool, id, "Long");
+    await ensureWorkspaceOn(pool, id, "Long");
     const me = await signedIn("member", "Long", id);
     expect((await token(me.call, id)).statusCode).toBe(200);
     const res = await token(me.call, `${id}x`);
@@ -206,7 +207,7 @@ describe("edge cases", () => {
 
   it("takes a one-character workspace id, and one of ASCII punctuation", async () => {
     for (const id of ["1", "w.a-b~c:d"]) {
-      await ensureWorkspace(pool, id, `Space ${id}`);
+      await ensureWorkspaceOn(pool, id, `Space ${id}`);
       const me = await signedIn("member", "Short", id);
       expect([id, (await token(me.call, id)).statusCode]).toEqual([id, 200]);
     }

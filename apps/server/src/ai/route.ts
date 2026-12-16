@@ -47,7 +47,7 @@ export type AiRouteDeps = {
 export type AiStatus = {
   available: boolean;
   /** Why not, when it isn't. */
-  reason: "off" | "not-set-up" | "key-broken" | "guest" | null;
+  reason: "off" | "plan" | "not-set-up" | "key-broken" | "guest" | null;
   /** Where requests go, in words to show beside the AI button. */
   where: string | null;
   /** Whether Private pages are left out unless the person allows them: true with a workspace's own key or endpoint. */
@@ -71,6 +71,8 @@ export type AiSettingsView = {
   /** What whoever runs the server allows a workspace's managed AI a month. */
   serverCapMicros: number;
   managedAvailable: boolean;
+  /** Whether the workspace's plan includes managed AI: Free's doesn't (M7 PR 1). */
+  managedOnPlan: boolean;
   ownKeysAvailable: boolean;
   claudeModels: readonly string[];
   month: MonthSummary;
@@ -121,6 +123,7 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
       personCapMicros: settings.personCapMicros,
       serverCapMicros: config.workspaceCapMicros,
       managedAvailable: config.managedKey !== null || config.standin,
+      managedOnPlan: settings.managedAllowed,
       ownKeysAvailable: config.keyKey !== null,
       claudeModels: CLAUDE_MODELS,
       month: await monthSummary(pool, workspaceId, monthOf(now())),
@@ -513,8 +516,15 @@ export function noticeFor(pool: pg.Pool, config: AiConfig, workspaceId: string, 
 }
 
 /** Why AI can't answer here, as the refusal the person is told. */
-export function refusalFor(reason: "off" | "not-set-up" | "key-broken"): AiRefusal {
-  const words = reason === "off" ? "AI is off in this workspace" : reason === "key-broken" ? "the workspace's AI key stopped working: an admin must save a new one" : "AI isn't set up on this server";
+export function refusalFor(reason: "off" | "plan" | "not-set-up" | "key-broken"): AiRefusal {
+  const words =
+    reason === "off"
+      ? "AI is off in this workspace"
+      : reason === "plan"
+        ? "the Free plan has no managed AI: an admin can set the workspace's own key or endpoint, or change the plan"
+        : reason === "key-broken"
+          ? "the workspace's AI key stopped working: an admin must save a new one"
+          : "AI isn't set up on this server";
   return new AiRefusal(reason === "not-set-up" ? 503 : 403, reason, words);
 }
 

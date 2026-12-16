@@ -29,6 +29,9 @@ describe("positive", () => {
     // So is the workspace's list of links (M2 PR 12d).
     view.rerender(<App path="/links" search="" services={s} />);
     expect(await screen.findByText(/Only the workspace's owners and admins manage its links/)).toBeTruthy();
+    // And the plan screen (M7 PR 1).
+    view.rerender(<App path="/plan" search="" services={s} />);
+    expect(await screen.findByText("Only the workspace's owners and admins see its plan.")).toBeTruthy();
     // And the inbox, and a page's address with the place to open it at (M5 PR 2).
     view.rerender(<App path="/inbox" search="" services={s} />);
     expect(await screen.findByRole("heading", { name: "Inbox" })).toBeTruthy();

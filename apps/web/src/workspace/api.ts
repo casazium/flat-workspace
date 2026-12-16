@@ -49,7 +49,7 @@ export type SearchResult = { pageId: string; title: string; kind: "page" | "data
 export type SearchAnswer = { results: SearchResult[]; preparing: boolean };
 
 /** Why AI can't answer here (M6 PR 1): a guest, switched off, not set up on this server, or a key that stopped working. */
-export type AiUnavailable = "guest" | "off" | "not-set-up" | "key-broken";
+export type AiUnavailable = "guest" | "off" | "plan" | "not-set-up" | "key-broken";
 /** What a member is told about AI: whether it answers, where requests go, and their Private pages' choice. */
 export type AiStatus = {
   available: boolean;
@@ -127,9 +127,25 @@ export type AiSettings = {
   /** The most managed AI may cost a workspace a month on this server. */
   serverCapMicros: number;
   managedAvailable: boolean;
+  /** Whether the workspace's plan includes managed AI: Free's doesn't (M7 PR 1). */
+  managedOnPlan: boolean;
   ownKeysAvailable: boolean;
   claudeModels: string[];
   month: AiMonth;
+};
+/** A limit a workspace has passed (M7 PR 1). */
+export type PlanOver = "members" | "storage" | "ai" | "fair_use";
+/** The workspace's plan, what it allows and what it uses, for owners and admins (M7 PR 1; decision 0088). */
+export type PlanView = {
+  plan: "free" | "starter" | "team" | "business";
+  name: string;
+  source: "free" | "stripe" | "comped";
+  compedUntil: string | null;
+  limits: { memberCap: number | null; fairUseMembers: number | null; storageBytes: number; historyDays: number; managedAi: boolean };
+  usage: { members: number; guests: number; storageBytes: number };
+  seatsLeft: number | null;
+  historyKeptDays: number;
+  over: PlanOver[];
 };
 export type AiSettingsChange = Partial<Pick<AiSettings, "aiEnabled" | "mcpEnabled" | "model" | "monthlyCapMicros" | "personCapMicros">> & { mode?: "managed" };
 /** A workspace's own key or endpoint, to check or save. */
@@ -269,6 +285,8 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     setAiPrivate: async (privateAllowed: boolean) => void (await scoped("PUT", "/api/ai/me", { privateAllowed })),
     aiSettings: () => scoped<AiSettings>("GET", "/api/ai/settings"),
     tokens: () => scoped<Tokens>("GET", "/api/tokens"),
+    /** The workspace's plan and what it uses, for owners and admins (M7 PR 1). */
+    plan: () => scoped<PlanView>("GET", "/api/plan"),
     // The OAuth consent screen (M6 PR 4a; decision 0085): the request's parameters as they came in its address.
     oauthCheck: (params: Record<string, string>) => call<OAuthCheck>("POST", "/api/oauth/authorize/check", { params }),
     oauthApprove: (params: Record<string, string>, choice: { workspaceId: string; level: TokenLevel; expiresInDays: number }) =>

@@ -6,7 +6,8 @@ import { randomBytes } from "node:crypto";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AI_OFF, buildApp } from "../app.ts";
-import { createInvite, ensureWorkspace } from "../invites.ts";
+import { createInvite } from "../invites.ts";
+import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { openKey } from "./settings.ts";
 
@@ -102,8 +103,8 @@ const lastUsage = async () =>
 
 beforeAll(async () => {
   app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, ai: { config, providerFor, now: () => clock } });
-  await ensureWorkspace(pool, WS, "Acme");
-  await ensureWorkspace(pool, OTHER, "Other");
+  await ensureWorkspaceOn(pool, WS, "Acme");
+  await ensureWorkspaceOn(pool, OTHER, "Other");
   owner = await signedIn("owner");
   member = await signedIn("member");
   guest = await signedIn("guest");

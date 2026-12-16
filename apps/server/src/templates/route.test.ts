@@ -9,7 +9,8 @@ import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../app.ts";
 import { LinkLimiter } from "../links.ts";
-import { createInvite, ensureWorkspace } from "../invites.ts";
+import { createInvite } from "../invites.ts";
+import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { afterKeyOf, copyTemplate, derived, operationsOf, plausibleDay, TemplateRequestError } from "./copy.ts";
 
@@ -85,8 +86,8 @@ const tree = async (top: string) =>
 beforeAll(async () => {
   app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, onRowsWritten: (n) => rowsWritten.push(n), templateLimiter: new LinkLimiter({ max: 1_000 }) });
   // The route reads the clock through copyTemplate's default; tests that need another day call copyTemplate directly.
-  await ensureWorkspace(pool, WS, "Templates");
-  await ensureWorkspace(pool, OTHER_WS, "Elsewhere");
+  await ensureWorkspaceOn(pool, WS, "Templates");
+  await ensureWorkspaceOn(pool, OTHER_WS, "Elsewhere");
   member = await signedIn("member");
   other = await signedIn("member");
   guest = await signedIn("guest");

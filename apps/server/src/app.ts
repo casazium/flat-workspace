@@ -31,6 +31,7 @@ import { PreviewError, registerPreviews, type PreviewDeps } from "./previews/rou
 import { AiRefusal } from "./ai/meter.ts";
 import { registerAi, type AiRouteDeps } from "./ai/route.ts";
 import { registerTokens } from "./tokens/route.ts";
+import { registerPlan } from "./plans/route.ts";
 import { registerMcp } from "./mcp/route.ts";
 import { ConsentRefusal, registerOAuth } from "./oauth/route.ts";
 import type { MetadataClients } from "./oauth/clients.ts";
@@ -501,6 +502,7 @@ export function buildApp({
   registerSlack(app, { pool, slack, publicUrl, secret: authSecret, account: accountOf, session });
   registerAi(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), ...ai });
   registerTokens(app, { pool, session });
+  registerPlan(app, { pool, session, freeStorageBytes: attachmentLimits.quotaBytes });
   registerMcp(app, { pool, bodies: bodies ?? undefined, publicUrl });
   registerOAuth(app, { pool, publicUrl, account: accountOf, clientAddress, ...(oauthDocuments === undefined ? {} : { documents: oauthDocuments }) });
   // Chat reads and changes page text through the page service, as the person; without it those tools say so.

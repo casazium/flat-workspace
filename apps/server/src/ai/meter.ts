@@ -14,7 +14,7 @@ export const RESERVATION_MINUTES = 10;
 export const PER_MINUTE = 30;
 export const KEEP_MONTHS = 13;
 
-export type AiRefusalCode = "off" | "not-set-up" | "key-broken" | "guest" | "rate" | "cap" | "person-cap" | "day-cap" | "budget" | "private" | "page" | "input" | "answer-cap";
+export type AiRefusalCode = "off" | "plan" | "not-set-up" | "key-broken" | "guest" | "rate" | "cap" | "person-cap" | "day-cap" | "budget" | "private" | "page" | "input" | "answer-cap";
 
 /** A refusal the person is told about: its status, a code the app words, and what to say. */
 export class AiRefusal extends Error {

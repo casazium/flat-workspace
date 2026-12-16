@@ -3,6 +3,7 @@ import { MAX_WORKSPACES_PER_USER, type Role } from "@workspace/access";
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import { InviteError } from "./invites.ts";
+import { checkSeat } from "./plans/plans.ts";
 import { hashSecret, isSecret, newSecret } from "./secrets.ts";
 import { refreshGuestRows } from "./upload/guests.ts";
 import { lockWorkspaces } from "./upload/store.ts";
@@ -98,6 +99,10 @@ export async function redeem(pool: pg.Pool, secret: string | undefined, userId: 
     }
     const count = await client.query<{ n: number }>("SELECT count(*)::int AS n FROM app.workspace_member WHERE user_id = $1 AND removed_at IS NULL", [userId]);
     if (count.rows[0]!.n >= MAX_WORKSPACES_PER_USER) throw new AccountError(409, `an account can be in at most ${MAX_WORKSPACES_PER_USER} workspaces`);
+    // The plan's member cap (M7 PR 1), under the workspace's lock, so two joins can't both take the last seat. A guest
+    // takes none, and someone removed comes back as a new member would.
+    const seat = await checkSeat(client, pending.workspace.id, pending.role, null);
+    if (seat !== null) throw new AccountError(409, seat);
     if (display !== undefined) await setProfile(client, userId, display);
     else if ((await client.query("SELECT 1 FROM app.profile WHERE user_id = $1", [userId])).rowCount === 0) throw new RangeError("choose the name others will see");
     // Guarded as well as locked: the use is counted only while the invite can still be used.

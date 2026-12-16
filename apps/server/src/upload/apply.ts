@@ -15,9 +15,12 @@ import {
   type Change,
   type Code,
   type GuestRow,
+  type Role,
   type World,
 } from "@workspace/access";
+import { countsAsMember } from "@workspace/schema/plans";
 import type pg from "pg";
+import { planOf, seatRefusal, type WorkspacePlan } from "../plans/plans.ts";
 import { linkChanges, memberChange, namedLink, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, target, toChanges, workspaceChange } from "./changes.ts";
 import { refreshGraphStatus } from "../graph-status.ts";
 import { applyCommentOp, commentNames } from "./comments.ts";
@@ -90,6 +93,8 @@ class Working {
   /** The token hashes of the links this upload makes, by link id. */
   readonly tokens = new Map<string, string>();
   guestWrites = 0;
+  /** Workspaces' plans, read once per upload when a member joins (M7 PR 1). */
+  readonly plans = new Map<string, WorkspacePlan>();
 
   constructor(world: World) {
     this.world = world;
@@ -171,6 +176,7 @@ const SUBTREE_CHANGES = new Set<Change["kind"]>(["trashPage", "restorePage", "mo
 async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Change, stamp: string): Promise<void> {
   const verdict = authorize(w.view, actor, change);
   if (!verdict.ok) throw new Refusal(verdict.code, verdict.reason);
+  if (change.kind === "setRole" && change.role !== null) await seatFor(db, w, change.workspaceId, change.userId, change.role);
   const affected = affectedPages(w.view, change);
   const next = applyChange(w.world, actor, change, stamp, w.view);
   const nextView = viewAfter(w.view, next, change);
@@ -218,6 +224,20 @@ async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Ch
   }
   w.world = next;
   w.view = nextView;
+}
+
+/**
+ * The plan's member cap (M7 PR 1; decision 0088), for a guest made a member or a removed member brought back. Counted
+ * from the world as this upload has left it, under the workspace's lock, which every way of joining holds. `packages/
+ * access` doesn't know plans, so a device that queued this offline learns of the cap only here.
+ */
+async function seatFor(db: pg.ClientBase, w: Working, workspaceId: string, userId: string, role: Role): Promise<void> {
+  if (!countsAsMember(role) || countsAsMember(roleOf(w.view, workspaceId, userId))) return;
+  let plan = w.plans.get(workspaceId);
+  if (plan === undefined) w.plans.set(workspaceId, (plan = await planOf(db, workspaceId)));
+  const members = w.view.members(workspaceId).filter((m) => !m.removed && countsAsMember(m.role)).length;
+  const refused = seatRefusal(plan, members);
+  if (refused !== null) throw new Refusal("too_large", refused);
 }
 
 /** The page, if the writer can see it: a page they can't see must look like one that doesn't exist. */

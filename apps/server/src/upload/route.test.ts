@@ -3,7 +3,8 @@ import { DEV_SECRET } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../app.ts";
-import { createInvite, ensureWorkspace } from "../invites.ts";
+import { createInvite } from "../invites.ts";
+import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { MAX_PAGES_PER_GUEST } from "@workspace/access";
 import { MAX_BODY_BYTES, MAX_OPS } from "./parse.ts";
@@ -23,7 +24,7 @@ const WS = "w_route";
 const written: number[] = [];
 beforeAll(async () => {
   app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, onRowsWritten: (n) => void written.push(n) });
-  await ensureWorkspace(pool, WS, "Route");
+  await ensureWorkspaceOn(pool, WS, "Route");
 });
 afterAll(async () => {
   await app.close();

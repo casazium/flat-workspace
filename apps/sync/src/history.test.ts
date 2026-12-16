@@ -6,7 +6,8 @@ import * as Y from "yjs";
 import { memberAccess } from "./access.ts";
 import { PageSocket } from "./client.ts";
 import { addParagraph, history, memberRow, pageRow, sleep, storedText, token, until } from "./harness.ts";
-import { bodyDoc, HISTORY_INTERVAL_MS, listVersions, pruneHistory, readVersion, RETENTION_MS } from "./history.ts";
+import { PLAN_LIMITS } from "@workspace/schema/plans";
+import { bodyDoc, HISTORY_INTERVAL_MS, listVersions, pruneHistory, readVersion } from "./history.ts";
 import { startPageServer, type PageServer, type ServerOptions } from "./server.ts";
 import { acquire, append, compact, createBody, Fenced, recordRepair } from "./store.ts";
 
@@ -17,6 +18,8 @@ import { acquire, append, compact, createBody, Fenced, recordRepair } from "./st
 const db = await testDatabase();
 const pool = db.pool;
 const servers: PageServer[] = [];
+/** How long a workspace with no plan, which is on Free, keeps versions. */
+const FREE_MS = PLAN_LIMITS.free.historyDays * 24 * 60 * 60 * 1000;
 const sockets: PageSocket[] = [];
 afterAll(() => db.drop());
 beforeEach(() => {
@@ -61,7 +64,7 @@ const rename = (page: string, title: string) => pool.query("UPDATE app.page SET 
 /** Moves everything stored about the page back in time. */
 async function pass(page: string, ms: number) {
   await pool.query("UPDATE page_bodies.page_body SET compacted_at = compacted_at - make_interval(secs => $2::double precision / 1000) WHERE page_id = $1", [page, ms]);
-  await pool.query("UPDATE page_bodies.page_history SET taken_at = taken_at - make_interval(secs => $2::double precision / 1000), expires_at = expires_at - make_interval(secs => $2::double precision / 1000) WHERE page_id = $1", [page, ms]);
+  await pool.query("UPDATE page_bodies.page_history SET taken_at = taken_at - make_interval(secs => $2::double precision / 1000) WHERE page_id = $1", [page, ms]);
 }
 const texts = (snapshot: Uint8Array): string[] => {
   const doc = new Y.Doc();
@@ -219,7 +222,7 @@ describe("negative", () => {
     expect(await listVersions(pool, "nowhere", { limit: 5 })).toEqual([]);
     // Another page's version names no place in this one's list.
     expect(await listVersions(pool, q.page, { limit: 5, after: id })).toEqual([]);
-    await pass(p.page, RETENTION_MS + 1_000);
+    await pass(p.page, FREE_MS + 1_000);
     expect(await readVersion(pool, p.page, id)).toBeNull();
     expect(await listVersions(pool, p.page, { limit: 5 })).toEqual([]);
   });
@@ -353,28 +356,39 @@ describe("edge cases", () => {
     const p = await place();
     await p.write(p.ann, "fine");
     p.doc.getXmlFragment(BODY).insert(0, [new Y.XmlElement("script")]);
-    await recordRepair(pool, p.page, Y.encodeStateAsUpdate(p.doc), { removedBlocks: [{ index: 0, reason: "unknown" }] }, { retentionMs: 60_000 });
+    await recordRepair(pool, p.page, Y.encodeStateAsUpdate(p.doc), { removedBlocks: [{ index: 0, reason: "unknown" }] });
     const [version] = await listVersions(pool, p.page, { limit: 5 });
     expect(version).toMatchObject({ kind: "repair", authors: [p.ann] });
     const { snapshot } = (await readVersion(pool, p.page, version!.id))!;
     expect(bodyDoc(snapshot)).toMatchObject({ content: [{ type: "paragraph" }] });
     const row = (await history(pool, p.page))[0]!;
     expect(row.note).toEqual({ removedBlocks: [{ index: 0, reason: "unknown" }] });
-    expect(row.expires_at.getTime() - Date.now()).toBeLessThanOrEqual(60_000);
     p.doc.getXmlFragment(BODY).delete(0, 1);
     expect((await p.compact()).historyTaken).toBe(true);
   });
 
-  it("keeps versions for the days it is told, and deletes only what has expired", async () => {
+  it("deletes only versions older than the workspace's plan keeps, and nothing the second time", async () => {
     await pruneHistory(pool);
     const p = await place();
     await p.write(p.ann, "one");
-    await p.compact({ retentionMs: 2 * RETENTION_MS });
+    await p.compact();
+    await pass(p.page, FREE_MS + 1_000);
     await p.write(p.ann, "two");
     await p.compact({ historyIntervalMs: 0 });
-    await pass(p.page, RETENTION_MS + 1_000);
     expect(await pruneHistory(pool)).toBe(1);
-    expect((await kept(p.page)).map((v) => v[3])).toEqual([["one"]]);
+    expect((await kept(p.page)).map((v) => v[3])).toEqual([["two", "one"]]);
     expect(await pruneHistory(pool)).toBe(0);
+  });
+
+  it("keeps a version as long as a longer plan in the workspace's log allows, at once", async () => {
+    const p = await place();
+    await p.write(p.ann, "one");
+    await p.compact();
+    await pass(p.page, FREE_MS + 1_000);
+    const ws = (await pool.query<{ workspace_id: string }>("SELECT workspace_id FROM app.page WHERE id = $1", [p.page])).rows[0]!.workspace_id;
+    await pool.query("INSERT INTO app.workspace_plan_change (workspace_id, plan, source, history_days, made_by, comped_until) VALUES ($1, 'team', 'comped', 365, 'operator', now() + interval '1 year')", [ws]);
+    expect(await listVersions(pool, p.page, { limit: 5 })).toHaveLength(1);
+    await pruneHistory(pool);
+    expect(await history(pool, p.page)).toHaveLength(1);
   });
 });

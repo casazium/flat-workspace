@@ -8,7 +8,7 @@ On staging, AI needs two settings, then a redeploy ([sign-in.md](../../deploy/si
 - `AI_ANTHROPIC_KEY`, for managed AI. Without it, the workspace isn't offered **Managed by us**.
 - `AI_KEY_KEY`, for step 4's own key. Without it, a workspace can't save a key of its own.
 
-As Olu, in a fresh workspace, invite Mel as *member*. Make a page **Plan** with a few lines and a database **Tasks**. Have Claude Code installed on the demo machine for steps 6 and 7.
+Free has no managed AI, so comp the fresh workspace first: `node apps/server/src/admin/bin.ts plan <workspace> team` in the server container. As Olu, in that workspace, invite Mel as *member*. Make a page **Plan** with a few lines and a database **Tasks**. Have Claude Code installed on the demo machine for steps 6 and 7.
 
 ## Script
 

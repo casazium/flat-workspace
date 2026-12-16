@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../app.ts";
 import { createInvite, ensureWorkspace } from "../invites.ts";
+import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { ATTACHMENT_ID, fileUsed, saveAttachment } from "./attachments.ts";
 import { DiskFiles, workspaceFolder } from "./files.ts";
@@ -34,7 +35,7 @@ beforeAll(async () => {
   files = new DiskFiles(root);
   app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, files, attachmentLimits: { maxBytes: MAX, quotaBytes: QUOTA } });
   bare = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail });
-  await ensureWorkspace(pool, WS, "Attachments");
+  await ensureWorkspaceOn(pool, WS, "Attachments");
   await ensureWorkspace(pool, OTHER_WS, "Other");
 });
 afterAll(async () => {

@@ -88,7 +88,7 @@ Members can ask AI to rewrite, shorten, fix, summarize, translate or continue te
 - `AI_CHAT_ANSWER_CAP`: the most one chat answer may cost before it stops asking the model again, in dollars; 0.50 when empty.
 - `AI_ENDPOINT_PORTS`: ports beside 443 that workspaces' own endpoints may use, separated by commas. `AI_PRIVATE_ENDPOINTS=on` lets endpoints on private addresses, and http, through: only on a self-hosted install where the private network holds nothing else.
 
-The server refuses to start with `ANTHROPIC_CUSTOM_HEADERS` or `OPENAI_CUSTOM_HEADERS` set, since the SDKs would add those headers to every workspace's requests. Workspaces made before AI arrived start with it off; new ones start with managed AI on.
+The server refuses to start with `ANTHROPIC_CUSTOM_HEADERS` or `OPENAI_CUSTOM_HEADERS` set, since the SDKs would add those headers to every workspace's requests. Workspaces made before AI arrived start with it off; new ones start with managed AI on, but a workspace on Free is refused managed AI until it has a paid plan or a comp (`admin plan <workspace> team`; [decision 0088](../docs/decisions/0088-plans-and-limits.md)). Its own key or endpoint still works.
 
 **Check it by hand.** The tests answer with a stand-in, so this is the only check of the real providers:
 1. As an owner, open **AI** below the page list and switch AI on. Select a sentence on a page, choose **Ask AI**, then **Improve writing**. The answer should stream in a few words at a time, not all at once; if it arrives in one piece, something between the browser and the server buffers or compresses `/api/ai/inline`. Choose **Accept**, then undo it in one step.

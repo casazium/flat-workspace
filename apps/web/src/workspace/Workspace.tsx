@@ -15,6 +15,7 @@ import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { AiScreen } from "../ai/AiScreen.tsx";
 import { TokensScreen } from "../ai/TokensScreen.tsx";
+import { PlanScreen } from "./PlanScreen.tsx";
 import { ChatPanel } from "../ai/ChatPanel.tsx";
 import { InlineAssist } from "../ai/InlineAssist.tsx";
 import { Members } from "./Members.tsx";
@@ -107,6 +108,11 @@ export const MEMBERS_PATH = "/members";
 export const LINKS_PATH = "/links";
 /** The AI screen, for owners and admins (M6 PR 1). */
 export const AI_PATH = "/ai";
+/**
+ * The plan screen, for owners and admins (M7 PR 1), linked as "Billing": a page may well be called "Plan", and the
+ * sidebar lists both. Buying comes to it with Stripe (M7 PR 2).
+ */
+export const PLAN_PATH = "/plan";
 
 /** Whether two answers about AI say the same: each of their fields, all plain values, is the same. */
 export function sameStatus(a: AiStatus | null, b: AiStatus | null): boolean {
@@ -491,6 +497,23 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       clearInterval(timer);
     };
   }, [rows, userId, local, watchingUnsent]);
+
+  // The plan's member cap, while the members screen is open, for the seats left (M7 PR 1). Offline it's left out.
+  const [seatsInfo, setSeatsInfo] = useState<{ plan: string; cap: number | null } | null>(null);
+  const onMembers = path === MEMBERS_PATH;
+  useEffect(() => {
+    setSeatsInfo(null);
+    if (!onMembers || workspaceId === null || (role !== "owner" && role !== "admin")) return;
+    let live = true;
+    api.plan().then(
+      (p) => live && setSeatsInfo({ plan: p.name, cap: p.limits.memberCap }),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+    // `api` is made again on every render; the workspace and screen decide.
+  }, [onMembers, workspaceId, role]);
 
   // The workspace's links and switch, while the links or members screen is open (M2 PR 12d).
   const linksScreen = path === LINKS_PATH || path === MEMBERS_PATH;
@@ -893,6 +916,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const manager = load.role === "owner" || load.role === "admin";
   const showingMembers = path === MEMBERS_PATH;
   const showingAi = path === AI_PATH;
+  const showingPlan = path === PLAN_PATH;
   const showingTokens = path === TOKENS_PATH;
   const showingLinks = path === LINKS_PATH;
   const showingImport = path === IMPORT_PATH;
@@ -1097,6 +1121,19 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               AI
             </a>
           ) : null}
+          {manager ? (
+            <a
+              href={PLAN_PATH}
+              className="link"
+              aria-current={showingPlan ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(PLAN_PATH);
+              }}
+            >
+              Billing
+            </a>
+          ) : null}
           {writer && (aiStatus?.mcpEnabled === true || aiStatus?.available === true || showingTokens) ? (
             <a
               href={TOKENS_PATH}
@@ -1256,7 +1293,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             onElsewhere={(what, on) => act(async () => void (await rows?.notificationWrites.setElsewhere(load.me.user.id, load.me.workspace.id, what, on)))()}
             onOpen={(n) => {
               if (!n.read) mark([n.id], true);
-              navigate(n.pageId === null ? AI_PATH : `${pagePath(n.pageId)}${hashOf(placeOf(n))}`);
+              navigate(n.pageId === null ? (n.kind === "plan" ? PLAN_PATH : AI_PATH) : `${pagePath(n.pageId)}${hashOf(placeOf(n))}`);
             }}
           />
         ) : showingMembers ? (
@@ -1270,6 +1307,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                 onRemove={(id, keep) => act(async () => void (await rows?.memberWrites.remove(id, keep)))()}
                 links={workspaceLinks ?? []}
                 createInvite={(role) => api.createInvite(role)}
+                {...(seatsInfo === null ? {} : { seats: seatsInfo })}
                 {...(typeof navigator !== "undefined" && navigator.clipboard !== undefined ? { copy: (text: string) => navigator.clipboard.writeText(text) } : {})}
               />
               <SlackConnection
@@ -1299,6 +1337,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             />
           ) : (
             <p className="empty">Only the workspace's owners and admins manage its AI.</p>
+          )
+        ) : showingPlan ? (
+          manager ? (
+            <PlanScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} plan={api.plan} />
+          ) : (
+            <p className="empty">Only the workspace's owners and admins see its plan.</p>
           )
         ) : showingTokens ? (
           writer ? (

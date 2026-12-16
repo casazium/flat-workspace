@@ -1,4 +1,5 @@
 import { anthropicProvider, CLAUDE_MODELS, openAiProvider, standinProvider, type Mode, type Provider } from "@workspace/ai";
+import { isPlanId, PLAN_LIMITS } from "@workspace/schema/plans";
 import type pg from "pg";
 import type { AiConfig } from "../config.ts";
 import { seal, unseal } from "../seal.ts";
@@ -20,6 +21,11 @@ export type AiSettings = {
   readonly keyBroken: boolean;
   readonly monthlyCapMicros: number | null;
   readonly personCapMicros: number | null;
+  /**
+   * Whether the workspace's plan includes managed AI (M7 PR 1; decision 0088). Free doesn't: its own key or endpoint
+   * only. Read with the settings, from app.workspace_plan, so every request is held to the plan in force.
+   */
+  readonly managedAllowed: boolean;
 };
 
 export const DEFAULTS: AiSettings = {
@@ -33,13 +39,15 @@ export const DEFAULTS: AiSettings = {
   keyBroken: false,
   monthlyCapMicros: null,
   personCapMicros: null,
+  managedAllowed: true,
 };
 
 /** The model used when an admin hasn't chosen one: Claude Opus 5.5 for managed AI and Anthropic keys. */
 export const DEFAULT_CLAUDE_MODEL = CLAUDE_MODELS[0];
 
 type Row = {
-  ai_enabled: boolean;
+  plan: string;
+  ai_enabled: boolean | null;
   mcp_enabled: boolean;
   mode: Mode;
   model: string | null;
@@ -53,12 +61,16 @@ type Row = {
 
 export async function readSettings(db: pg.Pool | pg.PoolClient, workspaceId: string): Promise<AiSettings> {
   const { rows } = await db.query<Row>(
-    "SELECT ai_enabled, mcp_enabled, mode, model, sealed_key, key_hint, endpoint_url, key_broken_at, monthly_cap_micros::text, person_cap_micros::text FROM app.ai_setting WHERE workspace_id = $1",
+    `SELECT app.workspace_plan_at($1, now()) AS plan, s.ai_enabled, s.mcp_enabled, s.mode, s.model, s.sealed_key, s.key_hint, s.endpoint_url, s.key_broken_at,
+            s.monthly_cap_micros::text, s.person_cap_micros::text
+       FROM (VALUES (1)) AS one LEFT JOIN app.ai_setting s ON s.workspace_id = $1`,
     [workspaceId],
   );
-  const r = rows[0];
-  if (r === undefined) return DEFAULTS;
+  const r = rows[0]!;
+  const managedAllowed = isPlanId(r.plan) && PLAN_LIMITS[r.plan].managedAi;
+  if (r.ai_enabled === null) return { ...DEFAULTS, managedAllowed };
   return {
+    managedAllowed,
     aiEnabled: r.ai_enabled,
     mcpEnabled: r.mcp_enabled,
     mode: r.mode,
@@ -115,9 +127,10 @@ export function makeProvider(deps: ProviderDeps, mode: Mode, key: string | null,
   return openAiProvider({ apiKey: key ?? "none", kind: "endpoint", baseURL: endpointUrl ?? "", fetch: endpointFetch(endpointRules(deps.config, deps.ownHost)) });
 }
 
-/** Why AI can't answer in this workspace now, or null when it can. */
-export function unavailable(settings: AiSettings, config: AiConfig): "off" | "not-set-up" | "key-broken" | null {
+/** Why AI can't answer in this workspace now, or null when it can. `plan`: managed AI, on a plan without it. */
+export function unavailable(settings: AiSettings, config: AiConfig): "off" | "plan" | "not-set-up" | "key-broken" | null {
   if (!settings.aiEnabled) return "off";
+  if (settings.mode === "managed" && !settings.managedAllowed) return "plan";
   if (settings.mode === "managed" && config.managedKey === null && !config.standin) return "not-set-up";
   if (settings.mode !== "managed" && settings.mode !== "endpoint" && config.keyKey === null && !config.standin) return "not-set-up";
   if (settings.keyBroken) return "key-broken";

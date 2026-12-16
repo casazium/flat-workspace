@@ -51,19 +51,20 @@ describe("page body store", () => {
       expect(text(await stored(id))).toBe(text(doc));
     });
 
-    it("keeps history at most once per interval, and prunes it when it expires", async () => {
+    it("keeps history at most once per interval, and prunes it when it is older than the plan keeps", async () => {
       const { id, doc, epoch } = await newPage();
-      await compact(pool, id, epoch, () => Y.encodeStateAsUpdate(doc), { retentionMs: 50 });
+      await compact(pool, id, epoch, () => Y.encodeStateAsUpdate(doc));
       await compact(pool, id, epoch, () => Y.encodeStateAsUpdate(doc));
       expect(await history(pool, id)).toHaveLength(1);
       const later = await compact(pool, id, epoch, () => Y.encodeStateAsUpdate(doc), { historyIntervalMs: 0 });
       expect(later.historyTaken).toBe(true);
       expect(await history(pool, id)).toHaveLength(2);
-      await new Promise((r) => setTimeout(r, 80));
+      // The first, as if kept eight days ago: Free, the plan of a workspace without one, keeps seven.
+      await pool.query("UPDATE page_bodies.page_history SET taken_at = taken_at - interval '8 days' WHERE page_id = $1 AND taken_at = (SELECT min(taken_at) FROM page_bodies.page_history WHERE page_id = $1)", [id]);
       expect(await pruneHistory(pool)).toBeGreaterThanOrEqual(1);
       const left = await history(pool, id);
       expect(left).toHaveLength(1);
-      expect(left[0]!.expires_at.getTime()).toBeGreaterThan(Date.now());
+      expect(left[0]!.taken_at.getTime()).toBeGreaterThan(Date.now() - 60_000);
     });
 
     it("keeps a repaired page's original in history, with what the repair did", async () => {

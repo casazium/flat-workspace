@@ -17,8 +17,7 @@ const SQL = readFileSync(new URL("../migrations/0024_page_history.sql", import.m
 beforeEach(async () => {
   await client.query("BEGIN");
   await client.query(`
-    ALTER TABLE page_bodies.page_history DROP COLUMN id, DROP COLUMN kind, DROP COLUMN title, DROP COLUMN authors, ADD COLUMN repaired boolean NOT NULL DEFAULT false;
-    DROP INDEX page_bodies.page_history_expiry;
+    ALTER TABLE page_bodies.page_history DROP COLUMN id, DROP COLUMN kind, DROP COLUMN title, DROP COLUMN authors, ADD COLUMN repaired boolean NOT NULL DEFAULT false, ADD COLUMN expires_at timestamptz NOT NULL;
     ALTER TABLE page_bodies.page_body DROP COLUMN unkept_authors, DROP COLUMN unkept_title, DROP COLUMN credited_seq;
     INSERT INTO app.workspace (id, name) VALUES ('w', 'W');
     INSERT INTO app.page (id, workspace_id, sort_key) VALUES ('kept', 'w', 'a'), ('newer', 'w', 'b'), ('repaired', 'w', 'c'), ('bare', 'w', 'd');
