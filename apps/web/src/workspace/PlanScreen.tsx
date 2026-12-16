@@ -187,10 +187,39 @@ export function PlanScreen({ workspaceName, plan, checkout, portal, go = (url) =
 
 const rank = (plan: PlanView["plan"]) => PLAN_IDS.indexOf(plan);
 
+/** Micro-dollars as dollars and cents, rounded half up as the invoice rounds them. */
+export const usdText = (micros: number) => `$${(Math.floor((micros + 5_000) / 10_000) / 100).toFixed(2)}`;
+
+/** What managed AI has cost, and who pays for it (M7 PR 3). */
+export function aiText(ai: NonNullable<PlanView["billing"]["ai"]>): string[] {
+  if (ai.billed) {
+    const lines = [`Managed AI this month: ${usdText(ai.monthMicros)} so far. It's billed at cost plus 10%, a line for each month on the first renewal invoice after the month ends.`];
+    if (ai.unbilledMicros > ai.monthMicros) lines.push(`Not billed yet, this month included: ${usdText(ai.unbilledMicros)}.`);
+    return lines;
+  }
+  const lines = [`Managed AI this month: ${usdText(ai.monthMicros)}, which we pay for.`];
+  if (ai.unbilledMicros > 0) lines.push(`Managed AI used before the subscription ended, not billed yet: ${usdText(ai.unbilledMicros)}. It goes on a final invoice within a day, or is waived under $0.50.`);
+  return lines;
+}
+
 /** Buying and managing: what the status means, and for owners the buttons that go to Stripe. */
 function Billing({ view, busy, problem, waiting, onBuy, onManage }: { view: PlanView; busy: boolean; problem: string | null; waiting: "reading" | "gave up" | null; onBuy: ((plan: PlanView["plan"]) => void) | undefined; onManage: (() => void) | undefined }) {
   const b = view.billing;
-  if (!b.enabled) return <p className="hint">This server doesn't take payments. Write to us and we'll change the plan.</p>;
+  const ai =
+    b.ai === null
+      ? null
+      : aiText(b.ai).map((line) => (
+          <p key={line} className="hint">
+            {line}
+          </p>
+        ));
+  if (!b.enabled)
+    return (
+      <>
+        {ai}
+        <p className="hint">This server doesn't take payments. Write to us and we'll change the plan.</p>
+      </>
+    );
   const status = statusText(view);
   const offers = b.live ? [] : b.offers.filter((o) => o.plan !== view.plan || view.source !== "stripe");
   return (
@@ -198,6 +227,7 @@ function Billing({ view, busy, problem, waiting, onBuy, onManage }: { view: Plan
       {waiting === "reading" ? <p role="status">Payment received. The plan changes here in a moment.</p> : null}
       {waiting === "gave up" ? <p role="status">Stripe hasn't told us of the payment yet. It usually takes seconds: reload this page in a minute. If the plan still hasn't changed, write to us.</p> : null}
       {status === null ? null : <p className={b.status === "past_due" ? "problem" : undefined}>{status}</p>}
+      {ai}
       {!b.canManage ? (
         <p className="hint">Only owners change the plan.</p>
       ) : (

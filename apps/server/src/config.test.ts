@@ -33,7 +33,7 @@ describe("positive", () => {
       notificationMailEveryS: 60,
       slack: null,
       stripe: null,
-      ai: { managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, personDayMicros: 5_000_000, answerMicros: 500_000, endpointPorts: [], privateEndpoints: false, standin: false },
+      ai: { managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, personDayMicros: 5_000_000, answerMicros: 500_000, paidDefaultMicros: 50_000_000, paidMaxMicros: 500_000_000, compBudgetMicros: null, endpointPorts: [], privateEndpoints: false, standin: false },
       google: null,
       powersyncStorageUrl: null,
       compactRequestFile: null,
@@ -276,7 +276,7 @@ describe("edge cases", () => {
 
 describe("positive, AI (M6 PR 1)", () => {
   it("is off by default, with the default cap", () => {
-    expect(readConfig({}).ai).toEqual({ managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, personDayMicros: 5_000_000, answerMicros: 500_000, endpointPorts: [], privateEndpoints: false, standin: false });
+    expect(readConfig({}).ai).toEqual({ managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, personDayMicros: 5_000_000, answerMicros: 500_000, paidDefaultMicros: 50_000_000, paidMaxMicros: 500_000_000, compBudgetMicros: null, endpointPorts: [], privateEndpoints: false, standin: false });
   });
 
   it("reads managed AI's key, the key for own keys, caps, ports and private endpoints, production included", () => {
@@ -291,7 +291,7 @@ describe("positive, AI (M6 PR 1)", () => {
       AI_ENDPOINT_PORTS: "11434, 8443,11434,443",
       AI_PRIVATE_ENDPOINTS: "ON",
     }).ai;
-    expect(ai).toEqual({ managedKey: "sk-ant-api03-0123456789abcdef", keyKey: Buffer.alloc(32, 7), workspaceCapMicros: 25_500_000, budgetMicros: 1_000_000_000, personDayMicros: 2_000_000, answerMicros: 250_000, endpointPorts: [8443, 11434], privateEndpoints: true, standin: false });
+    expect(ai).toEqual({ managedKey: "sk-ant-api03-0123456789abcdef", keyKey: Buffer.alloc(32, 7), workspaceCapMicros: 25_500_000, budgetMicros: 1_000_000_000, personDayMicros: 2_000_000, answerMicros: 250_000, paidDefaultMicros: 50_000_000, paidMaxMicros: 500_000_000, compBudgetMicros: null, endpointPorts: [8443, 11434], privateEndpoints: true, standin: false });
   });
 
   it("answers from the stand-in for tests", () => {
@@ -319,6 +319,29 @@ describe("negative, AI", () => {
     expect(() => readConfig({ AI_MONTHLY_BUDGET: "lots" })).toThrow("AI_MONTHLY_BUDGET must be");
     for (const bad of ["0", "65536", "80;443", "a"]) expect(() => readConfig({ AI_ENDPOINT_PORTS: bad }), bad).toThrow("AI_ENDPOINT_PORTS must be");
     expect(() => readConfig({ AI_PRIVATE_ENDPOINTS: "yes" })).toThrow("AI_PRIVATE_ENDPOINTS must be on or off");
+  });
+});
+
+describe("positive, AI on the invoice (M7 PR 3)", () => {
+  it("reads the paid caps and the comp budget", () => {
+    expect(readConfig({ AI_PAID_DEFAULT_CAP: "25", AI_PAID_MAX_CAP: "1000", AI_COMP_MONTHLY_BUDGET: "300.50" }).ai).toMatchObject({ paidDefaultMicros: 25_000_000, paidMaxMicros: 1_000_000_000, compBudgetMicros: 300_500_000 });
+  });
+});
+
+describe("negative, AI on the invoice", () => {
+  it("refuses caps that aren't dollars, and a default above the most", () => {
+    for (const name of ["AI_PAID_DEFAULT_CAP", "AI_PAID_MAX_CAP", "AI_COMP_MONTHLY_BUDGET"]) expect(() => readConfig({ [name]: "-5" }), name).toThrow(`${name} must be a number of dollars`);
+    expect(() => readConfig({ AI_PAID_DEFAULT_CAP: "600" })).toThrow("AI_PAID_DEFAULT_CAP can't be more than AI_PAID_MAX_CAP");
+    expect(() => readConfig({ AI_PAID_MAX_CAP: "49.99" })).toThrow("AI_PAID_DEFAULT_CAP can't be more than AI_PAID_MAX_CAP");
+  });
+});
+
+describe("edge cases, AI on the invoice", () => {
+  it("allows a default equal to the most, nothing as either, and an empty budget as none", () => {
+    expect(readConfig({ AI_PAID_DEFAULT_CAP: "500" }).ai.paidDefaultMicros).toBe(500_000_000);
+    expect(readConfig({ AI_PAID_DEFAULT_CAP: "0", AI_PAID_MAX_CAP: "0" }).ai).toMatchObject({ paidDefaultMicros: 0, paidMaxMicros: 0 });
+    expect(readConfig({ AI_COMP_MONTHLY_BUDGET: "" }).ai.compBudgetMicros).toBeNull();
+    expect(readConfig({ AI_COMP_MONTHLY_BUDGET: "0" }).ai.compBudgetMicros).toBe(0);
   });
 });
 

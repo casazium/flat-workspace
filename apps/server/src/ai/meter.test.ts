@@ -24,7 +24,7 @@ const input = (over: Partial<ReserveInput> = {}): ReserveInput => ({
   now: NOW,
   ...over,
 });
-const total = async (month = "2026-12-01") => Number((await pool.query<{ micros: string }>("SELECT micros::text FROM app.ai_month_total WHERE month = $1", [month])).rows[0]?.micros ?? "0");
+const total = async (month = "2026-12-01", name = "all") => Number((await pool.query<{ micros: string }>("SELECT micros::text FROM app.ai_month_total WHERE month = $1 AND pool = $2", [month, name])).rows[0]?.micros ?? "0");
 const row = async (id: string) => (await pool.query("SELECT state, reserved_micros::int AS reserved, charged_micros::int AS charged, cost_micros::int AS cost, usage FROM app.ai_usage WHERE id = $1", [id])).rows[0];
 const refusal = async (work: Promise<unknown>): Promise<AiRefusal> => {
   try {
@@ -182,7 +182,7 @@ describe("edge cases", () => {
     await reserve(pool, input());
     expect(await sweep(pool, NOW)).toMatchObject({ deleted: 1 });
     expect((await pool.query("SELECT count(*)::int AS n FROM app.ai_usage")).rows[0].n).toBe(1);
-    expect((await pool.query("SELECT month::text FROM app.ai_month_total ORDER BY month")).rows).toEqual([{ month: "2026-12-01" }]);
+    expect((await pool.query("SELECT month::text, pool FROM app.ai_month_total ORDER BY month, pool")).rows).toEqual([{ month: "2026-12-01", pool: "all" }, { month: "2026-12-01", pool: "us" }]);
   });
 
   it("a reservation of nothing passes any cap, for a model without a price", async () => {
@@ -211,5 +211,49 @@ describe("edge cases", () => {
     await reserve(pool, input());
     await pool.query(`DELETE FROM auth."user" WHERE id = 'u1'`);
     expect((await monthSummary(pool, "w1", "2026-12-01")).byPerson).toContainEqual({ userId: null, name: null, spentMicros: 100, requests: 1 });
+  });
+});
+
+describe("positive, who pays (M7 PR 3)", () => {
+  it("records who pays, and counts the server's cap over that payer's requests only", async () => {
+    const ours = await reserve(pool, input({ reservedMicros: 600, capMicros: null, serverCapMicros: 1_000 }));
+    const billed = await reserve(pool, input({ payer: "customer", reservedMicros: 900, capMicros: null, serverCapMicros: 1_000 }));
+    expect((await pool.query("SELECT id::text, payer FROM app.ai_usage ORDER BY id")).rows).toEqual([
+      { id: ours, payer: "us" },
+      { id: billed, payer: "customer" },
+    ]);
+    expect((await refusal(reserve(pool, input({ payer: "customer", reservedMicros: 101, capMicros: null, serverCapMicros: 1_000 })))).code).toBe("cap");
+    expect(await reserve(pool, input({ reservedMicros: 400, capMicros: null, serverCapMicros: 1_000 }))).toMatch(/^\d+$/);
+    expect([await total("2026-12-01", "all"), await total("2026-12-01", "us")]).toEqual([1_900, 1_000]);
+  });
+});
+
+describe("negative, who pays", () => {
+  it("refuses a payer that doesn't fit the mode, and what we pay for past the comp budget", async () => {
+    await expect(reserve(pool, input({ payer: "none" }))).rejects.toThrow("a managed request can't be paid for by none");
+    await expect(reserve(pool, input({ mode: "endpoint", payer: "customer" }))).rejects.toThrow("can't be paid for by customer");
+    await reserve(pool, input({ reservedMicros: 300, compBudgetMicros: 500 }));
+    expect((await refusal(reserve(pool, input({ reservedMicros: 300, compBudgetMicros: 500 })))).code).toBe("budget");
+    expect((await refusal(reserve(pool, input({ reservedMicros: 501, compBudgetMicros: 500 })))).code).toBe("budget");
+    expect(await reserve(pool, input({ payer: "customer", reservedMicros: 300, compBudgetMicros: 500 }))).toMatch(/^\d+$/);
+    expect(await total("2026-12-01", "us")).toBe(300);
+  });
+});
+
+describe("edge cases, who pays", () => {
+  it("settles into each pool, and starts a total pruned meanwhile again from the change", async () => {
+    const ours = await reserve(pool, input({ reservedMicros: 500 }));
+    const billed = await reserve(pool, input({ payer: "customer", reservedMicros: 500 }));
+    await settle(pool, ours, { chargedMicros: 200, costMicros: 180, usage }, NOW);
+    await settle(pool, billed, { chargedMicros: 100, costMicros: 90, usage }, NOW);
+    expect([await total("2026-12-01", "all"), await total("2026-12-01", "us")]).toEqual([300, 200]);
+    const late = await reserve(pool, input({ reservedMicros: 50 }));
+    await pool.query("DELETE FROM app.ai_month_total");
+    await settle(pool, late, { chargedMicros: 80, costMicros: 70, usage }, NOW);
+    expect([await total("2026-12-01", "all"), await total("2026-12-01", "us")]).toEqual([30, 30]);
+    const lower = await reserve(pool, input({ reservedMicros: 500 }));
+    await pool.query("DELETE FROM app.ai_month_total");
+    await settle(pool, lower, { chargedMicros: 10, costMicros: 9, usage }, NOW);
+    expect([await total("2026-12-01", "all"), await total("2026-12-01", "us")]).toEqual([0, 0]);
   });
 });

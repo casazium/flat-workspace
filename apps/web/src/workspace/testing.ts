@@ -5,7 +5,7 @@ import type { Connect, PageConnection } from "./connection.ts";
 import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
 
 /** A server that takes no payments, as the plan screen reads it (M7 PR 2). */
-export const BILLING_OFF: PlanView["billing"] = { enabled: false, canManage: false, status: null, periodEnd: null, cancelAtPeriodEnd: false, hasCustomer: false, live: false, offers: [] };
+export const BILLING_OFF: PlanView["billing"] = { enabled: false, canManage: false, status: null, periodEnd: null, cancelAtPeriodEnd: false, hasCustomer: false, live: false, offers: [], ai: null };
 
 /** A page connection a test drives by hand: set its status and saved flag, and listeners hear about it. */
 export class FakeConnection implements PageConnection {

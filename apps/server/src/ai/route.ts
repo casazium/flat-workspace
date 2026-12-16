@@ -22,7 +22,7 @@ import type { Session } from "../accounts.ts";
 import type { AiConfig } from "../config.ts";
 import { checkEndpoint, EndpointRefused } from "./endpoint.ts";
 import { AiRefusal, chargeReserved, monthCsv, monthOf, monthSummary, noticeLimits, reserve, settle, type MonthSummary, type ReserveInput } from "./meter.ts";
-import { endpointRules, hintOf, keyOpens, makeProvider, modelOf, providerOf, readSettings, sealKey, unavailable, whereTold, type AiSettings, type ProviderDeps } from "./settings.ts";
+import { endpointRules, hintOf, keyOpens, makeProvider, modelOf, payerOf, providerOf, readSettings, sealKey, serverCapOf, unavailable, whereTold, type AiSettings, type ProviderDeps } from "./settings.ts";
 
 /**
  * AI's routes (docs/design/m6-ai-mcp.md; M6 PR 1; decisions 0077-0079). Members and up use AI; guests don't, in M6.
@@ -68,8 +68,15 @@ export type AiSettingsView = {
   keyBroken: boolean;
   monthlyCapMicros: number | null;
   personCapMicros: number | null;
-  /** What whoever runs the server allows a workspace's managed AI a month. */
+  /** What whoever runs the server allows the workspace's managed AI a month, as things stand (`serverCapOf`). */
   serverCapMicros: number;
+  /** Whether the workspace pays through Stripe, and so is billed for managed AI at cost plus 10% (M7 PR 3). */
+  billed: boolean;
+  /** Whether its payment is failing, which holds managed AI to the paid default. */
+  paymentFailing: boolean;
+  /** For a workspace billed for it: its limit when the admins set none, and the most they can set. */
+  paidDefaultMicros: number;
+  paidMaxMicros: number;
   managedAvailable: boolean;
   /** Whether the workspace's plan includes managed AI: Free's doesn't (M7 PR 1). */
   managedOnPlan: boolean;
@@ -121,7 +128,11 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
       keyBroken: settings.keyBroken,
       monthlyCapMicros: settings.monthlyCapMicros,
       personCapMicros: settings.personCapMicros,
-      serverCapMicros: config.workspaceCapMicros,
+      serverCapMicros: serverCapOf(settings, config),
+      billed: settings.billing !== null,
+      paymentFailing: settings.billing === "past-due",
+      paidDefaultMicros: config.paidDefaultMicros,
+      paidMaxMicros: config.paidMaxMicros,
       managedAvailable: config.managedKey !== null || config.standin,
       managedOnPlan: settings.managedAllowed,
       ownKeysAvailable: config.keyKey !== null,
@@ -229,6 +240,10 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
           ...(body.monthlyCapMicros === undefined ? {} : { monthlyCapMicros: body.monthlyCapMicros }),
           ...(body.personCapMicros === undefined ? {} : { personCapMicros: body.personCapMicros }),
         };
+        // Against a stolen card running up a bill (question 13): a team that needs more writes to us.
+        if (body.monthlyCapMicros != null && next.billing !== null && next.mode === "managed" && body.monthlyCapMicros > config.paidMaxMicros) {
+          throw new AiRefusal(400, "input", `the most a workspace's AI limit can be is $${config.paidMaxMicros / 1_000_000} a month: write to us for more`);
+        }
         await client.query(
           `INSERT INTO app.ai_setting (workspace_id, ai_enabled, mcp_enabled, mode, model, sealed_key, key_hint, endpoint_url, monthly_cap_micros, person_cap_micros, updated_by, updated_at)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, now())
@@ -488,6 +503,7 @@ export async function reserveFor(
 ): Promise<string> {
   const managed = input.settings.mode === "managed";
   const limited = input.worst !== null;
+  const payer = payerOf(input.settings);
   const reservedMicros = input.worst === null ? 0 : managed ? managedCharge(input.worst) : input.worst;
   try {
     return await reserve(pool, {
@@ -496,12 +512,14 @@ export async function reserveFor(
       feature: input.feature,
       mode: input.settings.mode,
       model: input.model,
+      payer,
       reservedMicros,
       capMicros: limited ? input.settings.monthlyCapMicros : null,
-      serverCapMicros: limited && managed ? config.workspaceCapMicros : null,
+      serverCapMicros: limited && managed ? serverCapOf(input.settings, config) : null,
       personCapMicros: limited ? input.settings.personCapMicros : null,
       personDayMicros: limited ? config.personDayMicros : null,
       budgetMicros: config.budgetMicros,
+      compBudgetMicros: config.compBudgetMicros,
       now: input.now,
     });
   } catch (error) {
@@ -512,7 +530,8 @@ export async function reserveFor(
 
 /** Tells owners and admins at 80% and 100% of the month's limit: the admins' cap, and the server's for managed AI. */
 export function noticeFor(pool: pg.Pool, config: AiConfig, workspaceId: string, settings: AiSettings, now: Date, refused = false) {
-  return noticeLimits(pool, { workspaceId, now, capMicros: settings.monthlyCapMicros, serverCapMicros: settings.mode === "managed" ? config.workspaceCapMicros : null, refused });
+  const payer = payerOf(settings);
+  return noticeLimits(pool, { workspaceId, now, capMicros: settings.monthlyCapMicros, serverCapMicros: payer === "none" ? null : serverCapOf(settings, config), payer: payer === "none" ? "us" : payer, refused });
 }
 
 /** Why AI can't answer here, as the refusal the person is told. */

@@ -20,10 +20,26 @@ export type StandInSubscription = {
   periodEnd: number;
   cancelAtPeriodEnd: boolean;
   latestInvoice: string | null;
+  /** The card Checkout saved on the subscription. */
+  paymentMethod: string | null;
 };
 type Session = { id: string; customer: string; price: string; status: "open" | "complete" | "expired"; successUrl: string; cancelUrl: string; workspaceId: string; created: number };
 type Price = { id: string; product: string; lookupKey: string | null; unitAmount: number; active: boolean; metadata: Record<string, string> };
 type Payment = { id: string; invoice: string; intent: string; status: "paid" | "open"; refunded: boolean; amount: number; refundedAmount: number };
+export type StandInInvoice = {
+  id: string;
+  customer: string;
+  subscription: string | null;
+  status: "draft" | "open" | "paid" | "void" | "uncollectible";
+  billingReason: string;
+  created: number;
+  metadata: Record<string, string>;
+  /** A charge for it fails: it stays open, as Stripe's would while it retries. */
+  declines?: boolean;
+  /** The card it charges; one of a subscription's charges the subscription's card. Stripe customers here have no default. */
+  paymentMethod?: string | null;
+};
+export type StandInItem = { id: string; customer: string; invoice: string | null; amount: number; currency: string; description: string; metadata: Record<string, string>; period: { start: number; end: number } | null; discountable: boolean };
 export type SentEvent = { id: string; type: string; object: Record<string, unknown>; status: number | null };
 
 export type StandIn = {
@@ -35,16 +51,33 @@ export type StandIn = {
   prices: Map<string, Price>;
   payments: Payment[];
   portalConfigurations: Map<string, { id: string; metadata: Record<string, string>; features: unknown }>;
+  invoices: Map<string, StandInInvoice>;
+  /** Customers whose cards are declined when an invoice is paid. */
+  declining: Set<string>;
+  items: Map<string, StandInItem>;
   /** Events sent to the server, with the status it answered (null: it couldn't be reached). */
   events: SentEvent[];
   /** Every API call, as `METHOD /path`. */
   calls: string[];
   /** The next call to `METHOD /path` (a prefix) answers `status` with a Stripe error. */
   failNext(call: string, status?: number): void;
+  /** Runs `then` just before the next call to `METHOD /path` (a prefix) is answered: something Stripe did meanwhile. */
+  beforeNext(call: string, then: () => void): void;
   /** A subscription made as Checkout would make one, without the page. Sends no events unless `send`. */
   subscribe(customer: string, lookupKey: string, options?: { status?: string; created?: number; send?: boolean; price?: string }): Promise<StandInSubscription>;
   /** Changes a subscription as Stripe would, and sends `customer.subscription.updated` (or `.deleted` when it ends). */
   update(id: string, change: Partial<Pick<StandInSubscription, "status" | "lookupKey" | "cancelAtPeriodEnd" | "periodEnd">>, send?: boolean): Promise<void>;
+  /**
+   * A renewal: a draft `subscription_cycle` invoice for the subscription, and `invoice.created` sent for it, as Stripe
+   * does about an hour before it finalizes one. Returns the invoice.
+   */
+  renew(subscription: string, options?: { send?: boolean; billingReason?: string }): Promise<StandInInvoice>;
+  /** Finalizes an invoice as Stripe would after its hour: it takes no more items. */
+  finalize(invoice: string): void;
+  /** The items on an invoice (null: those still pending for the next one). */
+  itemsOf(invoice: string | null, customer?: string): StandInItem[];
+  /** Forgets every idempotency key, as Stripe does after about a day. */
+  forgetKeys(): void;
   /** Sends a signed event for `object`, as Stripe would; returns the server's status. */
   send(type: string, object: Record<string, unknown>): Promise<number | null>;
   close(): Promise<void>;
@@ -77,6 +110,7 @@ export async function startStripe({ port = 0, webhookUrl, webhookSecret }: { por
   const next = (prefix: string) => `${prefix}_standin${String(++n).padStart(6, "0")}`;
   const now = () => Math.floor(Date.now() / 1000);
   const failures: { call: string; status: number }[] = [];
+  const meanwhile: { call: string; then: () => void }[] = [];
   const idempotent = new Map<string, unknown>();
 
   const subJson = (s: StandInSubscription) => ({
@@ -88,6 +122,7 @@ export async function startStripe({ port = 0, webhookUrl, webhookSecret }: { por
     cancel_at_period_end: s.cancelAtPeriodEnd,
     cancel_at: null,
     latest_invoice: s.latestInvoice,
+    default_payment_method: s.paymentMethod,
     metadata: {},
     items: { object: "list", has_more: false, data: [{ id: `si_${s.id}`, object: "subscription_item", current_period_end: s.periodEnd, price: { id: s.price, object: "price", lookup_key: state.prices.get(s.price)?.lookupKey ?? s.lookupKey, metadata: state.prices.get(s.price)?.metadata ?? {} } }] },
   });
@@ -101,15 +136,21 @@ export async function startStripe({ port = 0, webhookUrl, webhookSecret }: { por
     prices: new Map(),
     payments: [],
     portalConfigurations: new Map(),
+    invoices: new Map(),
+    declining: new Set(),
+    items: new Map(),
     events: [],
     calls: [],
     failNext(call, status = 500) {
       failures.push({ call, status });
     },
+    beforeNext(call, then) {
+      meanwhile.push({ call, then });
+    },
     async subscribe(customer, lookupKey, { status = "active", created = now(), send = false, price: priceId } = {}) {
       const price = priceId !== undefined ? state.prices.get(priceId) : [...state.prices.values()].find((p) => p.lookupKey === lookupKey && p.active);
       const invoice = next("in");
-      const s: StandInSubscription = { id: next("sub"), customer, status, created, lookupKey, price: price?.id ?? next("price"), periodEnd: created + 30 * 86400, cancelAtPeriodEnd: false, latestInvoice: invoice };
+      const s: StandInSubscription = { id: next("sub"), customer, status, created, lookupKey, price: price?.id ?? next("price"), periodEnd: created + 30 * 86400, cancelAtPeriodEnd: false, latestInvoice: invoice, paymentMethod: next("pm") };
       state.subscriptions.set(s.id, s);
       state.payments.push({ id: next("inpay"), invoice, intent: next("pi"), status: status === "active" ? "paid" : "open", refunded: false, amount: price?.unitAmount ?? 0, refundedAmount: 0 });
       if (send) await state.send("customer.subscription.created", subJson(s));
@@ -121,6 +162,25 @@ export async function startStripe({ port = 0, webhookUrl, webhookSecret }: { por
       Object.assign(s, change);
       if (change.lookupKey !== undefined) s.price = [...state.prices.values()].find((p) => p.lookupKey === change.lookupKey)?.id ?? s.price;
       if (send) await state.send(s.status === "canceled" ? "customer.subscription.deleted" : "customer.subscription.updated", subJson(s));
+    },
+    async renew(subscription, { send = true, billingReason = "subscription_cycle" } = {}) {
+      const sub = state.subscriptions.get(subscription);
+      if (sub === undefined) throw new Error(`stand-in: no subscription ${subscription}`);
+      const invoice: StandInInvoice = { id: next("in"), customer: sub.customer, subscription, status: "draft", billingReason, created: now(), metadata: {} };
+      state.invoices.set(invoice.id, invoice);
+      if (send) await state.send("invoice.created", invoiceJson(invoice));
+      return invoice;
+    },
+    finalize(id) {
+      const invoice = state.invoices.get(id);
+      if (invoice === undefined) throw new Error(`stand-in: no invoice ${id}`);
+      invoice.status = "open";
+    },
+    itemsOf(invoice, customer) {
+      return [...state.items.values()].filter((i) => i.invoice === invoice && (customer === undefined || i.customer === customer));
+    },
+    forgetKeys() {
+      idempotent.clear();
     },
     async send(type, object) {
       const id = next("evt");
@@ -143,6 +203,67 @@ export async function startStripe({ port = 0, webhookUrl, webhookSecret }: { por
   const api = async (method: string, path: string, query: URLSearchParams, form: Record<string, unknown>, url: string): Promise<[number, unknown]> => {
     const parts = path.split("/").filter(Boolean);
     const notFound: [number, unknown] = [404, { error: { type: "invalid_request_error", message: `No such resource: ${path}` } }];
+    const invalid = (message: string): [number, unknown] => [400, { error: { type: "invalid_request_error", message } }];
+    if (parts[1] === "invoices" && parts[2] !== undefined) {
+      const invoice = state.invoices.get(parts[2]);
+      if (invoice === undefined) return notFound;
+      if (method === "GET" && parts.length === 3) return [200, invoiceJson(invoice)];
+      if (method === "POST" && parts[3] === "finalize") {
+        if (invoice.status !== "draft") return invalid("This invoice is already finalized.");
+        invoice.status = "open";
+        return [200, invoiceJson(invoice)];
+      }
+      if (method === "POST" && parts[3] === "pay") {
+        if (invoice.status !== "open") return invalid(`You can only pay an open invoice; this one is ${invoice.status}.`);
+        const card = invoice.paymentMethod ?? (invoice.subscription === null ? null : (state.subscriptions.get(invoice.subscription)?.paymentMethod ?? null));
+        if (card === null) return invalid("The customer has no default payment method, and this invoice has none to charge.");
+        if (invoice.declines === true || state.declining.has(invoice.customer)) return [402, { error: { type: "card_error", code: "card_declined", message: "Your card was declined." } }];
+        invoice.status = "paid";
+        return [200, invoiceJson(invoice)];
+      }
+    }
+    if (method === "GET" && path === "/v1/invoices") {
+      const found = [...state.invoices.values()].filter((i) => i.customer === query.get("customer") && (query.get("status") === null || i.status === query.get("status")));
+      return [200, list(path, found.reverse().map(invoiceJson))];
+    }
+    if (method === "POST" && path === "/v1/invoices") {
+      const customer = String(form["customer"] ?? "");
+      if (!state.customers.has(customer)) return invalid(`No such customer: '${customer}'`);
+      const invoice: StandInInvoice = { id: next("in"), customer, subscription: null, status: "draft", billingReason: "manual", created: now(), metadata: (form["metadata"] as Record<string, string> | undefined) ?? {}, paymentMethod: form["default_payment_method"] === undefined ? null : String(form["default_payment_method"]) };
+      state.invoices.set(invoice.id, invoice);
+      if (form["pending_invoice_items_behavior"] === "include") for (const item of state.itemsOf(null, customer)) item.invoice = invoice.id;
+      return [200, invoiceJson(invoice)];
+    }
+    if (method === "POST" && path === "/v1/invoiceitems") {
+      const customer = String(form["customer"] ?? "");
+      if (!state.customers.has(customer)) return invalid(`No such customer: '${customer}'`);
+      const on = form["invoice"] === undefined ? null : String(form["invoice"]);
+      if (on !== null) {
+        const invoice = state.invoices.get(on);
+        if (invoice === undefined) return invalid(`No such invoice: '${on}'`);
+        if (invoice.status !== "draft") return invalid("You can only add invoice items to draft invoices.");
+      }
+      const period = form["period"] as { start?: string; end?: string } | undefined;
+      const item: StandInItem = {
+        id: next("ii"),
+        customer,
+        invoice: on,
+        amount: Number(form["amount"]),
+        currency: String(form["currency"]),
+        description: String(form["description"] ?? ""),
+        metadata: (form["metadata"] as Record<string, string> | undefined) ?? {},
+        period: period?.start === undefined ? null : { start: Number(period.start), end: Number(period.end) },
+        discountable: form["discountable"] !== "false",
+      };
+      state.items.set(item.id, item);
+      return [200, itemJson(item)];
+    }
+    if (method === "GET" && path === "/v1/invoiceitems") {
+      const found = [...state.items.values()].filter(
+        (i) => (query.get("customer") === null || i.customer === query.get("customer")) && (query.get("invoice") === null || i.invoice === query.get("invoice")) && (query.get("pending") !== "true" || i.invoice === null),
+      );
+      return [200, list(path, found.map(itemJson))];
+    }
     if (method === "POST" && path === "/v1/customers") {
       const meta = (form["metadata"] ?? {}) as Record<string, string>;
       const c = { id: next("cus"), name: String(form["name"] ?? ""), workspaceId: meta["workspace_id"] ?? "" };
@@ -234,6 +355,21 @@ export async function startStripe({ port = 0, webhookUrl, webhookSecret }: { por
     return notFound;
   };
 
+  const invoiceJson = (i: StandInInvoice) => ({
+    id: i.id,
+    object: "invoice",
+    customer: i.customer,
+    status: i.status,
+    billing_reason: i.billingReason,
+    currency: "usd",
+    created: i.created,
+    livemode: false,
+    metadata: i.metadata,
+    parent: i.subscription === null ? null : { type: "subscription_details", subscription_details: { subscription: i.subscription } },
+    total: state.itemsOf(i.id).reduce((n, x) => n + x.amount, 0),
+  });
+  const itemJson = (i: StandInItem) => ({ id: i.id, object: "invoiceitem", customer: i.customer, invoice: i.invoice, amount: i.amount, currency: i.currency, description: i.description, metadata: i.metadata, period: i.period, discountable: i.discountable });
+
   const priceJson = (p: Price, expandProduct: boolean) => ({
     id: p.id,
     object: "price",
@@ -311,6 +447,8 @@ export async function startStripe({ port = 0, webhookUrl, webhookSecret }: { por
     const json = (status: number, answer: unknown) => response.writeHead(status, { "content-type": "application/json", "request-id": next("req") }).end(JSON.stringify(answer));
     // Every call must carry the secret key, as Stripe's do.
     if (!/^Bearer (sk|rk)_test_/.test(request.headers.authorization ?? "")) return json(401, { error: { type: "invalid_request_error", message: "Invalid API Key provided" } });
+    const before = meanwhile.findIndex((m) => call.startsWith(m.call));
+    if (before !== -1) meanwhile.splice(before, 1)[0]!.then();
     const failing = failures.findIndex((f) => call.startsWith(f.call));
     if (failing !== -1) {
       const [f] = failures.splice(failing, 1);

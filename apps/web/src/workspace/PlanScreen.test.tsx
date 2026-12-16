@@ -4,7 +4,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type PlanView } from "./api.ts";
 import { planNoticeText } from "./Inbox.tsx";
 import { seatsLeft } from "./Members.tsx";
-import { bytesText, overText, PAID_READS, PlanScreen, priceText, statusText } from "./PlanScreen.tsx";
+import { aiText, bytesText, overText, PAID_READS, PlanScreen, priceText, statusText, usdText } from "./PlanScreen.tsx";
 import { BILLING_OFF } from "./testing.ts";
 
 /**
@@ -150,6 +150,41 @@ const buying = (view: PlanView, over: Partial<Parameters<typeof PlanScreen>[0]> 
   );
   return { went, asked };
 };
+
+describe("positive, managed AI's money (M7 PR 3)", () => {
+  it("tells a paying workspace what managed AI cost this month and how it is billed", async () => {
+    show({ ...VIEW, billing: { ...VIEW.billing, ai: { billed: true, monthMicros: 4_115_000, unbilledMicros: 6_000_000 } } });
+    expect((await screen.findByText(/^Managed AI this month/)).textContent).toBe(
+      "Managed AI this month: $4.12 so far. It's billed at cost plus 10%, a line for each month on the first renewal invoice after the month ends.",
+    );
+    expect(screen.getByText(/^Not billed yet/).textContent).toBe("Not billed yet, this month included: $6.00.");
+  });
+
+  it("tells a comped workspace we pay for it", async () => {
+    show({ ...VIEW, billing: { ...VIEW.billing, ai: { billed: false, monthMicros: 3_000_000, unbilledMicros: 0 } } });
+    expect((await screen.findByText(/^Managed AI this month/)).textContent).toBe("Managed AI this month: $3.00, which we pay for.");
+    expect(screen.queryByText(/not billed yet/i)).toBeNull();
+  });
+});
+
+describe("negative, managed AI's money", () => {
+  it("says nothing on a plan without managed AI and nothing left to bill", async () => {
+    show({ ...VIEW, billing: { ...VIEW.billing, ai: null } });
+    await screen.findAllByRole("term");
+    expect(screen.queryByText(/Managed AI this month/)).toBeNull();
+  });
+});
+
+describe("edge cases, managed AI's money", () => {
+  it("rounds half up to the cent, and says what's left for a final invoice after the subscription ended", () => {
+    expect([usdText(0), usdText(4_999), usdText(5_000), usdText(1_234_567)]).toEqual(["$0.00", "$0.00", "$0.01", "$1.23"]);
+    expect(aiText({ billed: false, monthMicros: 0, unbilledMicros: 2_500_000 })).toEqual([
+      "Managed AI this month: $0.00, which we pay for.",
+      "Managed AI used before the subscription ended, not billed yet: $2.50. It goes on a final invoice within a day, or is waived under $0.50.",
+    ]);
+    expect(aiText({ billed: true, monthMicros: 1_000_000, unbilledMicros: 1_000_000 })).toHaveLength(1);
+  });
+});
 
 describe("positive, billing (M7 PR 2)", () => {
   it("offers an owner on Free Starter and Team at their prices, going to Stripe's Checkout", async () => {

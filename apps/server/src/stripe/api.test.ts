@@ -16,7 +16,7 @@ const sub = (over: Partial<Record<string, unknown>> = {}, items: unknown[] = [{ 
 
 describe("positive", () => {
   it("reads a subscription's plan, period and cancelling", () => {
-    expect(readSubscription(sub())).toEqual({ id: "sub_1", customer: "cus_1", status: "active", created: 1, lookupKey: "flat_team_monthly", plan: null, periodEnd: 200, cancelAtPeriodEnd: false, latestInvoice: "in_1" });
+    expect(readSubscription(sub())).toEqual({ id: "sub_1", customer: "cus_1", status: "active", created: 1, lookupKey: "flat_team_monthly", plan: null, periodEnd: 200, cancelAtPeriodEnd: false, latestInvoice: "in_1", paymentMethod: null });
     expect(readSubscription(sub({}, [{ current_period_end: 1, price: { lookup_key: null, metadata: { plan: "team" } } }])).plan).toBe("team");
     expect(readSubscription(sub({ customer: { id: "cus_2" }, latest_invoice: { id: "in_2" }, cancel_at_period_end: true }))).toMatchObject({ customer: "cus_2", latestInvoice: "in_2", cancelAtPeriodEnd: true });
   });

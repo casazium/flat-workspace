@@ -26,6 +26,8 @@ export type Subscription = {
   readonly periodEnd: number | null;
   readonly cancelAtPeriodEnd: boolean;
   readonly latestInvoice: string | null;
+  /** The card Checkout saved on it: an invoice of ours charges it, since the customer has no default of its own. */
+  readonly paymentMethod: string | null;
 };
 
 export type CheckoutRequest = {
@@ -35,6 +37,34 @@ export type CheckoutRequest = {
   readonly successUrl: string;
   readonly cancelUrl: string;
 };
+
+/** An invoice as the server reads it (M7 PR 3): enough to know whether lines can still go on it, and whose it is. */
+export type Invoice = {
+  readonly id: string;
+  readonly customer: string;
+  /** draft, open, paid, void or uncollectible. Lines go only on a draft. */
+  readonly status: string;
+  /** Why Stripe made it: `subscription_cycle` for a renewal; null for one of ours made by hand. */
+  readonly billingReason: string | null;
+  readonly currency: string;
+  readonly metadata: Record<string, string>;
+};
+
+/** A line we put on an invoice: an invoice item, in cents, never discounted. */
+export type InvoiceLine = {
+  readonly customer: string;
+  readonly invoice: string;
+  readonly cents: number;
+  readonly currency: string;
+  readonly description: string;
+  /** The calendar month it is for, in seconds. */
+  readonly period: { readonly start: number; readonly end: number };
+  readonly metadata: Record<string, string>;
+  readonly idempotencyKey: string;
+};
+
+/** What charging a final invoice came to. */
+export type Charged = "paid" | "open" | "declined";
 
 export type ProductSetup = { readonly lookupKey: string; readonly name: string; readonly monthlyCents: number; readonly plan: string };
 
@@ -61,6 +91,24 @@ export interface StripeApi {
   refundInvoice(invoice: string): Promise<number>;
   /** Checks an event's signature and age, and reads it. Throws when either is wrong. */
   event(body: Buffer, signature: string): Stripe.Event;
+  /** An invoice, read now; null when there is none. */
+  invoice(id: string): Promise<Invoice | null>;
+  /** The items on an invoice, with their metadata. */
+  invoiceItems(invoice: string): Promise<{ id: string; metadata: Record<string, string> }[]>;
+  /** Adds a line to a draft invoice; returns the item's id. */
+  addInvoiceItem(line: InvoiceLine): Promise<string>;
+  /** The customer's draft invoices, newest first. */
+  draftInvoices(customer: string): Promise<Invoice[]>;
+  /**
+   * A new draft invoice of our own for the customer, taking none of its pending items and not finalized by Stripe on
+   * its own, for lines we then add.
+   */
+  createInvoice(customer: string, metadata: Record<string, string>, description: string, paymentMethod: string | null, idempotencyKey: string): Promise<Invoice>;
+  /**
+   * Finalizes a draft of ours and charges it. Already finalized or paid counts as done; a card declined, or none to
+   * charge, is `declined`.
+   */
+  finalizeAndCharge(invoice: string): Promise<Charged>;
   /** Makes or finds a product and its monthly price; returns the price. For `admin stripe-setup`. */
   ensurePrice(setup: ProductSetup): Promise<{ price: string; made: boolean }>;
   /** Makes or finds our portal configuration from the prices it lets customers switch between. */
@@ -72,6 +120,17 @@ export const PORTAL_MARK = { flat_workspace: "v1" } as const;
 
 /** What one Stripe object's id looks like. */
 const ID = /^[A-Za-z0-9_]{3,255}$/;
+export function readInvoice(i: Stripe.Invoice): Invoice {
+  return {
+    id: i.id ?? "",
+    customer: idOf(i.customer) ?? "",
+    status: i.status ?? "draft",
+    billingReason: i.billing_reason ?? null,
+    currency: i.currency,
+    metadata: (i.metadata ?? {}) as Record<string, string>,
+  };
+}
+
 const idOf = (value: string | { id: string } | null | undefined): string | null => (value === null || value === undefined ? null : typeof value === "string" ? value : value.id);
 
 export function readSubscription(s: Stripe.Subscription): Subscription {
@@ -87,6 +146,7 @@ export function readSubscription(s: Stripe.Subscription): Subscription {
     periodEnd: items.length === 0 ? null : Math.max(...items.map((i) => i.current_period_end)),
     cancelAtPeriodEnd: s.cancel_at_period_end || s.cancel_at !== null,
     latestInvoice: idOf(s.latest_invoice),
+    paymentMethod: idOf(s.default_payment_method),
   };
 }
 
@@ -164,6 +224,74 @@ export function stripeApi(config: StripeConfig): StripeApi {
       } catch (error) {
         // Already cancelled: done.
         if (!(error instanceof Stripe.errors.StripeInvalidRequestError && /cancel/i.test(error.message))) throw error;
+      }
+    },
+    async invoice(id) {
+      try {
+        return readInvoice(await stripe.invoices.retrieve(id));
+      } catch (error) {
+        if (error instanceof Stripe.errors.StripeInvalidRequestError && error.statusCode === 404) return null;
+        throw error;
+      }
+    },
+    async invoiceItems(invoice) {
+      const items: { id: string; metadata: Record<string, string> }[] = [];
+      for await (const i of stripe.invoiceItems.list({ invoice, limit: 100 })) items.push({ id: i.id, metadata: (i.metadata ?? {}) as Record<string, string> });
+      return items;
+    },
+    async addInvoiceItem(line) {
+      const item = await stripe.invoiceItems.create(
+        {
+          customer: line.customer,
+          invoice: line.invoice,
+          amount: line.cents,
+          currency: line.currency,
+          description: line.description,
+          period: line.period,
+          metadata: line.metadata,
+          // At cost plus 10%: a coupon on the plan must not take it below cost.
+          discountable: false,
+        },
+        { idempotencyKey: line.idempotencyKey },
+      );
+      return item.id;
+    },
+    async draftInvoices(customer) {
+      const found: Invoice[] = [];
+      for await (const i of stripe.invoices.list({ customer, status: "draft", limit: 100 })) found.push(readInvoice(i));
+      return found;
+    },
+    async createInvoice(customer, metadata, description, paymentMethod, idempotencyKey) {
+      const i = await stripe.invoices.create(
+        {
+          customer,
+          collection_method: "charge_automatically",
+          auto_advance: false,
+          pending_invoice_items_behavior: "exclude",
+          metadata,
+          description,
+          // Checkout saves the card on the subscription, not the customer: without it this invoice has nothing to charge.
+          ...(paymentMethod === null ? {} : { default_payment_method: paymentMethod }),
+        },
+        { idempotencyKey },
+      );
+      return readInvoice(i);
+    },
+    async finalizeAndCharge(invoice) {
+      let current = await stripe.invoices.retrieve(invoice);
+      if (current.status === "draft") current = await stripe.invoices.finalizeInvoice(invoice, { auto_advance: true });
+      if (current.status === "paid") return "paid";
+      if (current.status !== "open") return "open";
+      try {
+        const paid = await stripe.invoices.pay(invoice);
+        return paid.status === "paid" ? "paid" : "open";
+      } catch (error) {
+        // Declined: Stripe's reminders and retries take it from here, as for any invoice.
+        if (error instanceof Stripe.errors.StripeCardError) return "declined";
+        if (error instanceof Stripe.errors.StripeInvalidRequestError && /already paid/i.test(error.message)) return "paid";
+        // No card to charge, or one that can't be: as declined, the operator is told and Stripe's reminders go on.
+        if (error instanceof Stripe.errors.StripeInvalidRequestError && /payment method|payment source/i.test(error.message)) return "declined";
+        throw error;
       }
     },
     async refundInvoice(invoice) {

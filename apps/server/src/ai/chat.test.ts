@@ -122,7 +122,7 @@ async function database(): Promise<{ dbId: string; status: string }> {
 /** Managed AI spent today in the workspace, by someone or (null) by no one in particular. */
 const spent = (userId: string | null, micros: number) =>
   pool.query(
-    "INSERT INTO app.ai_usage (workspace_id, user_id, month, feature, mode, model, state, reserved_micros, charged_micros, settled_at) VALUES ($1, $2, date_trunc('month', now() AT TIME ZONE 'UTC'), 'chat', 'managed', 'claude-opus-5-5', 'settled', $3, $3, now())",
+    "INSERT INTO app.ai_usage (workspace_id, user_id, month, feature, mode, model, state, reserved_micros, charged_micros, settled_at, payer) VALUES ($1, $2, date_trunc('month', now() AT TIME ZONE 'UTC'), 'chat', 'managed', 'claude-opus-5-5', 'settled', $3, $3, now(), 'us')",
     [WS, userId, micros],
   );
 /** The tool results the model was given in its last request. */

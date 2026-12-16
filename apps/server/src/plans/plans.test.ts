@@ -292,6 +292,7 @@ describe("positive", () => {
           { plan: "starter", name: "Starter", monthlyCents: 3900 },
           { plan: "team", name: "Team", monthlyCents: 9900 },
         ],
+        ai: { billed: false, monthMicros: 0, unbilledMicros: 0 },
       },
     });
     // Billing on: owners may manage, admins see it without buttons.

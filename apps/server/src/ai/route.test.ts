@@ -431,13 +431,13 @@ describe("edge cases", () => {
 
   it("an admin's cap above the server's still stops at the server's", async () => {
     await owner.call("PUT", "/api/ai/settings", { monthlyCapMicros: 1_000_000_000 });
-    await pool.query("INSERT INTO app.ai_usage (workspace_id, user_id, started_at, month, feature, mode, model, state, reserved_micros, charged_micros, settled_at) VALUES ($1, $2, $3, date_trunc('month', $3::timestamptz AT TIME ZONE 'UTC'), 'inline', 'managed', 'claude-opus-5-5', 'settled', 0, 9999000, $3)", [WS, owner.id, clock]);
+    await pool.query("INSERT INTO app.ai_usage (workspace_id, user_id, started_at, month, feature, mode, model, state, reserved_micros, charged_micros, settled_at, payer) VALUES ($1, $2, $3, date_trunc('month', $3::timestamptz AT TIME ZONE 'UTC'), 'inline', 'managed', 'claude-opus-5-5', 'settled', 0, 9999000, $3, 'us')", [WS, owner.id, clock]);
     expect((await member.call("POST", "/api/ai/inline", inline())).json()).toMatchObject({ code: "cap" });
   });
 
   it("what a workspace spent on its own key doesn't use up the server's cap for managed AI, but counts for the admins'", async () => {
     const spend = (mode: string, micros: number) =>
-      pool.query("INSERT INTO app.ai_usage (workspace_id, user_id, started_at, month, feature, mode, model, state, reserved_micros, charged_micros, settled_at) VALUES ($1, $2, $3, date_trunc('month', $3::timestamptz AT TIME ZONE 'UTC'), 'inline', $4, 'claude-opus-5-5', 'settled', 0, $5, $3)", [WS, owner.id, clock, mode, micros]);
+      pool.query("INSERT INTO app.ai_usage (workspace_id, user_id, started_at, month, feature, mode, model, state, reserved_micros, charged_micros, settled_at, payer) VALUES ($1, $2, $3, date_trunc('month', $3::timestamptz AT TIME ZONE 'UTC'), 'inline', $4, 'claude-opus-5-5', 'settled', 0, $5, $3, CASE WHEN $4 = 'managed' THEN 'us' ELSE 'none' END)", [WS, owner.id, clock, mode, micros]);
     await spend("anthropic-key", 50_000_000);
     expect((await member.call("POST", "/api/ai/inline", inline())).statusCode).toBe(200);
     await owner.call("PUT", "/api/ai/settings", { monthlyCapMicros: 40_000_000 });
@@ -498,5 +498,115 @@ describe("edge cases", () => {
 
   it("a Private page under managed AI is sent for its owner without asking", async () => {
     expect((await member.call("POST", "/api/ai/inline", inline({ pageId: "mine" }))).statusCode).toBe(200);
+  });
+});
+
+/** The workspace pays through Stripe (M7 PR 3), with the subscription in `status`; `back` restores its comp. */
+async function payThroughStripe(status: string | null): Promise<void> {
+  if (status === null) {
+    await pool.query("UPDATE app.workspace_plan SET source = 'comped', comped_until = now() + interval '1 year', stripe_status = NULL, subscription_id = NULL WHERE workspace_id = $1", [WS]);
+    return;
+  }
+  await pool.query("UPDATE app.workspace_plan SET source = 'stripe', comped_until = NULL, stripe_status = $2, subscription_id = 'sub_paidtest1' WHERE workspace_id = $1", [WS, status]);
+}
+const spent = (payer: string, micros: number) =>
+  pool.query(
+    "INSERT INTO app.ai_usage (workspace_id, user_id, started_at, month, feature, mode, model, state, reserved_micros, charged_micros, settled_at, payer) VALUES ($1, $2, $3, date_trunc('month', $3::timestamptz AT TIME ZONE 'UTC'), 'inline', 'managed', 'claude-opus-5-5', 'settled', 0, $4, $3, $5)",
+    [WS, owner.id, clock, micros, payer],
+  );
+const totals = async () => Object.fromEntries((await pool.query<{ pool: string; micros: string }>("SELECT pool, micros::text FROM app.ai_month_total ORDER BY pool")).rows.map((r) => [r.pool, Number(r.micros)]));
+
+describe("positive, paid AI (M7 PR 3)", () => {
+  it("bills a paying workspace's managed AI to it, within its admins' limit or the paid default, and says so", async () => {
+    await payThroughStripe("active");
+    try {
+      expect((await owner.call("GET", "/api/ai/settings")).json()).toMatchObject({ billed: true, serverCapMicros: 50_000_000, paidDefaultMicros: 50_000_000, paidMaxMicros: 500_000_000 });
+      expect((await member.call("POST", "/api/ai/inline", inline())).statusCode).toBe(200);
+      expect((await pool.query("SELECT payer FROM app.ai_usage WHERE workspace_id = $1", [WS])).rows).toEqual([{ payer: "customer" }]);
+      // Billed requests aren't ours: only the server-wide total counts them.
+      expect(Object.keys(await totals())).toEqual(["all"]);
+      expect((await owner.call("PUT", "/api/ai/settings", { monthlyCapMicros: 120_000_000 })).json()).toMatchObject({ serverCapMicros: 120_000_000 });
+    } finally {
+      await payThroughStripe(null);
+    }
+  });
+
+  it("keeps what we pay for on us, counted in both totals", async () => {
+    expect((await owner.call("GET", "/api/ai/settings")).json()).toMatchObject({ billed: false, serverCapMicros: config.workspaceCapMicros });
+    expect((await member.call("POST", "/api/ai/inline", inline())).statusCode).toBe(200);
+    expect((await pool.query("SELECT payer FROM app.ai_usage WHERE workspace_id = $1", [WS])).rows).toEqual([{ payer: "us" }]);
+    const t = await totals();
+    expect(t["us"]).toBeGreaterThan(0);
+    expect(t["us"]).toBe(t["all"]);
+  });
+});
+
+describe("negative, paid AI", () => {
+  it("refuses a paying workspace's limit above the most, and holds it to the paid default when its admins set none", async () => {
+    await payThroughStripe("active");
+    try {
+      const res = await owner.call("PUT", "/api/ai/settings", { monthlyCapMicros: 500_000_001 });
+      expect(res.statusCode).toBe(400);
+      expect(res.json().error).toMatch(/at most|most a workspace's AI limit can be is \$500/);
+      expect((await owner.call("PUT", "/api/ai/settings", { monthlyCapMicros: 500_000_000 })).statusCode).toBe(200);
+      await owner.call("PUT", "/api/ai/settings", { monthlyCapMicros: null });
+      // What we paid for earlier in the month doesn't count against what the workspace is billed, nor the other way.
+      await spent("us", 9_999_000);
+      expect((await member.call("POST", "/api/ai/inline", inline())).statusCode).toBe(200);
+      await spent("customer", 49_999_000);
+      expect((await member.call("POST", "/api/ai/inline", inline())).json()).toMatchObject({ code: "cap" });
+    } finally {
+      await payThroughStripe(null);
+    }
+  });
+
+  it("holds only managed AI to the paid most: a paying workspace on its own key sets any limit", async () => {
+    await payThroughStripe("active");
+    try {
+      expect((await owner.call("POST", "/api/ai/key", { mode: "openai-key", key: "sk-openai-4444", model: "something-else" })).statusCode).toBe(200);
+      expect((await owner.call("PUT", "/api/ai/settings", { monthlyCapMicros: 2_000_000_000 })).json()).toMatchObject({ monthlyCapMicros: 2_000_000_000 });
+      // Back to managed, the saved limit is clamped to the most.
+      expect((await owner.call("PUT", "/api/ai/settings", { mode: "managed" })).json()).toMatchObject({ mode: "managed", serverCapMicros: 500_000_000 });
+    } finally {
+      await payThroughStripe(null);
+    }
+  });
+
+  it("stops what we pay for at the comp budget, but not what a paying workspace is billed", async () => {
+    const before = config.compBudgetMicros;
+    (config as { compBudgetMicros: number | null }).compBudgetMicros = 1;
+    try {
+      expect((await member.call("POST", "/api/ai/inline", inline())).json()).toMatchObject({ code: "budget" });
+      await payThroughStripe("active");
+      expect((await member.call("POST", "/api/ai/inline", inline())).statusCode).toBe(200);
+    } finally {
+      (config as { compBudgetMicros: number | null }).compBudgetMicros = before;
+      await payThroughStripe(null);
+    }
+  });
+});
+
+describe("edge cases, paid AI", () => {
+  it("holds a workspace whose payment is failing to the paid default, and a limit saved while comped to the most", async () => {
+    await owner.call("PUT", "/api/ai/settings", { monthlyCapMicros: 900_000_000 });
+    await payThroughStripe("active");
+    try {
+      expect((await owner.call("GET", "/api/ai/settings")).json()).toMatchObject({ monthlyCapMicros: 900_000_000, serverCapMicros: 500_000_000 });
+      await payThroughStripe("past_due");
+      expect((await owner.call("GET", "/api/ai/settings")).json()).toMatchObject({ billed: true, serverCapMicros: 50_000_000 });
+      await spent("customer", 49_999_000);
+      expect((await member.call("POST", "/api/ai/inline", inline())).json()).toMatchObject({ code: "cap" });
+      // A subscription that ended isn't paying: back on us, within the server's cap.
+      await payThroughStripe("canceled");
+      expect((await owner.call("GET", "/api/ai/settings")).json()).toMatchObject({ billed: false });
+    } finally {
+      await payThroughStripe(null);
+    }
+  });
+
+  it("settles a request we pay for in both totals", async () => {
+    expect((await member.call("POST", "/api/ai/inline", inline())).statusCode).toBe(200);
+    const charged = Number((await pool.query("SELECT charged_micros::text AS c FROM app.ai_usage WHERE workspace_id = $1", [WS])).rows[0].c);
+    expect(await totals()).toEqual({ all: charged, us: charged });
   });
 });
