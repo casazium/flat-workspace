@@ -1,10 +1,11 @@
 import { canInvite, ROLES, type Role } from "@workspace/access";
+import { notifyAccess } from "@workspace/db";
 import { bearer, issueToken, LINK_AUDIENCE, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "@workspace/tokens";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { isIP } from "node:net";
 import type { Readable } from "node:stream";
 import type pg from "pg";
-import { account, AccountError, allowCodeRequest, memberSession, pendingRedemption, redeem, REDEMPTION_MINUTES, startRedemption, type Session } from "./accounts.ts";
+import { account, AccountError, memberSession, pendingRedemption, redeem, REDEMPTION_MINUTES, startRedemption, type Session } from "./accounts.ts";
 import { createInvite, InviteError, MAX_INVITE_DAYS, WORKSPACE_ID } from "./invites.ts";
 import { BASE_PATH, CODE_DIGITS, createAuth, inviteCookieName } from "./better-auth.ts";
 import { DEFAULT_IP_HEADER, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET, type GoogleConfig } from "./config.ts";
@@ -33,6 +34,8 @@ import { registerAi, type AiRouteDeps } from "./ai/route.ts";
 import { registerTokens } from "./tokens/route.ts";
 import { registerPlan } from "./plans/route.ts";
 import { registerDeletion } from "./deletion/route.ts";
+import { endSession, registerSessions, type Current } from "./sessions.ts";
+import { clampCode, clientKey, codeLimits, type Held, type Refusal } from "./codes.ts";
 import type { StripeApi } from "./stripe/api.ts";
 import type { Billing } from "./stripe/billing.ts";
 import { registerStripeWebhook } from "./stripe/webhook.ts";
@@ -111,7 +114,7 @@ const email = { type: "string", minLength: 3, maxLength: 254 };
 export const AUTH_ROUTES: ReadonlyArray<{ method: "GET" | "POST"; path: string; body?: object }> = [
   { method: "POST", path: "/email-otp/send-verification-otp", body: { type: "object", additionalProperties: false, required: ["email", "type"], properties: { email, type: { const: "sign-in" } } } },
   { method: "POST", path: "/sign-in/email-otp", body: { type: "object", additionalProperties: false, required: ["email", "otp"], properties: { email, otp: { type: "string", pattern: `^[0-9]{${CODE_DIGITS}}$` } } } },
-  { method: "GET", path: "/get-session" },
+  // Not get-session (M7 PR 6b): the app never asks it, and it answered with the session's token and address.
   { method: "POST", path: "/sign-out" },
   // Google (M2 PR 7). The app names where to return to, from a fixed list; the server fills in the rest (below).
   { method: "POST", path: "/sign-in/social", body: { type: "object", additionalProperties: false, required: ["provider", "next"], properties: { provider: { const: "google" }, next: { enum: ["workspace", "invite", "oauth"] } } } },
@@ -174,7 +177,8 @@ export function buildApp({
   oauthDocuments,
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
-  const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
+  const codes = codeLimits(pool, authSecret);
+  const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, codes, ...(onMailError ? { onMailError } : {}) });
   // Unknown fields are refused rather than dropped, and nothing is coerced: "123" is not a title of 123.
   const app = Fastify({ logger: logOptions(logger), bodyLimit: 64 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   // text/plain is a type a cross-site form may send; only application/json is parsed.
@@ -218,11 +222,26 @@ export function buildApp({
   };
 
   /** The signed-in account, from Better Auth's session cookie. Nothing refreshes it, so it ends 7 days after sign-in (M7 PR 6). */
-  async function accountOf(request: FastifyRequest): Promise<{ id: string; email: string }> {
+  async function accountOf(request: FastifyRequest): Promise<{ id: string; email: string; sessionId: string }> {
     const found = await auth.api.getSession({ headers: headersOf(request), query: { disableRefresh: true } });
     if (found === null) throw new HttpError(401, "sign in first");
-    return { id: found.user.id, email: found.user.email };
+    return { id: found.user.id, email: found.user.email, sessionId: found.session.id };
   }
+
+  /** The session a request's cookie names, if it's live; Better Auth checks the cookie's signature first. */
+  async function sessionOf(request: FastifyRequest): Promise<Current | null> {
+    const found = await auth.api.getSession({ headers: headersOf(request), query: { disableRefresh: true } });
+    return found === null ? null : { userId: found.user.id, sessionId: found.session.id };
+  }
+  async function currentSession(request: FastifyRequest): Promise<Current> {
+    const found = await sessionOf(request);
+    if (found === null) throw new HttpError(401, "sign in first");
+    return found;
+  }
+  /** Better Auth's session cookie, by its name in this mode (decision 0018). */
+  const SESSION_COOKIE = `${production ? "__Secure-" : ""}better-auth.session_token`;
+  const clearSessionCookie = (reply: FastifyReply) =>
+    reply.header("set-cookie", `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${production ? "; Secure" : ""}`);
 
   /** The signed-in account with when its session began, for what needs a recent sign-in (deleting the account). */
   async function signedIn(request: FastifyRequest): Promise<{ id: string; signedInAt: Date }> {
@@ -235,7 +254,7 @@ export function buildApp({
    * The signed-in account in the workspace the header names, with its role there. Signing in comes first, so a request
    * without a session is a 401 whatever its header.
    */
-  async function session(request: FastifyRequest): Promise<Session & { role: Role }> {
+  async function session(request: FastifyRequest): Promise<Session & { role: Role; sessionId: string }> {
     const me = await accountOf(request);
     const workspace = request.headers[WORKSPACE_HEADER];
     if (workspace === undefined) throw new HttpError(400, `name the workspace in ${WORKSPACE_HEADER}`);
@@ -243,7 +262,7 @@ export function buildApp({
     const member = await memberSession(pool, me.id, workspace);
     // The same answer for a workspace that doesn't exist and one you aren't in.
     if (member === null) throw new HttpError(404, "no such workspace");
-    return member;
+    return { ...member, sessionId: me.sessionId };
   }
 
   /**
@@ -263,7 +282,8 @@ export function buildApp({
   app.post("/api/session/token", async (request) => {
     const s = await session(request);
     const now = Date.now();
-    const token = issueToken({ sub: s.userId, name: s.userName }, { secret: tokenSecret, lifetimeS: SYNC_TOKEN_S, now });
+    // With the session it came from (M7 PR 6b), so apps/sync closes this browser's connections when that session ends.
+    const token = issueToken({ sub: s.userId, name: s.userName }, { secret: tokenSecret, lifetimeS: SYNC_TOKEN_S, now, sid: s.sessionId });
     return { token, expiresAt: new Date(Math.floor(now / 1000) * 1000 + SYNC_TOKEN_S * 1000).toISOString() };
   });
 
@@ -380,7 +400,8 @@ export function buildApp({
    */
   function clientAddress(request: FastifyRequest): string {
     const ip = request.headers[ipHeader];
-    if (ip !== undefined && (typeof ip !== "string" || isIP(ip.trim()) === 0)) throw new HttpError(400, "the client address header is malformed");
+    // A zone id ("fe80::1%eth0") passes isIP but names no client anyone else can see (M7 PR 6e).
+    if (ip !== undefined && (typeof ip !== "string" || isIP(ip.trim()) === 0 || ip.includes("%"))) throw new HttpError(400, "the client address header is malformed");
     if (ip === undefined && production) throw new HttpError(400, "the client address header is missing; check the proxy's configuration");
     return ip === undefined ? "local" : ip.trim();
   }
@@ -390,7 +411,7 @@ export function buildApp({
    * body never reaches it. The client's address must come from the proxy's header: without one, everyone would share
    * one rate-limit bucket, so production refuses the request.
    */
-  async function forward(request: FastifyRequest, reply: FastifyReply) {
+  async function forward(request: FastifyRequest, reply: FastifyReply, after?: (cookies: string[], answer: { status: number; body: string }) => Promise<void>) {
     clientAddress(request);
     const headers = headersOf(request);
     headers.delete("content-length");
@@ -404,7 +425,25 @@ export function buildApp({
     for (const [name, value] of response.headers) if (name !== "set-cookie" && name !== "content-length") reply.header(name, value);
     const cookies = response.headers.getSetCookie();
     if (cookies.length > 0) reply.header("set-cookie", cookies);
-    return reply.send(await response.text());
+    const body = await response.text();
+    // The answer's headers are set already, so a failure here must not turn it into an error: the person is signed in
+    // (or out) either way. It's logged; the old session then ends at its own time, as before PR 6b.
+    if (after !== undefined) {
+      try {
+        await after(cookies, { status: response.status, body });
+      } catch (error) {
+        request.log.error({ err: error }, "server: ending the session a sign-in or sign-out replaced failed");
+      }
+    }
+    // Better Auth's own limit (a few tries a minute per client) says only "try again later", with the wait in a header
+    // the app doesn't read; the message says it (M7 PR 6e).
+    if (response.status === 429) {
+      const seconds = Math.max(1, Number(response.headers.get("x-retry-after")) || 60);
+      return reply.send({ error: `too many tries; try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}` });
+    }
+    // Code sign-in answers with the session's token as well as its cookie; the app reads neither (M7 PR 6b).
+    if (request.url.split("?", 1)[0] === `${BASE_PATH}/sign-in/email-otp` && response.ok) return reply.send({});
+    return reply.send(body);
   }
 
   for (const route of AUTH_ROUTES) {
@@ -430,13 +469,52 @@ export function buildApp({
           const back = `${publicUrl}${GOOGLE_RETURN[(request.body as { next: keyof typeof GOOGLE_RETURN }).next]}`;
           request.body = { provider: "google", callbackURL: back, errorCallbackURL: back, disableRedirect: true };
         }
-        if (route.path === "/email-otp/send-verification-otp" && !(await allowCodeRequest(pool, (request.body as { email: string }).email))) {
-          throw new HttpError(429, "too many codes asked for this address; try again in an hour");
+        // Code requests and wrong codes are counted per address and client (M7 PR 6e; decision 0095), so one computer
+        // can't keep someone from signing in.
+        const refuse = (refusal: Refusal): never => {
+          reply.header("retry-after", String(refusal.minutes * 60));
+          throw new HttpError(429, refusal.message);
+        };
+        const codeEmail = route.path === "/email-otp/send-verification-otp" || route.path === "/sign-in/email-otp" ? (request.body as { email: string }).email : null;
+        // Counted before Better Auth answers, and given back if it refused the request (its own limit, or a malformed address).
+        let asked: Held | null = null;
+        if (route.path === "/email-otp/send-verification-otp") {
+          const counted = await codes.request(codeEmail!, clientKey(clientAddress(request)));
+          if ("message" in counted) return refuse(counted);
+          asked = counted;
         }
-        return forward(request, reply);
+        // Signing out, or in again, ends a session: apps/sync is told, so that browser's page connections close now
+        // rather than when their tokens expire. Signing in also ends the session the browser had, which Better Auth
+        // leaves valid (M7 PR 6b). Success is a new session cookie, not the status: Google's callback redirects either way.
+        const ends = route.path === "/sign-out" || route.path === "/sign-in/email-otp" || route.path === "/callback/google";
+        const before = ends ? await sessionOf(request) : null;
+        // A try of a code is held before Better Auth checks it, and given back unless it said the code was wrong.
+        const held = route.path === "/sign-in/email-otp" ? await codes.guess((request.body as { email: string }).email, clientKey(clientAddress(request))) : null;
+        if (held !== null && "message" in held) return refuse(held);
+        let wrongCode = false;
+        let refused = false;
+        try {
+          return await forward(request, reply, async (cookies, answered) => {
+            wrongCode = answered.status === 400 && /"code"\s*:\s*"INVALID_OTP"/.test(answered.body);
+            refused = answered.status >= 400;
+            if (before === null) return;
+            if (route.path === "/sign-out") {
+              if (reply.statusCode < 300) await notifyAccess(pool, { users: [before.userId] });
+              return;
+            }
+            const signedIn = cookies.some((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`) && !cookie.startsWith(`${SESSION_COOKIE}=;`) && !/;\s*Max-Age=0\b/i.test(cookie));
+            if (signedIn) await endSession(pool, before.userId, before.sessionId);
+          });
+        } finally {
+          const giveBack = [held !== null && !wrongCode ? held : null, asked !== null && refused ? asked : null].filter((h) => h !== null);
+          for (const h of giveBack) await h.release().catch((error: unknown) => request.log.error({ err: error }, "server: giving back a counted sign-in code request or try failed"));
+          // Better Auth may have put a code's row back with a later end, or the send hook may have failed before its clamp.
+          if (codeEmail !== null) await clampCode(pool, codeEmail).catch((error: unknown) => request.log.error({ err: error }, "server: ending a sign-in code at its life failed"));
+        }
       },
     });
   }
+  registerSessions(app, { pool, current: currentSession, clearCookie: clearSessionCookie });
 
   /**
    * The write endpoint (docs/design/m2-sync.md, "Writes"; M2 PR 8a): every row change from PowerSync's upload queue.

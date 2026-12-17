@@ -49,6 +49,14 @@ describe("positive", () => {
     expect(checkSecret(DEV_SECRET, false)).toBe(DEV_SECRET);
   });
 
+  it("carries the session a person's token came from, and none unless asked (M7 PR 6b)", () => {
+    const token = issueToken(alice, { secret, now: NOW, sid: "s_abc123" });
+    expect(verify(token).sid).toBe("s_abc123");
+    expect(decode(token.split(".")[1]!)["sid"]).toBe("s_abc123");
+    expect(verify(issue())).not.toHaveProperty("sid");
+    expect(verify(issueToken(alice, { secret, now: NOW, page: "p_1", sid: "s_1" })).page).toBe("p_1");
+  });
+
   it("reads the mode a service was started in (M7 PR 6)", () => {
     expect(runMode({ NODE_ENV: "production" })).toBe("production");
     expect(runMode({ NODE_ENV: "development", TOKEN_SECRET: undefined })).toBe("development");
@@ -140,6 +148,14 @@ describe("negative", () => {
     expect(() => checkSecret(DEV_SECRET, true)).toThrow("production");
   });
 
+  it("won't issue or accept a malformed sid, or one with a kept page or an agent's note (M7 PR 6b)", () => {
+    for (const sid of ["", "has space", "x".repeat(201)]) expect(() => issueToken(alice, { secret, now: NOW, sid })).toThrow(RangeError);
+    expect(() => issueToken(alice, { secret, now: NOW, page: "p_1", keep: "restore", sid: "s_1" })).toThrow(RangeError);
+    expect(() => issueToken(alice, { secret, now: NOW, page: "p_1", keep: "agent", agent: { via: "chat", key: "k_1" }, sid: "s_1" })).toThrow(RangeError);
+    for (const sid of ["", 7, null, ["s_1"], "a b"]) expect(() => verify(forge({ ...valid, sid }))).toThrow("malformed sid");
+    expect(() => verify(forge({ ...valid, page: "p_1", keep: "restore", sid: "s_1" }))).toThrow("sid with a kept page");
+  });
+
   it("refuses to name a mode when NODE_ENV is unset, empty or anything else", () => {
     expect(() => runMode({})).toThrow("not unset");
     expect(() => runMode({ NODE_ENV: undefined })).toThrow("not unset");
@@ -185,6 +201,11 @@ describe("edge cases", () => {
     expect(() => issue({ ...alice, name: `${name}x` })).toThrow(RangeError);
     expect(() => issue({ ...alice, name: "\ud800" })).toThrow(RangeError);
     expect(verify(issue({ ...alice, name: "Zoë 👩‍💻" })).name).toBe("Zoë 👩‍💻");
+  });
+
+  it("takes a sid of exactly 200 characters, and not 201", () => {
+    expect(verify(issueToken(alice, { secret, now: NOW, sid: "s".repeat(200) })).sid).toHaveLength(200);
+    expect(() => verify(forge({ ...valid, sid: "s".repeat(201) }))).toThrow("malformed sid");
   });
 
   it("takes no near miss of a mode: case, spaces or a prefix", () => {

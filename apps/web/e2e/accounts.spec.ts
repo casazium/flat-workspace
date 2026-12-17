@@ -23,6 +23,37 @@ test.describe("positive", () => {
   });
 });
 
+test.describe("positive, sessions", () => {
+  test("signs another browser out from This device: its open page stops at once, and it's back at sign-in (M7 PR 6b)", async ({ browser }) => {
+    // Both browsers load a page again after the first (decision 0026).
+    needsAnotherLoad();
+    const { invite } = newWorkspace();
+    const laptop = await signIn(browser, invite, "Ada");
+    const path = await newPage(laptop.page);
+    const phone = await newContext(browser);
+    const other = await phone.newPage();
+    await other.goto("/");
+    await signInWithCode(other, laptop.email);
+    await expect(other.getByRole("navigation", { name: "Pages" })).toContainText("E2E Studio");
+    await other.goto(path);
+    await expect(other.getByLabel("Page title")).toBeVisible();
+    await laptop.page.goto("/device");
+    const sessions = laptop.page.getByRole("region", { name: "Where you're signed in" });
+    await expect(sessions.getByRole("listitem")).toHaveCount(2);
+    await expect(sessions.getByRole("listitem").filter({ hasText: "(this browser)" })).toHaveCount(1);
+    await sessions.getByRole("button", { name: /^Sign out / }).click();
+    await expect(sessions.getByRole("status")).toHaveText(/ is signed out\.$/);
+    await expect(sessions.getByRole("listitem")).toHaveCount(1);
+    // apps/sync closed the other browser's page when its session ended, without waiting for its token to run out.
+    await expect(other.getByText("Your session has ended. Sign in again to keep editing.")).toBeVisible({ timeout: 15_000 });
+    await other.reload();
+    await expect(other.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    // The laptop is still signed in.
+    await laptop.page.goto(path);
+    await expect(laptop.page.getByLabel("Page title")).toBeVisible();
+  });
+});
+
 test.describe("negative", () => {
   test("refuses a wrong code, and a code request for an address with no account mails nothing", async ({ browser }) => {
     const { invite } = newWorkspace();

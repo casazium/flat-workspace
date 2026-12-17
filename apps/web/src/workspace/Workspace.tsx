@@ -17,6 +17,7 @@ import { AiScreen } from "../ai/AiScreen.tsx";
 import { TokensScreen } from "../ai/TokensScreen.tsx";
 import { PlanScreen } from "./PlanScreen.tsx";
 import { DeleteAccount, DeleteWorkspace } from "./Deletion.tsx";
+import { Sessions } from "./Sessions.tsx";
 import { ChatPanel } from "../ai/ChatPanel.tsx";
 import { InlineAssist } from "../ai/InlineAssist.tsx";
 import { Members } from "./Members.tsx";
@@ -778,8 +779,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   });
   const accountEmail = async () => (await api.account()).user.email;
   const unsentCount = async () => (load.state === "ready" ? ((await rows?.unsent()) ?? 0) + unsentPagesOf(local, load.me.user.id).length : 0);
+  // Where you're signed in (M7 PR 6b), then deleting the account (M7 PR 4): shown together wherever the account is.
   const deleteAccount = (
-    <DeleteAccount plan={api.accountDeletion} remove={api.deleteAccount} email={accountEmail} requestCode={api.requestCode} signIn={api.signIn} done={() => finishSignOut(true)} unsent={unsentCount} />
+    <>
+      <Sessions list={api.sessions} end={api.endSession} endOthers={api.endOtherSessions} />
+      <DeleteAccount plan={api.accountDeletion} remove={api.deleteAccount} email={accountEmail} requestCode={api.requestCode} signIn={api.signIn} done={() => finishSignOut(true)} unsent={unsentCount} />
+    </>
   );
   /** `accountGone`: the account was just deleted (M7 PR 4), so whatever the server says of signing out, the device is cleared. */
   const finishSignOut = async (accountGone = false) => {

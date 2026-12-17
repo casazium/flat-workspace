@@ -35,6 +35,21 @@ describe("positive", () => {
     ]);
   });
 
+  it("lists where the account is signed in, and ends one session or all the others (M7 PR 6b)", async () => {
+    const seen: Seen[] = [];
+    const listed = [{ id: "s/1", startedAt: "2026-12-17T09:00:00.000Z", endsAt: "2026-12-24T09:00:00.000Z", browser: "Firefox on macOS", current: true }];
+    const api = server(200, { sessions: listed, ended: 2 }, seen);
+    api.useWorkspace("w_9");
+    expect(await api.sessions()).toEqual(listed);
+    expect(await api.endSession("s/1")).toBeUndefined();
+    expect(await api.endOtherSessions()).toBe(2);
+    expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")} ${s.init.body ?? ""} ${headers(s)[WORKSPACE_HEADER]}`)).toEqual([
+      "GET /api/account/sessions  undefined",
+      "DELETE /api/account/sessions/s%2F1  undefined",
+      'POST /api/account/sessions/end-all {"keepThis":true} undefined',
+    ]);
+  });
+
   it("deletes the workspace in use with its name, reads what deleting the account would do, and deletes it (M7 PR 4)", async () => {
     const seen: Seen[] = [];
     const api = server(200, { blockers: [], deletes: [], signInNeeded: true }, seen);

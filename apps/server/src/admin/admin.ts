@@ -15,6 +15,7 @@ import type { DiskFiles } from "../attachments/files.ts";
 import { checkFiles } from "../backups/check-files.ts";
 import { backupProblems } from "../backups/watch.ts";
 import { DEFAULT_WAL_ALERT_GB } from "../config.ts";
+import { endSessionsOf } from "../sessions.ts";
 
 /**
  * The operator's commands for invites:
@@ -50,7 +51,7 @@ import { DEFAULT_WAL_ALERT_GB } from "../config.ts";
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
 export const USAGE =
-  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force] | admin backups | admin check-files";
+  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force] | admin backups | admin check-files | admin sign-out <email> | admin sign-out --all";
 
 /** Stripe, for `checkout` and `stripe-setup`; null when the server has no STRIPE_SECRET_KEY. */
 export type AdminBilling = { stripe: StripeApi; billing: Billing } | null;
@@ -127,6 +128,18 @@ export async function runAdmin(
     print(`workspace: ${workspaceId} (${workspaceName})`);
     print(`invite:    ${invite.id}, role ${role}, expires ${invite.expiresAt.toISOString()}${options.maxUses === undefined ? "" : `, ${options.maxUses} uses`}`);
     print(`link:      ${publicUrl}/invite#${invite.secret}`);
+    return 0;
+  }
+  // Ends sessions (M7 PR 6b): one account's, after a lost device, or everyone's, after a suspected leak of cookies.
+  if (command === "sign-out" && rest.length === 1 && (rest[0] === "--all" || rest[0]!.includes("@"))) {
+    const all = rest[0] === "--all";
+    const ended = await endSessionsOf(pool, all ? null : rest[0]!);
+    if (!all && ended.sessions === 0) {
+      print(`no sessions for ${rest[0]}`);
+      return 1;
+    }
+    const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+    print(all ? `ended ${plural(ended.sessions, "session")} of ${plural(ended.accounts, "account")}` : `ended ${plural(ended.sessions, "session")} of ${rest[0]}`);
     return 0;
   }
   if (command === "revoke" && rest.length === 1) {

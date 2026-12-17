@@ -99,7 +99,7 @@ export type ServerOptions = {
  * `guest` says the user is a guest in the page's workspace, and `clientId` is the Yjs client the connection publishes
  * presence for: both decide what presence it is sent (presence.ts).
  */
-type Context = { keep?: KeepKind; agent?: AgentNote; kept?: boolean; userId?: string; name?: string; exp?: number; generation?: number; stamp?: number; linkId?: string; root?: string | null; guest?: boolean; clientId?: number };
+type Context = { keep?: KeepKind; agent?: AgentNote; kept?: boolean; sid?: string; userId?: string; name?: string; exp?: number; generation?: number; stamp?: number; linkId?: string; root?: string | null; guest?: boolean; clientId?: number };
 
 /** A brand-new body: an empty Yjs document, which reads as a page with one empty paragraph. */
 const EMPTY_BODY = Y.encodeStateAsUpdate(new Y.Doc());
@@ -190,6 +190,16 @@ export async function startPageServer(options: ServerOptions) {
     return linkLevel !== undefined && (await linkLevel(context.linkId, pageId)).level === "view" ? "view" : "none";
   }
   const bump = (map: Map<string, number>, id: string) => map.set(id, (map.get(id) ?? 0) + 1);
+  /**
+   * Whether the browser session a person's token came from is still live (M7 PR 6b): signed out, ended from the list
+   * of sessions, ended by signing in again or by the operator, or past its end, and it isn't. Tokens made on the
+   * server name no session and pass.
+   */
+  async function sessionLive(context: Context): Promise<boolean> {
+    if (context.sid === undefined) return true;
+    const found = await pool.query('SELECT 1 FROM auth."session" WHERE id = $1 AND "userId" = $2 AND "expiresAt" > now()', [context.sid, context.userId]);
+    return found.rowCount === 1;
+  }
 
   type Close = { code: number; reason: string };
   /** Checks in flight, which a connection's messages wait for: none is applied on access that may be gone. */
@@ -201,6 +211,8 @@ export async function startPageServer(options: ServerOptions) {
   function recheck(connection: Connection<Context>, pageId: string): Promise<Close | null> {
     connection.context.stamp = stampFor(connection.context, pageId);
     const check = (async () => {
+      // EXPIRED, not REVOKED: the app asks for a new token, gets a 401 and goes to sign-in.
+      if (!(await sessionLive(connection.context))) return closing(EXPIRED, "session ended");
       const level = await levelFor(connection.context, pageId);
       if (!opens(level)) return closing(REVOKED, "access revoked");
       // A role may have changed with the notice: a member made a guest stops seeing other guests, and the reverse.
@@ -477,6 +489,9 @@ export async function startPageServer(options: ServerOptions) {
       // Taken before the access check: a revocation from here on is seen in beforeSync, before any content is sent.
       const seen = generation(claims.sub, documentName);
       const stamp = stampOf(claims.sub, documentName);
+      if (!(await sessionLive({ userId: claims.sub, ...(claims.sid === undefined ? {} : { sid: claims.sid }) }))) {
+        throw Object.assign(new TokenError("session ended"), { reason: `${EXPIRED} session ended` });
+      }
       const level = await access({ userId: claims.sub }, documentName);
       if (!opens(level)) throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
       connectionConfig.readOnly = level !== "edit";
@@ -490,6 +505,7 @@ export async function startPageServer(options: ServerOptions) {
         guest,
         ...(claims.keep === undefined ? {} : { keep: claims.keep }),
         ...(claims.agent === undefined ? {} : { agent: claims.agent }),
+        ...(claims.sid === undefined ? {} : { sid: claims.sid }),
       };
     },
 

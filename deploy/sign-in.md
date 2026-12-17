@@ -153,6 +153,15 @@ Owners delete a workspace at the bottom of Billing, after typing its name, and a
 
 **Check:** in the sandbox, as the owner of a paying workspace with some managed AI used, delete it from Billing. The subscription shows cancelled in Stripe's dashboard, with a final invoice for the AI (or none under $0.50), and other members' devices show "No longer in" the workspace.
 
+## Ending sessions
+
+Anyone ends their own other sessions on This device (M7 PR 6b; [design](../docs/design/m7-6b-sessions.md)). For a person who can't, or after a suspected leak:
+
+- `node apps/server/src/admin/bin.ts sign-out <email>` ends every session of that account; its open pages close at once.
+- `node apps/server/src/admin/bin.ts sign-out --all` ends everyone's. Everyone signs in again; changes a device hadn't sent yet wait on it until they do.
+
+**Check:** sign in on two browsers, run `admin sign-out <email>`, and each shows "Your session has ended" on an open page (or the sign-in screen, if it was elsewhere in the app).
+
 ## Google sign-in
 
 Without Google settings, the sign-in screens show only the code form.

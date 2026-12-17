@@ -68,9 +68,9 @@ describe("negative", () => {
   });
 
   it("shows a refused code request and stays on the address step", async () => {
-    setup({ requestCode: async () => Promise.reject(new ApiError(429, "too many codes asked for this address; try again in an hour")) });
+    setup({ requestCode: async () => Promise.reject(new ApiError(429, "too many codes asked for this address; try again in 60 minutes")) });
     email("ada@example.test");
-    expect((await screen.findByRole("alert")).textContent).toBe("too many codes asked for this address; try again in an hour");
+    expect((await screen.findByRole("alert")).textContent).toBe("too many codes asked for this address; try again in 60 minutes");
     expect((screen.getByRole("button", { name: "Send code" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
@@ -96,12 +96,12 @@ describe("edge cases", () => {
 
   it("clears an old message when sending a new code fails, and keeps the code step", async () => {
     let fail = false;
-    setup({ requestCode: async () => (fail ? Promise.reject(new ApiError(429, "Too many requests. Please try again later.")) : undefined) });
+    setup({ requestCode: async () => (fail ? Promise.reject(new ApiError(429, "too many tries; try again in 42 seconds")) : undefined) });
     email("ada@example.test");
     await screen.findByLabelText("Sign-in code");
     fail = true;
     fireEvent.click(screen.getByRole("button", { name: "Send a new code" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Too many requests. Please try again later.");
+    expect((await screen.findByRole("alert")).textContent).toBe("too many tries; try again in 42 seconds");
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.getByLabelText("Sign-in code")).toBeTruthy();
   });
