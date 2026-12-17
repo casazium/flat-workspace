@@ -6,6 +6,7 @@ import type pg from "pg";
 import { hasAccount, pendingRedemption } from "./accounts.ts";
 import { cookieValue } from "./cookies.ts";
 import type { GoogleConfig } from "./config.ts";
+import { CODE_LIFE_MINUTES, codeCipher, codeLimits, type CodeLimits } from "./codes.ts";
 import { signInCode, type Transport } from "./mail.ts";
 
 /**
@@ -40,6 +41,8 @@ export type AuthSettings = {
   google?: GoogleConfig | null;
   /** Called when a code can't be mailed. The request still succeeds, so the answer reveals nothing about the address. */
   onMailError?: (error: unknown) => void;
+  /** How codes are counted (M7 PR 6e); made from the pool and secret when not given. */
+  codes?: CodeLimits;
 };
 
 const NO_TOKENS = { accessToken: null, refreshToken: null, idToken: null, accessTokenExpiresAt: null, refreshTokenExpiresAt: null };
@@ -48,6 +51,7 @@ export function authOptions(settings: AuthSettings) {
   const { pool, secret, publicUrl, production, ipHeader, mail } = settings;
   const google = settings.google ?? null;
   const onMailError = settings.onMailError ?? ((error) => console.error("server: couldn't mail a sign-in code", error));
+  const codes = settings.codes ?? codeLimits(pool, secret);
   const pending = (ctx: { headers?: Headers | undefined; request?: Request | undefined } | null | undefined) =>
     pendingRedemption(pool, cookieValue((ctx?.headers ?? ctx?.request?.headers)?.get("cookie") ?? undefined, inviteCookieName(production)));
   return {
@@ -86,7 +90,7 @@ export function authOptions(settings: AuthSettings) {
       // Off by default; stated because a November 2026 advisory let revoked sessions live on through it.
       cookieCache: { enabled: false },
     },
-    // Hashed so a database read doesn't list who is signing in. The codes themselves are hashed by the plugin.
+    // Hashed so a database read doesn't list who is signing in. The codes themselves are encrypted (decision 0095).
     verification: { storeIdentifier: "hashed" },
     rateLimit: { enabled: true, storage: "database", modelName: "rate_limit" },
     telemetry: { enabled: false },
@@ -119,14 +123,37 @@ export function authOptions(settings: AuthSettings) {
       emailOTP({
         otpLength: CODE_DIGITS,
         expiresIn: CODE_MINUTES * 60,
-        allowedAttempts: 3,
-        storeOTP: "hashed",
-        // Mails only sign-in codes, and only to an account or to someone redeeming an invite. The mail is not awaited,
-        // so the time to answer doesn't tell an address with an account from one without.
+        // M7 PR 6e (decision 0095): a live code is sent again rather than replaced, so someone else asking doesn't
+        // spoil it; that needs it recoverable, so it's encrypted (codes.ts), not hashed. Wrong codes are counted per
+        // address and client before Better Auth sees them (app.ts), so its own count per code no longer uses one up
+        // after 3; it matches the hourly limit per address.
+        allowedAttempts: 30,
+        resendStrategy: "reuse",
+        storeOTP: codeCipher(secret),
+        // Mails only sign-in codes, and only to an account or to someone redeeming an invite. The mail isn't awaited, and
+        // its count is kept for every address, so the time to answer doesn't tell an address with an account from one without.
         sendVerificationOTP: async ({ email, otp, type }, ctx) => {
           if (type !== "sign-in") return;
+          // Better Auth moves a code sent again to end 5 minutes later; it may not outlive CODE_LIFE_MINUTES from when it
+          // was made, or asking every few minutes would keep one code working for ever. The mail says what's left.
+          let minutes = CODE_MINUTES;
+          const adapter = ctx?.context?.internalAdapter;
+          const identifier = `sign-in-otp-${email.toLowerCase()}`;
+          const stored = adapter === undefined ? null : await adapter.findVerificationValue(identifier);
+          if (adapter !== undefined && stored != null) {
+            const now = Date.now();
+            const made = new Date(stored.createdAt).getTime();
+            const ends = new Date(stored.expiresAt).getTime();
+            const end = Math.min(ends, made + CODE_LIFE_MINUTES * 60_000);
+            // Past its life already (which the clamp below keeps from happening): end it, so the next request makes a new one.
+            if (end <= now) return void (await adapter.deleteVerificationByIdentifier(identifier));
+            if (end < ends) await adapter.updateVerificationByIdentifier(identifier, { expiresAt: new Date(end) });
+            minutes = Math.max(1, Math.floor((end - now) / 60_000));
+          }
+          // Over the hourly mails, a code sent again isn't mailed: the inbox has it already.
+          const within = await codes.mail(email, otp);
           if (!(await hasAccount(pool, email)) && (await pending(ctx)) === null) return;
-          void mail.send(signInCode(email, otp, CODE_MINUTES)).catch(onMailError);
+          if (within) void mail.send(signInCode(email, otp, minutes)).catch(onMailError);
         },
       }),
     ],

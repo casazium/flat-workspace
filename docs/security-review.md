@@ -111,7 +111,7 @@ What we protect, in order: what's in people's workspaces (pages, rows, files, co
 
 ### And two more the plan didn't name
 
-- **Someone keeping a person from signing in.** Asking for codes needs no proof, each request replaces the address's code, and 3 wrong guesses use a code up. So anyone who knows an address can stop codes working for it, for as long as they keep at it; Google sign-in still works. The per-address limit (5 an hour) keeps it from becoming mail flooding. PR 6e reuses a code that's still valid instead of replacing it, and counts requests per address and client.
+- **Someone keeping a person from signing in.** Asking for codes needs no proof. Before PR 6e each request replaced the address's code and 3 wrong guesses used a code up, so anyone who knew an address could stop codes working for it from one computer. **Since PR 6e** a live code is sent again rather than replaced, and requests and wrong codes are counted per address and client ([decision 0095](decisions/0095-sign-in-codes.md)): keeping someone from signing in by code for an hour takes five IPv4 addresses or IPv6 /48s. That is still within reach of someone determined; Google sign-in still works. Mails of a code already sent stay at 5 an hour per address.
 - **Someone who can read PowerSync's settings.** PowerSync verifies its tokens with the same secret apps/server signs every token with, so whoever reads PowerSync's environment could mint tokens for the sync service too. PR 6f gives each audience its own secret, so PowerSync holds only a key for PowerSync tokens.
 
 ## The checks the plan named
@@ -124,7 +124,7 @@ What we protect, in order: what's in people's workspaces (pages, rows, files, co
 | Deletion and purge | A workspace is deleted only by an owner who types its name; an account only by its person within 10 minutes of signing in. Every table is accounted for by a test, and a table added later without its purge fails it; the account's sessions go with it | [decision 0092](decisions/0092-deleting-workspaces-and-accounts.md); `deletion.test.ts` |
 | Backups encrypted and locked | Both encrypted with a passphrase kept apart from the bucket; versioning and Object Lock in governance mode, still to be tried against the real bucket; the restore drill runs in CI | [decision 0093](decisions/0093-backups.md); `deploy/backup/test.sh` |
 | The CSP, in its places | The site's header (Caddy), `index.html`'s `<meta>`, the import check's own stricter policy, and the read-only link page's (`/s/*`). This PR adds `base-uri`, `form-action` and `object-src` to the first two and pins them with tests that fail if they differ, if `unsafe-eval` appears, or if HSTS or the other headers go. Uploads get `default-src 'none'; sandbox` from the server | `deploy/staging/Caddyfile`; `apps/web/src/install/caddy.test.ts`; `apps/web/src/check/csp.ts`; `apps/server/src/app.ts` |
-| Rate limits | Better Auth's per-IP limits, kept in Postgres and keyed by the proxy's address header (never `X-Forwarded-For`); sign-in codes 5 an hour per address and 3 tries each; AI by workspace and person | `apps/server/src/better-auth.ts:88`; `accounts.ts`; `config.ts` |
+| Rate limits | Better Auth's per-IP limits, kept in Postgres and keyed by the proxy's address header (never `X-Forwarded-For`); sign-in code requests, wrong codes and mails counted an hour per address and per client (M7 PR 6e, [decision 0095](decisions/0095-sign-in-codes.md)); AI by workspace and person | `apps/server/src/better-auth.ts:88`; `codes.ts`; `config.ts` |
 | The 64 KB body limit | Fastify's limit for every route; larger bodies only where they're needed and each with its own limit (uploads, imports, the Stripe webhook's 1 MB, MCP) | `apps/server/src/app.ts` (`bodyLimit: 64 * 1024`) |
 | Cookies | Better Auth's session cookie: `__Secure-`, HttpOnly, Secure, Lax, 7 days. The invite cookie: since this PR `__Host-` in production, so no sibling subdomain or plain-HTTP response can plant one | `accounts.test.ts` (production cookie test) |
 
@@ -166,7 +166,7 @@ In the order we'd take them. Each is in [docs/tasks.md](tasks.md).
 | PR | What | Severity | Requirement |
 | --- | --- | --- | --- |
 | 6b | **Sessions.** Done in [PR 6b](design/m7-6b-sessions.md): signing in ends the old session; a list of sessions with "sign out everywhere else"; `admin sign-out`; the session in sync tokens, so apps/sync drops them at sign-out; no idle limit, accepted. | Medium | V7.2.4, V7.3.1, V7.4.1, V7.4.5, V7.5.2 |
-| 6e | **Sign-in codes.** Reuse a code that's still valid rather than replacing it, without letting reuse keep it alive past its first expiry; count requests per address and client, grouping IPv6 by /64; deal with codes stored hashed before the change. Wrong guesses still use a code up. | Medium | V6.1.1 |
+| 6e | **Sign-in codes.** Done in [PR 6e](design/m7-6e-codes.md) ([decision 0095](decisions/0095-sign-in-codes.md)): a live code sent again rather than replaced, encrypted, and never working past 10 minutes; requests, wrong codes and mails counted per address and client, with IPv6 by /48. | Medium | V6.1.1 |
 | 6f | **One secret per token audience**, so PowerSync holds only a key for its own tokens. Hardening: V9.2.4 is met, since every token names one audience. | Low | V9.2.4 |
 | 6f | **OAuth:** store and enforce each client's registered grant types. | Low | V10.4.4 |
 | 6c | **Malware scanning of uploads and imports**, as a separate service (ClamAV is GPL-2.0, so it runs unlinked beside the server, with its own decision record). | Medium | V5.4.3 |
@@ -196,16 +196,16 @@ Where each risk is covered: by requirements in the table below, or, where the ma
 | A04:2025 Cryptographic Failures | V11, V12, V9.1 | pgBackRest's cipher, accepted |
 | A05:2025 Injection | V1.2, V1.3, V1.5; parameterized SQL throughout, parse5 for HTML imports, our own document schema | — |
 | A06:2025 Insecure Design | V2.1, the threat model above | 6d's input-rules section |
-| A07:2025 Authentication Failures | V6, V7 | 6e (codes) |
+| A07:2025 Authentication Failures | V6, V7 | — |
 | A08:2025 Software or Data Integrity Failures | V15.2, V9, the Stripe webhook check, the sync update gate | — |
 | A09:2025 Security Logging and Alerting Failures | V16 has no Level 1 requirements, so it wasn't reviewed. What we have: Fastify's request log (paths only, since this PR, V14.2.1), mail to the operator when backups stop or billing fails, and the activity log for tokens | A V16 pass at Level 2 after the beta |
 | A10:2025 Mishandling of Exceptional Conditions | V2.3.1; V16.5 is above Level 1 and wasn't reviewed. Errors answer with our own messages, never a stack trace, and the import, deletion and backup jobs refuse steps out of order | As A09 |
 | API1:2023 Broken Object Level Authorization | V8.2.2, V8.4.1 | — |
-| API2:2023 Broken Authentication | V6, V7, V9, V10 | 6e, 6f |
+| API2:2023 Broken Authentication | V6, V7, V9, V10 | 6f |
 | API3:2023 Broken Object Property Level Authorization | V8.2.3, V15.3.1 | — (Better Auth's answers filtered in 6b) |
 | API4:2023 Unrestricted Resource Consumption | V2.4 is above Level 1; we have the 64 KB body limit, rate limits, AI caps, and upload and import limits (security.md) | — |
 | API5:2023 Broken Function Level Authorization | V8.2.1, billing owner-only | — |
-| API6:2023 Unrestricted Access to Sensitive Business Flows | V6.1.1; billing owner-only, AI caps, invite and code limits | V6.1.1 in 6e |
+| API6:2023 Unrestricted Access to Sensitive Business Flows | V6.1.1; billing owner-only, AI caps, invite and code limits | — (V6.1.1 met in 6e) |
 | API7:2023 Server Side Request Forgery | The matching ASVS requirement is above Level 1. Link cards are fetched only from public addresses on the usual ports, never our own site, with the same answer whatever goes wrong (security.md, "Link cards' titles") | — |
 | API8:2023 Security Misconfiguration | V13.4.1, V3.4, V12 | — |
 | API9:2023 Improper Inventory Management | Every route is ours and registered in its own file; of Better Auth's, only an allowlist is reachable (`AUTH_ROUTES`) | — |
@@ -213,10 +213,10 @@ Where each risk is covered: by requirements in the table below, or, where the ma
 
 ## The requirements
 
-Status as of this PR: **Met**, **Partly**, **Not met** or **N/A**, with our answer and where to see it. "M7 PR 6" in an answer marks a status changed by this PR, and "M7 PR 6b" one changed by [PR 6b](design/m7-6b-sessions.md). Evidence is as the reviewers read it, before this PR's fixes, so a line number may have moved a few lines.
+Status as of this PR: **Met**, **Partly**, **Not met** or **N/A**, with our answer and where to see it. "M7 PR 6" in an answer marks a status changed by this PR, "M7 PR 6b" one changed by [PR 6b](design/m7-6b-sessions.md), and "M7 PR 6e" one changed by [PR 6e](design/m7-6e-codes.md). Evidence is as the reviewers read it, before this PR's fixes, so a line number may have moved a few lines.
 
 
-Of 117 requirements: 86 Met, 14 Partly, 1 Not met, 16 N/A, after M7 PR 6b (82, 17, 2 and 16 after PR 6). Before PR 6's fixes the reviewers counted 73 Met, 22 Partly, 5 Not met and 16 N/A (V5.2.2 counted as Partly).
+Of 117 requirements: 87 Met, 13 Partly, 1 Not met, 16 N/A, after M7 PR 6e (86, 14, 1 and 16 after PR 6b; 82, 17, 2 and 16 after PR 6). Before PR 6's fixes the reviewers counted 73 Met, 22 Partly, 5 Not met and 16 N/A (V5.2.2 counted as Partly).
 
 ### V1 Encoding and Sanitization
 
@@ -278,7 +278,7 @@ Of 117 requirements: 86 Met, 14 Partly, 1 Not met, 16 N/A, after M7 PR 6b (82, 1
 
 | ID | Level | Status | Our answer | Evidence |
 | --- | --- | --- | --- | --- |
-| V6.1.1 | 1 | Partly | Rate limits for sign-in codes are documented: 3 tries per code, 5 requests an hour per address, and Better Auth's per-IP limits, kept in Postgres and keyed by the proxy's IP header. Nothing covers how someone could deliberately keep another person from signing in, and the controls allow it (see "The threat model"). | docs/decisions/0018-m2-dependencies-and-providers.md:49-61, :183; docs/design/m2-sync.md:58-66 |
+| V6.1.1 | 1 | Met | Rate limits for sign-in codes are documented: 3 tries per code, 5 requests an hour per address, and Better Auth's per-IP limits, kept in Postgres and keyed by the proxy's IP header. Nothing covers how someone could deliberately keep another person from signing in, and the controls allow it (see "The threat model"). **M7 PR 6e:** documented in [decision 0095](decisions/0095-sign-in-codes.md): a live code is sent again rather than replaced, and requests, wrong codes and mails are counted per address and per client (IPv4, or IPv6 /48), so a lockout takes five clients, not one; that residual is written down, with Google sign-in as the way round it. Tests: `codes.test.ts`. | docs/decisions/0018-m2-dependencies-and-providers.md:49-61, :183; docs/design/m2-sync.md:58-66; apps/server/src/codes.ts; app.ts (the auth routes); codes.test.ts |
 | V6.2.1 | 1 | N/A | There are no passwords. | better-auth.ts:63; accounts.test.ts:258 (password routes 404) |
 | V6.2.2 | 1 | N/A | There are no passwords. | same |
 | V6.2.3 | 1 | N/A | There are no passwords. | same |
@@ -287,9 +287,9 @@ Of 117 requirements: 86 Met, 14 Partly, 1 Not met, 16 N/A, after M7 PR 6b (82, 1
 | V6.2.6 | 1 | N/A | There are no password fields. | same |
 | V6.2.7 | 1 | N/A | There are no passwords. | same |
 | V6.2.8 | 1 | N/A | There are no passwords. | same |
-| V6.3.1 | 1 | Met | Matches the documentation: 8-digit codes, 3 tries each, hashed, 5 minutes; 5 requests an hour per address; Better Auth's per-IP limits in the database, read only from the proxy's IP header. Tests fail if the try limit or the per-address limit breaks. | better-auth.ts:83,89,111-115; accounts.ts:178-199; app.ts:363-369,416-418; accounts.test.ts:245 (3 tries), :378 (per address), :566; better-auth.test.ts:35 (pins settings) |
+| V6.3.1 | 1 | Met | Matches the documentation: 8-digit codes, 3 tries each, hashed, 5 minutes; 5 requests an hour per address; Better Auth's per-IP limits in the database, read only from the proxy's IP header. Tests fail if the try limit or the per-address limit breaks. **M7 PR 6e:** now 30 tries per code, counted 6 an hour per client and 30 per address; codes encrypted and sent again; 5 requests an hour per client and 30 per address ([decision 0095](decisions/0095-sign-in-codes.md)); `codes.test.ts` fails if any limit breaks. | better-auth.ts:83,89,111-115; app.ts:363-369,416-418; accounts.test.ts:245 (3 tries), :378 (per address), :566; better-auth.test.ts:35 (pins settings); apps/server/src/codes.ts; app.ts (the auth routes); codes.test.ts |
 | V6.3.2 | 1 | Met | No migration or start-up path creates an account. Accounts are created only while an invite is being redeemed. Seeded users exist only in the test harness and a benchmark. | better-auth.ts:97-99; better-auth.test.ts:77; accounts.test.ts:234; apps/sync/src/harness.ts:37 (test only) |
-| V6.4.1 | 1 | Met | Sign-in codes come from Better Auth's CSPRNG with rejection sampling. They are 8 digits, valid for 5 minutes, used up on success, and stored hashed. Invite secrets are 32 random bytes and expire (14 days by default). Neither can become a password. | better-auth.ts:111-115; node_modules better-auth/dist/plugins/email-otp/otp-token.mjs:67, @better-auth/utils/dist/random.mjs; apps/server/src/secrets.ts:4; invites.ts:10; accounts.test.ts:205,245 |
+| V6.4.1 | 1 | Met | Sign-in codes come from Better Auth's CSPRNG with rejection sampling. They are 8 digits, valid for 5 minutes (never more than 10 from when they were made, when sent again), used up on success, and stored encrypted (M7 PR 6e). Invite secrets are 32 random bytes and expire (14 days by default). Neither can become a password. | better-auth.ts:111-115; node_modules better-auth/dist/plugins/email-otp/otp-token.mjs:67, @better-auth/utils/dist/random.mjs; apps/server/src/secrets.ts:4; invites.ts:10; accounts.test.ts:205,245 |
 | V6.4.2 | 1 | Met | There are no password hints or security questions. Sign-in is by emailed code or Google only. | better-auth.ts:62-66; app.ts:111-119 |
 
 ### V7 Session Management

@@ -5,7 +5,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, 
 import { isIP } from "node:net";
 import type { Readable } from "node:stream";
 import type pg from "pg";
-import { account, AccountError, allowCodeRequest, memberSession, pendingRedemption, redeem, REDEMPTION_MINUTES, startRedemption, type Session } from "./accounts.ts";
+import { account, AccountError, memberSession, pendingRedemption, redeem, REDEMPTION_MINUTES, startRedemption, type Session } from "./accounts.ts";
 import { createInvite, InviteError, MAX_INVITE_DAYS, WORKSPACE_ID } from "./invites.ts";
 import { BASE_PATH, CODE_DIGITS, createAuth, inviteCookieName } from "./better-auth.ts";
 import { DEFAULT_IP_HEADER, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET, type GoogleConfig } from "./config.ts";
@@ -35,6 +35,7 @@ import { registerTokens } from "./tokens/route.ts";
 import { registerPlan } from "./plans/route.ts";
 import { registerDeletion } from "./deletion/route.ts";
 import { endSession, registerSessions, type Current } from "./sessions.ts";
+import { clampCode, clientKey, codeLimits, type Held, type Refusal } from "./codes.ts";
 import type { StripeApi } from "./stripe/api.ts";
 import type { Billing } from "./stripe/billing.ts";
 import { registerStripeWebhook } from "./stripe/webhook.ts";
@@ -176,7 +177,8 @@ export function buildApp({
   oauthDocuments,
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
-  const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
+  const codes = codeLimits(pool, authSecret);
+  const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, codes, ...(onMailError ? { onMailError } : {}) });
   // Unknown fields are refused rather than dropped, and nothing is coerced: "123" is not a title of 123.
   const app = Fastify({ logger: logOptions(logger), bodyLimit: 64 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   // text/plain is a type a cross-site form may send; only application/json is parsed.
@@ -398,7 +400,8 @@ export function buildApp({
    */
   function clientAddress(request: FastifyRequest): string {
     const ip = request.headers[ipHeader];
-    if (ip !== undefined && (typeof ip !== "string" || isIP(ip.trim()) === 0)) throw new HttpError(400, "the client address header is malformed");
+    // A zone id ("fe80::1%eth0") passes isIP but names no client anyone else can see (M7 PR 6e).
+    if (ip !== undefined && (typeof ip !== "string" || isIP(ip.trim()) === 0 || ip.includes("%"))) throw new HttpError(400, "the client address header is malformed");
     if (ip === undefined && production) throw new HttpError(400, "the client address header is missing; check the proxy's configuration");
     return ip === undefined ? "local" : ip.trim();
   }
@@ -408,7 +411,7 @@ export function buildApp({
    * body never reaches it. The client's address must come from the proxy's header: without one, everyone would share
    * one rate-limit bucket, so production refuses the request.
    */
-  async function forward(request: FastifyRequest, reply: FastifyReply, after?: (cookies: string[]) => Promise<void>) {
+  async function forward(request: FastifyRequest, reply: FastifyReply, after?: (cookies: string[], answer: { status: number; body: string }) => Promise<void>) {
     clientAddress(request);
     const headers = headersOf(request);
     headers.delete("content-length");
@@ -427,10 +430,16 @@ export function buildApp({
     // (or out) either way. It's logged; the old session then ends at its own time, as before PR 6b.
     if (after !== undefined) {
       try {
-        await after(cookies);
+        await after(cookies, { status: response.status, body });
       } catch (error) {
         request.log.error({ err: error }, "server: ending the session a sign-in or sign-out replaced failed");
       }
+    }
+    // Better Auth's own limit (a few tries a minute per client) says only "try again later", with the wait in a header
+    // the app doesn't read; the message says it (M7 PR 6e).
+    if (response.status === 429) {
+      const seconds = Math.max(1, Number(response.headers.get("x-retry-after")) || 60);
+      return reply.send({ error: `too many tries; try again in ${seconds} ${seconds === 1 ? "second" : "seconds"}` });
     }
     // Code sign-in answers with the session's token as well as its cookie; the app reads neither (M7 PR 6b).
     if (request.url.split("?", 1)[0] === `${BASE_PATH}/sign-in/email-otp` && response.ok) return reply.send({});
@@ -460,15 +469,34 @@ export function buildApp({
           const back = `${publicUrl}${GOOGLE_RETURN[(request.body as { next: keyof typeof GOOGLE_RETURN }).next]}`;
           request.body = { provider: "google", callbackURL: back, errorCallbackURL: back, disableRedirect: true };
         }
-        if (route.path === "/email-otp/send-verification-otp" && !(await allowCodeRequest(pool, (request.body as { email: string }).email))) {
-          throw new HttpError(429, "too many codes asked for this address; try again in an hour");
+        // Code requests and wrong codes are counted per address and client (M7 PR 6e; decision 0095), so one computer
+        // can't keep someone from signing in.
+        const refuse = (refusal: Refusal): never => {
+          reply.header("retry-after", String(refusal.minutes * 60));
+          throw new HttpError(429, refusal.message);
+        };
+        const codeEmail = route.path === "/email-otp/send-verification-otp" || route.path === "/sign-in/email-otp" ? (request.body as { email: string }).email : null;
+        // Counted before Better Auth answers, and given back if it refused the request (its own limit, or a malformed address).
+        let asked: Held | null = null;
+        if (route.path === "/email-otp/send-verification-otp") {
+          const counted = await codes.request(codeEmail!, clientKey(clientAddress(request)));
+          if ("message" in counted) return refuse(counted);
+          asked = counted;
         }
         // Signing out, or in again, ends a session: apps/sync is told, so that browser's page connections close now
         // rather than when their tokens expire. Signing in also ends the session the browser had, which Better Auth
         // leaves valid (M7 PR 6b). Success is a new session cookie, not the status: Google's callback redirects either way.
-        if (route.path === "/sign-out" || route.path === "/sign-in/email-otp" || route.path === "/callback/google") {
-          const before = await sessionOf(request);
-          return forward(request, reply, async (cookies) => {
+        const ends = route.path === "/sign-out" || route.path === "/sign-in/email-otp" || route.path === "/callback/google";
+        const before = ends ? await sessionOf(request) : null;
+        // A try of a code is held before Better Auth checks it, and given back unless it said the code was wrong.
+        const held = route.path === "/sign-in/email-otp" ? await codes.guess((request.body as { email: string }).email, clientKey(clientAddress(request))) : null;
+        if (held !== null && "message" in held) return refuse(held);
+        let wrongCode = false;
+        let refused = false;
+        try {
+          return await forward(request, reply, async (cookies, answered) => {
+            wrongCode = answered.status === 400 && /"code"\s*:\s*"INVALID_OTP"/.test(answered.body);
+            refused = answered.status >= 400;
             if (before === null) return;
             if (route.path === "/sign-out") {
               if (reply.statusCode < 300) await notifyAccess(pool, { users: [before.userId] });
@@ -477,8 +505,12 @@ export function buildApp({
             const signedIn = cookies.some((cookie) => cookie.startsWith(`${SESSION_COOKIE}=`) && !cookie.startsWith(`${SESSION_COOKIE}=;`) && !/;\s*Max-Age=0\b/i.test(cookie));
             if (signedIn) await endSession(pool, before.userId, before.sessionId);
           });
+        } finally {
+          const giveBack = [held !== null && !wrongCode ? held : null, asked !== null && refused ? asked : null].filter((h) => h !== null);
+          for (const h of giveBack) await h.release().catch((error: unknown) => request.log.error({ err: error }, "server: giving back a counted sign-in code request or try failed"));
+          // Better Auth may have put a code's row back with a later end, or the send hook may have failed before its clamp.
+          if (codeEmail !== null) await clampCode(pool, codeEmail).catch((error: unknown) => request.log.error({ err: error }, "server: ending a sign-in code at its life failed"));
         }
-        return forward(request, reply);
       },
     });
   }

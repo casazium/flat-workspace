@@ -47,9 +47,9 @@ Versions and licenses were checked with `npm view` and Docker Hub on 2026-12-06.
 **Configuration**, from reading 1.7.29's source. Where we change a default, the default is given:
 
 - **Email codes** (`emailOTP` plugin):
-  - **8 digits** (default 6), 5-minute expiry, 3 attempts. Attempts are counted atomically per address since 1.7.16.
-  - Codes are stored **hashed** (`storeOTP: "hashed"`; the default is plain text).
-  - Why 8 digits: sends are limited to 5 an hour per address, so an attacker gets about 131,000 guesses a year at one address. Against 6 digits that is about a 12% chance of success; against 8 it is about 0.13%.
+  - **8 digits** (default 6), 5-minute expiry, 3 attempts. Attempts are counted atomically per address since 1.7.16. *Changed in M7 PR 6e ([decision 0095](0095-sign-in-codes.md)): 30 attempts per code, with wrong codes counted per address and client, and a code sent again works at most 10 minutes from when it was made.*
+  - Codes are stored **hashed** (`storeOTP: "hashed"`; the default is plain text). *Changed in M7 PR 6e* ([decision 0095](0095-sign-in-codes.md)): stored encrypted, sent again while live rather than replaced, 30 tries per code, and requests and wrong codes counted per address and client.
+  - Why 8 digits: sends are limited to 5 an hour per address, so an attacker gets about 131,000 guesses a year at one address. Against 6 digits that is about a 12% chance of success; against 8 it is about 0.13%. *Changed in M7 PR 6e ([decision 0095](0095-sign-in-codes.md)): 30 wrong codes an hour per address, about 263,000 a year, about 0.26% against 8 digits.*
 - **Sign-up only through an invite:**
   - A `databaseHooks.user.create.before` hook refuses to create any user without a valid pending invite redemption, which is bound to a short-lived cookie (the plan).
   - `disableImplicitSignUp` is not enough, because a client can override it with `requestSignUp: true`.
@@ -57,7 +57,7 @@ Versions and licenses were checked with `npm view` and Docker Hub on 2026-12-06.
 - **Requests for a code never reveal whether an address has an account.** With sign-up off, the plugin answers success for an unknown address and sends nothing. That matches the plan.
 - **Rate limits:**
   - On in every environment (`enabled: true`; the default is production only), and kept in Postgres (`storage: "database"`; the default is memory).
-  - Built in: sign-in is limited to 3 per 10 s and code sends to 3 per 60 s, both per IP.
+  - Built in: code sends limited to 3 per 60 s per IP. Code sign-ins are 3 per 60 s too: the email-code plugin's own rule for its route replaces the core 3 per 10 s rule for `/sign-in*` (corrected in M7 PR 6e).
   - Better Auth's limits count per IP, not per address. A `before` hook on the send route adds the plan's per-address limit, kept in the same table.
 - **Client IP.** By default it is read from `X-Forwarded-For`, which a client can forge. Caddy and Coolify set a header of their own from the connection's address, and Better Auth reads only that one (`advanced.ipAddress.ipAddressHeaders`). IPv6 addresses are limited per /64.
 - **Sessions:**
@@ -144,7 +144,7 @@ The transport interface is small enough that switching is a new adapter, not a m
 ## Consequences
 
 - PR 5 adds Better Auth with the configuration above and tests that pin each choice that departs from a default:
-  - codes are hashed and 8 digits long;
+  - codes are hashed and 8 digits long (encrypted since M7 PR 6e, [decision 0095](0095-sign-in-codes.md));
   - rate limits are kept in Postgres;
   - only the proxy's header is read as the client IP;
   - no user is created without an invite;
@@ -180,7 +180,7 @@ Also confirmed:
 
 **Changes to the plan's split.** PR 5 lands as two PRs. 5a is the server; M1's invite sign-in keeps running the web app until 5b's screens move it to accounts. The Postmark adapter moved from PR 7 into 5a, since it is a single `fetch` call and staging needs it once 5b lands. Until a token is set, `MAIL_TRANSPORT` is `off` in production, and code requests get the same 503 for every address. Guest invites are refused until PR 8: M1's page routes would show a guest every page.
 
-**Per-address limit.** It counts code requests, not sends, for every address alike: 5 an hour per SHA-256 of the lower-cased address, kept for an hour. A sixth request gets a 429 whether or not the address has an account, so the limit reveals nothing. Mail is sent without waiting for it, so the time to answer doesn't reveal it either.
+**Per-address limit.** *Changed in M7 PR 6e ([decision 0095](0095-sign-in-codes.md)): counted per address and per client, with keyed hashes, 30 requests an hour per address and 5 per client.* It counts code requests, not sends, for every address alike: 5 an hour per SHA-256 of the lower-cased address, kept for an hour. A sixth request gets a 429 whether or not the address has an account, so the limit reveals nothing. Mail is sent without waiting for it, so the time to answer doesn't reveal it either.
 
 ## Addendum: PR 7, Google sign-in (2026-12-07)
 
