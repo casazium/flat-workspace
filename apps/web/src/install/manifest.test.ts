@@ -39,7 +39,7 @@ describe("positive", () => {
   it("names icons that are in the build, each the size it says", () => {
     const files = installFiles();
     const manifest = JSON.parse(String(files["manifest.webmanifest"])) as typeof MANIFEST;
-    expect(manifest).toMatchObject({ name: "Workspace", short_name: "Workspace", id: "/", start_url: "/", scope: "/", display: "standalone" });
+    expect(manifest).toMatchObject({ name: "Decklepad", short_name: "Decklepad", id: "/", start_url: "/", scope: "/", display: "standalone" });
     expect(manifest.icons.map((i) => i.purpose)).toEqual(["any", "any", "maskable"]);
     for (const i of manifest.icons) {
       const size = read(files[i.src.slice(1)] as Uint8Array).size;

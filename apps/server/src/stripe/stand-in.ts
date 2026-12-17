@@ -50,7 +50,9 @@ export type StandIn = {
   sessions: Map<string, Session>;
   prices: Map<string, Price>;
   payments: Payment[];
-  portalConfigurations: Map<string, { id: string; metadata: Record<string, string>; features: unknown }>;
+  portalConfigurations: Map<string, { id: string; name: string | null; metadata: Record<string, string>; features: unknown }>;
+  /** Products made, by id: what customers see as the plan's name. */
+  products: Map<string, { id: string; name: string; metadata: Record<string, string> }>;
   invoices: Map<string, StandInInvoice>;
   /** Customers whose cards are declined when an invoice is paid. */
   declining: Set<string>;
@@ -136,6 +138,7 @@ export async function startStripe({ port = 0, webhookUrl, webhookSecret }: { por
     prices: new Map(),
     payments: [],
     portalConfigurations: new Map(),
+    products: new Map(),
     invoices: new Map(),
     declining: new Set(),
     items: new Map(),
@@ -298,7 +301,11 @@ export async function startStripe({ port = 0, webhookUrl, webhookSecret }: { por
       const p = state.prices.get(parts[2]);
       return p === undefined ? notFound : [200, priceJson(p, false)];
     }
-    if (method === "POST" && path === "/v1/products") return [200, { id: next("prod"), object: "product", name: form["name"], metadata: form["metadata"] ?? {} }];
+    if (method === "POST" && path === "/v1/products") {
+      const product = { id: next("prod"), name: String(form["name"]), metadata: (form["metadata"] ?? {}) as Record<string, string> };
+      state.products.set(product.id, product);
+      return [200, { ...product, object: "product" }];
+    }
     if (method === "POST" && path === "/v1/prices") {
       const lookupKey = typeof form["lookup_key"] === "string" ? form["lookup_key"] : null;
       if (lookupKey !== null && form["transfer_lookup_key"] === "true") for (const p of state.prices.values()) if (p.lookupKey === lookupKey) p.lookupKey = null;
@@ -308,7 +315,7 @@ export async function startStripe({ port = 0, webhookUrl, webhookSecret }: { por
     }
     if (method === "GET" && path === "/v1/billing_portal/configurations") return [200, list(path, [...state.portalConfigurations.values()].map((c) => ({ ...c, object: "billing_portal.configuration", active: true })))];
     if (method === "POST" && path === "/v1/billing_portal/configurations") {
-      const c = { id: next("bpc"), metadata: (form["metadata"] ?? {}) as Record<string, string>, features: form["features"] };
+      const c = { id: next("bpc"), name: form["name"] === undefined ? null : String(form["name"]), metadata: (form["metadata"] ?? {}) as Record<string, string>, features: form["features"] };
       state.portalConfigurations.set(c.id, c);
       return [200, { ...c, object: "billing_portal.configuration" }];
     }

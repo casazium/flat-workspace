@@ -1,4 +1,5 @@
 import { appendFile } from "node:fs/promises";
+import { PRODUCT_NAME } from "./product.ts";
 
 /**
  * The mail transport (docs/design/m2-sync.md, "Sign-in mail"; decision 0018), for sign-in codes and, on a Postmark
@@ -88,7 +89,7 @@ function errorCode(body: string): number | null {
 export function signInCode(to: string, code: string, minutes: number): Message {
   return {
     to,
-    subject: `Your sign-in code: ${code}`,
-    text: `Your sign-in code is ${code}\n\nIt works once, for ${minutes} ${minutes === 1 ? "minute" : "minutes"}. If you didn't ask for it, you can ignore this message: nobody can sign in without the code.\n`,
+    subject: `Your ${PRODUCT_NAME} sign-in code: ${code}`,
+    text: `Your ${PRODUCT_NAME} sign-in code is ${code}\n\nIt works once, for ${minutes} ${minutes === 1 ? "minute" : "minutes"}. If you didn't ask for it, you can ignore this message: nobody can sign in without the code.\n`,
   };
 }

@@ -125,7 +125,7 @@ describe("positive", () => {
     expect(browser.jar.has(INVITE_COOKIE)).toBe(true);
     await signIn(browser, email);
     expect(codesFor(email)).toHaveLength(1);
-    expect(codesFor(email)[0]!.subject).toMatch(/^Your sign-in code: \d{8}$/);
+    expect(codesFor(email)[0]!.subject).toMatch(/^Your Decklepad sign-in code: \d{8}$/);
     const joined = await browser.call("POST", "/api/invites/redeem", { name: "  Ada Lovelace " });
     expect(joined.json()).toEqual({ workspace: { id: "w_one", name: "One" }, role: "owner" });
     expect(browser.jar.has(INVITE_COOKIE)).toBe(false);

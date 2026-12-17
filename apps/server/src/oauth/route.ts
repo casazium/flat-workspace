@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { fetchJson, JSON_RULES } from "../previews/fetch.ts";
 import type pg from "pg";
 import { LEVELS } from "../tokens/tokens.ts";
+import { PRODUCT_NAME } from "../product.ts";
 import { addressKey, MetadataClients, register, RegistrationError } from "./clients.ts";
 import {
   approve,
@@ -91,7 +92,7 @@ export function registerOAuth(app: FastifyInstance, deps: OAuthRouteDeps): void 
     authorization_servers: [issuer],
     scopes_supported: [...LEVELS],
     bearer_methods_supported: ["header"],
-    resource_name: "Workspace MCP server",
+    resource_name: `${PRODUCT_NAME} MCP server`,
   };
   const serverMetadata = {
     issuer,

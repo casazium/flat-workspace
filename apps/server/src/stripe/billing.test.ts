@@ -143,6 +143,9 @@ describe("positive", () => {
     const lines: string[] = [];
     expect(await runAdmin(["stripe-setup"], pool, PUBLIC, (l) => lines.push(l), 1, { stripe, billing })).toBe(0);
     expect(lines.filter((l) => l.includes("already there"))).toHaveLength(3);
+    // What customers see on Checkout, invoices and the portal carries the product's name (decision 0091).
+    expect([...stand.products.values()].map((p) => p.name)).toEqual(["Decklepad Starter", "Decklepad Team", "Decklepad Business"]);
+    expect([...stand.portalConfigurations.values()].map((c) => c.name)).toEqual(["decklepad"]);
     expect(lines.join("\n")).toContain(`${PUBLIC}${WEBHOOK_PATH}`);
     expect(stand.portalConfigurations.size).toBe(1);
     const ws = await workspace();

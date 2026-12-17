@@ -141,6 +141,8 @@ describe("positive", () => {
     const token = await w.tokenFor(w.ben, "read");
     const res = await post({ authorization: `Bearer ${token}` }, { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "raw", version: "1" } } });
     expect(res.statusCode, res.body).toBe(200);
+    // The name an AI client shows for this server (decision 0091).
+    expect(res.body).toContain('"serverInfo":{"name":"decklepad"');
     expect(res.headers["cache-control"]).toBe("no-store");
     expect(res.headers["set-cookie"]).toBeUndefined();
     expect(res.headers["access-control-allow-origin"]).toBeUndefined();
