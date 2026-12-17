@@ -36,3 +36,6 @@ daa9d9a054463928b693b4a81504e551c1e018a7:apps/web/src/workspace/api.test.ts:gene
 # the spike's development-only token key (base64url of packages/tokens' DEV_SECRET), never used outside a laptop
 924c30c46b92fbd428ce2d89ab472a6ba567be14:spikes/row-sync/docker-compose.yml:generic-api-key:70
 a58bc29f46395233bbf0284faae817b60875c749:spikes/row-sync/docker-compose.yml:generic-api-key:45
+# since M7 PR 6f, PowerSync's development-only key (base64url of packages/tokens' DEV_POWERSYNC_SECRET), likewise public
+0e539b637a1803750ce018b3e6fa2fa4c05909aa:spikes/row-sync/docker-compose.yml:generic-api-key:47
+0e539b637a1803750ce018b3e6fa2fa4c05909aa:spikes/row-sync/docker-compose.yml:generic-api-key:70
