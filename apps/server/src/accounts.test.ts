@@ -202,11 +202,11 @@ describe("positive", () => {
     expect((await browser.call("GET", "/api/account")).statusCode).toBe(401);
   });
 
-  it("answers get-session for the web app, and keeps codes and addresses hashed in the database", async () => {
+  it("signs in, and keeps codes and addresses hashed in the database", async () => {
     const browser = new Browser();
     const email = nextEmail("hashed");
     await join(browser, email, (await inviteSecret()).secret);
-    expect((await browser.call("GET", "/api/auth/get-session")).json()).toMatchObject({ user: { email } });
+    expect((await browser.call("GET", "/api/account")).json()).toMatchObject({ user: { email } });
     await browser.call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" });
     const rows = (await pool.query<{ identifier: string; value: string }>("SELECT identifier, value FROM auth.verification")).rows;
     expect(rows.length).toBeGreaterThan(0);
@@ -387,11 +387,11 @@ describe("negative", () => {
   it("refuses a malformed client address everywhere, and a missing one in production", async () => {
     const browser = new Browser();
     for (const ip of ["not-an-ip", "10.0.0.1, 10.0.0.2"]) {
-      expect((await browser.call("GET", "/api/auth/get-session", undefined, { "x-real-ip": ip })).statusCode).toBe(400);
+      expect((await browser.call("POST", "/api/auth/sign-out", undefined, { "x-real-ip": ip })).statusCode).toBe(400);
     }
     const prod = buildApp({ pool, tokenSecret: DEV_SECRET, production: true, publicUrl: "https://app.example.test", authSecret: "p".repeat(40), mail: memoryTransport() });
     try {
-      const res = await prod.inject({ method: "GET", url: "/api/auth/get-session" });
+      const res = await prod.inject({ method: "POST", url: "/api/auth/sign-out", headers: { origin: "https://app.example.test" } });
       expect(res.json()).toEqual({ error: "the client address header is missing; check the proxy's configuration" });
     } finally {
       await prod.close();
@@ -400,7 +400,7 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
-  it("never extends a session, however late get-session is asked: it ends 7 days after sign-in (M7 PR 6)", async () => {
+  it("never extends a session, however late it's used: it ends 7 days after sign-in (M7 PR 6)", async () => {
     const browser = new Browser();
     const email = nextEmail("expiry");
     await join(browser, email, (await inviteSecret()).secret);
@@ -409,7 +409,7 @@ describe("edge cases", () => {
     // As if signed in 6 days ago: a day past the age at which Better Auth would refresh it.
     const ends = new Date(Date.now() + 86_400_000);
     await pool.query('UPDATE auth."session" SET "expiresAt" = $2, "createdAt" = now() - interval \'6 days\', "updatedAt" = now() - interval \'6 days\' WHERE id = $1', [rows[0]!.id, ends]);
-    expect((await browser.call("GET", "/api/auth/get-session")).json()).toMatchObject({ user: { email } });
+    expect((await browser.call("GET", "/api/account")).json()).toMatchObject({ user: { email } });
     const after = await pool.query<{ expiresAt: Date }>('SELECT "expiresAt" FROM auth."session" WHERE id = $1', [rows[0]!.id]);
     expect(after.rows[0]!.expiresAt.getTime()).toBe(ends.getTime());
   });
@@ -435,7 +435,8 @@ describe("edge cases", () => {
       for (const email of [nextEmail(), nextEmail()]) {
         expect((await browser.call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })).json()).toEqual({ error: "sign-in by code isn't set up on this server yet" });
       }
-      expect((await browser.call("GET", "/api/auth/get-session")).statusCode).toBe(200);
+      // Sessions are still read: no session is a 401, not the 503 of codes.
+      expect((await browser.call("GET", "/api/account")).statusCode).toBe(401);
     } finally {
       await off.close();
     }
@@ -457,6 +458,17 @@ describe("edge cases", () => {
       const signedIn = await secure.call("POST", "/api/auth/sign-in/email-otp", { email, otp: lastCode(email) }, { origin: "https://app.example.test" });
       const cookie = ([] as string[]).concat(signedIn.headers["set-cookie"] ?? []).find((c) => c.includes("session_token"))!;
       expect(cookie).toMatch(/^__Secure-better-auth\.session_token=.+; Max-Age=604800; Path=\/; HttpOnly; Secure; SameSite=Lax$/);
+      // Under the production cookie's name too (M7 PR 6b): signing in again ends the session the browser had, and
+      // ending one's own session expires that cookie, Secure as it was set.
+      const prodOrigin = { origin: "https://app.example.test" };
+      const sessionCount = async () => Number((await pool.query<{ n: string }>('SELECT count(*) AS n FROM auth."session" s JOIN auth."user" u ON u.id = s."userId" WHERE u.email = $1', [email])).rows[0]!.n);
+      expect(await sessionCount()).toBe(1);
+      await secure.call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" }, prodOrigin);
+      expect((await secure.call("POST", "/api/auth/sign-in/email-otp", { email, otp: lastCode(email) }, prodOrigin)).statusCode).toBe(200);
+      expect(await sessionCount()).toBe(1);
+      const ended = await secure.call("POST", "/api/account/sessions/end-all", { keepThis: false }, prodOrigin);
+      expect(ended.json()).toEqual({ ended: 1 });
+      expect(ended.headers["set-cookie"]).toBe("__Secure-better-auth.session_token=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax; Secure");
     } finally {
       await prod.close();
     }

@@ -145,6 +145,14 @@ Owners pay through Stripe ([decision 0089](decisions/0089-stripe.md)). We never 
 - **Managed AI can't run up a bill unseen.** A paying workspace is billed for managed AI at cost plus 10%, within a monthly limit: its admins' own, or $50 without one, never above $500 however it is set, and $50 at most while a payment is failing. The limit holds before the money is spent, as every AI limit does. It is a monthly limit, and a month is billed on the first renewal after it ends, so a new subscription can run up about two months of it before its first charge for AI: $1,000 at the most, $100 by default. Lines on an invoice can't be discounted below cost, and each request is billed once, recorded in our own ledger before its line goes to Stripe ([decision 0090](decisions/0090-ai-on-the-invoice.md)).
 - **Mistakes can't delete.** If an event is lost or wrong, the nightly check corrects the plan from Stripe within a day. A workspace that drops to Free loses nothing at once (see [plans](decisions/0088-plans-and-limits.md)). A price the server doesn't know leaves the plan as it was and alerts the operator.
 
+## Signing in and sessions
+
+- **A session lasts 7 days from sign-in,** however it's used, and nothing extends it. There's no shorter idle limit: signing out, and the list below, are how a session ends sooner ([why](security-review.md), "Accepted, with reasons").
+- **This device lists where you're signed in:** each browser, when it signed in, and which is this one. "Sign out" ends another, and "Sign out everywhere else" ends all the others: a lost laptop or a shared computer you forgot is signed out at once, and its open pages stop within seconds. What that browser kept for offline use stays on it, so its changes not yet sent can go once you sign in there again; it's deleted when someone else signs in on it. Signing out on the device itself is what clears it.
+- **Signing in again ends the session the browser had,** so a copy of its old cookie stops working.
+- **The operator can sign one account out everywhere,** or everyone, after a lost device or a suspected leak.
+- **What still runs on briefly:** the device's copy of databases can keep receiving changes for up to 15 minutes after its session ends, though it can't send any; page text stops at once.
+
 ## What removing access does
 
 When you remove someone from a workspace, stop a share, lower someone from edit to view, revoke a link or turn links off:

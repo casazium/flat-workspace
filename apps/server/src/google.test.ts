@@ -224,6 +224,26 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("ends the session the browser had when it signs in with Google again, but not when Google sign-in fails (M7 PR 6b)", async () => {
+    const email = await codeAccount();
+    const b = new Browser();
+    await b.googleSignIn({ sub: "g-resign", email, email_verified: true });
+    const copy = () => {
+      const c = new Browser();
+      for (const [k, v] of b.jar) c.jar.set(k, v);
+      return c;
+    };
+    const first = copy();
+    expect((await first.call("GET", "/api/account")).statusCode).toBe(200);
+    // A failed sign-in redirects as a good one does, and ends nothing.
+    const refused = await b.googleSignIn({ sub: "g-nobody", email: nextEmail("stranger"), email_verified: true });
+    expect(refused.searchParams.get("error")).toBe(INVITE_REQUIRED);
+    expect((await first.call("GET", "/api/account")).statusCode).toBe(200);
+    await b.googleSignIn({ sub: "g-resign", email, email_verified: true });
+    expect((await first.call("GET", "/api/account")).statusCode).toBe(401);
+    expect((await b.call("GET", "/api/account")).json()).toMatchObject({ user: { email } });
+  });
+
   it("signs in again with the same Google account, still keeping no token", async () => {
     const email = await codeAccount();
     const who = { sub: "g-again", email, email_verified: true };

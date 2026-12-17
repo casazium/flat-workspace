@@ -10,6 +10,8 @@ export type Role = "owner" | "admin" | "member" | "guest";
 export type Me = { user: { id: string; name: string }; workspace: { id: string; name: string } };
 export type Account = { user: { id: string; email: string; name: string | null }; workspaces: Array<{ id: string; name: string; role: Role }>; /** What this server can do that an earlier one couldn't (M1b PR 1); absent on an earlier one. */ features?: readonly string[] };
 export type Joined = { workspace: { id: string; name: string }; role: Role };
+/** One place the account is signed in (M7 PR 6b): when it began and ends, the browser in a few words, and whether it's this one. */
+export type SignedInSession = { id: string; startedAt: string; endsAt: string; browser: string; current: boolean };
 /** What deleting the account would do (M7 PR 4): workspaces that block it, and those deleted with it. */
 export type AccountDeletion = { blockers: Array<{ id: string; name: string }>; deletes: Array<{ id: string; name: string }>; signInNeeded: boolean };
 /** `kind`: a database, or a row of one (M3 PR 3); absent for a plain page. */
@@ -315,6 +317,12 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     billingPortal: async () => (await scoped<{ url: string }>("POST", "/api/plan/portal", {})).url,
     /** Deletes the workspace in use, for owners, with its name typed to confirm (M7 PR 4). */
     deleteWorkspace: async (name: string) => void (await scoped("POST", "/api/workspace/delete", { name })),
+    /** Where the account is signed in (M7 PR 6b). */
+    sessions: async () => (await call<{ sessions: SignedInSession[] }>("GET", "/api/account/sessions")).sessions,
+    /** Ends one of the account's other sessions: that browser is signed out. */
+    endSession: async (id: string) => void (await call("DELETE", `/api/account/sessions/${encodeURIComponent(id)}`)),
+    /** Ends every session but this one; answers how many ended. */
+    endOtherSessions: async () => (await call<{ ended: number }>("POST", "/api/account/sessions/end-all", { keepThis: true })).ended,
     /** What deleting the signed-in account would do (M7 PR 4). */
     accountDeletion: () => call<AccountDeletion>("GET", "/api/account/deletion"),
     /** Deletes the signed-in account; refused with the code `sign_in_again` unless the sign-in is recent. */

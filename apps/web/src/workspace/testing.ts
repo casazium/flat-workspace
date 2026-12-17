@@ -171,6 +171,10 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
       ),
     // Deleting (M7 PR 4): the workspace in use, and the account, which signs it out on the server.
     deleteWorkspace: (name: string) => scoped(() => void calls.push(`delete workspace ${name}`)),
+    // Where the account is signed in (M7 PR 6b): this browser only, until a test says otherwise.
+    sessions: async () => (current === null ? refuse(401, "sign in first") : [{ id: "s_this", startedAt: "2026-12-17T09:00:00.000Z", endsAt: "2026-12-24T09:00:00.000Z", browser: "Firefox on macOS", current: true }]),
+    endSession: async (id: string) => void calls.push(`end session ${id}`),
+    endOtherSessions: async () => (calls.push("end other sessions"), 0),
     accountDeletion: async () => (current === null ? refuse(401, "sign in first") : { blockers: [], deletes: [], signInNeeded: false }),
     deleteAccount: async () => {
       if (current === null) return refuse(401, "sign in first");

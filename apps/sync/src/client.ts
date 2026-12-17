@@ -30,8 +30,15 @@ export const closeCode = (reason: string | undefined): number | null => {
   return match ? Number(match[1]) : null;
 };
 
-/** A token, or a function that fetches a fresh one each time the page connects or reconnects. */
+/**
+ * A token, or a function that fetches a fresh one each time the page connects or reconnects. A function that fails
+ * with an error whose `status` is 401 says the person's session is over (M7 PR 6b): the page stops as "expired",
+ * where any other failure is retried.
+ */
 export type TokenSource = string | (() => Promise<string>);
+
+/** The reason a page gets when its token can't be had because the session is over. */
+export const SIGNED_OUT = "4401 signed out";
 
 export class PageHandle {
   readonly doc: Y.Doc;
@@ -67,7 +74,18 @@ export class PageHandle {
       websocketProvider: socket,
       name: pageId,
       document: doc,
-      token,
+      token:
+        typeof token === "string"
+          ? token
+          : async () => {
+              try {
+                return await token();
+              } catch (error) {
+                // The provider only retries a failed fetch; a refusal of the session itself is final.
+                if ((error as { status?: unknown } | null)?.status === 401) queueMicrotask(() => this.stop("expired", SIGNED_OUT));
+                throw error;
+              }
+            },
       onSynced: () => {
         if (this.status === "connecting") this.status = "open";
         this.opened = true;

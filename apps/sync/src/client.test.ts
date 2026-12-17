@@ -1,8 +1,8 @@
 import { testDatabase } from "@workspace/db/testing";
 import { DEV_SECRET } from "@workspace/tokens";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
-import { PageSocket, type PageStatus } from "./client.ts";
-import { newPage, storedText, token, until } from "./harness.ts";
+import { PageSocket, SIGNED_OUT, type PageStatus } from "./client.ts";
+import { newPage, sleep, storedText, token, until } from "./harness.ts";
 import { startPageServer, type PageServer } from "./server.ts";
 import { paragraph } from "./testkit.ts";
 
@@ -74,6 +74,21 @@ describe("negative", () => {
   });
 
 
+  it("stops a page as expired when its token is refused because the session is over, and fetches no more (M7 PR 6b)", async () => {
+    const s = await socket();
+    const id = await newPage(pool);
+    let asked = 0;
+    const h = s.open(id, async () => {
+      asked++;
+      throw Object.assign(new Error("sign in first"), { status: 401 });
+    });
+    await until(() => h.status === "expired", "expired");
+    expect(h.reason).toBe(SIGNED_OUT);
+    const after = asked;
+    await sleep(300);
+    expect(asked).toBe(after);
+  });
+
   it("reports a refused token as denied, and notifies", async () => {
     const s = await socket();
     const id = await newPage(pool);
@@ -99,6 +114,18 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("keeps trying when fetching a token fails for another reason, and opens once it works (M7 PR 6b)", async () => {
+    const s = await socket();
+    const id = await newPage(pool);
+    let asked = 0;
+    const h = s.open(id, async () => {
+      if (++asked < 3) throw Object.assign(new Error("offline"), { status: asked === 1 ? 0 : 503 });
+      return token("alice");
+    });
+    await until(() => h.status === "open", "opens on the third try");
+    expect(asked).toBeGreaterThanOrEqual(3);
+  });
+
   it("lets a listener remove itself while being called, without skipping the others", async () => {
     const s = await socket();
     const id = await newPage(pool);

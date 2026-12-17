@@ -13,6 +13,18 @@ async function run(...argv: string[]): Promise<{ code: number; lines: string[] }
   const code = await runAdmin(argv, pool, "https://staging.example.test", (line) => lines.push(line));
   return { code, lines };
 }
+/** An account with `count` sessions; returns its address. */
+let people = 0;
+async function signedIn(count: number, email = `admin-person${people + 1}@example.test`): Promise<string> {
+  const id = `u_admin_${++people}`;
+  await pool.query(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ($1, 'P', $2, true)`, [id, email]);
+  for (let i = 0; i < count; i++) {
+    await pool.query(`INSERT INTO auth."session" (id, "expiresAt", token, "createdAt", "updatedAt", "userId") VALUES ($1, now() + interval '1 day', $1, now(), now(), $2)`, [`${id}_s${i}`, id]);
+  }
+  return email;
+}
+const sessionsOf = async (email: string) => Number((await pool.query<{ n: string }>(`SELECT count(*) AS n FROM auth."session" s JOIN auth."user" u ON u.id = s."userId" WHERE u.email = $1`, [email])).rows[0]!.n);
+
 const secretOf = (lines: string[]) => /#([A-Za-z0-9_-]{43})$/.exec(lines.find((l) => l.startsWith("link:"))!)![1]!;
 const idOf = (lines: string[]) => /^invite:\s+(\S+),/.exec(lines.find((l) => l.startsWith("invite:"))!)![1]!;
 /** The invite's row, as `admin invite` stored it. */
@@ -39,6 +51,13 @@ describe("positive", () => {
     }
   });
 
+  it("signs one account out everywhere, and leaves others signed in (M7 PR 6b)", async () => {
+    const lost = await signedIn(2);
+    const other = await signedIn(1);
+    expect(await run("sign-out", lost)).toEqual({ code: 0, lines: [`ended 2 sessions of ${lost}`] });
+    expect([await sessionsOf(lost), await sessionsOf(other)]).toEqual([0, 1]);
+  });
+
   it("revokes an invite", async () => {
     const { lines } = await run("invite", "w_acme", "Acme", "--role", "member");
     expect(await run("revoke", idOf(lines))).toEqual({ code: 0, lines: [`revoked ${idOf(lines)}`] });
@@ -48,9 +67,15 @@ describe("positive", () => {
 
 describe("negative", () => {
   it("prints the usage for unknown commands and missing arguments", async () => {
-    for (const argv of [[], ["nope"], ["invite"], ["invite", "w_x"], ["invite", "w_x", "--role", "member"], ["revoke"], ["revoke", "a", "b"]]) {
+    for (const argv of [[], ["nope"], ["invite"], ["invite", "w_x"], ["invite", "w_x", "--role", "member"], ["revoke"], ["revoke", "a", "b"], ["sign-out"], ["sign-out", "u_123"], ["sign-out", "a@b.test", "--all"]]) {
       expect(await run(...argv)).toEqual({ code: 2, lines: [USAGE] });
     }
+  });
+
+  it("says when an address has no sessions to end (M7 PR 6b)", async () => {
+    const idle = await signedIn(0);
+    expect(await run("sign-out", idle)).toEqual({ code: 1, lines: [`no sessions for ${idle}`] });
+    expect(await run("sign-out", "nobody@example.test")).toEqual({ code: 1, lines: ["no sessions for nobody@example.test"] });
   });
 
   it("refuses an invite without a role, M1's sign-in being gone, and makes nothing", async () => {
@@ -138,5 +163,17 @@ describe("edge cases", () => {
     const invite = await createInvite(pool, "w_acme", { role: "member", days: 365 });
     expect(await revokeInvite(pool, invite.id)).toBe(true);
     expect(await revokeInvite(pool, invite.id)).toBe(false);
+  });
+  it("signs everyone out, one session in the singular, any case of address, and again with none left (M7 PR 6b)", async () => {
+    const one = await signedIn(1, "Mixed.Case@example.test".toLowerCase());
+    expect(await run("sign-out", "MIXED.case@EXAMPLE.test")).toEqual({ code: 0, lines: ["ended 1 session of MIXED.case@EXAMPLE.test"] });
+    expect(await sessionsOf(one)).toBe(0);
+    const a = await signedIn(2);
+    const b = await signedIn(1);
+    const all = await run("sign-out", "--all");
+    expect(all.code).toBe(0);
+    expect(all.lines[0]).toMatch(/^ended \d+ sessions of \d+ accounts$/);
+    expect([await sessionsOf(a), await sessionsOf(b)]).toEqual([0, 0]);
+    expect(await run("sign-out", "--all")).toEqual({ code: 0, lines: ["ended 0 sessions of 0 accounts"] });
   });
 });

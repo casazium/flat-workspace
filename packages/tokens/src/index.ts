@@ -53,7 +53,11 @@ export function agentNote(value: unknown): AgentNote | null {
   if (name !== undefined && (via !== "mcp" || !isDisplayName(name))) return null;
   return { via: via as AgentNote["via"], key, ...(name === undefined ? {} : { name }) };
 }
-export type Claims = Identity & { aud: string; iat: number; exp: number; page?: string; keep?: KeepKind; agent?: AgentNote };
+/**
+ * `sid`: the browser session a person's token came from (M7 PR 6b), so apps/sync can close its connections when that
+ * session ends. Tokens made on the server, for imports, restores and agents, have none.
+ */
+export type Claims = Identity & { aud: string; iat: number; exp: number; page?: string; keep?: KeepKind; agent?: AgentNote; sid?: string };
 
 export class TokenError extends Error {
   override name = "TokenError";
@@ -88,20 +92,22 @@ export function runMode(env: Record<string, string | undefined>): "production" |
   throw new RangeError(`NODE_ENV must be production, development or test, not ${mode === undefined ? "unset" : JSON.stringify(mode)}`);
 }
 
-export type IssueOptions = { secret: string; audience?: string; lifetimeS?: number; now?: number; page?: string; keep?: KeepKind; agent?: AgentNote };
+export type IssueOptions = { secret: string; audience?: string; lifetimeS?: number; now?: number; page?: string; keep?: KeepKind; agent?: AgentNote; sid?: string };
 
-export function issueToken(identity: Identity, { secret, audience = AUDIENCE, lifetimeS = 15 * 60, now = Date.now(), page, keep, agent }: IssueOptions): string {
+export function issueToken(identity: Identity, { secret, audience = AUDIENCE, lifetimeS = 15 * 60, now = Date.now(), page, keep, agent, sid }: IssueOptions): string {
   if (!isId(identity.sub)) throw new RangeError("sub must be 1 to 200 characters with no whitespace");
   if (!isDisplayName(identity.name)) throw new RangeError(`name must be visible text of at most ${MAX_NAME_UNITS} UTF-16 units`);
   if (!Number.isInteger(lifetimeS) || lifetimeS < 1 || lifetimeS > MAX_LIFETIME_S) throw new RangeError(`lifetimeS must be 1 to ${MAX_LIFETIME_S}`);
   if (page !== undefined && !isId(page)) throw new RangeError("page must be 1 to 200 characters with no whitespace");
+  if (sid !== undefined && !isId(sid)) throw new RangeError("sid must be 1 to 200 characters with no whitespace");
+  if (sid !== undefined && (keep !== undefined || agent !== undefined)) throw new RangeError("sid is for a person's own token, not one kept or an agent's");
   if (keep !== undefined && (!isKeep(keep) || page === undefined)) throw new RangeError("keep must be restore, import or agent, for one page");
   const note = agent === undefined ? undefined : agentNote(agent);
   if (note === null) throw new RangeError("agent must say chat or mcp, with a key, and a name only for mcp");
   if ((keep === "agent") !== (note !== undefined)) throw new RangeError("agent goes with keep agent, and only with it");
   const iat = Math.floor(now / 1000);
   const header = b64(JSON.stringify({ alg: "HS256", typ: "JWT", kid: KID }));
-  const claims: Claims = { sub: identity.sub, name: identity.name, aud: audience, iat, exp: iat + lifetimeS, ...(page === undefined ? {} : { page }), ...(keep === undefined ? {} : { keep }), ...(note === undefined ? {} : { agent: note }) };
+  const claims: Claims = { sub: identity.sub, name: identity.name, aud: audience, iat, exp: iat + lifetimeS, ...(page === undefined ? {} : { page }), ...(keep === undefined ? {} : { keep }), ...(note === undefined ? {} : { agent: note }), ...(sid === undefined ? {} : { sid }) };
   const payload = b64(JSON.stringify(claims));
   return `${header}.${payload}.${sign(`${header}.${payload}`, secret)}`;
 }
@@ -141,6 +147,8 @@ export function verifyToken(token: string, { secret, audience = AUDIENCE, now = 
   // (M7 PR 6): refused, as is one that expires before it was issued.
   if (claims.exp - claims.iat > MAX_LIFETIME_S || claims.exp <= claims.iat) throw new TokenError("lifetime out of range");
   if (claims.page !== undefined && !isId(claims.page)) throw new TokenError("malformed page");
+  if (claims.sid !== undefined && !isId(claims.sid)) throw new TokenError("malformed sid");
+  if (claims.sid !== undefined && (claims.keep !== undefined || claims.agent !== undefined)) throw new TokenError("sid with a kept page or an agent's note");
   if (claims.keep !== undefined && (!isKeep(claims.keep) || claims.page === undefined)) throw new TokenError("malformed keep");
   const note = claims.agent === undefined ? undefined : agentNote(claims.agent);
   if (note === null || (claims.keep === "agent") !== (note !== undefined)) throw new TokenError("malformed agent");
@@ -153,6 +161,7 @@ export function verifyToken(token: string, { secret, audience = AUDIENCE, now = 
     ...(claims.page === undefined ? {} : { page: claims.page }),
     ...(claims.keep === undefined ? {} : { keep: claims.keep }),
     ...(note === undefined ? {} : { agent: note }),
+    ...(claims.sid === undefined ? {} : { sid: claims.sid }),
   };
 }
 
