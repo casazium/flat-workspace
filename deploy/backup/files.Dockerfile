@@ -1,0 +1,12 @@
+# The backup service (M7 PR 5; decision 0093): restic (BSD-2-Clause) for the attachments every 15 minutes and for the
+# database's nightly pg_dump, both to the bucket, each kept 35 days. It mounts the attachments and reaches
+# Postgres over the network. Without BACKUP_REPO it waits and does nothing.
+FROM alpine:3.22
+
+RUN apk add --no-cache bash restic postgresql17-client tini tzdata ca-certificates
+
+COPY --chmod=755 backup-env.sh files-backups.sh /usr/local/bin/
+
+# -g: a stop reaches restic too, which then removes its lock rather than leaving it for the next run.
+ENTRYPOINT ["tini", "-g", "--", "files-backups.sh"]
+CMD ["schedule"]

@@ -11,6 +11,10 @@ import { seedDemoDatabases } from "./demo-databases.ts";
 import { deletedAt, DeletionRefusal, operatorDeleteWorkspace, restoreWorkspace, WORKSPACE_KEEP_DAYS } from "../deletion/deletion.ts";
 import { legacyMembers, linkLegacy } from "./legacy.ts";
 import { PRODUCT_NAME } from "../product.ts";
+import type { DiskFiles } from "../attachments/files.ts";
+import { checkFiles } from "../backups/check-files.ts";
+import { backupProblems } from "../backups/watch.ts";
+import { DEFAULT_WAL_ALERT_GB } from "../config.ts";
 
 /**
  * The operator's commands for invites:
@@ -39,16 +43,53 @@ import { PRODUCT_NAME } from "../product.ts";
  *   restore-workspace <workspace-id> [--force]
  *       undo a deletion within WORKSPACE_KEEP_DAYS: the memberships the deletion removed come back, and nobody else's.
  *       Invites stay revoked and the subscription stays cancelled: an owner buys again.
+ *   backups
+ *       each backup's last success and failure, and what the server would email the operator about now (M7 PR 5)
+ *   check-files
+ *       after a restore (deploy/restore.md): attachments whose file is missing, and files no attachment names
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
 export const USAGE =
-  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force]";
+  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force] | admin backups | admin check-files";
 
 /** Stripe, for `checkout` and `stripe-setup`; null when the server has no STRIPE_SECRET_KEY. */
 export type AdminBilling = { stripe: StripeApi; billing: Billing } | null;
+/** What the backup commands read: the attachments' folder, and the write-ahead log's limit. */
+export type AdminBackups = { files: DiskFiles | null; walLimitBytes: number };
 
-export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string, print: (line: string) => void, freeStorageBytes = DEFAULT_QUOTA_BYTES, billing: AdminBilling = null): Promise<number> {
+export async function runAdmin(
+  argv: string[],
+  pool: pg.Pool,
+  publicUrl: string,
+  print: (line: string) => void,
+  freeStorageBytes = DEFAULT_QUOTA_BYTES,
+  billing: AdminBilling = null,
+  backups: AdminBackups = { files: null, walLimitBytes: DEFAULT_WAL_ALERT_GB * 1024 ** 3 },
+): Promise<number> {
   const [command, ...rest] = argv;
+  if (command === "backups" && rest.length === 0) {
+    const { rows } = await pool.query<{ kind: string; ok: boolean; finished_at: Date; detail: string }>(
+      "SELECT DISTINCT ON (kind, ok) kind, ok, finished_at, detail FROM meta.backup_run ORDER BY kind, ok, finished_at DESC",
+    );
+    if (rows.length === 0) print("no backup has run yet");
+    for (const r of rows) print(`${r.kind.padEnd(16)} last ${r.ok ? "succeeded" : "failed   "} ${r.finished_at.toISOString()}${r.ok || r.detail === "" ? "" : `: ${r.detail}`}`);
+    const problems = await backupProblems(pool, new Date(), { walLimitBytes: backups.walLimitBytes });
+    print(problems.length === 0 ? "all well: nothing to tell the operator" : `${problems.length} to tell the operator:`);
+    for (const p of problems) print(`- ${p.text}`);
+    return problems.length === 0 ? 0 : 1;
+  }
+  if (command === "check-files" && rest.length === 0) {
+    if (backups.files === null) {
+      print("no attachments folder: set ATTACHMENTS_DIR");
+      return 1;
+    }
+    const check = await checkFiles(pool, backups.files);
+    print(`${check.attachments} attachments, ${check.files} files`);
+    for (const m of check.missing) print(`missing: ${m.workspaceId} ${m.hash} (${m.attachments} attachment${m.attachments === 1 ? "" : "s"})`);
+    for (const u of check.unused) print(`unused:  ${u.workspaceId ?? `folder ${u.folder}, no workspace named`} ${u.hash}`);
+    print(`${check.missing.length} missing, ${check.unused.length} unused`);
+    return check.missing.length === 0 ? 0 : 1;
+  }
   if (command === "invite") {
     const options: { days?: number; maxUses?: number; role?: Role } = {};
     const words: string[] = [];

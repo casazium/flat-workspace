@@ -5,7 +5,8 @@ import { pruneGrants } from "./oauth/grants.ts";
 import { sweep as sweepAi } from "./ai/meter.ts";
 import { migrate, newPool } from "@workspace/db";
 import { buildApp } from "./app.ts";
-import { fileUsed, MAX_ATTACHMENT_BYTES } from "./attachments/attachments.ts";
+import { BACKUP_RUN_KEEP_DAYS, pruneBackupRuns, watchBackups } from "./backups/watch.ts";
+import { fileDeletable, MAX_ATTACHMENT_BYTES, UNUSED_KEEP_DAYS } from "./attachments/attachments.ts";
 import { DiskFiles } from "./attachments/files.ts";
 import { requestCompaction, startStorageJobs } from "./compaction.ts";
 import { readConfig } from "./config.ts";
@@ -84,6 +85,21 @@ const billing =
       });
 if (stripe === null) console.log("server: billing is off (no STRIPE_SECRET_KEY)");
 else if (config.stripe!.url !== "https://api.stripe.com") console.warn(`server: Stripe calls go to the stand-in at ${config.stripe!.url}, for tests`);
+// Backups (M7 PR 5; decision 0093): the operator is emailed when one is missed or archiving fails.
+const alertEmail = config.backups.alertEmail;
+const backupWatch =
+  alertEmail === null
+    ? null
+    : watchBackups({
+        pool,
+        walLimitBytes: config.backups.walLimitBytes,
+        send: async (subject, text) => {
+          if (mail === null) return console.error(`server: backups: ${subject} (no mail to tell ${alertEmail} by)\n${text}`);
+          await mail.send({ to: alertEmail, subject: `Backups: ${subject}`, text });
+        },
+      });
+if (backupWatch === null) console.log("server: backups aren't watched (no BACKUP_ALERT_EMAIL)");
+backupWatch?.start();
 const app = buildApp({
   pool,
   tokenSecret: config.tokenSecret,
@@ -171,9 +187,10 @@ const prune = () =>
         (n) => n > 0 && console.log(`server: deleted ${n} expired page versions`),
         (error: unknown) => console.error("server: deleting expired page versions failed", error),
       ),
-    // Files no attachment names any more (their pages were deleted for good) and abandoned uploads, a day after.
-    files.sweep((workspaceId, hash) => fileUsed(pool, workspaceId, hash), 24 * 60 * 60 * 1000).then(
-      (n) => n > 0 && console.log(`server: deleted ${n} unused attachment files`),
+    // Files no attachment has named for a week (their pages were deleted for good; a restored database may still name
+    // them), and abandoned uploads, a day after.
+    files.sweep((workspaceId, hash, remove) => fileDeletable(pool, workspaceId, hash, { remove }), 24 * 60 * 60 * 1000).then(
+      (n) => n > 0 && console.log(`server: deleted ${n} attachment files unused for ${UNUSED_KEEP_DAYS} days`),
       (error: unknown) => console.error("server: sweeping attachment files failed", error),
     ),
     // Imports left open for a week, uploads no open import owns, and ended imports' records after 30 days.
@@ -201,6 +218,10 @@ const prune = () =>
     purgeRemovedPrivate(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} Private pages of members removed over ${PRIVATE_KEEP_DAYS} days ago`),
       (error: unknown) => console.error("server: deleting removed members' Private pages failed", error),
+    ),
+    pruneBackupRuns(pool).then(
+      (n) => n > 0 && console.log(`server: deleted ${n} backup runs past ${BACKUP_RUN_KEEP_DAYS} days`),
+      (error: unknown) => console.error("server: deleting old backup runs failed", error),
     ),
   ]);
 void prune();
@@ -230,6 +251,7 @@ const shutdown = async (signal: string) => {
   clearInterval(pruning);
   clearInterval(aiSweep);
   storageJobs?.stop();
+  await backupWatch?.stop();
   await runner.stop();
   await Promise.all([...notifiers.map((n) => n.stop()), indexer.stop()]);
   await app.close();

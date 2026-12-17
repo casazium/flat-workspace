@@ -9,12 +9,26 @@ x-app: &app
     postgres: { condition: service_healthy }
 
 services:
+  # Our Postgres image (M7 PR 5; decision 0093): the official one with pgBackRest, which archives the write-ahead log
+  # and takes the nightly backups to the bucket when BACKUP_REPO is set (deploy/backup.md). Without it, plain Postgres.
   postgres:
-    image: postgres:17.6
+    build: { context: ../backup, dockerfile: postgres.Dockerfile }
     restart: unless-stopped
     # PowerSync reads changes through logical replication (decision 0023).
     command: ["postgres", "-c", "wal_level=logical", "-c", "max_replication_slots=10", "-c", "max_wal_senders=10"]
     environment:
+      BACKUP_REPO: ${BACKUP_REPO:-}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      BACKUP_MODE: ${BACKUP_MODE:-on}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-1}
+      # A new database cluster archives into a new stanza (deploy/backup.md).
+      BACKUP_STANZA: ${BACKUP_STANZA:-app}
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
+      BACKUP_S3_KEY_ID: ${BACKUP_S3_KEY_ID:-}
+      BACKUP_S3_SECRET: ${BACKUP_S3_SECRET:-}
+      BACKUP_S3_URI_STYLE: ${BACKUP_S3_URI_STYLE:-host}
       POSTGRES_USER: app
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
       POSTGRES_DB: app
@@ -77,6 +91,10 @@ services:
       STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
       STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
       BILLING_ALERT_EMAIL: ${BILLING_ALERT_EMAIL:-}
+      # Who is emailed when a backup is missed or archiving fails, and the write-ahead log's size to warn at, in GB (8 when
+      # empty) (M7 PR 5; deploy/backup.md). Empty: nobody is told.
+      BACKUP_ALERT_EMAIL: ${BACKUP_ALERT_EMAIL:-}
+      BACKUP_WAL_ALERT_GB: ${BACKUP_WAL_ALERT_GB:-}
       # PowerSync's storage, measured on /api/health and defragmented nightly (decision 0025).
       POWERSYNC_STORAGE_URL: postgresql://powersync_storage:${POWERSYNC_STORAGE_PASSWORD}@postgres:5432/powersync_storage
       SERVER_HOST: 0.0.0.0
@@ -85,7 +103,7 @@ services:
       SYNC_URL: ws://sync:4322
       # Written after bulk writes to databases, so powersync-compact compacts within a minute (M3 PR 2).
       COMPACT_REQUEST_FILE: /var/lib/compact/requested
-      # Uploaded images and files (M4 PR 1; decision 0060): back this volume up with the database.
+      # Uploaded images and files (M4 PR 1; decision 0060): the backups service backs this volume up (M7 PR 5).
       ATTACHMENTS_DIR: /var/lib/attachments
       # What each workspace may store, in GB; 2 unless set.
       WORKSPACE_STORAGE_GB: ${WORKSPACE_STORAGE_GB:-2}
@@ -146,6 +164,29 @@ services:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"
     volumes: [caddy_data:/data, caddy_config:/config]
+
+  # The attachments every 15 minutes and the database's nightly dump, with restic, to the same bucket (M7 PR 5;
+  # deploy/backup.md). Writes nothing but the bucket and its runs in meta.backup_run, unless told to restore.
+  backups:
+    build: { context: ../backup, dockerfile: files.Dockerfile }
+    restart: unless-stopped
+    depends_on:
+      postgres: { condition: service_healthy }
+    environment:
+      DATABASE_URL: postgres://app:${POSTGRES_PASSWORD}@postgres:5432/app
+      ATTACHMENTS_DIR: /var/lib/attachments
+      BACKUP_REPO: ${BACKUP_REPO:-}
+      BACKUP_PASSPHRASE: ${BACKUP_PASSPHRASE:-}
+      BACKUP_MODE: ${BACKUP_MODE:-on}
+      BACKUP_HOUR_UTC: ${BACKUP_HOUR_UTC:-1}
+      BACKUP_S3_ENDPOINT: ${BACKUP_S3_ENDPOINT:-}
+      BACKUP_S3_BUCKET: ${BACKUP_S3_BUCKET:-}
+      BACKUP_S3_REGION: ${BACKUP_S3_REGION:-}
+      BACKUP_S3_KEY_ID: ${BACKUP_S3_KEY_ID:-}
+      BACKUP_S3_SECRET: ${BACKUP_S3_SECRET:-}
+      BACKUP_S3_URI_STYLE: ${BACKUP_S3_URI_STYLE:-host}
+    # Writable only so `restore` can put files back (deploy/restore.md); backing up only reads.
+    volumes: [attachments:/var/lib/attachments]
 
 volumes:
   pgdata:

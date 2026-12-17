@@ -201,7 +201,8 @@ describe("positive", () => {
     await pool.query("DELETE FROM app.page WHERE id = $1", [gone]);
     const future = Date.now() + 2 * 24 * 60 * 60 * 1000;
     const before = (await filesOn()).length;
-    const swept = await files.sweep((ws, hash) => fileUsed(pool, ws, hash), 24 * 60 * 60 * 1000, future);
+    // The week a file waits unused is tested in backups/files.test.ts; here, any file nothing uses may go.
+    const swept = await files.sweep(async (ws, hash, remove) => !(await fileUsed(pool, ws, hash)) && (await remove(), true), 24 * 60 * 60 * 1000, future);
     expect(swept).toBeGreaterThanOrEqual(1);
     expect((await filesOn()).length).toBe(before - swept);
     const keptRow = (await pool.query<{ id: string }>("SELECT id FROM app.attachment WHERE page_id = $1", [kept])).rows[0]!;
@@ -405,7 +406,8 @@ describe("edge cases", () => {
     await mkdir(stray, { recursive: true });
     await writeFile(join(stray, "a".repeat(64)), "x");
     await utimes(join(stray, "a".repeat(64)), past, past);
-    await files.sweep(async () => true, 24 * 60 * 60 * 1000);
+    // Even told every file may go: a folder whose workspace can't be named is left, and so are files newer than a day.
+    await files.sweep(async (_ws, _hash, remove) => (await remove(), true), 24 * 60 * 60 * 1000);
     expect(await temps()).toEqual(["new"]);
     expect(await readdir(stray)).toEqual(["a".repeat(64)]);
     await rm(join(tmp, "new"));

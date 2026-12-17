@@ -90,6 +90,21 @@ jobs:
           [ -d .turbo/runs ] || exit 0
           node -e 'const fs=require("fs");const dir=".turbo/runs";const f=fs.readdirSync(dir).map((n)=>dir+"/"+n).sort((a,b)=>fs.statSync(b).mtimeMs-fs.statSync(a).mtimeMs)[0];const t=JSON.parse(fs.readFileSync(f,"utf8")).tasks.filter((t)=>t.task==="test");console.log("| Suite | Result |\n| --- | --- |\n"+t.map((t)=>`| ${t.package} | ${t.cache.status==="HIT"?"replayed (unchanged)":"ran"} |`).join("\n"))' >> "$GITHUB_STEP_SUMMARY"
 
+  # The backups end to end (M7 PR 5; decision 0093): our Postgres image and the backup service, built here (and weekly
+  # from the official image's newest build), back up to a folder and restore from it.
+  backups:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: deploy/backup/test.sh
+
   formula:
     runs-on: ubuntu-latest
     # The suite takes about 19 minutes on a hosted runner, most of it in the fuel-table benchmarks, so it runs only when

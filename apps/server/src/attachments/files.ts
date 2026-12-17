@@ -33,10 +33,10 @@ export interface FileStore {
   /** The workspace's file with this hash, or null if there is none. */
   open(workspaceId: string, hash: string): Promise<ReadStream | null>;
   /**
-   * Deletes kept files `used` says nothing records, and temporary files, once older than `graceMs`, so an upload in
-   * flight is never swept. Returns how many files were deleted.
+   * Deletes temporary files, and kept files `deletable` removes (by calling `remove`, under its own lock, and answering
+   * true), once older than `graceMs`, so an upload in flight is never swept. Returns how many files were deleted.
    */
-  sweep(used: (workspaceId: string, hash: string) => Promise<boolean>, graceMs: number, now?: number): Promise<number>;
+  sweep(deletable: (workspaceId: string, hash: string, remove: () => Promise<void>) => Promise<boolean>, graceMs: number, now?: number): Promise<number>;
 }
 
 /** How many bytes of an upload are kept to tell what kind of file it is. */
@@ -106,7 +106,8 @@ export class DiskFiles implements FileStore {
       () => false,
     );
     if (there) {
-      // Touched, so a sweep running now sees it as new and leaves it for the row about to name it.
+      // Touched, so the sweep sees it as new. Callers keep a file under the workspace's attachments lock, which the
+      // sweep's `deletable` takes too, so it's never removed before the row naming it is written.
       const now = new Date();
       await utimes(target, now, now);
       await rm(received.temp, { force: true });
@@ -126,7 +127,33 @@ export class DiskFiles implements FileStore {
     return there ? createReadStream(path) : null;
   }
 
-  async sweep(used: (workspaceId: string, hash: string) => Promise<boolean>, graceMs: number, now = Date.now()): Promise<number> {
+  /** Whether the workspace's file with this hash is here. */
+  async has(workspaceId: string, hash: string): Promise<boolean> {
+    return stat(this.path(workspaceId, hash)).then(
+      (s) => s.isFile(),
+      () => false,
+    );
+  }
+
+  /**
+   * Every kept file, by workspace and hash, for the check after a restore. A folder whose workspace can't be named is
+   * given as `workspaceId: null` with its folder's name, for a person to look at.
+   */
+  async *list(): AsyncGenerator<{ workspaceId: string | null; folder: string; hash: string }> {
+    const files = join(this.root, "files");
+    for (const folder of (await readdir(files).catch(() => [] as string[])).sort()) {
+      const named = await readFile(join(files, folder, WORKSPACE_FILE), "utf8").catch(() => null);
+      const workspaceId = named !== null && workspaceFolder(named) === folder ? named : null;
+      for (const prefix of (await readdir(join(files, folder)).catch(() => [] as string[])).sort()) {
+        if (prefix === WORKSPACE_FILE) continue;
+        for (const hash of (await readdir(join(files, folder, prefix)).catch(() => [] as string[])).sort()) {
+          if (HASH.test(hash)) yield { workspaceId, folder, hash };
+        }
+      }
+    }
+  }
+
+  async sweep(deletable: (workspaceId: string, hash: string, remove: () => Promise<void>) => Promise<boolean>, graceMs: number, now = Date.now()): Promise<number> {
     let deleted = 0;
     const old = async (path: string) => {
       const s = await stat(path).catch(() => null);
@@ -148,9 +175,8 @@ export class DiskFiles implements FileStore {
         if (prefix === WORKSPACE_FILE) continue;
         for (const hash of await readdir(join(files, folder, prefix)).catch(() => [] as string[])) {
           const path = join(files, folder, prefix, hash);
-          if (!HASH.test(hash) || !(await old(path)) || (await used(workspaceId, hash))) continue;
-          await rm(path, { force: true });
-          deleted++;
+          if (!HASH.test(hash) || !(await old(path))) continue;
+          if (await deletable(workspaceId, hash, () => rm(path, { force: true }))) deleted++;
         }
       }
     }

@@ -1,0 +1,69 @@
+# Backups
+
+How the database and the attachments are backed up, and what to do when the operator is emailed (M7 PR 5; [decision 0093](../docs/decisions/0093-backups.md)). Restoring is in [restore.md](restore.md).
+
+## What's backed up
+
+Everything goes to one S3-compatible bucket, encrypted with `BACKUP_PASSPHRASE`. The bucket has versioning on and S3 Object Lock in governance mode for 35 days.
+
+| What | How | When | Kept | In the bucket |
+| --- | --- | --- | --- | --- |
+| The database, to any moment | pgBackRest, in the `postgres` container | write-ahead log within 60 s; full weekly, differential daily at `BACKUP_HOUR_UTC` (1) | 14 days | `pgbackrest/` |
+| The database, as a dump | `pg_dump` and the roles, through restic, in the `backups` container | daily at `BACKUP_HOUR_UTC` + 1 | 35 days | `dumps/` |
+| Attachments | restic, in the `backups` container | every 15 minutes (`BACKUP_FILES_EVERY_MIN`) | 35 days | `files/` |
+| A check of the attachments' backup | `restic check --read-data-subset=5%` | weekly, after the dump | | |
+
+What isn't backed up:
+- PowerSync's storage, which fills again from the database.
+- Uploads in flight (`tmp/`) and imports' uploads (`imports/`).
+- Replication slots.
+
+## Setting it up
+
+1. **Make the bucket.** With the provider (Backblaze B2 recommended, question 10), make a private bucket with **versioning** and **Object Lock** on, in governance mode, for 35 days. Make two keys:
+   - **the server's**, for this bucket only: list, read, write and delete files;
+   - **the operator's**, kept off the server, which can bypass governance mode.
+2. **Make the passphrase** with `openssl rand -hex 32`. Keep a copy away from the server, such as in the operator's password manager. Without it, no backup can be read.
+3. **Set, for both the `postgres` and `backups` services** (in Coolify, the resource's environment; on plain Compose, `.env`):
+
+   ```text
+   BACKUP_REPO=s3
+   BACKUP_PASSPHRASE=<the passphrase>
+   BACKUP_S3_ENDPOINT=<host, e.g. s3.us-west-004.backblazeb2.com>
+   BACKUP_S3_BUCKET=<bucket>
+   BACKUP_S3_REGION=<region, e.g. us-west-004>
+   BACKUP_S3_KEY_ID=<the server's key id>
+   BACKUP_S3_SECRET=<the server's key>
+   ```
+
+   Optional: `BACKUP_HOUR_UTC` (1), when the daily backup starts; `BACKUP_STANZA` (`app`), the database cluster's name in the bucket.
+
+   For the server, set `BACKUP_ALERT_EMAIL` to the operator's address. Its emails go through the sign-in mail's Postmark server.
+4. **Redeploy.** Postgres restarts with archiving on. Within a few minutes, its schedule makes the stanza and takes the first full backup, and the `backups` service takes the first attachments snapshot.
+5. **Check:**
+   - `node apps/server/src/admin/bin.ts backups` in the `server` container lists `pgbackrest_full` and `files` as succeeded. The dump, pruning and the weekly check first run at `BACKUP_HOUR_UTC` + 1; until a day has passed since the first backup, they aren't counted as missed.
+   - In the `postgres` container, `gosu postgres pg-backups.sh info` lists the full backup and a WAL range.
+
+## When the operator is emailed
+
+The server looks every 15 minutes. It emails when a problem starts, again each day while it lasts, and once when everything has been well for an hour, so a problem that comes and goes is told once a day, not each time it returns. `admin backups` shows the same at any time: each kind's last success and failure, then what would be emailed.
+
+- **"Archiving is failing"**: Postgres can't push its write-ahead log to the bucket.
+  - The `postgres` container's log shows pgBackRest's error.
+  - Usual causes: the bucket or the key changed, the provider is down, or the passphrase changed. Never change the passphrase: a repository can't be re-encrypted.
+  - Postgres keeps the log until archiving works, so the disk fills: fix it within hours.
+- **"The write-ahead log is … over …"** usually follows a failing archive. If it keeps growing and the disk is nearly full, free space on the VM. Don't delete files in `pg_wal`: that breaks the database.
+- **"No successful run of …"**: that kind of backup hasn't succeeded in 26 hours (8 days for the weekly check), or since backups began. Pruning is watched too: it's what makes deleted data leave the backups. The email quotes the last failure's output. To run it again by hand:
+  - in the `postgres` container: `gosu postgres pg-backups.sh full` (or `diff`);
+  - in the `backups` container: `files-backups.sh files`, `dump`, `prune` or `check`.
+- **"Archiving is off"**: `BACKUP_REPO` isn't set on the `postgres` service, or `BACKUP_MODE` is `restore-only`.
+- **"The write-ahead log's size can't be read"**: the database role isn't a superuser or `pg_monitor`. In our deployments it's the image's superuser (`POSTGRES_USER`), so this means something was changed by hand.
+
+## Good to know
+
+- **A new database cluster needs a new `BACKUP_STANZA`.** pgBackRest ties a stanza to one cluster. Postgres started on an empty data volume (after "Reset all data", a lost volume, or restoring the dump) can't archive into the old stanza: the `postgres` log says "set BACKUP_STANZA to a new name", the watch emails "Archiving is failing", and the write-ahead log grows until the disk fills. Set a new name (`app-2`) and redeploy. A point-in-time restore is the same cluster and keeps its stanza.
+- **A failed daily job is tried again hourly,** not each minute. If the database can't be asked whether a job ran, nothing runs until it can; the watch tells of it after 26 hours.
+- **Object Lock and expiry.** The tools delete what has expired. With versioning and governance mode, a delete only hides a file, and the hidden version stays until the lock ends. The bucket's lifecycle rule should delete hidden versions once their lock ends (on B2: "keep only the last version", with days to hide set to 1).
+- **Deleted data** is gone from every backup within 35 days, as both delete screens say: the dumps and files are kept 35 days, the database's point-in-time backups about three weeks (14 days of fulls, plus the week each full covers), and the lock ends 35 days after a file was written.
+- **Two passphrases are not supported:** one encrypts everything. Rotating it means a new bucket prefix and new backups.
+- **Testing changes to the scripts:** `deploy/backup/test.sh` needs Docker and Node, and runs in CI.

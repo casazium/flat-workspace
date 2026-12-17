@@ -117,8 +117,57 @@ export async function readAttachment(pool: pg.Pool, files: FileStore, reader: Re
   };
 }
 
-/** Whether any attachment row still names this file, for the file store's sweep. */
+/** Whether any attachment row still names this file. */
 export async function fileUsed(pool: pg.Pool, workspaceId: string, hash: string): Promise<boolean> {
   const found = await pool.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 LIMIT 1", [workspaceId, hash]);
   return (found.rowCount ?? 0) > 0;
 }
+
+/** How long a file is kept once no row uses it, so a database restored up to a week back still finds it (M7 PR 5). */
+export const UNUSED_KEEP_DAYS = 7;
+
+/**
+ * For the file store's sweep: removes this file with `remove` if no row has used it for `days`, and says whether it did.
+ * The first time it's found unused, that moment is recorded (`app.attachment_unused`); a row using it again forgets it,
+ * here and by trigger at once.
+ *
+ * It all happens under the lock uploads and imports hold while they keep a file and add its row, so a file is never
+ * removed between those two steps, and an upload still in flight is never mistaken for none.
+ */
+export async function fileDeletable(
+  pool: pg.Pool,
+  workspaceId: string,
+  hash: string,
+  options: { now?: Date; days?: number; remove?: () => Promise<void> } = {},
+): Promise<boolean> {
+  const now = options.now ?? new Date();
+  const days = options.days ?? UNUSED_KEEP_DAYS;
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [workspaceId]);
+    const used = await client.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 LIMIT 1", [workspaceId, hash]);
+    if ((used.rowCount ?? 0) > 0) {
+      await client.query("DELETE FROM app.attachment_unused WHERE workspace_id = $1 AND content_hash = $2", [workspaceId, hash]);
+      await client.query("COMMIT");
+      return false;
+    }
+    await client.query("INSERT INTO app.attachment_unused (workspace_id, content_hash, since) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING", [workspaceId, hash, now]);
+    const { rows } = await client.query<{ since: Date }>("SELECT since FROM app.attachment_unused WHERE workspace_id = $1 AND content_hash = $2", [workspaceId, hash]);
+    if (now.getTime() - rows[0]!.since.getTime() < days * 24 * 60 * 60 * 1000) {
+      await client.query("COMMIT");
+      return false;
+    }
+    await client.query("DELETE FROM app.attachment_unused WHERE workspace_id = $1 AND content_hash = $2", [workspaceId, hash]);
+    // Still under the lock: if removing fails, the record stays and the next sweep tries again.
+    await options.remove?.();
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+

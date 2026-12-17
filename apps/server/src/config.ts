@@ -90,7 +90,13 @@ export type Config = {
   storageQuotaBytes: number;
   /** Whether link cards may ask this server for a page's title (M1b PR 3); LINK_PREVIEWS=off turns it off. */
   linkPreviews: boolean;
+  /** Watching the backups (M7 PR 5; decision 0093): without BACKUP_ALERT_EMAIL, nobody is emailed and nothing watches. */
+  backups: BackupsConfig;
 };
+
+/** Who is emailed when a backup is missed or archiving fails, and how much write-ahead log is too much. */
+export type BackupsConfig = { alertEmail: string | null; walLimitBytes: number };
+export const DEFAULT_WAL_ALERT_GB = 8;
 
 export const DEFAULT_PORT = 4323;
 export const DEFAULT_PUBLIC_URL = "http://localhost:4320";
@@ -156,6 +162,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   const previews = (env["LINK_PREVIEWS"] || "on").toLowerCase();
   if (previews !== "on" && previews !== "off") throw new RangeError(`LINK_PREVIEWS must be on or off, not ${JSON.stringify(env["LINK_PREVIEWS"])}`);
   return {
+    backups: readBackups(env),
     linkPreviews: previews === "on",
     notificationStream: stream,
     notificationMailEveryS: Number(everyText),
@@ -203,6 +210,14 @@ function readSlack(env: Record<string, string | undefined>, production: boolean)
   // The end-to-end tests' stand-in for Slack. Production only ever sends tokens to Slack itself.
   if (production && url !== SLACK_URL) throw new RangeError("SLACK_URL is for tests; production uses Slack's own address");
   return { clientId, clientSecret, tokenKey, url };
+}
+
+function readBackups(env: Record<string, string | undefined>): BackupsConfig {
+  const alertEmail = env["BACKUP_ALERT_EMAIL"] || null;
+  const walText = env["BACKUP_WAL_ALERT_GB"] || String(DEFAULT_WAL_ALERT_GB);
+  if (!/^[0-9]{1,4}(\.[0-9]{1,3})?$/.test(walText) || Number(walText) <= 0) throw new RangeError(`BACKUP_WAL_ALERT_GB must be a number of gigabytes, not ${JSON.stringify(walText)}`);
+  if (alertEmail !== null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(alertEmail)) throw new RangeError(`BACKUP_ALERT_EMAIL must be an email address, not ${JSON.stringify(alertEmail)}`);
+  return { alertEmail, walLimitBytes: Math.round(Number(walText) * 1024 ** 3) };
 }
 
 /** Stripe's own API. Anything else is the end-to-end tests' stand-in, refused in production. */

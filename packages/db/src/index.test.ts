@@ -42,6 +42,7 @@ describe("positive", () => {
       "api_call_count",
       "api_token",
       "attachment",
+      "attachment_unused",
       "billing_customer",
       "code_request",
       "comment",
@@ -96,6 +97,7 @@ describe("positive", () => {
     ]);
     expect(await tables("auth")).toEqual(["account", "rate_limit", "session", "user", "verification"]);
     expect((await db.pool.query("SELECT id FROM meta.migration ORDER BY id")).rows.map((r) => r.id)).toEqual(ran);
+    expect(await tables("meta")).toEqual(["backup_run", "migration"]);
   });
 
   it("then has nothing left to apply", async () => {
