@@ -22,7 +22,7 @@ CHECK_URL=https://staging.example.com pnpm --filter @workspace/web e2e:check
 
 ```bash
 cd deploy/staging
-cp .env.example .env    # set SITE_ADDRESS and PUBLIC_URL to the name; fill the six secrets with: openssl rand -hex 32
+cp .env.example .env    # set SITE_ADDRESS and PUBLIC_URL to the name; fill the seven secrets with: openssl rand -hex 32
 docker compose up -d --build --wait
 ```
 
@@ -66,6 +66,8 @@ docker compose exec server node apps/server/src/admin/bin.ts revoke <invite-id>
 ```bash
 git pull && docker compose up -d --build --wait
 ```
+
+Updating past M7 PR 6f needs `POWERSYNC_TOKEN_SECRET` in `.env` first (`openssl rand -hex 32`): `docker compose` refuses to start without it. Every service restarts together, so tokens signed before the update are refused at once and the apps fetch new ones; a read-only link left open asks for one on its next reconnect ([decision 0096](../../docs/decisions/0096-token-keys-and-grant-types.md)).
 
 ## Move a host from M1's sign-in to accounts
 
@@ -119,4 +121,4 @@ Use `SITE_ADDRESS=localhost`, `PUBLIC_URL=https://localhost:8443`, `HTTP_PORT=80
 PowerSync was checked locally with the stack's own Postgres, setup and PowerSync images:
 - the setup ran;
 - PowerSync came up healthy;
-- a token signed with `TOKEN_SECRET` opened a sync stream, and a token signed with another secret was refused.
+- a token signed with `TOKEN_SECRET` opened a sync stream, and a token signed with another secret was refused. Since M7 PR 6f PowerSync's tokens are signed with `POWERSYNC_TOKEN_SECRET` instead ([decision 0096](../../docs/decisions/0096-token-keys-and-grant-types.md)).

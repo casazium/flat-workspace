@@ -1,7 +1,7 @@
 import type pg from "pg";
 import { column, PowerSyncDatabase, Schema, Table } from "@powersync/node";
 import { databaseUrl, migrate, newPool } from "@workspace/db";
-import { DEV_SECRET, issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
+import { DEV_POWERSYNC_SECRET, DEV_SECRET, issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
 import { execFile } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -98,7 +98,7 @@ async function statsOnce(bucket: string, ready: (s: BucketStats) => boolean): Pr
  * compaction, so clients don't depend on it.)
  */
 async function downloadCount(user: string, bucket: string): Promise<number> {
-  const token = issueToken({ sub: user, name: user }, { secret: DEV_SECRET, audience: POWERSYNC_AUDIENCE });
+  const token = issueToken({ sub: user, name: user }, { secret: DEV_POWERSYNC_SECRET, audience: POWERSYNC_AUDIENCE });
   const abort = new AbortController();
   const response = await fetch(`${SERVICE}/sync/stream`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}", signal: abort.signal });
   const reader = response.body!.getReader();
@@ -140,7 +140,7 @@ async function freshDevicePages(user: string, workspace: string, ready: (rows: A
   const db = new PowerSyncDatabase({ schema, database: { dbFilename: `${randomUUID()}.db`, dbLocation: dir, implementation: { type: "node:sqlite" } } });
   devices.push({ db, dir });
   await db.init();
-  await db.connect({ fetchCredentials: async () => ({ endpoint: SERVICE, token: issueToken({ sub: user, name: user }, { secret: DEV_SECRET, audience: POWERSYNC_AUDIENCE }) }), uploadData: async () => {} }, { retryDelayMs: 200 });
+  await db.connect({ fetchCredentials: async () => ({ endpoint: SERVICE, token: issueToken({ sub: user, name: user }, { secret: DEV_POWERSYNC_SECRET, audience: POWERSYNC_AUDIENCE }) }), uploadData: async () => {} }, { retryDelayMs: 200 });
   const deadline = Date.now() + WAIT_MS;
   for (;;) {
     const rows = await db.getAll<{ id: string; title: string }>("SELECT id, title FROM page WHERE workspace_id = ? ORDER BY id", [workspace]);

@@ -14,10 +14,34 @@ export type PageConnection = {
 };
 export type Connect = (pageId: string, doc: Y.Doc) => PageConnection;
 
-/** One websocket to apps/sync shared by every open page; each connect fetches a fresh token from apps/server. */
-export function syncConnector(url: string, token: () => Promise<string>): { connect: Connect; destroy: () => void } {
-  const socket = new PageSocket(url, BROWSER_BACKOFF);
-  return { connect: (pageId, doc) => socket.open(pageId, token, doc), destroy: () => socket.destroy() };
+/**
+ * Calls `refused` when a page's connection is refused for its token (it stops as "expired"), before the page's own
+ * listeners reopen it, so the reopen's token comes from the server and not from a cache (M7 PR 6f). The page adds its
+ * listener after `connect` returns, and listeners run in the order they were added.
+ */
+export function noticingRefusals(connect: Connect, refused: () => void): Connect {
+  return (pageId, doc) => {
+    const page = connect(pageId, doc);
+    let was = page.status;
+    page.onChange(() => {
+      if (page.status === "expired" && was !== "expired") refused();
+      was = page.status;
+    });
+    return page;
+  };
+}
+
+/**
+ * One websocket to apps/sync shared by every open page; each connect asks `token` for a token. A source that caches
+ * tokens, as a link's does, gives `refused`, which hears of each refusal.
+ */
+export function syncConnector(
+  url: string,
+  token: (() => Promise<string>) & { refused?: () => void },
+  socket: Pick<PageSocket, "destroy"> & { open: (pageId: string, token: () => Promise<string>, doc: Y.Doc) => PageConnection } = new PageSocket(url, BROWSER_BACKOFF),
+): { connect: Connect; destroy: () => void } {
+  const connect: Connect = (pageId, doc) => socket.open(pageId, token, doc);
+  return { connect: token.refused === undefined ? connect : noticingRefusals(connect, token.refused), destroy: () => socket.destroy() };
 }
 
 /**

@@ -1,6 +1,6 @@
 import { column, PowerSyncDatabase, Schema, Table, type AbstractPowerSyncDatabase } from "@powersync/node";
 import { databaseUrl, migrate, newPool } from "@workspace/db";
-import { DEV_SECRET, issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
+import { DEV_POWERSYNC_SECRET, issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -29,7 +29,7 @@ async function device(userId: string): Promise<AbstractPowerSyncDatabase> {
   clients.push({ db, dir });
   await db.init();
   await db.connect(
-    { fetchCredentials: async () => ({ endpoint: SERVICE, token: issueToken({ sub: userId, name: userId }, { secret: DEV_SECRET, audience: POWERSYNC_AUDIENCE }) }), uploadData: async () => {} },
+    { fetchCredentials: async () => ({ endpoint: SERVICE, token: issueToken({ sub: userId, name: userId }, { secret: DEV_POWERSYNC_SECRET, audience: POWERSYNC_AUDIENCE }) }), uploadData: async () => {} },
     { retryDelayMs: 200 },
   );
   return db;

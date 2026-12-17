@@ -1,4 +1,4 @@
-import { checkSecret, DEV_SECRET } from "@workspace/tokens";
+import { checkSecret, DEV_POWERSYNC_SECRET, DEV_SECRET } from "@workspace/tokens";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SLACK_URL } from "./slack/api.ts";
@@ -56,6 +56,8 @@ export type Config = {
   host: string;
   port: number;
   tokenSecret: string;
+  /** PowerSync's own (M7 PR 6f; decision 0096): signs only PowerSync's tokens, and is the only one PowerSync holds. */
+  powersyncSecret: string;
   production: boolean;
   migrate: boolean;
   publicUrl: string;
@@ -140,6 +142,16 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   const authSecret = env["AUTH_SECRET"] ?? (production ? undefined : DEV_AUTH_SECRET);
   if (authSecret === undefined) throw new RangeError("AUTH_SECRET is required in production");
   if (production && (authSecret === DEV_AUTH_SECRET || authSecret.length < 32)) throw new RangeError("AUTH_SECRET must be a secret of at least 32 characters in production");
+  let powersyncSecret: string;
+  try {
+    powersyncSecret = checkSecret(env["POWERSYNC_TOKEN_SECRET"] ?? (production ? undefined : DEV_POWERSYNC_SECRET), production);
+  } catch (error) {
+    throw new RangeError(`POWERSYNC_TOKEN_SECRET: ${(error as Error).message}`);
+  }
+  // A secret of its own, or reading PowerSync's settings would let someone sign anything else (decision 0096).
+  if (production && (powersyncSecret === tokenSecret || powersyncSecret === authSecret)) throw new RangeError("POWERSYNC_TOKEN_SECRET must differ from TOKEN_SECRET and AUTH_SECRET");
+  // The development auth secret is public too, and long enough to pass the token secrets' own checks.
+  if (production && (tokenSecret === DEV_AUTH_SECRET || powersyncSecret === DEV_AUTH_SECRET)) throw new RangeError("TOKEN_SECRET and POWERSYNC_TOKEN_SECRET must not be the development auth secret");
   const ipHeader = (env["CLIENT_IP_HEADER"] ?? DEFAULT_IP_HEADER).toLowerCase();
   if (!/^[a-z0-9-]{1,64}$/.test(ipHeader)) throw new RangeError(`CLIENT_IP_HEADER must be a header name, not ${JSON.stringify(ipHeader)}`);
   if (ipHeader === "x-forwarded-for" || ipHeader === "forwarded") throw new RangeError("CLIENT_IP_HEADER must be a header the proxy sets itself, not one a client can append to");
@@ -182,6 +194,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     host: env["SERVER_HOST"] ?? "127.0.0.1",
     port: Number(portText),
     tokenSecret,
+    powersyncSecret,
     production,
     migrate: env["SERVER_MIGRATE"] !== "false",
     publicUrl: parsed.origin,

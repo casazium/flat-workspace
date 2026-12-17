@@ -22,6 +22,11 @@ describe("negative", () => {
     expect(() => readConfig({ ...production, TOKEN_SECRET: DEV_SECRET })).toThrow("production");
   });
 
+  it("refuses to start in production when given PowerSync's secret, which is apps/server's and PowerSync's alone (M7 PR 6f)", () => {
+    expect(() => readConfig({ ...production, POWERSYNC_TOKEN_SECRET: "p".repeat(40) })).toThrow("must not be given to the sync service");
+    expect(readConfig({ POWERSYNC_TOKEN_SECRET: "p".repeat(40) }).production).toBe(false);
+  });
+
   it("refuses a short secret anywhere, and a port that isn't a port", () => {
     expect(() => readConfig({ TOKEN_SECRET: "short" })).toThrow("at least 32");
     for (const port of ["", "0", "65536", "80a", "-1", " 80"]) expect(() => readConfig({ SYNC_PORT: port }), port).toThrow("SYNC_PORT");

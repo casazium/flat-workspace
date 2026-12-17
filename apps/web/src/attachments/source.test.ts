@@ -106,6 +106,33 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("asks once more with a new token when the server refuses one before it lapses, as after a deploy (M7 PR 6f)", async () => {
+    const { calls, fetcher } = fake((call) => new Response(new Blob(["png"]), { status: (call.init.headers as Record<string, string>)["authorization"] === "Bearer old" ? 401 : 200 }));
+    let token = "old";
+    let refusals = 0;
+    const tokens = Object.assign(async () => token, {
+      refused: () => {
+        refusals++;
+        token = "new";
+      },
+    });
+    await expect(linkAttachments(tokens, { fetcher, urls: urls() }).url("a_key00000000000001")).resolves.toBe("blob:1");
+    expect(calls.map((c) => (c.init.headers as Record<string, string>)["authorization"])).toEqual(["Bearer old", "Bearer new"]);
+    expect(refusals).toBe(1);
+    // Refused again: given up, not asked for ever.
+    const stuck = Object.assign(async () => "old", { refused: () => void refusals++ });
+    await expect(linkAttachments(stuck, { fetcher, urls: urls() }).url("a_key00000000000002")).rejects.toThrow("answered 401");
+    expect(refusals).toBe(2);
+  });
+
+  it("doesn't count a failure other than 401 as a refused token, nor ask again (M7 PR 6f)", async () => {
+    const { calls, fetcher } = fake(() => new Response("", { status: 500 }));
+    let refusals = 0;
+    const tokens = Object.assign(async () => "t", { refused: () => void refusals++ });
+    await expect(linkAttachments(tokens, { fetcher, urls: urls() }).url("a_key00000000000003")).rejects.toThrow("answered 500");
+    expect([calls.length, refusals]).toEqual([1, 0]);
+  });
+
   it("takes an empty file, and one of exactly the limit", async () => {
     const { calls, fetcher } = fake(() => json(201, stored));
     const source = memberAttachments("p", { fetcher, online: () => true });

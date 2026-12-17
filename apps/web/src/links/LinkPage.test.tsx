@@ -6,7 +6,7 @@ import * as Y from "yjs";
 import { STATE_LABEL } from "../workspace/PageEditor.tsx";
 import { fakeConnector } from "../workspace/testing.ts";
 import { GONE_TEXT, LINK_LABELS, LinkPage, UNAVAILABLE_TEXT, type LinkServices } from "./LinkPage.tsx";
-import { LinkGone, LinkUnavailable, type OpenedLink } from "./session.ts";
+import { LinkGone, LinkUnavailable, type LinkTokens, type OpenedLink } from "./session.ts";
 
 /** A read-only link's public page (M2 PR 12c), over a fake server and fake page connections. */
 afterEach(cleanup);
@@ -109,6 +109,17 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("keeps its socket's token across connects, and asks the server once a connection is refused, as after a deploy (M7 PR 6f)", async () => {
+    const t = setup([OPENED, { ...OPENED, syncToken: "sync-2" }]);
+    await opened(t, "Plans");
+    const tokens = t.sockets[0]!.tokens as LinkTokens;
+    expect([await tokens(), await tokens()]).toEqual(["sync-1", "sync-1"]);
+    expect(t.asked).toEqual([TOKEN]);
+    tokens.refused();
+    expect([await tokens(), await tokens()]).toEqual(["sync-2", "sync-2"]);
+    expect(t.asked).toEqual([TOKEN, TOKEN]);
+  });
+
   it("says a page under the linked one that doesn't open doesn't, and keeps the way back", async () => {
     const t = setup();
     await opened(t, "Plans");

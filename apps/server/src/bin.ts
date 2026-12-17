@@ -105,6 +105,7 @@ backupWatch?.start();
 const app = buildApp({
   pool,
   tokenSecret: config.tokenSecret,
+  powersyncSecret: config.powersyncSecret,
   production: config.production,
   logger: true,
   publicUrl: config.publicUrl,

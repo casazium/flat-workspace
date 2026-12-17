@@ -45,7 +45,7 @@ describe("positive", () => {
     expect(row).toMatchObject({ id: "tok_aaaaaaaaaaaaaaaa", user_id: "cy", level: "trash", prefix: "fw_abcDEF", revoked_at: null, last_used_at: null });
     expect(row.hash).toHaveLength(32);
     expect(Object.keys(row).sort()).toEqual([
-      "client_id", "client_kind", "created_at", "expires_at", "hash", "id", "last_used_at", "level", "name", "prefix", "registered_client", "revoked_at", "revoked_by", "user_id", "workspace_id",
+      "client_id", "client_kind", "created_at", "expires_at", "hash", "id", "last_used_at", "level", "name", "prefix", "refreshable", "registered_client", "revoked_at", "revoked_by", "user_id", "workspace_id",
     ]);
     // A plain token has no client (connected apps, migration 0034, are tested in oauth.test.ts).
     expect([row.client_kind, row.client_id, row.registered_client]).toEqual([null, null, null]);

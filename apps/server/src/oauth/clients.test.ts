@@ -50,7 +50,7 @@ describe("positive", () => {
   it("knows a metadata document's id, and reads the document's client", () => {
     expect(isMetadataId(URL_ID)).toBe(true);
     expect(isMetadataId("https://agent.example/a?b=c")).toBe(true);
-    expect(clientOfDocument(URL_ID, doc())).toEqual({ kind: "metadata", id: URL_ID, name: "Agent", redirectUris: ["https://agent.example/cb"] });
+    expect(clientOfDocument(URL_ID, doc())).toEqual({ kind: "metadata", id: URL_ID, name: "Agent", redirectUris: ["https://agent.example/cb"], refresh: true });
     expect(clientOfDocument(URL_ID, doc({ token_endpoint_auth_method: "none" })).name).toBe("Agent");
   });
 

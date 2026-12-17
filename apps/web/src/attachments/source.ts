@@ -55,14 +55,22 @@ export function memberAttachments(pageId: string, { fetcher = (...args) => fetch
 }
 
 /** Attachments for a read-only link's viewer: fetched with the link's token, shown from blob URLs. */
-export function linkAttachments(tokens: () => Promise<string>, { fetcher = (...args) => fetch(...args), urls = URL }: { fetcher?: typeof fetch; urls?: Pick<typeof URL, "createObjectURL" | "revokeObjectURL"> } = {}): AttachmentSource & { dispose: () => void } {
+export function linkAttachments(tokens: (() => Promise<string>) & { refused?: () => void }, { fetcher = (...args) => fetch(...args), urls = URL }: { fetcher?: typeof fetch; urls?: Pick<typeof URL, "createObjectURL" | "revokeObjectURL"> } = {}): AttachmentSource & { dispose: () => void } {
   const held = new Map<string, Promise<string>>();
   const made: string[] = [];
   let disposed = false;
-  const load = async (id: string): Promise<string> => {
+  const get = async (id: string) => {
     const token = await tokens();
     if (token === "") throw new Error("the link has stopped working");
-    const response = await fetcher(attachmentUrl(id), { credentials: "omit", headers: { authorization: `Bearer ${token}` } });
+    return fetcher(attachmentUrl(id), { credentials: "omit", headers: { authorization: `Bearer ${token}` } });
+  };
+  const load = async (id: string): Promise<string> => {
+    let response = await get(id);
+    // A token refused before it lapsed, as when the keys change at a deploy (M7 PR 6f): once more with a new one.
+    if (response.status === 401 && tokens.refused !== undefined) {
+      tokens.refused();
+      response = await get(id);
+    }
     if (!response.ok) throw new Error(`the server answered ${response.status}`);
     const blob = await response.blob();
     if (disposed) throw new Error("closed");

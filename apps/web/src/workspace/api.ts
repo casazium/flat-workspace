@@ -102,7 +102,8 @@ export type OAuthCheck =
   | { state: "back"; message: string; back: string }
   | {
       state: "ok";
-      app: { name: string; from: { kind: "metadata"; host: string } | { kind: "registered" }; verified: boolean };
+      /** `refreshes`: false for an app that can't renew its access, which stays connected for an hour (M7 PR 6f). */
+      app: { name: string; from: { kind: "metadata"; host: string } | { kind: "registered" }; verified: boolean; refreshes: boolean };
       redirect: { host: string; loopback: boolean };
       maxLevel: TokenLevel;
       account: { email: string; workspaces: Array<{ id: string; name: string; mcpEnabled: boolean; full: boolean }> } | null;
@@ -329,7 +330,7 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     deleteAccount: async () => void (await call("POST", "/api/account/delete", {})),
     // The OAuth consent screen (M6 PR 4a; decision 0085): the request's parameters as they came in its address.
     oauthCheck: (params: Record<string, string>) => call<OAuthCheck>("POST", "/api/oauth/authorize/check", { params }),
-    oauthApprove: (params: Record<string, string>, choice: { workspaceId: string; level: TokenLevel; expiresInDays: number }) =>
+    oauthApprove: (params: Record<string, string>, choice: { workspaceId: string; level: TokenLevel; expiresInDays: number; refreshes: boolean }) =>
       call<{ redirect: string }>("POST", "/api/oauth/authorize/approve", { params, ...choice }),
     oauthDeny: (params: Record<string, string>) => call<{ redirect: string }>("POST", "/api/oauth/authorize/deny", { params }),
     makeToken: (input: NewToken) => scoped<MadeToken>("POST", "/api/tokens", input),

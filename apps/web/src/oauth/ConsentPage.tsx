@@ -145,7 +145,7 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
     setBusy(true);
     setProblem(null);
     try {
-      const { redirect: to } = approved ? await api.oauthApprove(params, { workspaceId: choice.workspaceId!, level: choice.level, expiresInDays: choice.days }) : await api.oauthDeny(params);
+      const { redirect: to } = approved ? await api.oauthApprove(params, { workspaceId: choice.workspaceId!, level: choice.level, expiresInDays: choice.days, refreshes: app.refreshes }) : await api.oauthDeny(params);
       storage?.removeItem(KEPT);
       go(to);
     } catch (error) {
@@ -207,16 +207,20 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
             </label>
           ))}
         </fieldset>
-        <label>
-          For
-          <select value={String(choice.days)} disabled={busy} onChange={(e) => setChoice({ ...choice, days: Number(e.target.value) })}>
-            {EXPIRIES.map((x) => (
-              <option key={x.days} value={String(x.days)}>
-                {x.label}
-              </option>
-            ))}
-          </select>
-        </label>
+        {app.refreshes ? (
+          <label>
+            For
+            <select value={String(choice.days)} disabled={busy} onChange={(e) => setChoice({ ...choice, days: Number(e.target.value) })}>
+              {EXPIRIES.map((x) => (
+                <option key={x.days} value={String(x.days)}>
+                  {x.label}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : (
+          <p>For an hour: this app can't renew its access, so it will ask you again after that.</p>
+        )}
         {problem === null ? null : (
           <p className="problem" role="alert">
             {problem}

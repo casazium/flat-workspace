@@ -70,6 +70,32 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("asks the server again after a refusal, once for callers waiting at once, and keeps asking after a failed request (M7 PR 6f)", async () => {
+    let asked = 0;
+    let fail = false;
+    const open = async () => {
+      asked++;
+      if (fail) throw new Error("offline");
+      return opened({ syncToken: `n${asked}` });
+    };
+    const now = () => Date.parse("2026-12-09T12:00:00.000Z");
+    const tokens = linkTokens(TOKEN, open, opened(), now);
+    expect([await tokens(), await tokens()]).toEqual(["sync-1", "sync-1"]);
+    expect(asked).toBe(0);
+    tokens.refused();
+    // Twenty attachments refused at once after a deploy make one request, not twenty.
+    expect(await Promise.all(Array.from({ length: 20 }, () => tokens()))).toEqual(Array(20).fill("n1"));
+    expect(asked).toBe(1);
+    expect(await tokens()).toBe("n1");
+    tokens.refused();
+    fail = true;
+    expect(await tokens()).toBe("");
+    // The refused token isn't given again after the request failed: the next call asks again.
+    fail = false;
+    expect(await tokens()).toBe("n3");
+    expect(asked).toBe(3);
+  });
+
   it("asks at once without a first token, and when the held one has already lapsed or reads as no time", async () => {
     let asked = 0;
     const open = async () => (asked++, opened({ syncToken: `n${asked}`, expiresAt: "2026-12-09T12:15:00.000Z" }));
