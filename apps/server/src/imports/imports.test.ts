@@ -330,6 +330,18 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("won't read or cancel a job for a request with no JSON body, as a cross-site form or bare fetch sends (M7 PR 6)", async () => {
+    const w = await workspace();
+    const id = await uploaded(w.member, [{ path: "a.md", bytes: "a" }]);
+    for (const action of ["read", "cancel"]) {
+      expect((await w.member.call("POST", `/api/imports/${id}/${action}`)).statusCode).toBe(400);
+      const form = await w.member.call("POST", `/api/imports/${id}/${action}`, Buffer.from("x=1"), { "content-type": "application/x-www-form-urlencoded" });
+      expect([400, 415]).toContain(form.statusCode);
+      expect((await w.member.call("POST", `/api/imports/${id}/${action}`, { extra: 1 })).statusCode).toBe(400);
+    }
+    expect(json(await w.member.call("GET", `/api/imports/${id}`))).toMatchObject({ state: "uploading" });
+  });
+
   it("lets only members import, into places they can add pages", async () => {
     const w = await workspace();
     const guest = await signedIn("guest", w.id);

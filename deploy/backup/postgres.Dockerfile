@@ -1,9 +1,13 @@
 # Our Postgres image (M7 PR 5; decision 0093): the official one, plus pgBackRest (MIT) from the PostgreSQL apt
 # repository the official image already uses, and tini to reap the backup schedule. Built by Compose and Coolify from
 # this folder; CI builds it and runs deploy/backup/test.sh against it. Without BACKUP_REPO it's plain Postgres.
-FROM postgres:17.6
+# Postgres 17's newest minor release, which carries its security fixes: a minor release needs no dump or restore. On
+# Debian trixie, named: a new Debian release brings a new glibc, whose collation changes can corrupt text indexes, so
+# moving to one is a decision with a REINDEX, never a routine rebuild (M7 PR 6).
+FROM postgres:17-trixie
 
 RUN apt-get update \
+ && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends pgbackrest tini \
  && rm -rf /var/lib/apt/lists/* \
  && mkdir -p /var/log/pgbackrest /var/spool/pgbackrest /tmp/pgbackrest \

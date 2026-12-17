@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { agentNote, AUDIENCE, bearer, checkSecret, DEV_SECRET, issueToken, MAX_LIFETIME_S, MAX_NAME_UNITS, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "./index.ts";
+import { agentNote, AUDIENCE, bearer, checkSecret, runMode, DEV_SECRET, issueToken, MAX_LIFETIME_S, MAX_NAME_UNITS, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "./index.ts";
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 const secret = DEV_SECRET;
@@ -47,6 +47,12 @@ describe("positive", () => {
   it("accepts a real secret in production, and the development secret outside it", () => {
     expect(checkSecret("x".repeat(48), true)).toBe("x".repeat(48));
     expect(checkSecret(DEV_SECRET, false)).toBe(DEV_SECRET);
+  });
+
+  it("reads the mode a service was started in (M7 PR 6)", () => {
+    expect(runMode({ NODE_ENV: "production" })).toBe("production");
+    expect(runMode({ NODE_ENV: "development", TOKEN_SECRET: undefined })).toBe("development");
+    expect(runMode({ NODE_ENV: "test" })).toBe("test");
   });
 
   it("reads a bearer header", () => {
@@ -134,6 +140,13 @@ describe("negative", () => {
     expect(() => checkSecret(DEV_SECRET, true)).toThrow("production");
   });
 
+  it("refuses to name a mode when NODE_ENV is unset, empty or anything else", () => {
+    expect(() => runMode({})).toThrow("not unset");
+    expect(() => runMode({ NODE_ENV: undefined })).toThrow("not unset");
+    expect(() => runMode({ NODE_ENV: "" })).toThrow('not ""');
+    expect(() => runMode({ NODE_ENV: "staging" })).toThrow(RangeError);
+  });
+
   it("refuses a bearer header in any other shape", () => {
     for (const header of [undefined, "", "Bearer", "Bearer a b", "bearer abc", "Basic abc"]) expect(() => bearer(header), String(header)).toThrow(TokenError);
   });
@@ -151,6 +164,13 @@ describe("edge cases", () => {
     expect(() => issue(alice, { lifetimeS: MAX_LIFETIME_S + 1 })).toThrow(RangeError);
   });
 
+  it("accepts a signed lifetime of exactly the maximum, and refuses one second more or none at all (M7 PR 6)", () => {
+    expect(verify(forge({ ...valid, exp: valid.iat + MAX_LIFETIME_S })).exp).toBe(valid.iat + MAX_LIFETIME_S);
+    expect(() => verify(forge({ ...valid, exp: valid.iat + MAX_LIFETIME_S + 1 }))).toThrow("lifetime out of range");
+    expect(() => verify(forge({ ...valid, iat: valid.iat - 60, exp: valid.iat - 60 }), { now: NOW - 120_000 })).toThrow("lifetime out of range");
+    expect(() => verify(forge({ ...valid, exp: valid.iat + 10 * 365 * 86_400 }))).toThrow(TokenError);
+  });
+
   it("expires exactly at exp, and allows a minute of clock skew on iat", () => {
     const token = issue(alice, { lifetimeS: 60 });
     expect(() => verify(token, { now: NOW + 59_999 })).not.toThrow();
@@ -165,6 +185,10 @@ describe("edge cases", () => {
     expect(() => issue({ ...alice, name: `${name}x` })).toThrow(RangeError);
     expect(() => issue({ ...alice, name: "\ud800" })).toThrow(RangeError);
     expect(verify(issue({ ...alice, name: "Zoë 👩‍💻" })).name).toBe("Zoë 👩‍💻");
+  });
+
+  it("takes no near miss of a mode: case, spaces or a prefix", () => {
+    for (const mode of ["Production", "PRODUCTION", " production", "production ", "prod", "dev", "development\n"]) expect(() => runMode({ NODE_ENV: mode })).toThrow(RangeError);
   });
 
   it("returns only the known claims, dropping anything extra a signer added", () => {

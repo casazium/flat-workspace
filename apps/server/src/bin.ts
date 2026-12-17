@@ -4,6 +4,7 @@ import { pruneClients } from "./oauth/clients.ts";
 import { pruneGrants } from "./oauth/grants.ts";
 import { sweep as sweepAi } from "./ai/meter.ts";
 import { migrate, newPool } from "@workspace/db";
+import { runMode } from "@workspace/tokens";
 import { buildApp } from "./app.ts";
 import { BACKUP_RUN_KEEP_DAYS, pruneBackupRuns, watchBackups } from "./backups/watch.ts";
 import { fileDeletable, MAX_ATTACHMENT_BYTES, UNUSED_KEEP_DAYS } from "./attachments/attachments.ts";
@@ -31,6 +32,7 @@ import { pruneNotifications } from "./upload/notifications.ts";
 import { join } from "node:path";
 
 /** The API server. Settings come from the environment (see config.ts). */
+runMode(process.env); // NODE_ENV must say the mode, or the service would run with the development secret (M7 PR 6)
 const config = readConfig(process.env);
 const pool = newPool(config.databaseUrl);
 if (config.migrate) await migrate(pool);

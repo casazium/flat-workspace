@@ -149,7 +149,9 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
     );
   });
 
-  app.post<{ Params: { id: string } }>("/api/imports/:id/read", { schema: { params: id } }, async (request) => {
+  // Both take an empty JSON body (M7 PR 6): a type no cross-site form or bodiless fetch sends without asking first.
+  const empty = { type: "object", additionalProperties: false, properties: {} } as const;
+  app.post<{ Params: { id: string } }>("/api/imports/:id/read", { schema: { params: id, body: empty } }, async (request) => {
     store();
     const { job, asker } = await jobFor(request);
     own(job, asker);
@@ -184,7 +186,7 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
     },
   );
 
-  app.post<{ Params: { id: string } }>("/api/imports/:id/cancel", { schema: { params: id } }, async (request) => {
+  app.post<{ Params: { id: string } }>("/api/imports/:id/cancel", { schema: { params: id, body: empty } }, async (request) => {
     const { job, asker } = await jobFor(request);
     const by = job.createdBy === asker.userId ? "the member who started it" : "an owner or admin";
     if (!(await transition(pool, job.id, ["uploading", "reading", "ready", "writing"], "cancelled", { problem: `Cancelled by ${by}. Anything written before it stopped is kept.` }))) {

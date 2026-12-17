@@ -17,6 +17,32 @@ describe("positive", () => {
   });
 });
 
+describe("positive, the site's own headers (M7 PR 6)", () => {
+  const site = caddyfile.split("\n\theader {\n")[1]!.split("\n\t}\n")[0]!;
+  const policy = (text: string) => /Content-Security-Policy"? (?:content=)?"([^"]+)"/.exec(text)?.[1] ?? "";
+
+  it("sends HSTS for a year, no sniffing, no framing, no referrer and the permissions it never needs", () => {
+    expect(site).toContain('Strict-Transport-Security "max-age=31536000"');
+    expect(site).toContain('X-Content-Type-Options "nosniff"');
+    expect(site).toContain('X-Frame-Options "DENY"');
+    expect(site).toContain('Referrer-Policy "no-referrer"');
+    for (const feature of ["camera", "microphone", "geolocation", "payment", "usb"]) expect(site).toMatch(new RegExp(`Permissions-Policy "[^"]*\\b${feature}=\\(\\)`));
+  });
+
+  it("allows scripts only from itself, never eval, and sets each directive that has no fallback", () => {
+    const csp = policy(site);
+    expect(csp).toContain("script-src 'self' 'wasm-unsafe-eval';");
+    expect(csp).not.toMatch(/'unsafe-eval'|script-src[^;]*'unsafe-inline'/);
+    for (const directive of ["frame-ancestors 'none'", "base-uri 'none'", "form-action 'self'", "object-src 'none'"]) expect(csp).toContain(directive);
+  });
+
+  it("gives the page's own <meta> policy the header's, less what a <meta> can't hold", () => {
+    const meta = policy(readFileSync(new URL("../../index.html", import.meta.url), "utf8"));
+    expect(meta).not.toBe("");
+    expect(meta).toBe(policy(site).replace(" frame-ancestors 'none';", ""));
+  });
+});
+
 describe("negative", () => {
   it("neither holds back nor compresses AI's streamed answers (M6)", () => {
     expect(block("handle /api/ai/inline")).toContain("flush_interval -1");

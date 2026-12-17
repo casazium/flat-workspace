@@ -10,7 +10,7 @@
     "./access": "./src/access.ts"
   },
   "scripts": {
-    "dev": "node src/bin.ts",
+    "dev": "NODE_ENV=${NODE_ENV:-development} node src/bin.ts",
     "test": "vitest run --coverage --no-file-parallelism --test-timeout=20000",
     "typecheck": "tsc --noEmit -p .",
     "seed": "node src/seed/bin.ts"

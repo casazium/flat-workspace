@@ -266,10 +266,14 @@ export async function redeemCode(pool: pg.Pool, issuer: string, form: Readonly<R
       }>("SELECT * FROM app.oauth_code WHERE hash = $1 FOR UPDATE", [hashOf(code)]);
       const c = rows[0];
       if (c === undefined) throw new OAuthError("invalid_grant", "that code isn't valid");
-      // A code used twice: whoever has the first use's tokens may not be who should (RFC 6749 §4.1.2).
-      if (c.used_at !== null) throw new Revoke(c.connection!, "that code was already used, so the connection it made has been ended");
-      if (c.expires_at <= now) throw new OAuthError("invalid_grant", "that code has expired");
       if (form["client_id"] !== c.client_id) throw new OAuthError("invalid_grant", "that code was issued to another app");
+      // A code used twice: whoever has the first use's tokens may not be who should (RFC 6749 §4.1.2). Only when the app
+      // and its verifier match (M7 PR 6): someone who saw a spent code but holds neither can't end the connection.
+      if (c.used_at !== null) {
+        if (!verifies(verifier, c.challenge)) throw new OAuthError("invalid_grant", "that code isn't valid");
+        throw new Revoke(c.connection!, "that code was already used, so the connection it made has been ended");
+      }
+      if (c.expires_at <= now) throw new OAuthError("invalid_grant", "that code has expired");
       // Required when the authorization request named it; otherwise it may be left out, but not changed.
       const sentRedirect = form["redirect_uri"];
       if (c.redirect_sent ? sentRedirect !== c.redirect_uri : sentRedirect !== undefined && sentRedirect !== c.redirect_uri) {

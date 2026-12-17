@@ -1,6 +1,6 @@
 name: CI
 
-# Minutes on this private repo are billed past the org's free 2,000 a month (docs/decisions/0019-ci-minutes.md), so:
+# Kept lean, as when minutes on this repo were billed (docs/decisions/0019-ci-minutes.md; the repo is public now):
 # - pull requests are tested, and main isn't again after a merge: PRs merge one at a time onto an up-to-date main, so
 #   the PR's run already tested the same tree. The weekly run tests main in full, from a clean cache;
 # - a newer push to a pull request cancels its older run;
@@ -46,7 +46,7 @@ jobs:
           grep -o '^[A-Z_]*=' deploy/staging/.env.example | sed 's/=$/=x/' > "$RUNNER_TEMP/staging.env"
           docker compose -f deploy/staging/docker-compose.yml --env-file "$RUNNER_TEMP/staging.env" config -q
           PUBLIC_URL=https://staging.example.com docker compose -f deploy/coolify/docker-compose.yml config -q
-          docker run --rm -e SITE_ADDRESS=:80 -v "$PWD/deploy/staging/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run --rm -e SITE_ADDRESS=:80 -v "$PWD/deploy/staging/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       # Better Auth's own advisory list against the versions in pnpm-lock.yaml (decision 0018): the public databases lag
       # it by weeks. Here rather than in a job of its own, which would cost a minute's rounding on every run.
       - run: node tools/advisories/src/bin.ts
@@ -89,6 +89,76 @@ jobs:
         run: |
           [ -d .turbo/runs ] || exit 0
           node -e 'const fs=require("fs");const dir=".turbo/runs";const f=fs.readdirSync(dir).map((n)=>dir+"/"+n).sort((a,b)=>fs.statSync(b).mtimeMs-fs.statSync(a).mtimeMs)[0];const t=JSON.parse(fs.readFileSync(f,"utf8")).tasks.filter((t)=>t.task==="test");console.log("| Suite | Result |\n| --- | --- |\n"+t.map((t)=>`| ${t.package} | ${t.cache.status==="HIT"?"replayed (unchanged)":"ran"} |`).join("\n"))' >> "$GITHUB_STEP_SUMMARY"
+
+  # The security review's scans (M7 PR 6; docs/security-review.md, decision 0094), each run from its own pinned image
+  # and none shipped. Each fails on a finding its allowlist doesn't name with a reason.
+  secrets:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # gitleaks (MIT) over every commit, not only this pull request's: a secret is as public in an old commit.
+      - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore
+
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # OSV-Scanner (Apache-2.0) on the lockfile: every package, tools included. Allowlist: osv-scanner.toml.
+      - run: docker run --rm -v "$PWD:/src:ro" ghcr.io/google/osv-scanner:v2.3.1 scan source --config /src/osv-scanner.toml --lockfile /src/pnpm-lock.yaml
+
+  images:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Every image the deployments build, from fresh base images, scanned by Trivy (Apache-2.0) for high and critical
+      # findings that have a fix. Allowlist: .trivyignore.yaml. Weekly, and on a pull request only when it changes what
+      # goes into an image: an advisory published meanwhile turns up in the weekly run, not on unrelated pull requests.
+      - name: Does this change an image?
+        id: plan
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ]; then echo "scan=yes" >> "$GITHUB_OUTPUT"; exit 0; fi
+          changed="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD")"
+          if grep -qE '^(deploy/|powersync/|pnpm-lock\.yaml$|package\.json$|\.trivyignore\.yaml$|apps/[^/]+/package\.json$|packages/[^/]+/package\.json$)' <<<"$changed"; then
+            echo "scan=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "no image input changed; the weekly run scans them" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Build the images
+        if: steps.plan.outputs.scan == 'yes'
+        run: |
+          for target in app proxy powersync; do
+            docker build --pull -q -t "scan-$target" --target "$target" -f deploy/staging/Dockerfile . >/dev/null
+          done
+          docker build --pull -q -t scan-postgres -f deploy/backup/postgres.Dockerfile deploy/backup >/dev/null
+          docker build --pull -q -t scan-files -f deploy/backup/files.Dockerfile deploy/backup >/dev/null
+      - name: Scan them
+        if: steps.plan.outputs.scan == 'yes'
+        run: |
+          status=0
+          for image in app proxy powersync postgres files; do
+            echo "::group::scan-$image"
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache/trivy -v "$PWD/.trivyignore.yaml:/ignore.yaml:ro" \
+              aquasec/trivy:0.68.1 image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+              --ignorefile /ignore.yaml --exit-code 1 "scan-$image" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
+
+  # ZAP's baseline scan of the staging stack, weekly and by hand: it builds every image, so it's not run on each push.
+  zap:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - run: tools/zap/scan.sh
 
   # The backups end to end (M7 PR 5; decision 0093): our Postgres image and the backup service, built here (and weekly
   # from the official image's newest build), back up to a folder and restore from it.

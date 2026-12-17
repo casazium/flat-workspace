@@ -63,7 +63,7 @@ Versions and licenses were checked with `npm view` and Docker Hub on 2026-12-06.
 - **Sessions:**
   - The cookie cache stays off, as it is by default, and the configuration says so explicitly.
   - Cookies: `SameSite=Lax`, `HttpOnly`, and `Secure` with the `__Secure-` prefix over HTTPS.
-  - 7-day sessions, refreshed daily.
+  - ~~7-day sessions, refreshed daily.~~ *Corrected in M7 PR 6:* 7-day sessions, never refreshed. Nothing in the app refreshed them (the web app never calls `get-session`, and our routes read the session with `disableRefresh`), but Better Auth's `get-session`, which the API forwards, would have, so refresh is now turned off (`disableSessionRefresh`). Every session ends 7 days after sign-in, however active it is. That is the absolute limit; there is no shorter idle limit ([security review](../security-review.md#signing-in-and-sessions)).
   - `trustedOrigins` is the configured public origin only. Better Auth rejects cookie-carrying requests whose `Origin` or `Referer` isn't trusted. PR 5 checks this against `apps/server`'s JSON-only rule.
 - **Google:**
   - Account linking stays on its defaults: both sides must have verified email (`requireLocalEmailVerified`), and `trustedProviders` is empty.
@@ -175,7 +175,7 @@ Also confirmed:
 - Its dependencies are all MIT.
 - Telemetry sends nothing in this version; its only outside calls are to Google.
 - Account linking needs verified email on both sides, and Google's `email_verified` is honored.
-- `getSession` costs two queries per request with the cookie cache off; our own routes call it without refreshing the session, and the web app's `get-session` refreshes it.
+- `getSession` costs two queries per request with the cookie cache off; our own routes call it without refreshing the session, and since M7 PR 6 Better Auth's `get-session` doesn't either (`disableSessionRefresh`).
 - The session cookie is `better-auth.session_token`, `__Secure-` prefixed in production, HttpOnly, SameSite=Lax, 7 days.
 
 **Changes to the plan's split.** PR 5 lands as two PRs. 5a is the server; M1's invite sign-in keeps running the web app until 5b's screens move it to accounts. The Postmark adapter moved from PR 7 into 5a, since it is a single `fetch` call and staging needs it once 5b lands. Until a token is set, `MAIL_TRANSPORT` is `off` in production, and code requests get the same 503 for every address. Guest invites are refused until PR 8: M1's page routes would show a guest every page.

@@ -77,6 +77,17 @@ export function checkSecret(secret: string | undefined, production: boolean): st
   return secret;
 }
 
+/**
+ * The mode a service was started in, from NODE_ENV, which must say it (M7 PR 6). A service started with NODE_ENV unset
+ * used to run as development, with the development secrets anyone can read in this repository; now it refuses to start.
+ * The images set production; `pnpm dev`, the admin script and the e2e stack set development.
+ */
+export function runMode(env: Record<string, string | undefined>): "production" | "development" | "test" {
+  const mode = env["NODE_ENV"];
+  if (mode === "production" || mode === "development" || mode === "test") return mode;
+  throw new RangeError(`NODE_ENV must be production, development or test, not ${mode === undefined ? "unset" : JSON.stringify(mode)}`);
+}
+
 export type IssueOptions = { secret: string; audience?: string; lifetimeS?: number; now?: number; page?: string; keep?: KeepKind; agent?: AgentNote };
 
 export function issueToken(identity: Identity, { secret, audience = AUDIENCE, lifetimeS = 15 * 60, now = Date.now(), page, keep, agent }: IssueOptions): string {
@@ -98,7 +109,7 @@ export function issueToken(identity: Identity, { secret, audience = AUDIENCE, li
 export type VerifyOptions = { secret: string; audience?: string; now?: number };
 
 /**
- * Verifies the signature, algorithm, audience, expiry and claim shapes, and returns the claims. Other claims, such as
+ * Verifies the signature, algorithm, audience, expiry, lifetime and claim shapes, and returns the claims. Other claims, such as
  * the workspace M1's tokens carried, are ignored and not returned: nothing may decide access from them.
  */
 export function verifyToken(token: string, { secret, audience = AUDIENCE, now = Date.now() }: VerifyOptions): Claims {
@@ -126,6 +137,9 @@ export function verifyToken(token: string, { secret, audience = AUDIENCE, now = 
   const nowS = Math.floor(now / 1000);
   if (claims.exp <= nowS) throw new TokenError("expired");
   if (claims.iat > nowS + 60) throw new TokenError("issued in the future");
+  // No token we issue lives longer than MAX_LIFETIME_S, so a longer one was signed by something else holding the secret
+  // (M7 PR 6): refused, as is one that expires before it was issued.
+  if (claims.exp - claims.iat > MAX_LIFETIME_S || claims.exp <= claims.iat) throw new TokenError("lifetime out of range");
   if (claims.page !== undefined && !isId(claims.page)) throw new TokenError("malformed page");
   if (claims.keep !== undefined && (!isKeep(claims.keep) || claims.page === undefined)) throw new TokenError("malformed keep");
   const note = claims.agent === undefined ? undefined : agentNote(claims.agent);

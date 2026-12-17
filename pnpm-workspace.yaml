@@ -3,3 +3,9 @@ packages:
   - "packages/*"
   - "tools/*"
   - "spikes/*"
+
+# Security fixes in versions a dependency's range doesn't reach yet (M7 PR 6; decision 0094). Each names its advisory;
+# remove it once the dependency's own range includes the fix.
+overrides:
+  # GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f (Windows command injection); MIT, as before
+  cross-spawn@<7.1.1: ^7.1.1

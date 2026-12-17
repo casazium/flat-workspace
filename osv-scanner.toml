@@ -1,0 +1,46 @@
+# OSV-Scanner's allowlist (M7 PR 6; docs/security-review.md, decision 0094). Each advisory here is in a package that
+# only tests use, never shipped or reachable by a user, and its fix is in a major version not taken yet. Each lapses
+# on its date, so CI fails again until it's fixed or looked at afresh. Anything not listed fails CI.
+
+# Vitest 3, the test runner: its fixes are in Vitest 4 (tasks.md: "Vitest 4"). Its mock and worker servers run only on
+# a developer's machine and in CI, with no untrusted input.
+[[IgnoredVulns]]
+id = "GHSA-82fw-gwwq-j7x9"
+ignoreUntil = 2027-03-17
+reason = "vitest and @vitest/mocker 3.2.7: test runner only; fixed in Vitest 4"
+
+[[IgnoredVulns]]
+id = "GHSA-qxg6-89mg-rqv8"
+ignoreUntil = 2027-03-17
+reason = "@vitest/mocker 3.2.7: test runner only; fixed in Vitest 4"
+
+[[IgnoredVulns]]
+id = "GHSA-5gmw-xhrv-c9v3"
+ignoreUntil = 2027-03-17
+reason = "tinypool 1.1.1, Vitest 3's worker pool: test runner only, options are ours; fixed in tinypool 2 with Vitest 4"
+
+[[IgnoredVulns]]
+id = "GHSA-85c8-ppgw-ccpr"
+ignoreUntil = 2027-03-17
+reason = "tinypool 1.1.1, Vitest 3's worker pool: test runner only, options are ours; fixed in tinypool 2 with Vitest 4"
+
+# glob and minimatch, through @vitest/coverage-v8's test-exclude: they match our own coverage patterns, nothing else.
+[[IgnoredVulns]]
+id = "GHSA-3g3m-2fjr-6pw4"
+ignoreUntil = 2027-03-17
+reason = "glob 10.5.0 in coverage tooling only, with our own patterns; fixed in glob 13 with Vitest 4"
+
+[[IgnoredVulns]]
+id = "GHSA-c6wh-w8c3-cv3g"
+ignoreUntil = 2027-03-17
+reason = "glob 10.5.0 in coverage tooling only, with our own patterns; fixed in glob 14 with Vitest 4"
+
+[[IgnoredVulns]]
+id = "GHSA-c859-jr93-m5j4"
+ignoreUntil = 2027-03-17
+reason = "minimatch 9 and 10 in coverage tooling only, with our own patterns; fixed in minimatch 11 with Vitest 4"
+
+[[IgnoredVulns]]
+id = "GHSA-g3hv-75wg-m249"
+ignoreUntil = 2027-03-17
+reason = "minimatch 9 and 10 in coverage tooling only, with our own patterns; fixed in minimatch 11 with Vitest 4"

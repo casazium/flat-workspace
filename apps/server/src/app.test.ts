@@ -2,7 +2,7 @@ import { testDatabase } from "@workspace/db/testing";
 import { DEV_SECRET, verifyToken } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildApp, SYNC_TOKEN_S, WORKSPACE_HEADER } from "./app.ts";
+import { buildApp, logOptions, SYNC_TOKEN_S, WORKSPACE_HEADER } from "./app.ts";
 import { createInvite, ensureWorkspace } from "./invites.ts";
 import { ensureWorkspaceOn } from "./plans/testing.ts";
 import { memoryTransport } from "./mail.ts";
@@ -107,6 +107,23 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("logs no query string, where an unsubscribe token or Google's code would be (M7 PR 6)", async () => {
+    const logged: string[] = [];
+    const logging = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, logger: { level: "info", stream: { write: (line) => void logged.push(line) } } });
+    try {
+      await logging.inject({ method: "GET", url: "/api/email/unsubscribe?t=secret-unsubscribe-token" });
+      await logging.inject({ method: "GET", url: "/api/auth/callback/google?code=secret-google-code&state=secret-state" });
+      // A path that doesn't exist, whose default answer would log the address in its message.
+      const missing = await logging.inject({ method: "GET", url: "/api/email/unsubscribe-old?t=secret-old-token" });
+      expect(missing.statusCode).toBe(404);
+      expect(missing.json()).toEqual({ error: "not found" });
+      expect(logged.join("")).not.toContain("secret-");
+      expect(logged.some((line) => line.includes('"url":"/api/email/unsubscribe"'))).toBe(true);
+    } finally {
+      await logging.close();
+    }
+  });
+
   it("answers 401 for a token without a session, whatever the workspace header says", async () => {
     for (const headers of [{}, { [WORKSPACE_HEADER]: "w_studio" }, { [WORKSPACE_HEADER]: "not one" }]) {
       const res = await app.inject({ method: "POST", url: "/api/session/token", headers });
@@ -175,6 +192,17 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("turns the logger off as asked, and keeps a given level and stream along with the redaction", () => {
+    expect(logOptions(false)).toBe(false);
+    expect(logOptions(undefined)).toBe(false);
+    expect(logOptions(true)).toEqual({ serializers: { req: expect.any(Function) } });
+    const write = () => {};
+    expect(logOptions({ level: "warn", stream: { write } })).toMatchObject({ level: "warn", stream: { write } });
+    const req = (logOptions(true) as { serializers: { req: (r: object) => { url: string } } }).serializers.req;
+    expect(req({ method: "GET", url: "/a?b=c?d", ip: "10.0.0.1" })).toEqual({ method: "GET", url: "/a", remoteAddress: "10.0.0.1" });
+    expect(req({ method: "GET", url: "/", host: "x.test" })).toMatchObject({ url: "/", host: "x.test" });
+  });
+
   it("deletes an account only within minutes of a real sign-in, and a fresh code makes it recent again (M7 PR 4)", async () => {
     await ensureWorkspaceOn(pool, "w_leaving", "Leaving");
     const { call, userId } = await signedIn("owner", "Ada", "w_leaving");

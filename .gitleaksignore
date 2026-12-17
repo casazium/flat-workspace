@@ -1,0 +1,38 @@
+# gitleaks findings that aren't secrets (M7 PR 6; docs/security-review.md, decision 0094). Each is a fingerprint
+# (commit:file:rule:line) under the reason it's allowed. A new finding fails CI: remove the secret and rotate it,
+# or, if it's a test's made-up value, add its fingerprint here with a reason.
+
+# config's tests: made-up Stripe and Slack keys, including the sk_live_/rk_live_ ones it must refuse outside Stripe
+571ba13ab350e6263aaf403abb4d4a7e53e3ce6b:apps/server/src/config.test.ts:generic-api-key:150
+571ba13ab350e6263aaf403abb4d4a7e53e3ce6b:apps/server/src/config.test.ts:generic-api-key:154
+f93ec19307a5ea47ecd613e533131b0be0c673e1:apps/server/src/config.test.ts:generic-api-key:197
+f93ec19307a5ea47ecd613e533131b0be0c673e1:apps/server/src/config.test.ts:stripe-access-token:197
+f93ec19307a5ea47ecd613e533131b0be0c673e1:apps/server/src/config.test.ts:stripe-access-token:205
+f93ec19307a5ea47ecd613e533131b0be0c673e1:apps/server/src/config.test.ts:stripe-access-token:222
+f93ec19307a5ea47ecd613e533131b0be0c673e1:apps/server/src/config.test.ts:stripe-access-token:235
+
+# deletion tests: a placeholder Stripe test key and webhook secret
+3ae9b3b6d0c9dafabff8042c8a3ed35cb80ac961:apps/server/src/deletion/route.test.ts:generic-api-key:20
+3ae9b3b6d0c9dafabff8042c8a3ed35cb80ac961:apps/server/src/deletion/route.test.ts:stripe-access-token:21
+
+# Stripe tests: a placeholder test key and webhook secret for the in-memory fake
+5a79a8f61be4174790381c763b024b9e3af27d29:apps/server/src/stripe/ai-billing.test.ts:generic-api-key:20
+5a79a8f61be4174790381c763b024b9e3af27d29:apps/server/src/stripe/ai-billing.test.ts:stripe-access-token:21
+
+# Stripe tests: a placeholder test key and webhook secret for the stand-in
+f93ec19307a5ea47ecd613e533131b0be0c673e1:apps/server/src/stripe/api.test.ts:stripe-access-token:11
+
+# Stripe tests: a placeholder test key and webhook secret for the in-memory fake
+f93ec19307a5ea47ecd613e533131b0be0c673e1:apps/server/src/stripe/billing.test.ts:generic-api-key:20
+f93ec19307a5ea47ecd613e533131b0be0c673e1:apps/server/src/stripe/billing.test.ts:stripe-access-token:21
+
+# the e2e Stripe stand-in's placeholder key, which no Stripe accepts
+f93ec19307a5ea47ecd613e533131b0be0c673e1:apps/web/e2e/stripe-stand-in.ts:stripe-access-token:12
+
+# idempotency keys in a test, not secrets
+daa9d9a054463928b693b4a81504e551c1e018a7:apps/web/src/workspace/api.test.ts:generic-api-key:395
+daa9d9a054463928b693b4a81504e551c1e018a7:apps/web/src/workspace/api.test.ts:generic-api-key:404
+
+# the spike's development-only token key (base64url of packages/tokens' DEV_SECRET), never used outside a laptop
+924c30c46b92fbd428ce2d89ab472a6ba567be14:spikes/row-sync/docker-compose.yml:generic-api-key:70
+a58bc29f46395233bbf0284faae817b60875c749:spikes/row-sync/docker-compose.yml:generic-api-key:45
