@@ -313,6 +313,10 @@ describe("edge cases", () => {
     rows.db.prepare("UPDATE comment SET author_id = 'u_gone'").run();
     rows.put("comment_thread", { ...(rows.db.prepare("SELECT * FROM comment_thread").get() as { id: string }) });
     await waitFor(() => expect(within(threadNamed("dog")).getByText("Someone")).toBeTruthy());
+    // An author whose account was deleted has none (M7 PR 4).
+    rows.db.prepare("UPDATE comment SET author_id = NULL").run();
+    rows.put("comment_thread", { ...(rows.db.prepare("SELECT * FROM comment_thread").get() as { id: string }) });
+    await waitFor(() => expect(within(threadNamed("dog")).getByText("A deleted account")).toBeTruthy());
   });
 
   it("cuts a long quote short in the panel, and names a thread on an empty block a block", async () => {

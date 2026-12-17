@@ -28,8 +28,8 @@ export const VERSIONS_PAGE = 50;
 const VERSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const GONE = () => new HistoryError(404, "that version isn't kept any more");
 
-/** Someone who edited: their name where the reader may know it. */
-export type VersionAuthor = { id: string | null; name: string | null };
+/** Someone who edited: their name where the reader may know it. `deleted`: their account is gone (M7 PR 4). */
+export type VersionAuthor = { id: string | null; name: string | null; deleted?: true };
 /** `agent`, on an agent's version (M6 PR 2b): how the agent was reached, chat or MCP, and the API token's name. */
 export type VersionView = { id: string; takenAt: string; kind: VersionKind; title: string | null; authors: VersionAuthor[]; agent?: VersionAgent };
 export type VersionBody = VersionView & { doc: object };
@@ -59,9 +59,14 @@ async function viewsOf(pool: pg.Pool, page: Page, userId: string, versions: read
     [...new Set(versions.flatMap((v) => v.authors))],
   ]);
   const people = new Map(rows.map((r) => [r.user_id, r]));
+  // An author with no membership is one whose account was deleted, or an id no account ever had. A membership outlives
+  // a removal, so a removed member isn't one.
+  const unknown = [...new Set(versions.flatMap((v) => v.authors))].filter((id) => !people.has(id));
+  const existing = unknown.length === 0 ? new Set<string>() : new Set((await pool.query<{ id: string }>('SELECT id FROM auth."user" WHERE id = ANY($1)', [unknown])).rows.map((r) => r.id));
   const authorOf = (id: string): VersionAuthor => {
     const person = people.get(id);
-    return person === undefined || (page.guest && person.role === "guest" && id !== userId) ? { id: null, name: null } : { id, name: person.name };
+    if (person === undefined) return existing.has(id) ? { id: null, name: null } : { id: null, name: null, deleted: true };
+    return page.guest && person.role === "guest" && id !== userId ? { id: null, name: null } : { id, name: person.name };
   };
   return versions.map((v) => {
     const authors = v.authors.map(authorOf);

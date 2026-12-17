@@ -8,6 +8,7 @@ import type { StripeApi } from "../stripe/api.ts";
 import { BillingError, lookupKey, type Billing } from "../stripe/billing.ts";
 import { ENDPOINT_EVENTS, WEBHOOK_PATH } from "../stripe/webhook.ts";
 import { seedDemoDatabases } from "./demo-databases.ts";
+import { deletedAt, DeletionRefusal, operatorDeleteWorkspace, restoreWorkspace, WORKSPACE_KEEP_DAYS } from "../deletion/deletion.ts";
 import { legacyMembers, linkLegacy } from "./legacy.ts";
 import { PRODUCT_NAME } from "../product.ts";
 
@@ -32,10 +33,16 @@ import { PRODUCT_NAME } from "../product.ts";
  *   stripe-setup
  *       make or update, in the Stripe account the server's key is for, a product and monthly price for each paid plan
  *       and the customer portal's settings (M7 PR 2). Safe to run again. Prints the webhook endpoint to add.
+ *   delete-workspace <workspace-id>
+ *       delete a workspace as an owner would (M7 PR 4): everyone in it removed at once, its subscription cancelled, and
+ *       everything purged after WORKSPACE_KEEP_DAYS. For a workspace with no owner to do it, such as one from M1.
+ *   restore-workspace <workspace-id> [--force]
+ *       undo a deletion within WORKSPACE_KEEP_DAYS: the memberships the deletion removed come back, and nobody else's.
+ *       Invites stay revoked and the subscription stays cancelled: an owner buys again.
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
 export const USAGE =
-  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup";
+  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force]";
 
 /** Stripe, for `checkout` and `stripe-setup`; null when the server has no STRIPE_SECRET_KEY. */
 export type AdminBilling = { stripe: StripeApi; billing: Billing } | null;
@@ -70,6 +77,10 @@ export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string,
       print(USAGE);
       return 2;
     }
+    if ((await deletedAt(pool, workspaceId)) !== null) {
+      print(`${workspaceId} is deleted: restore it first (admin restore-workspace)`);
+      return 1;
+    }
     const workspaceName = await ensureWorkspace(pool, workspaceId, name.join(" "));
     const invite = await createInvite(pool, workspaceId, { ...options, role });
     print(`workspace: ${workspaceId} (${workspaceName})`);
@@ -99,6 +110,10 @@ export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string,
     return 0;
   }
   if (command === "seed-database" && rest.length === 1) {
+    if ((await deletedAt(pool, rest[0]!)) !== null) {
+      print(`${rest[0]} is deleted: restore it first (admin restore-workspace)`);
+      return 1;
+    }
     try {
       const made = await seedDemoDatabases(pool, rest[0]!);
       print(`seeded the Projects (${made.projects}) and Tasks (${made.tasks}) databases in ${rest[0]}`);
@@ -110,6 +125,27 @@ export async function runAdmin(argv: string[], pool: pg.Pool, publicUrl: string,
     }
   }
   if (command === "plan" && rest.length >= 1) return plan(rest, pool, print, freeStorageBytes);
+  if ((command === "delete-workspace" || command === "restore-workspace") && (rest.length === 1 || (command === "restore-workspace" && rest.length === 2 && rest[1] === "--force"))) {
+    const workspaceId = rest[0]!;
+    try {
+      if (command === "delete-workspace") {
+        const members = await operatorDeleteWorkspace(pool, workspaceId);
+        print(`deleted ${workspaceId}: ${members.length} member${members.length === 1 ? "" : "s"} removed; purged after ${WORKSPACE_KEEP_DAYS} days unless restored`);
+        if (billing !== null) {
+          await billing.billing.endWorkspace(workspaceId).catch((error: unknown) => print(`cancelling its subscription failed (${error instanceof Error ? error.message : String(error)}); the nightly check retries`));
+        }
+      } else {
+        const restored = await restoreWorkspace(pool, workspaceId, { force: rest[1] === "--force" });
+        print(`restored ${workspaceId}, deleted ${restored.deletedAt.toISOString()}: ${restored.members} member${restored.members === 1 ? "" : "s"} back`);
+        if (restored.members === 0) print(`nobody is in it: invite an owner next (admin invite ${workspaceId} <name> --role owner)`);
+      }
+      return 0;
+    } catch (error) {
+      if (!(error instanceof DeletionRefusal)) throw error;
+      print(error.message);
+      return 1;
+    }
+  }
   if ((command === "checkout" && rest.length === 2) || (command === "stripe-setup" && rest.length === 0)) {
     if (billing === null) {
       print("billing is off: set STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET first");
@@ -195,9 +231,15 @@ async function plan(rest: string[], pool: pg.Pool, print: (line: string) => void
       return 1;
     }
     const now = await planOf(pool, workspaceId);
+    const gone = await deletedAt(pool, workspaceId);
+    if (gone !== null) print(`${workspaceId} was deleted ${gone.toISOString()}, and is purged ${WORKSPACE_KEEP_DAYS} days after unless restored`);
     const how = now.compedUntil !== null ? `, comped until ${now.compedUntil.toISOString().slice(0, 10)}` : now.source === "stripe" ? `, through Stripe (${now.stripeStatus ?? "no status"})` : "";
     print(`${workspaceId}: ${now.limits.name}${how}`);
     return 0;
+  }
+  if ((await deletedAt(pool, workspaceId)) !== null) {
+    print(`${workspaceId} is deleted: restore it first (admin restore-workspace)`);
+    return 1;
   }
   try {
     const set = await setPlan(pool, workspaceId, chosen, { compedUntil: until });

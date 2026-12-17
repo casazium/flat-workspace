@@ -237,10 +237,13 @@ describe("negative", () => {
     const { page, url, people } = await place(["owner", "guest", "guest"]);
     const [ann, gus, gia] = people as [Person, Person, Person];
     for (const g of [gus, gia]) await share(page, g, "edit");
-    await keep(page, { authors: [ann.id, gus.id, gia.id, "u_gone"] });
+    // An account in no way in the workspace is hidden as a guest is; an id with no account is a deleted account (M7 PR 4).
+    await pool.query(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('u_outside', 'Out', 'out@example.test', true) ON CONFLICT DO NOTHING`);
+    await keep(page, { authors: [ann.id, gus.id, gia.id, "u_outside", "u_gone"] });
     const hidden = { id: null, name: null };
-    expect((await list(gus, url)).versions[0]!.authors).toEqual([{ id: ann.id, name: ann.name }, { id: gus.id, name: gus.name }, hidden, hidden]);
-    expect((await list(ann, url)).versions[0]!.authors).toEqual([...[ann, gus, gia].map((p) => ({ id: p.id, name: p.name })), hidden]);
+    const deleted = { id: null, name: null, deleted: true };
+    expect((await list(gus, url)).versions[0]!.authors).toEqual([{ id: ann.id, name: ann.name }, { id: gus.id, name: gus.name }, hidden, hidden, deleted]);
+    expect((await list(ann, url)).versions[0]!.authors).toEqual([...[ann, gus, gia].map((p) => ({ id: p.id, name: p.name })), hidden, deleted]);
   });
 
   it("shows an AI tool's name only where its author is shown: not a hidden guest's token to another guest", async () => {

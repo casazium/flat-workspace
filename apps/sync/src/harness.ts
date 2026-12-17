@@ -37,7 +37,7 @@ export async function memberRow(pool: pg.Pool, userId: string, role: "owner" | "
   await pool.query(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ($1, '', $1 || '@example.test', true) ON CONFLICT DO NOTHING`, [userId]);
   await pool.query(
     `INSERT INTO app.workspace_member (workspace_id, user_id, role, removed_at) VALUES ($1, $2, $3, CASE WHEN $4 THEN now() END)
-     ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, removed_at = excluded.removed_at`,
+     ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, removed_at = excluded.removed_at, removed_reason = NULL`,
     [workspace, userId, role, removed],
   );
 }

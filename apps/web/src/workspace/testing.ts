@@ -169,6 +169,14 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
           billing: BILLING_OFF,
         }),
       ),
+    // Deleting (M7 PR 4): the workspace in use, and the account, which signs it out on the server.
+    deleteWorkspace: (name: string) => scoped(() => void calls.push(`delete workspace ${name}`)),
+    accountDeletion: async () => (current === null ? refuse(401, "sign in first") : { blockers: [], deletes: [], signInNeeded: false }),
+    deleteAccount: async () => {
+      if (current === null) return refuse(401, "sign in first");
+      calls.push("delete account");
+      current = null;
+    },
     // No tokens, and MCP off, until a test says otherwise (M6 PR 3a).
     tokens: () => scoped((): Tokens => ({ mcpEnabled: false, mine: [], everyone: null })),
     makeToken: (input: NewToken) => scoped(() => void calls.push(`make token ${input.name}`)).then(() => refuse(403, "MCP is off in this workspace")),

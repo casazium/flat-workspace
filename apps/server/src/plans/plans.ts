@@ -13,7 +13,7 @@ import { lockWorkspaces } from "../upload/store.ts";
  * in above the cap, uploads and imports are refused above the quota, managed AI stops, and owners and admins are told.
  */
 export type Source = "free" | "stripe" | "comped";
-export type ChangeBy = "operator" | "comp_end" | "stripe" | "check" | "migration";
+export type ChangeBy = "operator" | "comp_end" | "stripe" | "check" | "migration" | "deletion";
 
 export type WorkspacePlan = {
   readonly plan: PlanId;

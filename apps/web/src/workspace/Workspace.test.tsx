@@ -305,7 +305,7 @@ describe("negative", () => {
     local.stored.set(`fw1:u_1:${SCHEMA}:p_was_mine`, EMPTY);
     local.stored.set(`fw1:u_2:${SCHEMA}:p_theirs`, EMPTY);
     const { api, rows } = setup([], { account: { ...ACCOUNT, workspaces: [] }, local });
-    expect((await screen.findByRole("heading")).textContent).toBe("No workspace yet");
+    expect(await screen.findByRole("heading", { name: "No workspace yet" })).toBeTruthy();
     expect(screen.getByText("ada@example.test")).toBeTruthy();
     expect(api.workspace()).toBeNull();
     // Another person's copy goes too, as it held nothing unsaved (M2 PR 13d).
@@ -315,6 +315,14 @@ describe("negative", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(api.calls).toEqual(["signOut"]);
+  });
+
+  it("lets an account in no workspace delete itself, then clears the device (M7 PR 4)", async () => {
+    const { api } = setup([], { account: { ...ACCOUNT, workspaces: [] } });
+    fireEvent.click(await screen.findByRole("button", { name: "Delete your account…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete your account" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(api.calls).toEqual(["delete account", "signOut"]);
   });
 
   it("shows a sign-out that fails from the no-workspace view, and stays there", async () => {
@@ -328,7 +336,7 @@ describe("negative", () => {
     render(<Workspace api={api} connect={fakeConnector().connect} rows={failing} path="/" navigate={() => {}} local={{ ...memoryLocal(), purge: async () => Promise.reject(new Error("blocked")) }} />);
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     expect((await screen.findByRole("alert")).textContent).toBe("can't reach the server");
-    expect(screen.getByRole("heading").textContent).toBe("No workspace yet");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("No workspace yet");
   });
 
   it("doesn't reopen a remembered workspace the account has left", async () => {
@@ -422,6 +430,8 @@ describe("negative", () => {
     act(() => rows.latest().finishSync());
     expect(await screen.findByRole("heading", { name: "No longer in Studio" })).toBeTruthy();
     await waitFor(() => expect(local.stored.size).toBe(0));
+    // Often their only workspace was just deleted, so the account can go from here too.
+    expect(screen.getByRole("button", { name: "Delete your account…" })).toBeTruthy();
   });
 });
 

@@ -35,6 +35,23 @@ describe("positive", () => {
     ]);
   });
 
+  it("deletes the workspace in use with its name, reads what deleting the account would do, and deletes it (M7 PR 4)", async () => {
+    const seen: Seen[] = [];
+    const api = server(200, { blockers: [], deletes: [], signInNeeded: true }, seen);
+    api.useWorkspace("w_9");
+    expect(await api.deleteWorkspace("Studio")).toBeUndefined();
+    expect(await api.accountDeletion()).toEqual({ blockers: [], deletes: [], signInNeeded: true });
+    expect(await api.deleteAccount()).toBeUndefined();
+    expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")} ${s.init.body ?? ""} ${headers(s)[WORKSPACE_HEADER]}`)).toEqual([
+      'POST /api/workspace/delete {"name":"Studio"} w_9',
+      "GET /api/account/deletion  undefined",
+      "POST /api/account/delete {} undefined",
+    ]);
+    const refused = await server(403, { error: "sign in again", code: "sign_in_again" }).deleteAccount().catch((e: unknown) => e);
+    expect(refused).toBeInstanceOf(ApiError);
+    expect((refused as ApiError).code).toBe("sign_in_again");
+  });
+
   it("asks about, connects and disconnects Slack for the workspace in use", async () => {
     const seen: Seen[] = [];
     const api = server(200, { available: true, connection: null, url: "https://slack.com/x" }, seen);

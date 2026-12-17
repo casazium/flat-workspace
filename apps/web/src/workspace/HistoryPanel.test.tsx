@@ -150,6 +150,21 @@ describe("positive", () => {
     expect(editedBy(who(null), "")).toBe("Someone");
     expect(editedBy(who(null, null), "")).toBe("2 people");
   });
+
+  it("names authors whose accounts were deleted as one entry after the names (M7 PR 4)", () => {
+    const gone = { id: null, name: null, deleted: true as const };
+    const hidden = { id: null, name: null };
+    const ada = { id: "u_a", name: "Ada" };
+    expect(editedBy([gone], "")).toBe("A deleted account");
+    expect(editedBy([gone, gone], "")).toBe("2 deleted accounts");
+    expect(editedBy([gone, ada], "")).toBe("Ada and a deleted account");
+    expect(editedBy([ada, gone, hidden], "")).toBe("Ada, a deleted account and 1 other");
+    expect(editedBy([gone, hidden], "")).toBe("A deleted account and 1 other");
+    expect(editedBy([gone, gone, hidden, hidden], "")).toBe("2 deleted accounts and 2 others");
+    expect(editedBy([ada, { id: "u_b", name: "Ben" }, { id: "u_c", name: "Cy" }, gone], "u_a")).toBe("You, Ben and 2 others");
+    // A name is never changed: only our words start with a capital.
+    expect(editedBy([{ id: "u_z", name: "zoë" }, gone], "")).toBe("zoë and a deleted account");
+  });
 });
 
 describe("negative", () => {
