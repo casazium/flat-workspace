@@ -25,6 +25,8 @@ test.describe("positive", () => {
 
 test.describe("positive, sessions", () => {
   test("signs another browser out from This device: its open page stops at once, and it's back at sign-in (M7 PR 6b)", async ({ browser }) => {
+    // Both browsers load a page again after the first (decision 0026).
+    needsAnotherLoad();
     const { invite } = newWorkspace();
     const laptop = await signIn(browser, invite, "Ada");
     const path = await newPage(laptop.page);
