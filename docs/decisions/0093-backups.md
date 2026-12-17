@@ -18,7 +18,7 @@ There were no backups. The database and the attachments volume were on one VM's 
   - The Postgres 17 client from Alpine (PostgreSQL License).
 
   All are on the allowlist. None is linked into our code; they run beside it.
-- **Our Postgres image** (`deploy/backup/postgres.Dockerfile`) is `postgres:17.6` plus pgBackRest. Without `BACKUP_REPO` it's plain Postgres, so switching staging to it changes nothing until the bucket is set.
+- **Our Postgres image** (`deploy/backup/postgres.Dockerfile`) is `postgres:17-trixie` plus pgBackRest: it follows 17's minor releases, which are security fixes, each time it is built, but stays on Debian trixie, since a new Debian release changes glibc's collation and needs a reindex (M7 PR 6). Without `BACKUP_REPO` it's plain Postgres, so switching staging to it changes nothing until the bucket is set.
   - With `BACKUP_REPO`, the entrypoint adds `archive_mode=on`, `archive_timeout=60` and pgBackRest's `archive_command`.
   - It starts the schedule (`pg-backups.sh schedule`) as the postgres user, detached so tini (PID 1) reaps it rather than Postgres.
   - The schedule makes the stanza, takes a full backup at once if there's none, and then, daily at `BACKUP_HOUR_UTC` (1), takes a full backup if the last one is 6 days old or more, otherwise a differential. Each backup is followed by `expire`.

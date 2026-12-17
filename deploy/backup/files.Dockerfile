@@ -3,7 +3,7 @@
 # Postgres over the network. Without BACKUP_REPO it waits and does nothing.
 FROM alpine:3.22
 
-RUN apk add --no-cache bash restic postgresql17-client tini tzdata ca-certificates
+RUN apk upgrade --no-cache && apk add --no-cache bash restic postgresql17-client tini tzdata ca-certificates
 
 COPY --chmod=755 backup-env.sh files-backups.sh /usr/local/bin/
 

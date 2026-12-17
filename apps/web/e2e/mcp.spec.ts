@@ -130,7 +130,7 @@ test.describe("edge cases", () => {
         ? ["--network", "host", "--add-host", "server:127.0.0.1", "-e", `SITE_ADDRESS=:${port}`]
         : ["-p", `127.0.0.1:${port}:80`, "--add-host", "server:host-gateway", "-e", "SITE_ADDRESS=:80"];
     stopCaddy();
-    const started = spawnSync("docker", ["run", "-d", "--rm", "--name", NAME, ...network, "-v", `${dir}/Caddyfile:/etc/caddy/Caddyfile:ro`, "caddy:2.10-alpine"], { encoding: "utf8" });
+    const started = spawnSync("docker", ["run", "-d", "--rm", "--name", NAME, ...network, "-v", `${dir}/Caddyfile:/etc/caddy/Caddyfile:ro`, "caddy:2-alpine"], { encoding: "utf8" });
     expect(started.status, started.stderr).toBe(0);
     const url = `http://127.0.0.1:${port}/mcp`;
     await expect.poll(async () => (await fetch(url, { method: "GET" }).catch(() => null))?.status ?? 0, { timeout: 60_000 }).toBe(405);

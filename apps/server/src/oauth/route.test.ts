@@ -399,6 +399,19 @@ describe("negative", () => {
     }
   });
 
+  it("a spent code sent again by another app, or without its verifier, is refused and ends nothing (M7 PR 6)", async () => {
+    const ben = await signedIn("member");
+    const { client, verifier, params } = await rawRequest();
+    const code = codeOf(json<{ redirect: string }>(await ben.call("POST", "/api/oauth/authorize/approve", { params, workspaceId: WS, level: "write", expiresInDays: 7 })).redirect);
+    const form = { grant_type: "authorization_code", code, code_verifier: verifier, client_id: client, redirect_uri: "https://agent.example/cb" };
+    const first = (await token(form)).json<{ access_token: string }>();
+    const other = (await registerClient()).json<{ client_id: string }>().client_id;
+    for (const replay of [{ ...form, client_id: other }, { ...form, code_verifier: pkce().verifier }]) {
+      expect((await token(replay)).json()).toMatchObject({ error: "invalid_grant" });
+    }
+    expect((await checkToken(pool, first.access_token)).userId).toBe(ben.id);
+  });
+
   it("revoking, MCP off and leaving stop a connection at once, its refresh token included", async () => {
     const ben = await signedIn("member");
     const owner = await signedIn("owner");

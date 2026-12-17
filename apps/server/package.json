@@ -3,8 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "node src/bin.ts",
-    "admin": "node src/admin/bin.ts",
+    "dev": "NODE_ENV=${NODE_ENV:-development} node src/bin.ts",
+    "admin": "NODE_ENV=${NODE_ENV:-development} node src/admin/bin.ts",
     "test": "vitest run --coverage --test-timeout=20000",
     "typecheck": "tsc --noEmit -p ."
   },

@@ -1,12 +1,12 @@
 import { canInvite, ROLES, type Role } from "@workspace/access";
 import { bearer, issueToken, LINK_AUDIENCE, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "@workspace/tokens";
-import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { isIP } from "node:net";
 import type { Readable } from "node:stream";
 import type pg from "pg";
 import { account, AccountError, allowCodeRequest, memberSession, pendingRedemption, redeem, REDEMPTION_MINUTES, startRedemption, type Session } from "./accounts.ts";
 import { createInvite, InviteError, MAX_INVITE_DAYS, WORKSPACE_ID } from "./invites.ts";
-import { BASE_PATH, CODE_DIGITS, createAuth, INVITE_COOKIE } from "./better-auth.ts";
+import { BASE_PATH, CODE_DIGITS, createAuth, inviteCookieName } from "./better-auth.ts";
 import { DEFAULT_IP_HEADER, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET, type GoogleConfig } from "./config.ts";
 import { cookieValue as cookieOf } from "./cookies.ts";
 import { MailError, memoryTransport, type Transport } from "./mail.ts";
@@ -135,6 +135,18 @@ class HttpError extends Error {
 
 const text = (maxLength: number, minLength = 0) => ({ type: "string", minLength, maxLength });
 
+/**
+ * The logger's options, with each request logged by its path alone (M7 PR 6): query strings carry secrets that must not
+ * reach a log, such as an unsubscribe link's token and Google's code and state on the way back from signing in.
+ */
+export function logOptions(logger: AppOptions["logger"]): Exclude<FastifyServerOptions["logger"], undefined> {
+  if (logger === false || logger === undefined) return false;
+  const serializers = {
+    req: (req: FastifyRequest) => ({ method: req.method, url: req.url.split("?", 1)[0] ?? "", host: req.host, remoteAddress: req.ip }),
+  };
+  return logger === true ? { serializers } : { ...logger, serializers };
+}
+
 export function buildApp({
   pool,
   tokenSecret,
@@ -164,10 +176,13 @@ export function buildApp({
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, ...(onMailError ? { onMailError } : {}) });
   // Unknown fields are refused rather than dropped, and nothing is coerced: "123" is not a title of 123.
-  const app = Fastify({ logger, bodyLimit: 64 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
+  const app = Fastify({ logger: logOptions(logger), bodyLimit: 64 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   // text/plain is a type a cross-site form may send; only application/json is parsed.
   app.removeContentTypeParser("text/plain");
 
+  // Fastify's own answer to an unknown path logs the whole address, query string and all (M7 PR 6): an old or mistyped
+  // link can carry a token there. This one logs nothing and names no path.
+  app.setNotFoundHandler((_request, reply) => reply.status(404).send({ error: "not found" }));
   app.setErrorHandler((error: Error & { statusCode?: number; validation?: unknown }, request, reply) => {
     if (error instanceof BadRequest) return reply.status(400).send({ error: error.message });
     if (error instanceof InviteError) return reply.status(403).send({ error: error.message });
@@ -202,7 +217,7 @@ export function buildApp({
     return headers;
   };
 
-  /** The signed-in account, from Better Auth's session cookie. Our routes never refresh it; its own get-session does. */
+  /** The signed-in account, from Better Auth's session cookie. Nothing refreshes it, so it ends 7 days after sign-in (M7 PR 6). */
   async function accountOf(request: FastifyRequest): Promise<{ id: string; email: string }> {
     const found = await auth.api.getSession({ headers: headersOf(request), query: { disableRefresh: true } });
     if (found === null) throw new HttpError(401, "sign in first");
@@ -284,8 +299,10 @@ export function buildApp({
 
   // --- Accounts (M2 PR 5a) ---
 
+  // __Host- in production, which needs Path=/ and Secure (M7 PR 6); development keeps the bare name over plain HTTP.
+  const INVITE_COOKIE = inviteCookieName(production);
   const inviteCookie = (secret: string, maxAgeS: number) =>
-    `${INVITE_COOKIE}=${secret}; Path=/api; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}${production ? "; Secure" : ""}`;
+    `${INVITE_COOKIE}=${secret}; Path=${production ? "/" : "/api"}; HttpOnly; SameSite=Lax; Max-Age=${maxAgeS}${production ? "; Secure" : ""}`;
 
   /** Step 1 of joining: checks an account invite and sets the cookie that lets a new address get a code and an account. */
   app.post<{ Body: { invite: string } }>(

@@ -1,0 +1,9 @@
+# ZAP baseline rules (M7 PR 6; tools/zap/scan.sh, docs/security-review.md). Tab-separated: rule id, IGNORE, and why.
+# Any alert not set here fails the scan: fix it, or add it with a reason.
+10015	IGNORE	(Re-examine Cache-control: the built files are named by their content and kept; pages and the service worker are no-cache on purpose; the API sets its own)
+10027	IGNORE	(Suspicious comments: words such as TODO or admin in the bundled libraries' minified code, which carries no secrets)
+10049	IGNORE	(Non-storable content: informational; what isn't cached is meant not to be)
+10096	IGNORE	(Timestamp disclosure: numbers in the minified code that look like Unix times, nothing about the server)
+10109	IGNORE	(Modern web application: informational; the app is a single page, scanned by the Ajax spider for that reason)
+90004	IGNORE	(Cross-Origin-Embedder-Policy: require-corp would block images people put in pages and link cards from other sites, which img-src allows; the app runs no cross-origin isolated features)
+10055	IGNORE	(CSP: img-src allows https: and http: for images people put in pages and link cards from other sites. ZAP ignores whole rules only, so the policy's other directives are pinned by apps/web/src/install/caddy.test.ts instead)

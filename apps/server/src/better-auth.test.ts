@@ -68,12 +68,25 @@ describe("positive", () => {
     const { createInvite } = await import("./invites.ts");
     const invite = await createInvite(db.pool, "w1", { role: "member" });
     const started = await startRedemption(db.pool, invite.secret);
-    const headers = new Headers({ cookie: `other=1; fw_invite=${started.secret}` });
+    const headers = new Headers({ cookie: `other=1; __Host-fw_invite=${started.secret}` });
     expect(await before(user, { headers } as never)).toEqual({ data: { ...user, name: "", image: null } });
+    // Outside production the cookie has no prefix, since __Host- needs HTTPS (M7 PR 6).
+    const dev = authOptions({ ...settings, production: false, publicUrl: "http://localhost:5173" });
+    expect(await dev.databaseHooks.user.create.before(user, { headers: new Headers({ cookie: `fw_invite=${started.secret}` }) } as never)).toEqual({ data: { ...user, name: "", image: null } });
   });
 });
 
 describe("negative", () => {
+  it("takes no invite cookie without the __Host- prefix in production, where another site could have set it (M7 PR 6)", async () => {
+    await db.pool.query("INSERT INTO app.workspace (id, name) VALUES ('w1', 'One') ON CONFLICT DO NOTHING");
+    const { startRedemption } = await import("./accounts.ts");
+    const { createInvite } = await import("./invites.ts");
+    const started = await startRedemption(db.pool, (await createInvite(db.pool, "w1", { role: "member" })).secret);
+    for (const name of ["fw_invite", "__Secure-fw_invite", "__host-fw_invite"]) {
+      await expect(before(user, { headers: new Headers({ cookie: `${name}=${started.secret}` }) } as never)).rejects.toMatchObject({ status: "FORBIDDEN" });
+    }
+  });
+
   it("refuses to make an account without a pending redemption, by any route", async () => {
     for (const ctx of [null, {}, { headers: new Headers() }, { headers: new Headers({ cookie: "fw_invite=not-a-secret" }) }, { request: new Request("https://x.test") }]) {
       await expect(before(user, ctx as never)).rejects.toMatchObject({ status: "FORBIDDEN" });
@@ -85,7 +98,7 @@ describe("negative", () => {
     const { createInvite } = await import("./invites.ts");
     await db.pool.query("INSERT INTO app.workspace (id, name) VALUES ('w1', 'One') ON CONFLICT DO NOTHING");
     const started = await startRedemption(db.pool, (await createInvite(db.pool, "w1", { role: "member" })).secret);
-    const ctx = { headers: new Headers({ cookie: `fw_invite=${started.secret}` }) };
+    const ctx = { headers: new Headers({ cookie: `__Host-fw_invite=${started.secret}` }) };
     for (const type of ["email-verification", "forget-password", "change-email"]) await otp.sendVerificationOTP({ email: "ada@example.test", otp: "12345678", type }, ctx);
     await otp.sendVerificationOTP({ email: "stranger@example.test", otp: "12345678", type: "sign-in" }, null);
     expect(mail.sent).toEqual([]);

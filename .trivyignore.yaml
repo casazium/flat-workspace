@@ -1,0 +1,193 @@
+# Trivy's allowlist for our images (M7 PR 6; docs/security-review.md, decision 0094). CI fails on any high or
+# critical finding with a fix that isn't here. Each entry says why it's allowed and lapses on its date, after which CI
+# fails again until the finding is fixed or looked at afresh.
+vulnerabilities:
+  - id: CVE-2026-116591
+    paths: ["usr/bin/caddy"]
+    expired_at: 2027-02-28
+    statement: "Caddy's Go libraries and standard library: fixed in Go and the libraries, waiting on a Caddy release built with them. The proxy terminates TLS and serves static files; rebuilt weekly in CI with `caddy:2-alpine`, so the next Caddy release clears these"
+  - id: CVE-2026-78661
+    paths: ["usr/bin/caddy"]
+    expired_at: 2027-02-28
+    statement: "Caddy's Go libraries and standard library: fixed in Go and the libraries, waiting on a Caddy release built with them. The proxy terminates TLS and serves static files; rebuilt weekly in CI with `caddy:2-alpine`, so the next Caddy release clears these"
+  - id: CVE-2026-97044
+    paths: ["usr/bin/caddy"]
+    expired_at: 2027-02-28
+    statement: "Caddy's Go libraries and standard library: fixed in Go and the libraries, waiting on a Caddy release built with them. The proxy terminates TLS and serves static files; rebuilt weekly in CI with `caddy:2-alpine`, so the next Caddy release clears these"
+  - id: CVE-2026-97047
+    paths: ["usr/bin/caddy"]
+    expired_at: 2027-02-28
+    statement: "Caddy's Go libraries and standard library: fixed in Go and the libraries, waiting on a Caddy release built with them. The proxy terminates TLS and serves static files; rebuilt weekly in CI with `caddy:2-alpine`, so the next Caddy release clears these"
+  - id: CVE-2026-97048
+    paths: ["usr/bin/caddy"]
+    expired_at: 2027-02-28
+    statement: "Caddy's Go libraries and standard library: fixed in Go and the libraries, waiting on a Caddy release built with them. The proxy terminates TLS and serves static files; rebuilt weekly in CI with `caddy:2-alpine`, so the next Caddy release clears these"
+  - id: CVE-2026-97049
+    paths: ["usr/bin/caddy"]
+    expired_at: 2027-02-28
+    statement: "Caddy's Go libraries and standard library: fixed in Go and the libraries, waiting on a Caddy release built with them. The proxy terminates TLS and serves static files; rebuilt weekly in CI with `caddy:2-alpine`, so the next Caddy release clears these"
+  - id: CVE-2026-97050
+    paths: ["usr/bin/caddy"]
+    expired_at: 2027-02-28
+    statement: "Caddy's Go libraries and standard library: fixed in Go and the libraries, waiting on a Caddy release built with them. The proxy terminates TLS and serves static files; rebuilt weekly in CI with `caddy:2-alpine`, so the next Caddy release clears these"
+  - id: CVE-2026-97053
+    paths: ["usr/bin/caddy"]
+    expired_at: 2027-02-28
+    statement: "Caddy's Go libraries and standard library: fixed in Go and the libraries, waiting on a Caddy release built with them. The proxy terminates TLS and serves static files; rebuilt weekly in CI with `caddy:2-alpine`, so the next Caddy release clears these"
+  - id: CVE-2025-61726
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2025-61729
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2025-68121
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-111943
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-25679
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-27145
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-32280
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-32281
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-32283
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-33811
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-33814
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-33818
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-39820
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-39821
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-39822
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-39836
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-42499
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-42504
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-56853
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-56858
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-56859
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-56860
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-56862
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-78667
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-78669
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-97031
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-97044
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-97047
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-97048
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-97049
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-97053
+    paths: ["usr/local/bin/gosu"]
+    expired_at: 2027-03-17
+    statement: "the official Postgres image's gosu, built with an older Go: it runs once at start to drop root, handles no network input, and none of these reach it"
+  - id: CVE-2026-104848
+    paths: ["app/node_modules/.pnpm/tinypool@1.1.1/node_modules/tinypool/package.json"]
+    expired_at: 2027-03-17
+    statement: "Vitest 3's worker pool, installed as a peer of Better Auth's test helpers, which the app never loads; goes with Vitest 4 (osv-scanner.toml)"
+  - id: CVE-2026-104849
+    paths: ["app/node_modules/.pnpm/tinypool@1.1.1/node_modules/tinypool/package.json"]
+    expired_at: 2027-03-17
+    statement: "Vitest 3's worker pool, installed as a peer of Better Auth's test helpers, which the app never loads; goes with Vitest 4 (osv-scanner.toml)"
+  - id: CVE-2026-119179
+    expired_at: 2027-03-17
+    statement: "PowerSync's MongoDB and SQL Server drivers: our PowerSync reads and stores in Postgres only (powersync/service.yaml), so neither is loaded; still there in PowerSync 1.31.1"
+  - id: CVE-2026-126837
+    expired_at: 2027-03-17
+    statement: "PowerSync's MongoDB and SQL Server drivers: our PowerSync reads and stores in Postgres only (powersync/service.yaml), so neither is loaded; still there in PowerSync 1.31.1"
+  - id: CVE-2026-150442
+    expired_at: 2027-03-17
+    statement: "PowerSync's MongoDB and SQL Server drivers: our PowerSync reads and stores in Postgres only (powersync/service.yaml), so neither is loaded; still there in PowerSync 1.31.1"
+  - id: CVE-2026-140009
+    paths: ["app/node_modules/.pnpm/ws@8.22.0/node_modules/ws/package.json"]
+    expired_at: 2027-01-31
+    statement: "ws 8.22 in PowerSync: a denial of service by unanswered pongs on its WebSocket; still in PowerSync 1.31.1, the newest. Lapses early so a fixed release is taken (tasks.md)"
+  - id: CVE-2026-107494
+    expired_at: 2027-01-31
+    statement: "Alpine's busybox and OpenSSL in the images built on Alpine: fixed upstream, not yet in the Alpine branch the images use (`apk upgrade` runs in each build). Lapses early so they're looked at again"
+  - id: CVE-2026-124709
+    expired_at: 2027-01-31
+    statement: "Alpine's busybox and OpenSSL in the images built on Alpine: fixed upstream, not yet in the Alpine branch the images use (`apk upgrade` runs in each build). Lapses early so they're looked at again"
+  - id: CVE-2026-140044
+    expired_at: 2027-01-31
+    statement: "Alpine's busybox and OpenSSL in the images built on Alpine: fixed upstream, not yet in the Alpine branch the images use (`apk upgrade` runs in each build). Lapses early so they're looked at again"
+  - id: CVE-2026-38754
+    expired_at: 2027-01-31
+    statement: "Alpine's busybox and OpenSSL in the images built on Alpine: fixed upstream, not yet in the Alpine branch the images use (`apk upgrade` runs in each build). Lapses early so they're looked at again"

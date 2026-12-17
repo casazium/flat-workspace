@@ -5,7 +5,7 @@ import { expect, test, type Browser, type BrowserContext, type BrowserContextOpt
 import { E2E_DATABASE_URL, E2E_MAIL_FILE } from "./stack.ts";
 
 const root = new URL("../../../", import.meta.url).pathname;
-const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321" };
+const env = { ...process.env, NODE_ENV: "development", DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321" };
 
 /**
  * A new workspace and an account invite to it, made with the server's admin command. Returns the invite's path. The

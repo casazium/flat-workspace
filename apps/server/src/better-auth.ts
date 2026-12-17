@@ -16,6 +16,11 @@ import { signInCode, type Transport } from "./mail.ts";
 export const BASE_PATH = "/api/auth";
 /** The cookie holding a pending invite redemption's secret (accounts.ts). Lax, so it survives Google's redirect (PR 7). */
 export const INVITE_COOKIE = "fw_invite";
+/**
+ * Its name in production (M7 PR 6): __Host- means a browser takes it only from this origin over HTTPS, with Path=/ and
+ * no Domain, so a sibling subdomain or a plain-HTTP response can't plant an invite of its own for someone to join.
+ */
+export const inviteCookieName = (production: boolean): string => (production ? `__Host-${INVITE_COOKIE}` : INVITE_COOKIE);
 export const CODE_DIGITS = 8;
 export const CODE_MINUTES = 5;
 export const SESSION_DAYS = 7;
@@ -44,7 +49,7 @@ export function authOptions(settings: AuthSettings) {
   const google = settings.google ?? null;
   const onMailError = settings.onMailError ?? ((error) => console.error("server: couldn't mail a sign-in code", error));
   const pending = (ctx: { headers?: Headers | undefined; request?: Request | undefined } | null | undefined) =>
-    pendingRedemption(pool, cookieValue((ctx?.headers ?? ctx?.request?.headers)?.get("cookie") ?? undefined, INVITE_COOKIE));
+    pendingRedemption(pool, cookieValue((ctx?.headers ?? ctx?.request?.headers)?.get("cookie") ?? undefined, inviteCookieName(production)));
   return {
     appName: "flat-workspace",
     baseURL: publicUrl,
@@ -75,6 +80,9 @@ export function authOptions(settings: AuthSettings) {
     session: {
       expiresIn: SESSION_DAYS * 24 * 60 * 60,
       updateAge: 24 * 60 * 60,
+      // Never extended (M7 PR 6): get-session would otherwise push the end out by 7 days whenever it's asked after a day,
+      // so a copied cookie asked daily would never end. A session ends SESSION_DAYS after sign-in, whatever happens.
+      disableSessionRefresh: true,
       // Off by default; stated because a November 2026 advisory let revoked sessions live on through it.
       cookieCache: { enabled: false },
     },

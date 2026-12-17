@@ -12,14 +12,24 @@ FROM base AS deps
 COPY . .
 RUN pnpm install --frozen-lockfile
 
+# Only what runs: no test tools in the image (M7 PR 6; docs/security-review.md).
+FROM base AS prod-deps
+COPY . .
+RUN pnpm install --frozen-lockfile --prod
+
 FROM deps AS web
 # The import check's "send us the report" address, built into the page (docs/design/import-check.md, decision 2).
 # Empty: the page shows no contact link.
 ARG VITE_CONTACT_EMAIL=""
 RUN pnpm --filter @workspace/web build
 
-FROM base AS app
-COPY --from=deps /app /app
+# The services run `node` alone: npm and corepack aren't shipped, and the system's packages are brought up to date, as
+# CI's image scan expects (M7 PR 6).
+FROM node:24-bookworm-slim AS app
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
+  && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
+WORKDIR /app
+COPY --from=prod-deps /app /app
 ENV NODE_ENV=production
 # The compaction requests volume, shared with powersync-compact, whose image runs as another user (M3 PR 2). A new
 # named volume takes this directory's mode, so each side can write its own file there.
@@ -30,7 +40,9 @@ RUN mkdir -p /var/lib/attachments && chown node:node /var/lib/attachments && chm
 USER node
 CMD ["node", "apps/server/src/bin.ts"]
 
-FROM caddy:2.10-alpine AS proxy
+# Caddy 2's newest release, rather than a minor that stops getting fixes.
+FROM caddy:2-alpine AS proxy
+RUN apk upgrade --no-cache
 COPY deploy/staging/Caddyfile /etc/caddy/Caddyfile
 COPY --from=web /app/apps/web/dist /srv
 
@@ -40,7 +52,7 @@ FROM journeyapps/powersync-service:1.29.1@sha256:4c6c2c4312e7339206dfbc5cc385ae2
 COPY powersync /config
 COPY deploy/staging/powersync.sh /usr/local/bin/powersync.sh
 USER root
-RUN mkdir -p /var/lib/compact && chmod 1777 /var/lib/compact
+RUN apk upgrade --no-cache && mkdir -p /var/lib/compact && chmod 1777 /var/lib/compact
 USER web
 ENV POWERSYNC_CONFIG_PATH=/config/service.yaml
 ENTRYPOINT ["/usr/local/bin/powersync.sh"]

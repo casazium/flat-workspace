@@ -400,6 +400,20 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("never extends a session, however late get-session is asked: it ends 7 days after sign-in (M7 PR 6)", async () => {
+    const browser = new Browser();
+    const email = nextEmail("expiry");
+    await join(browser, email, (await inviteSecret()).secret);
+    const { rows } = await pool.query<{ id: string }>('SELECT s.id FROM auth."session" s JOIN auth."user" u ON u.id = s."userId" WHERE u.email = $1', [email]);
+    expect(rows).toHaveLength(1);
+    // As if signed in 6 days ago: a day past the age at which Better Auth would refresh it.
+    const ends = new Date(Date.now() + 86_400_000);
+    await pool.query('UPDATE auth."session" SET "expiresAt" = $2, "createdAt" = now() - interval \'6 days\', "updatedAt" = now() - interval \'6 days\' WHERE id = $1', [rows[0]!.id, ends]);
+    expect((await browser.call("GET", "/api/auth/get-session")).json()).toMatchObject({ user: { email } });
+    const after = await pool.query<{ expiresAt: Date }>('SELECT "expiresAt" FROM auth."session" WHERE id = $1', [rows[0]!.id]);
+    expect(after.rows[0]!.expiresAt.getTime()).toBe(ends.getTime());
+  });
+
   it("still answers when mail can't be sent, and reports the failure", async () => {
     const failures: unknown[] = [];
     const broken = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail: { send: () => Promise.reject(new Error("down")) }, onMailError: (e) => failures.push(e) });
@@ -427,7 +441,7 @@ describe("edge cases", () => {
     }
   });
 
-  it("sets Better Auth's session cookie httpOnly and Lax, with the __Secure- prefix in production", async () => {
+  it("sets Better Auth's session cookie httpOnly and Lax, with the __Secure- prefix in production, and the invite's with __Host- (M7 PR 6)", async () => {
     const browser = new Browser();
     const res = await join(browser, nextEmail(), (await inviteSecret()).secret);
     expect(res.statusCode).toBe(200);
@@ -436,8 +450,9 @@ describe("edge cases", () => {
     try {
       const secure = new Browser(prod);
       const email = nextEmail();
-      await secure.call("POST", "/api/invites/start", { invite: (await inviteSecret()).secret }, { origin: "https://app.example.test" });
-      expect(secure.jar.has(INVITE_COOKIE)).toBe(true);
+      const started = await secure.call("POST", "/api/invites/start", { invite: (await inviteSecret()).secret }, { origin: "https://app.example.test" });
+      expect(secure.jar.has(INVITE_COOKIE)).toBe(false);
+      expect(([] as string[]).concat(started.headers["set-cookie"] ?? [])).toEqual([expect.stringMatching(/^__Host-fw_invite=[^;]+; Path=\/; HttpOnly; SameSite=Lax; Max-Age=\d+; Secure$/)]);
       await secure.call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" }, { origin: "https://app.example.test" });
       const signedIn = await secure.call("POST", "/api/auth/sign-in/email-otp", { email, otp: lastCode(email) }, { origin: "https://app.example.test" });
       const cookie = ([] as string[]).concat(signedIn.headers["set-cookie"] ?? []).find((c) => c.includes("session_token"))!;

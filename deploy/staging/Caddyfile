@@ -25,7 +25,11 @@
 		# client compiles SQLite's WebAssembly in one. 'wasm-unsafe-eval' allows that and nothing else: eval stays blocked.
 		# frame-ancestors as well as X-Frame-Options: no other site may frame the app, its OAuth consent screen least of
 		# all (M6 PR 4a).
-		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self'; frame-ancestors 'none'"
+		# base-uri, form-action and object-src don't fall back to default-src, so each is set (M7 PR 6, from ZAP): the app's
+		# forms are sent by script, never posted elsewhere.
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'"
+		# What the app never asks a browser for (M7 PR 6, from ZAP): nothing embedded may ask either.
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=(), midi=(), magnetometer=(), gyroscope=(), accelerometer=(), display-capture=()"
 	}
 	# On its own: a header block that deletes a header is applied as the response is written, after everything else,
 	# and would put the site's policy back over the stricter ones /s/ and /check/ set below.

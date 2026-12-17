@@ -1,9 +1,11 @@
 import { migrate, newPool } from "@workspace/db";
+import { runMode } from "@workspace/tokens";
 import { linkViewAccess, memberAccess, memberIsGuest } from "./access.ts";
 import { readConfig } from "./config.ts";
 import { startPageServer } from "./server.ts";
 
 /** The page-body service. Settings come from the environment (see config.ts). */
+runMode(process.env); // NODE_ENV must say the mode, or the service would run with the development secret (M7 PR 6)
 const config = readConfig(process.env);
 const pool = newPool(config.databaseUrl);
 if (config.migrate) await migrate(pool);
