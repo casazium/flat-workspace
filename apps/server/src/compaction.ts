@@ -228,7 +228,7 @@ export function msUntilUtc(hour: number, minute: number, now: Date = new Date())
 }
 
 export type Timer = (ms: number, run: () => void) => () => void;
-const realTimer: Timer = (ms, run) => {
+export const realTimer: Timer = (ms, run) => {
   const handle = setTimeout(run, ms);
   handle.unref();
   return () => clearTimeout(handle);

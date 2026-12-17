@@ -6,6 +6,7 @@ import { storageQuota } from "../plans/plans.ts";
 import { MAX_ATTACHMENT_BYTES } from "../attachments/attachments.ts";
 import type { FileStore, Received } from "../attachments/files.ts";
 import { mediaTypeOf, safeName } from "../attachments/kind.ts";
+import { Malware, recordVerdict, ScannerDown, SCANNING_OFF, TooManyScans, type Scanning } from "../scan/scanning.ts";
 import { applyUpload, type Result as OpResult } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
 import type { Bodies, Replaced } from "./bodies.ts";
@@ -33,7 +34,15 @@ export type WriteDeps = {
   stopping?: () => boolean;
   /** Replaces re-imported pages' bodies (decision 0063); without it, a changed page is reported as not updated. */
   bodies?: Bodies | null;
+  /** Checks each file for malware before it is kept (M7 PR 6c); off when not given. */
+  scanning?: Scanning;
+  /** Told of each file left out for malware, for the log: never the file's name or bytes. */
+  found?: (finding: { workspaceId: string; hash: string; signature: string; jobId: string }) => void;
 };
+
+/** How long an import waits for the malware scanner, without a batch written, before it gives up (M7 PR 6c). */
+export const SCANNER_WAIT_MS = 60 * 60 * 1000;
+export const SCANNER_GAVE_UP = "Files couldn't be checked for malware for an hour, so the import stopped. Run it again.";
 
 /** The job is no longer being written (cancelled, or another server took it over): stop without changing it. */
 export class Stopped extends Error {
@@ -72,24 +81,55 @@ async function sourcesOf(pool: pg.Pool, raw: RawFiles, jobId: string): Promise<M
   return out;
 }
 
-type Prepared = { write: AttachmentWrite; received: Received | null; problem: string | null };
+type Prepared = { write: AttachmentWrite; received: Received | null; problem: string | null; scan: { engine: string | null; at: Date } | null };
 
-async function prepare(files: FileStore, sources: ReadonlyMap<string, Source>, writes: readonly AttachmentWrite[]): Promise<Prepared[]> {
+/**
+ * Reads a batch's files and checks each for malware. A file with malware is left out, as other files that can't be
+ * kept are. If the scanner can't check files, every file read so far is discarded and ScannerDown is thrown, so the
+ * batch is tried again later, whole.
+ */
+async function prepare(deps: WriteDeps, job: Job, sources: ReadonlyMap<string, Source>, writes: readonly AttachmentWrite[]): Promise<Prepared[]> {
+  const { files, scanning = SCANNING_OFF } = deps;
+  const out = await read(files, sources, writes);
+  try {
+    for (const p of out) {
+      if (p.received === null) continue;
+      const received = p.received;
+      const at = new Date();
+      try {
+        const checked = await scanning.check(() => files.readReceived(received), `import:${job.id}`);
+        p.scan = checked === null ? null : { engine: checked.engine, at };
+      } catch (error) {
+        if (!(error instanceof Malware)) throw error;
+        deps.found?.({ workspaceId: job.workspaceId, hash: received.hash, signature: error.signature, jobId: job.id });
+        await files.discard(received);
+        p.received = null;
+        p.problem = error.message;
+      }
+    }
+  } catch (error) {
+    for (const p of out) if (p.received !== null) await files.discard(p.received);
+    throw error instanceof TooManyScans ? new ScannerDown(error.message) : error;
+  }
+  return out;
+}
+
+async function read(files: FileStore, sources: ReadonlyMap<string, Source>, writes: readonly AttachmentWrite[]): Promise<Prepared[]> {
   const out: Prepared[] = [];
   for (const write of writes) {
     const source = sources.get(write.path);
     if (source === undefined) {
-      out.push({ write, received: null, problem: "it wasn't in the upload" });
+      out.push({ write, received: null, problem: "it wasn't in the upload", scan: null });
       continue;
     }
     let bytes: Uint8Array;
     try {
       bytes = await source.read(MAX_ATTACHMENT_BYTES);
     } catch {
-      out.push({ write, received: null, problem: `it's larger than ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB, or couldn't be read` });
+      out.push({ write, received: null, problem: `it's larger than ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB, or couldn't be read`, scan: null });
       continue;
     }
-    out.push({ write, received: await files.receive(Readable.from([Buffer.from(bytes)]), MAX_ATTACHMENT_BYTES), problem: null });
+    out.push({ write, received: await files.receive(Readable.from([Buffer.from(bytes)]), MAX_ATTACHMENT_BYTES), problem: null, scan: null });
   }
   return out;
 }
@@ -178,12 +218,22 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
   const batch: Batch = plan.batches[index]!;
   const actor = job.createdBy;
   if (actor === null) throw new Refused([{ opId: "account", status: "rejected:not_found", reason: "the account that started the import is gone" }]);
+  // The batch's files first (M7 PR 6c): while the scanner can't check them, the batch waits before it asks apps/sync
+  // for anything.
+  const prepared = batch.attachments.length === 0 ? [] : await prepare(deps, job, await sources(), batch.attachments);
   // Before the batch's transaction: the bodies re-imported pages get, and the cells a member changed meanwhile.
   const left: Left[] = [];
-  const outcomes = await replaceBodies(deps, actor, batch, left);
-  const { ops, patched } = await guarded(pool, batch, outcomes, left);
+  let outcomes: Awaited<ReturnType<typeof replaceBodies>>;
+  let guardedOps: Awaited<ReturnType<typeof guarded>>;
+  try {
+    outcomes = await replaceBodies(deps, actor, batch, left);
+    guardedOps = await guarded(pool, batch, outcomes, left);
+  } catch (error) {
+    for (const p of prepared) if (p.received !== null) await files.discard(p.received);
+    throw error;
+  }
+  const { ops, patched } = guardedOps;
   const replaced = [...outcomes.values()].filter((o) => o.outcome === "replaced").length;
-  const prepared = batch.attachments.length === 0 ? [] : await prepare(files, await sources(), batch.attachments);
   const kept = new Set<Prepared>();
   const now = Date.now();
   const record = async (db: pg.ClientBase, results: readonly OpResult[]) => {
@@ -228,6 +278,7 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
         if (known.rows.length === 0) bytes += p.received.size;
         await files.keep(p.received, job.workspaceId);
         kept.add(p);
+        if (p.scan !== null) await recordVerdict(db, job.workspaceId, p.received.hash, { kind: "clean" }, p.scan.engine, p.scan.at);
         await db.query(
           `INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
            ON CONFLICT (id) DO NOTHING`,
@@ -260,7 +311,7 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
       left: [...(before?.left ?? []), ...left],
       updated: { pages: (before?.updated?.pages ?? 0) + replaced, rows: (before?.updated?.rows ?? 0) + patched },
     };
-    await db.query("UPDATE app.import_job SET cursor = cursor + 1, result = $2, updated_at = now() WHERE id = $1", [job.id, result]);
+    await db.query("UPDATE app.import_job SET cursor = cursor + 1, result = $2, updated_at = now(), scanner_waiting_since = NULL WHERE id = $1", [job.id, result]);
   };
   try {
     if (ops.length === 0) {
@@ -300,6 +351,18 @@ export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
       await writeBatch(deps, job, plan, index, sources);
     } catch (error) {
       if (error instanceof Stopped) return;
+      if (error instanceof ScannerDown) {
+        // Left where it is: its lease lapses and the job is taken up again from its cursor, unless it has waited for
+        // the scanner an hour since its last batch, when it stops with what was written kept. The hour counts from
+        // the first wait, not the last batch, so a job that sat in the queue isn't given up at once.
+        const stale = await pool.query<{ stale: boolean }>(
+          `UPDATE app.import_job SET scanner_waiting_since = coalesce(scanner_waiting_since, now()) WHERE id = $1
+           RETURNING scanner_waiting_since < now() - make_interval(secs => $2) AS stale`,
+          [job.id, SCANNER_WAIT_MS / 1000],
+        );
+        if (stale.rows[0]?.stale === true) await transition(pool, job.id, ["writing"], "failed", { problem: SCANNER_GAVE_UP });
+        return;
+      }
       if (error instanceof Refused) {
         await transition(pool, job.id, ["writing"], "failed", { problem: refusalProblem(error, index, plan.batches.length) });
         return;

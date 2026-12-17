@@ -4,7 +4,8 @@ M1's staging copy runs on one Linux host ([decision 0015](../../docs/decisions/0
 - Postgres;
 - `apps/sync` and `apps/server`, from one Node image;
 - PowerSync, for row sync, with a one-shot `powersync-setup` that readies the database for it first ([decision 0024](../../docs/decisions/0024-powersync-deployed.md)), and `powersync-compact`, which compacts its storage nightly at 03:00 UTC ([decision 0025](../../docs/decisions/0025-compaction.md)). Deploy it together with the server: a change to its sync config makes every device download its rows once more ([decision 0072](../../docs/decisions/0072-favorites-and-installed-app.md));
-- Caddy, which serves the web app and proxies `/api`, `/sync` and `/powersync/` on one HTTPS origin.
+- Caddy, which serves the web app and proxies `/api`, `/sync` and `/powersync/` on one HTTPS origin;
+- ClamAV's `clamd`, which checks uploaded and imported files for malware ([decision 0097](../../docs/decisions/0097-malware-scanning.md)).
 
 Staging data is for trying the product. It is not backed up for keeps, so don't put real data in it.
 
@@ -16,7 +17,7 @@ CHECK_URL=https://staging.example.com pnpm --filter @workspace/web e2e:check
 
 ## Set up a host
 
-1. Create a small Linux VM, for example 2 vCPU and 4 GB, with Docker Engine and the Compose plugin. Open ports 80 and 443.
+1. Create a small Linux VM, for example 2 vCPU and 6 GB (ClamAV takes about 1 GB), with Docker Engine and the Compose plugin. Open ports 80 and 443.
 2. Point a DNS name, for example `staging.example.com`, at it.
 3. Clone the repository on the host, then:
 
@@ -69,6 +70,8 @@ git pull && docker compose up -d --build --wait
 
 Updating past M7 PR 6f needs `POWERSYNC_TOKEN_SECRET` in `.env` first (`openssl rand -hex 32`): `docker compose` refuses to start without it. Every service restarts together, so tokens signed before the update are refused at once and the apps fetch new ones; a read-only link left open asks for one on its next reconnect ([decision 0096](../../docs/decisions/0096-token-keys-and-grant-types.md)).
 
+Updating past M7 PR 6c adds the `clamav` service, which needs about 1 GB more memory: a 4 GB VM should grow to 6 GB first. `git pull` brings the compose file that has it; without `CLAMD_ADDRESS` the server refuses to start unless `MALWARE_SCAN=off`. Files stored before the update are checked by the nightly rescan over its first nights.
+
 ## Move a host from M1's sign-in to accounts
 
 A host first set up in M1, where partners joined by invite link without an account, moves once. A host set up since needs none of this. M1's members can't become accounts (they have no email), so partners are invited again, and mentions of them in pages keep showing a name.
@@ -101,6 +104,8 @@ Old versions of pages are kept in Postgres as long as each workspace's plan allo
 Workspaces start on Free (3 members, no managed AI). Set a workspace's plan by hand, as a comp, with the admin command, for example `admin plan <workspace-id> team` (12 months) or `admin plan <workspace-id> team --comped-until 2028-02-03`; `admin plan <workspace-id>` shows it. The migration that added plans put every workspace already there on comped Team for 12 months.
 
 Imports (M4 PR 2; [decision 0061](../../docs/decisions/0061-import-jobs.md)) keep their uploads on the same volume under `imports/`, counted toward the workspace's storage while the import is open, and deleted when it ends; the daily sweep deletes any left behind. They aren't backed up.
+
+Every uploaded and imported file is checked for malware by ClamAV's `clamd`, which runs as the `clamav` service from its own image, reached only by the server ([decision 0097](../../docs/decisions/0097-malware-scanning.md)). It needs about 1 GB of memory. On the first start it loads its signatures for a minute or a few; until it answers, uploads are refused with "files can't be checked for malware right now" and everything else works. `/api/health` shows `malwareScanner` with the signatures' age in days; `freshclam` in the container updates them. A file found to hold malware is refused, and one found later in the nightly rescan can't be downloaded. Setting `MALWARE_SCAN=off` and `CLAMD_ADDRESS=` (empty) runs without it, knowingly: files then aren't checked, and the `clamav` service can be stopped.
 
 ## Reset all data
 

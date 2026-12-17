@@ -30,6 +30,8 @@ export interface FileStore {
   keep(received: Received, workspaceId: string): Promise<void>;
   /** Deletes a received file that won't be kept. */
   discard(received: Received): Promise<void>;
+  /** A received file's bytes, for the malware scanner (M7 PR 6c). */
+  readReceived(received: Received): Readable;
   /** The workspace's file with this hash, or null if there is none. */
   open(workspaceId: string, hash: string): Promise<ReadStream | null>;
   /**
@@ -116,6 +118,10 @@ export class DiskFiles implements FileStore {
 
   async discard(received: Received): Promise<void> {
     await rm(received.temp, { force: true });
+  }
+
+  readReceived(received: Received): Readable {
+    return createReadStream(received.temp);
   }
 
   async open(workspaceId: string, hash: string): Promise<ReadStream | null> {

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 import { jsonToYDoc } from "../index.ts";
-import { formatSize, insertFiles, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
+import { formatSize, insertFiles, MALWARE_FILE_TEXT, MALWARE_IMAGE_TEXT, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
 import { editingExtensions } from "./editing.ts";
 import { mountEditor } from "./mount.ts";
 import { filterSlashItems, runSlashItem, SLASH_ITEMS, slashState } from "./slash.ts";
@@ -276,5 +276,111 @@ describe("edge cases", () => {
       return true;
     });
     expect(document.querySelector(".file-name")!.textContent).toBe("renamed.pdf");
+  });
+});
+
+/** Attachments the server found malware in (M7 PR 6c): the views ask the source, and say so instead of the file. */
+const asked: string[] = [];
+const stating = (malware: boolean | "fail", url: AttachmentSource["url"] = (id) => `/a/${id}`): AttachmentSource => ({
+  url,
+  state: async (id) => {
+    asked.push(id);
+    if (malware === "fail") throw new Error("offline");
+    return { malware };
+  },
+});
+
+describe("positive, malware (M7 PR 6c)", () => {
+  it("says an image that fails to load was found to hold malware, when the source says so", async () => {
+    asked.length = 0;
+    mount([image({ attachmentId: "a_img0000000000000101", alt: "chart" })], stating(true));
+    const figure = document.querySelector<HTMLElement>('[data-type="image"]')!;
+    // Nothing is asked while the image loads.
+    expect(asked).toEqual([]);
+    figure.querySelector("img")!.dispatchEvent(new Event("error"));
+    await tick();
+    expect(asked).toEqual(["a_img0000000000000101"]);
+    expect(figure.dataset["malware"]).toBe("true");
+    expect(figure.textContent).toBe(MALWARE_IMAGE_TEXT);
+  });
+
+  it("asks about a file at once, and takes away its download link when it holds malware", async () => {
+    asked.length = 0;
+    mount([file({ attachmentId: "a_file00000000000102" })], stating(true));
+    await tick();
+    const block = document.querySelector<HTMLElement>('[data-type="file"]')!;
+    const a = block.querySelector("a.file-block")!;
+    expect(asked).toEqual(["a_file00000000000102"]);
+    expect(block.dataset["malware"]).toBe("true");
+    expect(a.getAttribute("href")).toBeNull();
+    expect(a.hasAttribute("download")).toBe(false);
+    expect(a.querySelector(".file-malware")!.textContent).toBe(MALWARE_FILE_TEXT);
+    expect(a.querySelector(".file-name")!.textContent).toBe("notes.pdf");
+  });
+
+  it("shows a clean file as before, and an image that fails without malware as unavailable", async () => {
+    mount([file({ attachmentId: "a_file00000000000103" }), image({ id: "b_i2", attachmentId: "a_img0000000000000104", alt: "x" })], stating(false));
+    await tick();
+    const block = document.querySelector<HTMLElement>('[data-type="file"]')!;
+    expect(block.dataset["malware"]).toBeUndefined();
+    expect(block.querySelector("a")!.getAttribute("href")).toBe("/a/a_file00000000000103");
+    const figure = document.querySelector<HTMLElement>('[data-type="image"]')!;
+    figure.querySelector("img")!.dispatchEvent(new Event("error"));
+    await tick();
+    expect(figure.dataset["malware"]).toBeUndefined();
+    expect(figure.textContent).toBe("Image unavailable: x");
+  });
+});
+
+describe("negative, malware (M7 PR 6c)", () => {
+  it("says nothing more when the source can't tell, or has no way to ask", async () => {
+    mount([file({ attachmentId: "a_file00000000000105" }), image({ id: "b_i3", attachmentId: "a_img0000000000000106", alt: "y" })], stating("fail", () => Promise.reject(new Error("403"))));
+    await tick();
+    await tick();
+    expect(document.querySelector<HTMLElement>('[data-type="file"]')!.dataset["malware"]).toBeUndefined();
+    expect(document.querySelector<HTMLElement>('[data-type="image"]')!.textContent).toBe("Image unavailable: y");
+    document.body.innerHTML = "";
+    mount([file({ id: "b_f9", attachmentId: "a_file00000000000107" })], { url: (id) => `/a/${id}` });
+    await tick();
+    expect(document.querySelector<HTMLElement>('[data-type="file"]')!.dataset["malware"]).toBeUndefined();
+  });
+
+  it("doesn't ask about an image from the web, which isn't an attachment", async () => {
+    asked.length = 0;
+    mount([image({ url: "https://example.test/x.png" })], stating(true));
+    document.querySelector("img")!.dispatchEvent(new Event("error"));
+    await tick();
+    expect(asked).toEqual([]);
+    expect(document.querySelector<HTMLElement>('[data-type="image"]')!.dataset["malware"]).toBeUndefined();
+  });
+});
+
+describe("edge cases, malware (M7 PR 6c)", () => {
+  it("keeps a file found infected without its link when its URL arrives after the answer", async () => {
+    let giveUrl: (u: string) => void = () => {};
+    const source: AttachmentSource = { url: () => new Promise((r) => (giveUrl = r)), state: async () => ({ malware: true }) };
+    mount([file({ attachmentId: "a_file00000000000110" })], source);
+    await tick();
+    giveUrl("blob:late");
+    await tick();
+    const block = document.querySelector<HTMLElement>('[data-type="file"]')!;
+    expect(block.dataset["malware"]).toBe("true");
+    expect(block.querySelector("a")!.getAttribute("href")).toBeNull();
+  });
+
+  it("ignores an answer that arrives after the block has changed to another file", async () => {
+    let answer: (v: { malware: boolean }) => void = () => {};
+    const source: AttachmentSource = { url: (id) => `/a/${id}`, state: () => new Promise((r) => (answer = r)) };
+    const editor = mount([file({ attachmentId: "a_file00000000000108" })], source);
+    const first = answer;
+    editor.commands.command(({ tr }) => {
+      tr.setNodeMarkup(0, undefined, { ...editor.state.doc.firstChild!.attrs, attachmentId: "a_file00000000000109", name: "other.pdf" });
+      return true;
+    });
+    first({ malware: true });
+    await tick();
+    const block = document.querySelector<HTMLElement>('[data-type="file"]')!;
+    expect(block.dataset["malware"]).toBeUndefined();
+    expect(block.querySelector("a")!.getAttribute("href")).toBe("/a/a_file00000000000109");
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachmentUrl, linkAttachments, MAX_ATTACHMENT_BYTES, memberAttachments, OFFLINE_TEXT, TOO_LARGE_TEXT } from "./source.ts";
+import { attachmentUrl, linkAttachments, MAX_ATTACHMENT_BYTES, memberAttachments, OFFLINE_TEXT, refusal, SCANNER_DOWN_TEXT, SCANNING_BUSY_TEXT, TOO_LARGE_TEXT } from "./source.ts";
 
 /** Where the app reads and stores attachments (M4 PR 1; decision 0060): members by cookie, link viewers by token. */
 
@@ -74,6 +74,11 @@ describe("negative", () => {
       [404, { error: "page not found" }, /isn't available/],
       [401, {}, /Sign in again/],
       [503, { error: "x" }, /isn't set up to store files/],
+      [503, { error: "file uploads aren't set up on this server" }, /isn't set up to store files/],
+      [503, { error: "files can't be checked for malware right now; try again in a minute" }, /can't be checked for malware right now, so none can be added/],
+      [422, { error: "this file holds malware (Win.Test.EICAR_HDB-1), so it wasn't added" }, /^This file holds malware \(Win\.Test\.EICAR_HDB-1\), so it wasn't added\.$/],
+      [422, { error: "something else" }, /answered 422/],
+      [429, { error: "you have files being checked already" }, /still being checked/],
       [500, "oops", /answered 500/],
       [200, stored, /answered 200/],
       [201, { id: "a_x" }, /answered 201/],
@@ -163,5 +168,49 @@ describe("edge cases", () => {
     release();
     await expect(pending).rejects.toThrow("closed");
     expect(made.live.size).toBe(0);
+  });
+});
+
+/** Whether a file holds malware (M7 PR 6c), asked by members with their cookie and by link viewers with the token. */
+describe("positive, malware state (M7 PR 6c)", () => {
+  it("asks a member's state with their cookie, and a link viewer's with the token", async () => {
+    const m = fake(() => json(200, { malware: true }));
+    expect(await memberAttachments("p", { fetcher: m.fetcher }).state!("a_x0000000000000000001")).toEqual({ malware: true });
+    expect(m.calls[0]).toMatchObject({ url: "/api/attachments/a_x0000000000000000001/state", init: { credentials: "same-origin" } });
+    const l = fake(() => json(200, { malware: false }));
+    expect(await linkAttachments(async () => "tok", { fetcher: l.fetcher }).state!("a_y0000000000000000002")).toEqual({ malware: false });
+    expect(l.calls[0]!.url).toBe("/api/attachments/a_y0000000000000000002/state");
+    expect(l.calls[0]!.init).toMatchObject({ credentials: "omit", headers: { authorization: "Bearer tok" } });
+  });
+});
+
+describe("negative, malware state (M7 PR 6c)", () => {
+  it("asks once more with a new token when a link viewer's is refused, as a file's bytes do", async () => {
+    let refused = 0;
+    const tokens = Object.assign(async () => (refused === 0 ? "old" : "new"), { refused: () => void refused++ });
+    const { calls, fetcher } = fake((call) => ((call.init.headers as Record<string, string>)["authorization"] === "Bearer old" ? json(401, { error: "expired" }) : json(200, { malware: true })));
+    expect(await linkAttachments(tokens, { fetcher }).state!("a_x0000000000000000001")).toEqual({ malware: true });
+    expect([calls.length, refused]).toEqual([2, 1]);
+  });
+
+  it("fails on a refusal or an unclear answer, so the view says nothing more", async () => {
+    for (const [status, body] of [[404, { error: "not found" }], [200, {}], [200, { malware: "yes" }]] as const) {
+      const { fetcher } = fake(() => json(status, body));
+      await expect(memberAttachments("p", { fetcher }).state!("a_x0000000000000000001"), `${status} ${JSON.stringify(body)}`).rejects.toThrow();
+    }
+    await expect(linkAttachments(async () => "", { fetcher: fake(() => json(200, { malware: true })).fetcher }).state!("a_x0000000000000000001")).rejects.toThrow("stopped working");
+  });
+});
+
+describe("edge cases, malware state (M7 PR 6c)", () => {
+  it("tells the two 503s apart by the server's words, and keeps the other refusals' texts", () => {
+    expect(refusal(503, undefined)).toBe("This server isn't set up to store files.");
+    expect(refusal(503, "Files can't be checked for MALWARE")).toBe(SCANNER_DOWN_TEXT);
+    expect(refusal(429, "you have files being checked already; try again in a moment")).toBe(SCANNING_BUSY_TEXT);
+    // Another limit's 429 isn't the scanner's.
+    expect(refusal(429, "too many requests")).toBe("The file couldn't be stored (the server answered 429).");
+    expect(refusal(429, undefined)).toBe("The file couldn't be stored (the server answered 429).");
+    expect(refusal(422, undefined)).toBe("The file couldn't be stored (the server answered 422).");
+    expect(refusal(422, "malware")).toBe("Malware.");
   });
 });

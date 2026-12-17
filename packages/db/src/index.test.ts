@@ -51,6 +51,7 @@ describe("positive", () => {
       "database_text_due",
       "database_view",
       "favorite",
+      "file_scan",
       "formula_definition",
       "formula_graph_status",
       "guest_comment",

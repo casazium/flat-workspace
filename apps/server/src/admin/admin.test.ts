@@ -177,3 +177,31 @@ describe("edge cases", () => {
     expect(await run("sign-out", "--all")).toEqual({ code: 0, lines: ["ended 0 sessions of 0 accounts"] });
   });
 });
+
+describe("positive, admin rescan (M7 PR 6c)", () => {
+  it("marks every file's verdict due for tonight's malware rescan, as after a restore", async () => {
+    await ensureWorkspace(pool, "w_admin_rescan", "Rescan");
+    for (const c of ["a", "b"]) {
+      await pool.query("INSERT INTO app.file_scan (workspace_id, content_hash, verdict, scanned_at) VALUES ('w_admin_rescan', $1, 'clean', now())", [c.repeat(64)]);
+    }
+    expect(await run("rescan")).toEqual({ code: 0, lines: ["2 files marked for the malware rescan; tonight's run takes files never scanned first, then these"] });
+    const { rows } = await pool.query<{ at: Date }>("SELECT scanned_at AS at FROM app.file_scan WHERE workspace_id = 'w_admin_rescan'");
+    expect(rows.map((r) => r.at.getTime())).toEqual([0, 0]);
+  });
+});
+
+describe("negative, admin rescan (M7 PR 6c)", () => {
+  it("prints the usage when given arguments", async () => {
+    expect(await run("rescan", "w_admin_rescan")).toEqual({ code: 2, lines: [USAGE] });
+  });
+});
+
+describe("edge cases, admin rescan (M7 PR 6c)", () => {
+  it("marks nothing, and says so, with no verdicts; and running it twice marks the same files", async () => {
+    await pool.query("DELETE FROM app.file_scan");
+    expect((await run("rescan")).lines).toEqual(["0 files marked for the malware rescan; tonight's run takes files never scanned first, then these"]);
+    await pool.query("INSERT INTO app.file_scan (workspace_id, content_hash, verdict, scanned_at) VALUES ('w_admin_rescan', $1, 'clean', now())", ["c".repeat(64)]);
+    expect((await run("rescan")).lines[0]).toMatch(/^1 file marked/);
+    expect((await run("rescan")).lines[0]).toMatch(/^1 file marked/);
+  });
+});

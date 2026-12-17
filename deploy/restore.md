@@ -96,6 +96,7 @@ docker compose up -d powersync-setup powersync powersync-compact
 2. In the `server` container:
    - `node apps/server/src/admin/bin.ts check-files` lists attachments whose file is missing and files nothing names. A few files uploaded after the chosen moment are expected among the unused; the sweep deletes them a week from now. Missing files mean the attachments' snapshot is older than the database.
    - `node apps/server/src/admin/bin.ts backups`.
+   - `node apps/server/src/admin/bin.ts rescan` marks every file's malware verdict due, so the nightly rescan checks them all again: a file the restored database calls clean may have been found infected after the chosen moment ([decision 0097](../docs/decisions/0097-malware-scanning.md)).
 3. Compare the counts with those written down. Sign in, open a page with history and an image, and a database with rows.
 4. On a new VM, set `BACKUP_MODE=on` (or remove it) once the old VM can't write to the bucket again, and redeploy.
 5. On the same VM or a new one, take a full backup at once, as the restored database is on a new timeline: `docker compose exec -u postgres postgres pg-backups.sh full`.

@@ -4,6 +4,7 @@ import type { ReadStream } from "node:fs";
 import type { Readable } from "node:stream";
 import type pg from "pg";
 import { storageQuota } from "../plans/plans.ts";
+import { Malware, recordVerdict, ScannerDown, SCANNING_OFF, TooManyScans, type Scanning } from "../scan/scanning.ts";
 import type { FileStore } from "./files.ts";
 import { mediaTypeOf, safeName, type MediaType } from "./kind.ts";
 
@@ -45,12 +46,45 @@ async function editablePage(pool: pg.Pool, userId: string, pageId: string): Prom
   return page.rows[0]!.workspace_id;
 }
 
-export type UploadOptions = { userId: string; pageId: string; name: string | undefined; body: Readable; maxBytes: number; quotaBytes: number };
+export type UploadOptions = {
+  userId: string;
+  pageId: string;
+  name: string | undefined;
+  body: Readable;
+  maxBytes: number;
+  quotaBytes: number;
+  /** The malware check (M7 PR 6c); off when not given. */
+  scanning?: Scanning;
+  /** Told of each file refused for malware, for the log: never the file's name or bytes. */
+  found?: (finding: { workspaceId: string; hash: string; signature: string; userId: string }) => void;
+};
 
-/** Stores an upload and records it, or refuses it and keeps nothing. Access is checked before the body is read. */
-export async function saveAttachment(pool: pg.Pool, files: FileStore, { userId, pageId, name, body, maxBytes, quotaBytes }: UploadOptions): Promise<Saved> {
-  await editablePage(pool, userId, pageId);
+/**
+ * Stores an upload and records it, or refuses it and keeps nothing. Access is checked before the body is read. The
+ * file is checked for malware once it's here, before a database connection is taken (M7 PR 6c): a file with malware is
+ * refused with 422, and while the scanner can't check files, every upload is refused with 503.
+ */
+export async function saveAttachment(
+  pool: pg.Pool,
+  files: FileStore,
+  { userId, pageId, name, body, maxBytes, quotaBytes, scanning = SCANNING_OFF, found }: UploadOptions,
+): Promise<Saved> {
+  const workspaceBefore = await editablePage(pool, userId, pageId);
   const received = await files.receive(body, maxBytes);
+  let checked: { engine: string | null } | null;
+  const scannedAt = new Date();
+  try {
+    checked = await scanning.check(() => files.readReceived(received), userId);
+  } catch (error) {
+    await files.discard(received);
+    if (error instanceof Malware) {
+      found?.({ workspaceId: workspaceBefore, hash: received.hash, signature: error.signature, userId });
+      throw new AttachmentError(422, `this file holds malware (${error.signature}), so it wasn't added`);
+    }
+    if (error instanceof ScannerDown) throw new AttachmentError(503, error.message);
+    if (error instanceof TooManyScans) throw new AttachmentError(429, error.message);
+    throw error;
+  }
   const client = await pool.connect();
   let kept = false;
   try {
@@ -78,6 +112,7 @@ export async function saveAttachment(pool: pg.Pool, files: FileStore, { userId, 
       "INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
       [saved.id, workspaceId, pageId, received.hash, saved.size, saved.mediaType, saved.name, userId],
     );
+    if (checked !== null) await recordVerdict(client, workspaceId, received.hash, { kind: "clean" }, checked.engine, scannedAt);
     await client.query("COMMIT");
     return saved;
   } catch (error) {
@@ -94,12 +129,20 @@ export type Reader = { kind: "user"; userId: string } | { kind: "link"; linkId: 
 
 /**
  * The attachment and its bytes, if the reader may read its page. A missing attachment, a missing file and one the
- * reader may not read all get the same 404, so the answer says nothing about what exists.
+ * reader may not read all get the same 404, so the answer says nothing about what exists. `malware` says the scanner
+ * found malware in it (M7 PR 6c): the caller refuses it before anything else, an ETag's 304 included.
  */
-export async function readAttachment(pool: pg.Pool, files: FileStore, reader: Reader, id: string): Promise<{ attachment: Attachment; open: () => Promise<ReadStream> }> {
+export async function readAttachment(
+  pool: pg.Pool,
+  files: FileStore,
+  reader: Reader,
+  id: string,
+): Promise<{ attachment: Attachment; malware: boolean; open: () => Promise<ReadStream> }> {
   if (!ATTACHMENT_ID.test(id)) throw NOT_FOUND();
-  const found = await pool.query<{ workspace_id: string; page_id: string; content_hash: string; size: string; media_type: MediaType; name: string }>(
-    "SELECT workspace_id, page_id, content_hash, size, media_type, name FROM app.attachment WHERE id = $1",
+  const found = await pool.query<{ workspace_id: string; page_id: string; content_hash: string; size: string; media_type: MediaType; name: string; infected: boolean }>(
+    `SELECT a.workspace_id, a.page_id, a.content_hash, a.size, a.media_type, a.name, coalesce(s.verdict = 'infected', false) AS infected
+     FROM app.attachment a LEFT JOIN app.file_scan s ON s.workspace_id = a.workspace_id AND s.content_hash = a.content_hash
+     WHERE a.id = $1`,
     [id],
   );
   const row = found.rows[0];
@@ -109,6 +152,7 @@ export async function readAttachment(pool: pg.Pool, files: FileStore, reader: Re
   const attachment: Attachment = { id, workspaceId: row.workspace_id, pageId: row.page_id, hash: row.content_hash, size: Number(row.size), mediaType: row.media_type, name: row.name };
   return {
     attachment,
+    malware: row.infected,
     open: async () => {
       const stream = await files.open(row.workspace_id, row.content_hash);
       if (stream === null) throw NOT_FOUND();
@@ -159,6 +203,8 @@ export async function fileDeletable(
       return false;
     }
     await client.query("DELETE FROM app.attachment_unused WHERE workspace_id = $1 AND content_hash = $2", [workspaceId, hash]);
+    // Its scan goes with it (M7 PR 6c): the same bytes added again are scanned again.
+    await client.query("DELETE FROM app.file_scan WHERE workspace_id = $1 AND content_hash = $2", [workspaceId, hash]);
     // Still under the lock: if removing fails, the record stays and the next sweep tries again.
     await options.remove?.();
     await client.query("COMMIT");

@@ -295,6 +295,7 @@ describe("positive", () => {
       ok: true,
       database: "up",
       powersync: { buckets: 1, operations: 10, liveRows: 4, opsPerRow: 2.5, stuck: 0, fragmentedBuckets: 0, measuredAt: "2026-12-08T04:00:00.000Z" },
+      malwareScanner: { scanner: "off", signaturesDays: null },
     });
     expect(response.body).not.toContain("secret-name");
     await server.close();
@@ -401,7 +402,7 @@ describe("negative", () => {
     const server = buildApp({ pool: dead, tokenSecret: DEV_SECRET, production: false });
     const response = await server.inject({ method: "GET", url: "/api/health" });
     expect(response.statusCode).toBe(503);
-    expect(response.json()).toEqual({ ok: false, database: "down", powersync: null });
+    expect(response.json()).toEqual({ ok: false, database: "down", powersync: null, malwareScanner: { scanner: "off", signaturesDays: null } });
     await server.close();
 
     const { timer, scheduled } = recordingTimer();

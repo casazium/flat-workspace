@@ -24,7 +24,26 @@ export type AttachmentSource = {
   upload?: (file: File) => Promise<StoredFile>;
   /** Told why an upload failed, to show it. */
   onError?: (message: string, file: File) => void;
+  /**
+   * Whether the server found malware in an attachment (M7 PR 6c), so the page can say why it isn't shown: the refusal
+   * itself can't be read from an image or a download link. Absent, or failing, says nothing.
+   */
+  state?: (id: string) => Promise<{ malware: boolean }>;
 };
+
+export const MALWARE_IMAGE_TEXT = "This image was found to hold malware, so it isn't shown.";
+export const MALWARE_FILE_TEXT = "Found to hold malware: it can't be downloaded.";
+
+/** Calls `found` if the source says the attachment holds malware and the view still shows it. */
+function checkMalware(source: AttachmentSource, id: string, current: () => boolean, found: () => void): void {
+  if (source.state === undefined) return;
+  source.state(id).then(
+    (s) => {
+      if (s.malware && current()) found();
+    },
+    () => {},
+  );
+}
 
 export const NO_SOURCE: AttachmentSource = { url: () => "" };
 
@@ -99,6 +118,7 @@ export function imageView(initial: PMNode, source: AttachmentSource = NO_SOURCE)
     delete dom.dataset["url"];
     delete dom.dataset["attachment"];
     delete dom.dataset["missing"];
+    delete dom.dataset["malware"];
     const img = document.createElement("img");
     img.alt = alt;
     img.loading = "lazy";
@@ -111,6 +131,11 @@ export function imageView(initial: PMNode, source: AttachmentSource = NO_SOURCE)
       note.className = "image-missing";
       note.textContent = alt === "" ? "Image unavailable" : `Image unavailable: ${alt}`;
       dom.replaceChildren(note);
+      if (attachment !== null)
+        checkMalware(source, attachment, () => shown === key, () => {
+          dom.dataset["malware"] = "true";
+          note.textContent = MALWARE_IMAGE_TEXT;
+        });
     };
     img.addEventListener("error", () => {
       if (shown === key) missing();
@@ -159,6 +184,8 @@ export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE):
     if (key === shown) return;
     shown = key;
     dom.dataset["attachment"] = id;
+    delete dom.dataset["missing"];
+    delete dom.dataset["malware"];
     const a = document.createElement("a");
     a.className = "file-block";
     a.download = name;
@@ -174,13 +201,28 @@ export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE):
       a.append(bytes);
     }
     dom.replaceChildren(a);
+    let infected = false;
     resolve(
       source,
       id,
       () => shown === key,
-      (href) => (a.href = href),
+      // Never given back to a file found infected, whichever answer comes first.
+      (href) => {
+        if (!infected) a.href = href;
+      },
       () => (dom.dataset["missing"] = "true"),
     );
+    // Asked at once, as a failed download isn't something the page can see.
+    checkMalware(source, id, () => shown === key, () => {
+      infected = true;
+      dom.dataset["malware"] = "true";
+      a.removeAttribute("href");
+      a.removeAttribute("download");
+      const note = document.createElement("span");
+      note.className = "file-malware";
+      note.textContent = MALWARE_FILE_TEXT;
+      a.append(note);
+    });
   };
   render();
   return {

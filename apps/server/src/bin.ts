@@ -9,6 +9,9 @@ import { buildApp } from "./app.ts";
 import { BACKUP_RUN_KEEP_DAYS, pruneBackupRuns, watchBackups } from "./backups/watch.ts";
 import { fileDeletable, MAX_ATTACHMENT_BYTES, UNUSED_KEEP_DAYS } from "./attachments/attachments.ts";
 import { DiskFiles } from "./attachments/files.ts";
+import { clamd } from "./scan/clamd.ts";
+import { startRescan } from "./scan/rescan.ts";
+import { PROBE_TIMEOUT_MS, scanning, SCANNING_OFF } from "./scan/scanning.ts";
 import { requestCompaction, startStorageJobs } from "./compaction.ts";
 import { readConfig } from "./config.ts";
 import { RawFiles } from "./imports/raw.ts";
@@ -55,6 +58,19 @@ if (storageJobs === null) console.log("server: PowerSync's storage isn't measure
 // Attachments' bytes (M4 PR 1), on the deployment's volume.
 const files = new DiskFiles(config.attachmentsDir);
 if (!config.production) console.log(`server: attachments are kept in ${config.attachmentsDir}`);
+// Files are checked for malware by clamd in its own container (M7 PR 6c; decision 0097), reached only over its socket.
+const scanner = config.clamd === null ? null : clamd(config.clamd);
+const scanLog = {
+  info: (m: string) => console.log(`server: ${m}`),
+  warn: (m: string) => console.warn(`server: ${m}`),
+  error: (m: string, e?: unknown) => console.error(`server: ${m}`, e ?? ""),
+};
+// Probes have a client of their own with a short timeout, so a hung clamd shows as down within seconds.
+const prober = config.clamd === null ? null : clamd({ ...config.clamd, timeoutMs: PROBE_TIMEOUT_MS });
+const malware = scanner === null || prober === null ? SCANNING_OFF : scanning(scanner, { log: scanLog, prober });
+if (scanner === null) console.warn("server: files aren't checked for malware (MALWARE_SCAN=off, or no CLAMD_ADDRESS)");
+malware.start();
+const stopRescan = scanner === null ? async () => {} : startRescan(pool, files, scanner, { log: scanLog });
 // Import jobs (M4 PR 2): uploads beside the attachments, on the same volume, run in this process.
 // Page bodies are replaced through apps/sync, as the person asking: by re-imports (decision 0063) and restores (0068).
 const bodies = syncBodies({ url: config.syncUrl, secret: config.tokenSecret });
@@ -66,6 +82,8 @@ const runner = new ImportRunner({
   quotaBytes: config.storageQuotaBytes,
   onRowsWritten: (rows) => storageJobs?.rowsWritten(rows),
   bodies,
+  scanning: malware,
+  found: (f) => console.warn(`server: an imported file holds malware (${f.signature}); left out (workspace ${f.workspaceId}, file ${f.hash}, import ${f.jobId})`),
   log: (message, error) => console.error(`server: ${message}`, error ?? ""),
 });
 if (config.ai.managedKey === null && !config.ai.standin) console.log("server: managed AI is off (no AI_ANTHROPIC_KEY)");
@@ -123,6 +141,7 @@ const app = buildApp({
   billing: stripe === null || billing === null ? null : { stripe, billing },
   linkPreviews: { enabled: config.linkPreviews },
   ai: { config: config.ai },
+  scanning: malware,
 });
 await app.listen({ host: config.host, port: config.port });
 // Jobs a stopped server left reading or writing are taken up again.
@@ -254,6 +273,9 @@ const shutdown = async (signal: string) => {
   clearInterval(pruning);
   clearInterval(aiSweep);
   storageJobs?.stop();
+  malware.stop();
+  // A rescan running stops after the file it is checking, and lets its database connection go.
+  await stopRescan();
   await backupWatch?.stop();
   await runner.stop();
   await Promise.all([...notifiers.map((n) => n.stop()), indexer.stop()]);
