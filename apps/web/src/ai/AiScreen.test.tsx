@@ -19,6 +19,10 @@ const BASE: AiSettings = {
   monthlyCapMicros: null,
   personCapMicros: null,
   serverCapMicros: 10_000_000,
+  billed: false,
+  paymentFailing: false,
+  paidDefaultMicros: 50_000_000,
+  paidMaxMicros: 500_000_000,
   managedAvailable: true,
   managedOnPlan: true,
   ownKeysAvailable: true,
@@ -143,6 +147,34 @@ describe("positive", () => {
     expect(calls).toEqual(['save {"monthlyCapMicros":25500000,"personCapMicros":3000000}']);
     fireEvent.click(screen.getByRole("button", { name: "Download as CSV" }));
     await waitFor(() => expect(calls.slice(-2)).toEqual(["csv 2026-12", 'download ai-usage-2026-12.csv "a,b\\n"']));
+  });
+});
+
+describe("positive, paid AI (M7 PR 3)", () => {
+  it("tells a paying workspace's admins that managed AI is billed, up to what limit, and the most it can be", async () => {
+    setup({ ...BASE, billed: true, serverCapMicros: 50_000_000 });
+    expect((await screen.findByText(/billed to this workspace/)).textContent).toBe(
+      "Managed AI is billed to this workspace at cost plus 10%, up to $50.00 a month: the workspace limit above, or $50.00 without one. The most it can be is $500.00; write to us for more.",
+    );
+    expect(screen.queryByText(/This server allows managed AI at most/)).toBeNull();
+  });
+});
+
+describe("negative, paid AI", () => {
+  it("says nothing about billing to a workspace we pay for, or one on its own key", async () => {
+    setup(BASE);
+    expect(await screen.findByText("This server allows managed AI at most $10.00 a month for a workspace.")).toBeTruthy();
+    expect(screen.queryByText(/billed to this workspace/)).toBeNull();
+  });
+});
+
+describe("edge cases, paid AI", () => {
+  it("shows the limit in force when a payment is failing, below what the admins set", async () => {
+    setup({ ...BASE, billed: true, paymentFailing: true, monthlyCapMicros: 200_000_000, serverCapMicros: 50_000_000 });
+    expect((await screen.findByText(/last payment failed/)).textContent).toBe(
+      "The workspace's last payment failed, so managed AI is held to $50.00 a month until it is paid, whatever the limit above says. Owners can update the card under Billing.",
+    );
+    expect(screen.queryByText(/billed to this workspace/)).toBeNull();
   });
 });
 

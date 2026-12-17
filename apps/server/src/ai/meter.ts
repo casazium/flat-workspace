@@ -33,25 +33,37 @@ export function monthOf(at: Date): string {
   return `${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, "0")}-01`;
 }
 
+/**
+ * Who pays for a request (M7 PR 3; decision 0090): a workspace paying through Stripe (`customer`, billed at cost plus
+ * 10% on its invoice), us (`us`: comped workspaces, and plans set by hand), or nobody we know of (`none`: the
+ * workspace's own key or endpoint). Settled when the request is reserved.
+ */
+export type Payer = "none" | "us" | "customer";
+
 export type ReserveInput = {
   readonly workspaceId: string;
   readonly userId: string;
   readonly feature: Feature;
   readonly mode: Mode;
   readonly model: string;
+  /** Who pays: `none` for own keys and endpoints, which isn't managed AI. Defaults to `us` for managed, `none` otherwise. */
+  readonly payer?: Payer;
   /** What counts against caps if the request costs its worst case. */
   readonly reservedMicros: number;
   /** The admins' monthly limit for the workspace, counting every mode, or null for none. */
   readonly capMicros: number | null;
   /**
-   * The server's monthly limit for a workspace's managed AI (AI_WORKSPACE_MONTHLY_CAP), counting managed requests only:
-   * what a workspace spent on its own key never used up what the server pays for. Null, or left out, for none.
+   * The server's monthly limit for a workspace's managed AI, counting only the month's requests with the same payer:
+   * AI_WORKSPACE_MONTHLY_CAP for what we pay for, the paid cap for what the workspace is billed. What a workspace spent
+   * on its own key never used up either. Null, or left out, for none.
    */
   readonly serverCapMicros?: number | null;
   /** Each person's monthly limit in the workspace, or null for none. */
   readonly personCapMicros: number | null;
   /** Every workspace together, this month, or null for none; only managed AI counts towards it. */
   readonly budgetMicros: number | null;
+  /** What we pay for, every workspace together, this month (AI_COMP_MONTHLY_BUDGET), or null, or left out, for none. */
+  readonly compBudgetMicros?: number | null;
   /**
    * What one person may spend on managed AI in a UTC day, across their workspaces (question 7: $5), or null, or left
    * out, for none. Counted like the other limits, reservations included, so it holds before the money is spent.
@@ -63,7 +75,7 @@ export type ReserveInput = {
 const lockKey = (kind: string, id: string) => `ai-${kind}:${id}`;
 
 /** Charges every reservation older than ten minutes, in the workspace or everywhere. Charged, never released. */
-async function chargeStale(client: pg.PoolClient | pg.Pool, now: Date, workspaceId: string | null): Promise<number> {
+export async function chargeStale(client: pg.PoolClient | pg.Pool, now: Date, workspaceId: string | null): Promise<number> {
   const { rowCount } = await client.query(
     `UPDATE app.ai_usage SET state = 'charged', charged_micros = reserved_micros, settled_at = $1
       WHERE state = 'reserved' AND started_at < $1::timestamptz - make_interval(mins => $2) AND ($3::text IS NULL OR workspace_id = $3)`,
@@ -75,6 +87,8 @@ async function chargeStale(client: pg.PoolClient | pg.Pool, now: Date, workspace
 /** Reserves a request, or throws AiRefusal saying which limit it would pass. Returns the usage row's id. */
 export async function reserve(pool: pg.Pool, input: ReserveInput): Promise<string> {
   const month = monthOf(input.now);
+  const payer: Payer = input.payer ?? (input.mode === "managed" ? "us" : "none");
+  if ((input.mode === "managed") !== (payer !== "none")) throw new Error(`a ${input.mode} request can't be paid for by ${payer}`);
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
@@ -86,17 +100,17 @@ export async function reserve(pool: pg.Pool, input: ReserveInput): Promise<strin
     if (recent.rows[0]!.n >= PER_MINUTE) throw new AiRefusal(429, "rate", `at most ${PER_MINUTE} AI requests a minute: try again in a moment`);
     const spent = await client.query<{ workspace: string; managed: string; person: string }>(
       `SELECT coalesce(sum(coalesce(charged_micros, reserved_micros)), 0)::text AS workspace,
-              coalesce(sum(coalesce(charged_micros, reserved_micros)) FILTER (WHERE mode = 'managed'), 0)::text AS managed,
+              coalesce(sum(coalesce(charged_micros, reserved_micros)) FILTER (WHERE payer = $4), 0)::text AS managed,
               coalesce(sum(coalesce(charged_micros, reserved_micros)) FILTER (WHERE user_id = $3), 0)::text AS person
          FROM app.ai_usage WHERE workspace_id = $1 AND month = $2`,
-      [input.workspaceId, month, input.userId],
+      [input.workspaceId, month, input.userId, payer],
     );
     const workspaceSpent = Number(spent.rows[0]!.workspace);
     const managedSpent = Number(spent.rows[0]!.managed);
     const personSpent = Number(spent.rows[0]!.person);
     const serverCap = input.serverCapMicros ?? null;
     if (input.capMicros !== null && workspaceSpent + input.reservedMicros > input.capMicros) throw new AiRefusal(429, "cap", "this workspace has reached its AI limit for the month");
-    if (serverCap !== null && managedSpent + input.reservedMicros > serverCap) throw new AiRefusal(429, "cap", "this workspace has reached its AI limit for the month");
+    if (serverCap !== null && payer !== "none" && managedSpent + input.reservedMicros > serverCap) throw new AiRefusal(429, "cap", "this workspace has reached its AI limit for the month");
     if (input.personCapMicros !== null && personSpent + input.reservedMicros > input.personCapMicros) throw new AiRefusal(429, "person-cap", "you have reached your AI limit in this workspace for the month");
     const dayCap = input.personDayMicros ?? null;
     if (input.mode === "managed" && dayCap !== null) {
@@ -111,19 +125,25 @@ export async function reserve(pool: pg.Pool, input: ReserveInput): Promise<strin
     }
     if (input.mode === "managed") {
       if (input.budgetMicros !== null && input.reservedMicros > input.budgetMicros) throw new AiRefusal(503, "budget", "AI is busy on this server: try again later");
-      const total = await client.query(
-        `INSERT INTO app.ai_month_total (month, micros) VALUES ($1, $2)
-           ON CONFLICT (month) DO UPDATE SET micros = app.ai_month_total.micros + EXCLUDED.micros
-           WHERE $3::bigint IS NULL OR app.ai_month_total.micros + EXCLUDED.micros <= $3::bigint
-         RETURNING micros`,
-        [month, input.reservedMicros, input.budgetMicros],
-      );
-      if (total.rowCount === 0) throw new AiRefusal(503, "budget", "AI is busy on this server: try again later");
+      const pools: [string, number | null][] = [["all", input.budgetMicros]];
+      // What we pay for has a budget of its own, so the partners we pay for can't use up what paying workspaces need.
+      if (payer === "us") pools.push(["us", input.compBudgetMicros ?? null]);
+      for (const [name, limit] of pools) {
+        if (limit !== null && input.reservedMicros > limit) throw new AiRefusal(503, "budget", "AI is busy on this server: try again later");
+        const total = await client.query(
+          `INSERT INTO app.ai_month_total (month, pool, micros) VALUES ($1, $4, $2)
+             ON CONFLICT (month, pool) DO UPDATE SET micros = app.ai_month_total.micros + EXCLUDED.micros
+             WHERE $3::bigint IS NULL OR app.ai_month_total.micros + EXCLUDED.micros <= $3::bigint
+           RETURNING micros`,
+          [month, input.reservedMicros, limit, name],
+        );
+        if (total.rowCount === 0) throw new AiRefusal(503, "budget", "AI is busy on this server: try again later");
+      }
     }
     const { rows } = await client.query<{ id: string }>(
-      `INSERT INTO app.ai_usage (workspace_id, user_id, started_at, month, feature, mode, model, reserved_micros)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id::text`,
-      [input.workspaceId, input.userId, input.now, month, input.feature, input.mode, input.model, input.reservedMicros],
+      `INSERT INTO app.ai_usage (workspace_id, user_id, started_at, month, feature, mode, model, reserved_micros, payer)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id::text`,
+      [input.workspaceId, input.userId, input.now, month, input.feature, input.mode, input.model, input.reservedMicros, payer],
     );
     await client.query("COMMIT");
     return rows[0]!.id;
@@ -151,14 +171,21 @@ export async function settle(pool: pg.Pool, id: string, settlement: Settlement, 
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    const { rows } = await client.query<{ reserved: string; month: string; mode: string }>(
+    const { rows } = await client.query<{ reserved: string; month: string; mode: string; payer: Payer }>(
       `UPDATE app.ai_usage SET state = 'settled', charged_micros = $2, cost_micros = $3, usage = $4::jsonb, settled_at = $5
-        WHERE id = $1 AND state = 'reserved' RETURNING reserved_micros::text AS reserved, to_char(month, 'YYYY-MM-DD') AS month, mode`,
+        WHERE id = $1 AND state = 'reserved' RETURNING reserved_micros::text AS reserved, to_char(month, 'YYYY-MM-DD') AS month, mode, payer`,
       [id, settlement.chargedMicros, settlement.costMicros, JSON.stringify(settlement.usage), now],
     );
     const row = rows[0];
     if (row !== undefined && row.mode === "managed") {
-      await client.query("UPDATE app.ai_month_total SET micros = micros + $2 WHERE month = $1", [row.month, settlement.chargedMicros - Number(row.reserved)]);
+      const change = settlement.chargedMicros - Number(row.reserved);
+      // Its reservation made the rows; a total pruned or missing meanwhile starts again from this change.
+      for (const name of row.payer === "us" ? ["all", "us"] : ["all"]) {
+        await client.query(
+          "INSERT INTO app.ai_month_total (month, pool, micros) VALUES ($1, $3, greatest($2, 0)) ON CONFLICT (month, pool) DO UPDATE SET micros = app.ai_month_total.micros + $2",
+          [row.month, change, name],
+        );
+      }
     }
     await client.query("COMMIT");
     return row !== undefined;
@@ -182,10 +209,16 @@ export async function chargeReserved(pool: pg.Pool, id: string, now: Date, usage
   return (rowCount ?? 0) > 0;
 }
 
-/** The sweep, run every minute: stale reservations charged, rows older than 13 months deleted. */
+/**
+ * The sweep, run every minute: stale reservations charged, rows older than 13 months deleted, except a workspace's
+ * billed requests that haven't gone on an invoice yet.
+ */
 export async function sweep(pool: pg.Pool, now: Date): Promise<{ charged: number; deleted: number }> {
   const charged = await chargeStale(pool, now, null);
-  const { rowCount } = await pool.query("DELETE FROM app.ai_usage WHERE started_at < $1::timestamptz - make_interval(months => $2)", [now, KEEP_MONTHS]);
+  const { rowCount } = await pool.query(
+    "DELETE FROM app.ai_usage WHERE started_at < $1::timestamptz - make_interval(months => $2) AND (payer <> 'customer' OR billed_id IS NOT NULL)",
+    [now, KEEP_MONTHS],
+  );
   await pool.query("DELETE FROM app.ai_notice WHERE month < date_trunc('month', $1::timestamptz AT TIME ZONE 'UTC') - make_interval(months => $2)", [now, KEEP_MONTHS]);
   await pool.query("DELETE FROM app.ai_month_total WHERE month < date_trunc('month', $1::timestamptz AT TIME ZONE 'UTC') - make_interval(months => $2)", [now, KEEP_MONTHS]);
   return { charged, deleted: rowCount ?? 0 };
@@ -264,8 +297,10 @@ export type NoticeInput = {
   readonly now: Date;
   /** The admins' monthly limit, counting every mode, or null for none. */
   readonly capMicros: number | null;
-  /** The server's monthly limit for the workspace's managed AI, counting managed requests only, or null. */
+  /** The server's monthly limit for the workspace's managed AI, counting the month's requests of `payer` only, or null. */
   readonly serverCapMicros: number | null;
+  /** Whose requests the server's limit counts: `us` unless given. */
+  readonly payer?: Exclude<Payer, "none">;
   /** A request was just refused for the workspace's limit: it is reached, whatever the sums say. */
   readonly refused?: boolean;
 };
@@ -286,10 +321,10 @@ export async function noticeLimits(pool: pg.Pool, input: NoticeInput): Promise<8
   // it), so a burst of them neither crosses a level early nor makes a refusal look like the month's end.
   const { rows } = await pool.query<{ workspace: string; managed: string; running: boolean }>(
     `SELECT coalesce(sum(charged_micros) FILTER (WHERE state <> 'reserved'), 0)::text AS workspace,
-            coalesce(sum(charged_micros) FILTER (WHERE state <> 'reserved' AND mode = 'managed'), 0)::text AS managed,
+            coalesce(sum(charged_micros) FILTER (WHERE state <> 'reserved' AND payer = $3), 0)::text AS managed,
             bool_or(state = 'reserved') IS TRUE AS running
        FROM app.ai_usage WHERE workspace_id = $1 AND month = $2`,
-    [input.workspaceId, month],
+    [input.workspaceId, month, input.payer ?? "us"],
   );
   // Used, as a share of each limit; the nearer limit decides. A limit of nothing is used up by anything at all.
   const share = (spent: number, cap: number | null) => (cap === null ? 0 : cap === 0 ? (spent > 0 ? 1 : 0) : spent / cap);

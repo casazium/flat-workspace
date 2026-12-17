@@ -3,6 +3,10 @@ import type pg from "pg";
 import { isLive, planNotices, type ChangeBy } from "../plans/plans.ts";
 import { lockWorkspaces } from "../upload/store.ts";
 import type { StripeApi, Subscription } from "./api.ts";
+import { createAiBilling } from "./ai-billing.ts";
+import { customerOf, withBillingLock, workspaceOfCustomer } from "./db.ts";
+
+export { customerOf, workspaceOfCustomer } from "./db.ts";
 
 /**
  * Paying through Stripe (M7 PR 2; docs/design/m7-beta.md, "Paying: Stripe Checkout and the customer portal"; decision
@@ -56,35 +60,7 @@ export class BillingError extends Error {
   }
 }
 
-type Db = Pick<pg.ClientBase, "query">;
 type PlanRow = { plan: PlanId; source: "free" | "stripe" | "comped"; subscription_id: string | null; stripe_status: string | null; period_end: Date | null; cancel_at_period_end: boolean };
-
-export async function customerOf(db: Db, workspaceId: string): Promise<string | null> {
-  const { rows } = await db.query<{ customer_id: string }>("SELECT customer_id FROM app.billing_customer WHERE workspace_id = $1", [workspaceId]);
-  return rows[0]?.customer_id ?? null;
-}
-
-export async function workspaceOfCustomer(db: Db, customerId: string): Promise<string | null> {
-  const { rows } = await db.query<{ workspace_id: string }>("SELECT workspace_id FROM app.billing_customer WHERE customer_id = $1", [customerId]);
-  return rows[0]?.workspace_id ?? null;
-}
-
-/** Runs `work` in a transaction holding the workspace's billing lock. */
-async function withBillingLock<T>(pool: pg.Pool, workspaceId: string, work: (client: pg.PoolClient) => Promise<T>): Promise<T> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended('fw_billing:' || $1, 0))", [workspaceId]);
-    const result = await work(client);
-    await client.query("COMMIT");
-    return result;
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
-}
 
 /** What a sync did. `workspaceId` is null for a customer we don't know. */
 export type SyncResult = { readonly workspaceId: string | null; readonly changed: boolean; readonly plan: PlanId | null; readonly status: string | null };
@@ -98,7 +74,9 @@ export type Billing = {
   openPortal(workspaceId: string): Promise<string>;
   /** Re-reads a customer's subscriptions and writes the plan they give. Calls for one customer at once share one run. */
   syncCustomer(customerId: string, by?: ChangeBy): Promise<SyncResult>;
-  /** The nightly check: every customer synced, each on its own. */
+  /** `invoice.created`: managed AI's lines on a renewal invoice (M7 PR 3). Returns how many it holds. */
+  billRenewal(invoiceId: string): Promise<number>;
+  /** The nightly check: every customer synced, then its managed AI billed as needed, each on its own. */
   checkAll(): Promise<{ checked: number; changed: number; failed: number }>;
 };
 
@@ -113,6 +91,8 @@ export function createBilling(deps: BillingDeps): Billing {
       log("server: billing: telling the operator failed", error);
     }
   };
+
+  const ai = createAiBilling({ pool, stripe, alert, log });
 
   let prices: { at: number; ids: Map<string, string> } | null = null;
   async function priceFor(plan: PlanId): Promise<string> {
@@ -292,16 +272,30 @@ export function createBilling(deps: BillingDeps): Billing {
     syncCustomer(customerId, by = "stripe") {
       return coalesced(customerId, by);
     },
+    billRenewal(invoiceId) {
+      return ai.renewal(invoiceId);
+    },
     async checkAll() {
       const { rows } = await pool.query<{ customer_id: string }>("SELECT customer_id FROM app.billing_customer ORDER BY workspace_id");
       let changed = 0;
       let failed = 0;
       for (const { customer_id } of rows) {
         try {
-          if ((await coalesced(customer_id, "check")).changed) changed++;
+          const result = await coalesced(customer_id, "check");
+          if (result.changed) changed++;
+          if (result.workspaceId !== null) await ai.nightly(customer_id, isLive(result.status));
         } catch (error) {
           failed++;
           log(`server: billing: the nightly check of ${customer_id} failed`, error);
+        }
+      }
+      // A deleted workspace's customer is gone from billing_customer, but what was put on its invoices is finished.
+      for (const customer of await ai.orphans()) {
+        try {
+          await ai.nightly(customer, false);
+        } catch (error) {
+          failed++;
+          log(`server: billing: finishing managed AI's invoice lines of ${customer} failed`, error);
         }
       }
       return { checked: rows.length, changed, failed };

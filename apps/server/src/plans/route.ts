@@ -1,3 +1,4 @@
+import { monthOf } from "../ai/meter.ts";
 import { may, type Role } from "@workspace/access";
 import { PLAN_LIMITS, type PlanId } from "@workspace/schema/plans";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -37,6 +38,11 @@ export type BillingView = {
   live: boolean;
   /** The plans the screen sells, with their prices from the plans module. */
   offers: { plan: PlanId; name: string; monthlyCents: number }[];
+  /**
+   * Managed AI's money (M7 PR 3): whether the workspace is billed for it (paying through Stripe) or we pay (comped),
+   * what it has used this UTC month, and what it used that hasn't gone on an invoice yet. Null on a plan without it.
+   */
+  ai: { billed: boolean; monthMicros: number; unbilledMicros: number } | null;
 };
 
 export type PlanView = {
@@ -86,16 +92,24 @@ export async function planView(pool: pg.Pool, workspaceId: string, freeStorageBy
     seatsLeft: cap === null ? null : Math.max(0, cap - usage.members),
     historyKeptDays: Math.max(plan.limits.historyDays, await historyDays(pool, workspaceId, now)),
     over,
-    billing: await billingView(pool, workspaceId, billing),
+    billing: await billingView(pool, workspaceId, billing, plan.limits.managedAi, now),
   };
 }
 
-async function billingView(pool: pg.Pool, workspaceId: string, { enabled, owner }: { enabled: boolean; owner: boolean }): Promise<BillingView> {
+async function billingView(pool: pg.Pool, workspaceId: string, { enabled, owner }: { enabled: boolean; owner: boolean }, managedAi: boolean, now: Date): Promise<BillingView> {
   const { rows } = await pool.query<{ source: Source; stripe_status: string | null; period_end: Date | null; cancel_at_period_end: boolean }>(
     "SELECT source, stripe_status, period_end, cancel_at_period_end FROM app.workspace_plan WHERE workspace_id = $1",
     [workspaceId],
   );
   const stripe = rows[0]?.source === "stripe" ? rows[0] : null;
+  const billed = isLive(stripe?.stripe_status);
+  const spent = await pool.query<{ month: string; unbilled: string }>(
+    `SELECT coalesce(sum(coalesce(charged_micros, reserved_micros)) FILTER (WHERE month = $2 AND payer = $3), 0)::text AS month,
+            coalesce(sum(coalesce(charged_micros, reserved_micros)) FILTER (WHERE payer = 'customer' AND billed_id IS NULL), 0)::text AS unbilled
+       FROM app.ai_usage WHERE workspace_id = $1`,
+    [workspaceId, monthOf(now), billed ? "customer" : "us"],
+  );
+  const unbilledMicros = Number(spent.rows[0]!.unbilled);
   return {
     enabled,
     canManage: enabled && owner,
@@ -105,6 +119,8 @@ async function billingView(pool: pg.Pool, workspaceId: string, { enabled, owner 
     hasCustomer: (await customerOf(pool, workspaceId)) !== null,
     live: isLive(stripe?.stripe_status),
     offers: SELF_SERVE.map((plan) => ({ plan, name: PLAN_LIMITS[plan].name, monthlyCents: PLAN_LIMITS[plan].monthlyCents })),
+    // A plan without managed AI still shows what is left to bill from when it had it.
+    ai: managedAi || unbilledMicros > 0 ? { billed, monthMicros: Number(spent.rows[0]!.month), unbilledMicros } : null,
   };
 }
 

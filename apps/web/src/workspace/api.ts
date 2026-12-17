@@ -126,6 +126,11 @@ export type AiSettings = {
   personCapMicros: number | null;
   /** The most managed AI may cost a workspace a month on this server. */
   serverCapMicros: number;
+  /** Whether the workspace pays through Stripe, and so is billed for managed AI (M7 PR 3). */
+  billed: boolean;
+  paymentFailing: boolean;
+  paidDefaultMicros: number;
+  paidMaxMicros: number;
   managedAvailable: boolean;
   /** Whether the workspace's plan includes managed AI: Free's doesn't (M7 PR 1). */
   managedOnPlan: boolean;
@@ -158,6 +163,8 @@ export type PlanBilling = {
   hasCustomer: boolean;
   live: boolean;
   offers: { plan: PlanView["plan"]; name: string; monthlyCents: number }[];
+  /** Managed AI's money (M7 PR 3): billed to the workspace or paid by us, this month, and not yet invoiced. */
+  ai: { billed: boolean; monthMicros: number; unbilledMicros: number } | null;
 };
 export type AiSettingsChange = Partial<Pick<AiSettings, "aiEnabled" | "mcpEnabled" | "model" | "monthlyCapMicros" | "personCapMicros">> & { mode?: "managed" };
 /** A workspace's own key or endpoint, to check or save. */

@@ -287,7 +287,17 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
           Each month, for each person (dollars)
           <input inputMode="decimal" value={caps.person} placeholder="No limit" onChange={(e) => setCaps({ ...caps, person: e.target.value })} />
         </label>
-        {now.mode === "managed" ? <p className="hint">This server allows managed AI at most {dollars(now.serverCapMicros)} a month for a workspace.</p> : null}
+        {now.mode === "managed" && !now.billed ? <p className="hint">This server allows managed AI at most {dollars(now.serverCapMicros)} a month for a workspace.</p> : null}
+        {now.mode === "managed" && now.billed && now.paymentFailing ? (
+          <p className="hint">
+            The workspace's last payment failed, so managed AI is held to {dollars(now.serverCapMicros)} a month until it is paid, whatever the limit above says. Owners can update the card under Billing.
+          </p>
+        ) : null}
+        {now.mode === "managed" && now.billed && !now.paymentFailing ? (
+          <p className="hint">
+            Managed AI is billed to this workspace at cost plus 10%, up to {dollars(now.serverCapMicros)} a month: the workspace limit above, or {dollars(now.paidDefaultMicros)} without one. The most it can be is {dollars(now.paidMaxMicros)}; write to us for more.
+          </p>
+        ) : null}
         {now.mode === "openai-key" || now.mode === "endpoint" ? <p className="hint">Costs aren't known for this provider, so these limits count nothing until they are.</p> : null}
         <button type="submit" disabled={busy}>
           Save limits

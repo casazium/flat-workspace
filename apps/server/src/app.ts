@@ -99,7 +99,7 @@ export type AppOptions = {
 };
 
 /** AI with nothing configured: managed AI off, no own keys, the default cap. */
-export const AI_OFF: AiRouteDeps["config"] = { managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, personDayMicros: 5_000_000, answerMicros: 500_000, endpointPorts: [], privateEndpoints: false, standin: false };
+export const AI_OFF: AiRouteDeps["config"] = { managedKey: null, keyKey: null, workspaceCapMicros: 10_000_000, budgetMicros: null, personDayMicros: 5_000_000, answerMicros: 500_000, paidDefaultMicros: 50_000_000, paidMaxMicros: 500_000_000, compBudgetMicros: null, endpointPorts: [], privateEndpoints: false, standin: false };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
 /**

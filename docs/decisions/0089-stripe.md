@@ -51,7 +51,7 @@ PR 1 ([decision 0088](0088-plans-and-limits.md)) gave every workspace a plan and
   - The work is done before the answer. An error answers 500, so Stripe retries.
   - `app.stripe_event` marks an event done only after its work succeeds, so a repeat does nothing and a failed one runs again. Done rows are pruned after 30 days.
   - `checkout.session.completed` (subscriptions only), `customer.subscription.*`, `invoice.paid` and `invoice.payment_failed` sync the event's customer.
-  - `invoice.created` is answered at once until PR 3.
+  - `invoice.created` puts managed AI on renewal invoices ([decision 0090](0090-ai-on-the-invoice.md)).
 - **What each status means:** `active` and `trialing` give the plan. `past_due` gives the plan with a notice to owners and admins (`past_due`, cleared once paid). Anything else is Free's limits, with nothing deleted.
 - **The nightly check** syncs every customer in `app.billing_customer`, first in the nightly chain, each on its own. So a lost webhook is mended within a day. Each correction is logged.
 - **Comps ending:** 14 days before `comped_until`, owners and admins get a `comp_end:<last free day>:<plan>` notice, and owners an email, once for each end. The plan screen offers to pay for the same plan, and warns that buying a smaller one ends the comp at once.
@@ -72,7 +72,7 @@ PR 1 ([decision 0088](0088-plans-and-limits.md)) gave every workspace a plan and
 - Staging needs a Stripe sandbox, a restricted test key, the webhook endpoint and `admin stripe-setup` before its plan screen sells anything (`deploy/sign-in.md`). Until then billing is off and nothing changes for partners.
 - The restricted key needs Write on Refunds, for the duplicate rule. This is more than the research's "minimal set".
 - Stripe sends receipts, failed-payment emails and reminders. We send only the comp-ending email.
-- `invoice.created` must stay on the endpoint: if it isn't answered, Stripe holds renewal invoices for up to 72 hours. PR 3 gives it work.
+- `invoice.created` must stay on the endpoint: if it isn't answered, Stripe holds renewal invoices for up to 72 hours. PR 3 gave it work (decision 0090).
 - PR 4 (deleting a workspace) cancels the subscription with a final invoice first. `app.stripe_event` is account-level (it has no workspace) and is pruned by age.
 - Known gaps, accepted for the beta:
   - Dashboard-set `pause_collection` isn't read: the plan stays while Stripe collects nothing. We offer no pausing.

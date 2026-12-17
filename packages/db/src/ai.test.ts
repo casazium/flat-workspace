@@ -12,7 +12,8 @@ let db: TestDatabase;
 const q = (sql: string, params: unknown[] = []) => db.pool.query(sql, params);
 const usage = (over: Record<string, unknown> = {}) => {
   const r = { workspace_id: "w1", user_id: "u1", month: "2026-12-01", feature: "inline", mode: "managed", model: "claude-opus-5-5", reserved_micros: 100, ...over };
-  return q("INSERT INTO app.ai_usage (workspace_id, user_id, month, feature, mode, model, reserved_micros) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id", [
+  const payer = "payer" in over ? over["payer"] : r.mode === "managed" ? "us" : "none";
+  return q("INSERT INTO app.ai_usage (workspace_id, user_id, month, feature, mode, model, reserved_micros, payer) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id", [
     r.workspace_id,
     r.user_id,
     r.month,
@@ -20,6 +21,7 @@ const usage = (over: Record<string, unknown> = {}) => {
     r.mode,
     r.model,
     r.reserved_micros,
+    payer,
   ]);
 };
 
@@ -120,10 +122,13 @@ describe("edge cases", () => {
     expect((await q("SELECT reserved_micros FROM app.ai_usage")).rows).toEqual([{ reserved_micros: "0" }]);
   });
 
-  it("one total per month, starting at nothing", async () => {
-    await q("INSERT INTO app.ai_month_total (month) VALUES ('2026-12-01')");
-    await expect(q("INSERT INTO app.ai_month_total (month) VALUES ('2026-12-01')")).rejects.toThrow(/duplicate/);
-    expect((await q("SELECT micros FROM app.ai_month_total")).rows).toEqual([{ micros: "0" }]);
+  it("one total per month and pool, starting at nothing", async () => {
+    await q("INSERT INTO app.ai_month_total (month, pool) VALUES ('2026-12-01', 'all')");
+    await q("INSERT INTO app.ai_month_total (month, pool) VALUES ('2026-12-01', 'us')");
+    await expect(q("INSERT INTO app.ai_month_total (month, pool) VALUES ('2026-12-01', 'all')")).rejects.toThrow(/duplicate/);
+    await expect(q("INSERT INTO app.ai_month_total (month, pool) VALUES ('2026-12-01', 'customer')")).rejects.toThrow(/check/);
+    await expect(q("INSERT INTO app.ai_month_total (month) VALUES ('2027-01-01')")).rejects.toThrow(/null value in column "pool"/);
+    expect((await q("SELECT micros FROM app.ai_month_total")).rows).toEqual([{ micros: "0" }, { micros: "0" }]);
   });
 
   it("a key hint is one to four characters, and a sealed key not empty", async () => {

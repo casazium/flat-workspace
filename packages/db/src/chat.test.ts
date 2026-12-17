@@ -12,7 +12,7 @@ const q = (sql: string, params: unknown[] = []) => db.pool.query(sql, params);
 const notice = (user: string, id = `${user}-n`) => q("INSERT INTO app.notification (id, user_id, workspace_id, page_id, kind, excerpt) VALUES ($1, $2, 'w1', NULL, 'ai_limit', '80')", [id, user]);
 const left = async () => (await q("SELECT id FROM app.notification ORDER BY id")).rows.map((r: { id: string }) => r.id);
 const usage = (feature: string) =>
-  q("INSERT INTO app.ai_usage (workspace_id, user_id, month, feature, mode, model, reserved_micros) VALUES ('w1', 'ada', '2026-12-01', $1, 'managed', 'claude-opus-5-5', 10)", [feature]);
+  q("INSERT INTO app.ai_usage (workspace_id, user_id, month, feature, mode, model, reserved_micros, payer) VALUES ('w1', 'ada', '2026-12-01', $1, 'managed', 'claude-opus-5-5', 10, 'us')", [feature]);
 const member = (user: string, role: string) => q("INSERT INTO app.workspace_member (workspace_id, user_id, role, name) VALUES ('w1', $1, $2, $1)", [user, role]);
 
 beforeAll(async () => {

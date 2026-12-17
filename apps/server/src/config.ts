@@ -39,6 +39,14 @@ export type AiConfig = {
   personDayMicros: number;
   /** What one chat answer may cost before it stops asking the model again (AI_CHAT_ANSWER_CAP). */
   answerMicros: number;
+  /**
+   * A workspace paying through Stripe (M7 PR 3; decision 0090): its managed AI a month when its admins set no limit
+   * (AI_PAID_DEFAULT_CAP), and the most they can set (AI_PAID_MAX_CAP), against a stolen card running up a bill.
+   */
+  paidDefaultMicros: number;
+  paidMaxMicros: number;
+  /** What the managed AI we pay for may cost a month, every workspace together (AI_COMP_MONTHLY_BUDGET), or null for none. */
+  compBudgetMicros: number | null;
   endpointPorts: number[];
   privateEndpoints: boolean;
   standin: boolean;
@@ -99,6 +107,10 @@ export const DEFAULT_AI_WORKSPACE_CAP = 10;
 /** Managed AI's daily limit per person, and chat's limit per answer, in dollars (M6 question 7). */
 export const DEFAULT_AI_PERSON_DAILY_CAP = 5;
 export const DEFAULT_AI_CHAT_ANSWER_CAP = 0.5;
+/** A paying workspace's managed AI a month, in dollars, until its admins set a limit (question 13). */
+export const DEFAULT_AI_PAID_CAP = 50;
+/** The most a paying workspace's admins can set (question 13). */
+export const DEFAULT_AI_PAID_MAX_CAP = 500;
 
 export function readConfig(env: Record<string, string | undefined>): Config {
   const production = env["NODE_ENV"] === "production";
@@ -255,6 +267,10 @@ function readAi(env: Record<string, string | undefined>, production: boolean): A
   const standin = onOff("AI_STANDIN");
   // The stand-in answers every request with the selection in capitals: never in front of real people.
   if (production && standin) throw new RangeError("AI_STANDIN is for tests; production answers with a real provider");
+  const paidDefaultMicros = dollars("AI_PAID_DEFAULT_CAP", env["AI_PAID_DEFAULT_CAP"] || String(DEFAULT_AI_PAID_CAP));
+  const paidMaxMicros = dollars("AI_PAID_MAX_CAP", env["AI_PAID_MAX_CAP"] || String(DEFAULT_AI_PAID_MAX_CAP));
+  if (paidDefaultMicros > paidMaxMicros) throw new RangeError("AI_PAID_DEFAULT_CAP can't be more than AI_PAID_MAX_CAP");
+  const compText = env["AI_COMP_MONTHLY_BUDGET"] || null;
   return {
     managedKey,
     keyKey,
@@ -262,6 +278,9 @@ function readAi(env: Record<string, string | undefined>, production: boolean): A
     budgetMicros: budgetText === null ? null : dollars("AI_MONTHLY_BUDGET", budgetText),
     personDayMicros: dollars("AI_PERSON_DAILY_CAP", env["AI_PERSON_DAILY_CAP"] || String(DEFAULT_AI_PERSON_DAILY_CAP)),
     answerMicros: dollars("AI_CHAT_ANSWER_CAP", env["AI_CHAT_ANSWER_CAP"] || String(DEFAULT_AI_CHAT_ANSWER_CAP)),
+    paidDefaultMicros,
+    paidMaxMicros,
+    compBudgetMicros: compText === null ? null : dollars("AI_COMP_MONTHLY_BUDGET", compText),
     endpointPorts: [...new Set(endpointPorts.map(Number))].filter((p) => p !== 443).sort((a, b) => a - b),
     privateEndpoints: onOff("AI_PRIVATE_ENDPOINTS"),
     standin,

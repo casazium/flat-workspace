@@ -28,9 +28,9 @@ export const SYNCED_EVENTS: ReadonlySet<string> = new Set([
   "invoice.payment_failed",
 ]);
 /**
- * Every event the endpoint should be sent, for whoever sets it up in Stripe's dashboard. `invoice.created` is answered
- * at once until managed AI goes on the invoice (M7 PR 3): an endpoint that didn't answer it would hold every renewal
- * invoice for up to 72 hours.
+ * Every event the endpoint should be sent, for whoever sets it up in Stripe's dashboard. `invoice.created` puts managed
+ * AI's lines on a renewal while it is a draft (M7 PR 3); Stripe holds the invoice until the event is answered, for up
+ * to 72 hours, so a failure answers 500 and Stripe tries again.
  */
 export const ENDPOINT_EVENTS: readonly string[] = [...SYNCED_EVENTS, "invoice.created"];
 
@@ -72,6 +72,8 @@ export function registerStripeWebhook(app: FastifyInstance, deps: WebhookDeps): 
       try {
         const customer = SYNCED_EVENTS.has(event.type) ? customerOfEvent(event) : null;
         if (customer !== null) await billing.syncCustomer(customer, "stripe");
+        // Before the answer: Stripe holds a renewal invoice as a draft until its `invoice.created` is answered.
+        if (event.type === "invoice.created") await billing.billRenewal((event.data.object as { id: string }).id);
       } catch (error) {
         log(`server: billing: handling ${event.type} ${event.id} failed; Stripe will send it again`, error);
         return reply.code(500).send({ error: "handling the event failed" });

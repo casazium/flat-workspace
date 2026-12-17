@@ -2,6 +2,8 @@ import { anthropicProvider, CLAUDE_MODELS, openAiProvider, standinProvider, type
 import { isPlanId, PLAN_LIMITS } from "@workspace/schema/plans";
 import type pg from "pg";
 import type { AiConfig } from "../config.ts";
+import { isLive } from "../plans/plans.ts";
+import type { Payer } from "./meter.ts";
 import { seal, unseal } from "../seal.ts";
 import { endpointFetch, type EndpointRules } from "./endpoint.ts";
 
@@ -26,6 +28,12 @@ export type AiSettings = {
    * only. Read with the settings, from app.workspace_plan, so every request is held to the plan in force.
    */
   readonly managedAllowed: boolean;
+  /**
+   * Whether the workspace pays through Stripe (M7 PR 3; decision 0090): `paid` with a live subscription, `past-due`
+   * while Stripe retries a failed payment; null otherwise (comped, Free, or a plan set by hand). Its managed AI is then
+   * billed to it, within the paid caps.
+   */
+  readonly billing: "paid" | "past-due" | null;
 };
 
 export const DEFAULTS: AiSettings = {
@@ -40,6 +48,7 @@ export const DEFAULTS: AiSettings = {
   monthlyCapMicros: null,
   personCapMicros: null,
   managedAllowed: true,
+  billing: null,
 };
 
 /** The model used when an admin hasn't chosen one: Claude Opus 5.5 for managed AI and Anthropic keys. */
@@ -47,6 +56,8 @@ export const DEFAULT_CLAUDE_MODEL = CLAUDE_MODELS[0];
 
 type Row = {
   plan: string;
+  source: string | null;
+  stripe_status: string | null;
   ai_enabled: boolean | null;
   mcp_enabled: boolean;
   mode: Mode;
@@ -61,16 +72,18 @@ type Row = {
 
 export async function readSettings(db: pg.Pool | pg.PoolClient, workspaceId: string): Promise<AiSettings> {
   const { rows } = await db.query<Row>(
-    `SELECT app.workspace_plan_at($1, now()) AS plan, s.ai_enabled, s.mcp_enabled, s.mode, s.model, s.sealed_key, s.key_hint, s.endpoint_url, s.key_broken_at,
+    `SELECT app.workspace_plan_at($1, now()) AS plan, p.source, p.stripe_status, s.ai_enabled, s.mcp_enabled, s.mode, s.model, s.sealed_key, s.key_hint, s.endpoint_url, s.key_broken_at,
             s.monthly_cap_micros::text, s.person_cap_micros::text
-       FROM (VALUES (1)) AS one LEFT JOIN app.ai_setting s ON s.workspace_id = $1`,
+       FROM (VALUES (1)) AS one LEFT JOIN app.ai_setting s ON s.workspace_id = $1 LEFT JOIN app.workspace_plan p ON p.workspace_id = $1`,
     [workspaceId],
   );
   const r = rows[0]!;
   const managedAllowed = isPlanId(r.plan) && PLAN_LIMITS[r.plan].managedAi;
-  if (r.ai_enabled === null) return { ...DEFAULTS, managedAllowed };
+  const billing = r.source === "stripe" && isLive(r.stripe_status) ? (r.stripe_status === "past_due" ? "past-due" : "paid") : null;
+  if (r.ai_enabled === null) return { ...DEFAULTS, managedAllowed, billing };
   return {
     managedAllowed,
+    billing,
     aiEnabled: r.ai_enabled,
     mcpEnabled: r.mcp_enabled,
     mode: r.mode,
@@ -82,6 +95,23 @@ export async function readSettings(db: pg.Pool | pg.PoolClient, workspaceId: str
     monthlyCapMicros: r.monthly_cap_micros === null ? null : Number(r.monthly_cap_micros),
     personCapMicros: r.person_cap_micros === null ? null : Number(r.person_cap_micros),
   };
+}
+
+/** Who pays for the workspace's next request. */
+export function payerOf(settings: AiSettings): Payer {
+  if (settings.mode !== "managed") return "none";
+  return settings.billing === null ? "us" : "customer";
+}
+
+/**
+ * The server's monthly limit on the workspace's managed AI: AI_WORKSPACE_MONTHLY_CAP for what we pay for; for a
+ * workspace billed for it, its admins' limit or AI_PAID_DEFAULT_CAP, never above AI_PAID_MAX_CAP, and never above the
+ * default while a payment is failing, so a card that doesn't pay can't run up more.
+ */
+export function serverCapOf(settings: AiSettings, config: Pick<AiConfig, "workspaceCapMicros" | "paidDefaultMicros" | "paidMaxMicros">): number {
+  if (settings.billing === null) return config.workspaceCapMicros;
+  const set = Math.min(settings.monthlyCapMicros ?? config.paidDefaultMicros, config.paidMaxMicros);
+  return settings.billing === "past-due" ? Math.min(set, config.paidDefaultMicros) : set;
 }
 
 /** The model a request uses. */
