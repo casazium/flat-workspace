@@ -77,7 +77,7 @@ test.describe("positive", () => {
     await page.goto("/pricing");
     await expect(page.locator('link[rel="manifest"]')).toHaveCount(1);
     const manifest = (await (await request.get("/manifest.webmanifest")).json()) as { name: string; icons: Array<{ src: string; sizes: string }> };
-    expect(manifest.name).toBe("Workspace");
+    expect(manifest.name).toBe("Decklepad");
     const apple = await page.locator('link[rel="apple-touch-icon"]').getAttribute("href");
     for (const { src, sizes } of [...manifest.icons, { src: apple!, sizes: "180x180" }]) {
       const size = await page.evaluate(async (url) => {

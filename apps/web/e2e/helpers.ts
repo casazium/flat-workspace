@@ -44,7 +44,8 @@ export async function newContext(browser: Browser, options: BrowserContextOption
   return browser.newContext({ ...options, extraHTTPHeaders: { "x-real-ip": ip } });
 }
 
-const isCode = (m: { subject: string }) => m.subject.startsWith("Your sign-in code");
+// The subject names the product ("Your Decklepad sign-in code: 12345678"; decision 0091); any name matches here.
+const isCode = (m: { subject: string }) => /^Your (?:\S+ )?sign-in code: \d{8}$/.test(m.subject);
 
 /** The newest sign-in code mailed to `email` after `after` codes had been sent to it, from the development mail file. */
 export async function codeFor(email: string, after = 0, timeoutMs = 10_000): Promise<string> {

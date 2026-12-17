@@ -1,5 +1,6 @@
 import { fromJsonSchema, McpServer, type CallToolResult, type ToolAnnotations } from "@modelcontextprotocol/server";
 import { randomUUID } from "node:crypto";
+import { PRODUCT_ID } from "../product.ts";
 import { READ_TOOLS } from "../agent/specs.ts";
 import {
   createPage,
@@ -221,7 +222,7 @@ export type Failed = (tool: string, error: unknown) => void;
 
 /** One MCP server for one request, with the caller's tools. */
 export function serverFor(deps: ToolDeps, caller: Caller, version: string, failed: Failed): McpServer {
-  const server = new McpServer({ name: "flat-workspace", version }, { logger: {}, maxToolInputElements: 5_000 });
+  const server = new McpServer({ name: PRODUCT_ID, version }, { logger: {}, maxToolInputElements: 5_000 });
   // A token's tools never change while it's in use, so there's nothing to listen for: said before any tool is added,
   // so the SDK doesn't advertise a change notification that would keep a listening stream open.
   server.server.registerCapabilities({ tools: { listChanged: false } });

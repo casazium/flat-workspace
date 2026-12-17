@@ -23,7 +23,7 @@ Without Postmark, sign-in mail is off. Code requests are answered "sign-in by co
 3. **Add a DMARC record**, if the domain has none: a `TXT` record named `_dmarc` with the value `v=DMARC1; p=none; rua=mailto:dmarc@example.com`. Start with `p=none`, and tighten it to `quarantine` once reports show only Postmark and your other senders passing.
 4. **Set the settings, then redeploy:**
    - `POSTMARK_SERVER_TOKEN`: the server API token;
-   - `MAIL_FROM`: an address on the verified domain, for example `Flat Workspace <signin@example.com>`.
+   - `MAIL_FROM`: an address on the verified domain, with the product's name as the sender's name, for example `Decklepad <signin@example.com>` ([decision 0091](../docs/decisions/0091-product-name.md)).
 5. **Request approval** from the Postmark dashboard. Describe the mail as it is: one-time sign-in codes, sent only to people with an account or an invite when they ask for one, and emails telling a workspace's members of comments and mentions they haven't read, each with an unsubscribe link; no marketing mail, and tracking off.
 
 If the domain is on Cloudflare, every record here must be **DNS only**: a proxied `pm-bounces` CNAME never verifies. In Cloudflare's **Name** field, type only the part before the domain, for example `pm-bounces`. A domain that receives no mail can also publish `v=spf1 -all` at its root; it doesn't affect Postmark, whose SPF check is on `pm-bounces`.

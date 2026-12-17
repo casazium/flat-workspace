@@ -198,7 +198,7 @@ describe("positive", () => {
     for (const url of ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"]) {
       const res = await app.inject({ method: "GET", url });
       expect(res.statusCode).toBe(200);
-      expect(res.json()).toEqual({ resource: RESOURCE, authorization_servers: [ISSUER], scopes_supported: ["read", "write", "trash"], bearer_methods_supported: ["header"], resource_name: "Workspace MCP server" });
+      expect(res.json()).toEqual({ resource: RESOURCE, authorization_servers: [ISSUER], scopes_supported: ["read", "write", "trash"], bearer_methods_supported: ["header"], resource_name: "Decklepad MCP server" });
       expect(res.headers["access-control-allow-origin"]).toBe("*");
     }
     const server = (await app.inject({ method: "GET", url: "/.well-known/oauth-authorization-server" })).json();

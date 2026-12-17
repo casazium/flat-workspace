@@ -18,8 +18,8 @@ function fakeFetch(status = 200, body = "{}") {
 
 describe("positive", () => {
   it("writes a code message with the code in the subject and text, and no link", () => {
-    expect(message.subject).toBe("Your sign-in code: 12345678");
-    expect(message.text).toContain("Your sign-in code is 12345678");
+    expect(message.subject).toBe("Your Decklepad sign-in code: 12345678");
+    expect(message.text).toContain("Your Decklepad sign-in code is 12345678");
     expect(message.text).toContain("for 5 minutes.");
     expect(message.text).not.toMatch(/https?:/);
   });
@@ -107,7 +107,7 @@ describe("edge cases", () => {
   it("keeps Unicode addresses and codes as given", async () => {
     const memory = memoryTransport();
     await memory.send(signInCode("zoë@exämple.test", "00000000", 1));
-    expect(memory.sent[0]).toMatchObject({ to: "zoë@exämple.test", subject: "Your sign-in code: 00000000" });
+    expect(memory.sent[0]).toMatchObject({ to: "zoë@exämple.test", subject: "Your Decklepad sign-in code: 00000000" });
     expect(memory.sent[0]!.text).toContain("for 1 minute.");
   });
 });

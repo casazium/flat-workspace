@@ -6,7 +6,7 @@ import { VERSION_META } from "./names.ts";
  * The build puts the tags in the workspace's page only. A read-only link's page is a copy without them, so a browser
  * never offers a visitor the app, and nobody installs a link.
  */
-export const APP_NAME = "Workspace";
+export const APP_NAME = "Decklepad";
 const LIGHT = "#ffffff";
 const DARK = "#14181d";
 

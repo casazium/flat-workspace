@@ -1,5 +1,6 @@
 import Stripe from "stripe";
 import type { StripeConfig } from "../config.ts";
+import { PRODUCT_ID } from "../product.ts";
 
 /**
  * The few Stripe calls the server makes (M7 PR 2; decision 0089), behind one small interface so tests can run the
@@ -161,7 +162,7 @@ export function stripeApi(config: StripeConfig): StripeApi {
     port: url.port === "" ? (url.protocol === "https:" ? 443 : 80) : Number(url.port),
     protocol: url.protocol === "https:" ? "https" : "http",
     telemetry: false,
-    appInfo: { name: "flat-workspace" },
+    appInfo: { name: PRODUCT_ID },
   });
   return {
     async createCustomer(workspaceId, name, idempotencyKey) {
@@ -357,7 +358,7 @@ export function stripeApi(config: StripeConfig): StripeApi {
         await stripe.billingPortal.configurations.update(current, { features, default_return_url: returnUrl });
         return { configuration: current, made: false };
       }
-      const made = await stripe.billingPortal.configurations.create({ features, default_return_url: returnUrl, metadata: { ...PORTAL_MARK }, name: "flat-workspace" });
+      const made = await stripe.billingPortal.configurations.create({ features, default_return_url: returnUrl, metadata: { ...PORTAL_MARK }, name: PRODUCT_ID });
       return { configuration: made.id, made: true };
     },
   };

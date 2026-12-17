@@ -9,6 +9,7 @@ import { BillingError, lookupKey, type Billing } from "../stripe/billing.ts";
 import { ENDPOINT_EVENTS, WEBHOOK_PATH } from "../stripe/webhook.ts";
 import { seedDemoDatabases } from "./demo-databases.ts";
 import { legacyMembers, linkLegacy } from "./legacy.ts";
+import { PRODUCT_NAME } from "../product.ts";
 
 /**
  * The operator's commands for invites:
@@ -148,7 +149,9 @@ async function stripeSetup(publicUrl: string, print: (line: string) => void, { s
   const prices: string[] = [];
   for (const id of ["starter", "team", "business"] as const) {
     const p = PLAN_LIMITS[id];
-    const { price, made } = await stripe.ensurePrice({ lookupKey: lookupKey(id), name: p.name, monthlyCents: p.monthlyCents, plan: id });
+    // The product's name is what customers see on Checkout, invoices and the portal. Stripe keeps a product's name once
+    // made, so a product made before the name changed keeps its old name until renamed in the dashboard.
+    const { price, made } = await stripe.ensurePrice({ lookupKey: lookupKey(id), name: `${PRODUCT_NAME} ${p.name}`, monthlyCents: p.monthlyCents, plan: id });
     print(`${p.name}: ${made ? "made" : "already there"}, $${p.monthlyCents / 100} a month (${price}, lookup key ${lookupKey(id)})`);
     // Business is sold by link only, so the portal never offers to switch to it (question 1).
     if (id !== "business") prices.push(price);
