@@ -1,5 +1,5 @@
 import { BODY } from "@workspace/editor";
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import * as Y from "yjs";
 import { closeCode, PageSocket, type PageHandle } from "./client.ts";
 import { addParagraph, bodyText, history, newPage, pageRow, sleep, storedText, token, until } from "./harness.ts";
@@ -143,6 +143,30 @@ describe("page server", () => {
   });
 
   describe("negative", () => {
+    it("answers a plain HTTP request with 400 and a typed text of its own, not the library's welcome (M7 PR 6d)", async () => {
+      const server = await start();
+      const http = server.url.replace(/^ws:/, "http:");
+      // Hocuspocus answers too unless the hook says the answer is sent, which throws where nothing catches it.
+      const unhandled: unknown[] = [];
+      const onUnhandled = (error: unknown) => void unhandled.push(error);
+      process.on("unhandledRejection", onUnhandled);
+      onTestFinished(() => void process.off("unhandledRejection", onUnhandled));
+      for (const [method, path] of [["GET", "/"], ["GET", "/sync"], ["POST", "/anything"], ["HEAD", "/"]] as const) {
+        const res = await fetch(`${http}${path}`, { method });
+        expect(res.status, `${method} ${path}`).toBe(400);
+        expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+        expect(res.headers.get("cache-control")).toBe("no-store");
+        expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+        const text = await res.text();
+        expect(text).not.toMatch(/hocuspocus/i);
+        if (method !== "HEAD") expect(text).toContain("WebSocket");
+      }
+      // The server still takes page connections afterwards.
+      const id = await newPage(pool);
+      await ready(server, id);
+      expect(unhandled).toEqual([]);
+    });
+
     it("doesn't compact an idle page that has no new rows", async () => {
       const id = await newPage(pool);
       const server = await start({ idleMs: 10 });

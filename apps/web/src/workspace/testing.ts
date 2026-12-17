@@ -110,7 +110,12 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     signOut: async () => {
       calls.push("signOut");
       current = null;
+      return "done" as const;
     },
+    // No sign-out waits for the server unless a test says so (M7 PR 6d).
+    signOutPending: () => false,
+    finishSignOut: async () => true,
+    onSignOutSent: () => () => {},
     startInvite: async () => ({ workspace: { id: "w_1", name: "Studio" }, role: "member" as const }),
     pendingInvite: async () => ({ workspace: { id: "w_1", name: "Studio" }, role: "member" as const }),
     signInMethods: async () => ({ code: true, google: false }),

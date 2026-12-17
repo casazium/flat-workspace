@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { ApiError, createApi, WORKSPACE_HEADER, type ChatLine, type InlineLine } from "./api.ts";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { ApiError, createApi, gatedFetch, SIGN_OUT_PENDING_CODE, SIGN_OUT_PENDING_KEY, NEWER_SESSION_MARGIN_MS, unreachable, WORKSPACE_HEADER, type ChatLine, type InlineLine } from "./api.ts";
 
 type Seen = { url: string; init: RequestInit };
 function server(status: number, body: unknown, seen: Seen[] = []) {
@@ -79,7 +79,7 @@ describe("positive", () => {
 
   it("calls each endpoint with the right method, path and body", async () => {
     const seen: Seen[] = [];
-    const api = server(200, { pages: [], ids: [], page: {}, token: "t", expiresAt: "x", members: [], user: {}, workspaces: [], workspace: {}, role: "member" }, seen);
+    const api = server(200, { success: true, pages: [], ids: [], page: {}, token: "t", expiresAt: "x", members: [], user: {}, workspaces: [], workspace: {}, role: "member" }, seen);
     await api.account();
     await api.requestCode("ada@example.test");
     await api.signIn("ada@example.test", "12345678");
@@ -118,7 +118,7 @@ describe("positive", () => {
 
   it("names the chosen workspace on sync token requests only", async () => {
     const seen: Seen[] = [];
-    const api = server(200, { pages: [], token: "t", expiresAt: "x", members: [], user: {}, workspaces: [] }, seen);
+    const api = server(200, { success: true, pages: [], token: "t", expiresAt: "x", members: [], user: {}, workspaces: [] }, seen);
     expect(api.workspace()).toBeNull();
     api.useWorkspace("w_2");
     expect(api.workspace()).toBe("w_2");
@@ -448,5 +448,250 @@ describe("edge cases, chat", () => {
     const error = await streaming(['{"type":"text","text":"So"}\n{"type":"pro']).askChat(chat, new AbortController().signal, (l) => lines.push(l)).catch((e: unknown) => e);
     expect(lines).toEqual([{ type: "text", text: "So" }]);
     expect((error as ApiError).status).toBe(502);
+  });
+});
+
+/** A server that can be unplugged, answering the sign-out as Better Auth does, and storage for the pending note. */
+/** `storage` null: none at all. */
+function offlineWorld({ storage: given }: { storage?: Storage | null } = {}) {
+  const storage = given === null ? undefined : (given ?? memoryStorage());
+  const seen: string[] = [];
+  const state = { reachable: true as boolean | number | "portal", signOutStatus: 200, startedAt: "2020-01-01T00:00:00.000Z", serverDate: null as string | null };
+  const fetcher = (async (url: string, init: RequestInit) => {
+    const path = url.replace("https://app.test", "");
+    seen.push(`${init.method} ${path}`);
+    if (state.reachable === false) throw new TypeError("Failed to fetch");
+    if (typeof state.reachable === "number") return new Response("Bad Gateway", { status: state.reachable });
+    if (state.reachable === "portal") return new Response("<html>Sign in to the Wi-Fi</html>", { status: 200, headers: { "content-type": "text/html" } });
+    if (path === "/api/account/sessions") return new Response(JSON.stringify({ sessions: [{ id: "s_old", current: false, startedAt: "2019-01-01T00:00:00.000Z" }, { id: "s_1", current: true, startedAt: state.startedAt }] }), { status: 200, headers: state.serverDate === null ? {} : { date: state.serverDate } });
+    if (path === "/api/auth/sign-out") return new Response(state.signOutStatus === 200 ? '{"success":true}' : '{"message":"no"}', { status: state.signOutStatus });
+    return new Response(JSON.stringify({ user: { id: "u_1" }, workspaces: [] }), { status: 200 });
+  }) as unknown as typeof fetch;
+  return { api: createApi(fetcher, "https://app.test", storage), seen, state, storage };
+}
+function memoryStorage() {
+  const m = new Map<string, string>();
+  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) } as unknown as Storage;
+}
+
+describe("positive, signing out offline (M7 PR 6d)", () => {
+  it("signs out on the server when it answers, and notes nothing", async () => {
+    const { api, seen, storage } = offlineWorld();
+    expect(await api.signOut()).toBe("done");
+    expect(seen).toEqual(["POST /api/auth/sign-out"]);
+    expect(storage!.getItem(SIGN_OUT_PENDING_KEY)).toBeNull();
+    expect(api.signOutPending()).toBe(false);
+  });
+
+  it("notes a sign-out the server can't hear, and sends it before the next request that uses the session", async () => {
+    const { api, seen, state, storage } = offlineWorld();
+    state.reachable = false;
+    expect(await api.signOut()).toBe("pending");
+    expect(api.signOutPending()).toBe(true);
+    expect(Date.parse(storage!.getItem(SIGN_OUT_PENDING_KEY)!)).not.toBeNaN();
+    state.reachable = true;
+    seen.length = 0;
+    await api.account();
+    expect(seen).toEqual(["GET /api/account/sessions", "POST /api/auth/sign-out", "GET /api/account"]);
+    expect(api.signOutPending()).toBe(false);
+  });
+
+  it("sends a pending sign-out on its own when asked, and says none is left", async () => {
+    const { api, seen, state } = offlineWorld();
+    state.reachable = false;
+    await api.signOut();
+    state.reachable = true;
+    seen.length = 0;
+    expect(await api.finishSignOut()).toBe(true);
+    expect(seen).toEqual(["GET /api/account/sessions", "POST /api/auth/sign-out"]);
+    expect(await api.finishSignOut()).toBe(true);
+    expect(seen).toHaveLength(2);
+  });
+
+  it("counts a proxy's 502, 503 and 504, and a page that isn't the server's answer, as the server not reached", async () => {
+    for (const reachable of [502, 503, 504, "portal"] as const) {
+      const { api, state } = offlineWorld();
+      state.reachable = reachable;
+      expect(await api.signOut(), String(reachable)).toBe("pending");
+      expect(api.signOutPending()).toBe(true);
+    }
+  });
+});
+
+describe("negative, signing out offline (M7 PR 6d)", () => {
+  it("throws a sign-out the server refused, and notes nothing", async () => {
+    const { api, state } = offlineWorld();
+    state.signOutStatus = 500;
+    await expect(api.signOut()).rejects.toMatchObject({ status: 500, message: "no" });
+    expect(api.signOutPending()).toBe(false);
+  });
+
+  it("refuses a request as signed out, and a sign-in as unreachable, while the pending sign-out can't be sent", async () => {
+    const { api, seen, state } = offlineWorld();
+    state.reachable = false;
+    await api.signOut();
+    seen.length = 0;
+    await expect(api.account()).rejects.toMatchObject({ status: 401, code: SIGN_OUT_PENDING_CODE });
+    await expect(api.requestCode("ada@example.test")).rejects.toMatchObject({ status: 0 });
+    await expect(api.googleUrl("workspace")).rejects.toMatchObject({ status: 0 });
+    // Only the check and the sign-out were tried: nothing else went out with the session.
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen.every((s) => s === "GET /api/account/sessions")).toBe(true);
+    expect(api.signOutPending()).toBe(true);
+    expect(await api.finishSignOut()).toBe(false);
+  });
+
+  it("throws, rather than clear a device it can't come back to, when there's nowhere to keep the note", async () => {
+    const none = offlineWorld({ storage: null });
+    none.state.reachable = false;
+    await expect(none.api.signOut()).rejects.toMatchObject({ status: 0, message: expect.stringContaining("can't keep a note") });
+    const full = offlineWorld({
+      storage: {
+        getItem: () => null,
+        setItem: () => {
+          throw new DOMException("full", "QuotaExceededError");
+        },
+        removeItem: () => {},
+      } as unknown as Storage,
+    });
+    full.state.reachable = false;
+    await expect(full.api.signOut()).rejects.toMatchObject({ status: 0 });
+    expect(full.api.signOutPending()).toBe(false);
+  });
+
+  it("keeps the note when the server answers the pending sign-out with an error", async () => {
+    const { api, state } = offlineWorld();
+    state.reachable = false;
+    await api.signOut();
+    state.reachable = true;
+    state.signOutStatus = 500;
+    await expect(api.account()).rejects.toMatchObject({ status: 401, code: SIGN_OUT_PENDING_CODE });
+    expect(api.signOutPending()).toBe(true);
+  });
+});
+
+describe("edge cases, signing out offline (M7 PR 6d)", () => {
+  it("sends one sign-out for requests made together while one is pending", async () => {
+    const { api, seen, state } = offlineWorld();
+    state.reachable = false;
+    await api.signOut();
+    state.reachable = true;
+    seen.length = 0;
+    await Promise.all([api.account(), api.account(), api.signInMethods()]);
+    expect(seen.filter((s) => s === "POST /api/auth/sign-out")).toHaveLength(1);
+    expect(seen.filter((s) => s === "GET /api/account/sessions")).toHaveLength(1);
+    expect(seen.slice(0, 2)).toEqual(["GET /api/account/sessions", "POST /api/auth/sign-out"]);
+  });
+
+  it("leaves alone a session that began after the sign-out was noted: a sign-in since, in another tab or back from Google", async () => {
+    const { api, seen, state } = offlineWorld();
+    state.reachable = false;
+    await api.signOut();
+    state.reachable = true;
+    state.startedAt = new Date(Date.now() + NEWER_SESSION_MARGIN_MS + 5_000).toISOString();
+    seen.length = 0;
+    await api.account();
+    expect(seen).toEqual(["GET /api/account/sessions", "GET /api/account"]);
+    expect(api.signOutPending()).toBe(false);
+  });
+
+  it("ends a session that began within the margin of the note, or whose start can't be read: when unsure, it ends", async () => {
+    for (const startedAt of [new Date(Date.now() + NEWER_SESSION_MARGIN_MS - 5_000).toISOString(), "not a time"]) {
+      const { api, seen, state } = offlineWorld();
+      state.reachable = false;
+      await api.signOut();
+      state.reachable = true;
+      state.startedAt = startedAt;
+      seen.length = 0;
+      expect(await api.finishSignOut()).toBe(true);
+      expect(seen, startedAt).toContain("POST /api/auth/sign-out");
+    }
+  });
+
+  it("moves the note's time by how far this device's clock is from the server's", async () => {
+    // The device's clock is 10 minutes slow: a session the server began 5 minutes after the note, by the device's
+    // clock, began before it in fact, so it's the one being signed out of.
+    const slow = offlineWorld();
+    slow.state.reachable = false;
+    await slow.api.signOut();
+    slow.state.reachable = true;
+    slow.state.startedAt = new Date(Date.now() + 5 * 60_000).toISOString();
+    slow.state.serverDate = new Date(Date.now() + 10 * 60_000).toUTCString();
+    slow.seen.length = 0;
+    expect(await slow.api.finishSignOut()).toBe(true);
+    expect(slow.seen).toContain("POST /api/auth/sign-out");
+    // The device's clock is 10 minutes fast: a session begun 5 minutes before the note, by its clock, is newer.
+    const fast = offlineWorld();
+    fast.state.reachable = false;
+    await fast.api.signOut();
+    fast.state.reachable = true;
+    fast.state.startedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    fast.state.serverDate = new Date(Date.now() - 10 * 60_000).toUTCString();
+    fast.seen.length = 0;
+    expect(await fast.api.finishSignOut()).toBe(true);
+    expect(fast.seen).not.toContain("POST /api/auth/sign-out");
+  });
+
+  it("makes uploads, files and imports wait on the same pending sign-out, and send nothing until it's sent", async () => {
+    const real = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", real);
+    onTestFinished(() => void vi.unstubAllGlobals());
+    const { api, seen, state } = offlineWorld();
+    state.reachable = false;
+    await api.signOut();
+    await expect(gatedFetch("/api/sync/upload", { method: "POST" })).rejects.toBeInstanceOf(TypeError);
+    expect(real).not.toHaveBeenCalled();
+    const sent = vi.fn();
+    const off = api.onSignOutSent(sent);
+    state.reachable = true;
+    seen.length = 0;
+    expect((await gatedFetch("/api/sync/upload", { method: "POST" })).status).toBe(200);
+    expect(seen).toEqual(["GET /api/account/sessions", "POST /api/auth/sign-out"]);
+    expect(real).toHaveBeenCalledTimes(1);
+    expect(sent).toHaveBeenCalledTimes(1);
+    off();
+    // Nothing pending: it goes straight through, and the listener, once removed, hears nothing more.
+    state.reachable = false;
+    await api.signOut();
+    state.reachable = true;
+    await api.finishSignOut();
+    expect(sent).toHaveBeenCalledTimes(1);
+    await gatedFetch("/x");
+    expect(real).toHaveBeenCalledTimes(2);
+  });
+
+  it("takes 401 to the pending sign-out as done: the session had ended already", async () => {
+    const { api, state } = offlineWorld();
+    state.reachable = false;
+    await api.signOut();
+    state.reachable = true;
+    state.signOutStatus = 401;
+    expect(await api.finishSignOut()).toBe(true);
+    expect(api.signOutPending()).toBe(false);
+    expect(await api.signOut()).toBe("done");
+  });
+
+  it("sends nothing extra when no sign-out is pending, or storage can't be read", async () => {
+    const { api, seen } = offlineWorld();
+    await api.account();
+    expect(seen).toEqual(["GET /api/account"]);
+    const blocked = offlineWorld({
+      storage: {
+        getItem: () => {
+          throw new DOMException("blocked", "SecurityError");
+        },
+        setItem: () => {},
+        removeItem: () => {},
+      } as unknown as Storage,
+    });
+    await blocked.api.account();
+    expect(blocked.seen).toEqual(["GET /api/account"]);
+    expect(blocked.api.signOutPending()).toBe(false);
+  });
+
+  it("knows which statuses mean the server wasn't reached", () => {
+    for (const status of [0, 502, 503, 504]) expect(unreachable(new ApiError(status, "x")), String(status)).toBe(true);
+    for (const status of [400, 401, 403, 429, 500, 501]) expect(unreachable(new ApiError(status, "x")), String(status)).toBe(false);
+    expect(unreachable(new Error("x"))).toBe(false);
   });
 });

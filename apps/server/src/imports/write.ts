@@ -5,7 +5,7 @@ import type pg from "pg";
 import { storageQuota } from "../plans/plans.ts";
 import { MAX_ATTACHMENT_BYTES } from "../attachments/attachments.ts";
 import type { FileStore, Received } from "../attachments/files.ts";
-import { mediaTypeOf, safeName } from "../attachments/kind.ts";
+import { mediaTypeOf, storedName } from "../attachments/kind.ts";
 import { Malware, recordVerdict, ScannerDown, SCANNING_OFF, TooManyScans, type Scanning } from "../scan/scanning.ts";
 import { applyUpload, type Result as OpResult } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
@@ -282,7 +282,7 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
         await db.query(
           `INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
            ON CONFLICT (id) DO NOTHING`,
-          [p.write.id, job.workspaceId, p.write.pageId, p.received.hash, p.received.size, mediaTypeOf(p.received.head), safeName(p.write.name), actor],
+          [p.write.id, job.workspaceId, p.write.pageId, p.received.hash, p.received.size, mediaTypeOf(p.received.head), storedName(p.write.name, mediaTypeOf(p.received.head)), actor],
         );
       }
     }

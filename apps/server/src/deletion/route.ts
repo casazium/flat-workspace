@@ -1,7 +1,7 @@
 import type { Role } from "@workspace/access";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type pg from "pg";
-import type { Session } from "../accounts.ts";
+import { CLEAR_CACHE, type Session } from "../accounts.ts";
 import type { Billing } from "../stripe/billing.ts";
 import { accountPlan, deleteAccount, deleteWorkspace, FRESH_SIGN_IN_MINUTES, type WorkspaceRef } from "./deletion.ts";
 
@@ -76,6 +76,8 @@ export function registerDeletion(app: FastifyInstance, deps: DeletionDeps): void
     }
     const deleted = await deleteAccount(pool, me.id);
     await endBilling(deleted.map((w) => w.id));
+    // As at sign-out (M7 PR 6d): what the browser kept of the account's answers goes with it.
+    reply.header("clear-site-data", CLEAR_CACHE);
     return { deleted: true, workspaces: deleted };
   });
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KEEP_ROWS_KEY, OLD_SNAPSHOT_KEY, SNAPSHOT_KEY, storageSnapshots, WORKSPACE_KEY, workspaceKey, type Snapshot } from "./local.ts";
+import { KEEP_ROWS_KEY, OLD_SNAPSHOT_KEY, SNAPSHOT_KEY, storageSnapshots, UNSENT_KEY, UNSENT_ROWS_KEY, WORKSPACE_KEY, workspaceKey, type Snapshot } from "./local.ts";
 
 const SNAP: Snapshot = { user: { id: "u_1", name: "Ada" } };
 function memory() {
@@ -147,5 +147,57 @@ describe("edge cases", () => {
     const { map, storage } = memory();
     storageSnapshots(storage).remember({ user: { id: "u_1", name: "Ada", email: "ada@example.test" } } as unknown as Snapshot);
     expect(map.get(SNAPSHOT_KEY)).toBe('{"user":{"id":"u_1","name":"Ada"}}');
+  });
+});
+
+describe("positive, rows not yet uploaded (M7 PR 6d)", () => {
+  it("notes whose rows hold changes not yet uploaded, apart from who signed in last, and clears it with null", () => {
+    const { map, storage } = memory();
+    const s = storageSnapshots(storage);
+    expect(s.rowsUnsent()).toBeNull();
+    s.markRowsUnsent("u_1");
+    s.forget();
+    expect(s.rowsUnsent()).toBe("u_1");
+    expect(map.get(UNSENT_ROWS_KEY)).toBe("u_1");
+    s.markRowsUnsent(null);
+    expect(s.rowsUnsent()).toBeNull();
+    expect(map.has(UNSENT_ROWS_KEY)).toBe(false);
+  });
+});
+
+describe("negative, rows not yet uploaded (M7 PR 6d)", () => {
+  it("notes nobody without storage, when storage throws, or for an empty id", () => {
+    const none = storageSnapshots(undefined);
+    none.markRowsUnsent("u_1");
+    expect(none.rowsUnsent()).toBeNull();
+    const boom = () => {
+      throw new Error("blocked");
+    };
+    const blocked = storageSnapshots({ getItem: boom, setItem: boom, removeItem: boom });
+    expect(() => blocked.markRowsUnsent("u_1")).not.toThrow();
+    expect(blocked.rowsUnsent()).toBeNull();
+    const { map, storage } = memory();
+    const s = storageSnapshots(storage);
+    s.markRowsUnsent("");
+    expect(map.has(UNSENT_ROWS_KEY)).toBe(false);
+    map.set(UNSENT_ROWS_KEY, "");
+    expect(s.rowsUnsent()).toBeNull();
+  });
+});
+
+describe("edge cases, rows not yet uploaded (M7 PR 6d)", () => {
+  it("writes only when the note changes, since it's told on every change to the rows", () => {
+    const { storage } = memory();
+    let writes = 0;
+    const counted = { ...storage, setItem: (k: string, v: string) => (writes++, storage.setItem(k, v)), removeItem: (k: string) => (writes++, storage.removeItem(k)) };
+    const s = storageSnapshots(counted);
+    s.markRowsUnsent(null);
+    s.markRowsUnsent("u_1");
+    s.markRowsUnsent("u_1");
+    s.markRowsUnsent("u_2");
+    s.markRowsUnsent(null);
+    s.markRowsUnsent(null);
+    expect(writes).toBe(3);
+    expect(UNSENT_ROWS_KEY.startsWith(UNSENT_KEY)).toBe(false);
   });
 });

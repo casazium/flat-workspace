@@ -10,7 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { DatabaseView } from "../database/DatabaseView.tsx";
 import { RowProperties } from "../database/RowProperties.tsx";
 import type { DatabaseData, RowPage } from "../rows/databases.ts";
-import { ApiError, type AiStatus, type Api, type InlineRequest, type InlineLine, type Me, type Page, type Role, type VersionBody } from "./api.ts";
+import { ApiError, SIGN_OUT_PENDING_KEY, type AiStatus, type Api, type InlineRequest, type InlineLine, type Me, type Page, type Role, type VersionBody } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { AiScreen } from "../ai/AiScreen.tsx";
@@ -87,7 +87,15 @@ export type WorkspaceProps = {
   device?: Device;
   /** Import jobs on apps/server (M4 PR 3); made from `api`'s workspace when not given. */
   imports?: Imports;
+  /** Loads the app again; tests replace it. A tab does so when another signs out offline (M7 PR 6d). */
+  reloadApp?: () => void;
 };
+
+/** How often a sign-out waiting for the server is tried again while the sign-in screen shows (M7 PR 6d). */
+export const SIGN_OUT_RETRY_MS = 30_000;
+/** What the sign-in screen says while a sign-out made offline waits for the server (M7 PR 6d; decision 0098). */
+export const SIGN_OUT_PENDING_TEXT =
+  "You're signed out on this device, and what you had on it has been deleted. It couldn't reach the server, so it will tell it the next time it's online. To end the session sooner, sign in on another device and end this one under This device → Where you're signed in.";
 
 /** Local copies are keyed by this, so a copy made under an older schema is never mounted. */
 export const SCHEMA = schemaFingerprint();
@@ -161,7 +169,7 @@ export async function reconcile(rows: Rows, local: LocalServices | undefined, us
 /** The ids of this user's pages with text on this device that the server hasn't saved. */
 const unsentPagesOf = (local: LocalServices | undefined, userId: string): string[] => (local === undefined ? [] : [...new Set(unsentOf(local, userId).map((name) => pageOfName(name)).filter((id) => id !== null))]);
 
-export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, slackOutcome = null, origin = location.origin, imports: givenImports, device }: WorkspaceProps) {
+export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, slackOutcome = null, origin = location.origin, imports: givenImports, device, reloadApp = () => location.reload() }: WorkspaceProps) {
   const deviceState = useSyncExternalStore(device?.subscribe ?? noChanges, () => device?.state() ?? null);
   const imports = useMemo(() => givenImports ?? createImports(undefined, () => api.workspace()), [givenImports, api]);
   const [load, setLoad] = useState<Load>({ state: "loading" });
@@ -311,18 +319,72 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     },
     [rowService, local],
   );
-  // The session ended without the person signing out: their rows stay, so changes waiting to upload are sent once
-  // they sign in again. Signing in as someone else deletes them. `who` is null when the app doesn't know who it was.
+  // Signed out, by choice (`finishSignOut` has cleared the device) or because the session ended. `keep` is whose rows
+  // stay: those of someone whose session ended with changes still waiting to upload, sent once they sign in again
+  // (signing in as someone else deletes them). When a session ends, nothing else of that person's stays (M7 PR 6d):
+  // their page copies go but those holding unsaved edits, and their recent pages and kept files go. Other people's
+  // copies are left to the next sign-in's sweep, as before.
   const signedOut = useCallback(
-    (who: string | null) => {
+    (keep: string | null, ended = true) => {
+      const last = local?.recall()?.user.id ?? null;
       local?.forget();
-      const keep = who ?? local?.keptRows() ?? null;
       local?.keepRows(keep);
+      if (keep === null) local?.markRowsUnsent?.(null);
       sweep(keep);
+      if (ended && last !== null) {
+        local?.forgetRecent?.(null);
+        if (local !== undefined) {
+          const unsentNames = local.unsentCopies();
+          void purgeCopies(local, (name) => ofUser(last)(name) && !unsentNames.has(name)).catch(() => {});
+        }
+        void clearAttachmentCache().catch(() => {});
+      }
       setLoad({ state: "signed-out" });
     },
     [local, sweep],
   );
+  /**
+   * Whose rows stay when a session is found ended: the person last signed in here, if their rows hold changes not yet
+   * uploaded, as noted while they were (M7 PR 6d); or whoever's were kept already. Never after a sign-out.
+   */
+  const keptAfterEnd = useCallback((): string | null => {
+    if (api.signOutPending?.() === true) return null;
+    const kept = local?.keptRows() ?? null;
+    if (kept !== null) return kept;
+    const last = local?.recall()?.user.id ?? null;
+    return last !== null && local?.rowsUnsent?.() === last ? last : null;
+  }, [api, local]);
+  // A sign-out made offline waits for the server (M7 PR 6d): the sign-in screen says so until it's sent.
+  const [signOutWaiting, setSignOutWaiting] = useState(() => api.signOutPending?.() === true);
+  // Sent as soon as the device is online again, and every half minute in case the server was down instead, not only at
+  // the next request. Whatever sends it, the notice goes.
+  useEffect(() => {
+    if (!signOutWaiting) return;
+    let live = true;
+    const send = () =>
+      void api.finishSignOut?.().then(
+        (done) => live && done && setSignOutWaiting(false),
+        () => {},
+      );
+    const off = api.onSignOutSent?.(() => live && setSignOutWaiting(false));
+    addEventListener("online", send);
+    const timer = setInterval(send, SIGN_OUT_RETRY_MS);
+    return () => {
+      live = false;
+      off?.();
+      removeEventListener("online", send);
+      clearInterval(timer);
+    };
+  }, [api, signOutWaiting]);
+  // Another tab signed out offline: this one loads again, which closes its rows and pages and finds itself signed out,
+  // rather than keep the device's data open or write to it.
+  useEffect(() => {
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === SIGN_OUT_PENDING_KEY && e.newValue !== null) reloadApp();
+    };
+    addEventListener("storage", onStorage);
+    return () => removeEventListener("storage", onStorage);
+  }, [reloadApp]);
   const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
 
   // Bumped to load again, after signing in.
@@ -332,7 +394,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     let opened: Rows | null = null;
     const open = (id: string) => {
       sweep(id);
-      opened = rowService.open(id, () => live && signedOut(id));
+      // The session ended while open: the rows stay only if they hold changes not yet uploaded (M7 PR 6d). If they
+      // can't be counted, they stay.
+      opened = rowService.open(id, () => {
+        if (!live) return;
+        const rows = opened;
+        // Nothing is kept for later once the person has signed out, offline included.
+        void (rows === null ? Promise.resolve(1) : rows.unsent().catch(() => 1)).then((n) => live && signedOut(api.signOutPending?.() !== true && n > 0 ? id : null));
+      });
       setRows(opened);
       return opened;
     };
@@ -366,7 +435,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       setLoad({ state: "ready", me, role: chosen.role });
     })().catch(async (e: unknown) => {
       if (!live) return;
-      if (e instanceof ApiError && e.status === 401) return signedOut(null);
+      if (e instanceof ApiError && e.status === 401) {
+        setSignOutWaiting(api.signOutPending?.() === true);
+        return signedOut(keptAfterEnd());
+      }
       // Offline: open what this device synced for whoever was signed in last.
       const saved = e instanceof ApiError && e.status === 0 ? local?.recall() : null;
       if (saved === null || saved === undefined) return setLoad({ state: "failed", message: (e as Error).message });
@@ -381,7 +453,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       live = false;
       void opened?.close().catch(() => {});
     };
-  }, [api, local, rowService, sweep, signedOut, attempt]);
+  }, [api, local, rowService, sweep, signedOut, keptAfterEnd, attempt]);
 
   // Reads the workspace's rows again whenever PowerSync changes them, and reconciles after each full sync.
   useEffect(() => {
@@ -469,6 +541,24 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   useEffect(() => {
     if (ready && device?.installed === true) void device.keep();
   }, [ready, device, device?.installed]);
+
+  // Whose rows hold changes not yet uploaded, noted as they change (M7 PR 6d): a session that ends while the app is
+  // closed keeps only those rows.
+  useEffect(() => {
+    if (rows === null || userId === null || local?.markRowsUnsent === undefined) return;
+    let live = true;
+    const note = () =>
+      void rows.unsent().then(
+        (n) => live && local.markRowsUnsent?.(n > 0 ? userId : null),
+        () => {},
+      );
+    note();
+    const off = rows.onChange(note);
+    return () => {
+      live = false;
+      off();
+    };
+  }, [rows, userId, local]);
 
   // What hasn't reached the server, while the device's screen or the notice of a new version shows it (M1b PR 1).
   const updated = deviceState?.update === true;
@@ -786,14 +876,20 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       <DeleteAccount plan={api.accountDeletion} remove={api.deleteAccount} email={accountEmail} requestCode={api.requestCode} signIn={api.signIn} done={() => finishSignOut(true)} unsent={unsentCount} />
     </>
   );
-  /** `accountGone`: the account was just deleted (M7 PR 4), so whatever the server says of signing out, the device is cleared. */
+  /**
+   * `accountGone`: the account was just deleted (M7 PR 4), so whatever the server says of signing out, the device is
+   * cleared. A server that can't be reached is told later (M7 PR 6d): the API notes it before anything is cleared, and
+   * sends it before anything else uses the session.
+   */
   const finishSignOut = async (accountGone = false) => {
+    let waiting = false;
     try {
-      await api.signOut();
+      waiting = (await api.signOut()) === "pending";
     } catch (e) {
       // Already signed out on the server: carry on and clear the device.
       if (!accountGone && !(e instanceof ApiError && e.status === 401)) throw e;
     }
+    setSignOutWaiting(waiting);
     // Nothing of this person's rows or pages stays on the device after they sign out. Once the account is gone there's
     // nothing to come back to, so a failure here still ends on the sign-in screen.
     try {
@@ -810,7 +906,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     api.useWorkspace(null);
     // Chosen, so nothing is kept for later.
     local?.keepRows(null);
-    signedOut(null);
+    signedOut(null, false);
   };
 
   if (load.state === "loading") return <main className="page">Loading…</main>;
@@ -829,7 +925,16 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         title="Sign in"
         next="workspace"
         returned={signInError}
-        intro={<p>Enter your email address, and we'll send you a code to sign in with. New here? Open the invite link you were sent.</p>}
+        intro={
+          <>
+            {signOutWaiting ? (
+              <p role="status" className="notice">
+                {SIGN_OUT_PENDING_TEXT}
+              </p>
+            ) : null}
+            <p>Enter your email address, and we'll send you a code to sign in with. New here? Open the invite link you were sent.</p>
+          </>
+        }
         onSignedIn={() => {
           setLoad({ state: "loading" });
           setAttempt((n) => n + 1);

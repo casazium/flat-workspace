@@ -458,6 +458,19 @@ export async function startPageServer(options: ServerOptions) {
     extensions: options.extensions ?? [],
     websocketOptions: { maxPayload: maxUpdateBytes + 64 * 1024 },
 
+    // A request that isn't a WebSocket upgrade gets a plain answer of ours (M7 PR 6d; V4.1.1), typed with its charset,
+    // instead of Hocuspocus's welcome. Rejecting with no reason is what tells Hocuspocus the answer is sent: a reason
+    // would be thrown again from its request handler.
+    async onRequest({ response }) {
+      response.writeHead(400, {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      response.end("This address is for the page-body connection, over WebSocket.\n");
+      return Promise.reject();
+    },
+
     async onAuthenticate({ token, documentName, connectionConfig }) {
       // Every refusal carries a code. Anything uncoded reaching the client means "the server failed, try again".
       const coded = (error: unknown) => Object.assign(error as Error, { reason: `${EXPIRED} ${(error as Error).message}` });

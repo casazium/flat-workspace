@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { ApiError, type OAuthCheck } from "../workspace/api.ts";
-import { ConsentPage, KEPT, paramsOf, type ConsentPageProps } from "./ConsentPage.tsx";
+import { ApiError, SIGN_OUT_PENDING_CODE, type OAuthCheck } from "../workspace/api.ts";
+import { ConsentPage, KEPT, paramsOf, SIGN_OUT_PENDING_CONSENT_TEXT, type ConsentPageProps } from "./ConsentPage.tsx";
 
 /**
  * The OAuth consent screen (M6 PR 4a, decision 0085): it checks the app's request, asks the person to sign in, shows
@@ -144,6 +144,12 @@ describe("negative", () => {
     expect((await screen.findByRole("alert")).textContent).toMatch(/names something more than once/);
     expect(s.checked).toEqual([]);
     expect(paramsOf("?a=1&a=2", null)).toBeNull();
+  });
+
+  it("says the person signed out on this device while the server hasn't been told, rather than the API's words (M7 PR 6d)", async () => {
+    setup([new ApiError(401, "signed out on this device", SIGN_OUT_PENDING_CODE)]);
+    expect((await screen.findByRole("alert")).textContent).toBe(SIGN_OUT_PENDING_CONSENT_TEXT);
+    expect(screen.queryByRole("form")).toBeNull();
   });
 
   it("says what went wrong when checking or connecting fails, and lets the person try again", async () => {

@@ -187,6 +187,7 @@ describe("positive", () => {
     expect(attachment.statusCode).toBe(200);
     expect(attachment.rawPayload.equals(Buffer.from(PNG))).toBe(true);
     expect(attachment.headers["content-type"]).toBe("image/png");
+    expect(attachment.headers["content-disposition"]).toContain(`filename="logo.png"`);
     // Front matter became a table at the top of its page.
     expect((await bodyOf(plan.id))!.content[0]!["type"]).toBe("table");
     // Rows, their titles, and typed cells.
@@ -573,6 +574,20 @@ describe("edge cases", () => {
       ["date", []],
       ["number", ["number-comma"]],
     ]);
+  });
+
+  it("stores an imported image under its type's extension when its name says otherwise (M7 PR 6d)", async () => {
+    const w = await workspace();
+    const result = await imported(w.member, [
+      { path: "a.md", bytes: "# A\n\n![shot](shot.gif)" },
+      { path: "shot.gif", bytes: PNG },
+    ]);
+    expect(result["state"], JSON.stringify(result["problem"])).toBe("done");
+    const a = (await pagesOf(w.id)).find((p) => p.title === "A")!;
+    const image = nodes((await bodyOf(a.id))!).find((n) => n["type"] === "image")!;
+    const got = await w.member.call("GET", `/api/attachments/${image["attrs"]["attachmentId"]}`);
+    expect(got.headers["content-type"]).toBe("image/png");
+    expect(got.headers["content-disposition"]).toContain(`filename="shot.gif.png"`);
   });
 
   it("writes the same workspace however often the server stops between batches", async () => {

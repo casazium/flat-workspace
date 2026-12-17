@@ -117,6 +117,8 @@ describe("positive", () => {
     const local = memoryLocal();
     const { api, rows } = setup(undefined, { local });
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
+    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    await waitFor(() => expect(rows.latest().queue).toHaveLength(1));
     // PowerSync's connector hears 401 and apps/server confirms the session is gone.
     await act(async () => rows.made[0]!.signOut());
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
@@ -125,6 +127,17 @@ describe("positive", () => {
     expect(rows.made[0]!.rows.state.cleared).toBe(false);
     expect(local.recall()).toBeNull();
     expect(api.calls).toEqual([]);
+  });
+
+  it("deletes the rows of someone whose session ended with nothing waiting to upload (M7 PR 6d)", async () => {
+    const local = memoryLocal();
+    const { rows } = setup(undefined, { local });
+    await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
+    await act(async () => rows.made[0]!.signOut());
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(local.keptRows()).toBeNull();
+    expect(rows.swept.at(-1)).toBeNull();
+    expect(local.recall()).toBeNull();
   });
 });
 

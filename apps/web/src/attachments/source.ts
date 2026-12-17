@@ -1,4 +1,5 @@
 import type { AttachmentSource, StoredFile } from "@workspace/editor/tiptap";
+import { gatedFetch } from "../workspace/api.ts";
 
 /**
  * Where the app reads and stores attachments (M4 PR 1; decision 0060).
@@ -47,7 +48,7 @@ export function refusal(status: number, error: string | undefined): string {
 export type MemberSourceOptions = { fetcher?: typeof fetch; online?: () => boolean; onError?: (message: string, file: File) => void };
 
 /** Attachments for someone signed in, on a page they may be able to edit. */
-export function memberAttachments(pageId: string, { fetcher = (...args) => fetch(...args), online = () => navigator.onLine !== false, onError }: MemberSourceOptions = {}): AttachmentSource {
+export function memberAttachments(pageId: string, { fetcher = gatedFetch, online = () => navigator.onLine !== false, onError }: MemberSourceOptions = {}): AttachmentSource {
   return {
     url: attachmentUrl,
     upload: async (file) => {

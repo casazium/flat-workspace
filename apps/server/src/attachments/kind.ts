@@ -35,8 +35,51 @@ export function safeName(raw: string | undefined): string {
     .normalize("NFC")
     .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
     .trim();
-  const cut = [...clean].reduce((out, ch) => (out.length + ch.length <= MAX_NAME ? out + ch : out), "");
+  const cut = fit(clean, MAX_NAME);
   return cut === "" || cut === "." || cut === ".." ? "file" : cut;
+}
+
+/** The extensions an image of each type may be saved under, compared without regard to case (M7 PR 6d). */
+export const IMAGE_EXTENSIONS: Readonly<Record<(typeof IMAGE_TYPES)[number], readonly string[]>> = {
+  "image/png": ["png"],
+  "image/jpeg": ["jpg", "jpeg", "jpe", "jfif"],
+  "image/gif": ["gif"],
+  "image/webp": ["webp"],
+};
+
+/** The start of `text` in at most `units` UTF-16 units, ending before the first character that doesn't fit, never in one. */
+function fit(text: string, units: number): string {
+  let out = "";
+  for (const ch of text) {
+    if (out.length + ch.length > units) break;
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * A file's name as kept, as {@link safeName} makes it, except that an image's name always ends in an extension of its
+ * type (M7 PR 6d; decision 0098). An image is served inline under its name, and whoever saves it gets a file that opens
+ * as that name says: a PNG named `x.html` would open as a web page. So one whose extension doesn't match keeps its name
+ * with the right one added (`x.html.png`), cut so the whole still fits in 255 characters. Other files keep their names:
+ * they are only ever downloaded, as `application/octet-stream`.
+ */
+export function storedName(raw: string | undefined, type: string): string {
+  const name = safeName(raw);
+  if (!isImage(type)) return name;
+  const allowed = IMAGE_EXTENSIONS[type as (typeof IMAGE_TYPES)[number]];
+  // Dots and spaces at the end are dropped (some systems drop them anyway), so "x.png." is "x.png" and nothing ends
+  // "x..png" or "x .png".
+  const stem = name.replace(/[.\s]+$/u, "");
+  // An extension is what follows the last dot of a name with something before it: ".png" alone has none.
+  const dot = stem.lastIndexOf(".");
+  const extension = dot > 0 ? stem.slice(dot + 1).toLowerCase() : "";
+  if (allowed.includes(extension)) return stem;
+  const suffix = `.${allowed[0]}`;
+  const room = MAX_NAME - suffix.length;
+  // Cutting can leave a dot or a space at the end again: those go too.
+  const cut = fit(stem, room).replace(/[.\s]+$/u, "");
+  return `${cut === "" ? "file" : cut}${suffix}`;
 }
 
 /**
