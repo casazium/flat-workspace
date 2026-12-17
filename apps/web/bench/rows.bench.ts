@@ -17,7 +17,7 @@ const PAGES = 10_000;
 const TOP = 100;
 const RUNS = Number(process.env["BENCH_RUNS"] ?? 6);
 const root = new URL("../../../", import.meta.url).pathname;
-const env = { ...process.env, DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321" };
+const env = { ...process.env, NODE_ENV: "development", DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321" };
 const LINKS = 'nav[aria-label="Pages"] li > .row > a';
 
 async function sql<T = unknown>(text: string, values: unknown[] = []): Promise<T[]> {
