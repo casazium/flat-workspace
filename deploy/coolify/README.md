@@ -4,7 +4,8 @@ The staging stack can also run on a Coolify server ([decision 0015](../../docs/d
 - Postgres;
 - one Node image running `apps/sync` and `apps/server`;
 - PowerSync, for row sync, after a one-shot `powersync-setup` that readies the database for it ([decision 0024](../../docs/decisions/0024-powersync-deployed.md)), and `powersync-compact`, which compacts its storage nightly at 03:00 UTC ([decision 0025](../../docs/decisions/0025-compaction.md));
-- Caddy serving the web app, with `/api`, `/sync` and `/powersync/` proxied on one origin.
+- Caddy serving the web app, with `/api`, `/sync` and `/powersync/` proxied on one origin;
+- ClamAV's `clamd`, which checks uploaded and imported files for malware ([decision 0097](../../docs/decisions/0097-malware-scanning.md)). Give the host about 1 GB more memory for it.
 
 The difference: Coolify's proxy serves the domain over HTTPS, so Caddy listens on plain HTTP inside, and no host ports are published.
 
@@ -98,6 +99,8 @@ Old versions of pages are kept in Postgres as long as each workspace's plan allo
 Workspaces start on Free (3 members, no managed AI). Set a workspace's plan by hand, as a comp, with the admin command, for example `admin plan <workspace-id> team` (12 months) or `admin plan <workspace-id> team --comped-until 2028-02-03`; `admin plan <workspace-id>` shows it. The migration that added plans put every workspace already there on comped Team for 12 months.
 
 Imports (M4 PR 2; [decision 0061](../../docs/decisions/0061-import-jobs.md)) keep their uploads on the same volume under `imports/`, counted toward the workspace's storage while the import is open, and deleted when it ends; the daily sweep deletes any left behind. They aren't backed up.
+
+Every uploaded and imported file is checked for malware by ClamAV's `clamd`, which runs as the `clamav` service from its own image, reached only by the server ([decision 0097](../../docs/decisions/0097-malware-scanning.md)). It needs about 1 GB of memory. On the first start it loads its signatures for a minute or a few; until it answers, uploads are refused with "files can't be checked for malware right now" and everything else works. `/api/health` shows `malwareScanner` with the signatures' age in days; `freshclam` in the container updates them. A file found to hold malware is refused, and one found later in the nightly rescan can't be downloaded. Setting `MALWARE_SCAN=off` and `CLAMD_ADDRESS=` (empty) runs without it, knowingly: files then aren't checked, and the `clamav` service can be stopped. A resource deployed before M7 PR 6c gets the service on its next deploy from the repository, as the compose file names it.
 
 ## Reset all data
 

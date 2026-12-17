@@ -14,6 +14,16 @@ export const OFFLINE_TEXT = "You're offline. Files can be added once you reconne
 export const TOO_LARGE_TEXT = "Files can be at most 25 MB.";
 
 export const attachmentUrl = (id: string) => `/api/attachments/${encodeURIComponent(id)}`;
+export const SCANNER_DOWN_TEXT = "Files can't be checked for malware right now, so none can be added. Try again in a minute.";
+export const SCANNING_BUSY_TEXT = "Your other files are still being checked. Add this one in a moment.";
+
+/** Reads whether the server found malware in an attachment (M7 PR 6c); anything but a clear answer is an error. */
+async function stateOf(response: Response): Promise<{ malware: boolean }> {
+  if (!response.ok) throw new Error(`the server answered ${response.status}`);
+  const data = (await response.json()) as { malware?: unknown };
+  if (typeof data.malware !== "boolean") throw new Error("the server's answer is unclear");
+  return { malware: data.malware };
+}
 
 const isStored = (v: unknown): v is StoredFile => {
   const o = v as Partial<StoredFile> | null;
@@ -21,7 +31,11 @@ const isStored = (v: unknown): v is StoredFile => {
 };
 
 /** Why the server refused an upload, in words for the person adding the file. */
-function refusal(status: number, error: string | undefined): string {
+export function refusal(status: number, error: string | undefined): string {
+  // The server names what it found (M7 PR 6c): a signature's name, never the file's.
+  if (status === 422 && error !== undefined && /malware/i.test(error)) return `${error.charAt(0).toUpperCase()}${error.slice(1)}.`;
+  if (status === 429 && error !== undefined && /being checked/i.test(error)) return SCANNING_BUSY_TEXT;
+  if (status === 503 && error !== undefined && /malware/i.test(error)) return SCANNER_DOWN_TEXT;
   if (status === 413) return error !== undefined && /storage/i.test(error) ? "This workspace's storage is full." : TOO_LARGE_TEXT;
   if (status === 403) return "You can only view this page, so you can't add files to it.";
   if (status === 404) return "This page isn't available any more.";
@@ -50,6 +64,7 @@ export function memberAttachments(pageId: string, { fetcher = (...args) => fetch
       if (response.status !== 201 || !isStored(data)) throw new Error(refusal(response.status, (data as { error?: unknown } | null)?.error as string | undefined));
       return data;
     },
+    state: async (id) => stateOf(await fetcher(`${attachmentUrl(id)}/state`, { credentials: "same-origin" })),
     ...(onError === undefined ? {} : { onError }),
   };
 }
@@ -59,18 +74,22 @@ export function linkAttachments(tokens: (() => Promise<string>) & { refused?: ()
   const held = new Map<string, Promise<string>>();
   const made: string[] = [];
   let disposed = false;
-  const get = async (id: string) => {
+  const get = async (id: string, path = "") => {
     const token = await tokens();
     if (token === "") throw new Error("the link has stopped working");
-    return fetcher(attachmentUrl(id), { credentials: "omit", headers: { authorization: `Bearer ${token}` } });
+    return fetcher(`${attachmentUrl(id)}${path}`, { credentials: "omit", headers: { authorization: `Bearer ${token}` } });
   };
-  const load = async (id: string): Promise<string> => {
-    let response = await get(id);
-    // A token refused before it lapsed, as when the keys change at a deploy (M7 PR 6f): once more with a new one.
+  /** Asks once more with a new token when the one held was refused before it lapsed, as at a deploy (M7 PR 6f). */
+  const fetchOnce = async (id: string, path = "") => {
+    let response = await get(id, path);
     if (response.status === 401 && tokens.refused !== undefined) {
       tokens.refused();
-      response = await get(id);
+      response = await get(id, path);
     }
+    return response;
+  };
+  const load = async (id: string): Promise<string> => {
+    const response = await fetchOnce(id);
     if (!response.ok) throw new Error(`the server answered ${response.status}`);
     const blob = await response.blob();
     if (disposed) throw new Error("closed");
@@ -89,6 +108,7 @@ export function linkAttachments(tokens: (() => Promise<string>) & { refused?: ()
       }
       return got;
     },
+    state: async (id) => stateOf(await fetchOnce(id, "/state")),
     dispose: () => {
       disposed = true;
       for (const url of made.splice(0)) urls.revokeObjectURL(url);

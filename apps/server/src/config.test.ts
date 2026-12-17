@@ -14,6 +14,7 @@ const prod = {
   POSTMARK_SERVER_TOKEN: "pm-token",
   MAIL_FROM: "Sign-in <signin@mail.example.test>",
   ATTACHMENTS_DIR: "/var/lib/attachments",
+  CLAMD_ADDRESS: "clamav:3310",
 };
 
 describe("positive", () => {
@@ -24,6 +25,7 @@ describe("positive", () => {
       port: DEFAULT_PORT,
       tokenSecret: DEV_SECRET,
       powersyncSecret: DEV_POWERSYNC_SECRET,
+      clamd: null,
       production: false,
       migrate: true,
       publicUrl: DEFAULT_PUBLIC_URL,
@@ -396,5 +398,47 @@ describe("edge cases, backups", () => {
     expect(readConfig({ BACKUP_ALERT_EMAIL: "o@e.io", BACKUP_WAL_ALERT_GB: "0.001" }).backups.walLimitBytes).toBe(Math.round(0.001 * 1024 ** 3));
     expect(readConfig({ BACKUP_ALERT_EMAIL: "o@e.io", BACKUP_WAL_ALERT_GB: "9999" }).backups.walLimitBytes).toBe(9999 * 1024 ** 3);
     expect(() => readConfig({ BACKUP_WAL_ALERT_GB: "10000" })).toThrow("BACKUP_WAL_ALERT_GB must be");
+  });
+});
+
+describe("positive, malware scanning (M7 PR 6c)", () => {
+  it("reads clamd's address, in production and out, and is off in development without one", () => {
+    expect(readConfig(prod).clamd).toEqual({ host: "clamav", port: 3310 });
+    expect(readConfig({ CLAMD_ADDRESS: "127.0.0.1:33100" }).clamd).toEqual({ host: "127.0.0.1", port: 33100 });
+    expect(readConfig({ CLAMD_ADDRESS: "[::1]:3310", MALWARE_SCAN: "on" }).clamd).toEqual({ host: "::1", port: 3310 });
+    expect(readConfig({}).clamd).toBeNull();
+  });
+
+  it("runs production without scanning only when told so", () => {
+    expect(readConfig({ ...prod, CLAMD_ADDRESS: undefined, MALWARE_SCAN: "off" }).clamd).toBeNull();
+    expect(readConfig({ MALWARE_SCAN: "off" }).clamd).toBeNull();
+  });
+});
+
+describe("negative, malware scanning (M7 PR 6c)", () => {
+  it("refuses production without clamd, unless scanning is turned off", () => {
+    expect(() => readConfig({ ...prod, CLAMD_ADDRESS: undefined })).toThrow("CLAMD_ADDRESS is required");
+    expect(() => readConfig({ ...prod, CLAMD_ADDRESS: "" })).toThrow("CLAMD_ADDRESS is required");
+    expect(() => readConfig({ MALWARE_SCAN: "on" })).toThrow("CLAMD_ADDRESS is required");
+  });
+
+  it("refuses an address that isn't host:port, and a scan setting that isn't on or off", () => {
+    for (const bad of ["clamav", "clamav:", "clamav:0", "clamav:65536", "tcp://clamav:3310", "::1:3310", "clam av:3310"]) {
+      expect(() => readConfig({ ...prod, CLAMD_ADDRESS: bad }), bad).toThrow("CLAMD_ADDRESS must be host:port");
+    }
+    for (const bad of ["yes", "true", "OFF", "0"]) expect(() => readConfig({ ...prod, MALWARE_SCAN: bad }), bad).toThrow("MALWARE_SCAN must be on or off");
+  });
+
+  it("refuses an address with scanning off, which would leave someone believing files are checked", () => {
+    expect(() => readConfig({ ...prod, MALWARE_SCAN: "off" })).toThrow("CLAMD_ADDRESS is set but MALWARE_SCAN=off");
+  });
+});
+
+describe("edge cases, malware scanning (M7 PR 6c)", () => {
+  it("takes the lowest and highest ports, and an empty MALWARE_SCAN as unset", () => {
+    expect(readConfig({ ...prod, CLAMD_ADDRESS: "c:1" }).clamd).toEqual({ host: "c", port: 1 });
+    expect(readConfig({ ...prod, CLAMD_ADDRESS: "c:65535" }).clamd).toEqual({ host: "c", port: 65535 });
+    expect(readConfig({ ...prod, MALWARE_SCAN: "" }).clamd).toEqual({ host: "clamav", port: 3310 });
+    expect(() => readConfig({ ...prod, CLAMD_ADDRESS: undefined, MALWARE_SCAN: "" })).toThrow("CLAMD_ADDRESS is required");
   });
 });

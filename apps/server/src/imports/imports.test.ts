@@ -17,7 +17,10 @@ import { loadJob, MAX_PIECE_BYTES } from "./jobs.ts";
 import { planImport } from "./plan.ts";
 import { RawFiles } from "./raw.ts";
 import { ImportRunner, LEASE_S, SERVER_PROBLEM, sweepImports } from "./runner.ts";
-import { writeJob } from "./write.ts";
+import { SCANNER_GAVE_UP, SCANNER_WAIT_MS, writeJob } from "./write.ts";
+import { clamd } from "../scan/clamd.ts";
+import { eicar, EICAR_SIGNATURE, fakeClamd, type FakeClamd } from "../scan/fake-clamd.ts";
+import { scanning, type Scanning } from "../scan/scanning.ts";
 
 /**
  * Import jobs through the API (M4 PR 2; docs/design/m4-import.md, "Jobs"; decision 0061): uploading in pieces,
@@ -713,3 +716,132 @@ async function bundleFor(uploads: Upload[]) {
     uploads.map((u, i) => (/\.(md|csv|html?)$/i.test(paths[i]!) ? { path: paths[i]!, bytes: new Uint8Array(bytesOf(u)) } : { path: paths[i]!, size: bytesOf(u).length })),
   );
 }
+
+/**
+ * Imported files are checked for malware too (M7 PR 6c): one with malware is left out, saying so; while the scanner
+ * can't check files, the job waits where it is and is taken up again, and gives up after an hour without progress.
+ */
+let clam: FakeClamd;
+let checking: Scanning;
+const quiet = { info: () => {}, warn: () => {}, error: () => {} };
+beforeAll(async () => {
+  clam = await fakeClamd();
+  checking = scanning(clamd({ host: clam.host, port: clam.port, connectMs: 500, timeoutMs: 1000 }), { log: quiet });
+});
+afterAll(async () => {
+  await clam.close();
+});
+/** Makes a job look as if it first waited for the scanner `secs` seconds ago. */
+const waitedFor = (id: string, secs: number) =>
+  pool.query("UPDATE app.import_job SET scanner_waiting_since = now() - make_interval(secs => $2) WHERE id = $1", [id, secs]);
+const scannedOf = async (workspaceId: string) =>
+  (await pool.query<{ content_hash: string; verdict: string }>("SELECT content_hash, verdict FROM app.file_scan WHERE workspace_id = $1 ORDER BY content_hash", [workspaceId])).rows;
+const MALWARE_BUNDLE = () => [
+  { path: "a.md", bytes: "![x](x.png)\n\n[bad](bad.com)" },
+  { path: "x.png", bytes: PNG },
+  { path: "bad.com", bytes: new Uint8Array(eicar()) },
+];
+
+describe("positive, malware scanning (M7 PR 6c)", () => {
+  it("leaves out an imported file with malware, saying so, and keeps the clean ones with their verdicts", async () => {
+    clam.behaviour = { kind: "answer" };
+    const w = await workspace(manual);
+    const { id } = await ready(w.member, MALWARE_BUNDLE());
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    const found: Array<{ signature: string; jobId: string; workspaceId: string }> = [];
+    await writeJob({ pool, raw, files, quotaBytes: QUOTA, scanning: checking, found: (f) => found.push(f) }, (await loadJob(pool, id))!);
+    const job = (await loadJob(pool, id))!;
+    expect(job.state).toBe("done");
+    expect(job.result!.left).toContainEqual({ path: "bad.com", what: "attachment", why: `it holds malware (${EICAR_SIGNATURE})` });
+    expect(job.result!.counts.attachments).toBe(1);
+    expect(found).toEqual([expect.objectContaining({ signature: EICAR_SIGNATURE, jobId: id, workspaceId: w.id })]);
+    const stored = await pool.query<{ name: string }>("SELECT name FROM app.attachment WHERE workspace_id = $1", [w.id]);
+    expect(stored.rows.map((r) => r.name)).toEqual(["x.png"]);
+    expect((await scannedOf(w.id)).map((r) => r.verdict)).toEqual(["clean"]);
+    expect(await readdir(join(root, "tmp")).catch(() => [])).toEqual([]);
+  });
+});
+
+describe("negative, malware scanning (M7 PR 6c)", () => {
+  it("waits where it is while the scanner can't check files, keeping nothing of the batch, and finishes once it can", async () => {
+    clam.behaviour = { kind: "hang-up" };
+    const w = await workspace(manual);
+    const { id } = await ready(w.member, MALWARE_BUNDLE());
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    try {
+      await writeJob({ pool, raw, files, quotaBytes: QUOTA, scanning: checking }, (await loadJob(pool, id))!);
+    } finally {
+      clam.behaviour = { kind: "answer" };
+    }
+    expect((await loadJob(pool, id))!).toMatchObject({ state: "writing", cursor: 0, problem: null });
+    expect(await pagesOf(w.id)).toEqual([]);
+    expect(await readdir(join(root, "tmp")).catch(() => [])).toEqual([]);
+    clam.behaviour = { kind: "answer" };
+    await writeJob({ pool, raw, files, quotaBytes: QUOTA, scanning: checking }, (await loadJob(pool, id))!);
+    expect((await loadJob(pool, id))!.state).toBe("done");
+  });
+
+  it("gives up after an hour without a batch written while the scanner is down, keeping what was written", async () => {
+    clam.behaviour = { kind: "hang-up" };
+    const w = await workspace(manual);
+    const { id } = await ready(w.member, MALWARE_BUNDLE());
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    try {
+      // The first wait starts the hour; one that began over an hour ago ends it.
+      await writeJob({ pool, raw, files, quotaBytes: QUOTA, scanning: checking }, (await loadJob(pool, id))!);
+      expect((await loadJob(pool, id))!.state).toBe("writing");
+      await waitedFor(id, SCANNER_WAIT_MS / 1000 + 60);
+      await writeJob({ pool, raw, files, quotaBytes: QUOTA, scanning: checking }, (await loadJob(pool, id))!);
+    } finally {
+      clam.behaviour = { kind: "answer" };
+    }
+    expect((await loadJob(pool, id))!).toMatchObject({ state: "failed", problem: SCANNER_GAVE_UP });
+  });
+
+  it("doesn't give up at the first wait a job that sat over an hour before it ran, and forgets the wait after a batch", async () => {
+    clam.behaviour = { kind: "hang-up" };
+    const w = await workspace(manual);
+    const { id } = await ready(w.member, MALWARE_BUNDLE());
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    await pool.query("UPDATE app.import_job SET updated_at = now() - interval '3 hours' WHERE id = $1", [id]);
+    try {
+      await writeJob({ pool, raw, files, quotaBytes: QUOTA, scanning: checking }, (await loadJob(pool, id))!);
+    } finally {
+      clam.behaviour = { kind: "answer" };
+    }
+    expect((await loadJob(pool, id))!.state).toBe("writing");
+    await writeJob({ pool, raw, files, quotaBytes: QUOTA, scanning: checking }, (await loadJob(pool, id))!);
+    expect((await loadJob(pool, id))!.state).toBe("done");
+    expect((await pool.query("SELECT scanner_waiting_since FROM app.import_job WHERE id = $1", [id])).rows[0]).toEqual({ scanner_waiting_since: null });
+  });
+});
+
+describe("edge cases, malware scanning (M7 PR 6c)", () => {
+  it("waits, as for a scanner that's down, when the server is checking as many of the job's files as it may", async () => {
+    clam.behaviour = { kind: "answer" };
+    const busy = scanning(clamd({ host: clam.host, port: clam.port }), { log: quiet, each: 0 });
+    const w = await workspace(manual);
+    const { id } = await ready(w.member, MALWARE_BUNDLE());
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    await writeJob({ pool, raw, files, quotaBytes: QUOTA, scanning: busy }, (await loadJob(pool, id))!);
+    expect((await loadJob(pool, id))!).toMatchObject({ state: "writing", cursor: 0 });
+    expect(await readdir(join(root, "tmp")).catch(() => [])).toEqual([]);
+  });
+
+  it("waits just under the hour, and gives up just past it", async () => {
+    clam.behaviour = { kind: "hang-up" };
+    const w = await workspace(manual);
+    const { id } = await ready(w.member, [{ path: "a.md", bytes: "![x](x.png)" }, { path: "x.png", bytes: PNG }]);
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    try {
+      await waitedFor(id, SCANNER_WAIT_MS / 1000 - 60);
+      await writeJob({ pool, raw, files, quotaBytes: QUOTA, scanning: checking }, (await loadJob(pool, id))!);
+      expect((await loadJob(pool, id))!.state).toBe("writing");
+      await waitedFor(id, SCANNER_WAIT_MS / 1000 + 1);
+      await writeJob({ pool, raw, files, quotaBytes: QUOTA, scanning: checking }, (await loadJob(pool, id))!);
+    } finally {
+      clam.behaviour = { kind: "answer" };
+    }
+    expect((await loadJob(pool, id))!.state).toBe("failed");
+  });
+});

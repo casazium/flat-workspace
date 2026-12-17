@@ -1,3 +1,4 @@
+import { markAllDue } from "../scan/rescan.ts";
 import { ROLES, type Role } from "@workspace/access";
 import { isPlanId, PLAN_IDS, PLAN_LIMITS, type PlanId } from "@workspace/schema/plans";
 import type pg from "pg";
@@ -51,7 +52,7 @@ import { endSessionsOf } from "../sessions.ts";
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
 export const USAGE =
-  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force] | admin backups | admin check-files | admin sign-out <email> | admin sign-out --all";
+  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force] | admin backups | admin check-files | admin rescan | admin sign-out <email> | admin sign-out --all";
 
 /** Stripe, for `checkout` and `stripe-setup`; null when the server has no STRIPE_SECRET_KEY. */
 export type AdminBilling = { stripe: StripeApi; billing: Billing } | null;
@@ -78,6 +79,12 @@ export async function runAdmin(
     print(problems.length === 0 ? "all well: nothing to tell the operator" : `${problems.length} to tell the operator:`);
     for (const p of problems) print(`- ${p.text}`);
     return problems.length === 0 ? 0 : 1;
+  }
+  if (command === "rescan" && rest.length === 0) {
+    // After a database is restored (deploy/restore.md): verdicts from before a later finding mustn't outlive it.
+    const marked = await markAllDue(pool);
+    print(`${marked} file${marked === 1 ? "" : "s"} marked for the malware rescan; tonight's run takes files never scanned first, then these`);
+    return 0;
   }
   if (command === "check-files" && rest.length === 0) {
     if (backups.files === null) {

@@ -1,3 +1,4 @@
+import { parseAddress } from "./scan/clamd.ts";
 import { checkSecret, DEV_POWERSYNC_SECRET, DEV_SECRET } from "@workspace/tokens";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -58,6 +59,8 @@ export type Config = {
   tokenSecret: string;
   /** PowerSync's own (M7 PR 6f; decision 0096): signs only PowerSync's tokens, and is the only one PowerSync holds. */
   powersyncSecret: string;
+  /** clamd's address for the malware check (M7 PR 6c), or null with it off. */
+  clamd: { host: string; port: number } | null;
   production: boolean;
   migrate: boolean;
   publicUrl: string;
@@ -175,6 +178,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   if (previews !== "on" && previews !== "off") throw new RangeError(`LINK_PREVIEWS must be on or off, not ${JSON.stringify(env["LINK_PREVIEWS"])}`);
   return {
     backups: readBackups(env),
+    clamd: readClamd(env, production),
     linkPreviews: previews === "on",
     notificationStream: stream,
     notificationMailEveryS: Number(everyText),
@@ -199,6 +203,25 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     migrate: env["SERVER_MIGRATE"] !== "false",
     publicUrl: parsed.origin,
   };
+}
+
+/**
+ * clamd's address, for checking files for malware (M7 PR 6c; decision 0097), or null with scanning off. In production
+ * it is required unless MALWARE_SCAN=off says otherwise, knowingly; in development it's off unless given.
+ */
+function readClamd(env: Record<string, string | undefined>, production: boolean): { host: string; port: number } | null {
+  const scan = env["MALWARE_SCAN"] || undefined;
+  if (scan !== undefined && scan !== "on" && scan !== "off") throw new RangeError(`MALWARE_SCAN must be on or off, not ${JSON.stringify(scan)}`);
+  const address = env["CLAMD_ADDRESS"] || undefined;
+  if (scan === "off") {
+    if (address !== undefined) throw new RangeError("CLAMD_ADDRESS is set but MALWARE_SCAN=off: remove one");
+    return null;
+  }
+  if (address === undefined) {
+    if (production || scan === "on") throw new RangeError("CLAMD_ADDRESS is required to check files for malware; set MALWARE_SCAN=off to run without it");
+    return null;
+  }
+  return parseAddress(address);
 }
 
 function readGoogle(env: Record<string, string | undefined>): GoogleConfig | null {

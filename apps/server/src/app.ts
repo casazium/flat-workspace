@@ -17,6 +17,7 @@ import type { StorageSummary } from "./compaction.ts";
 import { LinkLimiter, openLink } from "./links.ts";
 import { ATTACHMENT_ID, AttachmentError, DEFAULT_QUOTA_BYTES, MAX_ATTACHMENT_BYTES, readAttachment, saveAttachment, type Reader } from "./attachments/attachments.ts";
 import { TooLarge, type FileStore } from "./attachments/files.ts";
+import { SCANNING_OFF, type Scanning } from "./scan/scanning.ts";
 import { disposition } from "./attachments/kind.ts";
 import { ImportError } from "./imports/jobs.ts";
 import { OutOfOrder, type RawFiles } from "./imports/raw.ts";
@@ -82,6 +83,8 @@ export type AppOptions = {
   onRowsWritten?: (rows: number) => void;
   /** Where attachments' bytes are kept (M4 PR 1); null answers attachment routes with 503. */
   files?: FileStore | null;
+  /** Checking files for malware (M7 PR 6c); off when not given. */
+  scanning?: Scanning;
   /** The largest file one upload may be, and what one workspace may store. */
   attachmentLimits?: { maxBytes: number; quotaBytes: number };
   /** Import jobs' uploads (M4 PR 2), beside the attachments; null answers the import routes with 503. */
@@ -178,6 +181,7 @@ export function buildApp({
   linkPreviews = { enabled: true },
   ai = { config: AI_OFF },
   oauthDocuments,
+  scanning = SCANNING_OFF,
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const codes = codeLimits(pool, authSecret);
@@ -279,7 +283,9 @@ export function buildApp({
       () => true,
       () => false,
     );
-    return reply.status(database ? 200 : 503).send({ ok: database, database: database ? "up" : "down", powersync: storageHealth() });
+    // The scanner's state as last probed in the background (M7 PR 6c): it never changes the status, which only the
+    // database decides, so a scanner reloading its signatures doesn't make the server unhealthy.
+    return reply.status(database ? 200 : 503).send({ ok: database, database: database ? "up" : "down", powersync: storageHealth(), malwareScanner: scanning.state() });
   });
 
   // The token names only the user (M2 PR 6a), and apps/sync decides each page from their membership and shares, so a
@@ -566,6 +572,9 @@ export function buildApp({
           name: request.query.name,
           body: request.body as Readable,
           ...attachmentLimits,
+          scanning,
+          // Never the file's name or bytes: who, where, and what clamd found.
+          found: (f) => request.log.warn({ malware: f }, "an upload holds malware; refused"),
         });
         reply.status(201);
         return saved;
@@ -573,22 +582,36 @@ export function buildApp({
     );
   });
 
+  /** Who asks for a file: a read-only link's viewer, by its token, or a signed-in person. */
+  const readerOf = async (request: FastifyRequest): Promise<Reader> => {
+    const header = request.headers.authorization;
+    if (header === undefined) return { kind: "user", userId: (await accountOf(request)).id };
+    try {
+      return { kind: "link", linkId: verifyToken(bearer(header), { secret: tokenSecret, audience: LINK_AUDIENCE }).sub };
+    } catch (error) {
+      if (error instanceof TokenError) throw new HttpError(401, "the link has expired; open it again");
+      throw error;
+    }
+  };
+
+  /**
+   * Whether a file was found to hold malware (M7 PR 6c), for the page to say so where the file would be: the 403 a
+   * download gets can't be read from an image or a download link. Answered to whoever may read the file, as it is.
+   */
+  app.get<{ Params: { id: string } }>("/api/attachments/:id/state", async (request, reply) => {
+    const reader = await readerOf(request);
+    const { malware } = await readAttachment(pool, fileStore(), reader, request.params.id);
+    reply.header("cache-control", "private, no-store");
+    return { malware };
+  });
+
   app.get<{ Params: { id: string } }>("/api/attachments/:id", async (request, reply) => {
     const store = fileStore();
-    let reader: Reader;
-    const header = request.headers.authorization;
-    if (header !== undefined) {
-      try {
-        reader = { kind: "link", linkId: verifyToken(bearer(header), { secret: tokenSecret, audience: LINK_AUDIENCE }).sub };
-      } catch (error) {
-        if (error instanceof TokenError) throw new HttpError(401, "the link has expired; open it again");
-        throw error;
-      }
-    } else {
-      reader = { kind: "user", userId: (await accountOf(request)).id };
-    }
+    const reader = await readerOf(request);
     if (!ATTACHMENT_ID.test(request.params.id)) throw new AttachmentError(404, "attachment not found");
-    const { attachment, open } = await readAttachment(pool, store, reader, request.params.id);
+    const { attachment, malware, open } = await readAttachment(pool, store, reader, request.params.id);
+    // Before the ETag's 304 (M7 PR 6c): a browser holding a copy of a file later found infected can't keep it so.
+    if (malware) throw new AttachmentError(403, "this file was found to hold malware, so it can't be downloaded");
     const etag = `"${attachment.hash}"`;
     reply.headers({
       // Checked with the server every time, so a revoked share or a trashed page stops it at once; an unchanged file

@@ -175,6 +175,40 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: deploy/backup/test.sh
 
+  # Our clamd client against ClamAV's real image, the one the deployments run (M7 PR 6c; decision 0097): EICAR found
+  # alone, in chunks, gzipped and zipped; a file at the upload limit passed; one past clamd's limit refused.
+  scanner:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      clamav:
+        image: clamav/clamav-debian:1.4@sha256:820a710efecbc22404406e28aea80f032d202cae1df40d3b3c95f5ca38a4b476
+        env:
+          CLAMAV_NO_FRESHCLAMD: "true"
+          CLAMD_CONF_StreamMaxLength: 30M
+          CLAMD_CONF_ConcurrentDatabaseReload: "no"
+        ports: ["127.0.0.1:3310:3310"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Wait for clamd to load its signatures
+        run: |
+          for i in $(seq 1 120); do
+            if [ "$(printf 'zPING\0' | nc -w 2 127.0.0.1 3310 | tr -d '\0')" = PONG ]; then exit 0; fi
+            sleep 3
+          done
+          echo "clamd didn't answer in 120 tries, about 10 minutes" >&2
+          exit 1
+      - name: Test the client against clamd
+        env:
+          CLAMD_ADDRESS: 127.0.0.1:3310
+        run: pnpm --filter @workspace/server exec vitest run src/scan/clamd.real.test.ts
+
   formula:
     runs-on: ubuntu-latest
     # The suite takes about 19 minutes on a hosted runner, most of it in the fuel-table benchmarks, so it runs only when

@@ -75,3 +75,15 @@ services:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8080/probes/liveness').then(r => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
       interval: 1s
       retries: 60
+
+  # clamd for trying malware scanning locally (M7 PR 6c; decision 0097), only when asked:
+  #   docker compose -f spikes/row-sync/docker-compose.yml --profile scan up -d --wait clamav
+  # then start the server with CLAMD_ADDRESS=127.0.0.1:3310. Its signatures are the image's own; nothing updates them.
+  clamav:
+    profiles: ["scan"]
+    image: clamav/clamav-debian:1.4@sha256:820a710efecbc22404406e28aea80f032d202cae1df40d3b3c95f5ca38a4b476
+    environment:
+      CLAMAV_NO_FRESHCLAMD: "true"
+      CLAMD_CONF_StreamMaxLength: 30M
+      CLAMD_CONF_ConcurrentDatabaseReload: "no"
+    ports: ["127.0.0.1:3310:3310"]

@@ -52,6 +52,11 @@ services:
   server:
     <<: *app
     command: ["node", "apps/server/src/bin.ts"]
+    # Started, not healthy: clamd takes minutes to load its signatures the first time, and until it answers the server
+    # refuses uploads and keeps serving everything else (docs/design/m7-6c-scanning.md).
+    depends_on:
+      postgres: { condition: service_healthy }
+      clamav: { condition: service_started }
     environment:
       DATABASE_URL: postgres://app:${POSTGRES_PASSWORD}@postgres:5432/app
       TOKEN_SECRET: ${TOKEN_SECRET}
@@ -110,7 +115,24 @@ services:
       # What each workspace may store, in GB; 2 unless set.
       WORKSPACE_STORAGE_GB: ${WORKSPACE_STORAGE_GB:-2}
       LINK_PREVIEWS: ${LINK_PREVIEWS:-on}
+      # clamd, which checks every upload and imported file for malware (M7 PR 6c; decision 0097). To run without it,
+      # knowingly, set MALWARE_SCAN=off and CLAMD_ADDRESS to nothing (CLAMD_ADDRESS=).
+      CLAMD_ADDRESS: ${CLAMD_ADDRESS-clamav:3310}
+      MALWARE_SCAN: ${MALWARE_SCAN:-}
     volumes: [compact_requests:/var/lib/compact, attachments:/var/lib/attachments]
+
+  # Malware scanning (M7 PR 6c; decision 0097): ClamAV's own image, run beside the server and reached only over clamd's
+  # socket on the internal network, so none of its GPL code is linked into ours. freshclam in the container updates the
+  # signatures into the volume; clamd reloads them without dropping scans. About 1 GB of memory.
+  clamav:
+    image: clamav/clamav-debian:1.4@sha256:820a710efecbc22404406e28aea80f032d202cae1df40d3b3c95f5ca38a4b476
+    restart: unless-stopped
+    environment:
+      # A little over the 25 MB uploads may be, so clamd checks every byte of them.
+      CLAMD_CONF_StreamMaxLength: 30M
+      # Reloading signatures holds new scans briefly rather than keeping two copies in memory.
+      CLAMD_CONF_ConcurrentDatabaseReload: "no"
+    volumes: [clamav_signatures:/var/lib/clamav]
 
   # Readies the database for PowerSync, once per start: migrates, gives powersync_role its login and makes PowerSync's
   # storage role and database (packages/db/src/powersync.ts). Every step can run again.
@@ -195,5 +217,6 @@ volumes:
   pgdata:
   compact_requests:
   attachments:
+  clamav_signatures:
   caddy_data:
   caddy_config:

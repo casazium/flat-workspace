@@ -1,6 +1,7 @@
 import { testDatabase } from "@workspace/db/testing";
 import { DEV_SECRET, issueToken, LINK_AUDIENCE, LINK_VIEWER_NAME } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import { createHash } from "node:crypto";
 import { mkdtemp, readdir, rm, utimes } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,10 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { ATTACHMENT_ID, fileUsed, saveAttachment } from "./attachments.ts";
 import { DiskFiles, workspaceFolder } from "./files.ts";
+import { clamd } from "../scan/clamd.ts";
+import { eicar, EICAR_SIGNATURE, fakeClamd, type FakeClamd } from "../scan/fake-clamd.ts";
+import { scanning, type Scanning } from "../scan/scanning.ts";
+import { fileDeletable } from "./attachments.ts";
 
 /**
  * Attachments through the API (M4 PR 1; decision 0060): uploading to a page you may edit, reading through any page
@@ -421,5 +426,245 @@ describe("edge cases", () => {
     const row = (await pool.query<{ workspace_id: string }>("SELECT workspace_id FROM app.attachment WHERE id = $1", [saved.id])).rows[0]!;
     expect(row.workspace_id).toBe(OTHER_WS);
     await expect(pool.query("UPDATE app.attachment SET workspace_id = $2 WHERE id = $1", [saved.id, WS])).rejects.toThrow(/is not/);
+  });
+});
+
+/**
+ * Malware scanning of uploads and downloads (M7 PR 6c; docs/design/m7-6c-scanning.md): a second app whose files are
+ * checked by a stand-in clamd. Every upload is checked; one with malware is refused with nothing kept; while the
+ * scanner can't check files, uploads are refused; a file found infected can't be downloaded, a cached copy included.
+ */
+let clam: FakeClamd;
+let checking: Scanning;
+let scanned: FastifyInstance;
+const WS_SCAN = "w_attach_scan";
+const logged: string[] = [];
+let scanOwner: Browser;
+let scanMember: Browser;
+beforeAll(async () => {
+  clam = await fakeClamd();
+  checking = scanning(clamd({ host: clam.host, port: clam.port, connectMs: 500, timeoutMs: 1000 }), { log: { info: () => {}, warn: () => {}, error: () => {} } });
+  scanned = buildApp({
+    pool,
+    tokenSecret: DEV_SECRET,
+    production: false,
+    publicUrl: ORIGIN,
+    mail,
+    files,
+    attachmentLimits: { maxBytes: MAX, quotaBytes: QUOTA },
+    scanning: checking,
+    logger: { level: "warn", stream: { write: (line: string) => void logged.push(line) } },
+  });
+  await ensureWorkspaceOn(pool, WS_SCAN, "Scanned");
+  scanOwner = await signedIn("owner", WS_SCAN, scanned);
+  scanMember = await signedIn("member", WS_SCAN, scanned);
+});
+afterAll(async () => {
+  await scanned.close();
+  await clam.close();
+});
+const verdictRow = async (hash: string) =>
+  (await pool.query<{ verdict: string; signature: string | null; engine: string | null }>("SELECT verdict, signature, engine FROM app.file_scan WHERE workspace_id = $1 AND content_hash = $2", [WS_SCAN, hash])).rows[0];
+const hashOf = async (id: string) => (await pool.query<{ content_hash: string }>("SELECT content_hash FROM app.attachment WHERE id = $1", [id])).rows[0]!.content_hash;
+const infect = (hash: string, signature = "Found.Later-1") =>
+  pool.query("INSERT INTO app.file_scan (workspace_id, content_hash, verdict, signature, scanned_at) VALUES ($1, $2, 'infected', $3, now()) ON CONFLICT (workspace_id, content_hash) DO UPDATE SET verdict = 'infected', signature = $3, scanned_at = now()", [WS_SCAN, hash, signature]);
+
+describe("positive, malware scanning (M7 PR 6c)", () => {
+  it("checks every upload, keeps a clean one and records its verdict with the engine", async () => {
+    clam.behaviour = { kind: "answer" };
+    await checking.probe();
+    const body = fresh();
+    const before = clam.files.length;
+    const res = await upload(scanMember.call, await page(WS_SCAN), body, "notes.txt");
+    expect(res.statusCode).toBe(201);
+    expect(clam.files.length).toBe(before + 1);
+    expect(clam.files.at(-1)!.equals(body)).toBe(true);
+    const { id } = res.json<{ id: string }>();
+    expect(await verdictRow(await hashOf(id))).toEqual({ verdict: "clean", signature: null, engine: expect.stringMatching(/^ClamAV /) as unknown as string });
+    expect((await scanMember.call("GET", `/api/attachments/${id}`)).statusCode).toBe(200);
+    expect((await scanMember.call("GET", `/api/attachments/${id}/state`)).json()).toEqual({ malware: false });
+  });
+
+  it("refuses an upload with malware with 422, keeps nothing, and logs who and what without the file's name", async () => {
+    clam.behaviour = { kind: "answer" };
+    const p = await page(WS_SCAN);
+    const before = await filesOn(WS_SCAN);
+    const res = await upload(scanMember.call, p, eicar(), "secret-plans.com");
+    expect(res.statusCode).toBe(422);
+    expect(res.json()).toEqual({ error: `this file holds malware (${EICAR_SIGNATURE}), so it wasn't added` });
+    expect(await filesOn(WS_SCAN)).toEqual(before);
+    expect(await temps()).toEqual([]);
+    expect((await pool.query("SELECT 1 FROM app.attachment WHERE page_id = $1", [p])).rowCount).toBe(0);
+    expect(await verdictRow(createHash("sha256").update(eicar()).digest("hex"))).toBeUndefined();
+    const line = logged.find((l) => l.includes("an upload holds malware"));
+    expect(line).toBeDefined();
+    expect(line).toContain(EICAR_SIGNATURE);
+    expect(line).toContain(scanMember.userId);
+    expect(line).toContain(WS_SCAN);
+    expect(line).not.toContain("secret-plans");
+  });
+
+  it("refuses to serve a file found infected later, even to a browser holding its ETag, and says why on /state", async () => {
+    clam.behaviour = { kind: "answer" };
+    const { id } = (await upload(scanMember.call, await page(WS_SCAN), fresh())).json<{ id: string }>();
+    const first = await scanMember.call("GET", `/api/attachments/${id}`);
+    const etag = first.headers["etag"] as string;
+    expect((await scanMember.call("GET", `/api/attachments/${id}`, undefined, { "if-none-match": etag })).statusCode).toBe(304);
+    await infect(await hashOf(id));
+    const cached = await scanMember.call("GET", `/api/attachments/${id}`, undefined, { "if-none-match": etag });
+    expect(cached.statusCode).toBe(403);
+    expect(cached.json()).toEqual({ error: "this file was found to hold malware, so it can't be downloaded" });
+    expect((await scanOwner.call("GET", `/api/attachments/${id}`)).statusCode).toBe(403);
+    const state = await scanMember.call("GET", `/api/attachments/${id}/state`);
+    expect(state.statusCode).toBe(200);
+    expect(state.json()).toEqual({ malware: true });
+    expect(state.headers["cache-control"]).toBe("private, no-store");
+  });
+
+  it("refuses a read-only link's viewer an infected file too, and tells it so on /state", async () => {
+    clam.behaviour = { kind: "answer" };
+    const p = await page(WS_SCAN);
+    const { id } = (await upload(scanMember.call, p, fresh())).json<{ id: string }>();
+    const link = await linkFor(p, scanMember.userId, WS_SCAN);
+    const auth = { authorization: `Bearer ${link.token}` };
+    expect((await scanned.inject({ method: "GET", url: `/api/attachments/${id}/state`, headers: auth })).json()).toEqual({ malware: false });
+    await infect(await hashOf(id));
+    expect((await scanned.inject({ method: "GET", url: `/api/attachments/${id}`, headers: auth })).statusCode).toBe(403);
+    expect((await scanned.inject({ method: "GET", url: `/api/attachments/${id}/state`, headers: auth })).json()).toEqual({ malware: true });
+  });
+
+  it("reports the scanner on /api/health, and stays healthy while it is down", async () => {
+    clam.behaviour = { kind: "answer" };
+    await checking.probe();
+    const up = await scanned.inject({ method: "GET", url: "/api/health" });
+    expect(up.statusCode).toBe(200);
+    expect(up.json<{ malwareScanner: { scanner: string } }>().malwareScanner.scanner).toBe("ok");
+    const down = await fakeClamd();
+    const dead = scanning(clamd({ host: down.host, port: down.port, connectMs: 200, timeoutMs: 200 }), { log: { info: () => {}, warn: () => {}, error: () => {} } });
+    await down.close();
+    await dead.probe();
+    const sick = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, scanning: dead });
+    const res = await sick.inject({ method: "GET", url: "/api/health" });
+    await sick.close();
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ ok: true, malwareScanner: { scanner: "down", signaturesDays: null } });
+    expect((await app.inject({ method: "GET", url: "/api/health" })).json()).toMatchObject({ malwareScanner: { scanner: "off" } });
+  });
+});
+
+describe("negative, malware scanning (M7 PR 6c)", () => {
+  it("refuses every upload with 503 while the scanner can't check files, and keeps nothing", async () => {
+    clam.behaviour = { kind: "hang-up" };
+    const p = await page(WS_SCAN);
+    const body = fresh();
+    const res = await upload(scanMember.call, p, body);
+    clam.behaviour = { kind: "answer" };
+    expect(await verdictRow(createHash("sha256").update(body).digest("hex"))).toBeUndefined();
+    expect(res.statusCode).toBe(503);
+    expect(res.json()).toEqual({ error: "files can't be checked for malware right now; try again in a minute" });
+    expect(await temps()).toEqual([]);
+    expect((await pool.query("SELECT 1 FROM app.attachment WHERE page_id = $1", [p])).rowCount).toBe(0);
+  });
+
+  it("refuses with 503 when clamd refuses the file, as at its size limit", async () => {
+    clam.behaviour = { kind: "limit", limit: 8 };
+    const res = await upload(scanMember.call, await page(WS_SCAN), fresh(64));
+    clam.behaviour = { kind: "answer" };
+    expect(res.statusCode).toBe(503);
+  });
+
+  it("checks access before anything is scanned: a guest without the page is refused and clamd sees nothing", async () => {
+    const guest = await signedIn("guest", WS_SCAN, scanned);
+    const before = clam.files.length;
+    const res = await upload(guest.call, await page(WS_SCAN), fresh());
+    expect(res.statusCode).toBe(404);
+    expect(clam.files.length).toBe(before);
+  });
+
+  it("answers /state as a download would to someone who may not read the file, or for no such file", async () => {
+    const { id } = (await upload(scanMember.call, await page(WS_SCAN), fresh())).json<{ id: string }>();
+    const outsider = await signedIn("member");
+    expect((await outsider.call("GET", `/api/attachments/${id}/state`)).statusCode).toBe(404);
+    expect((await scanMember.call("GET", "/api/attachments/a_nosuchthing0000000000/state")).statusCode).toBe(404);
+    expect((await scanMember.call("GET", "/api/attachments/bad id/state")).statusCode).toBe(404);
+    expect((await anonymous(`/api/attachments/${id}/state`)).statusCode).toBe(401);
+    expect((await anonymous(`/api/attachments/${id}/state`, { authorization: "Bearer nope" })).statusCode).toBe(401);
+  });
+});
+
+describe("edge cases, malware scanning (M7 PR 6c)", () => {
+  it("refuses a person's third upload at once with 429 while two are being checked", async () => {
+    clam.behaviour = { kind: "silent" };
+    const p = await page(WS_SCAN);
+    const before = clam.files.length;
+    const first = upload(scanMember.call, p, fresh());
+    const second = upload(scanMember.call, p, fresh());
+    // Both are with clamd before the third is sent.
+    await expect.poll(() => clam.files.length).toBe(before + 2);
+    const third = await upload(scanMember.call, p, fresh());
+    expect(third.statusCode).toBe(429);
+    expect(third.json()).toEqual({ error: "you have files being checked already; try again in a moment" });
+    // The two held ones time out and are refused, and the person may upload again.
+    expect((await first).statusCode).toBe(503);
+    expect((await second).statusCode).toBe(503);
+    clam.behaviour = { kind: "answer" };
+    expect((await upload(scanMember.call, p, fresh())).statusCode).toBe(201);
+  });
+
+  it("discards the file and answers 500 when the check fails some other way", async () => {
+    const broken: Scanning = { ...checking, check: () => Promise.reject(new Error("EMFILE")) };
+    const odd = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, files, attachmentLimits: { maxBytes: MAX, quotaBytes: QUOTA }, scanning: broken });
+    const someone = await signedIn("member", WS_SCAN, odd);
+    const p = await page(WS_SCAN);
+    const res = await upload(someone.call, p, fresh());
+    await odd.close();
+    expect(res.statusCode).toBe(500);
+    expect(await temps()).toEqual([]);
+    expect((await pool.query("SELECT 1 FROM app.attachment WHERE page_id = $1", [p])).rowCount).toBe(0);
+  });
+
+  it("keeps an empty upload after checking it", async () => {
+    clam.behaviour = { kind: "answer" };
+    const before = clam.files.length;
+    const res = await upload(scanMember.call, await page(WS_SCAN), Buffer.alloc(0));
+    expect(res.statusCode).toBe(201);
+    expect(clam.files.length).toBe(before + 1);
+    expect(clam.files.at(-1)!.length).toBe(0);
+  });
+
+  it("scans the same bytes again on every upload, rather than trusting an earlier verdict", async () => {
+    clam.behaviour = { kind: "answer" };
+    const body = fresh();
+    const a = (await upload(scanMember.call, await page(WS_SCAN), body)).json<{ id: string }>();
+    await infect(await hashOf(a.id));
+    const before = clam.files.length;
+    clam.decide = (f) => (f.equals(body) ? "Found.Later-1" : f.equals(eicar()) ? EICAR_SIGNATURE : null);
+    let again: LightMyRequestResponse;
+    try {
+      again = await upload(scanMember.call, await page(WS_SCAN), body);
+    } finally {
+      clam.decide = (f) => (f.equals(eicar()) ? EICAR_SIGNATURE : null);
+    }
+    expect(clam.files.length).toBe(before + 1);
+    expect(again.statusCode).toBe(422);
+    expect(await verdictRow(await hashOf(a.id))).toMatchObject({ verdict: "infected", signature: "Found.Later-1" });
+  });
+
+  it("serves a file stored before scanning began, with no verdict, as before", async () => {
+    const { id } = (await upload(member.call, await page(), fresh())).json<{ id: string }>();
+    const hash = await hashOf(id);
+    expect((await pool.query("SELECT 1 FROM app.file_scan WHERE content_hash = $1", [hash])).rowCount).toBe(0);
+    expect((await member.call("GET", `/api/attachments/${id}`)).statusCode).toBe(200);
+    expect((await member.call("GET", `/api/attachments/${id}/state`)).json()).toEqual({ malware: false });
+  });
+
+  it("forgets a file's verdict when the sweep removes the file, so the same bytes added later are judged afresh", async () => {
+    const hash = "e".repeat(64);
+    await pool.query("INSERT INTO app.file_scan (workspace_id, content_hash, verdict, signature, scanned_at) VALUES ($1, $2, 'infected', 'S', now())", [WS_SCAN, hash]);
+    const t0 = new Date("2026-01-01T00:00:00Z");
+    expect(await fileDeletable(pool, WS_SCAN, hash, { now: t0, days: 1 })).toBe(false);
+    expect((await pool.query("SELECT 1 FROM app.file_scan WHERE content_hash = $1", [hash])).rowCount).toBe(1);
+    expect(await fileDeletable(pool, WS_SCAN, hash, { now: new Date(t0.getTime() + 2 * 86_400_000), days: 1 })).toBe(true);
+    expect((await pool.query("SELECT 1 FROM app.file_scan WHERE content_hash = $1", [hash])).rowCount).toBe(0);
   });
 });
