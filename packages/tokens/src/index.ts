@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
+import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 
 /**
  * Signed session tokens (docs/design/m1-editor.md, PRs 3 and 4; docs/design/m2-sync.md, "Accounts and tokens"): HS256
@@ -10,6 +10,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 
 /** For development and tests only. `checkSecret` refuses it in production. */
 export const DEV_SECRET = "flat-workspace-dev-only-hs256-secret-0001";
+/** PowerSync's, for development and tests only (M7 PR 6f). `checkSecret` refuses it in production. */
+export const DEV_POWERSYNC_SECRET = "flat-workspace-dev-only-powersync-secret-1";
 export const AUDIENCE = "flat-workspace-sync";
 /** The PowerSync service's audience (powersync/service.yaml): a token for page bodies can't be used for rows, or back. */
 export const POWERSYNC_AUDIENCE = "flat-workspace-powersync";
@@ -64,7 +66,25 @@ export class TokenError extends Error {
 }
 
 const b64 = (data: string) => Buffer.from(data).toString("base64url");
-const sign = (input: string, secret: string) => createHmac("sha256", secret).update(input).digest("base64url");
+
+/**
+ * The key that signs tokens for an audience (M7 PR 6f; decision 0096). Page-body and link tokens each get a key derived
+ * from the service's secret by HKDF, labelled with the audience, so one's signature never verifies as the other's.
+ * PowerSync's tokens are signed with PowerSync's own secret as it is, since PowerSync reads its key directly
+ * (powersync/service.yaml). Any other audience has no key: a new one must be given its own here.
+ */
+export function keyFor(secret: string, audience: string): Buffer {
+  if (audience === POWERSYNC_AUDIENCE) return Buffer.from(secret);
+  if (audience !== AUDIENCE && audience !== LINK_AUDIENCE) throw new RangeError(`no key for the audience ${JSON.stringify(audience)}`);
+  const cached = derived.get(`${audience}\u0000${secret}`);
+  if (cached !== undefined) return cached;
+  const key = Buffer.from(hkdfSync("sha256", secret, "", `token key: ${audience}`, 32));
+  if (derived.size >= 16) derived.clear();
+  derived.set(`${audience}\u0000${secret}`, key);
+  return key;
+}
+const derived = new Map<string, Buffer>();
+const sign = (input: string, key: Buffer) => createHmac("sha256", key).update(input).digest("base64url");
 const isId = (value: unknown): value is string => typeof value === "string" && /^\S{1,200}$/.test(value);
 /** A name others see in presence: visible text of at most MAX_NAME_UNITS UTF-16 units, with no control characters. */
 export const isDisplayName = (value: unknown): value is string =>
@@ -77,7 +97,7 @@ export const isDisplayName = (value: unknown): value is string =>
 export function checkSecret(secret: string | undefined, production: boolean): string {
   if (secret === undefined || secret === "") throw new RangeError("a token secret is required");
   if (secret.length < MIN_SECRET_LENGTH) throw new RangeError(`the token secret must be at least ${MIN_SECRET_LENGTH} characters`);
-  if (production && secret === DEV_SECRET) throw new RangeError("the development token secret can't be used in production");
+  if (production && (secret === DEV_SECRET || secret === DEV_POWERSYNC_SECRET)) throw new RangeError("the development token secret can't be used in production");
   return secret;
 }
 
@@ -105,27 +125,28 @@ export function issueToken(identity: Identity, { secret, audience = AUDIENCE, li
   const note = agent === undefined ? undefined : agentNote(agent);
   if (note === null) throw new RangeError("agent must say chat or mcp, with a key, and a name only for mcp");
   if ((keep === "agent") !== (note !== undefined)) throw new RangeError("agent goes with keep agent, and only with it");
+  const key = keyFor(secret, audience);
   const iat = Math.floor(now / 1000);
   const header = b64(JSON.stringify({ alg: "HS256", typ: "JWT", kid: KID }));
   const claims: Claims = { sub: identity.sub, name: identity.name, aud: audience, iat, exp: iat + lifetimeS, ...(page === undefined ? {} : { page }), ...(keep === undefined ? {} : { keep }), ...(note === undefined ? {} : { agent: note }), ...(sid === undefined ? {} : { sid }) };
   const payload = b64(JSON.stringify(claims));
-  return `${header}.${payload}.${sign(`${header}.${payload}`, secret)}`;
+  return `${header}.${payload}.${sign(`${header}.${payload}`, key)}`;
 }
 
 export type VerifyOptions = { secret: string; audience?: string; now?: number };
 
 /**
  * Verifies the signature, algorithm, audience, expiry, lifetime and claim shapes, and returns the claims. Other claims, such as
- * the workspace M1's tokens carried, are ignored and not returned: nothing may decide access from them.
+ * the workspace M1's tokens carried, are ignored and not returned: nothing may decide access from them. The algorithm and
+ * audience are read before the signature is checked, so a token for another audience is refused as "wrong audience"
+ * (apps/sync then tries a link's token as one), though each audience's key differs; nothing is trusted until the
+ * signature checks out.
  */
 export function verifyToken(token: string, { secret, audience = AUDIENCE, now = Date.now() }: VerifyOptions): Claims {
   if (typeof token !== "string") throw new TokenError("malformed token");
   const parts = token.split(".");
   if (parts.length !== 3) throw new TokenError("malformed token");
   const [header, payload, signature] = parts as [string, string, string];
-  const expected = Buffer.from(sign(`${header}.${payload}`, secret));
-  const given = Buffer.from(signature);
-  if (expected.length !== given.length || !timingSafeEqual(expected, given)) throw new TokenError("bad signature");
   let head: { alg?: unknown };
   let claims: Partial<Record<keyof Claims, unknown>>;
   try {
@@ -137,6 +158,9 @@ export function verifyToken(token: string, { secret, audience = AUDIENCE, now = 
   if (head === null || typeof head !== "object" || claims === null || typeof claims !== "object") throw new TokenError("malformed token");
   if (head.alg !== "HS256") throw new TokenError("unsupported algorithm");
   if (claims.aud !== audience) throw new TokenError("wrong audience");
+  const expected = Buffer.from(sign(`${header}.${payload}`, keyFor(secret, audience)));
+  const given = Buffer.from(signature);
+  if (expected.length !== given.length || !timingSafeEqual(expected, given)) throw new TokenError("bad signature");
   if (!isId(claims.sub)) throw new TokenError("missing subject");
   if (!isDisplayName(claims.name)) throw new TokenError("missing name");
   if (typeof claims.exp !== "number" || typeof claims.iat !== "number") throw new TokenError("missing iat or exp");

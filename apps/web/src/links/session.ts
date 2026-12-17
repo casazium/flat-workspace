@@ -47,21 +47,38 @@ export function linkOpener(fetcher: typeof fetch = (...args) => fetch(...args), 
 /** A sync token is used again until this long before it lapses, so a resync doesn't ask the server each time. */
 export const RENEW_BEFORE_MS = 60_000;
 
+/** A source of a link's sync tokens; `refused` says the last one given was refused, so the next comes from the server. */
+export type LinkTokens = (() => Promise<string>) & { refused: () => void };
+
 /**
- * Sync tokens for apps/sync, from `first` until it nears its expiry, then from the server again. A link that has
- * stopped working gives an empty token, which apps/sync refuses, so the page stops rather than retrying for ever.
+ * Sync tokens for apps/sync, from `first` until it nears its expiry or is refused, then from the server again. A
+ * token can be refused before it lapses, as when the keys change at a deploy (M7 PR 6f): `refused` says so. Callers
+ * waiting at once share one request, since the server limits how often a link is opened. A link that has stopped
+ * working gives an empty token, which apps/sync refuses, so the page stops rather than retrying for ever; the held
+ * token stays stale after a failed request, so the next call asks again.
  */
-export function linkTokens(token: string, open: OpenLink, first: OpenedLink | null, now: () => number = Date.now): () => Promise<string> {
+export function linkTokens(token: string, open: OpenLink, first: OpenedLink | null, now: () => number = Date.now): LinkTokens {
   let held = first;
-  return async () => {
+  let stale = false;
+  let asking: Promise<OpenedLink> | null = null;
+  const next = async () => {
     // An expiry that doesn't read as a time counts as lapsed.
-    if (held === null || !(Date.parse(held.expiresAt) - now() > RENEW_BEFORE_MS)) {
+    if (held === null || stale || !(Date.parse(held.expiresAt) - now() > RENEW_BEFORE_MS)) {
+      asking ??= open(token).finally(() => {
+        asking = null;
+      });
       try {
-        held = await open(token);
+        held = await asking;
+        stale = false;
       } catch {
         return "";
       }
     }
     return held.syncToken;
   };
+  return Object.assign(next, {
+    refused: () => {
+      stale = true;
+    },
+  });
 }

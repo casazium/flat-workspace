@@ -1,6 +1,6 @@
 import { column, PowerSyncDatabase, Schema, Table, type AbstractPowerSyncDatabase } from "@powersync/node";
 import { databaseUrl, migrate, newPool } from "@workspace/db";
-import { AUDIENCE, DEV_SECRET, issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
+import { AUDIENCE, DEV_POWERSYNC_SECRET, DEV_SECRET, issueToken, POWERSYNC_AUDIENCE } from "@workspace/tokens";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,7 +47,7 @@ async function device(userId: string, { audience = POWERSYNC_AUDIENCE } = {}): P
   await db.init();
   await db.connect(
     {
-      fetchCredentials: async () => ({ endpoint: SERVICE, token: issueToken({ sub: userId, name: userId }, { secret: DEV_SECRET, audience }) }),
+      fetchCredentials: async () => ({ endpoint: SERVICE, token: issueToken({ sub: userId, name: userId }, { secret: audience === POWERSYNC_AUDIENCE ? DEV_POWERSYNC_SECRET : DEV_SECRET, audience }) }),
       uploadData: async () => {},
     },
     { retryDelayMs: 200 },
@@ -210,9 +210,16 @@ describe("negative", () => {
     const none = await stream();
     expect(none.status).toBe(401);
     await none.body?.cancel();
-    const forged = await stream(issueToken({ sub: member, name: "max" }, { secret: `${DEV_SECRET}-not-the-key`, audience: POWERSYNC_AUDIENCE }));
+    const forged = await stream(issueToken({ sub: member, name: "max" }, { secret: `${DEV_POWERSYNC_SECRET}-not-the-key`, audience: POWERSYNC_AUDIENCE }));
     expect(forged.status).toBe(401);
     await forged.body?.cancel();
+    // Signed with the secret apps/sync holds: PowerSync has a key of its own now (M7 PR 6f; decision 0096).
+    const shared = await stream(issueToken({ sub: member, name: "max" }, { secret: DEV_SECRET, audience: POWERSYNC_AUDIENCE }));
+    expect(shared.status).toBe(401);
+    await shared.body?.cancel();
+    const own = await stream(issueToken({ sub: member, name: "max" }, { secret: DEV_POWERSYNC_SECRET, audience: POWERSYNC_AUDIENCE }));
+    expect(own.status).toBe(200);
+    await own.body?.cancel();
   });
 });
 

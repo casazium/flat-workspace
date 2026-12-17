@@ -1,6 +1,6 @@
 import { MAX_WORKSPACES_PER_USER } from "@workspace/access";
 import { testDatabase } from "@workspace/db/testing";
-import { AUDIENCE, DEV_SECRET, POWERSYNC_AUDIENCE, verifyToken } from "@workspace/tokens";
+import { AUDIENCE, DEV_POWERSYNC_SECRET, DEV_SECRET, POWERSYNC_AUDIENCE, verifyToken } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { redeem } from "./accounts.ts";
@@ -161,7 +161,9 @@ describe("positive", () => {
       const res = await browser.call("POST", "/api/powersync/token");
       expect(res.statusCode).toBe(200);
       const { token, expiresAt } = res.json<{ token: string; expiresAt: string }>();
-      const claims = verifyToken(token, { secret: DEV_SECRET, audience: POWERSYNC_AUDIENCE });
+      const claims = verifyToken(token, { secret: DEV_POWERSYNC_SECRET, audience: POWERSYNC_AUDIENCE });
+      // Signed with PowerSync's own secret, not the one apps/sync holds (M7 PR 6f).
+      expect(() => verifyToken(token, { secret: DEV_SECRET, audience: POWERSYNC_AUDIENCE })).toThrow("bad signature");
       expect(claims).toEqual(expect.objectContaining({ sub: await userId(browser), name: `Pat ${role}` }));
       expect(claims).not.toHaveProperty("ws");
       expect(Date.parse(expiresAt)).toBe(claims.exp * 1000);
@@ -385,12 +387,31 @@ describe("negative", () => {
     expect((await new Browser().call("POST", "/api/auth/email-otp/send-verification-otp", { email: nextEmail("other"), type: "sign-in" })).statusCode).toBe(200);
   });
 
+  it("signs PowerSync's tokens with the secret it is given, and won't start in production without one (M7 PR 6f)", async () => {
+    await guestWorkspace("w_ps_secret");
+    const browser = new Browser();
+    await join(browser, nextEmail("member"), (await inviteSecret("w_ps_secret", "member")).secret, "Pat");
+    const own = buildApp({ pool, tokenSecret: DEV_SECRET, powersyncSecret: "q".repeat(40), production: false, publicUrl: ORIGIN, mail: memoryTransport() });
+    try {
+      const res = await new Browser(own).call("POST", "/api/powersync/token", undefined, { cookie: browser.cookie });
+      expect(res.statusCode).toBe(200);
+      const { token } = res.json<{ token: string }>();
+      expect(verifyToken(token, { secret: "q".repeat(40), audience: POWERSYNC_AUDIENCE }).name).toBe("Pat");
+      expect(() => verifyToken(token, { secret: DEV_POWERSYNC_SECRET, audience: POWERSYNC_AUDIENCE })).toThrow("bad signature");
+    } finally {
+      await own.close();
+    }
+    expect(() => buildApp({ pool, tokenSecret: DEV_SECRET, production: true, publicUrl: "https://app.example.test", authSecret: "p".repeat(40), mail: memoryTransport() })).toThrow(
+      "PowerSync's token secret is required in production",
+    );
+  });
+
   it("refuses a malformed client address everywhere, and a missing one in production", async () => {
     const browser = new Browser();
     for (const ip of ["not-an-ip", "10.0.0.1, 10.0.0.2"]) {
       expect((await browser.call("POST", "/api/auth/sign-out", undefined, { "x-real-ip": ip })).statusCode).toBe(400);
     }
-    const prod = buildApp({ pool, tokenSecret: DEV_SECRET, production: true, publicUrl: "https://app.example.test", authSecret: "p".repeat(40), mail: memoryTransport() });
+    const prod = buildApp({ pool, tokenSecret: DEV_SECRET, powersyncSecret: "q".repeat(40), production: true, publicUrl: "https://app.example.test", authSecret: "p".repeat(40), mail: memoryTransport() });
     try {
       const res = await prod.inject({ method: "POST", url: "/api/auth/sign-out", headers: { origin: "https://app.example.test" } });
       expect(res.json()).toEqual({ error: "the client address header is missing; check the proxy's configuration" });
@@ -448,7 +469,7 @@ describe("edge cases", () => {
     const res = await join(browser, nextEmail(), (await inviteSecret()).secret);
     expect(res.statusCode).toBe(200);
     expect([...browser.jar.keys()]).toEqual(["better-auth.session_token"]);
-    const prod = buildApp({ pool, tokenSecret: DEV_SECRET, production: true, publicUrl: "https://app.example.test", authSecret: "p".repeat(40), mail });
+    const prod = buildApp({ pool, tokenSecret: DEV_SECRET, powersyncSecret: "q".repeat(40), production: true, publicUrl: "https://app.example.test", authSecret: "p".repeat(40), mail });
     try {
       const secure = new Browser(prod);
       const email = nextEmail();
@@ -567,7 +588,7 @@ describe("edge cases", () => {
     await pool.query("UPDATE app.workspace_member SET removed_at = now() WHERE user_id = $1", [await userId(browser)]);
     const res = await browser.call("POST", "/api/powersync/token");
     expect(res.statusCode).toBe(200);
-    expect(verifyToken(res.json<{ token: string }>().token, { secret: DEV_SECRET, audience: POWERSYNC_AUDIENCE }).name).toBe("Lee");
+    expect(verifyToken(res.json<{ token: string }>().token, { secret: DEV_POWERSYNC_SECRET, audience: POWERSYNC_AUDIENCE }).name).toBe("Lee");
   });
 
   it(`stops at ${MAX_WORKSPACES_PER_USER} workspaces per account`, async () => {

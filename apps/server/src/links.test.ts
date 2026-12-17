@@ -135,7 +135,7 @@ describe("negative", () => {
     expect((await post(token, from("not an address"), limited)).statusCode).toBe(400);
     await limited.close();
 
-    const prod = buildApp({ pool, tokenSecret: DEV_SECRET, production: true, authSecret: "x".repeat(40) });
+    const prod = buildApp({ pool, tokenSecret: DEV_SECRET, powersyncSecret: "q".repeat(40), production: true, authSecret: "x".repeat(40) });
     expect((await post(token, {}, prod)).statusCode).toBe(400);
     expect((await post(token, from("10.0.0.3"), prod)).statusCode).toBe(200);
     await prod.close();

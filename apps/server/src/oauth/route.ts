@@ -46,7 +46,8 @@ export type CheckAnswer =
   | { state: "back"; message: string; back: string }
   | {
       state: "ok";
-      app: { name: string; from: { kind: "metadata"; host: string } | { kind: "registered" }; verified: boolean };
+      /** `refreshes`: whether the app stays connected; without refresh tokens it's for one hour (M7 PR 6f). */
+      app: { name: string; from: { kind: "metadata"; host: string } | { kind: "registered" }; verified: boolean; refreshes: boolean };
       redirect: { host: string; loopback: boolean };
       maxLevel: (typeof LEVELS)[number];
       /** Null when nobody is signed in: the page asks them to sign in first. */
@@ -161,6 +162,7 @@ export function registerOAuth(app: FastifyInstance, deps: OAuthRouteDeps): void 
         // Any program on the person's computer can borrow a known client's id with a loopback redirect.
         // And a document's word is only as good as its host: it's verified only when it sends people back to that host.
         verified: result.client.kind === "metadata" && !result.loopback && new URL(result.client.id).host === redirect.host,
+        refreshes: result.client.refresh,
       },
       redirect: { host: redirect.host, loopback: result.loopback },
       maxLevel: result.maxLevel,
@@ -168,7 +170,7 @@ export function registerOAuth(app: FastifyInstance, deps: OAuthRouteDeps): void 
     };
   });
 
-  app.post<{ Body: { params: AuthorizeParams; workspaceId: string; level: string; expiresInDays: number } }>(
+  app.post<{ Body: { params: AuthorizeParams; workspaceId: string; level: string; expiresInDays: number; refreshes?: boolean } }>(
     "/api/oauth/authorize/approve",
     {
       schema: {
@@ -176,7 +178,7 @@ export function registerOAuth(app: FastifyInstance, deps: OAuthRouteDeps): void 
           ...consentBody,
           required: ["params", "workspaceId", "level", "expiresInDays"],
           additionalProperties: false,
-          properties: { ...consentBody.properties, workspaceId: { type: "string", maxLength: 200 }, level: { type: "string", maxLength: 10 }, expiresInDays: { type: "integer" } },
+          properties: { ...consentBody.properties, workspaceId: { type: "string", maxLength: 200 }, level: { type: "string", maxLength: 10 }, expiresInDays: { type: "integer" }, refreshes: { type: "boolean" } },
         },
       },
     },

@@ -36,7 +36,22 @@ export type Client = {
   /** As the client says; fixed on a connection when it is made. */
   readonly name: string;
   readonly redirectUris: readonly string[];
+  /** Whether its grant types include refresh_token (M7 PR 6f): without it a connection lasts one access token. */
+  readonly refresh: boolean;
 };
+
+/**
+ * Whether a client's `grant_types` lets it refresh, or a refusal. Absent means both of ours: RFC 7591 §2 would default it
+ * to authorization_code alone, but clients that said nothing have had refresh tokens, and MCP clients rely on them
+ * (decision 0096). A document may be shared with other servers, so grant types we don't offer are left out ("reject or
+ * replace", RFC 7591 §2); authorization_code must be among them.
+ */
+export function refreshOf(grants: unknown): boolean {
+  if (grants === undefined) return true;
+  if (!Array.isArray(grants) || !grants.every((g) => typeof g === "string")) throw new OAuthClientError("grant_types must be a list of names");
+  if (!grants.includes("authorization_code")) throw new OAuthClientError("grant_types must include authorization_code");
+  return grants.includes("refresh_token");
+}
 
 const LOOPBACK_IPS = new Set(["127.0.0.1", "[::1]"]);
 
@@ -122,7 +137,7 @@ export function clientOfDocument(url: string, doc: unknown): Client {
   if (d["client_id"] !== url) throw new OAuthClientError("its client_id isn't its address");
   const method = d["token_endpoint_auth_method"];
   if (method !== undefined && method !== "none") throw new OAuthClientError("only public clients are supported");
-  return { kind: "metadata", id: url, name: clientName(d["client_name"]), redirectUris: redirectsOf(d["redirect_uris"]) };
+  return { kind: "metadata", id: url, name: clientName(d["client_name"]), redirectUris: redirectsOf(d["redirect_uris"]), refresh: refreshOf(d["grant_types"]) };
 }
 
 type Kept = { readonly until: number; readonly client: Client | null };
@@ -199,9 +214,9 @@ export async function findClient(pool: pg.Pool, documents: MetadataClients, id: 
   if (typeof id !== "string" || id.length === 0 || id.length > CLIENT_ID_MAX) return null;
   if (isMetadataId(id)) return documents.get(id);
   if (!/^cli_[A-Za-z0-9_-]{16,64}$/.test(id)) return null;
-  const { rows } = await pool.query<{ name: string; redirect_uris: string[] }>("SELECT name, redirect_uris FROM app.oauth_client WHERE id = $1", [id]);
+  const { rows } = await pool.query<{ name: string; redirect_uris: string[]; grant_types: string[] }>("SELECT name, redirect_uris, grant_types FROM app.oauth_client WHERE id = $1", [id]);
   const r = rows[0];
-  return r === undefined ? null : { kind: "registered", id, name: r.name, redirectUris: r.redirect_uris };
+  return r === undefined ? null : { kind: "registered", id, name: r.name, redirectUris: r.redirect_uris, refresh: r.grant_types.includes("refresh_token") };
 }
 
 /** Where a registration came from, for its limit: an IPv4 address, or an IPv6 address's first 64 bits. */
@@ -257,13 +272,15 @@ export async function register(pool: pg.Pool, body: unknown, ip: string, now = n
   );
   if (counts[0]!.mine >= REGISTER_PER_ADDRESS || counts[0]!.all >= REGISTER_IN_ALL) throw new RegistrationError("too_many", "too many apps registered just now: try again in a minute", 429);
   const id = `cli_${randomBytes(18).toString("base64url")}`;
-  await pool.query("INSERT INTO app.oauth_client (id, name, redirect_uris, registered_from, created_at) VALUES ($1, $2, $3, $4, $5)", [id, name, redirects, from, now]);
+  // Kept in one order, as the column's check names the two sets (M7 PR 6f).
+  const kept = grants.includes("refresh_token") ? ["authorization_code", "refresh_token"] : ["authorization_code"];
+  await pool.query("INSERT INTO app.oauth_client (id, name, redirect_uris, registered_from, created_at, grant_types) VALUES ($1, $2, $3, $4, $5, $6)", [id, name, redirects, from, now, kept]);
   return {
     client_id: id,
     client_id_issued_at: Math.floor(now.getTime() / 1000),
     client_name: name,
     redirect_uris: redirects,
-    grant_types: grants as string[],
+    grant_types: kept,
     response_types: ["code"],
     token_endpoint_auth_method: "none",
   };

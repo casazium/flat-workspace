@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
-import { agentNote, AUDIENCE, bearer, checkSecret, runMode, DEV_SECRET, issueToken, MAX_LIFETIME_S, MAX_NAME_UNITS, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "./index.ts";
+import { agentNote, AUDIENCE, bearer, checkSecret, runMode, DEV_POWERSYNC_SECRET, DEV_SECRET, issueToken, keyFor, LINK_AUDIENCE, MAX_LIFETIME_S, MAX_NAME_UNITS, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "./index.ts";
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 const secret = DEV_SECRET;
@@ -8,11 +8,11 @@ const alice = { sub: "u_alice", name: "Alice" };
 const issue = (identity = alice, extra: { lifetimeS?: number; now?: number; audience?: string; secret?: string } = {}) => issueToken(identity, { secret, now: NOW, ...extra });
 const verify = (token: string, extra: { now?: number; audience?: string; secret?: string } = {}) => verifyToken(token, { secret, now: NOW, ...extra });
 const decode = (part: string) => JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as Record<string, unknown>;
-/** A token with any payload, correctly signed, to test the claim checks behind the signature. */
-const forge = (payload: object, header: object = { alg: "HS256", typ: "JWT" }) => {
+/** A token with any payload, correctly signed with `key` (the page-body key by default), to test the checks behind the signature. */
+const forge = (payload: object, header: object = { alg: "HS256", typ: "JWT" }, key: Buffer | string = keyFor(secret, AUDIENCE)) => {
   const h = Buffer.from(JSON.stringify(header)).toString("base64url");
   const p = Buffer.from(JSON.stringify(payload)).toString("base64url");
-  return `${h}.${p}.${createHmac("sha256", secret).update(`${h}.${p}`).digest("base64url")}`;
+  return `${h}.${p}.${createHmac("sha256", key).update(`${h}.${p}`).digest("base64url")}`;
 };
 const valid = { ...alice, aud: AUDIENCE, iat: NOW / 1000, exp: NOW / 1000 + 900 };
 
@@ -105,7 +105,7 @@ describe("negative", () => {
     expect(() => verify(issue(alice, { secret: "y".repeat(40) }))).toThrow("bad signature");
     const [h, , s] = issue().split(".");
     expect(() => verify(`${h}.${Buffer.from(JSON.stringify({ ...valid, sub: "u_mallory" })).toString("base64url")}.${s}`)).toThrow("bad signature");
-    expect(() => verify(issue(alice, { audience: "other" }))).toThrow("wrong audience");
+    expect(() => verify(issue(alice, { audience: LINK_AUDIENCE }))).toThrow("wrong audience");
     // A token for PowerSync's rows can't open page bodies, and one for page bodies can't sync rows.
     expect(POWERSYNC_AUDIENCE).not.toBe(AUDIENCE);
     expect(() => verify(issue(alice, { audience: POWERSYNC_AUDIENCE }))).toThrow("wrong audience");
@@ -168,7 +168,57 @@ describe("negative", () => {
   });
 });
 
+describe("negative, keys per audience (M7 PR 6f)", () => {
+  it("signs each audience with its own key: a token signed with another's, or with the secret as is, fails", () => {
+    for (const audience of [AUDIENCE, LINK_AUDIENCE]) {
+      const claims = { ...valid, aud: audience };
+      expect(verify(forge(claims, undefined, keyFor(secret, audience)), { audience }).aud).toBe(audience);
+      expect(() => verify(forge(claims, undefined, secret), { audience })).toThrow("bad signature");
+      const other = audience === AUDIENCE ? LINK_AUDIENCE : AUDIENCE;
+      expect(() => verify(forge(claims, undefined, keyFor(secret, other)), { audience })).toThrow("bad signature");
+    }
+  });
+
+  it("signs PowerSync's tokens with its secret as is, which PowerSync reads directly, and no other key verifies them", () => {
+    const claims = { ...valid, aud: POWERSYNC_AUDIENCE };
+    const token = issueToken(alice, { secret: DEV_POWERSYNC_SECRET, audience: POWERSYNC_AUDIENCE, now: NOW });
+    expect(token.split(".")[2]).toBe(forge(claims, { alg: "HS256", typ: "JWT", kid: "m1" }, DEV_POWERSYNC_SECRET).split(".")[2]);
+    expect(verify(token, { secret: DEV_POWERSYNC_SECRET, audience: POWERSYNC_AUDIENCE }).aud).toBe(POWERSYNC_AUDIENCE);
+    expect(() => verify(token, { secret: DEV_SECRET, audience: POWERSYNC_AUDIENCE })).toThrow("bad signature");
+  });
+
+  it("has no key for any other audience, issuing or verifying", () => {
+    expect(() => keyFor(secret, "other")).toThrow(RangeError);
+    expect(() => issue(alice, { audience: "other" })).toThrow("no key for the audience");
+    expect(() => verify(forge({ ...valid, aud: "other" }), { audience: "other" })).toThrow("no key for the audience");
+  });
+
+  it("refuses either development secret in production", () => {
+    expect(() => checkSecret(DEV_POWERSYNC_SECRET, true)).toThrow("development");
+    expect(checkSecret(DEV_POWERSYNC_SECRET, false)).toBe(DEV_POWERSYNC_SECRET);
+    expect(DEV_POWERSYNC_SECRET).not.toBe(DEV_SECRET);
+  });
+});
+
 describe("edge cases", () => {
+  it("derives the same key for a secret and audience every time, different for each audience and each secret (M7 PR 6f)", () => {
+    expect(keyFor(secret, AUDIENCE).equals(keyFor(secret, AUDIENCE))).toBe(true);
+    expect(keyFor(secret, AUDIENCE)).toHaveLength(32);
+    expect(keyFor(secret, AUDIENCE).equals(keyFor(secret, LINK_AUDIENCE))).toBe(false);
+    expect(keyFor(secret, AUDIENCE).equals(keyFor("y".repeat(40), AUDIENCE))).toBe(false);
+    expect(keyFor(secret, AUDIENCE).equals(Buffer.from(secret))).toBe(false);
+    // Past the cache's 16 entries, keys are still right.
+    const first = keyFor(secret, AUDIENCE);
+    for (let i = 0; i < 20; i++) keyFor(`${"z".repeat(40)}${i}`, LINK_AUDIENCE);
+    expect(keyFor(secret, AUDIENCE).equals(first)).toBe(true);
+  });
+
+  it("names the wrong audience before checking a signature it couldn't verify, as apps/sync's link fallback needs (M7 PR 6f)", () => {
+    const link = issue(alice, { audience: LINK_AUDIENCE });
+    expect(() => verify(link)).toThrow("wrong audience");
+    expect(verify(link, { audience: LINK_AUDIENCE }).aud).toBe(LINK_AUDIENCE);
+  });
+
   it("takes a page id of exactly 200 characters, and not 201", () => {
     expect(verify(issueToken(alice, { secret, now: NOW, page: "p".repeat(200) })).page).toHaveLength(200);
     expect(() => issueToken(alice, { secret, now: NOW, page: "p".repeat(201) })).toThrow(RangeError);

@@ -14,7 +14,7 @@ const SEARCH = "?client_id=cli_abcdefghijklmnop&redirect_uri=https%3A%2F%2Fagent
 type Ok = Extract<OAuthCheck, { state: "ok" }>;
 const ok = (over: Partial<Ok> = {}): Ok => ({
   state: "ok",
-  app: { name: "Agent", from: { kind: "metadata", host: "agent.example" }, verified: true },
+  app: { name: "Agent", from: { kind: "metadata", host: "agent.example" }, verified: true, refreshes: true },
   redirect: { host: "agent.example", loopback: false },
   maxLevel: "write",
   account: { email: "ben@example.test", workspaces: [{ id: "w1", name: "Studio", mcpEnabled: true, full: false }] },
@@ -73,7 +73,7 @@ describe("positive", () => {
     fireEvent.change(within(form).getByRole("combobox", { name: "For" }), { target: { value: "30" } });
     fireEvent.click(within(form).getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(s.went).toEqual(["https://agent.example/cb?code=fwc_1&state=s1"]));
-    expect(s.approved).toEqual([{ params: Object.fromEntries(new URLSearchParams(SEARCH)), choice: { workspaceId: "w2", level: "read", expiresInDays: 30 } }]);
+    expect(s.approved).toEqual([{ params: Object.fromEntries(new URLSearchParams(SEARCH)), choice: { workspaceId: "w2", level: "read", expiresInDays: 30, refreshes: true } }]);
     // Answered, so the kept request is gone.
     expect(s.storage.map.has(KEPT)).toBe(false);
   });
@@ -181,8 +181,19 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("says an app that can't renew its access is connected for an hour, and offers no length (M7 PR 6f)", async () => {
+    const s = setup([ok({ app: { name: "Agent", from: { kind: "metadata", host: "agent.example" }, verified: true, refreshes: false } })]);
+    const form = await screen.findByRole("form", { name: "Connect Agent" });
+    expect(within(form).queryByRole("combobox", { name: "For" })).toBeNull();
+    expect(within(form).getByText(/For an hour: this app can't renew its access/)).toBeTruthy();
+    fireEvent.click(within(form).getByRole("button", { name: "Connect" }));
+    await waitFor(() => expect(s.approved).toHaveLength(1));
+    // What the screen showed goes with the approval, so the server refuses if the app has changed since.
+    expect((s.approved[0]!.choice as { refreshes: boolean }).refreshes).toBe(false);
+  });
+
   it("an app sending to this computer, or that registered itself, is marked not verified with a warning", async () => {
-    setup([ok({ app: { name: "CLI", from: { kind: "registered" }, verified: false }, redirect: { host: "127.0.0.1:51234", loopback: true } })]);
+    setup([ok({ app: { name: "CLI", from: { kind: "registered" }, verified: false, refreshes: true }, redirect: { host: "127.0.0.1:51234", loopback: true } })]);
     await screen.findByRole("form", { name: "Connect CLI" });
     // A registered app has no host to name: the heading is its own word only.
     expect(screen.getByRole("heading", { name: "Connect “CLI”?" })).toBeTruthy();

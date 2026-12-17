@@ -1,6 +1,6 @@
 import { canInvite, ROLES, type Role } from "@workspace/access";
 import { notifyAccess } from "@workspace/db";
-import { bearer, issueToken, LINK_AUDIENCE, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "@workspace/tokens";
+import { bearer, DEV_POWERSYNC_SECRET, issueToken, LINK_AUDIENCE, POWERSYNC_AUDIENCE, TokenError, verifyToken } from "@workspace/tokens";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, type FastifyServerOptions } from "fastify";
 import { isIP } from "node:net";
 import type { Readable } from "node:stream";
@@ -61,6 +61,8 @@ import { registerTemplates } from "./templates/route.ts";
 export type AppOptions = {
   pool: pg.Pool;
   tokenSecret: string;
+  /** Signs PowerSync's tokens (M7 PR 6f; decision 0096); development's own when not given, and required in production. */
+  powersyncSecret?: string;
   production: boolean;
   /** Fastify's logger: on, off, or with options (a test reads what is logged through `stream`). */
   logger?: boolean | { level?: string; stream?: { write: (line: string) => void } };
@@ -153,6 +155,7 @@ export function logOptions(logger: AppOptions["logger"]): Exclude<FastifyServerO
 export function buildApp({
   pool,
   tokenSecret,
+  powersyncSecret,
   production,
   logger = false,
   publicUrl = DEFAULT_PUBLIC_URL,
@@ -180,6 +183,8 @@ export function buildApp({
   const codes = codeLimits(pool, authSecret);
   const auth = createAuth({ pool, secret: authSecret, publicUrl, production, ipHeader, mail: mail ?? mailOff, google, codes, ...(onMailError ? { onMailError } : {}) });
   // Unknown fields are refused rather than dropped, and nothing is coerced: "123" is not a title of 123.
+  if (production && powersyncSecret === undefined) throw new RangeError("PowerSync's token secret is required in production");
+  const powersyncKey = powersyncSecret ?? DEV_POWERSYNC_SECRET;
   const app = Fastify({ logger: logOptions(logger), bodyLimit: 64 * 1024, ajv: { customOptions: { removeAdditional: false, coerceTypes: false } } });
   // text/plain is a type a cross-site form may send; only application/json is parsed.
   app.removeContentTypeParser("text/plain");
@@ -297,7 +302,7 @@ export function buildApp({
     const name = (await account(pool, me.id, me.email)).user.name;
     if (name === null) throw new HttpError(409, "join a workspace first");
     const now = Date.now();
-    const token = issueToken({ sub: me.id, name }, { secret: tokenSecret, audience: POWERSYNC_AUDIENCE, lifetimeS: SYNC_TOKEN_S, now });
+    const token = issueToken({ sub: me.id, name }, { secret: powersyncKey, audience: POWERSYNC_AUDIENCE, lifetimeS: SYNC_TOKEN_S, now });
     return { token, expiresAt: new Date(Math.floor(now / 1000) * 1000 + SYNC_TOKEN_S * 1000).toISOString() };
   });
 

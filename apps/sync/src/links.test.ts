@@ -1,7 +1,7 @@
 import { ACCESS_CHANNEL, notifyAccess } from "@workspace/db";
 import { testDatabase } from "@workspace/db/testing";
-import { DEV_SECRET, issueToken, LINK_AUDIENCE, LINK_VIEWER_NAME } from "@workspace/tokens";
-import { createHash, randomBytes } from "node:crypto";
+import { AUDIENCE, DEV_SECRET, issueToken, LINK_AUDIENCE, LINK_VIEWER_NAME } from "@workspace/tokens";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { linkViewAccess, loadLinkAccess, memberAccess } from "./access.ts";
 import { PageSocket, type PageHandle } from "./client.ts";
@@ -190,6 +190,20 @@ describe("negative", () => {
     // A person's expired token is refused for its own reason, not retried as a link's.
     expect((await denied(server, top, token(owner, 60, { now: Date.now() - 120_000 }))).reason).toBe("4401 expired");
     expect((await denied(server, top, linkToken(link, { lifetimeS: 60, now: Date.now() - 120_000 }))).reason).toBe("4401 expired");
+  });
+
+  it("refuses with 4401 a person's or a link's token signed the way it was before M7 PR 6f, with the secret itself", async () => {
+    const { owner, top, link } = await linked();
+    const server = await serve();
+    /** As issueToken signed before each audience had its own key: HMAC with the secret as is. */
+    const old = (sub: string, aud: string) => {
+      const iat = Math.floor(Date.now() / 1000);
+      const h = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT", kid: "m1" })).toString("base64url");
+      const p = Buffer.from(JSON.stringify({ sub, name: "Old", aud, iat, exp: iat + 600 })).toString("base64url");
+      return `${h}.${p}.${createHmac("sha256", DEV_SECRET).update(`${h}.${p}`).digest("base64url")}`;
+    };
+    expect((await denied(server, top, old(owner, AUDIENCE))).reason).toBe("4401 bad signature");
+    expect((await denied(server, top, old(link, LINK_AUDIENCE))).reason).toBe("4401 bad signature");
   });
 
   it("drops presence a link's viewer sends, even forged with a user's name", async () => {

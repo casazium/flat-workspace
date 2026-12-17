@@ -1,4 +1,4 @@
-import { DEV_SECRET } from "@workspace/tokens";
+import { DEV_POWERSYNC_SECRET, DEV_SECRET } from "@workspace/tokens";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ATTACHMENTS_DIR, DEFAULT_IP_HEADER, DEFAULT_MAIL_FILE, DEFAULT_PORT, DEFAULT_PUBLIC_URL, DEFAULT_STORAGE_GB, DEFAULT_SYNC_URL, DEV_AUTH_SECRET, readConfig } from "./config.ts";
 
@@ -8,6 +8,7 @@ const prod = {
   NODE_ENV: "production",
   DATABASE_URL: "postgres://x@y/z",
   TOKEN_SECRET: SECRET,
+  POWERSYNC_TOKEN_SECRET: "p".repeat(40),
   PUBLIC_URL: "https://staging.example.test",
   AUTH_SECRET: AUTH,
   POSTMARK_SERVER_TOKEN: "pm-token",
@@ -22,6 +23,7 @@ describe("positive", () => {
       host: "127.0.0.1",
       port: DEFAULT_PORT,
       tokenSecret: DEV_SECRET,
+      powersyncSecret: DEV_POWERSYNC_SECRET,
       production: false,
       migrate: true,
       publicUrl: DEFAULT_PUBLIC_URL,
@@ -111,6 +113,20 @@ describe("negative", () => {
     expect(() => readConfig({ ...prod, TOKEN_SECRET: undefined })).toThrow("required");
     expect(() => readConfig({ ...prod, TOKEN_SECRET: DEV_SECRET })).toThrow("development");
     expect(() => readConfig({ ...prod, TOKEN_SECRET: "short" })).toThrow("at least");
+  });
+
+  it("refuses to start in production without PowerSync's own real secret (M7 PR 6f)", () => {
+    expect(() => readConfig({ ...prod, POWERSYNC_TOKEN_SECRET: undefined })).toThrow("POWERSYNC_TOKEN_SECRET: a token secret is required");
+    expect(() => readConfig({ ...prod, POWERSYNC_TOKEN_SECRET: "short" })).toThrow("POWERSYNC_TOKEN_SECRET: the token secret must be at least");
+    for (const dev of [DEV_SECRET, DEV_POWERSYNC_SECRET]) {
+      expect(() => readConfig({ ...prod, POWERSYNC_TOKEN_SECRET: dev })).toThrow("development");
+      expect(() => readConfig({ ...prod, TOKEN_SECRET: dev })).toThrow("development");
+    }
+    expect(() => readConfig({ ...prod, POWERSYNC_TOKEN_SECRET: SECRET })).toThrow("must differ from TOKEN_SECRET and AUTH_SECRET");
+    expect(() => readConfig({ ...prod, POWERSYNC_TOKEN_SECRET: AUTH })).toThrow("must differ from TOKEN_SECRET and AUTH_SECRET");
+    expect(() => readConfig({ ...prod, POWERSYNC_TOKEN_SECRET: DEV_AUTH_SECRET })).toThrow("must not be the development auth secret");
+    expect(() => readConfig({ ...prod, TOKEN_SECRET: DEV_AUTH_SECRET })).toThrow("must not be the development auth secret");
+    expect(readConfig(prod).powersyncSecret).toBe("p".repeat(40));
   });
 
   it("refuses bad ports and public URLs, and plain http in production", () => {

@@ -121,7 +121,8 @@ export async function consentWorkspaces(pool: pg.Pool, userId: string, now = new
   return rows.filter((r) => may(r.role, "makeTokens")).map((r) => ({ id: r.id, name: r.name, mcpEnabled: r.mcp === true, full: r.tokens >= MAX_TOKENS }));
 }
 
-export type Choices = { readonly workspaceId: unknown; readonly level: unknown; readonly expiresInDays: unknown };
+/** `refreshes`, when sent, is what the consent screen showed: whether the app may renew its access (M7 PR 6f). */
+export type Choices = { readonly workspaceId: unknown; readonly level: unknown; readonly expiresInDays: unknown; readonly refreshes?: unknown };
 
 export class ConsentRefusal extends Error {
   override name = "ConsentRefusal";
@@ -142,15 +143,17 @@ export async function approve(pool: pg.Pool, checked: Checked, issuer: string, u
     throw new ConsentRefusal(400, `this app asked for at most ${scopeOf(checked.maxLevel).replaceAll(" ", ", ")}`);
   }
   if (!(EXPIRY_DAYS as readonly unknown[]).includes(choices.expiresInDays)) throw new ConsentRefusal(400, `a connection lasts ${EXPIRY_DAYS.join(", ")} days`);
+  // The app's metadata document may have changed since the screen was drawn: never approve other than what was shown.
+  if (choices.refreshes !== undefined && choices.refreshes !== checked.client.refresh) throw new ConsentRefusal(409, "this app has changed what it asks for: look again before you connect it");
   const workspace = (await consentWorkspaces(pool, userId, now)).find((w) => w.id === choices.workspaceId);
   if (workspace === undefined) throw new ConsentRefusal(403, "only members of a workspace connect apps to it");
   if (!workspace.mcpEnabled) throw new ConsentRefusal(403, "MCP is off in that workspace");
   if (workspace.full) throw new ConsentRefusal(409, `you have ${MAX_TOKENS} tokens and connected apps there: revoke one first`);
   const code = `fwc_${randomBytes(32).toString("base64url")}`;
   await pool.query(
-    `INSERT INTO app.oauth_code (hash, client_kind, client_id, client_name, redirect_uri, redirect_sent, challenge, workspace_id, user_id, level, expires_in_days, created_at, expires_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-    [hashOf(code), checked.client.kind, checked.client.id, checked.client.name, checked.redirectUri, checked.redirectSent, checked.challenge, workspace.id, userId, level, choices.expiresInDays, now, new Date(now.getTime() + CODE_S * 1000)],
+    `INSERT INTO app.oauth_code (hash, client_kind, client_id, client_name, redirect_uri, redirect_sent, challenge, workspace_id, user_id, level, expires_in_days, created_at, expires_at, refresh)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
+    [hashOf(code), checked.client.kind, checked.client.id, checked.client.name, checked.redirectUri, checked.redirectSent, checked.challenge, workspace.id, userId, level, choices.expiresInDays, now, new Date(now.getTime() + CODE_S * 1000), checked.client.refresh],
   );
   return backTo(checked.redirectUri, issuer, { code, state: checked.state });
 }
@@ -170,22 +173,28 @@ export class OAuthError extends Error {
   }
 }
 
-export type TokenAnswer = { access_token: string; token_type: "Bearer"; expires_in: number; refresh_token: string; scope: string };
+/** `refresh_token` only for a client whose grant types include it (RFC 6749 §5.1 makes it optional; M7 PR 6f). */
+export type TokenAnswer = { access_token: string; token_type: "Bearer"; expires_in: number; refresh_token?: string; scope: string };
 
 const newSecret = (prefix: string) => `${prefix}_${randomBytes(32).toString("base64url")}`;
 
-/** Makes a connection's next access and refresh tokens; the refresh token never outlives the connection. */
-async function issue(client: pg.PoolClient, connection: string, connectionExpires: Date, level: ToolLevel, now: Date): Promise<{ id: string; answer: TokenAnswer }> {
+/**
+ * Makes a connection's next access and refresh tokens; the refresh token never outlives the connection. A connection
+ * that can't refresh gets an access token alone, its row kept until that expires.
+ */
+async function issue(client: pg.PoolClient, connection: string, connectionExpires: Date, level: ToolLevel, now: Date, refreshable = true): Promise<{ id: string; answer: TokenAnswer }> {
   const access = newSecret("fwo");
-  const refresh = newSecret("fwr");
+  const refresh = refreshable ? newSecret("fwr") : null;
   const id = `ogt_${randomBytes(12).toString("base64url")}`;
   const refreshEnd = Math.min(now.getTime() + REFRESH_DAYS * 86_400_000, connectionExpires.getTime());
   const accessEnd = Math.min(now.getTime() + ACCESS_S * 1000, refreshEnd);
   await client.query(
     "INSERT INTO app.oauth_grant_token (id, connection, access_hash, access_expires, refresh_hash, refresh_expires, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7)",
-    [id, connection, hashOf(access), new Date(accessEnd), hashOf(refresh), new Date(refreshEnd), now],
+    [id, connection, hashOf(access), new Date(accessEnd), refresh === null ? null : hashOf(refresh), new Date(refresh === null ? accessEnd : refreshEnd), now],
   );
-  return { id, answer: { access_token: access, token_type: "Bearer", expires_in: Math.max(1, Math.floor((accessEnd - now.getTime()) / 1000)), refresh_token: refresh, scope: scopeOf(level) } };
+  const answer: TokenAnswer = { access_token: access, token_type: "Bearer", expires_in: Math.max(1, Math.floor((accessEnd - now.getTime()) / 1000)), scope: scopeOf(level) };
+  if (refresh !== null) answer.refresh_token = refresh;
+  return { id, answer };
 }
 
 /** Whether the person may still have the connection: a member who may make tokens, with MCP on. Locks the membership. */
@@ -263,6 +272,7 @@ export async function redeemCode(pool: pg.Pool, issuer: string, form: Readonly<R
         expires_at: Date;
         used_at: Date | null;
         connection: string | null;
+        refresh: boolean;
       }>("SELECT * FROM app.oauth_code WHERE hash = $1 FOR UPDATE", [hashOf(code)]);
       const c = rows[0];
       if (c === undefined) throw new OAuthError("invalid_grant", "that code isn't valid");
@@ -288,14 +298,16 @@ export async function redeemCode(pool: pg.Pool, issuer: string, form: Readonly<R
       );
       if (count[0]!.n >= MAX_TOKENS) throw new OAuthError("invalid_grant", `the person has ${MAX_TOKENS} tokens and connected apps there`);
       const id = `tok_${randomBytes(12).toString("base64url")}`;
-      const expires = new Date(now.getTime() + c.expires_in_days * 86_400_000);
+      // A client that can't refresh is connected for one access token: the connection ends with it, so asking again
+      // every hour doesn't fill the person's MAX_TOKENS with connections nothing can use (M7 PR 6f).
+      const expires = new Date(now.getTime() + (c.refresh ? c.expires_in_days * 86_400_000 : ACCESS_S * 1000));
       await client.query(
-        `INSERT INTO app.api_token (id, workspace_id, user_id, name, level, created_at, expires_at, client_kind, client_id, registered_client)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-        [id, c.workspace_id, c.user_id, c.client_name, c.level, now, expires, c.client_kind, c.client_id, c.client_kind === "registered" ? c.client_id : null],
+        `INSERT INTO app.api_token (id, workspace_id, user_id, name, level, created_at, expires_at, client_kind, client_id, registered_client, refreshable)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+        [id, c.workspace_id, c.user_id, c.client_name, c.level, now, expires, c.client_kind, c.client_id, c.client_kind === "registered" ? c.client_id : null, c.refresh],
       );
       await client.query("UPDATE app.oauth_code SET used_at = $2, connection = $3 WHERE hash = $1", [hashOf(code), now, id]);
-      return (await issue(client, id, expires, c.level, now)).answer;
+      return (await issue(client, id, expires, c.level, now, c.refresh)).answer;
     },
     now,
   );
@@ -322,8 +334,9 @@ export async function redeemRefresh(pool: pg.Pool, issuer: string, form: Readonl
         /** A connection always expires (constraint api_token_kind). */
         expires_at: Date;
         revoked_at: Date | null;
+        refreshable: boolean;
       }>(
-        `SELECT g.id, g.connection, g.refresh_expires, g.rotated_at, g.replaced, t.client_id, t.workspace_id, t.user_id, t.level, t.expires_at, t.revoked_at
+        `SELECT g.id, g.connection, g.refresh_expires, g.rotated_at, g.replaced, t.client_id, t.workspace_id, t.user_id, t.level, t.expires_at, t.revoked_at, t.refreshable
            FROM app.oauth_grant_token g JOIN app.api_token t ON t.id = g.connection
           WHERE g.refresh_hash = $1 FOR UPDATE OF g, t`,
         [hashOf(refresh)],
@@ -331,6 +344,9 @@ export async function redeemRefresh(pool: pg.Pool, issuer: string, form: Readonl
       const g = rows[0];
       if (g === undefined || g.revoked_at !== null) throw new OAuthError("invalid_grant", "that refresh token isn't valid");
       if (form["client_id"] !== g.client_id) throw new OAuthError("invalid_grant", "that refresh token was issued to another app");
+      // A connection made for a client without refresh_token has no refresh token to send; this stops one that came by
+      // another way (RFC 6749 §5.2).
+      if (!g.refreshable) throw new OAuthError("unauthorized_client", "this app didn't register to refresh its tokens: connect it again");
       if (g.rotated_at !== null && now.getTime() - g.rotated_at.getTime() > RETRY_GRACE_S * 1000) {
         throw new Revoke(g.connection, "that refresh token was already used, so the connection has been ended");
       }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { linkAttachments } from "../attachments/source.ts";
 import type { Connect } from "../workspace/connection.ts";
 import { PageEditor, type EditorState } from "../workspace/PageEditor.tsx";
-import { LinkGone, linkTokens, type OpenedLink, type OpenLink } from "./session.ts";
+import { LinkGone, linkTokens, type LinkTokens, type OpenedLink, type OpenLink } from "./session.ts";
 
 /**
  * The public page of a read-only link (M2 PR 12c; docs/design/m2-sync.md, "Read-only links"): the page, live and
@@ -13,7 +13,7 @@ import { LinkGone, linkTokens, type OpenedLink, type OpenLink } from "./session.
 export type LinkServices = {
   open: OpenLink;
   /** A page-body connection that takes its sync tokens from `tokens`; `destroy` closes its socket. */
-  connector: (tokens: () => Promise<string>) => { connect: Connect; destroy: () => void };
+  connector: (tokens: LinkTokens) => { connect: Connect; destroy: () => void };
 };
 
 export type LinkPageProps = LinkServices & { token: string; setTitle?: (title: string) => void };
@@ -52,11 +52,14 @@ export function LinkPage({ token, open, connector, setTitle = (t) => void (docum
   }, [token, open, attempt]);
 
   const opened = load.state === "open" ? load.opened : null;
-  // One socket for the link's pages, made once the link has opened, with its first sync token.
-  const socket = useMemo(() => (opened === null ? null : connector(linkTokens(token, open, opened))), [opened, connector, token, open]);
+  // The link's sync tokens, starting with its first: one source for its pages and its files, so a refusal either
+  // hears of makes the next of both come from the server (M7 PR 6f).
+  const tokens = useMemo(() => (opened === null ? null : linkTokens(token, open, opened)), [opened, token, open]);
+  // One socket for the link's pages, made once the link has opened.
+  const socket = useMemo(() => (tokens === null ? null : connector(tokens)), [tokens, connector]);
   useEffect(() => () => socket?.destroy(), [socket]);
   // Files on the link's pages, fetched with its token (M4 PR 1); their blob URLs are released when the link closes.
-  const files = useMemo(() => (opened === null ? null : linkAttachments(linkTokens(token, open, opened))), [opened, token, open]);
+  const files = useMemo(() => (tokens === null ? null : linkAttachments(tokens)), [tokens]);
   useEffect(() => () => files?.dispose(), [files]);
   useEffect(() => {
     if (opened !== null) setTitle(titled(opened.title));

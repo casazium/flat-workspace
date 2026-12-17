@@ -145,6 +145,24 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("keeps a client's grant types as one of the two sets, both by default, and a grant without a refresh token only until its access token ends (M7 PR 6f)", async () => {
+    await client();
+    expect((await q("SELECT grant_types FROM app.oauth_client")).rows[0].grant_types).toEqual(["authorization_code", "refresh_token"]);
+    for (const grants of [["refresh_token", "authorization_code"], ["refresh_token"], [], ["authorization_code", "implicit"]]) {
+      await expect(q("UPDATE app.oauth_client SET grant_types = $1", [grants]), JSON.stringify(grants)).rejects.toThrow(/check/);
+    }
+    await q("UPDATE app.oauth_client SET grant_types = ARRAY['authorization_code']");
+    await connection(tokenId(1));
+    expect((await q("SELECT refreshable FROM app.api_token")).rows[0].refreshable).toBe(true);
+    await code();
+    expect((await q("SELECT refresh FROM app.oauth_code")).rows[0].refresh).toBe(true);
+    await pair(pairId(1), tokenId(1), { refresh_hash: null, access_expires: later, refresh_expires: later });
+    await expect(pair(pairId(2), tokenId(1), { refresh_hash: null, refresh_expires: new Date(later.getTime() + 1000) })).rejects.toThrow(/no_refresh/);
+    // Two grants without a refresh token don't clash on the unique hash.
+    await pair(pairId(3), tokenId(1), { refresh_hash: null, access_expires: later, refresh_expires: later });
+    expect(await n("oauth_grant_token")).toBe(2);
+  });
+
   it("two pairs can't share an access or refresh token", async () => {
     await client();
     await connection(tokenId(1));

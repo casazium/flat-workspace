@@ -11,7 +11,7 @@ import { memoryTransport } from "../mail.ts";
 import { PreviewFailed } from "../previews/fetch.ts";
 import { checkToken, connectedName, makeToken, MAX_TOKENS } from "../tokens/tokens.ts";
 import { MetadataClients, pruneClients, REGISTER_PER_ADDRESS } from "./clients.ts";
-import { ACCESS_S, checkRequest, CODE_S, pruneGrants, redeemCode, redeemRefresh, RETRY_GRACE_S } from "./grants.ts";
+import { ACCESS_S, checkRequest, CODE_S, consentWorkspaces, pruneGrants, redeemCode, redeemRefresh, RETRY_GRACE_S } from "./grants.ts";
 import { CHECKS_PER_ADDRESS, MinuteLimiter } from "./route.ts";
 
 /**
@@ -248,7 +248,7 @@ describe("positive", () => {
     expect(await auth(provider, { serverUrl: RESOURCE })).toBe("REDIRECT");
     expect(provider.opened!.searchParams.get("client_id")).toBe(url);
     const checked = json<{ app: unknown; redirect: unknown; account: { email: string } }>(await ben.call("POST", "/api/oauth/authorize/check", { params: paramsOf(provider.opened!) }));
-    expect(checked.app).toEqual({ name: "Doc Agent", from: { kind: "metadata", host: "agent.example" }, verified: true });
+    expect(checked.app).toEqual({ name: "Doc Agent", from: { kind: "metadata", host: "agent.example" }, verified: true, refreshes: true });
     expect(checked.redirect).toEqual({ host: "agent.example", loopback: false });
     expect(checked.account.email).toBe(ben.email);
     const approved = json<{ redirect: string }>(await ben.call("POST", "/api/oauth/authorize/approve", { params: paramsOf(provider.opened!), workspaceId: WS, level: "write", expiresInDays: 30 }));
@@ -548,7 +548,7 @@ describe("negative", () => {
     const code = codeOf(json<{ redirect: string }>(await ben.call("POST", "/api/oauth/authorize/approve", { params, workspaceId: WS, level: "write", expiresInDays: 7 })).redirect);
     const t0 = new Date();
     const first = await redeemCode(pool, ISSUER, { grant_type: "authorization_code", code, code_verifier: verifier, client_id: client, redirect_uri: "https://agent.example/cb" }, t0);
-    const refresh = { grant_type: "refresh_token", refresh_token: first.refresh_token, client_id: client };
+    const refresh = { grant_type: "refresh_token", refresh_token: first.refresh_token!, client_id: client };
     const a = await redeemRefresh(pool, ISSUER, refresh, new Date(t0.getTime() + 1000));
     const b = await redeemRefresh(pool, ISSUER, refresh, new Date(t0.getTime() + 2000));
     const c = await redeemRefresh(pool, ISSUER, refresh, new Date(t0.getTime() + 3000));
@@ -558,7 +558,7 @@ describe("negative", () => {
     await expect(checkToken(pool, b.access_token, at)).rejects.toMatchObject({ status: 401 });
     expect((await checkToken(pool, c.access_token, at)).userId).toBe(ben.id);
     // A stopped pair's refresh token, after the grace, is a copy in other hands: the connection ends.
-    await expect(redeemRefresh(pool, ISSUER, { ...refresh, refresh_token: a.refresh_token }, new Date(t0.getTime() + (RETRY_GRACE_S + 5) * 1000))).rejects.toMatchObject({ code: "invalid_grant" });
+    await expect(redeemRefresh(pool, ISSUER, { ...refresh, refresh_token: a.refresh_token! }, new Date(t0.getTime() + (RETRY_GRACE_S + 5) * 1000))).rejects.toMatchObject({ code: "invalid_grant" });
     await expect(checkToken(pool, c.access_token, at)).rejects.toMatchObject({ status: 401 });
   });
 
@@ -568,9 +568,9 @@ describe("negative", () => {
     const code = codeOf(json<{ redirect: string }>(await ben.call("POST", "/api/oauth/authorize/approve", { params, workspaceId: WS, level: "write", expiresInDays: 7 })).redirect);
     const t0 = new Date();
     const first = await redeemCode(pool, ISSUER, { grant_type: "authorization_code", code, code_verifier: verifier, client_id: client, redirect_uri: "https://agent.example/cb" }, t0);
-    const refresh = { grant_type: "refresh_token", refresh_token: first.refresh_token, client_id: client };
+    const refresh = { grant_type: "refresh_token", refresh_token: first.refresh_token!, client_id: client };
     const next = await redeemRefresh(pool, ISSUER, refresh, new Date(t0.getTime() + 1000));
-    const after = await redeemRefresh(pool, ISSUER, { ...refresh, refresh_token: next.refresh_token }, new Date(t0.getTime() + 2000));
+    const after = await redeemRefresh(pool, ISSUER, { ...refresh, refresh_token: next.refresh_token! }, new Date(t0.getTime() + 2000));
     await expect(redeemRefresh(pool, ISSUER, refresh, new Date(t0.getTime() + 3000))).rejects.toMatchObject({ code: "invalid_grant" });
     await expect(checkToken(pool, after.access_token, new Date(t0.getTime() + 4000))).rejects.toMatchObject({ status: 401 });
   });
@@ -595,6 +595,189 @@ describe("negative", () => {
     expect(res.json()).toMatchObject({ state: "untrusted" });
     await own.close();
     expect(logged).toEqual(["address refused"]);
+  });
+});
+
+/** Approves `params` for a member and redeems the code at the token endpoint (M7 PR 6f). */
+async function connectApp(params: Record<string, string>, verifier: string, client: string) {
+  const ben = await signedIn("member");
+  const code = codeOf(json<{ redirect: string }>(await ben.call("POST", "/api/oauth/authorize/approve", { params, workspaceId: WS, level: "write", expiresInDays: 30 })).redirect);
+  const answer = await token({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: client, redirect_uri: "https://agent.example/cb", resource: RESOURCE });
+  return { ben, answer, body: json<Record<string, unknown>>(answer) };
+}
+/** An authorization request for a client named by a metadata document with these grant types (absent if undefined). */
+function documentRequest(grants: unknown, url = `https://agent.example/grants-${randomBytes(4).toString("hex")}.json`) {
+  documents.set(url, { client_id: url, client_name: "Doc Agent", redirect_uris: ["https://agent.example/cb"], ...(grants === undefined ? {} : { grant_types: grants }) });
+  const { verifier, challenge } = pkce();
+  return { client: url, verifier, params: { client_id: url, redirect_uri: "https://agent.example/cb", response_type: "code", code_challenge: challenge, code_challenge_method: "S256", state: "s1", resource: RESOURCE } };
+}
+const grantTypesOf = async (client: string) => (await pool.query<{ grant_types: string[] }>("SELECT grant_types FROM app.oauth_client WHERE id = $1", [client])).rows[0]!.grant_types;
+
+describe("positive, grant types (M7 PR 6f)", () => {
+  it("keeps a registered client's grant types: without refresh_token, no refresh token, and the connection ends with its access token", async () => {
+    const registered = await registerClient({ grant_types: ["authorization_code"] });
+    expect(json<{ grant_types: string[] }>(registered).grant_types).toEqual(["authorization_code"]);
+    const client = json<{ client_id: string }>(registered).client_id;
+    expect(await grantTypesOf(client)).toEqual(["authorization_code"]);
+    const { verifier, challenge } = pkce();
+    const params = { client_id: client, redirect_uri: "https://agent.example/cb", response_type: "code", code_challenge: challenge, code_challenge_method: "S256", state: "s1", resource: RESOURCE };
+    const { answer, body } = await connectApp(params, verifier, client);
+    expect(answer.statusCode).toBe(200);
+    expect(body).not.toHaveProperty("refresh_token");
+    expect(body["expires_in"]).toBe(ACCESS_S);
+    const row = (await pool.query<{ expires_at: Date; refreshable: boolean; created_at: Date }>("SELECT expires_at, refreshable, created_at FROM app.api_token WHERE registered_client = $1", [client])).rows[0]!;
+    expect(row.refreshable).toBe(false);
+    expect(row.expires_at.getTime() - row.created_at.getTime()).toBe(ACCESS_S * 1000);
+    const grant = (await pool.query<{ refresh_hash: Buffer | null; refresh_expires: Date; access_expires: Date }>("SELECT g.refresh_hash, g.refresh_expires, g.access_expires FROM app.oauth_grant_token g JOIN app.api_token t ON t.id = g.connection WHERE t.registered_client = $1", [client])).rows[0]!;
+    expect(grant.refresh_hash).toBeNull();
+    expect(grant.refresh_expires.getTime()).toBe(grant.access_expires.getTime());
+    expect((await checkToken(pool, body["access_token"] as string)).tokenName).toBe("Raw (connected app)");
+  });
+
+  it("keeps both for a client registered with both, or with none named, and its connections refresh", async () => {
+    for (const body of [{ grant_types: ["authorization_code", "refresh_token"] }, {}]) {
+      const registered = await registerClient(body);
+      expect(json<{ grant_types: string[] }>(registered).grant_types).toEqual(["authorization_code", "refresh_token"]);
+      const client = json<{ client_id: string }>(registered).client_id;
+      expect(await grantTypesOf(client)).toEqual(["authorization_code", "refresh_token"]);
+    }
+    const { client, verifier, params } = await rawRequest();
+    const first = json<{ refresh_token: string }>((await connectApp(params, verifier, client)).answer);
+    expect((await token({ grant_type: "refresh_token", refresh_token: first.refresh_token, client_id: client, resource: RESOURCE })).statusCode).toBe(200);
+  });
+
+  it("reads a metadata document's grant types, keeping the ones it offers", async () => {
+    const ben = await signedIn("member");
+    const refreshes = async (grants: unknown) => json<{ app: { refreshes: boolean } }>(await ben.call("POST", "/api/oauth/authorize/check", { params: documentRequest(grants).params })).app.refreshes;
+    expect(await refreshes(undefined)).toBe(true);
+    expect(await refreshes(["authorization_code", "refresh_token"])).toBe(true);
+    expect(await refreshes(["refresh_token", "authorization_code"])).toBe(true);
+    expect(await refreshes(["authorization_code"])).toBe(false);
+    expect(await refreshes(["authorization_code", "client_credentials", "urn:ietf:params:oauth:grant-type:device_code"])).toBe(false);
+  });
+
+  it("connects a document's client that can't refresh for an hour, with no refresh token", async () => {
+    const { client, verifier, params } = documentRequest(["authorization_code"]);
+    const { answer, body } = await connectApp(params, verifier, client);
+    expect(answer.statusCode).toBe(200);
+    expect(body).not.toHaveProperty("refresh_token");
+    const row = (await pool.query<{ expires_at: Date; created_at: Date; refreshable: boolean }>("SELECT expires_at, created_at, refreshable FROM app.api_token WHERE client_id = $1", [client])).rows[0]!;
+    expect([row.refreshable, row.expires_at.getTime() - row.created_at.getTime()]).toEqual([false, ACCESS_S * 1000]);
+  });
+
+  it("still refreshes for a client stored before grant types were kept", async () => {
+    const client = `cli_${randomBytes(12).toString("base64url")}`;
+    await pool.query("INSERT INTO app.oauth_client (id, name, redirect_uris, registered_from) VALUES ($1, 'Old', ARRAY['https://agent.example/cb'], '10.20.0.1')", [client]);
+    const { verifier, challenge } = pkce();
+    const params = { client_id: client, redirect_uri: "https://agent.example/cb", response_type: "code", code_challenge: challenge, code_challenge_method: "S256", state: "s1", resource: RESOURCE };
+    const first = json<{ refresh_token?: string }>((await connectApp(params, verifier, client)).answer);
+    expect(first.refresh_token).toMatch(/^fwr_/);
+    expect((await token({ grant_type: "refresh_token", refresh_token: first.refresh_token!, client_id: client, resource: RESOURCE })).statusCode).toBe(200);
+  });
+});
+
+describe("negative, grant types (M7 PR 6f)", () => {
+  it("refuses a metadata document whose grant types leave out authorization_code, or aren't a list of names", async () => {
+    const ben = await signedIn("member");
+    for (const bad of [["refresh_token"], ["implicit"], [], "authorization_code", [7]]) {
+      expect(json<{ state: string }>(await ben.call("POST", "/api/oauth/authorize/check", { params: documentRequest(bad).params })).state, JSON.stringify(bad)).toBe("untrusted");
+    }
+  });
+
+  it("refuses an approval whose screen showed other than what the app now asks, and takes one that matches", async () => {
+    const { params } = documentRequest(["authorization_code"]);
+    const ben = await signedIn("member");
+    const shown = json<{ app: { refreshes: boolean } }>(await ben.call("POST", "/api/oauth/authorize/check", { params })).app.refreshes;
+    expect(shown).toBe(false);
+    // The screen was drawn from an older copy that said the app renews its access.
+    const refused = await ben.call("POST", "/api/oauth/authorize/approve", { params, workspaceId: WS, level: "write", expiresInDays: 30, refreshes: true });
+    expect(refused.statusCode).toBe(409);
+    expect(json<{ error: string }>(refused).error).toMatch(/changed what it asks for/);
+    expect((await ben.call("POST", "/api/oauth/authorize/approve", { params, workspaceId: WS, level: "write", expiresInDays: 30, refreshes: "false" })).statusCode).toBe(400);
+    expect((await ben.call("POST", "/api/oauth/authorize/approve", { params, workspaceId: WS, level: "write", expiresInDays: 30, refreshes: shown })).statusCode).toBe(200);
+  });
+
+  it("refuses a refresh for a connection that can't refresh with unauthorized_client, after checking the client", async () => {
+    const { client, verifier, params } = await rawRequest();
+    const first = json<{ refresh_token: string }>((await connectApp(params, verifier, client)).answer);
+    // No path stores a refresh token for such a connection now; a row marked so by hand stands for one.
+    await pool.query("UPDATE app.api_token SET refreshable = false WHERE registered_client = $1", [client]);
+    const other = json<{ client_id: string }>(await registerClient()).client_id;
+    const wrongClient = await token({ grant_type: "refresh_token", refresh_token: first.refresh_token, client_id: other, resource: RESOURCE });
+    expect(json<{ error: string }>(wrongClient).error).toBe("invalid_grant");
+    const refused = await token({ grant_type: "refresh_token", refresh_token: first.refresh_token, client_id: client, resource: RESOURCE });
+    expect(refused.statusCode).toBe(400);
+    expect(json<{ error: string }>(refused).error).toBe("unauthorized_client");
+  });
+
+  it("still refuses registration with grant types it doesn't offer, as before", async () => {
+    for (const grants of [["implicit"], ["refresh_token"], ["authorization_code", "client_credentials"], [], "authorization_code"]) {
+      const res = await registerClient({ grant_types: grants });
+      expect(res.statusCode, JSON.stringify(grants)).toBe(400);
+      expect(json<{ error: string }>(res).error).toBe("invalid_client_metadata");
+    }
+  });
+});
+
+describe("edge cases, grant types (M7 PR 6f)", () => {
+  it("stores grant types in one order, once each, however they were sent", async () => {
+    for (const [sent, kept] of [
+      [["refresh_token", "authorization_code"], ["authorization_code", "refresh_token"]],
+      [["authorization_code", "authorization_code"], ["authorization_code"]],
+      [["authorization_code", "refresh_token", "refresh_token", "authorization_code"], ["authorization_code", "refresh_token"]],
+    ] as const) {
+      const registered = await registerClient({ grant_types: sent });
+      expect(registered.statusCode, JSON.stringify(sent)).toBe(201);
+      expect(json<{ grant_types: string[] }>(registered).grant_types).toEqual(kept);
+      expect(await grantTypesOf(json<{ client_id: string }>(registered).client_id)).toEqual(kept);
+    }
+  });
+
+  it("fixes what an approval may do when it is made, whatever the client's grant types are by the time it is redeemed", async () => {
+    const { client, verifier, params } = await rawRequest();
+    const ben = await signedIn("member");
+    const code = codeOf(json<{ redirect: string }>(await ben.call("POST", "/api/oauth/authorize/approve", { params, workspaceId: WS, level: "write", expiresInDays: 30 })).redirect);
+    await pool.query("UPDATE app.oauth_client SET grant_types = ARRAY['authorization_code'] WHERE id = $1", [client]);
+    const body = json<Record<string, unknown>>(await token({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: client, redirect_uri: "https://agent.example/cb", resource: RESOURCE }));
+    expect(body).toHaveProperty("refresh_token");
+    // The next approval goes by what the client may do now.
+    const later = await rawRequest();
+    await pool.query("UPDATE app.oauth_client SET grant_types = ARRAY['authorization_code'] WHERE id = $1", [later.client]);
+    expect((await connectApp(later.params, later.verifier, later.client)).body).not.toHaveProperty("refresh_token");
+  });
+
+  it("goes by the approval when a metadata document changes before its code is redeemed", async () => {
+    const url = "https://agent.example/changing.json";
+    const { verifier, params } = documentRequest(["authorization_code"], url);
+    const ben = await signedIn("member");
+    const code = codeOf(json<{ redirect: string }>(await ben.call("POST", "/api/oauth/authorize/approve", { params, workspaceId: WS, level: "write", expiresInDays: 30 })).redirect);
+    documents.set(url, { client_id: url, client_name: "Doc Agent", redirect_uris: ["https://agent.example/cb"] });
+    const body = json<Record<string, unknown>>(await token({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: url, redirect_uri: "https://agent.example/cb", resource: RESOURCE }));
+    expect(body).toHaveProperty("access_token");
+    expect(body).not.toHaveProperty("refresh_token");
+  });
+
+  it("prunes a grant without a refresh token once its access token has ended, not before", async () => {
+    const { client, verifier, params } = documentRequest(["authorization_code"]);
+    await connectApp(params, verifier, client);
+    const grant = (await pool.query<{ id: string; access_expires: Date }>("SELECT g.id, g.access_expires FROM app.oauth_grant_token g JOIN app.api_token t ON t.id = g.connection WHERE t.client_id = $1", [client])).rows[0]!;
+    const present = async () => (await pool.query("SELECT 1 FROM app.oauth_grant_token WHERE id = $1", [grant.id])).rowCount;
+    await pruneGrants(pool, new Date(grant.access_expires.getTime() - 1000));
+    expect(await present()).toBe(1);
+    await pruneGrants(pool, new Date(grant.access_expires.getTime() + 1000));
+    expect(await present()).toBe(0);
+  });
+
+  it("stops counting an hour's connection toward the limit once its hour is over", async () => {
+    const ben = await signedIn("member");
+    const full = async (now?: Date) => (await consentWorkspaces(pool, ben.id, now)).find((w) => w.id === WS)!.full;
+    for (let i = 0; i < MAX_TOKENS; i++) {
+      const { client, verifier, params } = documentRequest(["authorization_code"]);
+      const code = codeOf(json<{ redirect: string }>(await ben.call("POST", "/api/oauth/authorize/approve", { params, workspaceId: WS, level: "write", expiresInDays: 30 })).redirect);
+      expect((await token({ grant_type: "authorization_code", code, code_verifier: verifier, client_id: client, redirect_uri: "https://agent.example/cb", resource: RESOURCE })).statusCode).toBe(200);
+    }
+    expect(await full()).toBe(true);
+    expect(await full(new Date(Date.now() + (ACCESS_S + 60) * 1000))).toBe(false);
   });
 });
 
@@ -648,7 +831,7 @@ describe("edge cases", () => {
     const t0 = new Date();
     const first = await redeemCode(pool, ISSUER, form, t0);
     await expect(checkToken(pool, first.access_token, new Date(t0.getTime() + ACCESS_S * 1000 + 1))).rejects.toMatchObject({ status: 401 });
-    const refresh = { grant_type: "refresh_token", refresh_token: first.refresh_token, client_id: client };
+    const refresh = { grant_type: "refresh_token", refresh_token: first.refresh_token!, client_id: client };
     const t1 = new Date(t0.getTime() + 60_000);
     const second = await redeemRefresh(pool, ISSUER, refresh, t1);
     const retry = await redeemRefresh(pool, ISSUER, refresh, new Date(t1.getTime() + (RETRY_GRACE_S - 1) * 1000));
@@ -657,7 +840,7 @@ describe("edge cases", () => {
     await expect(redeemRefresh(pool, ISSUER, refresh, new Date(t1.getTime() + (RETRY_GRACE_S + 1) * 1000))).rejects.toMatchObject({ code: "invalid_grant" });
     // The whole connection ended: every pair it had.
     await expect(checkToken(pool, retry.access_token, t1)).rejects.toMatchObject({ status: 401 });
-    await expect(redeemRefresh(pool, ISSUER, { ...refresh, refresh_token: retry.refresh_token }, t1)).rejects.toMatchObject({ code: "invalid_grant" });
+    await expect(redeemRefresh(pool, ISSUER, { ...refresh, refresh_token: retry.refresh_token! }, t1)).rejects.toMatchObject({ code: "invalid_grant" });
   });
 
   it("a refresh token never outlives its connection, nor is taken from another app or after it expired", async () => {
@@ -668,7 +851,7 @@ describe("edge cases", () => {
     const first = await redeemCode(pool, ISSUER, { grant_type: "authorization_code", code, code_verifier: verifier, client_id: client, redirect_uri: "https://agent.example/cb" }, t0);
     const row = (await pool.query<{ refresh_expires: Date }>("SELECT refresh_expires FROM app.oauth_grant_token ORDER BY created_at DESC LIMIT 1")).rows[0]!;
     expect(row.refresh_expires.getTime()).toBe(t0.getTime() + 7 * 86_400_000);
-    const refresh = { grant_type: "refresh_token", refresh_token: first.refresh_token, client_id: client };
+    const refresh = { grant_type: "refresh_token", refresh_token: first.refresh_token!, client_id: client };
     await expect(redeemRefresh(pool, ISSUER, { ...refresh, client_id: "cli_other0000000000000" }, t0)).rejects.toMatchObject({ code: "invalid_grant" });
     await expect(redeemRefresh(pool, ISSUER, refresh, new Date(t0.getTime() + 8 * 86_400_000))).rejects.toMatchObject({ code: "invalid_grant", message: "that refresh token has expired" });
     await expect(redeemRefresh(pool, ISSUER, { ...refresh, resource: "https://x.example/mcp" }, t0)).rejects.toMatchObject({ code: "invalid_target" });

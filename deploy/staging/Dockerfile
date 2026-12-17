@@ -46,7 +46,7 @@ RUN apk upgrade --no-cache
 COPY deploy/staging/Caddyfile /etc/caddy/Caddyfile
 COPY --from=web /app/apps/web/dist /srv
 
-# PowerSync with powersync/ baked in. powersync.sh encodes TOKEN_SECRET as PowerSync's key, then runs the service, or
+# PowerSync with powersync/ baked in. powersync.sh encodes POWERSYNC_TOKEN_SECRET as PowerSync's key, then runs the service, or
 # with "nightly-compact" the nightly compaction (decisions 0024 and 0025).
 FROM journeyapps/powersync-service:1.29.1@sha256:4c6c2c4312e7339206dfbc5cc385ae2a6e29e2908fa0b2a2d669f07f3c959635 AS powersync
 COPY powersync /config

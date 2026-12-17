@@ -6,14 +6,19 @@
 #                                 COMPACT_REQUEST_FILE is set, within a minute of apps/server writing that file after
 #                                 bulk writes to databases (M3 PR 2)
 #   powersync.sh compact [...]    compacts now, once (PowerSync's compact command and its options)
-# PowerSync reads its HS256 key as base64url (powersync/service.yaml). Deployments keep one TOKEN_SECRET and this
-# encodes it at start, so the key can't drift from the secret apps/server signs with.
+# PowerSync reads its HS256 key as base64url (powersync/service.yaml). Deployments keep POWERSYNC_TOKEN_SECRET, which
+# apps/server signs PowerSync's tokens with, and this encodes it at start, so the key can't drift from it. PowerSync
+# gets no other token secret: TOKEN_SECRET, which signs page-body and link tokens, is refused here (decision 0096).
 set -eu
-if [ -z "${TOKEN_SECRET:-}" ]; then
-  echo "TOKEN_SECRET is required" >&2
+if [ -n "${TOKEN_SECRET:-}" ]; then
+  echo "TOKEN_SECRET must not be given to PowerSync: give it POWERSYNC_TOKEN_SECRET (decision 0096)" >&2
   exit 1
 fi
-PS_JWT_KEY="$(printf %s "$TOKEN_SECRET" | base64 | tr '+/' '-_' | tr -d '=\n')"
+if [ -z "${POWERSYNC_TOKEN_SECRET:-}" ]; then
+  echo "POWERSYNC_TOKEN_SECRET is required" >&2
+  exit 1
+fi
+PS_JWT_KEY="$(printf %s "$POWERSYNC_TOKEN_SECRET" | base64 | tr '+/' '-_' | tr -d '=\n')"
 export PS_JWT_KEY
 
 case "${1:-}" in

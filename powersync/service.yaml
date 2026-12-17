@@ -17,7 +17,7 @@ sync_config:
   path: sync-config.yaml
 
 # Clients present the HS256 token apps/server issues for PowerSync (packages/tokens, audience flat-workspace-powersync),
-# signed with TOKEN_SECRET. PS_JWT_KEY is that secret, base64url-encoded.
+# signed with POWERSYNC_TOKEN_SECRET, PowerSync's own (decision 0096). PS_JWT_KEY is that secret, base64url-encoded.
 client_auth:
   jwks:
     keys:
