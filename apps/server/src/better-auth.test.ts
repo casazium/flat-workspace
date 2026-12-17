@@ -33,7 +33,8 @@ describe("positive", () => {
   });
 
   it("pins the settings decision 0018 changes from Better Auth's defaults", () => {
-    expect(otp).toMatchObject({ otpLength: CODE_DIGITS, expiresIn: CODE_MINUTES * 60, allowedAttempts: 3, storeOTP: "hashed" });
+    // M7 PR 6e: wrong codes are counted per client in app.ts, and a live code is reused, so it's stored encrypted.
+    expect(otp).toMatchObject({ otpLength: CODE_DIGITS, expiresIn: CODE_MINUTES * 60, allowedAttempts: 30, resendStrategy: "reuse", storeOTP: { encrypt: expect.any(Function), decrypt: expect.any(Function) } });
     expect([CODE_DIGITS, CODE_MINUTES, SESSION_DAYS]).toEqual([8, 5, 7]);
     expect(options.rateLimit).toEqual({ enabled: true, storage: "database", modelName: "rate_limit" });
     expect(options.telemetry).toEqual({ enabled: false });

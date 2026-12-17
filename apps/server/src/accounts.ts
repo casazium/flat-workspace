@@ -1,6 +1,5 @@
 import { isDisplayName } from "@workspace/tokens";
 import { MAX_WORKSPACES_PER_USER, type Role } from "@workspace/access";
-import { createHash } from "node:crypto";
 import type pg from "pg";
 import { InviteError } from "./invites.ts";
 import { checkSeat } from "./plans/plans.ts";
@@ -20,8 +19,6 @@ import { lockWorkspaces } from "./upload/store.ts";
  *   2. `redeem`, called by the signed-in account, uses one of the invite's uses and adds the membership.
  */
 export const REDEMPTION_MINUTES = 30;
-/** Code requests allowed per address in an hour, counted whether or not the address has an account (decision 0018). */
-export const CODES_PER_HOUR = 5;
 
 /** A refusal with an HTTP status: the API answers it as is. */
 export class AccountError extends Error {
@@ -181,30 +178,4 @@ export async function memberSession(pool: pg.Pool, userId: string, workspaceId: 
 /** Whether an account exists for an address (Better Auth stores addresses in lower case). */
 export async function hasAccount(pool: pg.Pool, email: string): Promise<boolean> {
   return (await pool.query('SELECT 1 FROM auth."user" WHERE email = $1', [email.trim().toLowerCase()])).rowCount === 1;
-}
-
-const emailHash = (email: string): string => createHash("sha256").update(email.trim().toLowerCase()).digest("hex");
-
-/**
- * Counts a code request for an address and says whether it is within the hourly limit. Every address is counted the
- * same way, so the answer reveals nothing about accounts. Only a hash of the address is kept, and only for an hour.
- */
-export async function allowCodeRequest(pool: pg.Pool, email: string): Promise<boolean> {
-  const hash = emailHash(email);
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    await client.query("SELECT pg_advisory_xact_lock(hashtext('flat-workspace.code:' || $1))", [hash]);
-    await client.query("DELETE FROM app.code_request WHERE email_hash = $1 AND requested_at <= now() - interval '1 hour'", [hash]);
-    const recent = await client.query<{ n: number }>("SELECT count(*)::int AS n FROM app.code_request WHERE email_hash = $1", [hash]);
-    const allowed = recent.rows[0]!.n < CODES_PER_HOUR;
-    if (allowed) await client.query("INSERT INTO app.code_request (email_hash) VALUES ($1)", [hash]);
-    await client.query("COMMIT");
-    return allowed;
-  } catch (error) {
-    await client.query("ROLLBACK");
-    throw error;
-  } finally {
-    client.release();
-  }
 }
