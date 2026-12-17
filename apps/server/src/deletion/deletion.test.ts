@@ -404,6 +404,7 @@ describe("edge cases", () => {
     "app.page_text_due": "search's queue: an id whose page is gone is dropped when read",
     "app.database_text_due": "search's queue: an id whose database is gone is dropped when read",
     "app.page_text_changed": "search's queue, emptied every second",
+    "app.attachment_unused": "names a file and a moment, no person; a purged workspace's files are recorded too, and each row goes when the sweep deletes its file or a row uses it again (M7 PR 5)",
   };
 
   it("purges every table with its workspace, through a parent, or names why not", async () => {

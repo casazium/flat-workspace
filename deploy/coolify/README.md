@@ -89,7 +89,7 @@ Checked this way on 2026-12-10, with M3: every service healthy, `/api/health` wi
 
 ## Uploaded files
 
-Images and files people add to pages (M4 PR 1; [decision 0060](../../docs/decisions/0060-attachments.md)) are kept on the `attachments` volume, named by their SHA-256 under a folder per workspace; Postgres records which page each belongs to. Back the volume up with the database: restoring one without the other leaves pages showing "Image unavailable", or files nothing uses, which the server's daily sweep deletes a day later. `WORKSPACE_STORAGE_GB` sets what a workspace on Free may store (2 unless set); the other plans' quotas are their own ([decision 0088](../../docs/decisions/0088-plans-and-limits.md)).
+Images and files people add to pages (M4 PR 1; [decision 0060](../../docs/decisions/0060-attachments.md)) are kept on the `attachments` volume, named by their SHA-256 under a folder per workspace; Postgres records which page each belongs to. The `backups` service backs the volume up every 15 minutes, beside the database's backups ([backup.md](../backup.md)); a file no page uses is deleted by the daily sweep a week after it's first found unused, so a database restored up to a week back still finds its files. `WORKSPACE_STORAGE_GB` sets what a workspace on Free may store (2 unless set); the other plans' quotas are their own ([decision 0088](../../docs/decisions/0088-plans-and-limits.md)).
 
 Link cards get their page's title from the server, which reads the linked page once when the card is made (M1b PR 3; [decision 0074](../../docs/decisions/0074-link-previews.md)). That is the one thing that makes the server contact other sites because a member asked. `LINK_PREVIEWS=off` turns it off; cards then show the site's name and their address. Any value but `on` or `off` (in any case) stops the server at start. The server only connects to public addresses, but it's still worth keeping the server's container off any private network it doesn't need.
 
@@ -97,8 +97,10 @@ Old versions of pages are kept in Postgres as long as each workspace's plan allo
 
 Workspaces start on Free (3 members, no managed AI). Set a workspace's plan by hand, as a comp, with the admin command, for example `admin plan <workspace-id> team` (12 months) or `admin plan <workspace-id> team --comped-until 2028-02-03`; `admin plan <workspace-id>` shows it. The migration that added plans put every workspace already there on comped Team for 12 months.
 
-Imports (M4 PR 2; [decision 0061](../../docs/decisions/0061-import-jobs.md)) keep their uploads on the same volume under `imports/`, counted toward the workspace's storage while the import is open, and deleted when it ends; the daily sweep deletes any left behind. They don't need backing up.
+Imports (M4 PR 2; [decision 0061](../../docs/decisions/0061-import-jobs.md)) keep their uploads on the same volume under `imports/`, counted toward the workspace's storage while the import is open, and deleted when it ends; the daily sweep deletes any left behind. They aren't backed up.
 
 ## Reset all data
 
 Delete the resource's `pgdata` and `attachments` volumes in Coolify, then redeploy. This deletes every page, every uploaded file and every invite.
+
+With backups on, set `BACKUP_STANZA` to a new name before starting again: the new database can't archive into the old one's stanza ([backup.md](../backup.md)). The bucket's backups stay until their retention ends.

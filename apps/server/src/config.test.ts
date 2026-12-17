@@ -37,6 +37,7 @@ describe("positive", () => {
       google: null,
       powersyncStorageUrl: null,
       compactRequestFile: null,
+      backups: { alertEmail: null, walLimitBytes: 8 * 1024 ** 3 },
       attachmentsDir: DEFAULT_ATTACHMENTS_DIR,
       storageQuotaBytes: DEFAULT_STORAGE_GB * 1024 ** 3,
       syncUrl: DEFAULT_SYNC_URL,
@@ -351,5 +352,33 @@ describe("edge cases, AI", () => {
     expect(readConfig({ AI_WORKSPACE_MONTHLY_CAP: "0" }).ai.workspaceCapMicros).toBe(0);
     expect(readConfig({ AI_WORKSPACE_MONTHLY_CAP: "0.01" }).ai.workspaceCapMicros).toBe(10_000);
     expect(readConfig({ AI_ENDPOINT_PORTS: "65535,1" }).ai.endpointPorts).toEqual([1, 65535]);
+  });
+});
+
+describe("positive, backups (M7 PR 5)", () => {
+  it("watches nothing without an alert address, and reads the address and the write-ahead log's limit", () => {
+    expect(readConfig({}).backups).toEqual({ alertEmail: null, walLimitBytes: 8 * 1024 ** 3 });
+    // The limit holds without an address too, for `admin backups`.
+    expect(readConfig({ BACKUP_WAL_ALERT_GB: "3" }).backups).toEqual({ alertEmail: null, walLimitBytes: 3 * 1024 ** 3 });
+    expect(readConfig({ BACKUP_ALERT_EMAIL: "ops@example.test" }).backups).toEqual({ alertEmail: "ops@example.test", walLimitBytes: 8 * 1024 ** 3 });
+    expect(readConfig({ ...prod, BACKUP_ALERT_EMAIL: "ops@example.test", BACKUP_WAL_ALERT_GB: "2.5" }).backups.walLimitBytes).toBe(Math.round(2.5 * 1024 ** 3));
+  });
+});
+
+describe("negative, backups", () => {
+  it("refuses an address that isn't one, and a limit that isn't a positive number of gigabytes, even with nobody to tell", () => {
+    expect(() => readConfig({ BACKUP_ALERT_EMAIL: "ops" })).toThrow("BACKUP_ALERT_EMAIL must be an email address");
+    expect(() => readConfig({ BACKUP_ALERT_EMAIL: "ops@example.test", BACKUP_WAL_ALERT_GB: "0" })).toThrow("BACKUP_WAL_ALERT_GB must be");
+    expect(() => readConfig({ BACKUP_WAL_ALERT_GB: "-1" })).toThrow("BACKUP_WAL_ALERT_GB must be");
+    expect(() => readConfig({ BACKUP_WAL_ALERT_GB: "8GB" })).toThrow("BACKUP_WAL_ALERT_GB must be");
+  });
+});
+
+describe("edge cases, backups", () => {
+  it("takes empty settings as unset, as Compose passes them, and the smallest and largest limits", () => {
+    expect(readConfig({ BACKUP_ALERT_EMAIL: "", BACKUP_WAL_ALERT_GB: "" }).backups).toEqual({ alertEmail: null, walLimitBytes: 8 * 1024 ** 3 });
+    expect(readConfig({ BACKUP_ALERT_EMAIL: "o@e.io", BACKUP_WAL_ALERT_GB: "0.001" }).backups.walLimitBytes).toBe(Math.round(0.001 * 1024 ** 3));
+    expect(readConfig({ BACKUP_ALERT_EMAIL: "o@e.io", BACKUP_WAL_ALERT_GB: "9999" }).backups.walLimitBytes).toBe(9999 * 1024 ** 3);
+    expect(() => readConfig({ BACKUP_WAL_ALERT_GB: "10000" })).toThrow("BACKUP_WAL_ALERT_GB must be");
   });
 });
