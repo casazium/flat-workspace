@@ -175,6 +175,30 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("deletes an account only within minutes of a real sign-in, and a fresh code makes it recent again (M7 PR 4)", async () => {
+    await ensureWorkspaceOn(pool, "w_leaving", "Leaving");
+    const { call, userId } = await signedIn("owner", "Ada", "w_leaving");
+    const email = (await pool.query<{ email: string }>(`SELECT email FROM auth."user" WHERE id = $1`, [userId])).rows[0]!.email;
+    // Eleven minutes on, the session still works but is too old to delete with.
+    await pool.query(`UPDATE auth."session" SET "createdAt" = now() - interval '11 minutes' WHERE "userId" = $1`, [userId]);
+    expect((await call("GET", "/api/account/deletion")).json()).toMatchObject({ signInNeeded: true });
+    const old = await call("POST", "/api/account/delete", {});
+    expect(old.statusCode).toBe(403);
+    expect(old.json()).toMatchObject({ code: "sign_in_again" });
+    expect((await pool.query(`SELECT 1 FROM auth."user" WHERE id = $1`, [userId])).rowCount).toBe(1);
+    // Using the session doesn't make it recent: only signing in does.
+    expect((await token(call, "w_leaving")).statusCode).toBe(200);
+    expect((await call("POST", "/api/account/delete", {})).statusCode).toBe(403);
+    expect((await call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })).statusCode).toBe(200);
+    const code = /is (\d{8})/.exec(mail.sent.filter((m) => m.to === email).at(-1)!.text)![1]!;
+    expect((await call("POST", "/api/auth/sign-in/email-otp", { email, otp: code })).statusCode).toBe(200);
+    expect((await call("GET", "/api/account/deletion")).json()).toMatchObject({ signInNeeded: false });
+    const res = await call("POST", "/api/account/delete", {});
+    expect(res.statusCode).toBe(200);
+    expect((await pool.query(`SELECT 1 FROM auth."user" WHERE id = $1`, [userId])).rowCount).toBe(0);
+    expect((await call("GET", "/api/account/deletion")).statusCode).toBe(401);
+  });
+
   it("takes a workspace id of 200 characters, and refuses one of 201 without looking it up", async () => {
     const id = "w".repeat(200);
     await ensureWorkspaceOn(pool, id, "Long");

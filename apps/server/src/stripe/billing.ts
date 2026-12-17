@@ -1,5 +1,6 @@
 import { isPlanId, PLAN_LIMITS, type PlanId } from "@workspace/schema/plans";
 import type pg from "pg";
+import { deletedAt, isDeleted } from "../deletion/deletion.ts";
 import { isLive, planNotices, type ChangeBy } from "../plans/plans.ts";
 import { lockWorkspaces } from "../upload/store.ts";
 import type { StripeApi, Subscription } from "./api.ts";
@@ -76,6 +77,12 @@ export type Billing = {
   syncCustomer(customerId: string, by?: ChangeBy): Promise<SyncResult>;
   /** `invoice.created`: managed AI's lines on a renewal invoice (M7 PR 3). Returns how many it holds. */
   billRenewal(invoiceId: string): Promise<number>;
+  /**
+   * A deleted workspace's subscription is cancelled now, with no refund (M7 PR 4), and the managed AI it hasn't been
+   * billed for goes on a final invoice, unless a request is still running: then the nightly check makes it. Every sync
+   * cancels a deleted workspace's subscriptions too, so a cancellation that fails here is made by the next event or night.
+   */
+  endWorkspace(workspaceId: string): Promise<void>;
   /** The nightly check: every customer synced, then its managed AI billed as needed, each on its own. */
   checkAll(): Promise<{ checked: number; changed: number; failed: number }>;
 };
@@ -157,7 +164,23 @@ export function createBilling(deps: BillingDeps): Billing {
     // Told after the transaction, so a slow email never holds the locks.
     const later: [string, string][] = [];
     const result = await withBillingLock(pool, workspaceId, async (client) => {
-      const subs = await stripe.subscriptions(customerId);
+      let subs = await stripe.subscriptions(customerId);
+      // A deleted workspace pays for nothing more: whatever is still live is ended now, without a refund (M7 PR 4). One
+      // bought after the deletion (a Checkout opened before it and finished later) bought nothing, so it's refunded.
+      const ending = subs.filter((s) => isLive(s.status));
+      const gone = ending.length > 0 ? await deletedAt(client, workspaceId) : null;
+      if (gone !== null) {
+        for (const s of ending) {
+          await stripe.cancelSubscription(s.id, false, "workspace deleted");
+          if (s.created * 1000 < gone.getTime() || s.latestInvoice === null) continue;
+          const refunded = await stripe.refundInvoice(s.latestInvoice);
+          later.push([
+            `refunded a subscription bought for deleted workspace ${workspaceId}`,
+            `Workspace ${workspaceId} was deleted before its subscription ${s.id} was bought. It was cancelled, and ${refunded} payment(s) on its invoice ${s.latestInvoice} refunded. Check the customer in Stripe's dashboard.`,
+          ]);
+        }
+        subs = await stripe.subscriptions(customerId);
+      }
       const live = subs.filter((s) => isLive(s.status));
       const current = live[0] ?? null;
       for (const other of live.slice(1)) await settleDuplicate(workspaceId, current!, other);
@@ -251,6 +274,7 @@ export function createBilling(deps: BillingDeps): Billing {
     async startCheckout(workspaceId, name, plan, { operator = false } = {}) {
       if (plan === "free") throw new BillingError(400, "Free has nothing to buy");
       if (!operator && !SELF_SERVE.includes(plan)) throw new BillingError(400, `${PLAN_LIMITS[plan].name} is bought through a link we send: write to us`);
+      if (await isDeleted(pool, workspaceId)) throw new BillingError(409, "this workspace is deleted: nothing can be bought for it");
       const price = await priceFor(plan);
       const customer = await ensureCustomer(workspaceId, name);
       return withBillingLock(pool, workspaceId, async () => {
@@ -274,6 +298,12 @@ export function createBilling(deps: BillingDeps): Billing {
     },
     billRenewal(invoiceId) {
       return ai.renewal(invoiceId);
+    },
+    async endWorkspace(workspaceId) {
+      const customer = await customerOf(pool, workspaceId);
+      if (customer === null) return;
+      const result = await coalesced(customer, "deletion");
+      await ai.nightly(customer, isLive(result.status));
     },
     async checkAll() {
       const { rows } = await pool.query<{ customer_id: string }>("SELECT customer_id FROM app.billing_customer ORDER BY workspace_id");

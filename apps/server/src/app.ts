@@ -32,6 +32,7 @@ import { AiRefusal } from "./ai/meter.ts";
 import { registerAi, type AiRouteDeps } from "./ai/route.ts";
 import { registerTokens } from "./tokens/route.ts";
 import { registerPlan } from "./plans/route.ts";
+import { registerDeletion } from "./deletion/route.ts";
 import type { StripeApi } from "./stripe/api.ts";
 import type { Billing } from "./stripe/billing.ts";
 import { registerStripeWebhook } from "./stripe/webhook.ts";
@@ -206,6 +207,13 @@ export function buildApp({
     const found = await auth.api.getSession({ headers: headersOf(request), query: { disableRefresh: true } });
     if (found === null) throw new HttpError(401, "sign in first");
     return { id: found.user.id, email: found.user.email };
+  }
+
+  /** The signed-in account with when its session began, for what needs a recent sign-in (deleting the account). */
+  async function signedIn(request: FastifyRequest): Promise<{ id: string; signedInAt: Date }> {
+    const found = await auth.api.getSession({ headers: headersOf(request), query: { disableRefresh: true } });
+    if (found === null) throw new HttpError(401, "sign in first");
+    return { id: found.user.id, signedInAt: new Date(found.session.createdAt) };
   }
 
   /**
@@ -509,6 +517,7 @@ export function buildApp({
   registerAi(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), ...ai });
   registerTokens(app, { pool, session });
   registerPlan(app, { pool, session, freeStorageBytes: attachmentLimits.quotaBytes, billing: billing?.billing ?? null });
+  registerDeletion(app, { pool, session, signedIn, billing: billing?.billing ?? null });
   registerStripeWebhook(app, { pool, stripe: billing?.stripe ?? null, billing: billing?.billing ?? null });
   registerMcp(app, { pool, bodies: bodies ?? undefined, publicUrl });
   registerOAuth(app, { pool, publicUrl, account: accountOf, clientAddress, ...(oauthDocuments === undefined ? {} : { documents: oauthDocuments }) });

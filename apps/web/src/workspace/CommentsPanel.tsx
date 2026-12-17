@@ -269,7 +269,8 @@ function CommentItem({ comment, me, moderator, nameOf, writes, people, send, onE
   const [editing, setEditing] = useState(false);
   const mine = comment.authorId === me;
   const text = bodyText(comment.body, nameOf);
-  const author = comment.authorId === null ? "Someone" : (nameOf(comment.authorId) ?? "Someone");
+  // A comment's author is gone only with their account (M7 PR 4); one the device doesn't know is "Someone".
+  const author = comment.authorId === null ? "A deleted account" : (nameOf(comment.authorId) ?? "Someone");
   return (
     <li className="comment">
       <p className="byline">

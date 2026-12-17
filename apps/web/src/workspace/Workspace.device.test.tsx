@@ -58,6 +58,29 @@ const panel = () => within(screen.getByRole("region", { name: "This device" }));
 const notice = () => screen.queryByText("A new version is ready.")?.parentElement?.textContent?.replace(/Reload$/, "") ?? null;
 
 describe("positive", () => {
+  it("deletes the account from the device screen, then clears the device and signs out (M7 PR 4)", async () => {
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/device" navigate={() => {}} device={fakeDevice().device} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete your account…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete your account" }));
+    await waitFor(() => expect(api.calls).toEqual(expect.arrayContaining(["delete account", "signOut"])));
+    expect(await screen.findByLabelText(/email/i)).toBeTruthy();
+  });
+
+  it("ends on the sign-in screen after deleting the account even when signing out and clearing the device fail", async () => {
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/device" navigate={() => {}} device={fakeDevice().device} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete your account…" }));
+    await screen.findByRole("button", { name: "Delete your account" });
+    // The session went with the account, so signing out is refused; and the device's rows won't clear.
+    api.signOut = () => Promise.reject(new ApiError(400, "no session"));
+    rows.latest().clear = () => Promise.reject(new Error("database closed"));
+    fireEvent.click(screen.getByRole("button", { name: "Delete your account" }));
+    expect(await screen.findByLabelText(/email/i)).toBeTruthy();
+    expect(api.calls).toContain("delete account");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("says a new version is ready, with what is waiting, and reloads only when asked", async () => {
     const s = await setup();
     expect(notice()).toBeNull();

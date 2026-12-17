@@ -212,7 +212,8 @@ export async function flush(db: pg.ClientBase, f: Flush): Promise<{ statements: 
   for (const m of members) users.add(m.userId);
   if (members.length > 0) {
     await run(
-      `UPDATE app.workspace_member m SET role = r.role, removed_at = CASE WHEN r.removed THEN COALESCE(m.removed_at, now()) END
+      `UPDATE app.workspace_member m SET role = r.role, removed_at = CASE WHEN r.removed THEN COALESCE(m.removed_at, now()) END,
+         removed_reason = CASE WHEN r.removed THEN m.removed_reason END
        FROM jsonb_to_recordset($1) AS r(user_id text, workspace_id text, role text, removed boolean)
        WHERE m.user_id = r.user_id AND m.workspace_id = r.workspace_id`,
       [JSON.stringify(members.map((m) => ({ user_id: m.userId, workspace_id: m.workspaceId, role: m.role, removed: m.removed })))],

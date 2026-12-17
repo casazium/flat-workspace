@@ -24,7 +24,7 @@ beforeAll(async () => {
   await use("w1", "2026-12-01", "managed", "reserved", 500);
   await use("w2", "2026-12-01", "endpoint", "settled", 7_000);
   await q("INSERT INTO app.ai_month_total (month, micros) VALUES ('2026-11-01', 999), ('2026-12-01', 2_499)");
-  expect(await migrate(db.pool)).toEqual(["0037_ai_billed"]);
+  expect(await migrate(db.pool, readMigrations().filter((m) => m.id < "0038"))).toEqual(["0037_ai_billed"]);
 });
 afterAll(() => db.drop());
 

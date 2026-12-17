@@ -18,6 +18,7 @@ import { startNotificationMail } from "./notification-mail.ts";
 import { slackApi } from "./slack/api.ts";
 import { slackChannel } from "./slack/messages.ts";
 import { refreshMissingGraphStatus } from "./graph-status.ts";
+import { purgeDeletedWorkspaces, WORKSPACE_KEEP_DAYS } from "./deletion/deletion.ts";
 import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
 import { syncBodies } from "./imports/bodies.ts";
 import { pruneHistory } from "@workspace/sync/history";
@@ -144,6 +145,16 @@ const prune = () =>
       .then(
         (n) => n !== undefined && (n.changed + n.failed > 0) && console.log(`server: billing: checked ${n.checked} customers, ${n.changed} corrected, ${n.failed} failed`),
         (error: unknown) => console.error("server: billing: the nightly check failed", error),
+      )
+      // Workspaces deleted 30 days ago (M7 PR 4; decision 0092), after the check, which cancels what is still live and
+      // puts unbilled managed AI on a final invoice: a workspace is held back until both are done.
+      .then(() => purgeDeletedWorkspaces(pool))
+      .then(
+        (n) => {
+          if (n.purged.length > 0) console.log(`server: purged ${n.purged.length} workspaces deleted over ${WORKSPACE_KEEP_DAYS} days ago`);
+          for (const id of n.waiting) console.error(`server: deleted workspace ${id} is held back from its purge: its subscription is still live, or managed AI isn't billed yet`);
+        },
+        (error: unknown) => console.error("server: purging deleted workspaces failed", error),
       )
       .then(() => endComps(pool))
       .then(

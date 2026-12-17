@@ -83,8 +83,8 @@ export interface StripeApi {
   createPortal(customer: string, returnUrl: string, configuration: string): Promise<string>;
   /** The customer's subscriptions in any status, newest first. */
   subscriptions(customer: string): Promise<Subscription[]>;
-  /** Ends a subscription now; `prorate` credits the unused time to the customer's balance. */
-  cancelSubscription(id: string, prorate: boolean): Promise<void>;
+  /** Ends a subscription now; `prorate` credits the unused time to the customer's balance. `comment` says why, in Stripe. */
+  cancelSubscription(id: string, prorate: boolean, comment?: string): Promise<void>;
   /**
    * Refunds what was paid on an invoice, in full; returns how many payments were refunded now. Safe to run again: a
    * payment already refunded is skipped, and each refund has its own idempotency key.
@@ -219,9 +219,9 @@ export function stripeApi(config: StripeConfig): StripeApi {
       for await (const s of stripe.subscriptions.list({ customer, status: "all", limit: 100 })) subs.push(readSubscription(s));
       return subs.sort((a, b) => b.created - a.created || (a.id < b.id ? 1 : -1));
     },
-    async cancelSubscription(id, prorate) {
+    async cancelSubscription(id, prorate, comment = "a second subscription for one workspace") {
       try {
-        await stripe.subscriptions.cancel(id, { prorate, invoice_now: false, cancellation_details: { comment: "a second subscription for one workspace" } });
+        await stripe.subscriptions.cancel(id, { prorate, invoice_now: false, cancellation_details: { comment } });
       } catch (error) {
         // Already cancelled: done.
         if (!(error instanceof Stripe.errors.StripeInvalidRequestError && /cancel/i.test(error.message))) throw error;

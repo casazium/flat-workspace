@@ -16,6 +16,7 @@ import type { Connect } from "./connection.ts";
 import { AiScreen } from "../ai/AiScreen.tsx";
 import { TokensScreen } from "../ai/TokensScreen.tsx";
 import { PlanScreen } from "./PlanScreen.tsx";
+import { DeleteAccount, DeleteWorkspace } from "./Deletion.tsx";
 import { ChatPanel } from "../ai/ChatPanel.tsx";
 import { InlineAssist } from "../ai/InlineAssist.tsx";
 import { Members } from "./Members.tsx";
@@ -775,18 +776,30 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setUnsent(null);
     await finishSignOut();
   });
-  const finishSignOut = async () => {
+  const accountEmail = async () => (await api.account()).user.email;
+  const unsentCount = async () => (load.state === "ready" ? ((await rows?.unsent()) ?? 0) + unsentPagesOf(local, load.me.user.id).length : 0);
+  const deleteAccount = (
+    <DeleteAccount plan={api.accountDeletion} remove={api.deleteAccount} email={accountEmail} requestCode={api.requestCode} signIn={api.signIn} done={() => finishSignOut(true)} unsent={unsentCount} />
+  );
+  /** `accountGone`: the account was just deleted (M7 PR 4), so whatever the server says of signing out, the device is cleared. */
+  const finishSignOut = async (accountGone = false) => {
     try {
       await api.signOut();
     } catch (e) {
       // Already signed out on the server: carry on and clear the device.
-      if (!(e instanceof ApiError && e.status === 401)) throw e;
+      if (!accountGone && !(e instanceof ApiError && e.status === 401)) throw e;
     }
-    // Nothing of this person's rows or pages stays on the device after they sign out.
-    if (load.state === "ready") {
-      await rows?.clear();
+    // Nothing of this person's rows or pages stays on the device after they sign out. Once the account is gone there's
+    // nothing to come back to, so a failure here still ends on the sign-in screen.
+    try {
+      if (load.state === "ready") {
+        await rows?.clear();
+        setRows(null);
+        if (local !== undefined) await purgeCopies(local, ofUser(load.me.user.id));
+      }
+    } catch (e) {
+      if (!accountGone) throw e;
       setRows(null);
-      if (local !== undefined) await purgeCopies(local, ofUser(load.me.user.id));
     }
     await clearAttachmentCache().catch(() => {});
     api.useWorkspace(null);
@@ -829,6 +842,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         <button type="button" className="link" onClick={signOut}>
           Sign out
         </button>
+        {/* Someone in no workspace can still delete their account (M7 PR 4). */}
+        {deleteAccount}
         {error === null ? null : (
           <p className="problem" role="alert">
             {error}
@@ -858,6 +873,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         <button type="button" className="link" onClick={signOut}>
           Sign out
         </button>
+        {/* Often their only workspace was just deleted, so they may want the account gone too (M7 PR 4). */}
+        {deleteAccount}
       </main>
     );
   }
@@ -1285,7 +1302,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         {drawerOpen ? null : problem}
         {picking && writer ? picker(() => setPicking(false)) : null}
         {showingDevice && deviceState !== null ? (
-          <DevicePanel device={device} state={deviceState} waiting={waitingNow} offline={load.offline === true} />
+          <>
+            <DevicePanel device={device} state={deviceState} waiting={waitingNow} offline={load.offline === true} />
+            {deleteAccount}
+          </>
         ) : showingInbox ? (
           <Inbox
             notifications={notifications}
@@ -1342,7 +1362,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           )
         ) : showingPlan ? (
           manager ? (
-            <PlanScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} plan={api.plan} checkout={api.checkout} portal={api.billingPortal} paid={backFromCheckout()} />
+            <>
+              <PlanScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} plan={api.plan} checkout={api.checkout} portal={api.billingPortal} paid={backFromCheckout()} />
+              {load.role === "owner" ? <DeleteWorkspace key={`delete:${load.me.workspace.id}`} workspaceName={load.me.workspace.name} remove={api.deleteWorkspace} /> : null}
+            </>
           ) : (
             <p className="empty">Only the workspace's owners and admins see its plan.</p>
           )

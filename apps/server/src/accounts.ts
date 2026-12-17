@@ -36,7 +36,9 @@ export class AccountError extends Error {
 export type Joined = { workspace: { id: string; name: string }; role: Role };
 export type Pending = Joined & { inviteId: string };
 
-const USABLE = "i.revoked_at IS NULL AND i.expires_at > now() AND (i.max_uses IS NULL OR i.uses < i.max_uses)";
+// An invite to a deleted workspace can't be used. The deletion revokes them too, so an undo brings none back (M7 PR 4).
+const USABLE =
+  "i.revoked_at IS NULL AND i.expires_at > now() AND (i.max_uses IS NULL OR i.uses < i.max_uses) AND NOT EXISTS (SELECT 1 FROM app.workspace dw WHERE dw.id = i.workspace_id AND dw.deleted_at IS NOT NULL)";
 
 /** Records a pending redemption of an invite. Returns its secret, which is never stored. */
 export async function startRedemption(pool: pg.Pool, inviteSecret: string): Promise<Joined & { secret: string }> {
@@ -110,7 +112,7 @@ export async function redeem(pool: pg.Pool, secret: string | undefined, userId: 
     if (used.rowCount !== 1) throw new InviteError("this invite has expired or was already used; open the invite link again");
     await client.query(
       `INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, $2, $3)
-       ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, removed_at = NULL`,
+       ON CONFLICT (workspace_id, user_id) DO UPDATE SET role = excluded.role, removed_at = NULL, removed_reason = NULL`,
       [pending.workspace.id, userId, pending.role],
     );
     await restoreGuestRows(client, pending.workspace.id, userId);

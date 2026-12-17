@@ -182,6 +182,11 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .members .invite { display: flex; gap: 8px; align-items: center; }
 .members .invite-link { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
 .members .invite-link input { flex: 1; min-width: 240px; font: inherit; padding: 4px 6px; }
+.members.deletion { margin-top: 32px; padding-top: 8px; border-top: 1px solid var(--line); }
+.members.deletion label { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.members.deletion input { font: inherit; padding: 4px 6px; max-width: 320px; }
+.members.deletion button { margin-right: 8px; }
+.members.deletion button.danger { color: var(--warn); }
 .members .invite-link .hint { flex-basis: 100%; margin: 0; font-size: 13px; color: var(--muted); }
 /* The Tokens screen (M6 PR 3a). */
 .tokens form { display: grid; gap: 10px; margin: 12px 0 20px; }

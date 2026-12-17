@@ -128,6 +128,19 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("offers deleting the workspace under its plan to owners only, and deletes it with its name (M7 PR 4)", async () => {
+    const { api, rows, go } = setup(as("owner"), "/");
+    go(PLAN_PATH);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete Studio…" }));
+    fireEvent.change(screen.getByLabelText(/to confirm/), { target: { value: "Studio" } });
+    fireEvent.click(screen.getByRole("button", { name: "Delete the workspace" }));
+    expect(await screen.findByText(/Studio is deleted/)).toBeTruthy();
+    expect(api.calls).toContain("delete workspace Studio");
+    await setOwnRole(rows.latest(), "admin");
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Delete this workspace" })).toBeNull());
+    expect(await screen.findByText(/is on/)).toBeTruthy();
+  });
+
   it("shows the seats a Free plan has left, and the plan screen to owners from the sidebar (M7 PR 1)", async () => {
     const { api, rows, go } = setup(as("owner"), "/");
     api.plan = async () => ({

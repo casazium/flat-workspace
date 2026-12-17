@@ -142,6 +142,17 @@ Owners buy Starter and Team on the plan screen through Stripe's hosted Checkout,
 
 **The nightly check** compares every workspace that has a Stripe customer with its subscriptions and corrects the plan, so a webhook missed for three days can't leave a workspace on the wrong plan. Corrections are logged as `server: billing: the nightly check corrected …`.
 
+## Deleting workspaces and accounts
+
+Owners delete a workspace at the bottom of Billing, after typing its name, and anyone deletes their account on This device (or from the screen shown when they're in no workspace), after a fresh sign-in (M7 PR 4; [decision 0092](../docs/decisions/0092-deleting-workspaces-and-accounts.md)). A deleted workspace is gone for everyone at once, its subscription is cancelled without a refund, and it is kept 30 days before the nightly purge deletes it.
+
+- **Undo** within the 30 days: `node apps/server/src/admin/bin.ts restore-workspace <workspace>`. The people the deletion removed come back. Invites stay revoked and the plan is Free: an owner buys again. `admin plan <workspace>` says when a workspace was deleted. If everyone in it has deleted their account since, the undo is refused; `restore-workspace <workspace> --force` brings it back empty, then `admin invite <workspace> <name> --role owner`.
+- **A workspace with no owner** (one from M1): `admin delete-workspace <workspace>`.
+- **A subscription bought after a deletion** (a Checkout opened before it) is cancelled and refunded in full at its first event, and emailed to the alert address.
+- **A purge held back** is logged nightly as `server: deleted workspace <id> is held back from its purge`: its subscription is still live, or its managed AI isn't billed yet. Look at the customer in Stripe's dashboard; the nightly check cancels the subscription and makes the final invoice, and the purge follows.
+
+**Check:** in the sandbox, as the owner of a paying workspace with some managed AI used, delete it from Billing. The subscription shows cancelled in Stripe's dashboard, with a final invoice for the AI (or none under $0.50), and other members' devices show "No longer in" the workspace.
+
 ## Google sign-in
 
 Without Google settings, the sign-in screens show only the code form.

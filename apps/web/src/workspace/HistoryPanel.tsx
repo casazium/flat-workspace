@@ -27,13 +27,21 @@ type EditorRef = CommentsPanelProps["editor"];
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** Who edited, for one line: "You, Ben and 2 others". Someone this person may not know of is counted, not named. */
+/**
+ * Who edited, for one line: "You, Ben and 2 others". Someone this person may not know of is counted, not named.
+ * Authors whose accounts were deleted are one entry, after the names: "a deleted account", "2 deleted accounts".
+ */
 export function editedBy(authors: PageVersion["authors"], me: string): string {
   const names = authors.flatMap((a) => (a.id === me ? ["You"] : a.name !== null && a.name.trim() !== "" ? [a.name] : [])).sort((a, b) => Number(b === "You") - Number(a === "You"));
-  const others = authors.length - names.length;
-  const shown = names.length + (others > 0 ? 1 : 0) > 3 ? names.slice(0, 2) : names;
-  const rest = authors.length - shown.length;
-  const parts = [...shown, ...(rest === 0 ? [] : [shown.length === 0 ? (rest === 1 ? "Someone" : `${rest} people`) : `${rest} other${rest === 1 ? "" : "s"}`])];
+  const deleted = authors.filter((a) => a.id !== me && (a.name === null || a.name.trim() === "") && a.deleted === true).length;
+  // Each entry with how many authors it stands for.
+  const entries: Array<[string, number]> = [...names.map((n): [string, number] => [n, 1]), ...(deleted === 0 ? [] : [[deleted === 1 ? "a deleted account" : `${deleted} deleted accounts`, deleted] as [string, number]])];
+  const counted = entries.reduce((sum, [, n]) => sum + n, 0);
+  const shown = entries.length + (authors.length > counted ? 1 : 0) > 3 ? entries.slice(0, 2) : entries;
+  const rest = authors.length - shown.reduce((sum, [, n]) => sum + n, 0);
+  const parts = [...shown.map(([label]) => label), ...(rest === 0 ? [] : [shown.length === 0 ? (rest === 1 ? "Someone" : `${rest} people`) : `${rest} other${rest === 1 ? "" : "s"}`])];
+  // Only our own words are capitalized at the start of the line; a person's name is shown as they wrote it.
+  if (shown[0] !== undefined && shown[0][0] === "a deleted account") parts[0] = "A deleted account";
   return parts.length < 2 ? (parts[0] ?? "") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
 }
 
