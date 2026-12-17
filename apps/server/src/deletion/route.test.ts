@@ -125,6 +125,7 @@ describe("positive", () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ deleted: true, workspaces: [{ id: w.ws, name: w.name }] });
+    expect(res.headers["clear-site-data"]).toBe('"cache"');
     expect((await pool.query(`SELECT 1 FROM auth."user" WHERE id = $1`, [w.owner])).rowCount).toBe(0);
     expect(await isDeleted(pool, w.ws)).toBe(true);
     expect(status(w.sub)).toBe("canceled");
@@ -177,6 +178,7 @@ describe("negative", () => {
     const res = await app.inject({ method: "POST", url: "/api/account/delete", payload: {} });
     expect(res.statusCode).toBe(403);
     expect(res.json()).toMatchObject({ code: "sign_in_again" });
+    expect(res.headers["clear-site-data"]).toBeUndefined();
     expect((await app.inject({ method: "POST", url: "/api/account/delete", payload: { confirm: true } })).statusCode).toBe(400);
     expect((await pool.query(`SELECT 1 FROM auth."user" WHERE id = $1`, [w.owner])).rowCount).toBe(1);
     expect(await isDeleted(pool, w.ws)).toBe(false);

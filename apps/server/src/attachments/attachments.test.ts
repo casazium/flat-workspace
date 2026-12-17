@@ -140,6 +140,16 @@ describe("positive", () => {
     expect((await owner.call("GET", `/api/attachments/${saved.id}`)).statusCode).toBe(200);
   });
 
+  it("serves an image under a name that ends in its type's extension, whatever it was sent as (M7 PR 6d)", async () => {
+    const p = await page();
+    const saved = (await upload(member.call, p, PNG, "notes.html")).json<{ id: string; name: string }>();
+    expect(saved.name).toBe("notes.html.png");
+    const got = await member.call("GET", `/api/attachments/${saved.id}`);
+    expect(got.headers["content-disposition"]).toBe(`inline; filename="notes.html.png"; filename*=UTF-8''notes.html.png`);
+    // A download keeps the name it came with.
+    expect((await upload(member.call, p, fresh(), "notes.html")).json<{ name: string }>().name).toBe("notes.html");
+  });
+
   it("answers an unchanged file with 304, and still checks access first", async () => {
     const p = await page();
     const { id } = (await upload(member.call, p, fresh())).json<{ id: string }>();

@@ -201,8 +201,14 @@ describe("positive", () => {
   it("signs out through Better Auth, after which the account routes refuse the browser", async () => {
     const browser = new Browser();
     await join(browser, nextEmail(), (await inviteSecret()).secret);
-    expect((await browser.call("POST", "/api/auth/sign-out")).statusCode).toBe(200);
+    const out = await browser.call("POST", "/api/auth/sign-out");
+    expect(out.statusCode).toBe(200);
+    expect(out.json()).toEqual({ success: true });
+    // The browser's HTTP cache for the site goes too, and nothing more (M7 PR 6d).
+    expect(out.headers["clear-site-data"]).toBe('"cache"');
     expect((await browser.call("GET", "/api/account")).statusCode).toBe(401);
+    // Nothing else clears it.
+    expect((await browser.call("GET", "/api/health")).headers["clear-site-data"]).toBeUndefined();
   });
 
   it("signs in, and keeps addresses hashed and codes unreadable in the database (encrypted since M7 PR 6e)", async () => {

@@ -49,6 +49,12 @@ export type LocalServices = {
   rememberRecent?: (userId: string, workspaceId: string, pageId: string) => void;
   /** Deletes everyone's recent pages but `keep`'s, wherever the device's rows of other people go; null deletes all. */
   forgetRecent?: (keep: string | null) => void;
+  /**
+   * Whose rows hold changes still waiting to upload, noted as they change (M7 PR 6d): a session that ends while the
+   * app is closed keeps that person's rows and nobody else's. Null clears it.
+   */
+  markRowsUnsent?: (userId: string | null) => void;
+  rowsUnsent?: () => string | null;
 };
 
 /** How long another person's page copy with unsaved edits outlives a sign-in by someone else on the device. */
@@ -164,6 +170,7 @@ export const workspaceKey = (userId: string) => `${WORKSPACE_KEY}:${encodeURICom
 export const KEEP_ROWS_KEY = `${LOCAL_PREFIX}keep-rows`;
 export const UNSENT_KEY = `${LOCAL_PREFIX}unsent:`;
 export const RECENT_KEY = `${LOCAL_PREFIX}recent:`;
+export const UNSENT_ROWS_KEY = `${LOCAL_PREFIX}unsent-rows`;
 export const recentKey = (userId: string, workspaceId: string) => `${RECENT_KEY}${encodeURIComponent(userId)}:${encodeURIComponent(workspaceId)}`;
 /** Pages kept as recent, per person and workspace. */
 export const MAX_RECENT = 20;
@@ -172,7 +179,7 @@ export const MAX_RECENT = 20;
 export function storageSnapshots(
   storage: (Pick<Storage, "getItem" | "setItem" | "removeItem"> & Partial<Pick<Storage, "key" | "length">>) | undefined,
 ): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace" | "keepRows" | "keptRows" | "markUnsent" | "unsentCopies"> &
-  Required<Pick<LocalServices, "recent" | "rememberRecent" | "forgetRecent">> {
+  Required<Pick<LocalServices, "recent" | "rememberRecent" | "forgetRecent" | "markRowsUnsent" | "rowsUnsent">> {
   const get = (key: string): string | null => {
     try {
       return storage?.getItem(key) ?? null;
@@ -226,6 +233,15 @@ export function storageSnapshots(
       if (get(key) === null) set(key, String(now));
     },
     unsentCopies: () => new Map(keys().filter((k) => k.startsWith(UNSENT_KEY)).map((k) => [k.slice(UNSENT_KEY.length), Number(get(k) ?? NaN)])),
+    markRowsUnsent: (userId) => {
+      // Written only when it changes: this is told on every change to the rows.
+      const next = userId === "" ? null : userId;
+      if (get(UNSENT_ROWS_KEY) !== next) set(UNSENT_ROWS_KEY, next);
+    },
+    rowsUnsent: () => {
+      const who = get(UNSENT_ROWS_KEY);
+      return who === "" ? null : who;
+    },
     keepRows: (userId) => set(KEEP_ROWS_KEY, userId === "" ? null : userId),
     keptRows: () => {
       const kept = get(KEEP_ROWS_KEY);

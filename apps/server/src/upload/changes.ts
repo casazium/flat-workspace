@@ -22,7 +22,7 @@ export class Refusal extends Error {
 
 const invalid = (message: string) => new Refusal("invalid", message);
 
-const PAGE_COLUMNS = new Set(["workspace_id", "parent_id", "scope", "title", "icon", "sort_key", "trashed_at", "kind"]);
+export const PAGE_COLUMNS: ReadonlySet<string> = new Set(["workspace_id", "parent_id", "scope", "title", "icon", "sort_key", "trashed_at", "kind"]);
 const KINDS: readonly PageKind[] = ["page", "database", "row"];
 /** Columns of a guest row that the server derives; a guest's device sends them back unchanged, so they're ignored. */
 const DERIVED = new Set(["user_id", "page_id", "level"]);
@@ -210,7 +210,7 @@ export function memberChange(op: Op): Change {
 
 /** A link's token is 256 random bits; the device sends only its SHA-256, as 64 lowercase hex digits. */
 const TOKEN_HASH = /^[0-9a-f]{64}$/;
-const LINK_COLUMNS = new Set(["page_id", "workspace_id", "token_hash", "created_by", "created_at", "revoked_at"]);
+export const LINK_COLUMNS: ReadonlySet<string> = new Set(["page_id", "workspace_id", "token_hash", "created_by", "created_at", "revoked_at"]);
 
 /** A new link, with the hash of its token, which `packages/access` doesn't hold but the server stores. */
 export type LinkWrite = { changes: Change[]; tokenHash?: string };

@@ -222,15 +222,143 @@ export class ApiError extends Error {
 
 const historyPath = (pageId: string) => `/api/pages/${encodeURIComponent(pageId)}/history`;
 
+/**
+ * Where a sign-out the server hasn't heard of yet is noted (M7 PR 6d; decision 0098): the time, and nothing about who.
+ * Kept with the device's other notes (offline/local.ts's prefix), and separately from what a sign-out clears.
+ */
+export const SIGN_OUT_PENDING_KEY = "fw1:signout-pending";
+const SIGN_OUT_PATH = "/api/auth/sign-out";
+/** What a refused request says while a sign-out is waiting for the server: the person signed out on this device. */
+export const SIGN_OUT_PENDING_CODE = "SIGN_OUT_PENDING";
+/** Statuses that mean the server couldn't be reached: nothing answered, or the proxy in front of it did. */
+export const unreachable = (error: unknown): boolean => error instanceof ApiError && [0, 502, 503, 504].includes(error.status);
+
+/** How a sign-out went: done on the server, or done on this device with the server still to be told. */
+export type SignedOut = "done" | "pending";
+
+/** How much later than a pending sign-out a session must begin to be taken as a newer sign-in it mustn't end. */
+export const NEWER_SESSION_MARGIN_MS = 60_000;
+
+// The app's API client registers its pending sign-out here, so requests made outside it wait on the same one.
+let sessionGate: () => Promise<boolean> = async () => true;
+/**
+ * `fetch` for requests made outside the API client that carry the session (row uploads, files, imports): like the
+ * client, it sends a pending sign-out first, and while it can't, fails as if the server couldn't be reached, so what
+ * waits to upload stays queued (M7 PR 6d).
+ */
+export const gatedFetch: typeof fetch = async (input, init) => {
+  if (!(await sessionGate())) throw new TypeError("signed out on this device; the server hasn't been told yet");
+  return fetch(input, init);
+};
+
 export type Api = ReturnType<typeof createApi>;
 
 /** Where a template's copy goes, the day it's made on (the person's own), and the id that makes asking twice safe. */
 export type TemplateCopyRequest = { requestId: string; template: string; destination: "top" | "private" | "page"; parentId?: string; today: string };
 
-export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), base = "") {
+/** `storage`: where a pending sign-out is noted; without one, signing out needs the server (tests, and blocked storage). */
+export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), base = "", storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">) {
   let workspace: string | null = null;
+  const pending = (): boolean => {
+    try {
+      return storage?.getItem(SIGN_OUT_PENDING_KEY) != null;
+    } catch {
+      return false;
+    }
+  };
+  const settle = () => {
+    try {
+      storage?.removeItem(SIGN_OUT_PENDING_KEY);
+    } catch {
+      // Blocked storage: the next request sends the sign-out again, which is harmless.
+    }
+  };
+  /** Notes a pending sign-out, and says whether it could: a note that can't be kept can't be acted on later. */
+  const note = (): boolean => {
+    try {
+      if (storage === undefined) return false;
+      storage.setItem(SIGN_OUT_PENDING_KEY, new Date().toISOString());
+      return storage.getItem(SIGN_OUT_PENDING_KEY) !== null;
+    } catch {
+      return false;
+    }
+  };
+  /**
+   * Asks the server to end the session, and says whether it did. Better Auth answers `{ success: true }` (with or
+   * without a session); anything else, such as a captive portal's page, didn't reach it. 401 means already ended.
+   */
+  async function endSession(): Promise<void> {
+    if (await newerSession()) return;
+    let response: Response;
+    try {
+      response = await fetcher(`${base}${SIGN_OUT_PATH}`, { method: "POST", credentials: "same-origin", headers: {} });
+    } catch {
+      throw new ApiError(0, "can't reach the server");
+    }
+    if (response.status === 401) return;
+    const data = (await response.json().catch(() => null)) as { success?: unknown; error?: unknown; message?: unknown; code?: unknown } | null;
+    if (response.ok && data?.success === true) return;
+    if (response.ok) throw new ApiError(0, "can't reach the server");
+    const message = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : `request failed (${response.status})`;
+    throw new ApiError(response.status, message, typeof data?.code === "string" ? data.code : null);
+  }
+  /**
+   * Whether this browser's session began after the sign-out was noted: a sign-in finished since, in another tab or by
+   * Google's return, which the note must not end. The note's time is this device's clock, so it's moved by how far that
+   * is from the server's (its `Date` header), and the session must be newer by a margin: when unsure, the session ends.
+   */
+  async function newerSession(): Promise<boolean> {
+    let noted: number;
+    try {
+      noted = Date.parse(storage?.getItem(SIGN_OUT_PENDING_KEY) ?? "");
+    } catch {
+      return false;
+    }
+    if (!Number.isFinite(noted)) return false;
+    let response: Response;
+    try {
+      response = await fetcher(`${base}/api/account/sessions`, { method: "GET", credentials: "same-origin", headers: {} });
+    } catch {
+      throw new ApiError(0, "can't reach the server");
+    }
+    if (!response.ok) return false;
+    const data = (await response.json().catch(() => null)) as { sessions?: Array<{ current?: unknown; startedAt?: unknown }> } | null;
+    // Not the server's answer (a captive portal's page): the sign-out itself finds that out.
+    if (!Array.isArray(data?.sessions)) return false;
+    const current = data.sessions.find((s) => s.current === true);
+    const started = typeof current?.startedAt === "string" ? Date.parse(current.startedAt) : Number.NaN;
+    const serverNow = Date.parse(response.headers.get("date") ?? "");
+    const skew = Number.isFinite(serverNow) ? serverNow - Date.now() : 0;
+    return Number.isFinite(started) && started > noted + skew + NEWER_SESSION_MARGIN_MS;
+  }
+  // One at a time: every request waiting on a pending sign-out waits on the same one.
+  let finishing: Promise<boolean> | null = null;
+  /** Tells the server of a pending sign-out, if there is one, and says whether none is left. */
+  function finishPending(): Promise<boolean> {
+    if (!pending()) return Promise.resolve(true);
+    finishing ??= endSession().then(
+      () => {
+        settle();
+        for (const listener of settledListeners) listener();
+        return true;
+      },
+      () => false,
+    ).finally(() => {
+      finishing = null;
+    });
+    return finishing;
+  }
+  if (storage !== undefined) sessionGate = finishPending;
+  // Told when a pending sign-out reaches the server, however it got there.
+  const settledListeners = new Set<() => void>();
   /** The server's answer, or an ApiError for one that failed. */
   async function send(method: string, path: string, body?: unknown, scoped = false, signal?: AbortSignal): Promise<Response> {
+    // Nothing uses the session while a sign-out made offline is waiting (M7 PR 6d): it goes first. Until it does, a
+    // request is refused as signed out, and a sign-in as unreachable, which it is.
+    if (!(await finishPending())) {
+      if (path.startsWith("/api/auth/")) throw new ApiError(0, "can't reach the server");
+      throw new ApiError(401, "signed out on this device", SIGN_OUT_PENDING_CODE);
+    }
     const headers: Record<string, string> = {};
     const init: RequestInit = { method, credentials: "same-origin", headers, ...(signal === undefined ? {} : { signal }) };
     if (body !== undefined) {
@@ -268,7 +396,31 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     account: () => call<Account>("GET", "/api/account"),
     requestCode: async (email: string) => void (await call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })),
     signIn: async (email: string, code: string) => void (await call("POST", "/api/auth/sign-in/email-otp", { email, otp: code })),
-    signOut: async () => void (await call("POST", "/api/auth/sign-out")),
+    /**
+     * Signs out on the server. If it can't be reached, the sign-out is noted, to be sent before anything else uses the
+     * session (M7 PR 6d), and "pending" says so: the device is then cleared as for any sign-out. Throws when the server
+     * refused, or when the note can't be kept.
+     */
+    signOut: async (): Promise<SignedOut> => {
+      try {
+        await endSession();
+      } catch (error) {
+        if (!unreachable(error)) throw error;
+        if (!note()) throw new ApiError(0, "can't reach the server, and this device can't keep a note to tell it later");
+        return "pending";
+      }
+      settle();
+      return "done";
+    },
+    /** Whether a sign-out made offline is still to be sent to the server. */
+    signOutPending: pending,
+    /** Sends a pending sign-out now, if the server can be reached; true when none is left. */
+    finishSignOut: finishPending,
+    /** Calls `listener` whenever a pending sign-out reaches the server; returns the unsubscribe. */
+    onSignOutSent: (listener: () => void) => {
+      settledListeners.add(listener);
+      return () => void settledListeners.delete(listener);
+    },
     signInMethods: () => call<SignInMethods>("GET", "/api/sign-in-methods"),
     /** Google's sign-in address for this browser; the app goes there itself. */
     googleUrl: async (next: GoogleNext) => (await call<{ url: string }>("POST", "/api/auth/sign-in/social", { provider: "google", next })).url,

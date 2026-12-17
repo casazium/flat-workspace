@@ -6,7 +6,7 @@ import type pg from "pg";
 import { storageQuota } from "../plans/plans.ts";
 import { Malware, recordVerdict, ScannerDown, SCANNING_OFF, TooManyScans, type Scanning } from "../scan/scanning.ts";
 import type { FileStore } from "./files.ts";
-import { mediaTypeOf, safeName, type MediaType } from "./kind.ts";
+import { mediaTypeOf, storedName, type MediaType } from "./kind.ts";
 
 /**
  * Attachments (M4 PR 1; docs/design/m4-import.md, "Attachments"; decision 0060): files uploaded to a page, read by
@@ -103,7 +103,7 @@ export async function saveAttachment(
     if (!known && Number(bytes) + received.size > quota) {
       throw new AttachmentError(413, `this workspace's storage is full: it holds ${Number(bytes)} of ${quota} bytes`);
     }
-    const saved: Saved = { id: `a_${randomBytes(18).toString("base64url")}`, size: received.size, mediaType: mediaTypeOf(received.head), name: safeName(name) };
+    const saved: Saved = { id: `a_${randomBytes(18).toString("base64url")}`, size: received.size, mediaType: mediaTypeOf(received.head), name: storedName(name, mediaTypeOf(received.head)) };
     // Kept before the row commits: a failed commit leaves an unrecorded file, which the sweep removes, never a row
     // without its file.
     await files.keep(received, workspaceId);

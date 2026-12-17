@@ -28,6 +28,7 @@ function server({ before = null as Account | null, signedIn = NEW, start = async
     signOut: async () => {
       calls.push("sign out");
       current = null;
+      return "done" as const;
     },
     redeemInvite: async (name) => (calls.push(`redeem ${name ?? "-"}`), redeem(name)),
   };

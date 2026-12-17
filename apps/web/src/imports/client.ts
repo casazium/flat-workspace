@@ -1,4 +1,5 @@
 import type { CheckReport, ReadingKey } from "@workspace/import/screen";
+import { gatedFetch } from "../workspace/api.ts";
 
 /**
  * The import screen's client for apps/server's import jobs (M4 PR 2 and 3; decisions 0061 and 0062). Requests name
@@ -97,7 +98,7 @@ export class ImportError extends Error {
 
 export type Imports = ReturnType<typeof createImports>;
 
-export function createImports(fetcher: typeof fetch = (...args) => fetch(...args), workspace: () => string | null = () => null) {
+export function createImports(fetcher: typeof fetch = gatedFetch, workspace: () => string | null = () => null) {
   async function call<T>(method: string, path: string, body?: BodyInit | object, octets = false): Promise<T> {
     const headers: Record<string, string> = {};
     const id = workspace();

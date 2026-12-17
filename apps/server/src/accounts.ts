@@ -179,3 +179,10 @@ export async function memberSession(pool: pg.Pool, userId: string, workspaceId: 
 export async function hasAccount(pool: pg.Pool, email: string): Promise<boolean> {
   return (await pool.query('SELECT 1 FROM auth."user" WHERE email = $1', [email.trim().toLowerCase()])).rowCount === 1;
 }
+
+/**
+ * The Clear-Site-Data value sent when someone signs out or deletes their account (M7 PR 6d): the browser's HTTP cache
+ * for the site. Not "storage", which would take the offline app and other tabs' data while they're open, nor "cookies",
+ * which reaches every site on the domain; the session cookie is ended by its own Set-Cookie.
+ */
+export const CLEAR_CACHE = '"cache"';

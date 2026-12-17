@@ -5,7 +5,7 @@ import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest, 
 import { isIP } from "node:net";
 import type { Readable } from "node:stream";
 import type pg from "pg";
-import { account, AccountError, memberSession, pendingRedemption, redeem, REDEMPTION_MINUTES, startRedemption, type Session } from "./accounts.ts";
+import { account, AccountError, CLEAR_CACHE, memberSession, pendingRedemption, redeem, REDEMPTION_MINUTES, startRedemption, type Session } from "./accounts.ts";
 import { createInvite, InviteError, MAX_INVITE_DAYS, WORKSPACE_ID } from "./invites.ts";
 import { BASE_PATH, CODE_DIGITS, createAuth, inviteCookieName } from "./better-auth.ts";
 import { DEFAULT_IP_HEADER, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET, type GoogleConfig } from "./config.ts";
@@ -249,8 +249,9 @@ export function buildApp({
   }
   /** Better Auth's session cookie, by its name in this mode (decision 0018). */
   const SESSION_COOKIE = `${production ? "__Secure-" : ""}better-auth.session_token`;
+  // Ending this browser's own session from the list clears its HTTP cache too, as signing out does (M7 PR 6d).
   const clearSessionCookie = (reply: FastifyReply) =>
-    reply.header("set-cookie", `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${production ? "; Secure" : ""}`);
+    reply.header("set-cookie", `${SESSION_COOKIE}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${production ? "; Secure" : ""}`).header("clear-site-data", CLEAR_CACHE);
 
   /** The signed-in account with when its session began, for what needs a recent sign-in (deleting the account). */
   async function signedIn(request: FastifyRequest): Promise<{ id: string; signedInAt: Date }> {
@@ -437,6 +438,9 @@ export function buildApp({
     const cookies = response.headers.getSetCookie();
     if (cookies.length > 0) reply.header("set-cookie", cookies);
     const body = await response.text();
+    // Signing out clears the browser's HTTP cache for the site, where answers and files read while signed in may be kept
+    // (M7 PR 6d; V14.3.1).
+    if (request.url.split("?", 1)[0] === `${BASE_PATH}/sign-out` && response.ok) reply.header("clear-site-data", CLEAR_CACHE);
     // The answer's headers are set already, so a failure here must not turn it into an error: the person is signed in
     // (or out) either way. It's logged; the old session then ends at its own time, as before PR 6b.
     if (after !== undefined) {

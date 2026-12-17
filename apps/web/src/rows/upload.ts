@@ -1,5 +1,6 @@
 import type { CrudEntry } from "@powersync/common";
 import type { Unsaved } from "./writes.ts";
+import { gatedFetch } from "../workspace/api.ts";
 
 /**
  * Sends PowerSync's upload queue to `POST /api/sync/upload`, one transaction at a time (M2 PR 10b; docs/design/m2-sync.md,
@@ -64,7 +65,7 @@ export function coversAll(opIds: readonly string[], results: unknown): results i
 /** Whether a result means the change is on the server. Anything else, a status this app doesn't know included, is a refusal. */
 export const saved = (r: UploadResult): boolean => r.status === "applied" || (r.status === "duplicate" && r.originalStatus === "applied");
 
-export function uploader({ origin, installId, fetcher = (...args) => fetch(...args), signedIn, onSignedOut, record, maxBadAttempts = 3, now = Date.now }: UploaderOptions) {
+export function uploader({ origin, installId, fetcher = gatedFetch, signedIn, onSignedOut, record, maxBadAttempts = 3, now = Date.now }: UploaderOptions) {
   // Bad answers for the transaction at the head of the queue; a new head starts again from none.
   let bad = { tx: undefined as number | undefined, tries: 0 };
   return async function uploadData(db: UploadDb): Promise<void> {

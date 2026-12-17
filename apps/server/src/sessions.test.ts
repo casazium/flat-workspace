@@ -121,6 +121,7 @@ describe("positive", () => {
     const res = await browser.call("DELETE", `/api/account/sessions/${other.id}`);
     expect(res.statusCode).toBe(204);
     expect(res.headers["set-cookie"]).toBeUndefined();
+    expect(res.headers["clear-site-data"]).toBeUndefined();
     await noticeFor(id);
     expect(await laptop.signedIn()).toBe(false);
     expect(await browser.signedIn()).toBe(true);
@@ -131,11 +132,16 @@ describe("positive", () => {
     const others = [new Browser(), new Browser()];
     for (const b of others) await signIn(b, email);
     expect(await browser.sessions()).toHaveLength(3);
-    expect((await browser.call("POST", "/api/account/sessions/end-all", { keepThis: true })).json()).toEqual({ ended: 2 });
+    const kept = await browser.call("POST", "/api/account/sessions/end-all", { keepThis: true });
+    expect(kept.json()).toEqual({ ended: 2 });
+    expect(kept.headers["clear-site-data"]).toBeUndefined();
     await noticeFor(id);
     expect(await Promise.all(others.map((b) => b.signedIn()))).toEqual([false, false]);
     expect(await browser.sessions()).toHaveLength(1);
-    expect((await browser.call("POST", "/api/account/sessions/end-all", { keepThis: false })).json()).toEqual({ ended: 1 });
+    const all = await browser.call("POST", "/api/account/sessions/end-all", { keepThis: false });
+    expect(all.json()).toEqual({ ended: 1 });
+    // This browser's own session ended: its HTTP cache goes too (M7 PR 6d).
+    expect(all.headers["clear-site-data"]).toBe('"cache"');
     await noticeFor(id);
     expect(await browser.signedIn()).toBe(false);
   });
@@ -247,6 +253,7 @@ describe("edge cases", () => {
     const res = await browser.call("DELETE", `/api/account/sessions/${mine.id}`);
     expect(res.statusCode).toBe(204);
     expect(String(res.headers["set-cookie"])).toMatch(/^better-auth\.session_token=; Max-Age=0; Path=\/; HttpOnly; SameSite=Lax$/);
+    expect(res.headers["clear-site-data"]).toBe('"cache"');
     expect(await browser.signedIn()).toBe(false);
   });
 

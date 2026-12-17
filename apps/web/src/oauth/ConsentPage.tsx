@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { LEVEL_NAMES } from "../ai/TokensScreen.tsx";
-import { ApiError, type Api, type OAuthCheck, type TokenLevel } from "../workspace/api.ts";
+import { ApiError, SIGN_OUT_PENDING_CODE, type Api, type OAuthCheck, type TokenLevel } from "../workspace/api.ts";
 import { SignIn } from "../workspace/SignIn.tsx";
 
 /**
@@ -52,6 +52,9 @@ const defaultStorage = (): ConsentPageProps["storage"] => {
   }
 };
 
+/** What the consent screen says while a sign-out made offline waits for the server. */
+export const SIGN_OUT_PENDING_CONSENT_TEXT = "You signed out on this device, and the server hasn't been told yet. Connect to the internet, then start connecting again from the app.";
+
 export function ConsentPage({ api, search, go = (url) => location.assign(url), storage = defaultStorage() }: ConsentPageProps) {
   const [params] = useState(() => paramsOf(search, storage));
   const [check, setCheck] = useState<OAuthCheck | { state: "loading" } | { state: "failed"; message: string }>({ state: "loading" });
@@ -74,7 +77,9 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
         }));
       }
     } catch (error) {
-      setCheck({ state: "failed", message: error instanceof ApiError ? error.message : "Something went wrong. Reload the page to try again." });
+      // Signed out on this device, with the server not yet told (M7 PR 6d): nothing can be connected until it is.
+      const pending = error instanceof ApiError && error.code === SIGN_OUT_PENDING_CODE;
+      setCheck({ state: "failed", message: pending ? SIGN_OUT_PENDING_CONSENT_TEXT : error instanceof ApiError ? error.message : "Something went wrong. Reload the page to try again." });
     }
   }, [api, params]);
 

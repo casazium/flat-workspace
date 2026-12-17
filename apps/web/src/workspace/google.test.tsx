@@ -42,7 +42,7 @@ function resumed(account: Account | null, { returned = null as string | null, pe
     account: async () => (account === null ? Promise.reject(new ApiError(401, "sign in first")) : account),
     requestCode: async () => {},
     signIn: async () => {},
-    signOut: async () => {},
+    signOut: async () => "done" as const,
     redeemInvite: async (name) => (calls.push(`redeem ${name ?? "-"}`), JOINED),
     signInMethods: async () => ({ code: true, google: true }),
     googleUrl: async (next) => (calls.push(`google ${next}`), "https://accounts.google.com/"),

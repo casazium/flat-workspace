@@ -29,7 +29,7 @@ export function lazyServices<T>(make: () => T): () => T {
 const device = lazyServices(() => browserDevice(window as unknown as DeviceWindow, safeLocalStorage()));
 
 const services = lazyServices(() => {
-  const api = createApi();
+  const api = createApi(undefined, "", safeLocalStorage());
   // Written out as import.meta.env so Vite replaces it at build time.
   const env = { VITE_SYNC_URL: import.meta.env.VITE_SYNC_URL as string | undefined };
   const rows = browserRows({ origin: location.origin, token: api.powersyncToken, storage: safeLocalStorage(), signedIn: sessionCheck(api.account) });
