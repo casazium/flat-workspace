@@ -50,4 +50,5 @@ Our importer reads open formats: **Markdown** (with front matter), **CSV** and *
 
 ## Who to talk to
 
-_The partner's contact with us, and the address for security problems, are set before this goes to partners._
+- **Anything about Decklepad:** support@decklepad.com.
+- **A security problem:** security@decklepad.com. We answer within 2 business days ([the security overview](security-overview.md)).

@@ -171,7 +171,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
     - [x] PR 7b, by hand, done: the bucket check with Object Lock, and the restore drill on a new VM, under 2 hours and under 15 minutes lost ([passed on 18 December 2026](drills/2026-12-18.md))
     - [x] PR 7b, by hand, done: Stripe in test mode on staging, a renewal and a failed payment with a test clock ([passed on 18 December 2026](design/m7-acceptance.md#stripe-in-test-mode-and-the-ai-meter))
     - [ ] PR 7b, by hand, still open: the devices across a restore (the drill's step 3), the iOS install test, the AI meter against the provider's report, and the CAIQ v4.1 answers, kept out of the repo
-    - [ ] **Before partners get the guide:** a security contact address and the partner's contact in both partner documents
+    - [x] **Before partners get the guide:** the support and security addresses in both partner documents
   - [ ] **The next restore drill,** by 18 March 2027, with partners' data and the devices across a restore ([restore.md](../deploy/restore.md), "The drill")
   - [ ] **Needed from outside the code:** a Stripe live account and key, the backup bucket (Backblaze B2, with Object Lock), a VM for the drill, an accountant's word on sales tax, terms and a privacy policy, an iPhone
   - [ ] **The privacy page says what backups keep** ("up to 35 days", as both delete screens do): it waits for counsel's privacy policy (decision 0092)
