@@ -38,7 +38,7 @@ export function UpdateNotice({ ready, waiting, onReload }: { ready: boolean; wai
   );
 }
 
-const APART = "The app keeps its own copy, apart from Safari's: you sign in there again, changes Safari hasn't sent yet stay in Safari, and links in emails open in Safari.";
+const APART = "The app keeps its own copy, apart from Safari's: you may have to sign in there again, changes Safari hasn't sent yet stay in Safari, and links in emails open in Safari.";
 
 export function InstallSteps({ onDismiss }: { onDismiss?: () => void }) {
   return (

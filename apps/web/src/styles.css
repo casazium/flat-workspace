@@ -532,7 +532,7 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
   .sheet:focus { outline: none; }
   .sheet[hidden] { display: none; }
   .sheet > .comments, .sheet > .history { position: static; max-height: none; overflow: visible; }
-  .sheet-close { float: right; }
+  .sheet-close { float: right; margin-left: 16px; }
   .update-notice { left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: none; z-index: 45; }
   /* The notice is over everything: what scrolls under it can be scrolled past it. */
   .notice-up .sidebar.drawer, .notice-up .sheet, .notice-up .share-dialog, .notice-up .move-dialog, .notice-up .template-picker.dialog, .notice-up .property-menu, .notice-up .main { padding-bottom: 120px; }

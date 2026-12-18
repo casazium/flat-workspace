@@ -34,6 +34,8 @@ describe("positive", () => {
     expect(screen.getByText("Hello")).toBeTruthy();
     email("  ada@example.test ");
     expect((await screen.findByText("ada@example.test")).tagName).toBe("STRONG");
+    // Read on a real iPhone: "a 8-digit code". Said without an article that depends on the number.
+    expect(screen.getByText(/can sign in here/).textContent).toBe("If ada@example.test can sign in here, a code of 8 digits is on its way to it. It works once, for a few minutes.");
     await code("12345678");
     await waitFor(() => expect(signedIn()).toBe(1));
     expect(calls).toEqual(["code ada@example.test", "sign in ada@example.test 12345678"]);
