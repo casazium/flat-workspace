@@ -91,7 +91,7 @@ The page works offline once loaded, has no analytics, and uses no third-party fo
 
 ### 7. Where it runs
 
-On the staging site for now, `https://staging.nevergoingto.work/check/`. Nothing is uploaded, so it is safe there despite "staging data is for trying the product". It moves to the marketing domain with the pricing page once there is one (question 3).
+On the staging site for now, `https://staging.decklepad.com/check/`. Nothing is uploaded, so it is safe there despite "staging data is for trying the product". It moves to the marketing domain with the pricing page once there is one (question 3).
 
 ## Pull requests
 
