@@ -309,11 +309,13 @@ describe("positive", () => {
     };
     const { lines, log } = silentLog();
     const jobs = startStorageJobs(app, storage, { log, timer });
+    // The schedule is set as the jobs start, so it's compared with the times then: the first measure can take seconds.
+    const expected = [msUntilUtc(2, 30), msUntilUtc(4, 0)];
     const first = await jobs.measure();
     expect(first?.buckets).toBeGreaterThan(0);
     expect(jobs.latest()).toEqual(first);
     expect(lines.some((l) => l.startsWith("powersync storage: ") && l.includes("live rows"))).toBe(true);
-    expect(scheduled.map((s) => s.ms)).toEqual([expect.closeTo(msUntilUtc(2, 30), -4), expect.closeTo(msUntilUtc(4, 0), -4)]);
+    expect(scheduled.map((s) => s.ms)).toEqual(expected.map((ms) => expect.closeTo(ms, -4)));
     jobs.stop();
   });
 
