@@ -158,6 +158,14 @@ describe("negative, members", () => {
     expect(describeUnsaved(m({ data: {} }), titleOf, () => "Bo")).toBe("A change to Bo's membership");
     expect(unsavedReason(m({ status: "constructor" }))).toBe("The server refused it (constructor).");
   });
+
+  it("gives the server's words for a member refused by the plan's cap, and the general words without them (M7 PR 7)", () => {
+    const m = (over: Partial<Unsaved> = {}) => u({ table: "workspace_member", rowId: "u_9:w_1", data: { role: "member" }, status: "rejected:too_large", ...over });
+    const reason = "this workspace is on Free, which allows 3 members, and it has 3: an owner can change the plan, or the person can join as a guest";
+    expect(unsavedReason(m({ reason }))).toBe("This workspace is on Free, which allows 3 members, and it has 3: an owner can change the plan, or the person can join as a guest.");
+    expect(unsavedReason(m({ reason: "  " }))).toBe("The change is too large.");
+    expect(unsavedReason(m({ reason: null }))).toBe("The change is too large.");
+  });
 });
 
 describe("edge cases", () => {

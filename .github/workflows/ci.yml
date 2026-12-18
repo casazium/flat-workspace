@@ -38,6 +38,7 @@ jobs:
       - run: pnpm license-audit
       - run: pnpm test-policy
       - run: pnpm boundaries
+      - run: pnpm acceptance-refs
       - run: pnpm typecheck
       # The deployments' files (decision 0024): both compose files parse with every variable set, and Caddy accepts the
       # Caddyfile. Nothing is built or started.

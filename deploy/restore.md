@@ -103,13 +103,18 @@ docker compose up -d powersync-setup powersync powersync-compact
 
 ## 6. Tell people
 
-- **What was lost:** writes after the moment chosen. That includes revocations: members removed, tokens revoked and links switched off in that window are back. Email every workspace's owners to check their members, guests, tokens, connected apps and links. This list is the one to send:
+- **What was lost:** writes after the moment chosen. That includes revocations: members removed, tokens revoked and links switched off in that window are back.
+- **Put back what you know of from outside the database,** before telling anyone:
+  - **accounts deleted in the window** come back, since deleting one removes it outright. The deletion emails sent in the window (Postmark's activity) name them: delete each again (`admin` has no command for it yet; it's the account's own Delete, or a support request to do it for them);
+  - **sessions ended in the window** come back, `admin sign-out --all` included. Run `admin sign-out <email>` for each account you know ended one, or `admin sign-out --all` to be sure, which signs everyone out once.
+- **Ask owners and admins to check who has access,** with one email each naming their workspaces (M7 PR 7; [decision 0099](../docs/decisions/0099-telling-owners-after-a-restore.md)). With `BACKUP_MODE=on` again (step 5's restore checked), first see who would be told and what it says, then send:
 
-  ```sql
-  SELECT DISTINCT u.email FROM app.workspace_member m JOIN auth."user" u ON u.id = m.user_id
-   JOIN app.workspace w ON w.id = m.workspace_id
-   WHERE m.role = 'owner' AND m.removed_at IS NULL AND w.deleted_at IS NULL;
+  ```bash
+  docker compose exec server node apps/server/src/admin/bin.ts tell-owners --restored-to 2026-12-17T14:00:00Z
+  docker compose exec server node apps/server/src/admin/bin.ts tell-owners --restored-to 2026-12-17T14:00:00Z --send
   ```
+
+  It prints the newest change the database holds, and warns if that is more than an hour before the moment given, which means the moment is probably wrong. Changes after it are expected: your own checks, and devices sending what they did offline. It refuses to send while `BACKUP_MODE=restore-only`. An address Postmark refuses is skipped and named; anything else stops it, and running it again sends only to those not yet told. The email has no links and asks for nothing.
 
 - **Devices that were offline across the restore** send what they did meanwhile once they reconnect: queued row changes and page text. These go through the same checks as any edit and are kept (question 11). So something edited after the chosen moment may reappear from a device. That's someone's work coming back, not a leak.
 
@@ -117,11 +122,15 @@ docker compose up -d powersync-setup powersync powersync-compact
 
 Before the beta, then every three months:
 
-1. On a new VM, deploy with the bucket's settings and `BACKUP_MODE=restore-only`.
+1. On a new VM, deploy with the bucket's settings and `BACKUP_MODE=restore-only`, and **with nothing that reaches people or money:** `MAIL_TRANSPORT=off`, and `STRIPE_*`, `SLACK_*`, `AI_*` and `GOOGLE_*` unset. The copy holds real people's data, and its server runs the nightly jobs: notification email, plan and comp notices, Stripe's nightly check and final invoices. `tell-owners --send` is refused there anyway, by `restore-only`; a dry run shows what it would send.
 2. Follow steps 2 to 5, to a moment chosen in advance, timing each.
-3. Write down in `docs/drills/<date>.md`:
-   - how long each step took and the whole;
-   - the moment chosen, and how much was lost (the newest write in production against the moment);
+3. By hand, with a test account: a device kept offline across the restore, with a change made meanwhile, sends it after, and a device that was online downloads everything again from PowerSync.
+4. Write down in `docs/drills/<date>.md`, with counts and times only (the repository is public: no names, addresses, workspace ids or command output):
+   - how long each step took and the whole, against the target of 2 hours;
+   - the moment chosen, and how much was lost (the newest write in production against the moment), against the target of 15 minutes;
    - the counts compared;
    - anything in this runbook that was wrong. Fix it in the same pull request.
-4. Throw the VM away.
+
+   A target missed is fixed before the beta, or after it before the next drill.
+5. Add the next drill, three months on, to [the task list](../docs/tasks.md).
+6. Throw the VM away.

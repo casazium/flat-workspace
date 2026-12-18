@@ -12,7 +12,8 @@
     "clean-room": "node tools/clean-room/src/bin.ts",
     "test-policy": "node tools/test-policy/src/bin.ts",
     "bench:yjs": "node packages/editor/src/bench/bin.ts",
-    "boundaries": "node tools/boundaries/src/bin.ts"
+    "boundaries": "node tools/boundaries/src/bin.ts",
+    "acceptance-refs": "node tools/acceptance-refs/src/bin.ts"
   },
   "devDependencies": {
     "@types/node": "^24.3.0",

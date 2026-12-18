@@ -107,6 +107,7 @@ services:
       # Who is emailed when a backup is missed or archiving fails, and the write-ahead log's size to warn at, in GB (8 when
       # empty) (M7 PR 5; deploy/backup.md). Empty: nobody is told.
       BACKUP_ALERT_EMAIL: ${BACKUP_ALERT_EMAIL:-}
+      BACKUP_MODE: ${BACKUP_MODE:-on}
       BACKUP_WAL_ALERT_GB: ${BACKUP_WAL_ALERT_GB:-}
       # PowerSync's storage, measured on /api/health and defragmented nightly (decision 0025).
       POWERSYNC_STORAGE_URL: postgresql://powersync_storage:${SERVICE_PASSWORD_64_POWERSYNCSTORAGE}@postgres:5432/powersync_storage

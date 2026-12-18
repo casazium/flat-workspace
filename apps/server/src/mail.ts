@@ -24,6 +24,8 @@ export class MailError extends Error {
 
 /** Postmark's code for an address that bounced, complained or was blocked: sending again never helps. */
 export const INACTIVE_RECIPIENT = 406;
+/** Postmark's code for an address it can't send to as written. Its other 422s are about the account or sender, not the address. */
+export const INVALID_EMAIL = 300;
 /** A send that takes longer is given up, so one that hangs can't hold up the rest. */
 export const SEND_TIMEOUT_MS = 10_000;
 
