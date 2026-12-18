@@ -48,11 +48,12 @@ test.describe("negative", () => {
       later("window.ranFromString = 1", 0);
       later("window.ranFromString = (window.ranFromString || 0) + 2", 0);
       await new Promise((resolve) => setTimeout(resolve, 200));
-      return { ran: w.ranFromString ?? 0, blocked: blocked.length, directive: blocked[0] ?? "" };
+      return { ran: w.ranFromString ?? 0, blocked: blocked.filter((d) => d.startsWith("script-src")).length };
     });
     expect(outcome.ran).toBe(0);
-    expect(outcome.blocked).toBe(2);
-    expect(outcome.directive).toMatch(/^script-src/);
+    // At least one report per string. WebKit sometimes sends a third (CI, 18 December 2026) for two refusals in the
+    // console, so the count is a floor: what proves the policy is that neither string ran.
+    expect(outcome.blocked).toBeGreaterThanOrEqual(2);
   });
 });
 
