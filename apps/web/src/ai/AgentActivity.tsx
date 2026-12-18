@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Activity, ActivityAction, ActivityWho } from "../workspace/api.ts";
 
 /**
@@ -44,7 +44,8 @@ export function AgentActivity({ activity, everyone }: AgentActivityProps) {
   // After "Show more", the focus goes to the first item it added, as the button may be gone with nothing more to show.
   const list = useRef<HTMLUListElement>(null);
   const focusAt = useRef<number | null>(null);
-  useEffect(() => {
+  // A layout effect, so the focus moves in the same commit as the items are drawn.
+  useLayoutEffect(() => {
     if (focusAt.current === null || items === null) return;
     (list.current?.children[focusAt.current] as HTMLElement | undefined)?.focus();
     focusAt.current = null;
