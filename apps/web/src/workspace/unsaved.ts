@@ -198,6 +198,8 @@ export function unsavedReason(u: Unsaved): string {
     if (u.status.startsWith("rejected:") && u.status !== "rejected:request" && u.reason !== null && u.reason.trim() !== "") return sentence(u.reason);
   }
   if (u.table === "workspace_member" && Object.hasOwn(MEMBER_REASONS, u.status)) return MEMBER_REASONS[u.status]!;
+  // A plan's member cap (M7 PR 1): only the server's words say which plan, how many it allows and what to do.
+  if (u.table === "workspace_member" && u.status === "rejected:too_large" && u.reason !== null && u.reason.trim() !== "") return sentence(u.reason);
   if (u.table === "favorite" && Object.hasOwn(FAVORITE_REASONS, u.status)) return FAVORITE_REASONS[u.status]!;
   if (u.table === "page_share" && Object.hasOwn(SHARE_REASONS, u.status)) return SHARE_REASONS[u.status]!;
   // A refused move has many possible reasons, and the server's own words say which (M2 PR 11c).

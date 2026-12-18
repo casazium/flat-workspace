@@ -100,7 +100,11 @@ export type Config = {
 };
 
 /** Who is emailed when a backup is missed or archiving fails, and how much write-ahead log is too much. */
-export type BackupsConfig = { alertEmail: string | null; walLimitBytes: number };
+/**
+ * `restoreOnly`: BACKUP_MODE=restore-only, a restore not yet checked or a drill's copy (deploy/restore.md), where
+ * `admin tell-owners` sends nothing (M7 PR 7).
+ */
+export type BackupsConfig = { alertEmail: string | null; walLimitBytes: number; restoreOnly: boolean };
 export const DEFAULT_WAL_ALERT_GB = 8;
 
 export const DEFAULT_PORT = 4323;
@@ -253,7 +257,9 @@ function readBackups(env: Record<string, string | undefined>): BackupsConfig {
   const walText = env["BACKUP_WAL_ALERT_GB"] || String(DEFAULT_WAL_ALERT_GB);
   if (!/^[0-9]{1,4}(\.[0-9]{1,3})?$/.test(walText) || Number(walText) <= 0) throw new RangeError(`BACKUP_WAL_ALERT_GB must be a number of gigabytes, not ${JSON.stringify(walText)}`);
   if (alertEmail !== null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(alertEmail)) throw new RangeError(`BACKUP_ALERT_EMAIL must be an email address, not ${JSON.stringify(alertEmail)}`);
-  return { alertEmail, walLimitBytes: Math.round(Number(walText) * 1024 ** 3) };
+  const mode = env["BACKUP_MODE"] || "on";
+  if (mode !== "on" && mode !== "restore-only") throw new RangeError(`BACKUP_MODE must be on or restore-only, not ${JSON.stringify(mode)}`);
+  return { alertEmail, walLimitBytes: Math.round(Number(walText) * 1024 ** 3), restoreOnly: mode === "restore-only" };
 }
 
 /** Stripe's own API. Anything else is the end-to-end tests' stand-in, refused in production. */

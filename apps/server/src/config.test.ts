@@ -41,7 +41,7 @@ describe("positive", () => {
       google: null,
       powersyncStorageUrl: null,
       compactRequestFile: null,
-      backups: { alertEmail: null, walLimitBytes: 8 * 1024 ** 3 },
+      backups: { alertEmail: null, walLimitBytes: 8 * 1024 ** 3, restoreOnly: false },
       attachmentsDir: DEFAULT_ATTACHMENTS_DIR,
       storageQuotaBytes: DEFAULT_STORAGE_GB * 1024 ** 3,
       syncUrl: DEFAULT_SYNC_URL,
@@ -375,10 +375,10 @@ describe("edge cases, AI", () => {
 
 describe("positive, backups (M7 PR 5)", () => {
   it("watches nothing without an alert address, and reads the address and the write-ahead log's limit", () => {
-    expect(readConfig({}).backups).toEqual({ alertEmail: null, walLimitBytes: 8 * 1024 ** 3 });
+    expect(readConfig({}).backups).toEqual({ alertEmail: null, walLimitBytes: 8 * 1024 ** 3, restoreOnly: false });
     // The limit holds without an address too, for `admin backups`.
-    expect(readConfig({ BACKUP_WAL_ALERT_GB: "3" }).backups).toEqual({ alertEmail: null, walLimitBytes: 3 * 1024 ** 3 });
-    expect(readConfig({ BACKUP_ALERT_EMAIL: "ops@example.test" }).backups).toEqual({ alertEmail: "ops@example.test", walLimitBytes: 8 * 1024 ** 3 });
+    expect(readConfig({ BACKUP_WAL_ALERT_GB: "3" }).backups).toEqual({ alertEmail: null, walLimitBytes: 3 * 1024 ** 3, restoreOnly: false });
+    expect(readConfig({ BACKUP_ALERT_EMAIL: "ops@example.test" }).backups).toEqual({ alertEmail: "ops@example.test", walLimitBytes: 8 * 1024 ** 3, restoreOnly: false });
     expect(readConfig({ ...prod, BACKUP_ALERT_EMAIL: "ops@example.test", BACKUP_WAL_ALERT_GB: "2.5" }).backups.walLimitBytes).toBe(Math.round(2.5 * 1024 ** 3));
   });
 });
@@ -389,12 +389,20 @@ describe("negative, backups", () => {
     expect(() => readConfig({ BACKUP_ALERT_EMAIL: "ops@example.test", BACKUP_WAL_ALERT_GB: "0" })).toThrow("BACKUP_WAL_ALERT_GB must be");
     expect(() => readConfig({ BACKUP_WAL_ALERT_GB: "-1" })).toThrow("BACKUP_WAL_ALERT_GB must be");
     expect(() => readConfig({ BACKUP_WAL_ALERT_GB: "8GB" })).toThrow("BACKUP_WAL_ALERT_GB must be");
+    // Read as the backup scripts read it (deploy/backup/backup-env.sh), so a typo can't turn a drill's guard off.
+    for (const mode of ["off", "restore_only", "Restore-only", " on"]) expect(() => readConfig({ BACKUP_MODE: mode }), mode).toThrow("BACKUP_MODE must be on or restore-only");
   });
 });
 
 describe("edge cases, backups", () => {
+  it("knows a restore not yet checked, or a drill, by BACKUP_MODE=restore-only (M7 PR 7); unset or empty is on", () => {
+    expect(readConfig({ BACKUP_MODE: "restore-only" }).backups.restoreOnly).toBe(true);
+    expect(readConfig({ BACKUP_MODE: "on" }).backups.restoreOnly).toBe(false);
+    expect(readConfig({ BACKUP_MODE: "" }).backups.restoreOnly).toBe(false);
+  });
+
   it("takes empty settings as unset, as Compose passes them, and the smallest and largest limits", () => {
-    expect(readConfig({ BACKUP_ALERT_EMAIL: "", BACKUP_WAL_ALERT_GB: "" }).backups).toEqual({ alertEmail: null, walLimitBytes: 8 * 1024 ** 3 });
+    expect(readConfig({ BACKUP_ALERT_EMAIL: "", BACKUP_WAL_ALERT_GB: "" }).backups).toEqual({ alertEmail: null, walLimitBytes: 8 * 1024 ** 3, restoreOnly: false });
     expect(readConfig({ BACKUP_ALERT_EMAIL: "o@e.io", BACKUP_WAL_ALERT_GB: "0.001" }).backups.walLimitBytes).toBe(Math.round(0.001 * 1024 ** 3));
     expect(readConfig({ BACKUP_ALERT_EMAIL: "o@e.io", BACKUP_WAL_ALERT_GB: "9999" }).backups.walLimitBytes).toBe(9999 * 1024 ** 3);
     expect(() => readConfig({ BACKUP_WAL_ALERT_GB: "10000" })).toThrow("BACKUP_WAL_ALERT_GB must be");

@@ -118,6 +118,23 @@ test.describe("edge cases", () => {
     await expect(owner.page.getByRole("definition").first()).toHaveText("3 of 3 (no seats left)");
   });
 
+  test("a guest made a member offline into a full Free workspace is listed under \"Couldn't save\" with the plan's reason (M7 PR 7)", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner", "free");
+    const owner = await signIn(browser, invite, "Olu");
+    await signIn(browser, await inviteFrom(owner.page, "guest"), "Gus");
+    await signIn(browser, await inviteFrom(owner.page, "member"), "Grace");
+    await signIn(browser, await inviteFrom(owner.page, "member"), "Hal");
+    await expect(membersList(owner.page)).toContainText("Hal", { timeout: 30_000 });
+    await expect(membersList(owner.page)).toContainText("Gus", { timeout: 30_000 });
+    const network = await networkSwitch(owner.context);
+    await network.off();
+    await owner.page.getByLabel("Role of Gus").selectOption("member");
+    await network.on();
+    const list = owner.page.getByRole("region", { name: "Couldn't save" });
+    await expect(list).toContainText("Making Gus a member", { timeout: 30_000 });
+    await expect(list).toContainText("This workspace is on Free, which allows 3 members, and it has 3");
+  });
+
   test("removing someone takes the workspace away from their open app", async ({ browser }) => {
     const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");

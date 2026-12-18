@@ -17,6 +17,7 @@ import { checkFiles } from "../backups/check-files.ts";
 import { backupProblems } from "../backups/watch.ts";
 import { DEFAULT_WAL_ALERT_GB } from "../config.ts";
 import { endSessionsOf } from "../sessions.ts";
+import { tellOwners, type TellOptions } from "./restore-notice.ts";
 
 /**
  * The operator's commands for invites:
@@ -49,10 +50,18 @@ import { endSessionsOf } from "../sessions.ts";
  *       each backup's last success and failure, and what the server would email the operator about now (M7 PR 5)
  *   check-files
  *       after a restore (deploy/restore.md): attachments whose file is missing, and files no attachment names
+ *   rescan
+ *       after a restore: mark every file's malware verdict due, for tonight's rescan (M7 PR 6c)
+ *   sign-out <email> | sign-out --all
+ *       end one account's sessions, or everyone's (M7 PR 6b)
+ *   tell-owners --restored-to <time> [--send]
+ *       after a restore: email every workspace's owners and admins to check who has access, since changes after the
+ *       moment are gone (M7 PR 7). Without --send it prints who would be told and the message. Refused while
+ *       BACKUP_MODE is restore-only, and with mail off. Running it again sends only to those not yet told.
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
 export const USAGE =
-  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force] | admin backups | admin check-files | admin rescan | admin sign-out <email> | admin sign-out --all";
+  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force] | admin backups | admin check-files | admin rescan | admin sign-out <email> | admin sign-out --all | admin tell-owners --restored-to <time> [--send]";
 
 /** Stripe, for `checkout` and `stripe-setup`; null when the server has no STRIPE_SECRET_KEY. */
 export type AdminBilling = { stripe: StripeApi; billing: Billing } | null;
@@ -67,8 +76,10 @@ export async function runAdmin(
   freeStorageBytes = DEFAULT_QUOTA_BYTES,
   billing: AdminBilling = null,
   backups: AdminBackups = { files: null, walLimitBytes: DEFAULT_WAL_ALERT_GB * 1024 ** 3 },
+  tell: TellOptions = { transport: null, restoreOnly: false },
 ): Promise<number> {
   const [command, ...rest] = argv;
+  if (command === "tell-owners") return tellOwners(rest, pool, print, tell, USAGE);
   if (command === "backups" && rest.length === 0) {
     const { rows } = await pool.query<{ kind: string; ok: boolean; finished_at: Date; detail: string }>(
       "SELECT DISTINCT ON (kind, ok) kind, ok, finished_at, detail FROM meta.backup_run ORDER BY kind, ok, finished_at DESC",

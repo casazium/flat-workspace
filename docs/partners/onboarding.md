@@ -1,0 +1,53 @@
+# Onboarding a partner team
+
+For us and for the partner's owner: from an empty server to a team working in its own workspace. About an hour, most of it the import. The [security overview](security-overview.md) is the page to send their reviewers.
+
+## 1. Make the workspace (us)
+
+1. Make the workspace and an owner's invite, then comp it Team for 12 months from today:
+
+   ```bash
+   docker compose exec server node apps/server/src/admin/bin.ts invite w_<short-name> "<Team name>" --role owner --days 14 --uses 1
+   docker compose exec server node apps/server/src/admin/bin.ts plan w_<short-name> team
+   ```
+
+   `--uses 1` matters: without it, anyone the link reaches in those 14 days joins as an owner. `plan … team` comps it for 12 months; `--comped-until YYYY-MM-DD` sets another end. `admin plan w_<short-name>` shows the plan and when the comp ends.
+2. Send the invite link to the partner's owner yourself, from your own address: the link is the only way in, and it carries its secret after `#`, so it never reaches a server log.
+
+## 2. The owner joins and invites the team
+
+1. The owner opens the link, signs in with a code sent to their email (or with Google), and joins as owner.
+2. On **Members**, the owner makes invite links: **member** for the team, **guest** for people outside it, who see only the pages shared with them. Each link lets one person in and expires after a while; make one per person. Owners and admins can remove members and guests, which takes effect at once.
+3. Team has no member cap; past 100 members we'll talk about fair use. Guests are never counted.
+
+## 3. Bring their work over
+
+Our importer reads open formats: **Markdown** (with front matter), **CSV** and **HTML**, as files or a ZIP of folders.
+
+1. **Check first, with nothing uploaded:** the [import check](../demos/import-check.md) at `/check/` reads their export in the browser and says what carries over exactly, what changes and what doesn't come over. Nothing leaves their computer. They can send us the report. It reads up to 200 MB and leaves out images and files, so a larger export is only partly checked.
+2. **Import:** a member chooses **Import** in the sidebar, drops the export, and reads the same report. For each CSV it shows the type each column was read as, with a few cells; they can choose another reading before starting. They choose where it goes and start. It runs on the server, can be left and come back to, and its result links what it made.
+3. **Databases:** a CSV becomes a database, one row a line, its columns properties. So does a folder of pages with the same front matter, one row a page. Relations, rollups and formulas don't travel in CSV: they rebuild those in the database afterwards.
+4. **Importing again** later (a second export from the same source) updates what changed there and never overwrites what someone changed here since: the preview says which pages are which.
+5. **Limits:** an export is at most 500 MB and 5,000 files. The uploaded export counts against storage only while the import runs; the images and files it brings in count after, as any upload does. Team holds 250 GB.
+
+## 4. Slack and AI (the owner, when they want them)
+
+- **Slack:** on **Members**, **Connect Slack**. From then on, unread mentions and replies also come as a Slack message, to everyone whose address is in that Slack, guests included; each person can turn it off in their inbox. **Disconnect** ends it. Ask us first whether Slack is on for the server yet.
+- **AI:** on the **AI** screen, owners and admins turn AI on or off and choose where it runs: our managed AI, billed at cost plus 10% on the invoice once they pay (free up to our limit while comped), their own Anthropic or OpenAI key, or a server of their own. Members are always told which. Caps per workspace and per person are set there too.
+- **AI tools (MCP):** off until an owner or admin turns MCP on, on the **AI** screen. Then members see a **Tokens** screen, where they can connect AI tools that support MCP, or connect by signing in from the tool. A tool acts as its person, with their access. Turning MCP off stops every tool at once.
+
+## 5. What's comped, and after
+
+- **Team, free for 12 months** from the day the workspace is made, with every Team limit: no member cap (fair use to 100), 250 GB, a year of page history.
+- **Two weeks before the comp ends,** owners get an email. On the day, the workspace moves to Free unless an owner has bought a plan: nothing is deleted, but Free allows 3 members (nobody is removed; nobody new can join above it), 2 GB of files (nothing deleted; no new uploads above it) and 7 days of history (older versions are kept 90 more days, with a notice before they go). Managed AI stops on Free; their own key still works.
+- **Buying:** an owner chooses **Billing** in the sidebar, then a plan, and pays on Stripe's page. They can buy any time during the comp; the comp ends when they do. Changing or cancelling is on Stripe's page too.
+
+## 6. Leaving
+
+- **Today:** any page can be read out as Markdown through a connected AI tool, and a database's rows through the same tools. That's per page, not the whole workspace.
+- **Planned before the beta:** a whole-workspace export to Markdown and CSV that our own importer reads back.
+- **Deleting:** an owner deletes the workspace at the bottom of **Billing**, after typing its name. Everyone loses it at once; it's purged after 30 days, and backups age out within 35 days more. Each person can delete their own account under **This device**; it asks for a new sign-in code first unless they signed in within the last 10 minutes.
+
+## Who to talk to
+
+_The partner's contact with us, and the address for security problems, are set before this goes to partners._
