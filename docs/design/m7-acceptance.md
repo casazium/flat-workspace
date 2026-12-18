@@ -104,13 +104,13 @@ Result: open until the airplane-mode check and the 8-day test are done on the ph
 
 ## Stripe in test mode, and the AI meter
 
-By hand, with Stripe's test keys on staging:
+By hand, with Stripe's test keys on staging, on 18 December 2026. Staging ran its restricted key and the webhook endpoint as [sign-in.md](../../deploy/sign-in.md) says: snapshot payloads, the seven events, an API version of the same release as the server's. `admin stripe-setup` made the three products and prices and the portal's settings. A test workspace was linked by hand in the database to a Stripe customer on a test clock, and subscribed to Starter through Stripe's API with its test Visa; the webhook took every event (none left pending). The server's own Checkout wasn't used here; `apps/server/src/stripe/billing.test.ts:78` covers it.
 
-- a renewal, with a test clock;
-- a failed payment, with a test clock;
-- M6's open check: the monthly AI meter against the provider's own usage report, a difference over 2% investigated.
+- **A renewal, with a test clock.** **Result: passed.** The clock moved a day past the period's end: Stripe made the renewal invoice ($39) and charged it. The server answered `invoice.created`, `customer.subscription.updated` and `invoice.paid`, and the workspace stayed on Starter with the next period's end.
+- **A failed payment, with a test clock.** **Result: passed.** With the card Stripe declines on charges (`4000 0000 0000 0341`), the clock moved past the next period's end: the invoice stayed open after one attempt and the subscription went past due. The server kept Starter, marked it past due (`admin plan`: "Starter, through Stripe (past_due)"), and recorded one past-due notice. The test workspace had no members, so nobody was told; telling owners is covered by `apps/server/src/stripe/billing.test.ts:114`.
+- M6's open check: the monthly AI meter against the provider's own usage report, a difference over 2% investigated. Result: open (PR 7b).
 
-Result: open (PR 7b).
+Stripe's dashboard has changed since sign-in.md was written: restricted keys are made with **Create secret key** and custom permissions, Refunds come with Charges ("Charges and Refunds"), and invoice items with Invoices. [sign-in.md](../../deploy/sign-in.md) says so now.
 
 ## Nothing that works today got worse
 
