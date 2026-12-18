@@ -186,9 +186,16 @@ say "plain Postgres without BACKUP_REPO"
 start_pg "$RUN-plain" pgdata-plain >/dev/null
 [ "$(sql "$RUN-plain" "SHOW archive_mode")" = off ] || fail "Postgres archives without BACKUP_REPO"
 docker run --rm -e BACKUP_REPO=/backups -e BACKUP_PASSPHRASE=short "$PG_IMAGE" true 2>/dev/null && fail "a short passphrase was taken"
+# The tests write to a folder, so nothing here uses TLS: without CA certificates the image can't reach a real bucket.
+for image in "$PG_IMAGE" "$FILES_IMAGE"; do
+  docker run --rm --entrypoint sh "$image" -c 'test -s /etc/ssl/certs/ca-certificates.crt' || fail "$image has no CA certificates, so it can't reach the bucket over TLS"
+done
 docker run --rm -e BACKUP_REPO=relative -e BACKUP_PASSPHRASE="$PASS" "$PG_IMAGE" true 2>/dev/null && fail "a relative BACKUP_REPO was taken"
 docker run --rm -e BACKUP_REPO=s3 -e BACKUP_PASSPHRASE="$PASS" "$PG_IMAGE" true 2>/dev/null && fail "s3 was taken without its settings"
 docker run --rm "${backup_env[@]}" -e BACKUP_HOUR_UTC=24 "$PG_IMAGE" true 2>/dev/null && fail "an hour past 23 was taken"
 docker run --rm "${backup_env[@]}" -e BACKUP_STANZA="a b" "$PG_IMAGE" true 2>/dev/null && fail "a stanza with a space was taken"
+env_ok() { docker run --rm "${backup_env[@]}" "$@" --entrypoint bash "$FILES_IMAGE" -c 'source /usr/local/bin/backup-env.sh' 2>/dev/null; }
+env_ok -e BACKUP_RESTIC_HOST=bucket-check || fail "a restic host of letters and - was refused"
+env_ok -e BACKUP_RESTIC_HOST="a/b" && fail "a restic host with a slash was taken"
 
 echo "backups: all passed"

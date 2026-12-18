@@ -45,7 +45,7 @@ repo() {
 }
 
 files() {
-  repo "$BACKUP_FILES_REPO" && rs -r "$BACKUP_FILES_REPO" backup --host app --tag files --exclude "$ATTACHMENTS/tmp" --exclude "$ATTACHMENTS/imports" "$ATTACHMENTS"
+  repo "$BACKUP_FILES_REPO" && rs -r "$BACKUP_FILES_REPO" backup --host "$BACKUP_RESTIC_HOST" --tag files --exclude "$ATTACHMENTS/tmp" --exclude "$ATTACHMENTS/imports" "$ATTACHMENTS"
 }
 
 # The roles first (without their passwords: powersync-setup gives the logins back), then the database.
@@ -55,7 +55,7 @@ dump() {
   rm -rf "$DUMP_DIR" && mkdir -p "$DUMP_DIR" || return
   pg_dumpall --roles-only --no-role-passwords -l "$PGDATABASE" >"$DUMP_DIR/roles.sql" &&
     pg_dump --format=custom --no-owner --file "$DUMP_DIR/app.dump" &&
-    (cd "$DUMP_DIR" && rs -r "$BACKUP_DUMPS_REPO" backup --host app --tag pg_dump roles.sql app.dump)
+    (cd "$DUMP_DIR" && rs -r "$BACKUP_DUMPS_REPO" backup --host "$BACKUP_RESTIC_HOST" --tag pg_dump roles.sql app.dump)
   local status=$?
   rm -rf "$DUMP_DIR"
   return "$status"
@@ -64,7 +64,7 @@ dump() {
 restore_dump() {
   local into=/tmp/restore-dump
   rm -rf "$into" && mkdir -p "$into" || return
-  rs_read -r "$BACKUP_DUMPS_REPO" restore --host app "${1:-latest}" --target "$into" || return
+  rs_read -r "$BACKUP_DUMPS_REPO" restore --host "$BACKUP_RESTIC_HOST" "${1:-latest}" --target "$into" || return
   local roles app
   roles="$(find "$into" -name roles.sql -type f | head -n 1)"
   app="$(find "$into" -name app.dump -type f | head -n 1)"
@@ -81,7 +81,7 @@ prune() {
   local r status=0
   for r in "$BACKUP_FILES_REPO" "$BACKUP_DUMPS_REPO"; do
     # --max-unused 0 repacks until nothing forgotten is left, so deleted data is really gone after KEEP days.
-    repo "$r" && rs -r "$r" forget --host app --keep-within "${KEEP}d" --prune --max-unused 0 || status=1
+    repo "$r" && rs -r "$r" forget --host "$BACKUP_RESTIC_HOST" --keep-within "${KEEP}d" --prune --max-unused 0 || status=1
   done
   return "$status"
 }
@@ -122,15 +122,15 @@ case "${1:-}" in
   dump) needs_repo; backup_run pg_dump dump ;;
   prune) needs_repo; backup_run prune prune ;;
   check) needs_repo; backup_run files_check check ;;
-  snapshots) needs_repo; rs_read -r "$BACKUP_FILES_REPO" snapshots --host app ;;
+  snapshots) needs_repo; rs_read -r "$BACKUP_FILES_REPO" snapshots --host "$BACKUP_RESTIC_HOST" ;;
   latest-time)
     needs_repo
-    rs_read -r "$BACKUP_FILES_REPO" snapshots --host app --latest 1 --json | grep -o '"time":"[^"]*"' | tail -n 1 | cut -d'"' -f4
+    rs_read -r "$BACKUP_FILES_REPO" snapshots --host "$BACKUP_RESTIC_HOST" --latest 1 --json | grep -o '"time":"[^"]*"' | tail -n 1 | cut -d'"' -f4
     ;;
   restore)
     needs_repo
     # The snapshot's paths are absolute, so restoring to / puts them back where they were.
-    rs_read -r "$BACKUP_FILES_REPO" restore "${2:-latest}" --host app --target / --include "$ATTACHMENTS"
+    rs_read -r "$BACKUP_FILES_REPO" restore "${2:-latest}" --host "$BACKUP_RESTIC_HOST" --target / --include "$ATTACHMENTS"
     ;;
   restore-dump)
     needs_repo
