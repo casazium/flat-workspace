@@ -169,10 +169,11 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [ ] PR 7: acceptance, in two pull requests ([plan](design/m7-7-acceptance.md)):
     - [x] PR 7a: `admin tell-owners` after a restore (migration 0043, [decision 0099](decisions/0099-telling-owners-after-a-restore.md)) and restore.md's drill without mail, Stripe, Slack or AI; [the acceptance list](design/m7-acceptance.md), held to its tests by `pnpm acceptance-refs` (M6's list repointed); the timings and the upgrade check; [the onboarding guide](partners/onboarding.md) and [the security overview](partners/security-overview.md) for partners; [the demo](demos/m7-beta.md); "Couldn't save" gives the plan's reason for a member refused by its cap
     - [x] PR 7b, by hand, done: the bucket check with Object Lock, and the restore drill on a new VM, under 2 hours and under 15 minutes lost ([passed on 18 December 2026](drills/2026-12-18.md))
-    - [ ] PR 7b, by hand, still open: the devices across a restore (the drill's step 3), the iOS install test, Stripe in test mode with a test clock and the AI meter against the provider's report, and the CAIQ v4.1 answers, kept out of the repo
+    - [x] PR 7b, by hand, done: Stripe in test mode on staging, a renewal and a failed payment with a test clock ([passed on 18 December 2026](design/m7-acceptance.md#stripe-in-test-mode-and-the-ai-meter))
+    - [ ] PR 7b, by hand, still open: the devices across a restore (the drill's step 3), the iOS install test, the AI meter against the provider's report, and the CAIQ v4.1 answers, kept out of the repo
     - [ ] **Before partners get the guide:** a security contact address and the partner's contact in both partner documents
   - [ ] **The next restore drill,** by 18 March 2027, with partners' data and the devices across a restore ([restore.md](../deploy/restore.md), "The drill")
-  - [ ] **Needed from outside the code:** Stripe test and live accounts and keys, the backup bucket (Backblaze B2, with Object Lock), a VM for the drill, an accountant's word on sales tax, terms and a privacy policy, an iPhone
+  - [ ] **Needed from outside the code:** a Stripe live account and key, the backup bucket (Backblaze B2, with Object Lock), a VM for the drill, an accountant's word on sales tax, terms and a privacy policy, an iPhone
   - [ ] **The privacy page says what backups keep** ("up to 35 days", as both delete screens do): it waits for counsel's privacy policy (decision 0092)
   - [ ] **The whole-workspace export:** its own plan, right after M7 and before the beta
 - [ ] **Any change to the document schema takes two releases:** the first only accepts what's new, the second writes it. An older page service refuses what a new schema adds, and its repair removes the whole block.
