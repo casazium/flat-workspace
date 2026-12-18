@@ -163,7 +163,7 @@ export function SignIn({ api, title, intro, onSignedIn, next, returned = null, g
     <main className="page narrow">
       <h1>{title}</h1>
       <p>
-        If <strong>{email}</strong> can sign in here, a {CODE_DIGITS}-digit code is on its way to it. It works once, for a few minutes.
+        If <strong>{email}</strong> can sign in here, a code of {CODE_DIGITS} digits is on its way to it. It works once, for a few minutes.
       </p>
       <form onSubmit={submitCode}>
         <label>

@@ -115,7 +115,7 @@ describe("positive", () => {
 
   it("shows an iPhone how, until it's dismissed", async () => {
     const s = await setup({ device: fakeDevice({ install: "steps" }) });
-    expect(screen.getByRole("note", { name: "Add to your Home Screen" }).textContent).toMatch(/tap Share, then Add to Home Screen.*sign in there again/);
+    expect(screen.getByRole("note", { name: "Add to your Home Screen" }).textContent).toMatch(/tap Share, then Add to Home Screen.*may have to sign in there again/);
     fireEvent.click(screen.getByRole("button", { name: "Don't show this again" }));
     expect(s.device.dismissSteps).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("note", { name: "Add to your Home Screen" })).toBeNull();

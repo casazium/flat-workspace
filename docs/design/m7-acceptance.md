@@ -82,7 +82,15 @@ By hand on a real iPhone:
 - `persist()` granted;
 - the local copy surviving 8 days without use.
 
-Result: open (PR 7b).
+Run on 18 December 2026 against staging, on a real iPhone driven through iPhone Mirroring from a Mac:
+
+- **The Home Screen install: passed.** In Safari the install note shows at the foot of the page list and stays gone after "Don't show this again" and a reload. Share, then Add to Home Screen offers the name "Decklepad", the icon and "Open as Web App"; the app opens without Safari's bars.
+- **`persist()`: passed.** In Safari alone **This device** says the browser may clear the copy, and "Ask the browser to keep it" is refused, with the page saying so. In the installed app it says "The browser will keep it until you remove it." and "You're using the installed app."
+- **The phone layout: passed**, with one fix: the page list is a drawer, and comments and history fill the screen. The Comments sheet's "Close" ran into its "Comment" button; they now have a gap.
+- **Found and fixed:** the sign-in screen said "a 8-digit code", and now says "a code of 8 digits". The install note said you sign in to the app again, but iOS carried Safari's sign-in over to the app, so it now says you *may* have to.
+- **Not covered through the mirror:** "/" near the foot of a page with the on-screen keyboard (the mirror types with the Mac's keyboard and shows none); the icon with the phone in light appearance; airplane mode, which ends the mirror's connection.
+
+Result: open until the airplane-mode check and the 8-day test are done on the phone itself.
 
 ## Moving partners over
 
