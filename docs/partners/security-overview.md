@@ -43,4 +43,4 @@ Two pages for the people who review us for your team. Each point links to the lo
 ## Questions and problems
 
 - **Security questionnaires:** our answers to the Cloud Security Alliance's CAIQ are being written for the beta; ask us for them.
-- **To report a security problem:** _a contact address, and how soon we answer, are set before this page goes to partners._
+- **To report a security problem:** write to security@decklepad.com. We answer within 2 business days, and keep you told until it's fixed. Please don't put a problem's details in a support request or a public place.
