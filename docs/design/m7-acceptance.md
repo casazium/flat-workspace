@@ -62,11 +62,11 @@ Each acceptance item from [the M7 plan](m7-beta.md), with the tests that show it
   - Our Postgres image had no CA certificates, so pgBackRest couldn't verify the bucket's TLS certificate and no database backup could reach a real bucket; CI writes to a folder and never saw it. The image installs `ca-certificates`, and `deploy/backup/test.sh` fails without them.
 
   Then: the stanza and a full backup in the bucket, the write-ahead log archived, the attachments and the dump through restic, the database (300 of 300 rows) and the attachments (byte for byte) restored from it; with the server's key a delete only hid the file, and removing the locked version was refused with AccessDenied, with or without asking to bypass; the operator's key, which may delete versions, was refused too without the bypass (so the refusals are the lock's), then removed it with the bypass ([decision 0100](../decisions/0100-checking-the-backup-bucket.md)).
-- **The restore drill** to a new VM from the bucket alone, following [restore.md](../../deploy/restore.md), with mail off and the Stripe, Slack, AI and Google settings unset. Result: open (PR 7b).
-  - Under 2 hours to get back: pass / fail. Result: open.
-  - Under 15 minutes of writes and files lost: pass / fail. Result: open.
-- **A device kept offline across the restore** sends its work afterwards, through the usual checks. Result: open (PR 7b).
-- **PowerSync downloading again:** brought up from empty, every device downloads its data again. Result: open (PR 7b).
+- **The restore drill** to a new VM from the bucket alone, following [restore.md](../../deploy/restore.md), with mail off and the Stripe, Slack, AI and Google settings unset. Run on 18 December 2026 ([the record](../drills/2026-12-18.md)); five things the runbook got wrong are fixed in it.
+  - Under 2 hours to get back. **Result: passed**, 3 min 25 s from a bare VM. Staging held only a 42 MB database and no attachments, so the next drill, with partners' data, tests the 2 hours properly.
+  - Under 15 minutes of writes and files lost. **Result: passed**, none lost. The counts matched production's exactly.
+- **A device kept offline across the restore** sends its work afterwards, through the usual checks. Result: open. It can't be done on a separate VM: with mail off nobody can sign in there, and a device's offline work belongs to the old address.
+- **PowerSync downloading again:** brought up from empty, every device downloads its data again. Result: partly. On the drill's copy PowerSync was emptied and filled again from the restored database (132 rows, none stuck); a device downloading again is open, like the one above.
 
 ## The security review
 

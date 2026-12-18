@@ -16,7 +16,14 @@ Commands are for Compose on the VM, from the folder with the deployment's compos
 - **Write down** the start time, and counts to compare with afterwards:
   - with the old database still running: `admin backups`, and `SELECT count(*) FROM app.workspace / app.page / app.attachment / auth."user"`;
   - in the drill: the same counts from production.
-- **A new VM** needs the same deployment, with the same `BACKUP_*` settings and `BACKUP_MODE=restore-only` until the restore is checked, so nothing writes to the bucket. Make sure the old VM is stopped, or set to `restore-only` too: two servers archiving into one bucket clash.
+- **A new VM** needs the same deployment, with the same `BACKUP_*` settings and `BACKUP_MODE=restore-only` until the restore is checked, so nothing writes to the bucket. Make sure the old VM is stopped, or set to `restore-only` too: two servers archiving into one bucket clash. Also:
+  - Its data volume starts empty, so skip step 2's first part. Build the images (`docker compose build`) and go to the restore.
+  - Ubuntu's own `docker.io` package needs `docker-buildx` beside it, or the images fail to build. Docker's own packages have it.
+  - The restored database keeps the old server's passwords. Give the new VM the old `POSTGRES_PASSWORD`, or set it to the new one once Postgres is open after step 2. This uses the value Compose gives the container, so it never shows in a command line (a password with `'` in it needs it doubled):
+
+    ```bash
+    docker compose exec -T postgres sh -c 'printf "ALTER ROLE app PASSWORD '\''%s'\'';\n" "$POSTGRES_PASSWORD" | psql -q -U app -d app'
+    ```
 
 ## 1. Stop what writes
 
@@ -80,7 +87,7 @@ Files are named by their content, so a file already there has the same bytes. A 
 
 ## 4. PowerSync
 
-PowerSync isn't backed up. It fills again from the restored database, and every device downloads its data again:
+PowerSync isn't backed up. It fills again from the restored database, and every device downloads its data again. A restore brings back no replication slots, so the first command may drop none:
 
 ```bash
 docker compose exec postgres psql -U app -d app -c "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots"
@@ -114,7 +121,7 @@ docker compose up -d powersync-setup powersync powersync-compact
   docker compose exec server node apps/server/src/admin/bin.ts tell-owners --restored-to 2026-12-17T14:00:00Z --send
   ```
 
-  It prints the newest change the database holds, and warns if that is more than an hour before the moment given, which means the moment is probably wrong. Changes after it are expected: your own checks, and devices sending what they did offline. It refuses to send while `BACKUP_MODE=restore-only`. An address Postmark refuses is skipped and named; anything else stops it, and running it again sends only to those not yet told. The email has no links and asks for nothing.
+  It prints the newest change the database holds, and warns if that is more than an hour before the moment given, which means the moment is probably wrong. On a database with no writes in the hour before, the warning is expected. Changes after it are expected: your own checks, and devices sending what they did offline. It refuses to send while `BACKUP_MODE=restore-only`. An address Postmark refuses is skipped and named; anything else stops it, and running it again sends only to those not yet told. The email has no links and asks for nothing.
 
 - **Devices that were offline across the restore** send what they did meanwhile once they reconnect: queued row changes and page text. These go through the same checks as any edit and are kept (question 11). So something edited after the chosen moment may reappear from a device. That's someone's work coming back, not a leak.
 
@@ -122,9 +129,9 @@ docker compose up -d powersync-setup powersync powersync-compact
 
 Before the beta, then every three months:
 
-1. On a new VM, deploy with the bucket's settings and `BACKUP_MODE=restore-only`, and **with nothing that reaches people or money:** `MAIL_TRANSPORT=off`, and `STRIPE_*`, `SLACK_*`, `AI_*` and `GOOGLE_*` unset. The copy holds real people's data, and its server runs the nightly jobs: notification email, plan and comp notices, Stripe's nightly check and final invoices. `tell-owners --send` is refused there anyway, by `restore-only`; a dry run shows what it would send.
+1. On a new VM, of the same architecture as the server (x86-64 or ARM: the database's files don't move between them), deploy with the bucket's settings and `BACKUP_MODE=restore-only`, and **with nothing that reaches people or money:** `MAIL_TRANSPORT=off`, and `STRIPE_*`, `SLACK_*`, `AI_*` and `GOOGLE_*` unset. The copy holds real people's data, and its server runs the nightly jobs: notification email, plan and comp notices, Stripe's nightly check and final invoices. `tell-owners --send` is refused there anyway, by `restore-only`; a dry run shows what it would send. The server needs an HTTPS `PUBLIC_URL`. Without a DNS name, give it a `.localhost` one (`SITE_ADDRESS=drill.localhost`, `PUBLIC_URL=https://drill.localhost`), and check with `curl -k --resolve drill.localhost:443:127.0.0.1`. The VM's IP address won't do: Caddy finds no certificate for such connections.
 2. Follow steps 2 to 5, to a moment chosen in advance, timing each.
-3. By hand, with a test account: a device kept offline across the restore, with a change made meanwhile, sends it after, and a device that was online downloads everything again from PowerSync.
+3. By hand, with a test account: a device kept offline across the restore, with a change made meanwhile, sends it after, and a device that was online downloads everything again from PowerSync. This can't be done on the new VM: with mail off nobody can get a sign-in code there, and a device's offline work belongs to the old address. It stays open until it can be done another way ([the first drill](../docs/drills/2026-12-18.md)).
 4. Write down in `docs/drills/<date>.md`, with counts and times only (the repository is public: no names, addresses, workspace ids or command output):
    - how long each step took and the whole, against the target of 2 hours;
    - the moment chosen, and how much was lost (the newest write in production against the moment), against the target of 15 minutes;
