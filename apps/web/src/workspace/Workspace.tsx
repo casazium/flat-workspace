@@ -6,7 +6,7 @@ import { ELSEWHERE_DEFAULT, type Notification } from "../rows/notifications.ts";
 import type { Favorite } from "../rows/favorites.ts";
 import type { RowService, Rows } from "../rows/store.ts";
 import type { Section, Unsaved } from "../rows/writes.ts";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import { DatabaseView } from "../database/DatabaseView.tsx";
 import { RowProperties } from "../database/RowProperties.tsx";
 import type { DatabaseData, RowPage } from "../rows/databases.ts";
@@ -1904,8 +1904,9 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
   useEffect(() => {
     if (narrow && threadTarget !== null) setCommentsOpen(true);
   }, [narrow, threadTarget]);
-  // Shown, the sheet takes the keyboard and shows the chosen thread; hidden, it gives the keyboard back.
-  useEffect(() => {
+  // Shown, the sheet takes the keyboard and shows the chosen thread; hidden, it gives the keyboard back. A layout effect:
+  // the keyboard moves in the same commit as what is drawn, never a frame after it.
+  useLayoutEffect(() => {
     onSheet?.(sheetShown);
     if (sheetShown) {
       sheet.current?.focus();
