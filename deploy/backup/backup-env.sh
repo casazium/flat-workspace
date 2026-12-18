@@ -11,6 +11,8 @@
 #   BACKUP_STANZA        pgBackRest's name for this database cluster, "app" unless set. A new cluster (an empty data
 #                        volume, a dump restored) can't archive into an older cluster's stanza: give it a new name
 #   BACKUP_HOUR_UTC      the hour the database's daily backup starts, 0 to 23 (1 unless set); the dump an hour later
+#   BACKUP_RESTIC_HOST   the host name restic's snapshots are taken, restored and pruned under ("app" unless set); the
+#                        bucket check (bucket-check.sh) uses its own, so a deployment never restores its test files
 #
 # The bucket holds three prefixes: pgbackrest/ (the database and its write-ahead log), dumps/ (the nightly pg_dump) and
 # files/ (the attachments), each with its own retention.
@@ -33,6 +35,8 @@ if backup_enabled; then
   [[ "$BACKUP_STANZA" =~ ^[A-Za-z0-9_-]{1,40}$ ]] || backup_fail "BACKUP_STANZA must be letters, digits, - and _, not '$BACKUP_STANZA'"
   BACKUP_HOUR_UTC="${BACKUP_HOUR_UTC:-1}"
   [[ "$BACKUP_HOUR_UTC" =~ ^([0-9]|1[0-9]|2[0-3])$ ]] || backup_fail "BACKUP_HOUR_UTC must be an hour, 0 to 23, not '$BACKUP_HOUR_UTC'"
+  BACKUP_RESTIC_HOST="${BACKUP_RESTIC_HOST:-app}"
+  [[ "$BACKUP_RESTIC_HOST" =~ ^[A-Za-z0-9_-]{1,40}$ ]] || backup_fail "BACKUP_RESTIC_HOST must be letters, digits, - and _, not '$BACKUP_RESTIC_HOST'"
   export PGBACKREST_STANZA="$BACKUP_STANZA"
   export PGBACKREST_REPO1_CIPHER_TYPE=aes-256-cbc
   export PGBACKREST_REPO1_CIPHER_PASS="$BACKUP_PASSPHRASE"

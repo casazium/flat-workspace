@@ -23,8 +23,19 @@ What isn't backed up:
 1. **Make the bucket.** With the provider (Backblaze B2 recommended, question 10), make a private bucket with **versioning** and **Object Lock** on, in governance mode, for 35 days. Make two keys:
    - **the server's**, for this bucket only: list, read, write and delete files;
    - **the operator's**, kept off the server, which can bypass governance mode.
+
+   On B2, turn Object Lock on when making the bucket, then set the default and make the keys with the `b2` tool (`brew install b2-tools`, then `b2 account authorize` with the master key). B2's web console sets the default in **compliance** mode, which nobody can bypass, and the tool gives each key exactly these capabilities:
+
+   ```bash
+   b2 bucket update --default-retention-mode governance --default-retention-period "35 days" <bucket>
+   b2 key create --bucket <bucket> <bucket>-server listBuckets,readBuckets,listFiles,readFiles,writeFiles,deleteFiles,readBucketRetentions,readFileRetentions,readBucketEncryption
+   b2 key create --bucket <bucket> <bucket>-operator listBuckets,readBuckets,listFiles,readFiles,writeFiles,deleteFiles,readBucketRetentions,readFileRetentions,readBucketEncryption,writeFileRetentions,bypassGovernance
+   ```
+
+   Each `key create` prints the key's id and the key itself, once. Put them straight into a file rather than on screen, and never into a chat or a ticket. Set the bucket's lifecycle to keep only the last version (see "Object Lock and expiry" below).
 2. **Make the passphrase** with `openssl rand -hex 32`. Keep a copy away from the server, such as in the operator's password manager. Without it, no backup can be read.
-3. **Set, for both the `postgres` and `backups` services** (in Coolify, the resource's environment; on plain Compose, `.env`):
+3. **Check the bucket** before turning backups on, with [bucket-check.sh](backup/bucket-check.sh) and a settings file kept outside the repo (its header lists the settings): it checks the lock's mode and days, backs up to the bucket and restores from it, and checks that the server's key can't remove a locked file and the operator's can. It writes a few small locked test files and a stanza named `check-` and the time.
+4. **Set, for both the `postgres` and `backups` services** (in Coolify, the resource's environment; on plain Compose, `.env`):
 
    ```text
    BACKUP_REPO=s3
@@ -39,8 +50,8 @@ What isn't backed up:
    Optional: `BACKUP_HOUR_UTC` (1), when the daily backup starts; `BACKUP_STANZA` (`app`), the database cluster's name in the bucket.
 
    For the server, set `BACKUP_ALERT_EMAIL` to the operator's address. Its emails go through the sign-in mail's Postmark server.
-4. **Redeploy.** Postgres restarts with archiving on. Within a few minutes, its schedule makes the stanza and takes the first full backup, and the `backups` service takes the first attachments snapshot.
-5. **Check:**
+5. **Redeploy.** Postgres restarts with archiving on. Within a few minutes, its schedule makes the stanza and takes the first full backup, and the `backups` service takes the first attachments snapshot.
+6. **Check:**
    - `node apps/server/src/admin/bin.ts backups` in the `server` container lists `pgbackrest_full` and `files` as succeeded. The dump, pruning and the weekly check first run at `BACKUP_HOUR_UTC` + 1; until a day has passed since the first backup, they aren't counted as missed.
    - In the `postgres` container, `gosu postgres pg-backups.sh info` lists the full backup and a WAL range.
 

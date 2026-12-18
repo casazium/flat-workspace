@@ -57,7 +57,11 @@ Each acceptance item from [the M7 plan](m7-beta.md), with the tests that show it
 
 ### By hand (PR 7b)
 
-- **The bucket check:** pgBackRest and restic against the real bucket, with versioning and Object Lock in governance mode; a delete with the server's key only hides a file. Result: open (PR 7b).
+- **The bucket check:** pgBackRest and restic against the real bucket, with versioning and Object Lock in governance mode; a delete with the server's key only hides a file. Run with [bucket-check.sh](../../deploy/backup/bucket-check.sh) on 18 December 2026 against staging's B2 bucket. **Result: passed**, after two fixes:
+  - B2's web console sets a bucket's default lock in **compliance** mode, with no choice; the check refused it, and the bucket was switched to governance with the `b2` tool. [backup.md](../../deploy/backup.md) now says how.
+  - Our Postgres image had no CA certificates, so pgBackRest couldn't verify the bucket's TLS certificate and no database backup could reach a real bucket; CI writes to a folder and never saw it. The image installs `ca-certificates`, and `deploy/backup/test.sh` fails without them.
+
+  Then: the stanza and a full backup in the bucket, the write-ahead log archived, the attachments and the dump through restic, the database (300 of 300 rows) and the attachments (byte for byte) restored from it; with the server's key a delete only hid the file, and removing the locked version was refused with AccessDenied, with or without asking to bypass; the operator's key, which may delete versions, was refused too without the bypass (so the refusals are the lock's), then removed it with the bypass ([decision 0100](../decisions/0100-checking-the-backup-bucket.md)).
 - **The restore drill** to a new VM from the bucket alone, following [restore.md](../../deploy/restore.md), with mail off and the Stripe, Slack, AI and Google settings unset. Result: open (PR 7b).
   - Under 2 hours to get back: pass / fail. Result: open.
   - Under 15 minutes of writes and files lost: pass / fail. Result: open.
