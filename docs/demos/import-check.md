@@ -4,7 +4,7 @@
 
 ## Before you start
 
-On staging it's at <https://staging.nevergoingto.work/check/>. To run it locally instead:
+On staging it's at <https://staging.decklepad.com/check/>. To run it locally instead:
 
 ```bash
 pnpm install
