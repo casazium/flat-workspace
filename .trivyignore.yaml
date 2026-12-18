@@ -175,10 +175,6 @@ vulnerabilities:
   - id: CVE-2026-150442
     expired_at: 2027-03-17
     statement: "PowerSync's MongoDB and SQL Server drivers: our PowerSync reads and stores in Postgres only (powersync/service.yaml), so neither is loaded; still there in PowerSync 1.31.1"
-  - id: CVE-2026-140009
-    paths: ["app/node_modules/.pnpm/ws@8.22.0/node_modules/ws/package.json"]
-    expired_at: 2027-01-31
-    statement: "ws 8.22 in PowerSync: a denial of service by unanswered pongs on its WebSocket; still in PowerSync 1.31.1, the newest. Lapses early so a fixed release is taken (tasks.md)"
   - id: CVE-2026-107494
     expired_at: 2027-01-31
     statement: "Alpine's busybox and OpenSSL in the images built on Alpine: fixed upstream, not yet in the Alpine branch the images use (`apk upgrade` runs in each build). Lapses early so they're looked at again"
@@ -186,6 +182,9 @@ vulnerabilities:
     expired_at: 2027-01-31
     statement: "Alpine's busybox and OpenSSL in the images built on Alpine: fixed upstream, not yet in the Alpine branch the images use (`apk upgrade` runs in each build). Lapses early so they're looked at again"
   - id: CVE-2026-140044
+    expired_at: 2027-01-31
+    statement: "Alpine's busybox and OpenSSL in the images built on Alpine: fixed upstream, not yet in the Alpine branch the images use (`apk upgrade` runs in each build). Lapses early so they're looked at again"
+  - id: CVE-2026-124747
     expired_at: 2027-01-31
     statement: "Alpine's busybox and OpenSSL in the images built on Alpine: fixed upstream, not yet in the Alpine branch the images use (`apk upgrade` runs in each build). Lapses early so they're looked at again"
   - id: CVE-2026-38754
