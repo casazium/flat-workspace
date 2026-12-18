@@ -43,7 +43,6 @@ What the first runs found, and what was done:
 | Postgres | Go standard library in the official image's `gosu` | gosu runs once at start to drop root and reads no input; none of these can reach it | 2027-03-17 |
 | app | tinypool 1.1 | Installed as a peer of Better Auth's test helpers, which the app never loads; goes with Vitest 4 | 2027-03-17 |
 | PowerSync | MongoDB and SQL Server drivers | Our PowerSync reads and stores in Postgres only, so neither driver is loaded; still there in PowerSync 1.31.1, the newest | 2027-03-17 |
-| PowerSync | ws 8.22, a denial of service through unanswered pongs | Still in PowerSync 1.31.1. Short date, so a fixed release is taken quickly ([tasks](tasks.md)) | 2027-01-31 |
 | proxy, PowerSync, backups | Alpine's busybox and OpenSSL | Fixed upstream, not yet in the Alpine release these images are built on (each build runs `apk upgrade`) | 2027-01-31 |
 
 - **ZAP:** no failure. It warned that the main site's policy didn't set `base-uri`, `form-action` and `object-src`, which don't fall back to `default-src`, and that no `Permissions-Policy` was sent. Both are fixed in this PR. It raises seven more, each set to ignore with its reason in the rules file: four are informational, two are low (timestamps in minified code, no Cross-Origin-Embedder-Policy) and one medium. One is the policy's `img-src https: http:`, which lets people's pages show images from other sites; ZAP ignores whole rules, so the rest of the policy is pinned by [caddy.test.ts](../apps/web/src/install/caddy.test.ts) instead.
@@ -172,7 +171,7 @@ In the order we'd take them. Each is in [docs/tasks.md](tasks.md).
 | 6c | **Malware scanning.** Done in [PR 6c](design/m7-6c-scanning.md) ([decision 0097](decisions/0097-malware-scanning.md)): ClamAV in its own container, reached over clamd's socket, so none of its GPL code is linked. Every upload and imported file is checked before it is kept; a nightly rescan checks stored files against new signatures; an infected file can't be downloaded. | Medium | V5.4.3 |
 | 6d | **Signing out offline.** Done in [PR 6d](design/m7-6d-offline-and-inputs.md) ([decision 0098](decisions/0098-signing-out-offline.md)): the device is cleared whatever the server answers, and the sign-out is sent before anything else uses the session; a session that ends keeps only unsent work; `Clear-Site-Data: "cache"`. | Medium | V14.3.1 |
 | 6d | Done in [PR 6d](design/m7-6d-offline-and-inputs.md): images kept under their type's extension; our own answer to a plain request to `/sync`; "Input rules" and "Who may read and change what, column by column" in security.md, the second checked by a test. | Low | V5.2.2, V4.1.1, V2.1.1, V8.1.2 |
-| — | **Vitest 4**, which clears the test-tool advisories in `osv-scanner.toml` and tinypool in the app image, before 2027-03-17. **PowerSync** past ws 8.22 once released, before 2027-01-31. | — | V15.2.1 |
+| — | **Vitest 4**, which clears the test-tool advisories in `osv-scanner.toml` and tinypool in the app image, before 2027-03-17. **PowerSync** shipped ws 8.22 (a denial of service through unanswered pongs) up to 1.32.2-next; our image puts ws 8.23.2 in its place ([decision 0102](decisions/0102-ws-in-powersync.md)) until a release has it. | — | V15.2.1 |
 
 ### Accepted, with reasons
 
