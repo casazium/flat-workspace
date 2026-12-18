@@ -77,8 +77,11 @@ test.describe("negative", () => {
 test.describe("edge cases", () => {
   test("a star made offline shows at once, survives opening the app again offline, waits on the device's screen, and is sent later", async ({ browser, browserName }) => {
     test.skip(browserName === "webkit", "Playwright's WebKit doesn't run service workers");
-    const { workspaceId, invite } = newWorkspace();
+    const { workspaceId, invite } = newWorkspace(true);
     const { context, page } = await signIn(browser, invite, "Ada");
+    // The seeded Welcome page only ever arrives from the server, so once it is listed the device holds the first sync,
+    // the workspace's own rows included, which is what opening offline needs (a CI run went offline before that).
+    await expect(sidebar(page).getByRole("link", { name: /Welcome/ })).toHaveCount(1, { timeout: 30_000 });
     await titledPage(page, "Alpha");
     await expect.poll(() => query("SELECT 1 FROM app.page WHERE workspace_id = $1 AND title = 'Alpha'", [workspaceId])).toHaveLength(1);
     await page.evaluate(() => navigator.serviceWorker.ready);
