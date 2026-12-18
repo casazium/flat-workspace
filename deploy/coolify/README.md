@@ -102,6 +102,10 @@ Imports (M4 PR 2; [decision 0061](../../docs/decisions/0061-import-jobs.md)) kee
 
 Every uploaded and imported file is checked for malware by ClamAV's `clamd`, which runs as the `clamav` service from its own image, reached only by the server ([decision 0097](../../docs/decisions/0097-malware-scanning.md)). It needs about 1 GB of memory. On the first start it loads its signatures for a minute or a few; until it answers, uploads are refused with "files can't be checked for malware right now" and everything else works. `/api/health` shows `malwareScanner` with the signatures' age in days; `freshclam` in the container updates them. A file found to hold malware is refused, and one found later in the nightly rescan can't be downloaded. Setting `MALWARE_SCAN=off` and `CLAMD_ADDRESS=` (empty) runs without it, knowingly: files then aren't checked, and the `clamav` service can be stopped. A resource deployed before M7 PR 6c gets the service on its next deploy from the repository, as the compose file names it.
 
+## Where to report a security problem
+
+Set `SECURITY_CONTACT` to the address people should report security problems to, such as `security@example.com`, or an https page. The server publishes it at `/.well-known/security.txt` ([RFC 9116](https://www.rfc-editor.org/rfc/rfc9116); [decision 0101](../../docs/decisions/0101-security-txt.md)), with an `Expires` half a year ahead, and `/security.txt` redirects there. Without it there is none. Anything but an address or an https URL stops the server at start.
+
 ## Reset all data
 
 Delete the resource's `pgdata` and `attachments` volumes in Coolify, then redeploy. This deletes every page, every uploaded file and every invite.

@@ -116,6 +116,9 @@ services:
       # What each workspace may store, in GB; 2 unless set.
       WORKSPACE_STORAGE_GB: ${WORKSPACE_STORAGE_GB:-2}
       LINK_PREVIEWS: ${LINK_PREVIEWS:-on}
+      # Where to report a security problem, served as /.well-known/security.txt (decision 0101): an email address or an
+      # https URL. Empty serves none.
+      SECURITY_CONTACT: ${SECURITY_CONTACT:-}
       # clamd, which checks every upload and imported file for malware (M7 PR 6c; decision 0097). To run without it,
       # knowingly, set MALWARE_SCAN=off and CLAMD_ADDRESS to nothing (CLAMD_ADDRESS=).
       CLAMD_ADDRESS: ${CLAMD_ADDRESS-clamav:3310}

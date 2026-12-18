@@ -42,6 +42,7 @@ import type { Billing } from "./stripe/billing.ts";
 import { registerStripeWebhook } from "./stripe/webhook.ts";
 import { registerMcp } from "./mcp/route.ts";
 import { ConsentRefusal, registerOAuth } from "./oauth/route.ts";
+import { registerSecurityTxt } from "./security-txt.ts";
 import type { MetadataClients } from "./oauth/clients.ts";
 import { TokenRefusal } from "./tokens/tokens.ts";
 import { registerChat, type ChatDeps } from "./ai/chat.ts";
@@ -105,6 +106,8 @@ export type AppOptions = {
   ai?: Pick<AiRouteDeps, "config" | "providerFor" | "now"> & Pick<ChatDeps, "answerMs">;
   /** Where OAuth clients' metadata documents come from (M6 PR 4a); tests give their own instead of the network. */
   oauthDocuments?: MetadataClients;
+  /** security.txt's Contact (decision 0101); null or absent serves none. */
+  securityContact?: string | null;
 };
 
 /** AI with nothing configured: managed AI off, no own keys, the default cap. */
@@ -182,6 +185,7 @@ export function buildApp({
   ai = { config: AI_OFF },
   oauthDocuments,
   scanning = SCANNING_OFF,
+  securityContact = null,
 }: AppOptions): FastifyInstance {
   const mailOff: Transport = { send: () => Promise.reject(new MailError("sign-in mail is off")) };
   const codes = codeLimits(pool, authSecret);
@@ -647,6 +651,7 @@ export function buildApp({
   registerDeletion(app, { pool, session, signedIn, billing: billing?.billing ?? null });
   registerStripeWebhook(app, { pool, stripe: billing?.stripe ?? null, billing: billing?.billing ?? null });
   registerMcp(app, { pool, bodies: bodies ?? undefined, publicUrl });
+  registerSecurityTxt(app, { contact: securityContact, publicUrl });
   registerOAuth(app, { pool, publicUrl, account: accountOf, clientAddress, ...(oauthDocuments === undefined ? {} : { documents: oauthDocuments }) });
   // Chat reads and changes page text through the page service, as the person; without it those tools say so.
   registerChat(app, { pool, session, ownHost: new URL(publicUrl).hostname.toLowerCase(), bodies: bodies ?? undefined, ...ai });

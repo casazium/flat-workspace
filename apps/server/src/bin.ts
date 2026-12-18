@@ -140,6 +140,7 @@ const app = buildApp({
   slack,
   billing: stripe === null || billing === null ? null : { stripe, billing },
   linkPreviews: { enabled: config.linkPreviews },
+  securityContact: config.securityContact,
   ai: { config: config.ai },
   scanning: malware,
 });
