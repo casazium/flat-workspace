@@ -5,7 +5,7 @@ Two pages for the people who review us for your team. Each point links to the lo
 ## Where your data lives
 
 - **One server we run**, with its database (Postgres) and your files on its disk. Files are kept by content hash, in a folder per workspace; workspaces never share a stored file.
-- **Backups leave the server**, encrypted, to a separate bucket set to keep every version for 35 days, so the server's own key can't empty it (Object Lock; being tried against the real bucket before the beta). The database can be brought back to any moment in the last 14 days, and from nightly copies for 35. Our targets: back within 2 hours of a failure, losing under 15 minutes of work. We will test a full restore on a fresh server before the beta, and every three months after. ([Backups](../../deploy/backup.md), [restoring](../../deploy/restore.md).)
+- **Backups leave the server**, encrypted, to a separate bucket set to keep every version for 35 days, so the server's own key can't empty it (Object Lock, checked against the real bucket on 18 December 2026). The database can be brought back to any moment in the last 14 days, and from nightly copies for 35. Our targets: back within 2 hours of a failure, losing under 15 minutes of work. The first full restore onto a fresh server, on 18 December 2026, met both targets ([the drill](../drills/2026-12-18.md)); it is repeated every three months. ([Backups](../../deploy/backup.md), [restoring](../../deploy/restore.md).)
 - **After a restore** we email each workspace's owners and admins to check who has access, since changes after the moment restored to, removals included, are gone. That email has no links and asks for nothing. We never ask for a sign-in code or a password by email.
 
 ## Who sees what
