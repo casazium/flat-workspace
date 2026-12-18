@@ -42,6 +42,7 @@ describe("positive", () => {
       powersyncStorageUrl: null,
       compactRequestFile: null,
       backups: { alertEmail: null, walLimitBytes: 8 * 1024 ** 3, restoreOnly: false },
+      securityContact: null,
       attachmentsDir: DEFAULT_ATTACHMENTS_DIR,
       storageQuotaBytes: DEFAULT_STORAGE_GB * 1024 ** 3,
       syncUrl: DEFAULT_SYNC_URL,

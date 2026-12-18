@@ -61,6 +61,15 @@
 		}
 	}
 
+	# Where to report a security problem (RFC 9116; decision 0101), from the server's SECURITY_CONTACT: a 404 without
+	# one, never the app's page in its place. The old place at the root points to it.
+	redir /security.txt /.well-known/security.txt 301
+	handle /.well-known/security.txt {
+		reverse_proxy server:4323 {
+			header_up X-Real-IP {client_ip}
+		}
+	}
+
 	handle /api/* {
 		reverse_proxy server:4323 {
 			header_up X-Real-IP {client_ip}

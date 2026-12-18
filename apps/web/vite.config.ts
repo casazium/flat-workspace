@@ -14,6 +14,8 @@ const proxy = {
   // How an MCP client finds the OAuth server (M6 PR 4a); /oauth/authorize itself is the app's page.
   "/.well-known/oauth-protected-resource": "http://127.0.0.1:4323",
   "/.well-known/oauth-authorization-server": "http://127.0.0.1:4323",
+  // Where to report a security problem (decision 0101), from the server's SECURITY_CONTACT.
+  "/.well-known/security.txt": "http://127.0.0.1:4323",
   "/sync": { target: "ws://127.0.0.1:4322", ws: true },
   "^/powersync/": { target: powersync, ws: true, rewrite: (path: string) => path.replace(/^\/powersync/, "") },
 };

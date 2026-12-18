@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { SLACK_URL } from "./slack/api.ts";
 import { readKey } from "./seal.ts";
 import { TOKEN_KEY_BYTES } from "./slack/install.ts";
+import { readSecurityContact } from "./security-txt.ts";
 
 /**
  * The API server's settings, from the environment. In production the database and a real token secret must be given:
@@ -97,6 +98,8 @@ export type Config = {
   linkPreviews: boolean;
   /** Watching the backups (M7 PR 5; decision 0093): without BACKUP_ALERT_EMAIL, nobody is emailed and nothing watches. */
   backups: BackupsConfig;
+  /** Where to report a security problem, as security.txt's Contact (decision 0101); null serves none. */
+  securityContact: string | null;
 };
 
 /** Who is emailed when a backup is missed or archiving fails, and how much write-ahead log is too much. */
@@ -206,6 +209,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
     production,
     migrate: env["SERVER_MIGRATE"] !== "false",
     publicUrl: parsed.origin,
+    securityContact: readSecurityContact(env["SECURITY_CONTACT"]),
   };
 }
 
