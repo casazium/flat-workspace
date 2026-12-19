@@ -19,4 +19,4 @@
 ## Consequences
 
 - Trashing a row on a phone takes a step more: Open, then Move to trash.
-- The same check also found the drawer cut short on the iPhone, its last links out of reach. Chromium and WebKit at a phone's size scroll it to "Sign out", now tested; the cut-off was seen only through iPhone Mirroring, whose drags select text and whose scrolling is limited, and is still to be checked with a finger on the phone.
+- The same check seemed to find the drawer cut short on the iPhone, its last links out of reach. It wasn't: through iPhone Mirroring, drags select text and a few scroll-wheel ticks barely move the list, but a long run of them scrolled it to "This device" and "Sign out" on the phone, and "This device" opened. Chromium and WebKit at a phone's size scroll it there too, now tested. No change to the drawer.
