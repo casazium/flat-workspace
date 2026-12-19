@@ -172,7 +172,8 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
     - [x] PR 7b, by hand, done: Stripe in test mode on staging, a renewal and a failed payment with a test clock ([passed on 18 December 2026](design/m7-acceptance.md#stripe-in-test-mode-and-the-ai-meter))
     - [x] PR 7b, by hand, done: the devices across a restore (the drill's step 3), on staging restored in place ([passed on 19 December 2026](drills/2026-12-19-devices.md))
     - [ ] PR 7b, by hand, still open: the iOS install test (the 8-day copy, and the icon in light appearance) and the CAIQ v4.1 answers, kept out of the repo
-    - [ ] After airplane mode, the installed app on an iPhone sends its waiting row changes without being restarted; a single tap on a database cell on a phone opens it for typing ([found on 19 December 2026](drills/2026-12-19-devices.md#found))
+    - [x] After airplane mode, the installed app on an iPhone sends its waiting row changes without being restarted; a single tap on a database cell on a phone opens it for typing ([found on 19 December 2026](drills/2026-12-19-devices.md#found); [decision 0103](decisions/0103-no-shared-worker-on-apple-touch.md), checked on the phone on 19 December 2026)
+    - [ ] On a phone, the sidebar scrolls to its last links ("This device" was out of reach on an iPhone), and a database's Name column shows more than a row name's first letter beside Open ([found on 19 December 2026](drills/2026-12-19-devices.md#the-fix-on-the-phone))
     - [x] PR 7b, by hand, done: the AI meter against the provider's report, tokens equal for ten requests on staging ([passed on 18 December 2026](design/m7-acceptance.md#stripe-in-test-mode-and-the-ai-meter))
     - [x] **Before partners get the guide:** the support and security addresses in both partner documents
   - [ ] **The next restore drill,** by 18 March 2027, with partners' data and the devices across a restore ([restore.md](../deploy/restore.md), "The drill")

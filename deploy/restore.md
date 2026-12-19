@@ -152,7 +152,7 @@ docker compose up -d powersync-setup powersync powersync-compact
 
   It prints the newest change the database holds, and warns if that is more than an hour before the moment given, which means the moment is probably wrong. On a database with no writes in the hour before, the warning is expected. Changes after it are expected: your own checks, and devices sending what they did offline. It refuses to send while `BACKUP_MODE=restore-only`. An address Postmark refuses is skipped and named; anything else stops it, and running it again sends only to those not yet told. The email has no links and asks for nothing.
 
-- **Devices that were offline across the restore** send what they did meanwhile once they reconnect: queued row changes and page text. These go through the same checks as any edit and are kept (question 11). So something edited after the chosen moment may reappear from a device. That's someone's work coming back, not a leak. Page text is sent when its page is opened. On an iPhone, the installed app may hold its row changes until it is closed and opened again ([found on 19 December 2026](../docs/drills/2026-12-19-devices.md#found)); until that's fixed, say so to anyone who was offline.
+- **Devices that were offline across the restore** send what they did meanwhile once they reconnect: queued row changes and page text. These go through the same checks as any edit and are kept (question 11). So something edited after the chosen moment may reappear from a device. That's someone's work coming back, not a leak. Page text is sent when its page is opened.
 
 ## The drill
 

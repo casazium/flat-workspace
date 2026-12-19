@@ -21,4 +21,4 @@
 ## Consequences
 
 - If a later `@powersync/web` detects iPads itself, `appleTouch` does no harm. It can go once PowerSync's own check covers a "Macintosh" with touch.
-- The fix needs checking on the phone itself: airplane mode, then back online, with the app left open and the phone locked meanwhile.
+- Checked on the phone itself on 19 December 2026: a row added in airplane mode reached the browser after the phone was locked, unlocked and back online with the app left open, and a single tap opened a cell for typing ([the record](../drills/2026-12-19-devices.md#the-fix-on-the-phone)).
