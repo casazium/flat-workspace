@@ -2,7 +2,10 @@
 
 How to bring the database and the attachments back from the bucket, onto the same VM or a new one, and the drill that proves it works (M7 PR 5; [decision 0093](../docs/decisions/0093-backups.md); [backup.md](backup.md) for what's backed up). Targets: back within 2 hours, losing under 15 minutes of writes and files.
 
-Commands are for Compose on the VM, from the folder with the deployment's compose file: `deploy/staging`, or on a Coolify server the resource's folder under `/data/coolify/applications/`, over SSH. Coolify's own terminal only reaches running containers, and a restore needs Postgres stopped. Volume names below are staging's (`flat-workspace-staging_…`); `docker volume ls` shows the deployment's. On Coolify, the reverse proxy is `web` rather than `proxy`.
+Commands are for Compose on the VM, from the folder with the deployment's compose file: `deploy/staging`, or on a Coolify server the resource's folder under `/data/coolify/applications/`, over SSH. Coolify's own terminal only reaches running containers, and a restore needs Postgres stopped. Volume names below are staging's (`flat-workspace-staging_…`); `docker volume ls` shows the deployment's. On Coolify:
+- the reverse proxy is `web` rather than `proxy`;
+- the resource's folder holds the compose file but no source, so add `--no-build` to every `up` and `--pull never` to every `run` below (`docker compose up -d --no-build postgres`, `docker compose run --rm --no-deps --pull never …`), or Compose tries to build;
+- first check that `docker compose ps`, run there, lists the running containers. If it lists none, Compose isn't talking to Coolify's project, and nothing below should be run.
 
 ## Before starting
 
@@ -12,7 +15,7 @@ Commands are for Compose on the VM, from the folder with the deployment's compos
   docker compose run --rm --no-deps backups latest-time
   ```
 
-  The newest moment of the database is up to a minute old, not 15 minutes (the log is archived each minute; on the same VM, the last minute is in the data set aside in step 2, not in the bucket). Restoring to it loses fewer writes but may miss files uploaded since the last snapshot. Those show "Image unavailable" in pages, and `admin check-files` lists them.
+  The newest moment of the database is up to a minute old, not 15 minutes (the log is archived each minute; on the same VM, step 1 sends the last of it to the bucket). Restoring to it loses fewer writes but may miss files uploaded since the last snapshot. Those show "Image unavailable" in pages, and `admin check-files` lists them.
 - **Write down** the start time, and counts to compare with afterwards:
   - with the old database still running: `admin backups`, and `SELECT count(*) FROM app.workspace / app.page / app.attachment / auth."user"`;
   - in the drill: the same counts from production.
@@ -33,6 +36,15 @@ docker compose stop proxy server sync powersync powersync-compact backups
 
 People see the app as offline, and their devices keep working offline and send their changes later.
 
+**On the same VM, send the newest log to the bucket** before Postgres stops. Recovery to a moment stops at the first commit after it, so the bucket must hold one; the newest segment is otherwise only on this disk. Close the segment, then repeat the second command until `last_archived_wal` is the name the first printed, or later, and `last_failed_time` is empty or earlier than the switch. If archiving keeps failing, fix that first (`docker compose logs postgres`); restoring without it loses the newest writes:
+
+```bash
+docker compose exec postgres psql -U app -d app -Atc "SELECT pg_walfile_name(pg_switch_wal())"
+docker compose exec postgres psql -U app -d app -Atc "SELECT last_archived_wal, last_failed_time FROM pg_stat_archiver"
+```
+
+Without it, a moment in the last minute or so can stop the restore with "recovery ended before configured recovery target was reached". The same error means no commit followed the moment at all: restore to the newest moment instead (no moment given).
+
 ## 2. The database
 
 1. Stop Postgres and set its data folder aside rather than deleting it:
@@ -46,6 +58,17 @@ People see the app as offline, and their devices keep working offline and send t
    ```bash
    docker volume create flat-workspace-staging_pgdata_old
    docker run --rm -v flat-workspace-staging_pgdata:/from -v flat-workspace-staging_pgdata_old:/to alpine cp -a /from/. /to/
+   ```
+
+   Check the copy is whole. This must print `IDENTICAL`; if it doesn't, stop and copy again:
+
+   ```bash
+   docker run --rm -v flat-workspace-staging_pgdata:/a -v flat-workspace-staging_pgdata_old:/b alpine diff -rq /a /b && echo IDENTICAL
+   ```
+
+   Only then empty it:
+
+   ```bash
    docker compose rm -sf postgres && docker volume rm flat-workspace-staging_pgdata
    ```
 
@@ -62,7 +85,13 @@ People see the app as offline, and their devices keep working offline and send t
    docker compose up -d postgres
    ```
 
-   `docker compose logs postgres` should show `recovery stopping before commit…` and then `database system is ready to accept connections`.
+   `docker compose logs postgres` should show `recovery stopping before commit…` and then `database system is ready to accept connections`. Two things in the log while it replays are expected: `FATAL: the database system is starting up` from the health check, and an `ERROR` from the backup scheduler that it can't make the stanza, which it tries again a minute later.
+
+   Postgres takes read-only connections while it is still replaying. Wait until this prints `f` before step 4:
+
+   ```bash
+   docker compose exec postgres psql -U app -d app -Atc "SELECT pg_is_in_recovery()"
+   ```
 
 **If the point-in-time backups can't be used**, the nightly dump is the way back. It's up to a day older. The dump goes into a new database cluster, which can't archive into the old cluster's stanza (its log would pile up until the disk fills), so give it a new one:
 
@@ -123,7 +152,7 @@ docker compose up -d powersync-setup powersync powersync-compact
 
   It prints the newest change the database holds, and warns if that is more than an hour before the moment given, which means the moment is probably wrong. On a database with no writes in the hour before, the warning is expected. Changes after it are expected: your own checks, and devices sending what they did offline. It refuses to send while `BACKUP_MODE=restore-only`. An address Postmark refuses is skipped and named; anything else stops it, and running it again sends only to those not yet told. The email has no links and asks for nothing.
 
-- **Devices that were offline across the restore** send what they did meanwhile once they reconnect: queued row changes and page text. These go through the same checks as any edit and are kept (question 11). So something edited after the chosen moment may reappear from a device. That's someone's work coming back, not a leak.
+- **Devices that were offline across the restore** send what they did meanwhile once they reconnect: queued row changes and page text. These go through the same checks as any edit and are kept (question 11). So something edited after the chosen moment may reappear from a device. That's someone's work coming back, not a leak. Page text is sent when its page is opened. On an iPhone, the installed app may hold its row changes until it is closed and opened again ([found on 19 December 2026](../docs/drills/2026-12-19-devices.md#found)); until that's fixed, say so to anyone who was offline.
 
 ## The drill
 
@@ -131,7 +160,12 @@ Before the beta, then every three months:
 
 1. On a new VM, of the same architecture as the server (x86-64 or ARM: the database's files don't move between them), deploy with the bucket's settings and `BACKUP_MODE=restore-only`, and **with nothing that reaches people or money:** `MAIL_TRANSPORT=off`, and `STRIPE_*`, `SLACK_*`, `AI_*` and `GOOGLE_*` unset. The copy holds real people's data, and its server runs the nightly jobs: notification email, plan and comp notices, Stripe's nightly check and final invoices. `tell-owners --send` is refused there anyway, by `restore-only`; a dry run shows what it would send. The server needs an HTTPS `PUBLIC_URL`. Without a DNS name, give it a `.localhost` one (`SITE_ADDRESS=drill.localhost`, `PUBLIC_URL=https://drill.localhost`), and check with `curl -k --resolve drill.localhost:443:127.0.0.1`. The VM's IP address won't do: Caddy finds no certificate for such connections.
 2. Follow steps 2 to 5, to a moment chosen in advance, timing each.
-3. By hand, with a test account: a device kept offline across the restore, with a change made meanwhile, sends it after, and a device that was online downloads everything again from PowerSync. This can't be done on the new VM: with mail off nobody can get a sign-in code there, and a device's offline work belongs to the old address. It stays open until it can be done another way ([the first drill](../docs/drills/2026-12-18.md)).
+3. The devices, checked on the real deployment rather than the new VM (with mail off nobody can get a sign-in code there, and a device's offline work belongs to the old address). Restore staging in place, by this runbook, to a moment a few minutes back, with a page and a database made for it, a browser kept online and a phone kept offline, each making a change after the moment. Then:
+   - a row made online after the moment is gone, and its page text comes back from the browser's own copy;
+   - the offline phone's row and page text both arrive once it reconnects;
+   - both devices show the same afterwards.
+
+   First done on 19 December 2026 ([the record](../docs/drills/2026-12-19-devices.md)).
 4. Write down in `docs/drills/<date>.md`, with counts and times only (the repository is public: no names, addresses, workspace ids or command output):
    - how long each step took and the whole, against the target of 2 hours;
    - the moment chosen, and how much was lost (the newest write in production against the moment), against the target of 15 minutes;
