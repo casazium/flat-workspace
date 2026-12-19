@@ -48,8 +48,33 @@ export type BrowserRowsOptions = {
   make?: (dbFilename: string) => RowDb;
 };
 
+/** What `appleTouch` reads from the browser. */
+export type DeviceHints = { userAgent?: string; maxTouchPoints?: number };
+
+/**
+ * An iPhone, iPad or iPod, however it names itself. iPads, and iPhones asked for the desktop site, say "Macintosh";
+ * no Mac has a touch screen, so a "Macintosh" with more than one touch point is one of them.
+ */
+export function appleTouch({ userAgent = "", maxTouchPoints = 0 }: DeviceHints): boolean {
+  return /iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && maxTouchPoints > 1);
+}
+
+/**
+ * PowerSync's options for this device. PowerSync runs one shared worker for all tabs, except on the devices it knows
+ * can't: it finds iOS by "iPhone" or "iPad" in the user agent, so a "Macintosh" iPad or iPhone got the shared worker.
+ * WebKit may suspend that worker while the app is in the background, and then every query and the sync stream wait
+ * until the app is restarted (found on an iPhone on 19 December 2026, docs/drills/2026-12-19-devices.md). Each tab
+ * then has its own database worker, and one tab at a time syncs for all of them, as PowerSync does on iOS by default.
+ */
+export function powerSyncOptions(dbFilename: string, hints: DeviceHints) {
+  return {
+    schema: AppSchema,
+    database: { dbFilename, vfs: WASQLiteVFS.IDBBatchAtomicVFS, ...(appleTouch(hints) ? { enableMultiTabs: false } : {}) },
+  };
+}
+
 const makePowerSync = (dbFilename: string): RowDb =>
-  new PowerSyncDatabase({ schema: AppSchema, database: { dbFilename, vfs: WASQLiteVFS.IDBBatchAtomicVFS } }) as unknown as RowDb;
+  new PowerSyncDatabase(powerSyncOptions(dbFilename, globalThis.navigator ?? {})) as unknown as RowDb;
 
 /** Deletes the rows databases on this origin that aren't `keep`'s, without waiting on any another tab holds open. */
 export async function sweepRows(idb: IDBFactory | undefined, keep: string | null): Promise<string[]> {
