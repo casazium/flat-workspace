@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import "fake-indexeddb/auto";
 import type { PowerSyncBackendConnector } from "@powersync/common";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../workspace/api.ts";
-import { browserRows, deleteIndexedDb, INSTALL_KEY, installId, sessionCheck, sweepRows } from "./browser.ts";
+import { appleTouch, browserRows, deleteIndexedDb, INSTALL_KEY, installId, powerSyncOptions, sessionCheck, sweepRows } from "./browser.ts";
 import { ROWS_PREFIX, rowsDatabaseName, type RowDb } from "./store.ts";
 
 function memory() {
@@ -48,6 +48,27 @@ async function createIdb(name: string): Promise<void> {
     };
     request.onerror = () => reject(request.error);
   });
+}
+
+// The real database can't open here (SQLite's WebAssembly needs a browser), so its constructor only records what it got.
+const made = vi.hoisted(() => [] as unknown[]);
+vi.mock("@powersync/web", async (actual) => ({
+  ...(await actual<typeof import("@powersync/web")>()),
+  PowerSyncDatabase: vi.fn(function (this: unknown, options: unknown) {
+    made.push(options);
+    throw new Error("not in a browser");
+  }),
+}));
+afterEach(() => {
+  made.length = 0;
+  vi.unstubAllGlobals();
+});
+/** What `browserRows`, left to make its own database, passed to PowerSync on a browser like `hints`. */
+function optionsMadeOn(hints: { userAgent: string; maxTouchPoints: number }) {
+  vi.stubGlobal("navigator", { ...hints });
+  const { open } = browserRows({ signedIn: async () => true, origin: "https://app.example.test", token: async () => ({ token: "t", expiresAt: "x" }), storage: memory().storage });
+  expect(() => open("u_1", () => {})).toThrow("not in a browser");
+  return made.at(-1) as { database: Record<string, unknown> };
 }
 
 // Each test starts with no databases, so one test's leftovers can't pass or fail another.
@@ -136,6 +157,28 @@ describe("positive", () => {
   });
 });
 
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_2 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Mobile/15E148 Safari/604.1";
+// What an iPad sends by default, and an iPhone asked for the desktop site: a Mac's Safari, word for word.
+const MAC_SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15";
+const MAC_CHROME = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const ANDROID = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+
+describe("positive, PowerSync's options", () => {
+  it("turns PowerSync's shared worker off on an iPhone that says so", () => {
+    expect(appleTouch({ userAgent: IPHONE, maxTouchPoints: 5 })).toBe(true);
+    expect(powerSyncOptions("rows.sqlite", { userAgent: IPHONE, maxTouchPoints: 5 }).database).toMatchObject({ dbFilename: "rows.sqlite", enableMultiTabs: false });
+  });
+
+  it("turns it off on an iPad or a desktop-site iPhone, which say Macintosh but have a touch screen", () => {
+    expect(appleTouch({ userAgent: MAC_SAFARI, maxTouchPoints: 5 })).toBe(true);
+    expect(powerSyncOptions("rows.sqlite", { userAgent: MAC_SAFARI, maxTouchPoints: 5 }).database.enableMultiTabs).toBe(false);
+  });
+
+  it("gives those options to the database it makes itself", () => {
+    expect(optionsMadeOn({ userAgent: MAC_SAFARI, maxTouchPoints: 5 }).database).toMatchObject({ enableMultiTabs: false });
+  });
+});
+
 describe("positive, sweeping", () => {
   it("deletes every user's rows database but the one kept, and leaves page copies and other databases alone", async () => {
     const names = [rowsDatabaseName("u_keep", "i"), rowsDatabaseName("u_old", "i"), rowsDatabaseName("u_old", "other-install"), "fw1:u_old:s:p", "unrelated"];
@@ -191,7 +234,37 @@ describe("negative", () => {
   });
 });
 
+describe("negative, PowerSync's options", () => {
+  it("leaves PowerSync's own choice on a Mac, in Chrome, and on Android", () => {
+    for (const hints of [
+      { userAgent: MAC_SAFARI, maxTouchPoints: 0 },
+      { userAgent: MAC_CHROME, maxTouchPoints: 0 },
+      { userAgent: ANDROID, maxTouchPoints: 5 },
+    ]) {
+      expect(appleTouch(hints)).toBe(false);
+      expect("enableMultiTabs" in powerSyncOptions("rows.sqlite", hints).database).toBe(false);
+    }
+  });
+
+  it("leaves the choice to PowerSync in the database it makes itself on a Mac", () => {
+    expect("enableMultiTabs" in optionsMadeOn({ userAgent: MAC_SAFARI, maxTouchPoints: 0 }).database).toBe(false);
+  });
+});
+
 describe("edge cases", () => {
+  it("takes a Mac with one touch point as a Mac, and finds an iPad or iPod by name in any case", () => {
+    // Some Macs report one point for a trackpad or a pen tablet; Apple's touch devices report five.
+    expect(appleTouch({ userAgent: MAC_SAFARI, maxTouchPoints: 1 })).toBe(false);
+    expect(appleTouch({ userAgent: "mozilla/5.0 (ipad; cpu os 18_2 like mac os x)" })).toBe(true);
+    expect(appleTouch({ userAgent: "Mozilla/5.0 (iPod touch; CPU iPhone OS 15_8 like Mac OS X)" })).toBe(true);
+  });
+
+  it("treats a browser that says nothing about itself as not an Apple touch device", () => {
+    expect(appleTouch({})).toBe(false);
+    expect(appleTouch({ userAgent: "", maxTouchPoints: 10 })).toBe(false);
+    expect(powerSyncOptions("rows.sqlite", {}).database).toEqual(expect.not.objectContaining({ enableMultiTabs: expect.anything() }));
+  });
+
   it("sweeps a damaged rows name, since it belongs to nobody it could keep", async () => {
     await createIdb(`${ROWS_PREFIX}%E0%A4%A:i.sqlite`);
     await createIdb(`${ROWS_PREFIX}no-install-part`);

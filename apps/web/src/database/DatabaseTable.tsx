@@ -53,6 +53,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const [viewport, setViewport] = useState(DEFAULT_VIEWPORT);
   const [active, setActive] = useState<Cell | null>(null);
+  // How the last press began. A finger has no double click, so a tap opens the cell for typing at once.
+  const pointer = useRef<string>("mouse");
   const [editing, setEditing] = useState<(Cell & { typed?: string }) | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   /** The "New property" panel is open. */
@@ -114,6 +116,16 @@ export function DatabaseTable(props: DatabaseTableProps) {
     if (!isWritable(property)) return;
     if (property.type === "checkbox") return run(() => writes.setCells(row.id, { [property.id]: row.cells[property.id] !== true }));
     setEditing({ ...cell, ...(typed === undefined ? {} : { typed }) });
+  };
+  /**
+   * A click on a cell selects it; a tap with a finger or a pen also opens it, unless it was on a control inside the
+   * cell, an open cell's editor included.
+   */
+  const pick = (cell: Cell, target: EventTarget) => {
+    setActive(cell);
+    if (pointer.current !== "touch" && pointer.current !== "pen") return;
+    const control = target instanceof Element && target.closest("button, a, input, select, textarea, label, [role=img]") !== null;
+    if (!control) startEditing(cell);
   };
   const clear = (cell: Cell) => {
     const row = rows[cell.row];
@@ -235,6 +247,9 @@ export function DatabaseTable(props: DatabaseTableProps) {
         aria-readonly={!editable}
         tabIndex={0}
         onKeyDown={onKey}
+        onPointerDown={(e) => {
+          pointer.current = e.pointerType;
+        }}
         onScroll={(e) => setScroll({ top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })}
       >
         <div className="grid-inner" style={{ height: HEADER_HEIGHT + rows.length * ROW_HEIGHT, width }}>
@@ -277,7 +292,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
                   aria-colindex={1}
                   aria-selected={here(0)}
                   style={{ width: titleWidth }}
-                  onClick={() => setActive({ row: r, column: 0 })}
+                  onClick={(e) => pick({ row: r, column: 0 }, e.target)}
                   onDoubleClick={() => startEditing({ row: r, column: 0 })}
                 >
                   {editingHere(0) ? (
@@ -319,9 +334,11 @@ export function DatabaseTable(props: DatabaseTableProps) {
                       aria-selected={here(column)}
                       aria-label={`${p.name}, ${rowTitle(row)}`}
                       style={{ width: COLUMN_WIDTH }}
-                      onClick={() => {
+                      onClick={(e) => {
+                        // A checkbox toggles with any click; anything else opens with a tap (pick).
+                        if (p.type !== "checkbox") return pick({ row: r, column }, e.target);
                         setActive({ row: r, column });
-                        if (p.type === "checkbox") startEditing({ row: r, column });
+                        startEditing({ row: r, column });
                       }}
                       onDoubleClick={() => startEditing({ row: r, column })}
                     >

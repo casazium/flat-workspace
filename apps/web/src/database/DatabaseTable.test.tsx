@@ -34,6 +34,11 @@ function enter(property: string, text: string) {
   fireEvent.change(editor(property), { target: { value: text } });
   key("Enter", editor(property));
 }
+/** A tap with a finger or a pen, or a click with a mouse: the press, then the click it ends in. */
+function press(target: Element, pointerType: "touch" | "pen" | "mouse") {
+  fireEvent.pointerDown(target, { pointerType });
+  fireEvent.click(target);
+}
 const selected = () => grid().querySelector(".cell.active")?.getAttribute("aria-label") ?? grid().querySelector(".title-cell.active .row-title")?.textContent;
 
 describe("positive", () => {
@@ -184,6 +189,44 @@ describe("positive", () => {
   });
 });
 
+describe("positive, tapping", () => {
+  it("opens a cell and a row's name for typing with one tap of a finger", async () => {
+    const { rows } = setup({ count: 1 });
+    await screen.findByRole("gridcell", { name: "Notes, Row 1" });
+    press(cell("Notes", "Row 1"), "touch");
+    enter("Notes", "Call back");
+    const title = screen.getByText("Row 1").closest("[role=rowheader]")!;
+    press(title, "touch");
+    const name = screen.getByLabelText("Row title") as HTMLInputElement;
+    fireEvent.change(name, { target: { value: "Ship it" } });
+    key("Enter", name);
+    await waitFor(() => expect(shownRows()).toEqual(["Ship it"]));
+    expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.text.id]: "Call back" });
+  });
+});
+
+describe("negative, tapping", () => {
+  it("only selects with a mouse click, and a tap on Open opens the row and nothing for typing", async () => {
+    const { opened } = setup({ count: 2 });
+    await screen.findByText("Row 1");
+    press(cell("Notes", "Row 1"), "mouse");
+    expect(selected()).toBe("Notes, Row 1");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    press(screen.getByRole("button", { name: "Open Row 1" }), "touch");
+    expect(opened).toHaveLength(1);
+    expect(screen.queryByLabelText("Row title")).toBeNull();
+  });
+
+  it("opens nothing for a viewer's tap", async () => {
+    const { rows } = setup({ count: 1 }, false);
+    await screen.findByText("Row 1");
+    press(cell("Notes", "Row 1"), "touch");
+    press(screen.getByText("Row 1").closest("[role=rowheader]")!, "touch");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(rows.queue).toEqual([]);
+  });
+});
+
 describe("negative", () => {
   it("refuses a value the type can't hold, keeps the editor open with the reason, and writes nothing", async () => {
     const { rows } = setup({ count: 1 });
@@ -255,6 +298,28 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("goes by how each press began: a mouse after a finger only selects, and a tapped checkbox toggles once", async () => {
+    const { rows } = setup({ count: 1, cells: () => ({ [PROPS.checkbox.id]: false }) });
+    await screen.findByText("Row 1");
+    press(cell("Notes", "Row 1"), "touch");
+    expect(editor("Notes")).toBeTruthy();
+    key("Escape", editor("Notes"));
+    press(cell("Cost", "Row 1"), "mouse");
+    expect(screen.queryByRole("textbox")).toBeNull();
+    press(cell("Shipped", "Row 1"), "touch");
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.checkbox.id]: true }));
+    expect(rows.queue.filter((q) => q.table === "row_values")).toHaveLength(1);
+  });
+
+  it("opens a cell for a pen as for a finger, and a second tap inside an open cell leaves its editor as it is", async () => {
+    setup({ count: 1 });
+    await screen.findByText("Row 1");
+    press(cell("Notes", "Row 1"), "pen");
+    fireEvent.change(editor("Notes"), { target: { value: "half typed" } });
+    press(cell("Notes", "Row 1"), "touch");
+    expect(editor("Notes").value).toBe("half typed");
+  });
+
   it("narrows the names' column on a phone, to leave room for a column of cells beside it (M1b PR 5)", async () => {
     const narrow = (matches: boolean) =>
       vi.spyOn(window, "matchMedia").mockImplementation(() => ({ matches, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
