@@ -65,8 +65,8 @@ Each acceptance item from [the M7 plan](m7-beta.md), with the tests that show it
 - **The restore drill** to a new VM from the bucket alone, following [restore.md](../../deploy/restore.md), with mail off and the Stripe, Slack, AI and Google settings unset. Run on 18 December 2026 ([the record](../drills/2026-12-18.md)); five things the runbook got wrong are fixed in it.
   - Under 2 hours to get back. **Result: passed**, 3 min 25 s from a bare VM. Staging held only a 42 MB database and no attachments, so the next drill, with partners' data, tests the 2 hours properly.
   - Under 15 minutes of writes and files lost. **Result: passed**, none lost. The counts matched production's exactly.
-- **A device kept offline across the restore** sends its work afterwards, through the usual checks. Result: open. It can't be done on a separate VM: with mail off nobody can sign in there, and a device's offline work belongs to the old address.
-- **PowerSync downloading again:** brought up from empty, every device downloads its data again. Result: partly. On the drill's copy PowerSync was emptied and filled again from the restored database (132 rows, none stuck); a device downloading again is open, like the one above.
+- **A device kept offline across the restore** sends its work afterwards, through the usual checks. Checked on staging itself, restored in place on 19 December 2026, since nobody can sign in to a drill's copy ([the record](../drills/2026-12-19-devices.md)). **Result: passed, with a fix to make.** An iPhone in airplane mode across the restore sent its page text and its rows, merged with the online browser's; a row the browser made after the moment was gone, and its page text came back from the browser's copy. The phone sent its rows only after the app was closed and opened again; that fix is in [the task list](../tasks.md).
+- **PowerSync downloading again:** brought up from empty, every device downloads its data again. **Result: passed.** On the drill's copy PowerSync was emptied and filled again from the restored database (132 rows, none stuck); on staging both devices read their rows from the new PowerSync afterwards and showed the same ones.
 
 ## The security review
 
@@ -92,9 +92,12 @@ Run on 18 December 2026 against staging, on a real iPhone driven through iPhone 
 - **`persist()`: passed.** In Safari alone **This device** says the browser may clear the copy, and "Ask the browser to keep it" is refused, with the page saying so. In the installed app it says "The browser will keep it until you remove it." and "You're using the installed app."
 - **The phone layout: passed**, with one fix: the page list is a drawer, and comments and history fill the screen. The Comments sheet's "Close" ran into its "Comment" button; they now have a gap.
 - **Found and fixed:** the sign-in screen said "a 8-digit code", and now says "a code of 8 digits". The install note said you sign in to the app again, but iOS carried Safari's sign-in over to the app, so it now says you *may* have to.
-- **Not covered through the mirror:** "/" near the foot of a page with the on-screen keyboard (the mirror types with the Mac's keyboard and shows none); the icon with the phone in light appearance; airplane mode, which ends the mirror's connection.
+- **On the phone itself, on 19 December 2026:**
+  - **Airplane mode: passed.** The page list and pages opened with no connection, and edits waited under "Waiting to be sent". Sending them afterwards needed the app restarted (the [restore check](../drills/2026-12-19-devices.md)).
+  - **"/" with the on-screen keyboard: passed.** The menu showed near the top of the screen, above the keyboard.
+- **Not yet covered:** the icon with the phone in light appearance.
 
-Result: open until the airplane-mode check and the 8-day test are done on the phone itself.
+Result: open until the 8-day test is done on the phone itself.
 
 ## Moving partners over
 
