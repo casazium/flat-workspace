@@ -227,6 +227,35 @@ describe("negative, tapping", () => {
   });
 });
 
+/** The window as a phone's (true) or a desktop's, for useNarrow. */
+const narrowScreen = (matches: boolean) =>
+  vi.spyOn(window, "matchMedia").mockImplementation(() => ({ matches, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
+
+describe("positive, on a phone", () => {
+  it("keeps Open in the names' column on a phone", async () => {
+    narrowScreen(true);
+    const { opened } = setup({ count: 1 });
+    await screen.findByText("Row 1");
+    fireEvent.click(screen.getByRole("button", { name: "Open Row 1" }));
+    expect(opened).toHaveLength(1);
+  });
+});
+
+describe("negative, on a phone", () => {
+  it("has no × in the names' column, where a desktop has one", async () => {
+    narrowScreen(true);
+    setup({ count: 2 });
+    await screen.findByText("Row 1");
+    expect(screen.queryByRole("button", { name: /to the trash/ })).toBeNull();
+    cleanup();
+    vi.restoreAllMocks();
+    narrowScreen(false);
+    setup({ count: 2 });
+    await screen.findByText("Row 1");
+    expect(screen.getAllByRole("button", { name: /to the trash/ })).toHaveLength(2);
+  });
+});
+
 describe("negative", () => {
   it("refuses a value the type can't hold, keeps the editor open with the reason, and writes nothing", async () => {
     const { rows } = setup({ count: 1 });
@@ -298,6 +327,15 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("shows a viewer on a phone Open and no ×, as everywhere", async () => {
+    narrowScreen(true);
+    const { opened } = setup({ count: 1 }, false);
+    await screen.findByText("Row 1");
+    expect(screen.queryByRole("button", { name: /to the trash/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open Row 1" }));
+    expect(opened).toHaveLength(1);
+  });
+
   it("goes by how each press began: a mouse after a finger only selects, and a tapped checkbox toggles once", async () => {
     const { rows } = setup({ count: 1, cells: () => ({ [PROPS.checkbox.id]: false }) });
     await screen.findByText("Row 1");
@@ -321,16 +359,14 @@ describe("edge cases", () => {
   });
 
   it("narrows the names' column on a phone, to leave room for a column of cells beside it (M1b PR 5)", async () => {
-    const narrow = (matches: boolean) =>
-      vi.spyOn(window, "matchMedia").mockImplementation(() => ({ matches, addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
-    narrow(true);
+    narrowScreen(true);
     setup({ count: 3 });
     await waitFor(() => expect(shownRows().length).toBe(3));
     const widths = () => [...grid().querySelectorAll<HTMLElement>(".title-cell")].map((c) => c.style.width);
     expect(new Set(widths())).toEqual(new Set([`${PHONE_TITLE_WIDTH}px`]));
     expect(PHONE_TITLE_WIDTH + COLUMN_WIDTH).toBeLessThanOrEqual(375 - 32);
     cleanup();
-    narrow(false);
+    narrowScreen(false);
     setup({ count: 3 });
     await waitFor(() => expect(shownRows().length).toBe(3));
     expect(new Set(widths())).toEqual(new Set([`${TITLE_WIDTH}px`]));
