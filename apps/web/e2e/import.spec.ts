@@ -194,7 +194,10 @@ test.describe("edge cases", () => {
 
     const again = await context.newPage();
     await again.goto("/import");
+    // Closed once the server has the start, while it writes: closed at the click, WebKit can drop the request itself.
+    const started = again.waitForResponse((r) => r.request().method() === "POST" && /\/api\/imports\/[^/]+\/start$/.test(new URL(r.url()).pathname));
     await again.getByRole("button", { name: "Start the import" }).click();
+    expect((await started).ok()).toBe(true);
     await again.close();
 
     const last = await context.newPage();
