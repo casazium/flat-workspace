@@ -104,7 +104,7 @@ export type AppOptions = {
   /** Link cards' titles (M1b PR 3): off with LINK_PREVIEWS=off; tests give their own fetch and timing. */
   linkPreviews?: Pick<PreviewDeps, "enabled" | "fetch" | "answerMs" | "maxAtOnce">;
   /** AI (M6 PR 1): the server's AI settings; tests give their own provider and clock. Off unless configured. */
-  ai?: Pick<AiRouteDeps, "config" | "providerFor" | "now"> & Pick<ChatDeps, "answerMs">;
+  ai?: Pick<AiRouteDeps, "config" | "providerFor" | "now" | "checkLimiter"> & Pick<ChatDeps, "answerMs">;
   /** Where OAuth clients' metadata documents come from (M6 PR 4a); tests give their own instead of the network. */
   oauthDocuments?: MetadataClients;
   /** security.txt's Contact (decision 0101); null or absent serves none. */
@@ -283,16 +283,22 @@ export function buildApp({
 
   /**
    * For the deployment's health checks and the operator (M2 PR 9c): whether the database answers, and PowerSync's
-   * storage as last measured. Totals only, never a bucket's name, which would name a workspace or a person.
+   * storage as last measured. Totals only, never a bucket's name, which would name a workspace or a person; and only
+   * to a request from inside the deployment.
    */
-  app.get("/api/health", async (_request, reply) => {
+  app.get("/api/health", async (request, reply) => {
     const database = await pool.query("SELECT 1").then(
       () => true,
       () => false,
     );
+    const status = { ok: database, database: database ? "up" : "down" };
+    // The rest is for the operator, asking from inside the deployment (the container's health check, `docker exec`):
+    // the proxy sets the client address header on every request it passes, so one carrying it came from outside, and
+    // isn't told whether files are being scanned or how PowerSync's storage stands.
+    if (request.headers[ipHeader] !== undefined) return reply.status(database ? 200 : 503).send(status);
     // The scanner's state as last probed in the background (M7 PR 6c): it never changes the status, which only the
     // database decides, so a scanner reloading its signatures doesn't make the server unhealthy.
-    return reply.status(database ? 200 : 503).send({ ok: database, database: database ? "up" : "down", powersync: storageHealth(), malwareScanner: scanning.state() });
+    return reply.status(database ? 200 : 503).send({ ...status, powersync: storageHealth(), malwareScanner: scanning.state() });
   });
 
   // The token names only the user (M2 PR 6a), and apps/sync decides each page from their membership and shares, so a

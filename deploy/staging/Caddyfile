@@ -19,7 +19,9 @@
 	encode @compressible zstd gzip
 
 	header {
-		Strict-Transport-Security "max-age=31536000"
+		# includeSubDomains: names under the site's are HTTPS-only too, so none of them can be used over plain HTTP to set a
+		# cookie the site would then read. Not preload, which can't be taken back quickly.
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "no-referrer"

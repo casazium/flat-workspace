@@ -7,6 +7,12 @@ RUN apk upgrade --no-cache && apk add --no-cache bash restic postgresql17-client
 
 COPY --chmod=755 backup-env.sh files-backups.sh /usr/local/bin/
 
+# Not root: the server's own user and group (node, 1000 in its image), which own the attachments, so backing up can
+# read them and a restore writes files the server owns. A new volume mounted here first takes this folder's owner.
+RUN addgroup -g 1000 app && adduser -D -u 1000 -G app app && \
+    mkdir -p /var/lib/attachments && chown app:app /var/lib/attachments && chmod 700 /var/lib/attachments
+USER app
+
 # -g: a stop reaches restic too, which then removes its lock rather than leaving it for the next run.
 ENTRYPOINT ["tini", "-g", "--", "files-backups.sh"]
 CMD ["schedule"]

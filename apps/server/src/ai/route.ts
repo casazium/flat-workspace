@@ -20,6 +20,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type pg from "pg";
 import type { Session } from "../accounts.ts";
 import type { AiConfig } from "../config.ts";
+import { LinkLimiter } from "../links.ts";
 import { checkEndpoint, EndpointRefused } from "./endpoint.ts";
 import { AiRefusal, chargeReserved, monthCsv, monthOf, monthSummary, noticeLimits, reserve, settle, type MonthSummary, type ReserveInput } from "./meter.ts";
 import { endpointRules, hintOf, keyOpens, makeProvider, modelOf, payerOf, providerOf, readSettings, sealKey, serverCapOf, unavailable, whereTold, type AiSettings, type ProviderDeps } from "./settings.ts";
@@ -41,7 +42,12 @@ export type AiRouteDeps = {
   readonly now?: () => Date;
   /** Tests only: the provider for a mode. */
   readonly providerFor?: ProviderDeps["providerFor"];
+  /** Key checks per workspace a minute (CHECKS_PER_MINUTE unless given): each asks a provider or an endpoint. */
+  readonly checkLimiter?: LinkLimiter;
 };
+
+/** A check asks the provider, or the workspace's endpoint, from the server: more than a person setting up needs. */
+export const CHECKS_PER_MINUTE = 20;
 
 /** What a member's app is told: whether AI answers here, and where requests go. */
 export type AiStatus = {
@@ -94,6 +100,12 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
   const { pool, config } = deps;
   const now = deps.now ?? (() => new Date());
   const providerDeps: ProviderDeps = { config, ownHost: deps.ownHost, ...(deps.providerFor ? { providerFor: deps.providerFor } : {}) };
+
+  const checks = deps.checkLimiter ?? new LinkLimiter({ max: CHECKS_PER_MINUTE });
+  /** Counts a key check for the workspace, refusing past the limit before anything is asked. */
+  function countCheck(workspaceId: string): void {
+    if (!checks.allow(workspaceId)) throw new AiRefusal(429, "rate", "too many key checks; try again in a minute");
+  }
 
   async function manager(request: FastifyRequest) {
     const s = await deps.session(request);
@@ -296,12 +308,13 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
   }
 
   app.post<{ Body: KeyBody }>("/api/ai/check", { schema: { body: keyBody(false) } }, async (request) => {
-    await manager(request);
+    countCheck((await manager(request)).workspaceId);
     return { models: await check(request.body) };
   });
 
   app.post<{ Body: KeyBody }>("/api/ai/key", { schema: { body: keyBody(true) } }, async (request) => {
     const s = await manager(request);
+    countCheck(s.workspaceId);
     const body = request.body;
     const models = await check(body);
     if (!models.includes(body.model!)) throw new AiRefusal(400, "input", models.length === 0 ? "the key can't use any model we support" : "choose one of the models the check found");

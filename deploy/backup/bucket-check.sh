@@ -145,7 +145,8 @@ docker run --rm --name "$(named alpine)" -v "$RUN-attachments:/a" alpine:3.22 sh
   set -e
   d=/a/files/'"$(printf '%064d' 0)"'
   mkdir -p "$d"; printf "w_1" > "$d/workspace"
-  head -c 200000 /dev/urandom > /tmp/f; h=$(sha256sum /tmp/f | cut -c1-64); mkdir -p "$d/${h:0:2}"; mv /tmp/f "$d/${h:0:2}/$h"'
+  head -c 200000 /dev/urandom > /tmp/f; h=$(sha256sum /tmp/f | cut -c1-64); mkdir -p "$d/${h:0:2}"; mv /tmp/f "$d/${h:0:2}/$h"
+  chown -R 1000:1000 /a && chmod -R go-rwx /a'
 files_run "$PG" attachments files >/dev/null || fail "the attachments' backup failed"
 files_run "$PG" attachments dump >/dev/null || fail "the dump failed"
 files_run "$PG" attachments check >/dev/null || fail "restic's check failed"

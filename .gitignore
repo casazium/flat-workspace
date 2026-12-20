@@ -6,6 +6,9 @@ coverage/
 *.log
 .env
 .env.*
+# Any other settings file, such as local.env for the Coolify stack run locally (deploy/coolify/README.md).
+*.env
+.envrc
 !.env.example
 .DS_Store
 test-results/

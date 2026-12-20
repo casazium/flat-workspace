@@ -8,8 +8,10 @@ import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { AI_OFF, buildApp } from "../app.ts";
 import { createInvite } from "../invites.ts";
+import { LinkLimiter } from "../links.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
+import { CHECKS_PER_MINUTE } from "./route.ts";
 import { openKey } from "./settings.ts";
 
 /**
@@ -35,6 +37,8 @@ let script: (request: StreamRequest) => ReturnType<Parameters<typeof scriptedPro
 ];
 let models: string[] = ["claude-opus-5-5", "claude-haiku-5-5", "something-else"];
 let listFails: AiError | null = null;
+/** How many times a provider was asked for its models: once per key check that reaches it. */
+let listed = 0;
 /** When set, a request waits at the provider: `reached` says it got there, and it goes on once `until` settles. */
 let hold: { reached: () => void; until: Promise<void> } | null = null;
 const providerFor = (mode: Mode, key: string | null, endpointUrl: string | null): Provider => {
@@ -54,6 +58,7 @@ const providerFor = (mode: Mode, key: string | null, endpointUrl: string | null)
         yield* inner.stream(r);
       })(),
     listModels: async (signal) => {
+      listed++;
       if (listFails) throw listFails;
       return inner.listModels(signal);
     },
@@ -103,7 +108,8 @@ const lastUsage = async () =>
   (await pool.query("SELECT state, mode, model, feature, reserved_micros::int AS reserved, charged_micros::int AS charged, cost_micros::int AS cost FROM app.ai_usage WHERE workspace_id = $1 ORDER BY id DESC LIMIT 1", [WS])).rows[0];
 
 beforeAll(async () => {
-  app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, ai: { config, providerFor, now: () => clock } });
+  // This file checks keys more often than a person would; the limit itself is tested on an app of its own.
+  app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, ai: { config, providerFor, now: () => clock, checkLimiter: new LinkLimiter({ max: 1_000 }) } });
   await ensureWorkspaceOn(pool, WS, "Acme");
   await ensureWorkspaceOn(pool, OTHER, "Other");
   owner = await signedIn("owner");
@@ -327,6 +333,26 @@ describe("negative", () => {
     expect((await owner.call("GET", "/api/ai/usage?month=2026-13")).statusCode).toBe(400);
   });
 
+  it("refuses key checks past the workspace's limit a minute, whoever asks, before any provider is asked", async () => {
+    const admin = await signedIn("admin");
+    const limited = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, ai: { config, providerFor, checkLimiter: new LinkLimiter({ max: 2 }) } });
+    const ask = (who: Person, url: string, payload: object) =>
+      limited.inject({ method: "POST", url, headers: { origin: ORIGIN, cookie: who.cookie(), "x-workspace-id": WS, "x-real-ip": "10.9.0.1" }, payload });
+    try {
+      const before = listed;
+      expect((await ask(owner, "/api/ai/check", { mode: "anthropic-key", key: "sk-ant-own-1" })).statusCode).toBe(200);
+      expect((await ask(admin, "/api/ai/check", { mode: "anthropic-key", key: "sk-ant-own-2" })).statusCode).toBe(200);
+      const third = await ask(owner, "/api/ai/check", { mode: "anthropic-key", key: "sk-ant-own-3" });
+      expect([third.statusCode, third.json().code]).toEqual([429, "rate"]);
+      const saving = await ask(admin, "/api/ai/key", { mode: "anthropic-key", key: "sk-ant-own-4", model: "claude-opus-5-5" });
+      expect([saving.statusCode, saving.json().code]).toEqual([429, "rate"]);
+      expect(listed - before).toBe(2);
+      expect((await pool.query("SELECT count(*)::int AS n FROM app.ai_setting WHERE workspace_id = $1 AND key_hint IS NOT NULL", [WS])).rows[0].n).toBe(0);
+    } finally {
+      await limited.close();
+    }
+  });
+
   it("a server without managed AI or a key for own keys says so", async () => {
     const bare = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, ai: { config: AI_OFF, providerFor } });
     try {
@@ -341,6 +367,24 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("counts key checks per workspace: another workspace still checks once one is at its limit", async () => {
+    const otherOwner = await signedIn("owner", OTHER);
+    const limited = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, ai: { config, providerFor, checkLimiter: new LinkLimiter({ max: 1 }) } });
+    const ask = (who: Person, workspace: string) =>
+      limited.inject({ method: "POST", url: "/api/ai/check", headers: { origin: ORIGIN, cookie: who.cookie(), "x-workspace-id": workspace, "x-real-ip": "10.9.0.2" }, payload: { mode: "anthropic-key", key: "sk-ant-own-5" } });
+    try {
+      expect((await ask(owner, WS)).statusCode).toBe(200);
+      expect((await ask(owner, WS)).statusCode).toBe(429);
+      expect((await ask(otherOwner, OTHER)).statusCode).toBe(200);
+    } finally {
+      await limited.close();
+    }
+  });
+
+  it("allows a person setting up plenty of checks a minute by default", () => {
+    expect(CHECKS_PER_MINUTE).toBe(20);
+  });
+
   it("an answer that breaks off says so and is charged its reservation", async () => {
     script = () => [{ text: "Hal" }, { error: new AiError("unavailable", "gone") }];
     const res = await member.call("POST", "/api/ai/inline", inline());

@@ -129,8 +129,8 @@ case "${1:-}" in
     ;;
   restore)
     needs_repo
-    # The snapshot's paths are absolute, so restoring to / puts them back where they were.
-    rs_read -r "$BACKUP_FILES_REPO" restore "${2:-latest}" --host "$BACKUP_RESTIC_HOST" --target / --include "$ATTACHMENTS"
+    # The snapshot's folder, into the volume: not from /, whose parent folders this user may not change.
+    rs_read -r "$BACKUP_FILES_REPO" restore "${2:-latest}:$ATTACHMENTS" --host "$BACKUP_RESTIC_HOST" --target "$ATTACHMENTS"
     ;;
   restore-dump)
     needs_repo

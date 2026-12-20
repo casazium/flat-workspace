@@ -1,0 +1,12 @@
+# Keeps the actions CI pins to commits current (decision 0111): a pull request a month, all of them together, for the
+# maintainer to merge. Packages aren't here: the lockfile and the license audit decide those.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    open-pull-requests-limit: 2
