@@ -10,6 +10,7 @@ import { Malware, recordVerdict, ScannerDown, SCANNING_OFF, TooManyScans, type S
 import { applyUpload, type Result as OpResult } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
 import type { Bodies, Replaced } from "./bodies.ts";
+import { HIDDEN_ITEMS_SQL } from "./earlier.ts";
 import { filesOf, transition, type Job, type Result } from "./jobs.ts";
 import { bodyHashOf, canonicalJson, planImport, type AttachmentWrite, type Batch, type Guard, type Left, type Plan } from "./plan.ts";
 import type { RawFiles } from "./raw.ts";
@@ -286,11 +287,14 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
         );
       }
     }
+    // Someone else's Private import under the same key keeps its records: this import neither reads nor replaces them.
+    const paths = [...new Set([...batch.items.map((i) => i.path), ...batch.rowRecords.map((r) => r.path)])];
+    const hidden = new Set(paths.length === 0 ? [] : (await db.query<{ path: string }>(HIDDEN_ITEMS_SQL, [job.workspaceId, job.sourceKey, paths, actor])).rows.map((r) => r.path));
     // The records the next re-import reads. A page left as it was (edited here, or not reachable) keeps its record as
     // it was, so the next re-import finds it changed and edited again, and offers to import it beside again.
     for (const item of batch.items) {
       const outcome = outcomes.get(item.pageId)?.outcome;
-      if (outcome === "edited" || outcome === "refused") continue;
+      if (outcome === "edited" || outcome === "refused" || hidden.has(item.path)) continue;
       await db.query(
         `INSERT INTO app.import_item (workspace_id, source_key, path, kind, page_id, job_id, source_hash, output_hash, body_hash, columns) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
          ON CONFLICT (workspace_id, source_key, path) DO UPDATE SET kind = EXCLUDED.kind, page_id = EXCLUDED.page_id, job_id = EXCLUDED.job_id, source_hash = EXCLUDED.source_hash,
@@ -299,6 +303,7 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
       );
     }
     for (const r of batch.rowRecords) {
+      if (hidden.has(r.path)) continue;
       await db.query(
         `INSERT INTO app.import_row (workspace_id, source_key, path, page_id, position, title, cells) VALUES ($1, $2, $3, $4, $5, $6, $7)
          ON CONFLICT (page_id) DO UPDATE SET path = EXCLUDED.path, position = EXCLUDED.position, title = EXCLUDED.title, cells = EXCLUDED.cells`,

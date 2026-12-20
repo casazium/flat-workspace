@@ -21,7 +21,7 @@ export async function readJob(pool: pg.Pool, raw: RawFiles, job: Job, host: Impo
   const { bundle, ignored } = await runCheck(host, dropped, { profile: SERVER_PROFILE, journal, skip: journal.interrupted() });
   await raw.saveBundle(job.id, bundle);
   // An export imported before (decision 0063): what's there already shapes the preview, and it says what will change.
-  const earlier = await loadEarlier(pool, job.workspaceId, job.sourceKey);
+  const earlier = await loadEarlier(pool, job.workspaceId, job.sourceKey, job.createdBy);
   const preview = previewOf(bundle, ignored, earlier);
   if (Object.keys(earlier.items).length > 0) preview.reimport = await reimportOf(pool, job, bundle, preview, earlier);
   await transition(pool, job.id, ["reading"], "ready", { preview });

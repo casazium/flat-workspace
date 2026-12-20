@@ -108,8 +108,8 @@ type Files = Record<string, string>;
 const json = <T = Record<string, any>>(res: LightMyRequestResponse): T => res.json() as T;
 
 /** Uploads `export` under `key` and reads it; returns the job and its preview. */
-async function ready(b: Browser, exported: Files, key = "Export"): Promise<{ id: string; preview: Record<string, any> }> {
-  const made = await b.call("POST", "/api/imports", { destination: "top", sourceKey: key });
+async function ready(b: Browser, exported: Files, key = "Export", destination: "top" | "private" = "top"): Promise<{ id: string; preview: Record<string, any> }> {
+  const made = await b.call("POST", "/api/imports", { destination, sourceKey: key });
   expect(made.statusCode, made.body).toBe(201);
   const id = json<{ id: string }>(made).id;
   for (const [path, text] of Object.entries(exported)) {
@@ -388,6 +388,32 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("never shows another member's Private import under the same name, nor replaces its records", async () => {
+    const w = await workspace();
+    await start(w.member, (await ready(w.member, V1, "Export", "private")).id);
+    const mine = (await pool.query<{ path: string; page_id: string }>("SELECT path, page_id FROM app.import_item WHERE workspace_id = $1 ORDER BY path", [w.id])).rows;
+    expect(mine.length).toBeGreaterThan(0);
+    const theirs = await ready(w.other, { "Welcome.md": "# Welcome", "Notes/plan.md": "# Plan\n\nTheirs.", "Notes/people.csv": "Name,Age\nZed,1\n" }, "Export");
+    // Nothing of the Private import reaches the other member: no re-import, no paths, no row titles.
+    expect(theirs.preview["reimport"]).toBeUndefined();
+    expect(JSON.stringify(theirs.preview)).not.toMatch(/Grace|Linus|index\.md/);
+    const hidden = await loadEarlier(pool, w.id, "Export", w.other.userId);
+    expect([Object.keys(hidden.items), Object.keys(hidden.rows)]).toEqual([[], []]);
+    expect(Object.keys((await loadEarlier(pool, w.id, "Export", null)).items)).toEqual([]);
+    await start(w.other, theirs.id);
+    // With records of their own now, they still get none of the first member's rows.
+    const after = await loadEarlier(pool, w.id, "Export", w.other.userId);
+    expect(Object.keys(after.items).length).toBeGreaterThan(0);
+    expect(JSON.stringify(after.rows)).not.toMatch(/Grace|Linus|Ada/);
+    // Their import made its own pages; the first member's records still point at their Private pages.
+    expect((await pool.query("SELECT path, page_id FROM app.import_item WHERE workspace_id = $1 AND path = ANY($2) ORDER BY path", [w.id, mine.map((r) => r.path)])).rows).toEqual(mine);
+    expect((await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM app.import_row r JOIN app.page p ON p.id = r.page_id WHERE r.workspace_id = $1 AND p.scope = 'workspace'", [w.id])).rows[0]!.n).toBe(0);
+    const again = await ready(w.member, V1, "Export", "private");
+    expect(again.preview["reimport"]).toBeDefined();
+    const seen = (await loadEarlier(pool, w.id, "Export", w.member.userId)).items;
+    expect(Object.fromEntries(mine.map((r) => [r.path, seen[r.path]?.pageId]))).toEqual(Object.fromEntries(mine.map((r) => [r.path, r.page_id])));
+  });
+
   it("leaves a page edited here since as it is, title and all, and says so", async () => {
     const w = await workspace();
     await imported(w.member, V1);
@@ -552,7 +578,7 @@ describe("edge cases", () => {
       ]),
     );
     expect(view["result"]["updated"]).toEqual({ pages: 0, rows: 0 });
-    const earlier = await loadEarlier(pool, w.id, "Export");
+    const earlier = await loadEarlier(pool, w.id, "Export", w.member.userId);
     expect(earlier.items["Notes/people.csv"]!.columns!.columns.map((c) => c.name).sort()).toEqual(["Age", "Team"]);
   });
 
@@ -577,7 +603,7 @@ describe("edge cases", () => {
     await imported(w.member, V1);
     const other = await ready(w.member, V1, "Another export");
     expect(other.preview["reimport"]).toBeUndefined();
-    expect(Object.keys((await loadEarlier(pool, w.id, "Another export")).items)).toEqual([]);
+    expect(Object.keys((await loadEarlier(pool, w.id, "Another export", w.member.userId)).items)).toEqual([]);
     await start(w.member, other.id);
     expect((await pagesOf(w.id)).filter((p) => p.title === "Plan")).toHaveLength(2);
   });
