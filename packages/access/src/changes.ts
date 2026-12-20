@@ -80,7 +80,8 @@ function needParent(view: AccessView, actor: string, workspaceId: string, scope:
  * May `actor` move this workspace page, with everything under it, into their Private section? Only if they
  * created every page in it and nothing in it is shared or linked. No role bypasses this: Private is
  * invisible to owners and admins too, so no one person may take pages others made, or depend on, out of
- * the workspace. Trashing stays open to editors, and everyone sees and can undo it.
+ * the workspace. Trashing stays open to editors, and everyone sees and can undo it. Relations, which this package
+ * doesn't know, are checked by the server: none may join a database that moves to one that doesn't, either way.
  */
 function intoPrivate(view: AccessView, actor: string, pageId: string): Verdict {
   const ids = subtree(view, pageId);
