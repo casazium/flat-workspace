@@ -25,6 +25,7 @@ import { slackChannel } from "./slack/messages.ts";
 import { refreshMissingGraphStatus } from "./graph-status.ts";
 import { purgeDeletedWorkspaces, WORKSPACE_KEEP_DAYS } from "./deletion/deletion.ts";
 import { PRIVATE_KEEP_DAYS, purgeRemovedPrivate } from "./private.ts";
+import { pruneLeftovers } from "./leftovers.ts";
 import { syncBodies } from "./imports/bodies.ts";
 import { pruneHistory } from "@workspace/sync/history";
 import { endComps, planNotices } from "./plans/plans.ts";
@@ -241,6 +242,11 @@ const prune = () =>
     purgeRemovedPrivate(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} Private pages of members removed over ${PRIVATE_KEEP_DAYS} days ago`),
       (error: unknown) => console.error("server: deleting removed members' Private pages failed", error),
+    ),
+    // Expired sessions after 30 days, lapsed sign-in codes and rate-limit counts (ours and Better Auth's) after a day, invite windows after 30 (decision 0108).
+    pruneLeftovers(pool).then(
+      (n) => n.sessions + n.codes + n.limits + n.redemptions > 0 && console.log(`server: deleted ${n.sessions} expired sessions, ${n.codes} sign-in codes, ${n.limits} rate-limit counts and ${n.redemptions} invite windows`),
+      (error: unknown) => console.error("server: deleting sign-in leftovers failed", error),
     ),
     pruneBackupRuns(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} backup runs past ${BACKUP_RUN_KEEP_DAYS} days`),
