@@ -1,3 +1,4 @@
+import { crc32 as nativeCrc32, deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { LIMITS, PROFILES, type SizeProfile } from "../limits.ts";
 import { fileSource, gather, openDrop, type SourceFile } from "./gather.ts";
@@ -72,7 +73,9 @@ describe("positive", () => {
 describe("negative", () => {
   it("never reads a page or table over its format's limit, from a ZIP or loose, and passes it on by size", async () => {
     const zero = new Uint8Array(LIMITS.csvBytes + 1);
-    const zip = new Blob([writeZip([{ name: "x/big.csv", data: zero }, { name: "x/a.md", data: "# A" }])]);
+    // A real ZIP of 50 MB of zeros, deflated and checksummed by Node's zlib: the writer's own JavaScript took over 20 s
+    // on a CI runner under coverage.
+    const zip = new Blob([writeZip([{ name: "x/big.csv", data: zero, raw: deflateRawSync(zero), crc: nativeCrc32(zero) }, { name: "x/a.md", data: "# A" }])]);
     expect(zip.size).toBeLessThan(MB);
     const opened = await openDrop([{ path: "export.zip", file: zip }]);
     const read: string[] = [];
