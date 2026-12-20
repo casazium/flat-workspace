@@ -158,6 +158,18 @@ export async function startPageServer(options: ServerOptions) {
 
   const states = new WeakMap<Document, PageState>();
   const presenceOwner = new WeakMap<Connection<Context>, number>();
+  // Which connection holds each Yjs client id on a page, so no connection can take an id another one holds: with
+  // another's id it would be sent that person's presence (a guest, another guest's) and could replace or remove it.
+  const presenceClaims = new WeakMap<object, Map<number, Connection<Context>>>();
+  /** Claims `clientId` on the connection's page for it; false if another connection still open there holds it. */
+  function claimClient(connection: Connection<Context>, clientId: number): boolean {
+    let claims = presenceClaims.get(connection.document);
+    if (claims === undefined) presenceClaims.set(connection.document, (claims = new Map()));
+    const holder = claims.get(clientId);
+    if (holder !== undefined && holder !== connection && connection.document.hasConnection(holder)) return false;
+    claims.set(clientId, connection);
+    return true;
+  }
   const byName = new Map<string, PageState>();
   const connections = new Map<string, Set<Connection<Context>>>();
   /** Link viewers' connections, by page (M2 PR 12b). They name no user, so they aren't in `connections`. */
@@ -706,6 +718,13 @@ export async function startPageServer(options: ServerOptions) {
       for (const [clientId, state] of states) {
         const own = presenceOwner.get(connection) ?? clientId;
         if (!presenceOwner.has(connection)) {
+          // An id another open connection holds is refused, with everything else in the message; the connection may
+          // publish later with one of its own.
+          if (!claimClient(connection, own)) {
+            states.clear();
+            removedClients.clear();
+            return;
+          }
           presenceOwner.set(connection, own);
           // Recorded before the state is applied and sent on, so no guest is ever sent it.
           connection.context.clientId = own;

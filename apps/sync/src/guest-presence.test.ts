@@ -135,6 +135,34 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("refuses a Yjs client id another open connection on the page holds, so a guest can't take another guest's", async () => {
+    const contexts = new Map<string, { clientId?: number }>();
+    server = await startPageServer({
+      address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: () => "edit", isGuest: memberIsGuest(pool), retryBaseMs: 5, listenRetryMs: 50,
+      extensions: [{ connected: async ({ context }) => void contexts.set(context.userId, context) }],
+    });
+    const page = await newPage(pool);
+    const [max, gil, gwen] = await people("member", "guest", "guest");
+    const [m, g2] = [open(max!, page), open(gwen!, page)];
+    await opened(m, g2);
+    at(g2, 2);
+    await until(() => cursorOf(m, g2) === 2, "the member sees gwen");
+    // Gil connects with a document whose Yjs client id is Gwen's, and publishes under it.
+    const borrowed = new Y.Doc();
+    borrowed.clientID = g2.doc.clientID;
+    const socket = new PageSocket(server.url);
+    sockets.push(socket);
+    const g1 = socket.open(page, token(gil!), borrowed);
+    await opened(g1);
+    at(g1, 9);
+    at(g2, 3);
+    await until(() => cursorOf(m, g2) === 3, "gwen's later update arrives");
+    // The server never took Gwen's id as Gil's, so presence meant for her is not let through to him.
+    expect(contexts.get(gil!)?.clientId).toBeUndefined();
+    expect(contexts.get(gwen!)?.clientId).toBe(g2.doc.clientID);
+    expect(cursorOf(m, g2)).toBe(3);
+  });
+
   it("sends a guest who opens the page after another guest only the members' presence", async () => {
     await start();
     const page = await newPage(pool);
@@ -187,6 +215,26 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("lets a client that reconnects publish again under its own id", async () => {
+    await start();
+    const page = await newPage(pool);
+    const [max, gwen] = await people("member", "guest");
+    const m = open(max!, page);
+    const socket = new PageSocket(server!.url);
+    sockets.push(socket);
+    const g = socket.open(page, token(gwen!));
+    await opened(m, g);
+    at(g, 2);
+    await until(() => cursorOf(m, g) === 2, "the member sees gwen");
+    // The connection drops and the provider reconnects, keeping its Yjs client id: a new connection claims it.
+    socket.socket.webSocket?.close();
+    await until(() => g.status !== "open", "gwen's connection drops");
+    await until(() => g.status === "open", "gwen reconnects");
+    at(g, 5);
+    await until(() => cursorOf(m, g) === 5, "the member sees gwen again, under the same id");
+  });
+
+
   it("follows a role change at the next notice: a member made a guest stops seeing guests, a guest made a member starts", async () => {
     await start();
     const page = await newPage(pool);
