@@ -4,13 +4,12 @@ name: CI
 # - pull requests are tested, and main isn't again after a merge: PRs merge one at a time onto an up-to-date main, so
 #   the PR's run already tested the same tree. The weekly run tests main in full, from a clean cache;
 # - a newer push to a pull request cancels its older run;
-# - changes to docs alone run nothing;
+# - changes to docs alone run only the secrets scan: every job still reports, skipped, so main's branch protection can
+#   require them all (decision 0106);
 # - turbo replays the tests of packages whose inputs, and their dependencies', haven't changed (turbo.json);
 # - the formula suite and the editor spike's browser benchmarks run only when something they depend on changed.
 on:
   pull_request:
-    # Not `paths-ignore`: the Markdown under fixtures is what the import tests read.
-    paths: ["**", "!docs/**", "!**/*.md", "fixtures/**"]
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
@@ -23,7 +22,31 @@ permissions:
   contents: read
 
 jobs:
+  # Whether anything but docs changed. Markdown outside fixtures is docs; the Markdown under fixtures is what the import
+  # tests read. The jobs that need it are skipped when only docs changed, and a skipped job counts as passed.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.sha }}
+        run: |
+          code=$(tools/ci/changed.sh '^fixtures/')
+          [ "$code" = true ] || code=$(EXCLUDE='^docs/|\.md$' tools/ci/changed.sh '.')
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" = false ]; then echo "Only docs changed; skipping all but the secrets scan." >> "$GITHUB_STEP_SUMMARY"; fi
+
   check:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -104,6 +127,8 @@ jobs:
       - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore
 
   dependencies:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -112,6 +137,8 @@ jobs:
       - run: docker run --rm -v "$PWD:/src:ro" ghcr.io/google/osv-scanner:v2.3.1 scan source --config /src/osv-scanner.toml --lockfile /src/pnpm-lock.yaml
 
   images:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -164,6 +191,8 @@ jobs:
   # The backups end to end (M7 PR 5; decision 0093): our Postgres image and the backup service, built here (and weekly
   # from the official image's newest build), back up to a folder and restore from it.
   backups:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -179,6 +208,8 @@ jobs:
   # Our clamd client against ClamAV's real image, the one the deployments run (M7 PR 6c; decision 0097): EICAR found
   # alone, in chunks, gzipped and zipped; a file at the upload limit passed; one past clamd's limit refused.
   scanner:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -211,6 +242,8 @@ jobs:
         run: pnpm --filter @workspace/server exec vitest run src/scan/clamd.real.test.ts
 
   formula:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # The suite takes about 19 minutes on a hosted runner, most of it in the fuel-table benchmarks, so it runs only when
     # something it depends on changed, weekly, or by hand. Its typecheck runs in the check job either way.
@@ -242,6 +275,8 @@ jobs:
         run: pnpm --filter @workspace/formula test
 
   e2e:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     # The web suite alone took about 16 of the old 20 minutes, before the editor benchmarks or a retry.
     timeout-minutes: 40
@@ -323,6 +358,8 @@ jobs:
   # The same end-to-end tests at a phone's size, 375 px by touch, where the page list is a drawer (M1b PR 5; the
   # "-phone" projects in apps/web/playwright.config.ts). A job of its own, beside the desktop's, so CI takes no longer.
   e2e-phone:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
