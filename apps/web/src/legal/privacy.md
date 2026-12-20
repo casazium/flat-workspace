@@ -77,11 +77,12 @@ This notice describes how Decklepad handles personal data today: what it collect
 | Page history | 7 days on Free, 30 days on Starter, a year on Team and Business. After a plan's history gets shorter, nothing older is deleted for 90 days |
 | A deleted workspace | Purged about 30 days after deletion; its owner can ask for it back until then. A purge can wait while billing is settled, and a few billing and usage records outlive it without the workspace |
 | A deleted account | Removed when you delete it, with your Private pages, sessions and notifications. What you wrote in shared pages stays, without your name. Copies in backups, logs and providers' systems follow their own times below |
-| Sessions | Until the session is ended or your account is deleted; expired ones may be kept until then |
+| Sessions | Until the session is ended or your account is deleted; an expired session, with its IP address and browser details, is deleted about 30 days after it expired |
 | Your acceptance of the terms | Until your account is deleted |
 | Notifications, agent activity | 90 days |
 | AI usage records | 13 months, or longer while still unbilled |
-| Sign-in codes | They stop working after 10 minutes at most |
+| Sign-in codes | They stop working after 10 minutes at most, and are deleted within two days |
+| Rate-limit records | Up to two days |
 | Server logs | Overwritten as they fill (capped in size, with no fixed time) |
 | Emails at Postmark | 45 days |
 | Email to support@ or security@ | As long as needed to answer and keep a record |
