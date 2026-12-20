@@ -85,7 +85,7 @@
 
 	# PowerSync's own administration (running SQL, deploying sync rules) is for the operator, from inside the stack,
 	# never through the site: only the sync API below is passed on.
-	@powersyncAdmin path /powersync/api/admin/* /powersync/api/sync-rules/*
+	@powersyncAdmin path /powersync/api/admin /powersync/api/admin/* /powersync/api/sync-rules /powersync/api/sync-rules/*
 	handle @powersyncAdmin {
 		respond 404
 	}

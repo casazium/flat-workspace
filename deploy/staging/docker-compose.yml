@@ -189,7 +189,9 @@ services:
     depends_on: [sync, server, powersync]
     environment:
       SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env}
-      # Caddy is the edge here, so TRUSTED_PROXIES is left unset: no proxy in front is trusted (Caddyfile).
+      # Caddy is the edge here, so by default no proxy in front is trusted (Caddyfile). Behind a load balancer, set
+      # TRUSTED_PROXIES in .env to its addresses (CIDR ranges, separated by spaces).
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-}
     ports:
       - "${HTTP_PORT:-80}:80"
       - "${HTTPS_PORT:-443}:443"

@@ -44,6 +44,20 @@ describe("positive, the site's own headers (M7 PR 6)", () => {
 });
 
 describe("negative", () => {
+  it("answers PowerSync's administration and sync-rules API with 404, before anything is passed on to it", () => {
+    const matcher = /\n\t@powersyncAdmin path ([^\n]+)\n/.exec(caddyfile)?.[1]?.split(" ") ?? [];
+    expect(matcher).toEqual(expect.arrayContaining(["/powersync/api/admin", "/powersync/api/admin/*", "/powersync/api/sync-rules", "/powersync/api/sync-rules/*"]));
+    expect(block("handle @powersyncAdmin")).toBe("\t\trespond 404");
+    // Caddy runs handle blocks before handle_path ones, whatever their order in the file; kept first anyway, as read.
+    expect(caddyfile.indexOf("\n\thandle @powersyncAdmin {")).toBeGreaterThan(0);
+    expect(caddyfile.indexOf("\n\thandle @powersyncAdmin {")).toBeLessThan(caddyfile.indexOf("\n\thandle_path /powersync/* {"));
+  });
+
+  it("trusts no forwarded address unless the deployment names its proxies", () => {
+    expect(caddyfile).toContain("trusted_proxies static {$TRUSTED_PROXIES:127.0.0.1/32}");
+    expect(caddyfile).toContain("trusted_proxies_strict");
+  });
+
   it("neither holds back nor compresses AI's streamed answers (M6)", () => {
     expect(block("handle /api/ai/inline")).toContain("flush_interval -1");
     expect(block("handle /api/ai/inline")).toContain("header_up X-Real-IP {client_ip}");
