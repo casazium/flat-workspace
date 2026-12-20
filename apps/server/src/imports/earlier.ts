@@ -10,8 +10,39 @@ import { bodyHashOf, type Earlier, type EarlierItem, type EarlierRow, type Writt
  * the same way however often it resumes.
  */
 
+/**
+ * Earlier imports' records the importer may see: their pages in the workspace section, or in the importer's own Private
+ * section. Only members import, and a member reads every workspace page, trashed ones aside (which a re-import still has
+ * to know about). Someone else's Private import with the same key is left out, as if it weren't there: its paths, row
+ * titles and columns never reach this importer's preview, and the writer leaves its records alone (`HIDDEN_ITEMS_SQL`).
+ * `p` is the record's page, `$3` the importer (null for an account that's gone: workspace pages only).
+ */
+export const VISIBLE_TO_IMPORTER = "(p.scope = 'workspace' OR p.owner_id = $3)";
+
+/** The paths among `$3` whose earlier records, under workspace `$1` and key `$2`, point at a page importer `$4` can't see. */
+export const HIDDEN_ITEMS_SQL = `SELECT i.path FROM app.import_item i JOIN app.page p ON p.id = i.page_id
+  WHERE i.workspace_id = $1 AND i.source_key = $2 AND i.path = ANY($3) AND NOT (p.scope = 'workspace' OR p.owner_id IS NOT DISTINCT FROM $4)`;
+
+/**
+ * The key an import's records are kept under (decision 0110). An import into the workspace section shares its records
+ * with every member who imports the same export there. An import into someone's Private section keeps them under a key
+ * of its own, so another member's import of an export with the same name neither sees them nor takes their place, and
+ * each keeps its own records for its next re-import. Source keys can't hold control characters (createJob), so the
+ * separator can't be typed into one.
+ */
+export function recordKey(sourceKey: string, scope: "workspace" | "private", owner: string | null): string {
+  return scope === "private" ? `${sourceKey}\u001fprivate\u001f${owner ?? ""}` : sourceKey;
+}
+
+/** The section a job's pages go to, for its records' key: its destination's, as the destination stands now. */
+export async function recordScope(db: pg.Pool | pg.ClientBase, job: { destination: "page" | "top" | "private"; parentId: string | null }): Promise<"workspace" | "private"> {
+  if (job.destination !== "page") return job.destination === "private" ? "private" : "workspace";
+  const found = await db.query<{ scope: "workspace" | "private" }>("SELECT scope FROM app.page WHERE id = $1", [job.parentId]);
+  return found.rows[0]?.scope ?? "workspace";
+}
+
 /** Everything a re-import of `sourceKey` in the workspace plans against; nothing for an export imported first now. */
-export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: string, sourceKey: string): Promise<Earlier> {
+export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: string, sourceKey: string, importer: string | null): Promise<Earlier> {
   const found = await db.query<{
     path: string;
     kind: "page" | "database";
@@ -25,8 +56,8 @@ export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: stri
     trashed: boolean;
   }>(
     `SELECT i.path, i.kind, i.page_id, i.source_hash, i.output_hash, i.body_hash, i.columns, p.parent_id, p.title, p.trashed_at IS NOT NULL AS trashed
-     FROM app.import_item i JOIN app.page p ON p.id = i.page_id WHERE i.workspace_id = $1 AND i.source_key = $2`,
-    [workspaceId, sourceKey],
+     FROM app.import_item i JOIN app.page p ON p.id = i.page_id WHERE i.workspace_id = $1 AND i.source_key = $2 AND ${VISIBLE_TO_IMPORTER}`,
+    [workspaceId, sourceKey, importer],
   );
   const items: Record<string, EarlierItem> = {};
   for (const r of found.rows) {
@@ -38,7 +69,7 @@ export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: stri
     "SELECT path, page_id, position, title, cells FROM app.import_row WHERE workspace_id = $1 AND source_key = $2 ORDER BY path, position",
     [workspaceId, sourceKey],
   );
-  for (const r of written.rows) (rows[r.path] ??= []).push({ pageId: r.page_id, position: r.position, title: r.title, cells: r.cells });
+  for (const r of written.rows) if (items[r.path] !== undefined) (rows[r.path] ??= []).push({ pageId: r.page_id, position: r.position, title: r.title, cells: r.cells });
   const pageIds = found.rows.map((r) => r.page_id);
   const parents = [...new Set([...pageIds, ...found.rows.flatMap((r) => (r.parent_id === null ? [] : [r.parent_id]))])];
   const keys = await db.query<{ parent_id: string; key: string }>(`SELECT parent_id, max(sort_key COLLATE "C") AS key FROM app.page WHERE parent_id = ANY($1) GROUP BY parent_id`, [parents]);
