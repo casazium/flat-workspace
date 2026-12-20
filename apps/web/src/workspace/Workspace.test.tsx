@@ -317,6 +317,37 @@ describe("negative", () => {
     expect(api.calls).toEqual(["signOut"]);
   });
 
+  it("asks for the beta terms before opening anything, then opens the workspace once they're accepted (decision 0107)", async () => {
+    const { api, rows } = setup([], { account: { ...ACCOUNT, termsAccepted: false } });
+    expect(await screen.findByRole("heading", { name: "Before you continue" })).toBeTruthy();
+    expect(api.workspace()).toBeNull();
+    expect(rows.made).toHaveLength(0);
+    fireEvent.click(screen.getByLabelText(/I agree to the/));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(await screen.findByRole("navigation", { name: "Pages" })).toBeTruthy();
+    expect(api.calls[0]).toMatch(/^accept terms \d{4}-\d{2}-\d{2}$/);
+    expect(api.workspace()).toBe("w_1");
+  });
+
+  it("lets someone who won't accept the terms sign out from the question, and keeps nothing of theirs on the device", async () => {
+    const local = memoryLocal();
+    local.stored.set(`fw1:u_1:${SCHEMA}:p_kept_from_before`, EMPTY);
+    const { api, rows } = setup([], { account: { ...ACCOUNT, termsAccepted: false }, local });
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(api.calls).toEqual(["signOut"]);
+    await waitFor(() => expect([...local.stored.keys()]).toEqual([]));
+    expect(rows.swept).toContain(null);
+  });
+
+  it("lets someone who won't accept the terms delete their account from the question", async () => {
+    const { api } = setup([], { account: { ...ACCOUNT, termsAccepted: false } });
+    fireEvent.click(await screen.findByRole("button", { name: "Delete your account…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete your account" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(api.calls).toEqual(["delete account", "signOut"]);
+  });
+
   it("lets an account in no workspace delete itself, then clears the device (M7 PR 4)", async () => {
     const { api } = setup([], { account: { ...ACCOUNT, workspaces: [] } });
     fireEvent.click(await screen.findByRole("button", { name: "Delete your account…" }));

@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { LegalLinks } from "../legal/LegalPage.tsx";
 import { ApiError, CODE_DIGITS, type Api, type GoogleNext, type SignInMethods } from "./api.ts";
 
 /**
@@ -156,6 +157,7 @@ export function SignIn({ api, title, intro, onSignedIn, next, returned = null, g
           {problem}
         </form>
         )}
+        <LegalLinks />
       </main>
     );
   }

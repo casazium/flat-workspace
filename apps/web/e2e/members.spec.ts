@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, networkSwitch, newContext, newEmail, newWorkspace, signIn, signInWithCode, openSidebar } from "./helpers.ts";
+import { closeContexts, networkSwitch, newContext, newEmail, newWorkspace, signIn, signInWithCode, openSidebar, join } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -108,7 +108,7 @@ test.describe("edge cases", () => {
     await ivy.goto(await inviteFrom(owner.page, "member"));
     await signInWithCode(ivy, newEmail("Ivy"));
     await ivy.getByLabel("Your name").fill("Ivy");
-    await ivy.getByRole("button", { name: "Join" }).click();
+    await join(ivy);
     await expect(ivy.getByRole("alert")).toContainText("this workspace is on Free, which allows 3 members, and it has 3");
     await signIn(browser, await inviteFrom(owner.page, "guest"), "Gus");
     await expect(membersList(owner.page)).toContainText("Gus", { timeout: 30_000 });

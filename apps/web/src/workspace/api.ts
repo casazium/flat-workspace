@@ -8,7 +8,7 @@
  */
 export type Role = "owner" | "admin" | "member" | "guest";
 export type Me = { user: { id: string; name: string }; workspace: { id: string; name: string } };
-export type Account = { user: { id: string; email: string; name: string | null }; workspaces: Array<{ id: string; name: string; role: Role }>; /** What this server can do that an earlier one couldn't (M1b PR 1); absent on an earlier one. */ features?: readonly string[] };
+export type Account = { user: { id: string; email: string; name: string | null }; workspaces: Array<{ id: string; name: string; role: Role }>; /** What this server can do that an earlier one couldn't (M1b PR 1); absent on an earlier one. */ features?: readonly string[]; /** Whether the beta terms in force are accepted (decision 0107); absent on an earlier server. */ termsAccepted?: boolean };
 export type Joined = { workspace: { id: string; name: string }; role: Role };
 /** One place the account is signed in (M7 PR 6b): when it began and ends, the browser in a few words, and whether it's this one. */
 export type SignedInSession = { id: string; startedAt: string; endsAt: string; browser: string; current: boolean };
@@ -427,7 +427,8 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     /** The invite this browser is joining, after coming back from Google. */
     pendingInvite: () => call<Joined>("GET", "/api/invites/pending"),
     startInvite: (invite: string) => call<Joined>("POST", "/api/invites/start", { invite }),
-    redeemInvite: (name?: string) => call<Joined>("POST", "/api/invites/redeem", name === undefined ? {} : { name }),
+    redeemInvite: (name?: string, terms?: string) => call<Joined>("POST", "/api/invites/redeem", { ...(terms === undefined ? {} : { terms }), ...(name === undefined ? {} : { name }) }),
+    acceptTerms: (version: string) => call<{ accepted: string }>("POST", "/api/terms/accept", { version }),
     syncToken: async () => (await scoped<{ token: string; expiresAt: string }>("POST", "/api/session/token")).token,
     /**
      * A new invite link to the workspace in use, for owners and admins (M2 PR 11a). It lets one person in, so a link

@@ -1,4 +1,5 @@
 import { AiError, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
+import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { memberAccess } from "@workspace/sync/access";
 import { startPageServer, type PageServer } from "@workspace/sync/server";
@@ -82,7 +83,7 @@ async function signedIn(role: "owner" | "admin" | "member" | "guest"): Promise<P
   await raw("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" });
   const code = /is (\d{8})/.exec(mail.sent.filter((m) => m.to === email).at(-1)!.text)![1]!;
   await raw("POST", "/api/auth/sign-in/email-otp", { email, otp: code });
-  expect((await raw("POST", "/api/invites/redeem", { name: `Person ${n}` })).statusCode).toBe(200);
+  expect((await raw("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: `Person ${n}` })).statusCode).toBe(200);
   const id = (await pool.query<{ id: string }>(`SELECT id FROM auth."user" WHERE email = $1`, [email])).rows[0]!.id;
   return { id, cookie: () => [...jar].map(([k, v]) => `${k}=${v}`).join("; "), call: (method, url, body) => raw(method, url, body, { "x-workspace-id": WS }) };
 }

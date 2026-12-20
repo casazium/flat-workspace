@@ -1,4 +1,5 @@
 import { schemaFingerprint } from "@workspace/editor";
+import { TermsGate } from "../legal/TermsGate.tsx";
 import { findBlock, RefStore } from "@workspace/editor/tiptap";
 import { localName, notSchema, ofUser, ofUserNotIn, olderUnsent, pageOfName, purgeCopies, sweepOthers, unsentOf, type LocalServices } from "../offline/local.ts";
 import type { LinkRow, MemberRow, RowTitle, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
@@ -108,6 +109,7 @@ type Load =
   | { state: "loading" }
   | { state: "signed-out" }
   | { state: "no-workspace"; email: string }
+  | { state: "terms"; email: string; userId: string }
   | { state: "failed"; message: string }
   | { state: "ready"; me: Me; role: Role; offline?: boolean };
 
@@ -414,6 +416,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       const account = await api.account();
       const chosen = choose(account.user.id, account.workspaces);
       if (!live) return;
+      // Nothing opens until the beta terms in force are accepted (decision 0107); an earlier server doesn't say.
+      if (account.termsAccepted === false) return setLoad({ state: "terms", email: account.user.email, userId: account.user.id });
       // Whoever's rows were kept are deleted by the sweep below unless this is them, whose queue then drains.
       local?.keepRows(null);
       // So are other people's page copies, M1's included, except those holding edits not yet saved (M2 PR 13d).
@@ -898,6 +902,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         setRows(null);
         if (local !== undefined) await purgeCopies(local, ofUser(load.me.user.id));
       }
+      // Asked for the terms and declined (decision 0107): nothing opened, but what this device kept from earlier visits
+      // goes as at any sign-out; their rows go with the sweep below.
+      if (load.state === "terms" && local !== undefined) await purgeCopies(local, ofUser(load.userId));
     } catch (e) {
       if (!accountGone) throw e;
       setRows(null);
@@ -940,6 +947,22 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           setAttempt((n) => n + 1);
         }}
       />
+    );
+  }
+  if (load.state === "terms") {
+    return (
+      <TermsGate
+        email={load.email}
+        accept={(version) => api.acceptTerms(version)}
+        accepted={() => {
+          setLoad({ state: "loading" });
+          setAttempt((n) => n + 1);
+        }}
+        signOut={signOut}
+      >
+        {/* Someone who won't accept can still delete their account (decision 0107). */}
+        {deleteAccount}
+      </TermsGate>
     );
   }
   if (load.state === "no-workspace") {
