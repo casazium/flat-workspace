@@ -69,7 +69,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
   /** A row being dragged by its handle, and where it would go. */
   const [drag, setDrag] = useState<{ id: string; index: number } | null>(null);
 
-  const titleWidth = useNarrow() ? PHONE_TITLE_WIDTH : TITLE_WIDTH;
+  const narrow = useNarrow();
+  const titleWidth = narrow ? PHONE_TITLE_WIDTH : TITLE_WIDTH;
   const all = data.properties.filter((p) => p.property.deletedAt === null).map((p) => p.property);
   const live = all.filter((p) => !hidden.includes(p.id));
   const gone = data.properties.filter((p) => p.property.deletedAt !== null).map((p) => p.property);
@@ -314,7 +315,9 @@ export function DatabaseTable(props: DatabaseTableProps) {
                       <button type="button" className="link open" aria-label={`Open ${rowTitle(row)}`} onClick={() => openRow(row.id)}>
                         Open
                       </button>
-                      {editable ? (
+                      {/* On a phone the names' column is narrow, and Open and × at a finger's 44 px each would leave the name
+                          a letter: × goes, and the row's own page, behind Open, has Move to trash. */}
+                      {editable && !narrow ? (
                         <button type="button" className="link" aria-label={`Move ${rowTitle(row)} to the trash`} onClick={() => run(() => trashRow(row.id))}>
                           ×
                         </button>

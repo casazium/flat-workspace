@@ -155,7 +155,44 @@ test.describe("negative", () => {
   });
 });
 
+test.describe("positive, a table's names", () => {
+  test("an editor's row shows its name beside Open, with no × to crowd it", async ({ browser }) => {
+    const { invite } = newWorkspace();
+    const { page } = await signIn(browser, invite, "Ada");
+    await titledPage(page, "Plan");
+    await tableWithStatus(page);
+    const name = grid(page).getByRole("rowheader").locator(".row-title");
+    await expect(name).toHaveText("First");
+    // 10 px when × was there too: "First" showed as its first letter.
+    expect((await box(name)).width).toBeGreaterThanOrEqual(40);
+    await expect(grid(page).getByRole("button", { name: "Open First" })).toBeVisible();
+    await expect(grid(page).getByRole("button", { name: /to the trash/ })).toHaveCount(0);
+  });
+});
+
 test.describe("edge cases", () => {
+  test("a page list longer than the screen scrolls in the drawer down to its last links", async ({ browser }) => {
+    const { invite } = newWorkspace();
+    const { page } = await signIn(browser, invite, "Ada");
+    await newPage(page);
+    // A short screen, for a list longer than it without making dozens of pages.
+    await page.setViewportSize({ width: 375, height: 480 });
+    const nav = await openSidebar(page);
+    await expect.poll(async () => (await box(nav)).x).toBe(0);
+    expect(await nav.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
+    const signOut = nav.getByRole("button", { name: "Sign out" });
+    await signOut.waitFor();
+    // Swiped to the end, as a finger would; again while the list may still be growing.
+    await expect(async () => {
+      await nav.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
+      const { x, y, width: w, height: h } = await box(signOut);
+      expect(y).toBeGreaterThanOrEqual(0);
+      expect(y + h).toBeLessThanOrEqual(page.viewportSize()!.height);
+      // Not under anything: a tap there reaches it.
+      expect(await page.evaluate(([cx, cy]) => document.elementFromPoint(cx!, cy!)?.textContent?.trim(), [x + w / 2, y + h / 2])).toBe("Sign out");
+    }).toPass({ timeout: 15_000 });
+  });
+
   test("what a finger touches is at least 44 px tall", async ({ browser }) => {
     const { invite } = newWorkspace();
     const { page } = await signIn(browser, invite, "Ada");
