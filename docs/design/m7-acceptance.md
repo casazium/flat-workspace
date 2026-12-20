@@ -40,11 +40,11 @@ Each acceptance item from [the M7 plan](m7-beta.md), with the tests that show it
 
 ## Deleting a workspace and an account
 
-- **Every table purged:** `apps/server/src/deletion/deletion.test.ts:410` every table is purged with its workspace, through a parent, or named with a reason, so a new table without its purge fails; `:183` a workspace deleted over 30 days ago is purged with everything under it.
-- **At once, and with Stripe:** `apps/server/src/deletion/deletion.test.ts:124` memberships are removed with the reason, invites and tokens go, devices are told; `apps/server/src/deletion/route.test.ts:96` a paying workspace's subscription ends now, with unbilled AI on a final invoice.
-- **The last-owner rule:** `apps/server/src/deletion/deletion.test.ts:339` the only owner of a workspace others are in, guests included, is refused; `:448` a workspace whose only member is its owner is deleted with the account; `apps/server/src/deletion/route.test.ts:188` through the route.
-- **Links passed on:** `apps/server/src/deletion/deletion.test.ts:206` links pass to the longest-standing owner, and what the account wrote stays without it; `:245` to an admin where there is no owner; `:527` never to a removed co-owner or a guest.
-- **The undo:** `apps/server/src/deletion/deletion.test.ts:159` only the deletion's memberships come back; `apps/server/src/deletion/route.test.ts:135` the operator undoes it, members back on Free, the subscription still ended.
+- **Every table purged:** `apps/server/src/deletion/deletion.test.ts:417` every table is purged with its workspace, through a parent, or named with a reason, so a new table without its purge fails; `:187` a workspace deleted over 30 days ago is purged with everything under it.
+- **At once, and with Stripe:** `apps/server/src/deletion/deletion.test.ts:128` memberships are removed with the reason, invites and tokens go, devices are told; `apps/server/src/deletion/route.test.ts:96` a paying workspace's subscription ends now, with unbilled AI on a final invoice.
+- **The last-owner rule:** `apps/server/src/deletion/deletion.test.ts:346` the only owner of a workspace others are in, guests included, is refused; `:455` a workspace whose only member is its owner is deleted with the account; `apps/server/src/deletion/route.test.ts:188` through the route.
+- **Links passed on:** `apps/server/src/deletion/deletion.test.ts:210` links pass to the longest-standing owner, and what the account wrote stays without it; `:252` to an admin where there is no owner; `:534` never to a removed co-owner or a guest.
+- **The undo:** `apps/server/src/deletion/deletion.test.ts:163` only the deletion's memberships come back; `apps/server/src/deletion/route.test.ts:135` the operator undoes it, members back on Free, the subscription still ended.
 - **A recent sign-in:** `apps/server/src/deletion/route.test.ts:174` deleting an account asks for a fresh sign-in, deleting nothing meanwhile; `:258` a sign-in exactly 10 minutes old is taken, one a moment older isn't.
 
 ## Backups and restore
