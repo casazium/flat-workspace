@@ -158,16 +158,17 @@ export async function startPageServer(options: ServerOptions) {
 
   const states = new WeakMap<Document, PageState>();
   const presenceOwner = new WeakMap<Connection<Context>, number>();
-  // Which connection holds each Yjs client id on a page, so no connection can take an id another one holds: with
-  // another's id it would be sent that person's presence (a guest, another guest's) and could replace or remove it.
-  const presenceClaims = new WeakMap<object, Map<number, Connection<Context>>>();
-  /** Claims `clientId` on the connection's page for it; false if another connection still open there holds it. */
-  function claimClient(connection: Connection<Context>, clientId: number): boolean {
-    let claims = presenceClaims.get(connection.document);
-    if (claims === undefined) presenceClaims.set(connection.document, (claims = new Map()));
+  // Whose each Yjs client id on a page is, for as long as the page is loaded, so nobody can take another person's id:
+  // with it they would be sent that person's presence (a guest, another guest's) and could replace or remove it. The id
+  // stays theirs while they reconnect, so any of their own connections may take it up again, and nobody else's.
+  const presenceClaims = new WeakMap<object, Map<number, string>>();
+  /** Claims `clientId` on the page for `userId`; false if it is someone else's. */
+  function claimClient(document: object, userId: string, clientId: number): boolean {
+    let claims = presenceClaims.get(document);
+    if (claims === undefined) presenceClaims.set(document, (claims = new Map()));
     const holder = claims.get(clientId);
-    if (holder !== undefined && holder !== connection && connection.document.hasConnection(holder)) return false;
-    claims.set(clientId, connection);
+    if (holder !== undefined && holder !== userId) return false;
+    claims.set(clientId, userId);
     return true;
   }
   const byName = new Map<string, PageState>();
@@ -718,9 +719,9 @@ export async function startPageServer(options: ServerOptions) {
       for (const [clientId, state] of states) {
         const own = presenceOwner.get(connection) ?? clientId;
         if (!presenceOwner.has(connection)) {
-          // An id another open connection holds is refused, with everything else in the message; the connection may
-          // publish later with one of its own.
-          if (!claimClient(connection, own)) {
+          // Someone else's id is refused, with everything else in the message; the connection may publish later with
+          // one of its own.
+          if (!claimClient(connection.document, context.userId, own)) {
             states.clear();
             removedClients.clear();
             return;

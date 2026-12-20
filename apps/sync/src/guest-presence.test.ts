@@ -215,6 +215,43 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("keeps a client's id its person's while they're away, so another can't take it and they can take it up again", async () => {
+    const contexts = new Map<string, { clientId?: number }>();
+    server = await startPageServer({
+      address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: () => "edit", isGuest: memberIsGuest(pool), retryBaseMs: 5, listenRetryMs: 50,
+      extensions: [{ connected: async ({ context }) => void contexts.set(context.userId, context) }],
+    });
+    const page = await newPage(pool);
+    const [max, gil, gwen] = await people("member", "guest", "guest");
+    const m = open(max!, page);
+    const away = new PageSocket(server.url);
+    sockets.push(away);
+    const g = away.open(page, token(gwen!));
+    await opened(m, g);
+    at(g, 2);
+    await until(() => cursorOf(m, g) === 2, "the member sees gwen");
+    // Gwen's connection goes, and while she's away Gil connects with a document whose Yjs client id is hers.
+    away.destroy();
+    await until(() => cursorOf(m, g) === undefined, "gwen's presence is gone");
+    const borrowed = new Y.Doc();
+    borrowed.clientID = g.doc.clientID;
+    const thief = new PageSocket(server.url);
+    sockets.push(thief);
+    const g1 = thief.open(page, token(gil!), borrowed);
+    await opened(g1);
+    for (let i = 0; i < 20; i++) at(g1, 9);
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(contexts.get(gil!)?.clientId).toBeUndefined();
+    // Gwen comes back on a new connection, Gil still there, and takes her id up again.
+    const back = new PageSocket(server.url);
+    sockets.push(back);
+    const g2 = back.open(page, token(gwen!), g.doc);
+    await opened(g2);
+    at(g2, 5);
+    await until(() => contexts.get(gwen!)?.clientId === g.doc.clientID, "gwen holds her id again");
+    expect(contexts.get(gil!)?.clientId).toBeUndefined();
+  });
+
   it("lets a client that reconnects publish again under its own id", async () => {
     await start();
     const page = await newPage(pool);
@@ -233,7 +270,6 @@ describe("edge cases", () => {
     at(g, 5);
     await until(() => cursorOf(m, g) === 5, "the member sees gwen again, under the same id");
   });
-
 
   it("follows a role change at the next notice: a member made a guest stops seeing guests, a guest made a member starts", async () => {
     await start();
