@@ -23,11 +23,11 @@ CHECK_URL=https://staging.example.com pnpm --filter @workspace/web e2e:check
 
 ```bash
 cd deploy/staging
-cp .env.example .env    # set SITE_ADDRESS and PUBLIC_URL to the name; fill the seven secrets with: openssl rand -hex 32
+cp .env.example .env    # set SITE_ADDRESS and PUBLIC_URL to the name; fill the eight secrets with: openssl rand -hex 32
 docker compose up -d --build --wait
 ```
 
-Caddy gets a Let's Encrypt certificate for the name on first start. Both services run the migrations on start; the runner takes a lock, so they don't race. `powersync-setup` runs them too, then gives PowerSync's replication role its login and makes PowerSync's storage database. PowerSync starts only once that has finished. To change a PowerSync password, change it in `.env` and run `docker compose up -d --wait` again.
+Caddy gets a Let's Encrypt certificate for the name on first start. `db-setup` runs the migrations, then makes the role the server and sync connect as ([decision 0109](../../docs/decisions/0109-a-runtime-role-for-the-services.md)); they start only once it has finished. `powersync-setup` runs the migrations too (the runner takes a lock, so the two don't race), then gives PowerSync's replication role its login and makes PowerSync's storage database. PowerSync starts only once that has finished. To change `APP_RUNTIME_PASSWORD` or a PowerSync password, change it in `.env` and run `docker compose up -d --wait` again.
 
 Postgres runs with logical replication on. The first update to this version restarts it.
 
@@ -68,6 +68,8 @@ docker compose exec server node apps/server/src/admin/bin.ts revoke <invite-id>
 git pull && docker compose up -d --build --wait
 ```
 
+Updating past decision 0109 needs `APP_RUNTIME_PASSWORD` in `.env` first (`openssl rand -hex 32`): the server and sync now connect as their own role, which the setup makes, and `docker compose` refuses to start without it.
+
 Updating past M7 PR 6f needs `POWERSYNC_TOKEN_SECRET` in `.env` first (`openssl rand -hex 32`): `docker compose` refuses to start without it. Every service restarts together, so tokens signed before the update are refused at once and the apps fetch new ones; a read-only link left open asks for one on its next reconnect ([decision 0096](../../docs/decisions/0096-token-keys-and-grant-types.md)).
 
 Updating past M7 PR 6c adds the `clamav` service, which needs about 1 GB more memory: a 4 GB VM should grow to 6 GB first. `git pull` brings the compose file that has it; without `CLAMD_ADDRESS` the server refuses to start unless `MALWARE_SCAN=off`. Files stored before the update are checked by the nightly rescan over its first nights.
@@ -78,7 +80,7 @@ A host first set up in M1, where partners joined by invite link without an accou
 
 1. **Before updating,** ask partners to open the app online once, so edits they made offline reach the server. Accounts have new ids, so a device's M1 copies can't send anything after the switch: the first sign-in with an account deletes them.
 2. **Set up sign-in** as [sign-in.md](../sign-in.md) says, Postmark or Google or both. Without one, nobody can sign in after the update.
-3. **Update** as above. The server applies the migrations as it starts:
+3. **Update** as above. `db-setup` applies the migrations before the server starts:
    - 0011 copies M1's members into `legacy_member`, which keeps their names for mentions.
    - 0012 drops M1's members, sessions and invites.
 

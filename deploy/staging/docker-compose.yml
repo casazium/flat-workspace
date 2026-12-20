@@ -43,8 +43,15 @@ services:
   sync:
     <<: *app
     command: ["node", "apps/sync/src/bin.ts"]
+    # After db-setup has migrated and given the services' role its rights (packages/db/src/runtime.ts).
+    depends_on:
+      postgres: { condition: service_healthy }
+      db-setup: { condition: service_completed_successfully }
     environment:
-      DATABASE_URL: postgres://app:${POSTGRES_PASSWORD}@postgres:5432/app
+      # The services' own role: it reads and writes the tables, and can't change them or run anything on the database
+      # server (decision 0109). db-setup migrates, as the owner, so neither service does.
+      DATABASE_URL: postgres://app_runtime:${APP_RUNTIME_PASSWORD}@postgres:5432/app
+      SYNC_MIGRATE: "false"
       TOKEN_SECRET: ${TOKEN_SECRET:?set TOKEN_SECRET in .env}
       SYNC_HOST: 0.0.0.0
       SYNC_PORT: "4322"
@@ -57,8 +64,11 @@ services:
     depends_on:
       postgres: { condition: service_healthy }
       clamav: { condition: service_started }
+      db-setup: { condition: service_completed_successfully }
     environment:
-      DATABASE_URL: postgres://app:${POSTGRES_PASSWORD}@postgres:5432/app
+      # The services' own role (decision 0109); db-setup migrates, as the owner.
+      DATABASE_URL: postgres://app_runtime:${APP_RUNTIME_PASSWORD}@postgres:5432/app
+      SERVER_MIGRATE: "false"
       TOKEN_SECRET: ${TOKEN_SECRET}
       # Signs only PowerSync's tokens; PowerSync holds it and nothing else does (decision 0096).
       POWERSYNC_TOKEN_SECRET: ${POWERSYNC_TOKEN_SECRET:?set POWERSYNC_TOKEN_SECRET in .env}
@@ -137,6 +147,17 @@ services:
       # Reloading signatures holds new scans briefly rather than keeping two copies in memory.
       CLAMD_CONF_ConcurrentDatabaseReload: "no"
     volumes: [clamav_signatures:/var/lib/clamav]
+
+  # Readies the database for the services, once per start (decision 0109): migrates, as the owner, then makes the role
+  # the server and sync connect as and gives it its rights (packages/db/src/runtime.ts). Every step can run again. Its
+  # own step, so a problem readying PowerSync can't keep the rest of the app from starting.
+  db-setup:
+    <<: *app
+    restart: "no"
+    command: ["node", "packages/db/src/bin.ts", "runtime"]
+    environment:
+      DATABASE_URL: postgres://app:${POSTGRES_PASSWORD}@postgres:5432/app
+      APP_RUNTIME_PASSWORD: ${APP_RUNTIME_PASSWORD:?set APP_RUNTIME_PASSWORD in .env}
 
   # Readies the database for PowerSync, once per start: migrates, gives powersync_role its login and makes PowerSync's
   # storage role and database (packages/db/src/powersync.ts). Every step can run again.

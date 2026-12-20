@@ -60,7 +60,7 @@ export async function backupProblems(db: Pick<pg.ClientBase, "query">, now: Date
     const bytes = Number(rows[0]!.bytes);
     if (bytes > walLimitBytes) problems.push({ key: "wal:large", text: `The write-ahead log is ${gb(bytes)}, over ${gb(walLimitBytes)}: Postgres stops when its disk fills.` });
   } catch (error) {
-    // pg_ls_waldir needs a superuser or pg_monitor; the deployment's role is the image's superuser (POSTGRES_USER).
+    // pg_ls_waldir needs a superuser, pg_monitor, or its own grant, which db-setup gives the services' role (decision 0109).
     problems.push({ key: "wal:unreadable", text: `The write-ahead log's size can't be read: ${(error as Error).message}` });
   }
   const { rows: runs } = await db.query<{ kind: string; ok: boolean; finished_at: Date; detail: string }>(
