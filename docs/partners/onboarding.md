@@ -17,7 +17,7 @@ For us and for the partner's owner: from an empty server to a team working in it
 ## 2. The owner joins and invites the team
 
 1. The owner opens the link, signs in with a code sent to their email (or with Google), and joins as owner.
-2. On **Members**, the owner makes invite links: **member** for the team, **guest** for people outside it, who see only the pages shared with them. Each link lets one person in and expires after a while; make one per person. Owners and admins can remove members and guests, which takes effect at once.
+2. On **Members**, the owner makes invite links: **member** for the team, **guest** for people outside it, who see only the pages shared with them. Each link lets one person in and expires after a while; make one per person. Owners and admins can remove members and guests; their open pages close within seconds ([what removing access can't do](../security.md#what-removing-access-cant-do)).
 3. Team has no member cap; past 100 members we'll talk about fair use. Guests are never counted.
 
 ## 3. Bring their work over
@@ -27,7 +27,7 @@ Our importer reads open formats: **Markdown** (with front matter), **CSV** and *
 1. **Check first, with nothing uploaded:** the [import check](../demos/import-check.md) at `/check/` reads their export in the browser and says what carries over exactly, what changes and what doesn't come over. Nothing leaves their computer. They can send us the report. It reads up to 200 MB and leaves out images and files, so a larger export is only partly checked.
 2. **Import:** a member chooses **Import** in the sidebar, drops the export, and reads the same report. For each CSV it shows the type each column was read as, with a few cells; they can choose another reading before starting. They choose where it goes and start. It runs on the server, can be left and come back to, and its result links what it made.
 3. **Databases:** a CSV becomes a database, one row a line, its columns properties. So does a folder of pages with the same front matter, one row a page. Relations, rollups and formulas don't travel in CSV: they rebuild those in the database afterwards.
-4. **Importing again** later (a second export from the same source) updates what changed there and never overwrites what someone changed here since: the preview says which pages are which.
+4. **Importing again** later (a second export from the same source) updates what changed there and is designed not to overwrite what someone changed here since: the preview says which pages are which.
 5. **Limits:** an export is at most 500 MB and 5,000 files. The uploaded export counts against storage only while the import runs; the images and files it brings in count after, as any upload does. Team holds 250 GB.
 
 ## 4. Slack and AI (the owner, when they want them)
@@ -39,16 +39,16 @@ Our importer reads open formats: **Markdown** (with front matter), **CSV** and *
 ## 5. What's comped, and after
 
 - **Team, free for 12 months** from the day the workspace is made, with every Team limit: no member cap (fair use to 100), 250 GB, a year of page history.
-- **Two weeks before the comp ends,** owners get an email. On the day, the workspace moves to Free unless an owner has bought a plan: nothing is deleted, but Free allows 3 members (nobody is removed; nobody new can join above it), 2 GB of files (nothing deleted; no new uploads above it) and 7 days of history (older versions are kept 90 more days, with a notice before they go). Managed AI stops on Free; their own key still works.
+- **Two weeks before the comp ends,** owners get an email. On the day, the workspace moves to Free unless an owner has bought a plan: no pages, files or members are removed, but Free allows 3 members (nobody is removed; nobody new can join above it), 2 GB of files (nothing deleted; no new uploads above it) and 7 days of history (versions older than that are kept 90 more days, with a notice, then deleted). Managed AI stops on Free; their own key still works.
 - **Buying:** an owner chooses **Billing** in the sidebar, then a plan, and pays on Stripe's page. They can buy any time during the comp; the comp ends when they do. Changing or cancelling is on Stripe's page too.
 
 ## 6. Leaving
 
 - **Today:** any page can be read out as Markdown through a connected AI tool, and a database's rows through the same tools. That's per page, not the whole workspace.
-- **Planned before the beta:** a whole-workspace export to Markdown and CSV that our own importer reads back.
-- **Deleting:** an owner deletes the workspace at the bottom of **Billing**, after typing its name. Everyone loses it at once; it's purged after 30 days, and backups age out within 35 days more. Each person can delete their own account under **This device**; it asks for a new sign-in code first unless they signed in within the last 10 minutes.
+- **Planned, not yet available:** a whole-workspace export to Markdown and CSV that our own importer reads back.
+- **Deleting:** an owner deletes the workspace at the bottom of **Billing**, after typing its name. Everyone loses it at once; it's purged after 30 days, and is designed to leave our backups within about 35 days more. Copies already sent by email or Slack, or kept on people's devices, aren't covered. Each person can delete their own account under **This device**; it asks for a new sign-in code first unless they signed in within the last 10 minutes.
 
 ## Who to talk to
 
 - **Anything about Decklepad:** support@decklepad.com.
-- **A security problem:** security@decklepad.com. We answer within 2 business days ([the security overview](security-overview.md)).
+- **A security problem:** security@decklepad.com. We aim to reply within 2 business days ([the security overview](security-overview.md)).
