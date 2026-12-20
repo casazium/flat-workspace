@@ -25,7 +25,13 @@ export const formatOf = (path: string): Format | null => {
   return null;
 };
 
-/** `bytes` is empty and `read` false for an attachment counted by size only; `size` is the file's size either way. */
+/** The most a page or table of each format may be; past it the file is dropped, so it needn't be read at all. */
+export const formatBytes = (format: Format): number => (format === "markdown" ? LIMITS.markdownBytes : format === "html" ? LIMITS.htmlBytes : LIMITS.csvBytes);
+
+/**
+ * `bytes` is empty and `read` false for a file counted by size only: an attachment, or a page or table over its format's
+ * limit, which a host needn't read (gather.ts). `size` is the file's size either way.
+ */
 type Entry = { raw: string; path: string; idParts: string[]; bytes: Uint8Array; size: number; read: boolean; format: Format | null; hash: string };
 const sizeOf = (file: InputFile): number => (file.bytes === undefined ? file.size : file.bytes.length);
 const NOT_READ = new Uint8Array(0);
@@ -66,8 +72,9 @@ function admit(input: ImportInput, report: Reporter[], totalBytes: number): Entr
       continue;
     }
     const size = sizeOf(file);
-    // A page or table the host didn't read is one it stopped reading at its size limit.
-    if (entries.length >= LIMITS.files || total + size > totalBytes || (file.bytes === undefined && format !== null)) {
+    // A page or table the host didn't read is one it stopped reading at its size limit, unless it's over its format's
+    // limit, which is dropped below just as if it had been read.
+    if (entries.length >= LIMITS.files || total + size > totalBytes || (file.bytes === undefined && format !== null && size <= formatBytes(format))) {
       fileReport(normal.path).add("file", "skipped", { reason: because("import-too-large") });
       continue;
     }
@@ -95,7 +102,7 @@ function admit(input: ImportInput, report: Reporter[], totalBytes: number): Entr
 
 function fallbackPage(entry: Entry, cause: Reason, keepSource = true): ParsedFile | null {
   const report = new Reporter(entry.path);
-  if (!keepSource || entry.bytes.length > LIMITS.fallbackBytes) {
+  if (!keepSource || entry.size > LIMITS.fallbackBytes) {
     report.add("file", "skipped", { reason: because("file-dropped", { cause: cause.text }) });
     return { kind: "page", path: entry.path, title: clean(stem(entry.path)), properties: Object.create(null), blocks: [], report: report.toItems() };
   }
@@ -104,13 +111,8 @@ function fallbackPage(entry: Entry, cause: Reason, keepSource = true): ParsedFil
   return { kind: "page", path: entry.path, title: clean(stem(entry.path)), properties: Object.create(null), blocks, report: report.toItems() };
 }
 
-const overLimit = (entry: Entry): Reason | null => {
-  const size = entry.bytes.length;
-  if (entry.format === "markdown" && size > LIMITS.markdownBytes) return because("file-too-large", { bytes: LIMITS.markdownBytes });
-  if (entry.format === "html" && size > LIMITS.htmlBytes) return because("file-too-large", { bytes: LIMITS.htmlBytes });
-  if (entry.format === "csv" && size > LIMITS.csvBytes) return because("file-too-large", { bytes: LIMITS.csvBytes });
-  return null;
-};
+const overLimit = (entry: Entry): Reason | null =>
+  entry.format !== null && entry.size > formatBytes(entry.format) ? because("file-too-large", { bytes: formatBytes(entry.format) }) : null;
 
 type ParseSettings = { workers: number; outputBytes: number; onParse: ((path: string) => void) | undefined; pool: { deadlineMs?: number; memoryMb?: number } };
 

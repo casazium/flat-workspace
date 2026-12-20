@@ -226,5 +226,22 @@ describe("import", () => {
       const csv = await importFiles([{ path: "h.csv", bytes: new Uint8Array(LIMITS.csvBytes + 1).fill(97) }]);
       expect(csv.report.items.find((i) => i.construct === "file")).toMatchObject({ outcome: "skipped" });
     }, 30_000);
+
+    it("drops a page or table over its format's limit the same whether it was read or passed on by size", async () => {
+      for (const [path, limit] of [["h.html", LIMITS.htmlBytes], ["h.csv", LIMITS.csvBytes], ["h.md", LIMITS.markdownBytes]] as const) {
+        const unread = await importFiles([{ path, size: limit + 1 }]);
+        const read = await importFiles([{ path, bytes: new Uint8Array(limit + 1).fill(97) }]);
+        const fileItem = (r: typeof read) => r.report.items.find((i) => i.construct === "file");
+        expect(fileItem(unread), path).toMatchObject({ outcome: "skipped" });
+        expect({ ...fileItem(unread) }, path).toEqual({ ...fileItem(read) });
+        expect(unread.pages.map((p) => p.title), path).toEqual(read.pages.map((p) => p.title));
+      }
+    }, 60_000);
+
+    it("still counts a page or table within its limit that wasn't read as too large for the import", async () => {
+      const b = await importFiles([{ path: "a.md", size: LIMITS.markdownBytes }]);
+      expect(b.report.items.find((i) => i.construct === "file")).toMatchObject({ outcome: "skipped", reason: expect.stringMatching(/too large/i) });
+      expect(b.pages).toEqual([]);
+    });
   });
 });

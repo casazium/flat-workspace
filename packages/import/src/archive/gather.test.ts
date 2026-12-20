@@ -70,6 +70,32 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("never reads a page or table over its format's limit, from a ZIP or loose, and passes it on by size", async () => {
+    const zero = new Uint8Array(LIMITS.csvBytes + 1);
+    const zip = new Blob([writeZip([{ name: "x/big.csv", data: zero }, { name: "x/a.md", data: "# A" }])]);
+    expect(zip.size).toBeLessThan(MB);
+    const opened = await openDrop([{ path: "export.zip", file: zip }]);
+    const read: string[] = [];
+    const g = await gather(opened.files, PROFILES.node, { onRead: (path) => read.push(path) });
+    expect(shape(g)).toEqual([
+      ["a.md", "read 3"],
+      ["big.csv", `unread ${LIMITS.csvBytes + 1}`],
+    ]);
+    expect(read).toEqual(["a.md"]);
+    const loose = await gather([neverRead("p.md", LIMITS.markdownBytes + 1), neverRead("p.html", LIMITS.htmlBytes + 1)], browser);
+    expect(shape(loose)).toEqual([
+      ["p.html", `unread ${LIMITS.htmlBytes + 1}`],
+      ["p.md", `unread ${LIMITS.markdownBytes + 1}`],
+    ]);
+  });
+
+  it("asks for no more than a page's format allows, so an entry that grows past it is refused", async () => {
+    const limits: number[] = [];
+    const lying: SourceFile = { path: "a.md", size: 10, read: async (limit) => (limits.push(limit), new Uint8Array(10)) };
+    await gather([lying], PROFILES.node);
+    expect(limits).toEqual([LIMITS.markdownBytes]);
+  });
+
   it("refuses what a read refuses, naming the file, and keeps going", async () => {
     const broken: SourceFile = { path: "bad.md", size: 3, read: () => Promise.reject(new ArchiveError(because("archive-encrypted"))) };
     const odd: SourceFile = { path: "odd.md", size: 3, read: () => Promise.reject(new Error("disk went away")) };
