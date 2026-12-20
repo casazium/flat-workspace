@@ -4,7 +4,7 @@ name: CI
 # - pull requests are tested, and main isn't again after a merge: PRs merge one at a time onto an up-to-date main, so
 #   the PR's run already tested the same tree. The weekly run tests main in full, from a clean cache;
 # - a newer push to a pull request cancels its older run;
-# - changes to docs alone run only the secrets scan: every job still reports, skipped, so main's branch protection can
+# - changes to docs alone run only the secrets scan and the job that decides: every job still reports, skipped, so main's branch protection can
 #   require them all (decision 0106);
 # - turbo replays the tests of packages whose inputs, and their dependencies', haven't changed (turbo.json);
 # - the formula suite and the editor spike's browser benchmarks run only when something they depend on changed.
@@ -23,7 +23,8 @@ permissions:
 
 jobs:
   # Whether anything but docs changed. Markdown outside fixtures is docs; the Markdown under fixtures is what the import
-  # tests read. The jobs that need it are skipped when only docs changed, and a skipped job counts as passed.
+  # tests read. The jobs that need it are skipped when only docs changed, and a skipped job counts as passed. If this job
+  # fails, they run anyway rather than skip: a broken decision tests everything, never nothing.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -46,7 +47,7 @@ jobs:
 
   check:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -128,7 +129,7 @@ jobs:
 
   dependencies:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -138,7 +139,7 @@ jobs:
 
   images:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -192,7 +193,7 @@ jobs:
   # from the official image's newest build), back up to a folder and restore from it.
   backups:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -209,7 +210,7 @@ jobs:
   # alone, in chunks, gzipped and zipped; a file at the upload limit passed; one past clamd's limit refused.
   scanner:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     services:
@@ -243,7 +244,7 @@ jobs:
 
   formula:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # The suite takes about 19 minutes on a hosted runner, most of it in the fuel-table benchmarks, so it runs only when
     # something it depends on changed, weekly, or by hand. Its typecheck runs in the check job either way.
@@ -276,7 +277,7 @@ jobs:
 
   e2e:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     # The web suite alone took about 16 of the old 20 minutes, before the editor benchmarks or a retry.
     timeout-minutes: 40
@@ -359,7 +360,7 @@ jobs:
   # "-phone" projects in apps/web/playwright.config.ts). A job of its own, beside the desktop's, so CI takes no longer.
   e2e-phone:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
