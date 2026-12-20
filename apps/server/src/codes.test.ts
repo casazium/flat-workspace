@@ -4,8 +4,10 @@ import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.ts";
-import { clientKey, codeCipher, GUESSES_PER_ADDRESS, GUESSES_PER_CLIENT, MAILS_PER_ADDRESS, MAILS_PER_ADDRESS_IN_ALL, REQUESTS_PER_CLIENT } from "./codes.ts";
+import { clientKey, codeCipher, GUESSES_PER_ADDRESS, INVITEES_PER_CLIENT, GUESSES_PER_CLIENT, MAILS_PER_ADDRESS, MAILS_PER_ADDRESS_IN_ALL, REQUESTS_PER_CLIENT } from "./codes.ts";
+import { createInvite } from "./invites.ts";
 import { memoryTransport } from "./mail.ts";
+import { ensureWorkspaceOn } from "./plans/testing.ts";
 
 /**
  * Sign-in codes (M7 PR 6e; docs/design/m7-6e-codes.md; decision 0095): a live code sent again rather than replaced,
@@ -42,6 +44,19 @@ async function call(ip: string, path: string, body: object): Promise<LightMyRequ
   return app.inject({ method: "POST", url: `/api/auth${path}`, headers: { "x-real-ip": ip, origin: ORIGIN }, payload: body });
 }
 const ask = (ip: string, email: string) => call(ip, "/email-otp/send-verification-otp", { email, type: "sign-in" });
+/** The cookie of an invite being redeemed, opened from `ip`. */
+async function inviteFrom(ip: string): Promise<string> {
+  await ensureWorkspaceOn(pool, "w_codes", "Codes");
+  const { secret } = await createInvite(pool, "w_codes", { role: "member" });
+  const res = await app.inject({ method: "POST", url: "/api/invites/start", headers: { "x-real-ip": ip, origin: ORIGIN }, payload: { invite: secret } });
+  expect(res.statusCode).toBe(200);
+  return (res.cookies as Array<{ name: string; value: string }>).map((c) => `${c.name}=${encodeURIComponent(c.value)}`).join("; ");
+}
+/** A code request from `ip` with an invite being redeemed. */
+const askInvited = (ip: string, cookie: string, email: string) =>
+  app.inject({ method: "POST", url: "/api/auth/email-otp/send-verification-otp", headers: { "x-real-ip": ip, origin: ORIGIN, cookie }, payload: { email, type: "sign-in" } });
+/** `count` new addresses no account has. */
+const strangers = (count: number) => Array.from({ length: count }, () => `new${++n}@example.test`);
 const tryCode = (ip: string, email: string, otp: string) => call(ip, "/sign-in/email-otp", { email, otp });
 const mails = (email: string) => mail.sent.filter((m) => m.to === email.toLowerCase());
 const lastCode = (email: string) => /is (\d{8})/.exec(mails(email).at(-1)?.text ?? "")?.[1] ?? "";
@@ -144,7 +159,42 @@ describe("positive", () => {
   });
 });
 
+describe("positive, people joining by invite", () => {
+  it(`mails codes to ${INVITEES_PER_CLIENT} new addresses an hour from one client holding an invite, then mails a new one nothing, answering alike`, async () => {
+    const net = nextNet();
+    const cookie = await inviteFrom(`${net}::1`);
+    const emails = strangers(INVITEES_PER_CLIENT + 1);
+    // Each from its own /64, which Better Auth's own limit counts apart, inside one /48, which ours counts as one.
+    for (const [i, email] of emails.entries()) expect((await askInvited(`${net}:${i + 1}::1`, cookie, email)).statusCode).toBe(200);
+    expect(emails.slice(0, -1).every((e) => mails(e).length === 1)).toBe(true);
+    expect(mails(emails.at(-1)!)).toEqual([]);
+    // One mailed already this hour is mailed again; another client with an invite mails a new address.
+    expect((await askInvited(`${net}:ff::1`, cookie, emails[0]!)).statusCode).toBe(200);
+    expect(mails(emails[0]!)).toHaveLength(2);
+    const other = nextNet();
+    const fresh = strangers(1)[0]!;
+    expect((await askInvited(`${other}::1`, await inviteFrom(`${other}::1`), fresh)).statusCode).toBe(200);
+    expect(mails(fresh)).toHaveLength(1);
+  });
+});
+
 describe("negative", () => {
+  it("counts an account's address like any other, but never leaves it unmailed, so a place taken says nothing", async () => {
+    const net = nextNet();
+    const cookie = await inviteFrom(`${net}::1`);
+    const members = [await person(), await person()];
+    expect((await askInvited(`${net}:1::1`, cookie, members[0]!)).statusCode).toBe(200);
+    const emails = strangers(INVITEES_PER_CLIENT);
+    for (const [i, email] of emails.entries()) await askInvited(`${net}:${i + 2}::1`, cookie, email);
+    // The member took a place, as an address without an account would have: the last new address isn't mailed.
+    expect(emails.slice(0, -1).every((e) => mails(e).length === 1)).toBe(true);
+    expect(mails(emails.at(-1)!)).toEqual([]);
+    // A member is mailed with the places gone.
+    expect((await askInvited(`${net}:fe::1`, cookie, members[1]!)).statusCode).toBe(200);
+    expect(mails(members[1]!)).toHaveLength(1);
+    expect(mails(members[0]!)).toHaveLength(1);
+  });
+
   it("reads anything it can't decrypt as no code, never throwing", async () => {
     const cipher = codeCipher(SECRET);
     const good = await cipher.encrypt("12345678");
@@ -197,6 +247,21 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("frees a client's new addresses an hour after they were mailed", async () => {
+    const net = nextNet();
+    const cookie = await inviteFrom(`${net}::1`);
+    const start = (await pool.query<{ t: Date }>("SELECT clock_timestamp() AS t")).rows[0]!.t;
+    for (const [i, email] of strangers(INVITEES_PER_CLIENT).entries()) await askInvited(`${net}:${i + 1}::1`, cookie, email);
+    const late = strangers(2);
+    await askInvited(`${net}:fe::1`, cookie, late[0]!);
+    expect(mails(late[0]!)).toEqual([]);
+    await pool.query("UPDATE app.code_request SET requested_at = requested_at - interval '61 minutes' WHERE kind = 'invitee' AND requested_at >= $1", [start]);
+    await askInvited(`${net}:fd::1`, cookie, late[1]!);
+    expect(mails(late[1]!)).toHaveLength(1);
+    // The rows past the hour are gone, not only passed over.
+    expect(Number((await pool.query("SELECT count(*) FROM app.code_request WHERE kind = 'invitee' AND requested_at <= now() - interval '1 hour'")).rows[0].count)).toBe(0);
+  });
+
   it("gives back a request Better Auth's own limit refused, so pressing send again doesn't use up the hour", async () => {
     const email = await person();
     const ip = `${nextNet()}::1`;
