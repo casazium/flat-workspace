@@ -116,6 +116,18 @@ describe("positive", () => {
     expect((await denied(server, child, linkToken(link))).status).toBe("denied");
   });
 
+  it("closes viewers, on the linked page and under it, when the link's maker is removed, at the notice naming them", async () => {
+    const { ws, owner, top, child, link } = await linked();
+    const server = await serve();
+    const onTop = await opened(server, top, linkToken(link));
+    const below = await opened(server, child, linkToken(link));
+    await memberRow(pool, owner, "owner", ws, true);
+    // What apps/server sends for a change to someone's membership: their id, no page.
+    await notifyAccess(pool, { users: [owner] });
+    await until(() => onTop.status === "revoked" && below.status === "revoked", "both viewers close without sending anything");
+    expect(onTop.purged && below.purged).toBe(true);
+  });
+
   it("closes viewers when links are switched off for the workspace, and lets them in again when switched on", async () => {
     const { ws, top, link } = await linked();
     const server = await serve();
@@ -259,6 +271,24 @@ describe("edge cases", () => {
     await until(() => viewer.status === "revoked", "the viewer's next message finds the link revoked");
   });
 
+  it("leaves viewers open at a notice naming someone else, without checking them", async () => {
+    const { ws, top, link } = await linked();
+    const other = newId("u_other");
+    await memberRow(pool, other, "admin", ws);
+    let checks = 0;
+    const check = linkViewAccess(pool);
+    const server = await serve({ linkAccess: (l, p) => (checks++, check(l, p)) });
+    const viewer = await opened(server, top, linkToken(link));
+    const before = checks;
+    await notifyAccess(pool, { users: [other] });
+    await sleep(200);
+    expect([viewer.status, checks - before]).toEqual(["open", 0]);
+    // Notices do arrive: one naming the page checks the viewer.
+    await notifyAccess(pool, { pages: [top] });
+    await until(() => checks > before, "a notice naming the page checks the viewer");
+    expect(viewer.status).toBe("open");
+  });
+
   it("checks a viewer again when a notice lands while its page loads", async () => {
     const { top, link } = await linked();
     const check = linkViewAccess(pool);
@@ -278,6 +308,26 @@ describe("edge cases", () => {
     });
     const viewer = open(server, top, linkToken(link));
     await until(() => viewer.status === "revoked" || viewer.status === "denied", "the viewer is closed");
+  });
+
+  it("follows a link handed to a new maker: the old maker's notice leaves its viewers open, the new one's closes them", async () => {
+    const { ws, owner, top, link } = await linked();
+    const heir = newId("u_heir");
+    await memberRow(pool, heir, "admin", ws);
+    const server = await serve();
+    const viewer = await opened(server, top, linkToken(link));
+    // As deleting an account does: its links pass to an admin, and the link's own page is named.
+    await pool.query("UPDATE app.page_link SET created_by = $2 WHERE id = $1", [link, heir]);
+    await notifyAccess(pool, { pages: [top] });
+    await sleep(200);
+    // The old maker made a guest no longer concerns the link: its notice leaves the viewer as it was.
+    await memberRow(pool, owner, "guest", ws);
+    await notifyAccess(pool, { users: [owner] });
+    await sleep(200);
+    expect(viewer.status).toBe("open");
+    await memberRow(pool, heir, "guest", ws);
+    await notifyAccess(pool, { users: [heir] });
+    await until(() => viewer.status === "revoked", "the viewer closes once the new maker can't make links");
   });
 
   it("closes a viewer when its token expires", async () => {
@@ -310,10 +360,10 @@ describe("edge cases", () => {
   });
 
   it("answers a link's level and its page from the database, for any page", async () => {
-    const { top, child, sibling, link } = await linked();
-    expect(await loadLinkAccess(pool, link, top)).toEqual({ level: "view", root: top });
-    expect(await loadLinkAccess(pool, link, child)).toEqual({ level: "view", root: top });
-    expect(await loadLinkAccess(pool, link, sibling)).toEqual({ level: "none", root: top });
-    expect(await loadLinkAccess(pool, newId("l_none"), top)).toEqual({ level: "none", root: null });
+    const { owner, top, child, sibling, link } = await linked();
+    expect(await loadLinkAccess(pool, link, top)).toEqual({ level: "view", root: top, maker: owner });
+    expect(await loadLinkAccess(pool, link, child)).toEqual({ level: "view", root: top, maker: owner });
+    expect(await loadLinkAccess(pool, link, sibling)).toEqual({ level: "none", root: top, maker: owner });
+    expect(await loadLinkAccess(pool, newId("l_none"), top)).toEqual({ level: "none", root: null, maker: null });
   });
 });

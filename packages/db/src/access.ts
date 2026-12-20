@@ -76,8 +76,11 @@ export async function loadPageAccess(pool: Queryable, userId: string, pageId: st
   return bodyAccess(viewOf(makeWorld({ pages, members, shares: own })), userId, pageId);
 }
 
-/** What a read-only link gives on a page, and the page it was made on, which its viewers' notices name. */
-export type LinkLevel = { level: Access; root: string | null };
+/**
+ * What a read-only link gives on a page; the page it was made on, which its viewers' notices name; and who made it,
+ * whose own notices concern its viewers too, since a link works only while its maker may make links.
+ */
+export type LinkLevel = { level: Access; root: string | null; maker: string | null };
 
 /**
  * What a read-only link's viewer may open (M2 PR 12b): `view` on the linked page and its subpages, decided by
@@ -93,12 +96,12 @@ export async function loadLinkAccess(pool: pg.Pool, linkId: string, pageId: stri
     [linkId],
   );
   const row = found.rows[0];
-  if (row === undefined) return { level: "none", root: null };
+  if (row === undefined) return { level: "none", root: null, maker: null };
   const link: Link = { id: linkId, pageId: row.page_id, workspaceId: row.workspace_id, createdBy: row.created_by, revoked: row.revoked };
   const pages = await pageChain(pool, pageId);
   const members: Member[] = row.role === null ? [] : [{ workspaceId: row.workspace_id, userId: row.created_by, role: row.role, removed: row.removed === true }];
   const world = makeWorld({ pages, members, links: [link], linksOff: row.links_enabled ? [] : [row.workspace_id] });
-  return { level: linkAccess(viewOf(world), link, pageId), root: row.page_id };
+  return { level: linkAccess(viewOf(world), link, pageId), root: row.page_id, maker: row.created_by };
 }
 
 
