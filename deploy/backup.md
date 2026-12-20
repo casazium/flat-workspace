@@ -8,7 +8,7 @@ Everything goes to one S3-compatible bucket, encrypted with `BACKUP_PASSPHRASE`.
 
 | What | How | When | Kept | In the bucket |
 | --- | --- | --- | --- | --- |
-| The database, to any moment | pgBackRest, in the `postgres` container | write-ahead log within 60 s; full weekly, differential daily at `BACKUP_HOUR_UTC` (1) | 14 days | `pgbackrest/` |
+| The database, to any moment | pgBackRest, in the `postgres` container | write-ahead log within 5 minutes; full weekly, differential daily at `BACKUP_HOUR_UTC` (1) | 14 days | `pgbackrest/` |
 | The database, as a dump | `pg_dump` and the roles, through restic, in the `backups` container | daily at `BACKUP_HOUR_UTC` + 1 | 35 days | `dumps/` |
 | Attachments | restic, in the `backups` container | every 15 minutes (`BACKUP_FILES_EVERY_MIN`) | 35 days | `files/` |
 | A check of the attachments' backup | `restic check --read-data-subset=5%` | weekly, after the dump | | |
@@ -77,4 +77,5 @@ The server looks every 15 minutes. It emails when a problem starts, again each d
 - **Object Lock and expiry.** The tools delete what has expired. With versioning and governance mode, a delete only hides a file, and the hidden version stays until the lock ends. The bucket's lifecycle rule should delete hidden versions once their lock ends (on B2: "keep only the last version", with days to hide set to 1).
 - **Deleted data** is gone from every backup within 35 days, as both delete screens say: the dumps and files are kept 35 days, the database's point-in-time backups about three weeks (14 days of fulls, plus the week each full covers), and the lock ends 35 days after a file was written.
 - **Two passphrases are not supported:** one encrypts everything. Rotating it means a new bucket prefix and new backups.
+- **Requests to the bucket.** Each segment of the write-ahead log costs a list request, and Postgres closes one at least every 5 minutes because PowerSync writes to the log every half minute; each attachments backup costs 6, changed or not; the daily jobs about 30. A quiet deployment makes about 900 list requests a day, rising to about 1,200 as snapshots build up, and a restore about one more per segment it replays (288 for a day of log). B2's free daily cap on these ("Class C") is 2,500. A busy deployment writes more segments: raise the cap on B2's Caps & Alerts page before it's reached, as list requests refused at the cap stop archiving and the attachments' backups until the cap resets at midnight UTC ([decision 0105](../docs/decisions/0105-archive-the-log-every-five-minutes.md)).
 - **Testing changes to the scripts:** `deploy/backup/test.sh` needs Docker and Node, and runs in CI.
