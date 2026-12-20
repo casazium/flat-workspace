@@ -9,7 +9,8 @@ import type { ServerNote } from "./server.ts";
  */
 
 /**
- * "too-large": this page tried to send an update over the server's limit; it stops rather than resend it forever.
+ * "too-large": this page tried to send an update over the server's limit, or the page is full; it stops rather than
+ * resend it forever.
  * "blocked": the server isn't opening the page for now, whatever the person's access (4429): nothing held is deleted.
  * "access-changed": the user's access moved between view and edit (4430, M2 PR 6b). The app reopens the page from
  * the server at the new level, after recovering any text that was unsent (`unsent`).
@@ -179,6 +180,10 @@ export class PageHandle {
     });
     const code = closeCode(reason);
     if (code === 4422) this.stop("rejected", reason ?? null);
+    // The page is full: what this device added can't be saved (decision 0114).
+    else if (code === 4413) this.stop("too-large", reason ?? null);
+    // Too many edits: kept out a while, keeping what this device has, as when the handshake is refused for it.
+    else if (code === TOO_MANY) this.stop("blocked", reason ?? null);
     else if (code === 4403 || code === 4404) this.purge(reason ?? null);
     else if (code === 4401) this.stop("expired", reason ?? null);
     else if (code === ACCESS_CHANGED) this.stop("access-changed", reason ?? null);

@@ -139,6 +139,8 @@ units (JavaScript's `length`); "characters" in a Fastify schema are code points,
 | URLs (link marks, link cards, web images) | http, https or mailto (images http/https); no credentials, control, whitespace or invisible characters, or backslashes | [editor/url.ts](../packages/editor/src/url.ts) | 4422 |
 | Text | Well-formed UTF-16; no marks on mentions or line breaks | [validate.ts](../packages/editor/src/validate.ts), [validate.ts](../packages/editor/src/validate.ts) | 4422 |
 | View-only connection | No changes at all | [sync/server.ts](../apps/sync/src/server.ts) | 4422 |
+| Page size | At most 32 MiB encoded; deletions always allowed; imported bodies too ([decision 0114](decisions/0114-page-size-and-write-rate.md)) | [gate.ts](../apps/sync/src/gate.ts), [body.ts](../apps/sync/src/body.ts) | Closed with 4413 (full), counted as a refusal |
+| Write rate | Per person per page: 3,000 updates or 16 MiB a minute; restores, imports and agents exempt (decision 0114) | [sync/server.ts](../apps/sync/src/server.ts) | Closed with 4429, blocked from the page for 1 minute; the device keeps its edits |
 | Repeated refusals | 3 refused updates a minute (resyncs weigh 1/10) | [sync/server.ts](../apps/sync/src/server.ts) | Blocked from the page for 5 minutes |
 | Presence | A connection may publish only its own client's state; the `user` field is replaced with the token's identity; link viewers publish nothing | [sync/server.ts](../apps/sync/src/server.ts) | Other clients' entries dropped |
 | Plain HTTP request | Not a WebSocket upgrade | [sync/server.ts](../apps/sync/src/server.ts) | 400, fixed text |

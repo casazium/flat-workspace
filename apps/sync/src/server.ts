@@ -5,7 +5,7 @@ import type pg from "pg";
 import * as Y from "yjs";
 import { Authors } from "./authors.ts";
 import { edit } from "./capture.ts";
-import { copyDoc, GateRejection, REJECTED, RESYNC, UpdateGate, type GateOptions } from "./gate.ts";
+import { copyDoc, GateRejection, PAGE_FULL, REJECTED, RESYNC, UpdateGate, type GateOptions } from "./gate.ts";
 import { LINK_AUDIENCE, TokenError, verifyToken, type AgentNote, type KeepKind } from "@workspace/tokens";
 import { mentionsIn, recordMentions } from "./mentions.ts";
 import { CorruptPage, isValid, repair } from "./repair.ts";
@@ -73,6 +73,11 @@ export type ServerOptions = {
   /** Compare shadow and live document every N handled messages (0 = never). */
   selfCheckEvery?: number;
   rejectLimit?: { max: number; windowMs: number; blockMs: number };
+  /**
+   * What one person may send to one page in `windowMs` (decision 0114): at most `bytes` of updates in at most `updates`
+   * messages. Past it they're kept out for `blockMs`, like after refused edits, and the device keeps what it has.
+   */
+  writeLimit?: { bytes: number; updates: number; windowMs: number; blockMs: number };
   retryBaseMs?: number;
   now?: () => number;
   extensions?: Extension[];
@@ -142,6 +147,8 @@ const closing = (code: number, reason: string) => ({ code, reason: `${code} ${re
 
 /** Link viewers allowed on one page at once, by default: enough for a page posted to a team, not for a crowd. */
 export const MAX_LINK_VIEWERS = 100;
+/** Far above typing (about 600 updates a minute) or pasting (8 MB at most at once); see decision 0114. */
+export const WRITE_LIMIT = { bytes: 16 * 1024 * 1024, updates: 3_000, windowMs: 60_000, blockMs: 60_000 };
 
 export async function startPageServer(options: ServerOptions) {
   const { pool, access } = options;
@@ -152,6 +159,9 @@ export async function startPageServer(options: ServerOptions) {
   const keeping = { historyIntervalMs: options.historyIntervalMs };
   const selfCheckEvery = options.selfCheckEvery ?? 100;
   const limit = options.rejectLimit ?? { max: 3, windowMs: 60_000, blockMs: 5 * 60_000 };
+  const writeLimit = options.writeLimit ?? WRITE_LIMIT;
+  /** Each person's writes to each page in the last window: when, and how many bytes. */
+  const writes = new Map<string, { at: number[]; bytes: number[] }>();
   const appendRow = options.appendRow ?? append;
   const maxLinkViewers = options.maxLinkViewers ?? MAX_LINK_VIEWERS;
   const maxUpdateBytes = options.gate?.maxUpdateBytes ?? 8 * 1024 * 1024;
@@ -309,6 +319,23 @@ export async function startPageServer(options: ServerOptions) {
     rejections.set(k, entry);
   }
 
+  /** Counts a write and says whether it's within the limit; past it, the person is kept out of the page a while. */
+  function noteWrite(userId: string, pageId: string, bytes: number): boolean {
+    const k = key(userId, pageId);
+    const t = now();
+    const entry = writes.get(k) ?? { at: [], bytes: [] };
+    const keep = entry.at.map((a) => t - a < writeLimit.windowMs);
+    entry.at = [...entry.at.filter((_, i) => keep[i]), t];
+    entry.bytes = [...entry.bytes.filter((_, i) => keep[i]), bytes];
+    writes.set(k, entry);
+    if (entry.at.length <= writeLimit.updates && entry.bytes.reduce((a, b) => a + b, 0) <= writeLimit.bytes) return true;
+    writes.delete(k);
+    const blocked = rejections.get(k) ?? { at: [], blockedUntil: 0 };
+    blocked.blockedUntil = Math.max(blocked.blockedUntil, t + writeLimit.blockMs);
+    rejections.set(k, blocked);
+    return false;
+  }
+
   function compactNow(state: PageState): Promise<void> {
     state.compacting ??= (async () => {
       if (!state.gate.inSync()) {
@@ -325,7 +352,10 @@ export async function startPageServer(options: ServerOptions) {
             // The document has a restore whose version of the page before isn't kept yet. Storing it now, then failing to
             // store that, would leave the page before nowhere. Its row lands next, and compaction is due again.
             if (state.writer.keeping) throw new NotYet();
-            return Y.encodeStateAsUpdate(state.document);
+            const bytes = Y.encodeStateAsUpdate(state.document);
+            // An exact measure of the page's size, which deletions may have shrunk since the gate's last.
+            state.gate.resize(bytes.length);
+            return bytes;
           },
           keeping,
         );
@@ -686,6 +716,10 @@ export async function startPageServer(options: ServerOptions) {
       if (state.writer.fenced) throw closing(RESYNC, "page moved to another server");
       if (!document.hasConnection(connection)) throw closing(REVOKED, "connection closed");
       if ((context.exp as number) * 1000 <= now()) throw closing(EXPIRED, "token expired");
+      // Counted before it's checked, so a flood never reaches the gate. Restores, imports and agents are the server's.
+      if (context.keep === undefined && !noteWrite(context.userId as string, documentName, payload.length)) {
+        throw closing(TOO_MANY, "too many edits to this page; try again in a minute");
+      }
       try {
         const { revision } = checkFrom(state, payload, connection);
         const note: ServerNote = { t: "accepted", n: revision, persisted: state.writer.persisted };
@@ -693,7 +727,7 @@ export async function startPageServer(options: ServerOptions) {
       } catch (error) {
         if (!(error instanceof GateRejection)) throw error;
         // Resyncs are normal after a crash but each is a full handshake, so they have a looser limit.
-        if (error.code === REJECTED) {
+        if (error.code === REJECTED || error.code === PAGE_FULL) {
           metrics.rejected++;
           noteRejection(context.userId as string, documentName);
         } else {

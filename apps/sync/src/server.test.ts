@@ -360,6 +360,42 @@ describe("page server", () => {
       expect(back.status).toBe("open");
     });
 
+    it("keeps someone sending too many edits out of the page a while, keeping what their device has; others still write", async () => {
+      const id = await newPage(pool);
+      let now = Date.now();
+      const server = await start({ now: () => now, writeLimit: { bytes: 1_000_000, updates: 5, windowMs: 60_000, blockMs: 1_000 } });
+      const h = await ready(server, id);
+      for (let i = 0; i < 6; i++) addParagraph(h.doc, `fast-${i}`);
+      await until(() => h.status === "blocked", "the block");
+      expect(h.reason).toMatch(/^4429 too many edits to this page/);
+      // The device's copy is kept, the edit past the limit too.
+      expect(bodyText(h.doc)).toContain("fast-5");
+      expect((await ready(server, id, "bob")).status).toBe("open");
+      const again = openPage(server, id);
+      await until(() => again.status === "blocked", "still kept out");
+      now += 2_000;
+      expect((await ready(server, id)).status).toBe("open");
+    });
+
+    it("counts bytes as well as edits", async () => {
+      const id = await newPage(pool);
+      const server = await start({ writeLimit: { bytes: 2_000, updates: 1_000, windowMs: 60_000, blockMs: 60_000 } });
+      const h = await ready(server, id);
+      addParagraph(h.doc, "x".repeat(3_000));
+      await until(() => h.status === "blocked", "the block");
+      expect(await storedText(pool, id)).not.toContain("xxxx");
+    });
+
+    it("closes a page that's full with its own code, which the device takes as too large", async () => {
+      const id = await newPage(pool);
+      const server = await start({ gate: { maxPageBytes: 400 } });
+      const h = await ready(server, id);
+      addParagraph(h.doc, "y".repeat(1_000));
+      await until(() => h.status === "too-large", "the refusal");
+      expect(h.reason).toMatch(/^4413 page larger than 400 bytes/);
+      expect(server.metrics.rejected).toBe(1);
+    });
+
     it("refuses an invalid server-side edit, and one on a page that isn't loaded", async () => {
       const id = await newPage(pool);
       const server = await start();

@@ -24,7 +24,7 @@ export const STATE_LABEL: Record<EditorState, string> = {
   "view-only": "View only. You can read this page but not change it.",
   "no-access": "You don't have access to this page.",
   rejected: "The server refused an edit again. Reload the page to continue.",
-  blocked: "The server has refused too many edits to this page and takes none for a few minutes. What this device has is kept. Reload the page then.",
+  blocked: "The server is taking no edits to this page for a few minutes: too many were refused, or too many came at once. What this device has is kept. Reload the page then.",
   "signed-out": "Your session has ended. Sign in again to keep editing.",
   invalid: "This page's content can't be shown.",
 };
@@ -42,6 +42,7 @@ export const RECOVERY_WINDOW_MS = 60_000;
 /** Why text from this device is being offered back. */
 export const RECOVERED_BECAUSE = {
   refused: "Some edits on this device couldn't be saved, so the page was reloaded from the server.",
+  full: "The last edit was too large to save, or the page is full (32 MB), so the page was reloaded from the server. To add more, delete something or move part of it to another page.",
   "access-changed": "Your access to this page changed before some edits on this device were saved, so the page was reloaded from the server.",
   updated: "The app was updated, and edits made on this device before that can't be added to the page by the new version.",
 } as const;
@@ -264,7 +265,8 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         if (refused) lastRecovery.current = Date.now();
         // Only text is offered back: an empty offer would replace, in the notice, text an earlier recovery still holds.
         const text = refused || carried || connection.unsent ? recoverText(doc) : "";
-        const recovery: Recovery | null = text.trim() === "" ? null : { text, because: refused ? "refused" : "access-changed" };
+        const because = !refused ? "access-changed" : connection.status === "too-large" ? "full" : "refused";
+        const recovery: Recovery | null = text.trim() === "" ? null : { text, because };
         disposed = true;
         off();
         connection.close();

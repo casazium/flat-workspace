@@ -1,6 +1,7 @@
 import { decodeDoc, MAX_DEPTH, yDocToDoc } from "@workspace/editor";
 import { describe, expect, it } from "vitest";
 import { storedBody } from "./body.ts";
+import { MAX_PAGE_BYTES } from "./gate.ts";
 
 const read = (bytes: Uint8Array) => yDocToDoc(decodeDoc(bytes));
 const paragraph = (text: string, id = "b1") => ({ type: "paragraph", attrs: { id }, content: [{ type: "text", text }] });
@@ -36,6 +37,10 @@ describe("negative", () => {
     expect(() => storedBody(doc)).toThrow();
   });
 
+  it("refuses a page larger than a page may grow to", () => {
+    expect(() => storedBody({ type: "doc", content: [paragraph("x".repeat(500))] }, 100)).toThrow(/^page larger than 100 bytes$/);
+  });
+
   it("refuses something that isn't a document", () => {
     expect(() => storedBody(null)).toThrow();
     expect(() => storedBody({ type: "paragraph" })).toThrow();
@@ -43,6 +48,19 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("stores a page exactly as large as allowed, and refuses one a byte larger", () => {
+    const doc = { type: "doc", content: [paragraph("size me")] };
+    const size = storedBody(doc).length;
+    expect(storedBody(doc, size)).toHaveLength(size);
+    expect(() => storedBody(doc, size - 1)).toThrow(/^page larger than/);
+  });
+
+  it("stores a page of a million characters with no limit given, well under the default", () => {
+    expect(MAX_PAGE_BYTES).toBeGreaterThan(1_000_000);
+    const text = "y".repeat(1_000_000);
+    expect(storedBody({ type: "doc", content: [paragraph(text)] }).length).toBeGreaterThan(1_000_000);
+  });
+
   it("stores a document of one empty paragraph", () => {
     const doc = { type: "doc", content: [{ type: "paragraph", attrs: { id: "p" } }] };
     expect(read(storedBody(doc)).toJSON()).toEqual(doc);

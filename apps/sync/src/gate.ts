@@ -12,6 +12,8 @@ import { allTypes, checkAllStructure, checkRoots, checkStructure, markName, node
 /** Close codes sent to the client. */
 export const REJECTED = 4422;
 export const RESYNC = 4409;
+/** The page is as large as it may grow: deleting is still fine, adding isn't (decision 0114). */
+export const PAGE_FULL = 4413;
 
 export class GateRejection extends Error {
   override name = "GateRejection";
@@ -27,11 +29,25 @@ export class GateRejection extends Error {
 export type GateOptions = {
   /** Largest update accepted, in bytes. */
   maxUpdateBytes?: number;
+  /** Largest a page may grow to, encoded, in bytes; a page loaded larger still opens, and may shrink. */
+  maxPageBytes?: number;
+  /** Least time between two exact measures of the page's size, in milliseconds. */
+  measureEveryMs?: number;
+  /** The clock, for tests. */
+  now?: () => number;
 };
 
 export type CheckResult = { revision: number };
 
-const DEFAULTS = { maxUpdateBytes: 8 * 1024 * 1024 };
+/** Largest a page may grow to (decision 0114): above the largest import (100,000 blocks), far above anything typed. */
+export const MAX_PAGE_BYTES = 32 * 1024 * 1024;
+
+const DEFAULTS = { maxUpdateBytes: 8 * 1024 * 1024, maxPageBytes: MAX_PAGE_BYTES, measureEveryMs: 10_000, now: Date.now };
+
+/** Whether an update brings anything `doc` hasn't got: content, not only deletions or what it holds already. */
+export function addsContent(update: Uint8Array, doc: Y.Doc): boolean {
+  return Y.decodeUpdate(update).structs.some((x) => !(x instanceof Y.Skip) && x.id.clock + x.length > Y.getState(doc.store, x.id.client));
+}
 
 /** The whole-document reference check: structural rules on every type, then yDocToDoc (parseDoc). */
 export function fullCheck(doc: Y.Doc): PMNode {
@@ -40,9 +56,9 @@ export function fullCheck(doc: Y.Doc): PMNode {
 }
 
 /** A copy of a document's integrated state plus its parked (pending) content. */
-export function copyDoc(doc: Y.Doc): Y.Doc {
+export function copyDoc(doc: Y.Doc, encoded = Y.encodeStateAsUpdate(doc)): Y.Doc {
   const copy = new Y.Doc();
-  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+  Y.applyUpdate(copy, encoded);
   // Yjs keeps parked content in its V2 update encoding.
   if (doc.store.pendingStructs) Y.applyUpdateV2(copy, doc.store.pendingStructs.update);
   if (doc.store.pendingDs) Y.applyUpdateV2(copy, doc.store.pendingDs);
@@ -195,6 +211,12 @@ export class UpdateGate {
   accepted = 0;
   /** Number of changes the live document has emitted: what the writer stores and "persisted through n" counts. */
   revision = 0;
+  /**
+   * The page's encoded size: exact when the shadow is rebuilt or the page compacted, then grown by each update taken.
+   * Deletions don't lower it, so it errs high, and an update it would refuse is measured exactly first.
+   */
+  size = 0;
+  private measuredAt = Number.NEGATIVE_INFINITY;
   private readonly onLiveUpdate = () => {
     this.revision++;
   };
@@ -231,6 +253,15 @@ export class UpdateGate {
       throw new GateRejection(REJECTED, `invalid update: ${(error as Error).message}`);
     }
     if (missing) throw new GateRejection(RESYNC, "update depends on history the server doesn't have");
+    if (this.size + update.length > this.opts.maxPageBytes && addsContent(update, this.shadow)) {
+      // Measured at most every measureEveryMs: near the limit, each update would otherwise encode the whole page.
+      const t = this.opts.now();
+      if (t - this.measuredAt >= this.opts.measureEveryMs) {
+        this.measuredAt = t;
+        this.size = Y.encodeStateAsUpdate(this.live).length;
+      }
+      if (this.size + update.length > this.opts.maxPageBytes) throw new GateRejection(PAGE_FULL, `page larger than ${this.opts.maxPageBytes} bytes`);
+    }
     this.admit(update, origin);
     return { revision: this.revision };
   }
@@ -257,6 +288,7 @@ export class UpdateGate {
     for (const [element, id] of staged.added) this.elementIds.set(element, id);
     this.idCounts = staged.counts;
     Y.applyUpdate(this.live, update, origin);
+    this.size += update.length;
     this.accepted++;
   }
 
@@ -271,7 +303,9 @@ export class UpdateGate {
   /** Replace the shadow with a copy of the live document (including parked content) and rebuild the id index. */
   rebuild(): void {
     this.shadow?.destroy();
-    this.shadow = copyDoc(this.live);
+    const encoded = Y.encodeStateAsUpdate(this.live);
+    this.size = encoded.length;
+    this.shadow = copyDoc(this.live, encoded);
     this.shadow.on("afterTransaction", (tr: Y.Transaction) => {
       if (tr.origin === GATE) this.capture = collect(tr);
     });
@@ -284,6 +318,11 @@ export class UpdateGate {
       this.elementIds.set(type, id);
       this.idCounts.set(id, (this.idCounts.get(id) ?? 0) + 1);
     }
+  }
+
+  /** Sets the page's size from an exact measure taken elsewhere (compaction encodes the page). */
+  resize(bytes: number): void {
+    this.size = bytes;
   }
 
   /** Release the shadow. */
