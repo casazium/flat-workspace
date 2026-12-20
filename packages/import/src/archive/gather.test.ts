@@ -129,6 +129,19 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("reads a page exactly at its format's limit, and passes on one a byte over by size", async () => {
+    const at = new Uint8Array(LIMITS.markdownBytes).fill(0x61);
+    const over = new Uint8Array(LIMITS.markdownBytes + 1).fill(0x61);
+    const zip = new Blob([writeZip([{ name: "x/at.md", data: at }, { name: "x/over.md", data: over }])]);
+    const read: string[] = [];
+    const g = await gather((await openDrop([{ path: "export.zip", file: zip }])).files, PROFILES.node, { onRead: (path) => read.push(path) });
+    expect(shape(g)).toEqual([
+      ["at.md", `read ${LIMITS.markdownBytes}`],
+      ["over.md", `unread ${LIMITS.markdownBytes + 1}`],
+    ]);
+    expect(read).toEqual(["at.md"]);
+  });
+
   it("takes an export just under 200 MB whole, and stops just over it, without reading attachments", async () => {
     const under = await gather([neverRead("big.png", 200 * MB - 10), src("a.md", "1234567890")], browser);
     expect(shape(under)).toEqual([
