@@ -72,6 +72,26 @@ const setCells = (row: string, cells: Record<string, unknown>, props = Object.ke
   meta: { props },
 });
 const link = (edge: string, property: string, from: string, to: string): RawOp => ({ op: "PUT", table: "relation_edge", id: edge, data: { property_id: property, from_row: from, to_row: to } });
+const moveTo = (page: string, scope: "workspace" | "private", parent: string | null = null): RawOp => ({ op: "PATCH", table: "page", id: page, data: { parent_id: parent, scope } });
+const scopes = async (database: string) =>
+  (await pool.query<{ scope: string }>("SELECT DISTINCT scope FROM app.relation_edge WHERE database_id = $1 UNION SELECT scope FROM app.page WHERE id = $1", [database])).rows.map((r) => r.scope);
+/** Two related databases, A and B, each with a row, linked both ways; with C, unrelated. All in the workspace's section. */
+async function related(d: Db) {
+  const [b, c] = [id("db"), id("db")];
+  const [ab, ba] = [pid("ab"), pid("ba")];
+  const rowB = id("r");
+  const result = await upload(d.owner, [
+    newPage(b, d.ws, "database"),
+    newPage(c, d.ws, "database"),
+    newProp(d.database, prop(ab, "relation", { targetDatabaseId: b, backlinkPropertyId: ba })),
+    newProp(b, prop(ba, "relation", { targetDatabaseId: d.database, backlinkPropertyId: ab })),
+    newPage(rowB, d.ws, "row", b),
+    link(id("e"), ab, d.rows[0]!, rowB),
+  ]);
+  expect(new Set(statuses(result))).toEqual(new Set(["applied"]));
+  expect((await edges(b)).map((e) => e.to_row)).toEqual([d.rows[0]]);
+  return { a: d.database, b, c, ab, ba, rowB };
+}
 
 type Db = { ws: string; owner: string; database: string; text: string; num: string; sel: string; rows: string[] };
 /** A workspace with an owner, a database of text, number and select properties, and `rows` rows, all through uploads. */
@@ -244,6 +264,24 @@ describe("positive", () => {
     const stored = (await pool.query<{ view: typeof v }>("SELECT view FROM app.database_view WHERE id = 'v_named'")).rows[0]!.view;
     expect(stored).toEqual(v);
   });
+  it("moves databases into and out of a Private section with the relations between them", async () => {
+    const d = await setup();
+    const r = await related(d);
+    const folder = id("pg");
+    // A page holding both related databases moves them together.
+    expect(statuses(await upload(d.owner, [newPage(folder, d.ws, "page"), moveTo(r.a, "workspace", folder), moveTo(r.b, "workspace", folder)]))).toEqual(["applied", "applied", "applied"]);
+    expect(statuses(await upload(d.owner, [moveTo(folder, "private")]))).toEqual(["applied"]);
+    expect([...(await scopes(r.a)), ...(await scopes(r.b))]).toEqual(["private", "private"]);
+    expect(statuses(await upload(d.owner, [moveTo(folder, "workspace")]))).toEqual(["applied"]);
+    expect([...(await scopes(r.a)), ...(await scopes(r.b))]).toEqual(["workspace", "workspace"]);
+    // So does a database with no relation outside it, and one whose relation outside it was deleted with no links left.
+    expect(statuses(await upload(d.owner, [moveTo(r.c, "private")]))).toEqual(["applied"]);
+    const gone = pid("gone");
+    const other = id("db");
+    await upload(d.owner, [newPage(other, d.ws, "database"), newProp(other, prop(gone, "relation", { targetDatabaseId: r.b }))]);
+    expect(statuses(await upload(d.owner, [setProp({ ...prop(gone, "relation", { targetDatabaseId: r.b }), deletedAt: "2026-12-01T00:00:00.000Z" }), moveTo(other, "private")]))).toEqual(["applied", "applied"]);
+  });
+
 });
 
 describe("negative", () => {
@@ -455,6 +493,72 @@ describe("negative", () => {
     // Restoring the property counts against the cap again, and is allowed under it.
     expect(statuses(await upload(d.owner, [setProp(prop(there, "relation", { targetDatabaseId: other, backlinkPropertyId: back }))]))).toEqual(["applied"]);
   });
+  it("refuses moving a database into or out of a Private section while a relation joins it to one that stays", async () => {
+    const d = await setup();
+    const r = await related(d);
+    const before = await pool.query("SELECT id, scope, parent_id FROM app.page WHERE workspace_id = $1 ORDER BY id", [d.ws]);
+    // Its own relation out, and another database's relation in, each hold it.
+    const [refused] = await upload(d.owner, [moveTo(r.a, "private")]);
+    expect(refused).toMatchObject({ status: "rejected:invalid", reason: expect.stringContaining(`relation with "${r.b}"`) });
+    expect(statuses(await upload(d.owner, [moveTo(r.b, "private")]))).toEqual(["rejected:invalid"]);
+    const oneWay = id("db");
+    await upload(d.owner, [newPage(oneWay, d.ws, "database"), newProp(oneWay, prop(pid("in"), "relation", { targetDatabaseId: r.c }))]);
+    expect(statuses(await upload(d.owner, [moveTo(r.c, "private")]))).toEqual(["rejected:invalid"]);
+    // Nothing moved, and the links still name only rows the workspace sees.
+    expect((await pool.query("SELECT id, scope, parent_id FROM app.page WHERE workspace_id = $1 AND id <> $2 ORDER BY id", [d.ws, oneWay])).rows).toEqual(before.rows);
+    expect([...(await scopes(r.a)), ...(await scopes(r.b))]).toEqual(["workspace", "workspace"]);
+    // Out of Private alike: two related Private databases, one moving out.
+    const [p1, p2, rel] = [id("db"), id("db"), pid("pp")];
+    const [row1, row2] = [id("r"), id("r")];
+    expect(
+      statuses(await upload(d.owner, [newPage(p1, d.ws, "database", null, "private"), newPage(p2, d.ws, "database", null, "private"), newProp(p1, prop(rel, "relation", { targetDatabaseId: p2 })), newPage(row1, d.ws, "row", p1, "private"), newPage(row2, d.ws, "row", p2, "private"), link(id("e"), rel, row1, row2)])),
+    ).toEqual(["applied", "applied", "applied", "applied", "applied", "applied"]);
+    expect(statuses(await upload(d.owner, [moveTo(p1, "workspace")]))).toEqual(["rejected:invalid"]);
+    expect(statuses(await upload(d.owner, [moveTo(p2, "workspace")]))).toEqual(["rejected:invalid"]);
+    expect([...(await scopes(p1)), ...(await scopes(p2))]).toEqual(["private", "private"]);
+  });
+
+  it("counts a deleted relation while it has links, and a relation made earlier in the same upload", async () => {
+    const d = await setup();
+    const r = await related(d);
+    const deleted = { ...prop(r.ab, "relation", { targetDatabaseId: r.b, backlinkPropertyId: r.ba }), deletedAt: "2026-12-01T00:00:00.000Z" };
+    const deletedBack = { ...prop(r.ba, "relation", { targetDatabaseId: r.a, backlinkPropertyId: r.ab }), deletedAt: "2026-12-01T00:00:00.000Z" };
+    expect(statuses(await upload(d.owner, [setProp(deleted), setProp(deletedBack)]))).toEqual(["applied", "applied"]);
+    expect(statuses(await upload(d.owner, [moveTo(r.a, "private")]))).toEqual(["rejected:invalid"]);
+    // Restored, unlinked and deleted again, it no longer holds the database.
+    const [edge] = await edges(r.a);
+    expect(
+      statuses(await upload(d.owner, [setProp({ ...deleted, deletedAt: null }), setProp({ ...deletedBack, deletedAt: null }), { op: "DELETE", table: "relation_edge", id: edge!.id }, setProp(deleted), setProp(deletedBack), moveTo(r.a, "private")])),
+    ).toEqual(["applied", "applied", "applied", "applied", "applied", "applied"]);
+    // A relation made in an upload holds a move later in it, which then refuses alone.
+    const [x, y, xy] = [id("db"), id("db"), pid("xy")];
+    expect(statuses(await upload(d.owner, [newPage(x, d.ws, "database"), newPage(y, d.ws, "database"), newProp(x, prop(xy, "relation", { targetDatabaseId: y })), moveTo(x, "private")]))).toEqual(["applied", "applied", "applied", "rejected:invalid"]);
+    expect(await scopes(x)).toEqual(["workspace"]);
+  });
+
+  it("counts a deleted relation while a view filters on it, and refuses a link across sections", async () => {
+    const d = await setup();
+    const r = await related(d);
+    const v = { id: id("v"), databaseId: r.a, name: "Linked", type: "table", filters: [{ propertyId: r.ab, operator: "contains", value: [r.rowB] }] };
+    const [edge] = await edges(r.a);
+    const gone = (x: string, target: string, back: string) => ({ ...prop(x, "relation", { targetDatabaseId: target, backlinkPropertyId: back }), deletedAt: "2026-12-01T00:00:00.000Z" });
+    expect(
+      statuses(await upload(d.owner, [{ op: "PUT", table: "database_view", id: v.id, data: { database_id: r.a, position: "a", view: JSON.stringify(v) } }, { op: "DELETE", table: "relation_edge", id: edge!.id }, setProp(gone(r.ab, r.b, r.ba)), setProp(gone(r.ba, r.a, r.ab))])),
+    ).toEqual(["applied", "applied", "applied", "applied"]);
+    // No links are left, but the view still names B's row.
+    expect(statuses(await upload(d.owner, [moveTo(r.a, "private")]))).toEqual(["rejected:invalid"]);
+    expect(statuses(await upload(d.owner, [{ op: "DELETE", table: "database_view", id: v.id }, moveTo(r.a, "private")]))).toEqual(["applied", "applied"]);
+    // A relation left across sections (as moves could leave one before they checked) takes no new links.
+    const [priv, q] = [id("db"), pid("q")];
+    const privRow = id("r");
+    await upload(d.owner, [newPage(priv, d.ws, "database", null, "private"), newPage(privRow, d.ws, "row", priv, "private")]);
+    await pool.query("INSERT INTO app.database_property (id, database_id, workspace_id, scope, position, property) VALUES ($1, $2, $3, 'workspace', 'z', $4)", [q, r.c, d.ws, JSON.stringify(prop(q, "relation", { targetDatabaseId: priv }))]);
+    const c = id("r");
+    await upload(d.owner, [newPage(c, d.ws, "row", r.c)]);
+    expect(await upload(d.owner, [link(id("e"), q, c, privRow)])).toMatchObject([{ status: "rejected:invalid", reason: "a relation links rows in the same section" }]);
+    expect(await edges(r.c)).toEqual([]);
+  });
+
 });
 
 describe("edge cases", () => {
@@ -535,4 +639,53 @@ describe("edge cases", () => {
     const results = await upload(d.owner, [setCells(d.rows[0]!, { [d.text]: "x" }), { op: "PATCH", table: "page", id: d.database, data: { trashed_at: null } }, setCells(d.rows[1]!, { [d.text]: "y" })]);
     expect(statuses(results)).toEqual(["rejected:invalid", "applied", "applied"]);
   });
+  it("checks relations only when a move changes section, and lets a database related to itself move", async () => {
+    const d = await setup();
+    const r = await related(d);
+    const folder = id("pg");
+    // Under another parent in the same section, a related database moves as before.
+    expect(statuses(await upload(d.owner, [newPage(folder, d.ws, "page"), moveTo(r.a, "workspace", folder)]))).toEqual(["applied", "applied"]);
+    // A page with no databases under it, and a database whose only relation is to itself.
+    const [plain, self, selfRel] = [id("pg"), id("db"), pid("self")];
+    const selfRow = id("r");
+    expect(
+      statuses(await upload(d.owner, [newPage(plain, d.ws, "page"), moveTo(plain, "private"), newPage(self, d.ws, "database"), newProp(self, prop(selfRel, "relation", { targetDatabaseId: self })), newPage(selfRow, d.ws, "row", self), link(id("e"), selfRel, selfRow, selfRow), moveTo(self, "private")])),
+    ).toEqual(["applied", "applied", "applied", "applied", "applied", "applied", "applied"]);
+    expect(await scopes(self)).toEqual(["private"]);
+  });
+
+  it("frees a relation left across sections, and one to a database deleted for good: each can be deleted, and moved past", async () => {
+    const d = await setup();
+    // As an older move could leave it: a workspace database related to a Private one.
+    const [priv, q] = [id("db"), pid("q")];
+    await upload(d.owner, [newPage(priv, d.ws, "database", null, "private")]);
+    await pool.query("INSERT INTO app.database_property (id, database_id, workspace_id, scope, position, property) VALUES ($1, $2, $3, 'workspace', 'z', $4)", [q, d.database, d.ws, JSON.stringify(prop(q, "relation", { targetDatabaseId: priv }))]);
+    // Restoring it across sections stays refused; deleting it is allowed.
+    const deleted = { ...prop(q, "relation", { targetDatabaseId: priv }), deletedAt: "2026-12-01T00:00:00.000Z" };
+    expect(statuses(await upload(d.owner, [setProp(deleted)]))).toEqual(["applied"]);
+    expect(statuses(await upload(d.owner, [setProp({ ...deleted, deletedAt: null })]))).toEqual(["rejected:invalid"]);
+    // Live again (as it was), a move that brings its two sides together is allowed: the Private one joins the workspace.
+    await pool.query("UPDATE app.database_property SET property = $2 WHERE id = $1", [q, JSON.stringify(prop(q, "relation", { targetDatabaseId: priv }))]);
+    expect(statuses(await upload(d.owner, [moveTo(priv, "workspace")]))).toEqual(["applied"]);
+    // A relation to a database deleted for good holds nothing, and can still be deleted.
+    const [gone, toGone] = [id("db"), pid("tg")];
+    await upload(d.owner, [newPage(gone, d.ws, "database"), newProp(d.database, prop(toGone, "relation", { targetDatabaseId: gone }))]);
+    expect(statuses(await upload(d.owner, [{ op: "PATCH", table: "page", id: gone, data: { trashed_at: "2026-12-10T00:00:00Z" } }, { op: "DELETE", table: "page", id: gone }]))).toEqual(["applied", "applied"]);
+    // With its relation to the rejoined database deleted (no links), only the one to the deleted database is left.
+    expect(statuses(await upload(d.owner, [setProp(deleted), moveTo(d.database, "private")]))).toEqual(["applied", "applied"]);
+    expect(statuses(await upload(d.owner, [setProp({ ...prop(toGone, "relation", { targetDatabaseId: gone }), deletedAt: "2026-12-01T00:00:00.000Z" })]))).toEqual(["applied"]);
+    // Into Private, a move rejoins a relation's sides only in the mover's own Private section, never someone else's.
+    const member = await person(d.ws, "member");
+    const [w1, w2, mine, theirs] = [id("db"), id("db"), id("db"), id("db")];
+    const [toMine, toTheirs] = [pid("tm"), pid("tt")];
+    await upload(member, [newPage(w1, d.ws, "database"), newPage(w2, d.ws, "database"), newPage(mine, d.ws, "database", null, "private")]);
+    await upload(d.owner, [newPage(theirs, d.ws, "database", null, "private")]);
+    const across = (q: string, from: string, to: string) =>
+      pool.query("INSERT INTO app.database_property (id, database_id, workspace_id, scope, position, property) VALUES ($1, $2, $3, 'workspace', 'z', $4)", [q, from, d.ws, JSON.stringify(prop(q, "relation", { targetDatabaseId: to }))]);
+    await across(toMine, w1, mine);
+    await across(toTheirs, w2, theirs);
+    expect(statuses(await upload(member, [moveTo(w1, "private")]))).toEqual(["applied"]);
+    expect(await upload(member, [moveTo(w2, "private")])).toMatchObject([{ status: "rejected:invalid", reason: expect.stringContaining("a database outside it") }]);
+  });
+
 });

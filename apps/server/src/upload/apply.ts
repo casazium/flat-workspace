@@ -8,6 +8,7 @@ import {
   MAX_GUEST_ROWS_PER_CHANGE,
   pageAccess,
   roleOf,
+  subtree,
   viewAfter,
   viewOf,
   visibleMembers,
@@ -24,7 +25,7 @@ import { planOf, seatRefusal, type WorkspacePlan } from "../plans/plans.ts";
 import { linkChanges, memberChange, namedLink, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, target, toChanges, workspaceChange } from "./changes.ts";
 import { refreshGraphStatus } from "../graph-status.ts";
 import { applyCommentOp, commentNames } from "./comments.ts";
-import { applyDatabaseOp, databaseNames, MAX_ROWS } from "./databases.ts";
+import { applyDatabaseOp, databaseNames, MAX_ROWS, refuseRelationsAcross } from "./databases.ts";
 import { applyFavoriteOp, starredPage } from "./favorites.ts";
 import { applyNotificationOp, applySettingOp } from "./notifications.ts";
 import { isCommentTable, isDatabaseTable, isNotificationTable, type CommentTable, type DatabaseTable, type FavoriteTable, type NotificationTable, type Op, type Table, type Upload } from "./parse.ts";
@@ -176,6 +177,11 @@ const SUBTREE_CHANGES = new Set<Change["kind"]>(["trashPage", "restorePage", "mo
 async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Change, stamp: string): Promise<void> {
   const verdict = authorize(w.view, actor, change);
   if (!verdict.ok) throw new Refusal(verdict.code, verdict.reason);
+  // packages/access doesn't know relations: a change of section checks them here, against the rows as the upload has left them.
+  if (change.kind === "movePage" && change.scope !== undefined && change.scope !== w.view.page(change.id)!.scope) {
+    const databases = subtree(w.view, change.id).filter((id) => w.view.page(id)!.kind === "database");
+    await refuseRelationsAcross(db, w.view, actor, w.view.page(change.id)!.workspaceId, databases, change.scope);
+  }
   if (change.kind === "setRole" && change.role !== null) await seatFor(db, w, change.workspaceId, change.userId, change.role);
   const affected = affectedPages(w.view, change);
   const next = applyChange(w.world, actor, change, stamp, w.view);

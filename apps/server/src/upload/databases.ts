@@ -87,13 +87,16 @@ export async function propertiesOf(db: pg.ClientBase, databaseId: string): Promi
 const membersOf = (view: AccessView, workspaceId: string): Set<string> => new Set(view.members(workspaceId).filter((m) => !m.removed).map((m) => m.userId));
 
 /** A property as written: well formed, a valid name, its own id, and a relation pointing at a database in its workspace. */
-function parseProperty(view: AccessView, actor: string, raw: unknown, id: string, database: Page): Property {
+function parseProperty(view: AccessView, actor: string, raw: unknown, id: string, database: Page, current: Property | null = null): Property {
   const parsed = Property.safeParse(json(raw, "property"));
   if (!parsed.success) throw invalid(`not a property: ${parsed.error.issues[0]!.message}`);
   const p = parsed.data;
   if (p.id !== id) throw invalid("a property's id is its row's");
   if (!PropertyNameInput.safeParse(p.name).success) throw invalid("not a valid property name");
-  if (p.type === "relation") {
+  // Deleting a relation, or changing a deleted one, doesn't look at its target again: its target may have been deleted for
+  // good, or (before moves checked relations) be in another section, and a relation must always be deletable.
+  const settled = p.type === "relation" && p.deletedAt !== null && current?.type === "relation" && current.targetDatabaseId === p.targetDatabaseId;
+  if (p.type === "relation" && !settled) {
     const target = view.page(p.targetDatabaseId);
     if (!target || target.kind !== "database" || target.workspaceId !== database.workspaceId || pageAccess(view, actor, target.id) === "none") {
       throw notFound(`database ${p.targetDatabaseId}`);
@@ -102,6 +105,37 @@ function parseProperty(view: AccessView, actor: string, raw: unknown, id: string
     if (target.scope !== database.scope || target.ownerId !== database.ownerId) throw invalid("a relation links databases in the same section");
   }
   return p;
+}
+
+/**
+ * Refuses moving these databases (all that a page takes with it) into or out of a Private section while a relation
+ * joins one of them to a database that would then be in another section. Relations are made only within a section
+ * (parseProperty); a move that split one would leave its links naming rows on one side to people on the other. A move
+ * that brings a relation's two sides together is allowed, as is one past a relation to a database deleted for good. A
+ * deleted relation counts while something still holds its other side's rows: its links, kept for its restoring, or a
+ * view's filter on it.
+ */
+export async function refuseRelationsAcross(db: pg.ClientBase, view: AccessView, actor: string, workspaceId: string, databaseIds: readonly string[], scope: Page["scope"]): Promise<void> {
+  if (databaseIds.length === 0) return;
+  const moving = new Set(databaseIds);
+  const { rows } = await db.query<{ database_id: string; target: string | null }>(
+    `SELECT p.database_id, p.property->>'targetDatabaseId' AS target FROM app.database_property p
+      WHERE p.workspace_id = $1 AND p.property->>'type' = 'relation'
+        AND (p.database_id = ANY($2) OR p.property->>'targetDatabaseId' = ANY($2))
+        AND (p.property->>'deletedAt' IS NULL
+          OR EXISTS (SELECT 1 FROM app.relation_edge e WHERE e.property_id = p.id)
+          OR EXISTS (SELECT 1 FROM app.database_view v WHERE v.database_id = p.database_id AND v.view->'filters' @> jsonb_build_array(jsonb_build_object('propertyId', p.id))))`,
+    [workspaceId, databaseIds],
+  );
+  const owner = scope === "private" ? actor : null;
+  for (const r of rows) {
+    const other = moving.has(r.database_id) ? r.target : r.database_id;
+    if (other === null || moving.has(other)) continue;
+    const page = view.page(other);
+    if (page === undefined || (page.scope === scope && page.ownerId === owner)) continue;
+    const named = pageAccess(view, actor, other) === "none" ? "a database outside it" : `"${page.title}"`;
+    throw invalid(`what moves has a relation with ${named}: remove the relation and its links, or move that database with it, before moving it into or out of a Private section`);
+  }
 }
 
 async function property(ctx: Ctx, op: Op): Promise<Outcome> {
@@ -131,7 +165,7 @@ async function property(ctx: Ctx, op: Op): Promise<Outcome> {
   const database = editableDatabase(view, actor, await databaseOf(db, "database_property", op.id));
   if ("property" in op.data) {
     const current = (await propertiesOf(db, database.id)).get(op.id)!;
-    const next = parseProperty(view, actor, op.data["property"], op.id, database);
+    const next = parseProperty(view, actor, op.data["property"], op.id, database, current);
     if (current.type !== next.type && (!isWritable(current) || !isWritable(next))) throw invalid(`a ${current.type} property can't change type, nor become a ${next.type} one`);
     if (current.type === "relation" && next.type === "relation" && current.targetDatabaseId !== next.targetDatabaseId) throw invalid("a relation keeps its target database");
     if (current.deletedAt !== null && next.deletedAt === null) {
@@ -436,6 +470,8 @@ async function edge(ctx: Ctx, op: Op): Promise<Outcome> {
   const to = view.page(op.data["to_row"]);
   if (!to || to.kind !== "row" || pageAccess(view, actor, to.id) === "none") throw notFound(`row ${op.data["to_row"]}`);
   if (to.parentId !== p.targetDatabaseId) throw invalid("the relation links to rows of another database");
+  // As a relation is made: only within a section.
+  if (to.scope !== database.scope || to.ownerId !== database.ownerId) throw invalid("a relation links rows in the same section");
   if (to.trashedAt !== null) throw invalid("the row it links to is in the trash");
   if (await taken(db, "relation_edge", op.id)) throw invalid(`edge ${op.id} already exists`);
   const made = await db.query(

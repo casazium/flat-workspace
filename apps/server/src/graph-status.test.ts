@@ -120,12 +120,22 @@ describe("negative", () => {
   });
 
   it("keeps no status for a Private database's formulas, nor for one moved into Private", async () => {
-    const { ws, owner, a, p } = await workspace();
+    const { ws, owner, a, b, p } = await workspace();
     const mine = id("dbP");
     const f = pid("pf");
     await upload(owner, [newPage(mine, ws, "private"), newProp(mine, prop(f, "formula")), newFormula(mine, f, "2")]);
     expect(Object.keys(await statusOf(ws))).not.toContain(f);
-    await upload(owner, [{ op: "PATCH", table: "page", id: a, data: { scope: "private" } }]);
+    // A relates to B, so A moves into Private only with B: alone it's refused, and keeps its status.
+    expect((await upload(owner, [{ op: "PATCH", table: "page", id: a, data: { scope: "private" } }]))[0]!.status).toBe("rejected:invalid");
+    expect(p.sum in (await statusOf(ws))).toBe(true);
+    const folder = id("pg");
+    const moved = await upload(owner, [
+      { op: "PUT", table: "page", id: folder, data: { workspace_id: ws, parent_id: null, sort_key: "a", title: folder, scope: "workspace" } },
+      { op: "PATCH", table: "page", id: a, data: { parent_id: folder } },
+      { op: "PATCH", table: "page", id: b, data: { parent_id: folder } },
+      { op: "PATCH", table: "page", id: folder, data: { scope: "private" } },
+    ]);
+    expect(moved.map((r) => r.status)).toEqual(["applied", "applied", "applied", "applied"]);
     expect(await statusOf(ws)).toEqual({});
     expect(p.f in (await statusOf(ws))).toBe(false);
   });
