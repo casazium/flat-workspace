@@ -68,7 +68,7 @@ The server looks every 15 minutes. It emails when a problem starts, again each d
   - in the `postgres` container: `gosu postgres pg-backups.sh full` (or `diff`);
   - in the `backups` container: `files-backups.sh files`, `dump`, `prune` or `check`.
 - **"Archiving is off"**: `BACKUP_REPO` isn't set on the `postgres` service, or `BACKUP_MODE` is `restore-only`.
-- **"The write-ahead log's size can't be read"**: the database role isn't a superuser or `pg_monitor`. In our deployments it's the image's superuser (`POSTGRES_USER`), so this means something was changed by hand.
+- **"The write-ahead log's size can't be read"**: the server's database role can't run `pg_ls_waldir()`. `db-setup` grants it to the role the server connects as on every start ([decision 0109](../docs/decisions/0109-a-runtime-role-for-the-services.md)), so check that `db-setup` finished, or whether something was changed by hand.
 
 ## Good to know
 

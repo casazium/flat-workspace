@@ -124,7 +124,7 @@ docker compose exec postgres psql -U app -d app -c "DROP DATABASE powersync_stor
 docker compose up -d powersync-setup powersync powersync-compact
 ```
 
-`powersync-setup` makes the storage database again and gives the roles their logins. The dump keeps no passwords.
+`powersync-setup` makes the storage database again and gives the roles their logins. The dump keeps no passwords. `db-setup` does the same for the role the server and sync connect as, when step 5 starts them ([decision 0109](../docs/decisions/0109-a-runtime-role-for-the-services.md)).
 
 ## 5. Check, then open
 

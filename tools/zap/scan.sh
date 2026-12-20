@@ -31,6 +31,7 @@ AUTH_SECRET=$(secret 48)
 POWERSYNC_ROLE_PASSWORD=$(secret)
 POWERSYNC_STORAGE_PASSWORD=$(secret)
 POWERSYNC_API_TOKEN=$(secret)
+APP_RUNTIME_PASSWORD=$(secret)
 EOF
 
 echo "--- building and starting the stack"
