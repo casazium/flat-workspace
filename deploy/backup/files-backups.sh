@@ -39,9 +39,17 @@ rs() { restic "${BACKUP_RESTIC_OPTS[@]}" "$@"; }
 # Reading takes no lock: with Object Lock, even a lock file written and deleted is kept for 35 days.
 rs_read() { restic "${BACKUP_RESTIC_OPTS[@]}" --no-lock "$@"; }
 
-# Makes the repository the first time; restic refuses to make one twice.
+# Makes the repository the first time, and only when restic says there is none (exit 10, restic 0.17 and later). A
+# repository it can't read (a refused request, a bucket's daily cap, a wrong key or passphrase) is reported as restic
+# reports it, never taken for a missing one.
 repo() {
-  rs_read -r "$1" cat config >/dev/null 2>&1 || rs -r "$1" init
+  local said status
+  said="$(rs_read -r "$1" cat config 2>&1 >/dev/null)" && return 0
+  status=$?
+  [ "$status" -eq 10 ] && { rs -r "$1" init; return; }
+  echo "$said" >&2
+  echo "backups: can't read the repository (restic exit $status), so not making a new one" >&2
+  return "$status"
 }
 
 files() {

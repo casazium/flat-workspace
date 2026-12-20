@@ -230,7 +230,11 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
               <input type="password" autoComplete="off" spellCheck={false} required={own.mode !== "endpoint"} value={own.key} onChange={(e) => setOwn({ ...own, key: e.target.value, models: null })} />
             </label>
           ) : null}
-          <p className="hint">It's checked by listing its models, kept sealed on the server and never shown again but for its last four characters.</p>
+          {own.mode !== "endpoint" || now.ownKeysAvailable ? (
+            <p className="hint">It's checked by listing its models, kept sealed on the server and never shown again but for its last four characters.</p>
+          ) : (
+            <p className="hint">This server can't keep a key: whoever runs it hasn't set AI_KEY_KEY. Only an endpoint that needs no key works here until they do.</p>
+          )}
           <div className="actions">
             <button type="submit" disabled={busy}>
               Check
