@@ -1,6 +1,6 @@
 # Plan: the whole-workspace export
 
-Status: **draft for review** (questions at the end). It was revised after two independent reviews: one checked the design against the code, the other covered privacy and security.
+Status: **approved 2026-12-21 with the recommended answers** (questions at the end). It was revised before approval after two independent reviews: one checked the design against the code, the other covered privacy and security.
 
 ## Goal
 

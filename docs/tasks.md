@@ -183,7 +183,10 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [ ] **Needed from outside the code:** a Stripe live account and key, the backup bucket (Backblaze B2, with Object Lock), a VM for the drill, an accountant's word on sales tax, an iPhone (terms and a privacy notice: decision 0107)
   - [x] **The privacy page says what backups keep** ("up to 35 days", as both delete screens do): the notice at `/privacy` says it ([decision 0107](decisions/0107-beta-terms-and-privacy-notice.md); written without counsel)
   - [x] **Beta terms and a privacy notice, accepted in the app** ([decision 0107](decisions/0107-beta-terms-and-privacy-notice.md)): `/terms` and `/privacy`, a checkbox when joining, and a question before a workspace opens for anyone who hasn't accepted the version in force
-  - [ ] **The whole-workspace export:** its own plan, right after M7 and before the beta
+  - [ ] **The whole-workspace export,** from [the plan](design/workspace-export.md) (approved 2026-12-21 with the recommended answers). Three pull requests:
+    - [ ] PR 1: the format. The writer in `packages/export` and the reader in `packages/import`, the golden workspace, and the round trip through the intermediate form
+    - [ ] PR 2: importing it. Database operations, comments and Private pages written by the importer, no notifications, the `ours` fidelity score, and the round trip through Postgres
+    - [ ] PR 3: exporting on the server. The export job (migration 0047), the snapshot under the exporter's access, the streamed ZIP and its download, `admin export --as`, settings, and end to end
 - [ ] **Any change to the document schema takes two releases:** the first only accepts what's new, the second writes it. An older page service refuses what a new schema adds, and its repair removes the whole block.
 - [ ] **Turn on Slack on staging**: register the Slack app, set the three `SLACK_*` settings and check it by hand ([sign-in.md](../deploy/sign-in.md#slack)). It has only run against a stand-in so far. Until then nobody is offered it.
 - [ ] **Turn on notification email on staging**: create the second Postmark stream and set `POSTMARK_NOTIFICATION_STREAM` ([sign-in.md](../deploy/sign-in.md#postmark-notification-email)). Until then staging sends none.
