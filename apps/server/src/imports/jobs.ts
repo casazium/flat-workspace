@@ -133,6 +133,8 @@ export async function createJob(pool: pg.Pool, input: NewJob): Promise<Job> {
   if (role === "guest") throw new ImportError(403, "guests can't import");
   const key = sourceKey.trim();
   if (key.length === 0 || key.length > MAX_SOURCE_KEY) throw new ImportError(400, `name the export in 1 to ${MAX_SOURCE_KEY} characters`);
+  // Control characters never belong in a name, and one of them separates a Private import's record key (earlier.ts).
+  if (/[\u0000-\u001f\u007f]/.test(key)) throw new ImportError(400, "name the export without control characters");
   if ((destination === "page") !== (parentId !== null)) throw new ImportError(400, "name a page as the destination exactly when importing under one");
   if (parentId !== null) await destinationPage(pool, userId, workspaceId, parentId);
   const id = `j_${randomBytes(18).toString("base64url")}`;

@@ -11,7 +11,7 @@ PR 2 records each item an import writes in `app.import_item` (path, page, source
 
 ## Decision
 
-- **An export imported again is matched by its name** (the source key) in the workspace. A job reads what earlier imports of that name wrote and how it stands now (`loadEarlier`). The result is saved beside the upload when the job starts, so the job plans the same way however often it resumes. A path written before keeps its page or database.
+- **An export imported again is matched by its name** (the source key) in the workspace; a Private import keeps its records apart, under its owner ([decision 0110](0110-private-import-records.md)). A job reads what earlier imports of that name wrote and how it stands now (`loadEarlier`). The result is saved beside the upload when the job starts, so the job plans the same way however often it resumes. A path written before keeps its page or database.
 - **What a re-import does with each file:**
   - **Unchanged** (same source hash; for a folder, same output): skipped.
   - **New**: written as on a first import, after what's already in its parent.

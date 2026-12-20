@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { closeContexts, codeFor, codesSent, needsAnotherLoad, newContext, newEmail, newPage, newWorkspace, signIn, signInWithCode, openSidebar } from "./helpers.ts";
+import { closeContexts, codeFor, codesSent, needsAnotherLoad, newContext, newEmail, newPage, newWorkspace, signIn, signInWithCode, openSidebar, join } from "./helpers.ts";
 
 /**
  * Accounts in real browsers (M2 PR 5b): joining by invite with an emailed code, signing out and back in, a wrong code,
@@ -97,7 +97,7 @@ test.describe("edge cases", () => {
     await page.goto(second.invite);
     await expect(page.getByText(email)).toBeVisible();
     await expect(page.getByLabel("Your name")).toHaveCount(0);
-    await page.getByRole("button", { name: "Join" }).click();
+    await join(page);
     await expect(page.getByRole("navigation", { name: "Pages" })).toContainText("Second Lab");
     expect(codesSent(email)).toBe(sent);
     // The workspace joined last opens again after a reload.

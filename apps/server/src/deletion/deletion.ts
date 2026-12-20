@@ -3,6 +3,7 @@ import type pg from "pg";
 import { isLive } from "../plans/plans.ts";
 import { refreshGuestRows } from "../upload/guests.ts";
 import { lockWorkspaces } from "../upload/store.ts";
+import { codeIdentifiers } from "../verification.ts";
 
 /**
  * Deleting a workspace and an account (M7 PR 4; docs/design/m7-beta.md, "Deleting a workspace and an account";
@@ -259,8 +260,8 @@ export async function deleteAccount(pool: pg.Pool, userId: string): Promise<Work
       [userId],
     );
     const gone = await client.query<{ page_id: string }>("SELECT page_id FROM app.page_link WHERE created_by = $1", [userId]);
-    // Codes waiting to be used, which Better Auth keys by the address.
-    await client.query("DELETE FROM auth.verification WHERE identifier = ANY($1)", [[`sign-in-otp-${user[0].email}`, `email-verification-otp-${user[0].email}`, `forget-password-otp-${user[0].email}`]]);
+    // Codes waiting to be used, which Better Auth keys by a hash of the address (verification.ts).
+    await client.query("DELETE FROM auth.verification WHERE identifier = ANY($1)", [codeIdentifiers(user[0].email)]);
     // Invites they made would otherwise lose their maker and work as an operator's do.
     await client.query("UPDATE app.invite SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL", [userId]);
     await client.query('DELETE FROM auth."user" WHERE id = $1', [userId]);

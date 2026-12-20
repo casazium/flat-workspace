@@ -1,6 +1,7 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes } from "node:crypto";
 import { isIP } from "node:net";
 import type pg from "pg";
+import { storedIdentifier } from "./verification.ts";
 
 /**
  * Sign-in codes (M7 PR 6e; docs/design/m7-6e-codes.md; decision 0095): how they are stored, so a live one can be sent
@@ -116,7 +117,7 @@ export type Held = { release: () => Promise<void> };
  * row is found as Better Auth stores it: a SHA-256 of its identifier, in base64url (`verification.storeIdentifier`).
  */
 export async function clampCode(pool: pg.Pool, email: string): Promise<void> {
-  const identifier = createHash("sha256").update(`sign-in-otp-${email.toLowerCase()}`).digest("base64url");
+  const identifier = storedIdentifier(`sign-in-otp-${email.toLowerCase()}`);
   await pool.query(
     `UPDATE auth.verification SET "expiresAt" = "createdAt" + make_interval(mins => $2) WHERE identifier = $1 AND "expiresAt" > "createdAt" + make_interval(mins => $2)`,
     [identifier, CODE_LIFE_MINUTES],

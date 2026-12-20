@@ -1,4 +1,5 @@
 import * as Y from "yjs";
+import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { BODY, decodeDoc, encodeDoc, replaceBody, yDocToDoc } from "@workspace/editor";
 import { inlineHost } from "@workspace/import/testing/host";
@@ -17,7 +18,7 @@ import { DiskFiles } from "../attachments/files.ts";
 import { createInvite, ensureWorkspace } from "../invites.ts";
 import { memoryTransport } from "../mail.ts";
 import { syncBodies, type Bodies } from "./bodies.ts";
-import { bodyHashNow, loadEarlier, storedBody } from "./earlier.ts";
+import { bodyHashNow, loadEarlier, recordKey, recordScope, storedBody } from "./earlier.ts";
 import { loadJob } from "./jobs.ts";
 import { bodyHashOf } from "./plan.ts";
 import { RawFiles } from "./raw.ts";
@@ -92,7 +93,7 @@ async function signedIn(role: "owner" | "member", workspace: string): Promise<Br
   expect((await call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })).statusCode).toBe(200);
   const code = /is (\d{8})/.exec(mail.sent.filter((m) => m.to === email).at(-1)!.text)![1]!;
   expect((await call("POST", "/api/auth/sign-in/email-otp", { email, otp: code })).statusCode).toBe(200);
-  expect((await call("POST", "/api/invites/redeem", { name: `Reimporter ${n}` })).statusCode).toBe(200);
+  expect((await call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: `Reimporter ${n}` })).statusCode).toBe(200);
   const userId = (await pool.query<{ id: string }>(`SELECT id FROM auth."user" WHERE email = $1`, [email])).rows[0]!.id;
   return { call, userId };
 }
@@ -108,8 +109,8 @@ type Files = Record<string, string>;
 const json = <T = Record<string, any>>(res: LightMyRequestResponse): T => res.json() as T;
 
 /** Uploads `export` under `key` and reads it; returns the job and its preview. */
-async function ready(b: Browser, exported: Files, key = "Export"): Promise<{ id: string; preview: Record<string, any> }> {
-  const made = await b.call("POST", "/api/imports", { destination: "top", sourceKey: key });
+async function ready(b: Browser, exported: Files, key = "Export", destination: "top" | "private" = "top"): Promise<{ id: string; preview: Record<string, any> }> {
+  const made = await b.call("POST", "/api/imports", { destination, sourceKey: key });
   expect(made.statusCode, made.body).toBe(201);
   const id = json<{ id: string }>(made).id;
   for (const [path, text] of Object.entries(exported)) {
@@ -388,6 +389,84 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("never shows another member's Private import under the same name, nor replaces its records", async () => {
+    const w = await workspace();
+    const privateKey = recordKey("Export", "private", w.member.userId);
+    await start(w.member, (await ready(w.member, V1, "Export", "private")).id);
+    const recordsOf = async (key: string) => (await pool.query<{ path: string; page_id: string }>("SELECT path, page_id FROM app.import_item WHERE workspace_id = $1 AND source_key = $2 ORDER BY path", [w.id, key])).rows;
+    const mine = await recordsOf(privateKey);
+    expect(mine.length).toBeGreaterThan(0);
+    expect(await recordsOf("Export")).toEqual([]);
+    const theirFiles = { "Welcome.md": "# Welcome", "Notes/plan.md": "# Plan\n\nTheirs.", "Notes/people.csv": "Name,Age\nZed,1\n" };
+    const theirs = await ready(w.other, theirFiles, "Export");
+    // Nothing of the Private import reaches the other member: no re-import, no paths, no row titles.
+    expect(theirs.preview["reimport"]).toBeUndefined();
+    expect(JSON.stringify(theirs.preview)).not.toMatch(/Grace|Linus|index\.md/);
+    expect(Object.keys((await loadEarlier(pool, w.id, "Export", w.other.userId)).items)).toEqual([]);
+    // Even read under the Private key, someone else's records stay out of sight.
+    expect(Object.keys((await loadEarlier(pool, w.id, privateKey, w.other.userId)).items)).toEqual([]);
+    await start(w.other, theirs.id);
+    // They keep records of their own for every file, rows included, and none of the first member's.
+    const after = await loadEarlier(pool, w.id, "Export", w.other.userId);
+    expect(Object.keys(after.items).sort()).toEqual(expect.arrayContaining(["Notes/people.csv", "Notes/plan.md", "Welcome.md"]));
+    expect(JSON.stringify(after.rows)).toMatch(/Zed/);
+    expect(JSON.stringify(after.rows)).not.toMatch(/Grace|Linus|Ada/);
+    // So their next import of it is a re-import, and makes no second copy of anything.
+    const pages = async () => (await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM app.page WHERE workspace_id = $1 AND scope = 'workspace'", [w.id])).rows[0]!.n;
+    const made = await pages();
+    const again = await ready(w.other, theirFiles, "Export");
+    expect(again.preview["reimport"]).toBeDefined();
+    await start(w.other, again.id);
+    expect(await pages()).toBe(made);
+    // The first member's records still point at their Private pages, and their re-import finds them.
+    expect(await recordsOf(privateKey)).toEqual(mine);
+    const mineAgain = await ready(w.member, V1, "Export", "private");
+    // Planned against their own records, not the other member's: the same export adds nothing.
+    expect(mineAgain.preview["reimport"]["added"]).toEqual({ pages: 0, databases: 0, rows: 0 });
+    const seen = (await loadEarlier(pool, w.id, privateKey, w.member.userId)).items;
+    expect(Object.fromEntries(mine.map((r) => [r.path, seen[r.path]?.pageId]))).toEqual(Object.fromEntries(mine.map((r) => [r.path, r.page_id])));
+    const privatePages = async () => (await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM app.page WHERE workspace_id = $1 AND scope = 'private'", [w.id])).rows[0]!.n;
+    const kept = await privatePages();
+    await start(w.member, mineAgain.id);
+    expect(await privatePages()).toBe(kept);
+    expect(await recordsOf(privateKey)).toEqual(mine);
+  });
+
+  it("leaves the record of a page moved into someone's Private section since out of another member's re-import", async () => {
+    const w = await workspace();
+    await imported(w.member, V1);
+    const plan = await page(w.id, "Plan");
+    await pool.query("UPDATE app.page SET scope = 'private', owner_id = $2 WHERE id = $1", [plan.id, w.member.userId]);
+    const theirs = await ready(w.other, V1, "Export");
+    expect(JSON.stringify(theirs.preview["reimport"] ?? {})).not.toMatch(/plan\.md/);
+    expect(Object.keys((await loadEarlier(pool, w.id, "Export", w.other.userId)).items)).not.toContain("Notes/plan.md");
+    await start(w.other, theirs.id);
+    const record = await pool.query<{ page_id: string }>("SELECT page_id FROM app.import_item WHERE workspace_id = $1 AND source_key = 'Export' AND path = 'Notes/plan.md'", [w.id]);
+    expect(record.rows).toEqual([{ page_id: plan.id }]);
+  });
+
+  it("keys an import under a page by that page's section, as it stands, and a page that's gone as the workspace's", async () => {
+    const w = await workspace();
+    await start(w.member, (await ready(w.member, V1, "Export", "private")).id);
+    const own = (await pool.query<{ id: string }>("SELECT id FROM app.page WHERE workspace_id = $1 AND scope = 'private' AND parent_id IS NULL LIMIT 1", [w.id])).rows[0]!.id;
+    await imported(w.other, { "Welcome.md": "# Welcome" }, {}, "Shared");
+    const shared = (await pool.query<{ id: string }>("SELECT id FROM app.page WHERE workspace_id = $1 AND scope = 'workspace' LIMIT 1", [w.id])).rows[0]!.id;
+    expect(await recordScope(pool, { destination: "page", parentId: own })).toBe("private");
+    expect(await recordScope(pool, { destination: "page", parentId: shared })).toBe("workspace");
+    expect(await recordScope(pool, { destination: "page", parentId: "p_gone" })).toBe("workspace");
+    expect(await recordScope(pool, { destination: "page", parentId: null })).toBe("workspace");
+    expect([await recordScope(pool, { destination: "private", parentId: null }), await recordScope(pool, { destination: "top", parentId: null })]).toEqual(["private", "workspace"]);
+    expect([recordKey("E", "workspace", "u"), recordKey("E", "private", "u"), recordKey("E", "private", null)]).toEqual(["E", "E\u001fprivate\u001fu", "E\u001fprivate\u001f"]);
+  });
+
+  it("refuses an export's name with control characters in it", async () => {
+    const w = await workspace();
+    for (const sourceKey of ["Ex\u001fport", "Tab\there", "Bell\u0007", "Del\u007f"]) {
+      const made = await w.member.call("POST", "/api/imports", { destination: "top", sourceKey });
+      expect(made.statusCode, sourceKey).toBe(400);
+      expect(made.body).toMatch(/control characters/);
+    }
+  });
   it("leaves a page edited here since as it is, title and all, and says so", async () => {
     const w = await workspace();
     await imported(w.member, V1);
@@ -552,7 +631,7 @@ describe("edge cases", () => {
       ]),
     );
     expect(view["result"]["updated"]).toEqual({ pages: 0, rows: 0 });
-    const earlier = await loadEarlier(pool, w.id, "Export");
+    const earlier = await loadEarlier(pool, w.id, "Export", w.member.userId);
     expect(earlier.items["Notes/people.csv"]!.columns!.columns.map((c) => c.name).sort()).toEqual(["Age", "Team"]);
   });
 
@@ -577,7 +656,7 @@ describe("edge cases", () => {
     await imported(w.member, V1);
     const other = await ready(w.member, V1, "Another export");
     expect(other.preview["reimport"]).toBeUndefined();
-    expect(Object.keys((await loadEarlier(pool, w.id, "Another export")).items)).toEqual([]);
+    expect(Object.keys((await loadEarlier(pool, w.id, "Another export", w.member.userId)).items)).toEqual([]);
     await start(w.member, other.id);
     expect((await pagesOf(w.id)).filter((p) => p.title === "Plan")).toHaveLength(2);
   });

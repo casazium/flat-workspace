@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, editor, needsAnotherLoad, newPage, newWorkspace, saved, signIn, signInWithCode, openSidebar } from "./helpers.ts";
+import { closeContexts, editor, needsAnotherLoad, newPage, newWorkspace, saved, signIn, signInWithCode, openSidebar, join } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -84,7 +84,7 @@ test.describe("edge cases", () => {
     await a.page.goto(second.invite);
     await signInWithCode(a.page, email);
     await a.page.getByLabel("Your name").fill("Grace");
-    await a.page.getByRole("button", { name: "Join" }).click();
+    await join(a.page);
     await expect(sidebar(a.page)).toContainText("Second Lab");
     await expect(pageLinks(a.page)).toHaveCount(0);
     const grace = await userId(email);

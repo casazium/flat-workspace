@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { ACCESS_CHANNEL, parseNotice } from "@workspace/db";
 import { testDatabase } from "@workspace/db/testing";
 import type pg from "pg";
@@ -18,6 +19,9 @@ import {
   restoreWorkspace,
   WORKSPACE_KEEP_DAYS,
 } from "./deletion.ts";
+
+/** How Better Auth stores a verification identifier: SHA-256, base64url. Computed here apart from the code under test. */
+const stored = (identifier: string) => createHash("sha256").update(identifier).digest("base64url");
 
 /**
  * Deleting a workspace and an account (M7 PR 4; decision 0092), against a real database: the rows are seeded straight
@@ -219,7 +223,9 @@ describe("positive", () => {
     await pool.query("INSERT INTO app.database_property (id, database_id, workspace_id, scope, position, property) VALUES ('prop_acc', $1, $2, 'workspace', 'a', '{}')", [db, ws]);
     await pool.query("INSERT INTO app.property_conflicts (id, workspace_id, property_id, author_id, source, language_version, base_rev) VALUES ('i:acc', $1, 'prop_acc', $2, '1', 1, 0)", [ws, leaving]);
     await pool.query(`INSERT INTO auth.session (id, "expiresAt", token, "updatedAt", "userId") VALUES ($1, now() + interval '1 day', $1, now(), $2)`, [id("s"), leaving]);
-    await pool.query(`INSERT INTO auth.verification (id, identifier, value, "expiresAt") VALUES ($1, $2, 'x', now() + interval '5 minutes')`, [id("v"), `sign-in-otp-${leaving}@example.test`]);
+    // Stored as Better Auth stores it (`verification.storeIdentifier: "hashed"`), not as the plain address.
+    await pool.query(`INSERT INTO auth.verification (id, identifier, value, "expiresAt") VALUES ($1, $2, 'x', now() + interval '5 minutes')`, [id("v"), stored(`sign-in-otp-${leaving}@example.test`)]);
+    await pool.query(`INSERT INTO auth.verification (id, identifier, value, "expiresAt") VALUES ($1, $2, 'x', now() + interval '5 minutes')`, [id("v"), stored(`sign-in-otp-${firstOwner}@example.test`)]);
     heard.length = 0;
 
     expect(await deleteAccount(pool, leaving)).toEqual([]);
@@ -235,7 +241,8 @@ describe("positive", () => {
     expect((await pool.query("SELECT created_by, resolved_by FROM app.comment_thread WHERE id = 't_acc'")).rows).toEqual([{ created_by: null, resolved_by: null }]);
     expect((await pool.query("SELECT author_id FROM app.property_conflicts WHERE id = 'i:acc'")).rows).toEqual([{ author_id: null }]);
     expect(await count(`SELECT 1 FROM auth.session WHERE "userId" = $1`, [leaving])).toBe(0);
-    expect(await count("SELECT 1 FROM auth.verification WHERE identifier = $1", [`sign-in-otp-${leaving}@example.test`])).toBe(0);
+    expect(await count("SELECT 1 FROM auth.verification WHERE identifier = $1", [stored(`sign-in-otp-${leaving}@example.test`)])).toBe(0);
+    expect(await count("SELECT 1 FROM auth.verification WHERE identifier = $1", [stored(`sign-in-otp-${firstOwner}@example.test`)])).toBe(1);
     expect(await count(`SELECT 1 FROM auth."user" WHERE id = $1`, [leaving])).toBe(0);
     expect(await count("SELECT 1 FROM app.workspace_member WHERE user_id = $1", [leaving])).toBe(0);
     expect(await isDeleted(pool, ws)).toBe(false);

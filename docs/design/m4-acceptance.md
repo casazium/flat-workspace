@@ -5,7 +5,7 @@ Each acceptance item from [the M4 plan](m4-import.md), with the tests that show 
 ## Markdown, CSV and HTML import
 
 - `apps/web/e2e/import.spec.ts:43` a member uploads a ZIP, reads the report, chooses how a column reads, and gets pages, a link, an image and a database; `:205` a thousand pages in folders and a 5,000-row table; `:188` a tab closed after the upload and again while writing finds the import where it is.
-- `apps/server/src/imports/imports.test.ts:165` pages, links, an image and a table are written as the member, and the upload is deleted; `:225` a ZIP's one top folder is taken off; `:249` the readings offered fit every cell, and the chosen one is written; `:563` the same workspace is written however often the server stops between batches.
+- `apps/server/src/imports/imports.test.ts:166` pages, links, an image and a table are written as the member, and the upload is deleted; `:226` a ZIP's one top folder is taken off; `:250` the readings offered fit every cell, and the chosen one is written; `:564` the same workspace is written however often the server stops between batches.
 - `packages/import/src/importer.test.ts:18` a mixed folder becomes pages, databases and attachments; `:157` the same bundle for any input order and number of workers; `:146` reading never makes a network request.
 
 ## Fidelity on the golden files
@@ -22,16 +22,16 @@ Each acceptance item from [the M4 plan](m4-import.md), with the tests that show 
 
 ## Idempotent re-runs
 
-- `apps/server/src/imports/reimports.test.ts:533` importing an export again unchanged leaves the workspace as it was, for random exports; `:548` a re-import never overwrites a page edited or a cell changed in the workspace, whatever the export changes; `:213` an unchanged export does nothing and says so.
-- `:227` a changed page's body is replaced through the page service; `:245` changed cells are updated, moved rows matched by title, new rows added, rows gone kept; `:320` a page edited here is imported beside it when asked; `:282` a folder of pages sharing front matter is a database, its cells updated later.
+- `apps/server/src/imports/reimports.test.ts:534` importing an export again unchanged leaves the workspace as it was, for random exports; `:549` a re-import never overwrites a page edited or a cell changed in the workspace, whatever the export changes; `:214` an unchanged export does nothing and says so.
+- `:228` a changed page's body is replaced through the page service; `:246` changed cells are updated, moved rows matched by title, new rows added, rows gone kept; `:320` a page edited here is imported beside it when asked; `:283` a folder of pages sharing front matter is a database, its cells updated later.
 - `apps/web/e2e/import.spec.ts:81` an export imported again updates a page open in another member's browser, live; `:112` a page edited here is left alone, its export imported beside it.
 
 ## Permissions
 
-- **Who imports:** `apps/server/src/imports/imports.test.ts:333` only members, into places they can add pages; `:236` owners see every import and members their own, and an owner can cancel a member's; `:353` one open import per workspace.
-- **The job acts as its member:** `:405` it stops at the next batch when they lose access, keeping what was written; `:514` and when their account is gone.
-- **Private imports stay private:** `:205` an import into the member's Private section is seen by nobody else.
-- **Attachments go with their pages:** `apps/server/src/attachments/attachments.test.ts:272` an attachment is hidden from anyone who can't read its page; `:148` anything but a PNG, JPEG, GIF or WebP image is a download that can't render; `:173` guests read what is shared with them.
+- **Who imports:** `apps/server/src/imports/imports.test.ts:334` only members, into places they can add pages; `:237` owners see every import and members their own, and an owner can cancel a member's; `:354` one open import per workspace.
+- **The job acts as its member:** `:406` it stops at the next batch when they lose access, keeping what was written; `:515` and when their account is gone.
+- **Private imports stay private:** `:206` an import into the member's Private section is seen by nobody else.
+- **Attachments go with their pages:** `apps/server/src/attachments/attachments.test.ts:273` an attachment is hidden from anyone who can't read its page; `:149` anything but a PNG, JPEG, GIF or WebP image is a download that can't render; `:174` guests read what is shared with them.
 - **Re-imports write as the member, one page at a time:** `reimports.test.ts:427` a body replacement the member can no longer make is refused.
 
 ## Speed at size

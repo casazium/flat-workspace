@@ -180,8 +180,9 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
     - [x] PR 7b, by hand, done: the AI meter against the provider's report, tokens equal for ten requests on staging ([passed on 18 December 2026](design/m7-acceptance.md#stripe-in-test-mode-and-the-ai-meter))
     - [x] **Before partners get the guide:** the support and security addresses in both partner documents
   - [ ] **The next restore drill,** by 18 March 2027, with partners' data and the devices across a restore ([restore.md](../deploy/restore.md), "The drill")
-  - [ ] **Needed from outside the code:** a Stripe live account and key, the backup bucket (Backblaze B2, with Object Lock), a VM for the drill, an accountant's word on sales tax, terms and a privacy policy, an iPhone
-  - [ ] **The privacy page says what backups keep** ("up to 35 days", as both delete screens do): it waits for counsel's privacy policy (decision 0092)
+  - [ ] **Needed from outside the code:** a Stripe live account and key, the backup bucket (Backblaze B2, with Object Lock), a VM for the drill, an accountant's word on sales tax, an iPhone (terms and a privacy notice: decision 0107)
+  - [x] **The privacy page says what backups keep** ("up to 35 days", as both delete screens do): the notice at `/privacy` says it ([decision 0107](decisions/0107-beta-terms-and-privacy-notice.md); written without counsel)
+  - [x] **Beta terms and a privacy notice, accepted in the app** ([decision 0107](decisions/0107-beta-terms-and-privacy-notice.md)): `/terms` and `/privacy`, a checkbox when joining, and a question before a workspace opens for anyone who hasn't accepted the version in force
   - [ ] **The whole-workspace export:** its own plan, right after M7 and before the beta
 - [ ] **Any change to the document schema takes two releases:** the first only accepts what's new, the second writes it. An older page service refuses what a new schema adds, and its repair removes the whole block.
 - [ ] **Turn on Slack on staging**: register the Slack app, set the three `SLACK_*` settings and check it by hand ([sign-in.md](../deploy/sign-in.md#slack)). It has only run against a stand-in so far. Until then nobody is offered it.

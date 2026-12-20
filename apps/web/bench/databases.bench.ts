@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { test, type Page } from "@playwright/test";
 import pg from "pg";
-import { newContext, newEmail, signInWithCode } from "../e2e/helpers.ts";
+import { newContext, newEmail, signInWithCode, join } from "../e2e/helpers.ts";
 import { E2E_DATABASE_URL } from "../e2e/stack.ts";
 
 /**
@@ -183,7 +183,7 @@ test("a 10,000-row database filters and sorts on the real stack", async ({ brows
     await page.goto(invite.pathname + invite.hash);
     await signInWithCode(page, newEmail(`benchdb${i}`));
     await page.getByLabel("Your name").fill(`Bench ${i}`);
-    await page.getByRole("button", { name: "Join" }).click();
+    await join(page);
     const run: Run = {};
 
     // 1. Opening the database from the device's copy: every row counted, and the first row's formula and rollup

@@ -1,4 +1,5 @@
 import { testDatabase } from "@workspace/db/testing";
+import { TERMS_VERSION } from "@workspace/schema/terms";
 import { DEV_SECRET } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { randomBytes } from "node:crypto";
@@ -64,7 +65,7 @@ async function signedIn(role: "owner" | "admin" | "member" | "guest", workspace:
   await call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" }, { workspace: null });
   const code = /is (\d{8})/.exec(mail.sent.filter((m) => m.to === email).at(-1)!.text)![1]!;
   await call("POST", "/api/auth/sign-in/email-otp", { email, otp: code }, { workspace: null });
-  expect((await call("POST", "/api/invites/redeem", { name: `Person ${n}` }, { workspace: null })).statusCode).toBe(200);
+  expect((await call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: `Person ${n}` }, { workspace: null })).statusCode).toBe(200);
   return { call, id: (await pool.query<{ id: string }>(`SELECT id FROM auth."user" WHERE email = $1`, [email])).rows[0]!.id, name: `Person ${n}` };
 }
 let w = 0;

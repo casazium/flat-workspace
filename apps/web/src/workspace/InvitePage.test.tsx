@@ -4,14 +4,18 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ApiError, type Account } from "./api.ts";
 import { InvitePage, inviteProblem, openWindow, WINDOW_CLOSED, type InvitePageProps } from "./InvitePage.tsx";
 import { ACCOUNT } from "./testing.ts";
+import { TERMS_VERSION } from "@workspace/schema/terms";
 
 afterEach(cleanup);
 
 const JOINED = { workspace: { id: "w_9", name: "Lab" }, role: "member" as const };
 const NEW: Account = { user: { id: "u_2", email: "grace@example.test", name: null }, workspaces: [] };
+/** A new account on a server that asks for the beta terms (decision 0107). */
+const UNAGREED: Account = { ...NEW, termsAccepted: false };
+const AGREE = /I agree to the/;
 
 /** A fake server for the invite flow: `signedIn` is the account after a code is used, `before` the one already in. */
-function server({ before = null as Account | null, signedIn = NEW, start = async () => JOINED, pending = undefined as (() => Promise<typeof JOINED>) | undefined, redeem = async (_name?: string) => JOINED } = {}) {
+function server({ before = null as Account | null, signedIn = NEW, start = async () => JOINED, pending = undefined as (() => Promise<typeof JOINED>) | undefined, redeem = async (_name?: string, _terms?: string) => JOINED } = {}) {
   const calls: string[] = [];
   let current = before;
   const api: InvitePageProps["api"] = {
@@ -30,7 +34,7 @@ function server({ before = null as Account | null, signedIn = NEW, start = async
       current = null;
       return "done" as const;
     },
-    redeemInvite: async (name) => (calls.push(`redeem ${name ?? "-"}`), redeem(name)),
+    redeemInvite: async (name, terms) => (calls.push(`redeem ${name ?? "-"}${terms === undefined ? "" : ` terms ${terms}`}`), redeem(name, terms)),
   };
   return { api, calls };
 }
@@ -51,6 +55,20 @@ const join = (name?: string) => {
 };
 
 describe("positive", () => {
+  it("asks a new account to agree to the beta terms, linked, and sends their version with the join", async () => {
+    const { api, calls } = server({ signedIn: UNAGREED });
+    const joined = show(api);
+    await signInWithCode();
+    const box = (await screen.findByLabelText(AGREE)) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    expect(screen.getByRole("link", { name: "beta terms" }).getAttribute("href")).toBe("/terms");
+    expect(screen.getByRole("link", { name: "privacy notice" }).getAttribute("target")).toBe("_blank");
+    fireEvent.click(box);
+    join("Grace");
+    await waitFor(() => expect(joined).toEqual(["w_9"]));
+    expect(calls.at(-1)).toBe(`redeem Grace terms ${TERMS_VERSION}`);
+  });
+
   it("starts the invite, signs a new address in with a code, takes a name and joins", async () => {
     const { api, calls } = server();
     const joined = show(api);
@@ -84,6 +102,16 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("won't join until the terms are agreed to, and says why", async () => {
+    const { api, calls } = server({ before: { ...ACCOUNT, termsAccepted: false } });
+    const joined = show(api);
+    await screen.findByLabelText(AGREE);
+    join();
+    expect((await screen.findByRole("alert")).textContent).toBe("To join, agree to the beta terms and privacy notice.");
+    expect(calls.filter((c) => c.startsWith("redeem"))).toEqual([]);
+    expect(joined).toEqual([]);
+  });
+
   it("explains an invite that can't be used", async () => {
     show(server({ start: () => Promise.reject(new ApiError(403, "this invite link isn't valid")) }).api);
     expect((await screen.findByRole("alert")).textContent).toMatch(/expired or was already used/);
@@ -147,6 +175,56 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("shows the box when the server asks for the terms after the account was read, then joins with them", async () => {
+    let asked = 0;
+    const { api, calls } = server({
+      before: { ...ACCOUNT, termsAccepted: true },
+      redeem: async (_name, terms) => {
+        if (terms === undefined && asked++ === 0) throw new ApiError(428, "accept the beta terms and privacy notice to continue");
+        return JOINED;
+      },
+    });
+    const joined = show(api);
+    await screen.findByText("ada@example.test");
+    expect(screen.queryByLabelText(AGREE)).toBeNull();
+    join();
+    expect((await screen.findByRole("alert")).textContent).toBe("To join, agree to the beta terms and privacy notice.");
+    fireEvent.click(screen.getByLabelText(AGREE));
+    join();
+    await waitFor(() => expect(joined).toEqual(["w_9"]));
+    expect(calls.at(-1)).toBe(`redeem - terms ${TERMS_VERSION}`);
+  });
+
+  it("asks for the terms instead of refusing the invite when the join right after a code wants them", async () => {
+    const { api, calls } = server({
+      signedIn: ACCOUNT,
+      redeem: async (_name, terms) => {
+        if (terms === undefined) throw new ApiError(428, "accept the beta terms and privacy notice to continue");
+        return JOINED;
+      },
+    });
+    const joined = show(api);
+    await signInWithCode("ada@example.test");
+    fireEvent.click(await screen.findByLabelText(AGREE));
+    expect(screen.queryByRole("button", { name: "Use a different address" })).toBeNull();
+    join();
+    await waitFor(() => expect(joined).toEqual(["w_9"]));
+    expect(calls.filter((c) => c.startsWith("redeem"))).toEqual(["redeem -", `redeem - terms ${TERMS_VERSION}`]);
+  });
+
+  it("doesn't join at once after a code while the terms are unaccepted, even with a name; nor ask again once accepted", async () => {
+    const { api, calls } = server({ signedIn: { ...ACCOUNT, termsAccepted: false } });
+    show(api);
+    await signInWithCode("ada@example.test");
+    await screen.findByLabelText(AGREE);
+    expect(calls.filter((c) => c.startsWith("redeem"))).toEqual([]);
+    cleanup();
+    const agreed = server({ before: { ...ACCOUNT, termsAccepted: true } });
+    show(agreed.api);
+    await screen.findByText("ada@example.test");
+    expect(screen.queryByLabelText(AGREE)).toBeNull();
+  });
+
   it("leaves other failures of the window check to the code request", async () => {
     for (const status of [0, 401, 500]) {
       const calls: string[] = [];
