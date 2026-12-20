@@ -17,7 +17,7 @@ PG_IMAGE="$RUN-postgres"
 FILES_IMAGE="$RUN-files"
 # Every container is named "$RUN-…", so it's found by name: some are started in a subshell.
 containers() { docker ps -aq --filter "name=^$RUN-"; }
-volumes=(repo pgdata attachments restored-pitr restored-newest restored-files pgdata-dump pgdata-plain pgdata-clash)
+volumes=(repo pgdata attachments restic-cache restored-pitr restored-newest restored-files pgdata-dump pgdata-plain pgdata-clash)
 
 say() { echo "--- $*"; }
 fail() {
@@ -75,7 +75,7 @@ archived() {
   done
   return 1
 }
-files_run() { docker run --rm --network "$NET" "${backup_env[@]}" -e DATABASE_URL="postgres://app:$PGPASS@$1:5432/app" -v "$RUN-repo:/backups" -v "$RUN-$2:/var/lib/attachments" "$FILES_IMAGE" "${@:3}"; }
+files_run() { docker run --rm --network "$NET" "${backup_env[@]}" -e DATABASE_URL="postgres://app:$PGPASS@$1:5432/app" -v "$RUN-repo:/backups" -v "$RUN-$2:/var/lib/attachments" -v "$RUN-restic-cache:/var/cache/restic" "$FILES_IMAGE" "${@:3}"; }
 
 say "Postgres with backups on, migrated"
 PG="$RUN-pg"
@@ -115,6 +115,10 @@ docker run --rm -v "$RUN-attachments:/a" alpine:3.22 sh -c '
   # As the server leaves them: its user owns them, and no one else may read them.
   chown -R 1000:1000 /a && chmod -R go-rwx /a'
 files_run "$PG" attachments files >/dev/null || fail "the attachments' backup failed"
+# restic kept its cache on the volume, owned by the service's user, so the next container needn't download it again.
+cached="$(docker run --rm -v "$RUN-restic-cache:/c" alpine:3.22 sh -c 'find /c -type f | wc -l; stat -c %u /c')"
+[ "$(echo "$cached" | head -1)" -gt 0 ] || fail "restic left nothing in its cache volume"
+[ "$(echo "$cached" | tail -1)" = 1000 ] || fail "restic's cache volume isn't the service user's"
 files_run "$PG" attachments dump >/dev/null || fail "the dump failed"
 files_run "$PG" attachments prune >/dev/null || fail "pruning failed"
 files_run "$PG" attachments check >/dev/null || fail "the check failed"

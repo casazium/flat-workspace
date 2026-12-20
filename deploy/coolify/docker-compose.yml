@@ -251,11 +251,13 @@ services:
       BACKUP_S3_KEY_ID: ${BACKUP_S3_KEY_ID:-}
       BACKUP_S3_SECRET: ${BACKUP_S3_SECRET:-}
       BACKUP_S3_URI_STYLE: ${BACKUP_S3_URI_STYLE:-host}
-    # Writable only so `restore` can put files back (deploy/restore.md); backing up only reads.
-    volumes: [attachments:/var/lib/attachments]
+    # Attachments writable only so `restore` can put files back (deploy/restore.md); backing up only reads. restic's
+    # cache outlives the container, so a redeploy doesn't download the repository's index again (decision 0115).
+    volumes: [attachments:/var/lib/attachments, restic_cache:/var/cache/restic]
 
 volumes:
   pgdata:
   compact_requests:
   attachments:
+  restic_cache:
   clamav_signatures:

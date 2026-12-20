@@ -13,6 +13,8 @@ Everything goes to one S3-compatible bucket, encrypted with `BACKUP_PASSPHRASE`.
 | Attachments | restic, in the `backups` container | every 15 minutes (`BACKUP_FILES_EVERY_MIN`) | 35 days | `files/` |
 | A check of the attachments' backup | `restic check --read-data-subset=5%` | weekly, after the dump | | |
 
+restic keeps a cache of each repository's index and trees on the `restic_cache` volume ([decision 0115](../docs/decisions/0115-restic-cache-volume.md)), so a new container doesn't download them from the bucket again. Removing the volume is safe: the next run downloads them once.
+
 What isn't backed up:
 - PowerSync's storage, which fills again from the database.
 - Uploads in flight (`tmp/`) and imports' uploads (`imports/`).
