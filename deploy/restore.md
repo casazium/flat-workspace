@@ -15,7 +15,7 @@ Commands are for Compose on the VM, from the folder with the deployment's compos
   docker compose run --rm --no-deps backups latest-time
   ```
 
-  The newest moment of the database is up to a minute old, not 15 minutes (the log is archived each minute; on the same VM, step 1 sends the last of it to the bucket). Restoring to it loses fewer writes but may miss files uploaded since the last snapshot. Those show "Image unavailable" in pages, and `admin check-files` lists them.
+  The newest moment of the database is up to 5 minutes old, not 15 (the log reaches the bucket within 5 minutes; on the same VM, step 1 sends the last of it to the bucket). Restoring to it loses fewer writes but may miss files uploaded since the last snapshot. On a new VM, where step 1 can't run, a snapshot taken in the last 5 minutes of the log may be newer than any commit in the bucket: the restore then stops with the error under step 1, and the newest moment is the way back. Those show "Image unavailable" in pages, and `admin check-files` lists them.
 - **Write down** the start time, and counts to compare with afterwards:
   - with the old database still running: `admin backups`, and `SELECT count(*) FROM app.workspace / app.page / app.attachment / auth."user"`;
   - in the drill: the same counts from production.
@@ -43,7 +43,7 @@ docker compose exec postgres psql -U app -d app -Atc "SELECT pg_walfile_name(pg_
 docker compose exec postgres psql -U app -d app -Atc "SELECT last_archived_wal, last_failed_time FROM pg_stat_archiver"
 ```
 
-Without it, a moment in the last minute or so can stop the restore with "recovery ended before configured recovery target was reached". The same error means no commit followed the moment at all: restore to the newest moment instead (no moment given).
+Without it, a moment in the last 5 minutes or so can stop the restore with "recovery ended before configured recovery target was reached". The same error means no commit followed the moment at all: restore to the newest moment instead (no moment given).
 
 ## 2. The database
 

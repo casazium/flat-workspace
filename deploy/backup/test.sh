@@ -82,6 +82,7 @@ PG="$RUN-pg"
 port="$(start_pg "$PG" pgdata "${backup_env[@]}")"
 DATABASE_URL="postgres://app:$PGPASS@127.0.0.1:$port/app" node packages/db/src/bin.ts migrate >/dev/null
 [ "$(sql "$PG" "SHOW archive_mode")" = on ] || fail "archiving isn't on"
+[ "$(sql "$PG" "SHOW archive_timeout")" = 5min ] || fail "a segment isn't closed every 5 minutes: archive_timeout is $(sql "$PG" "SHOW archive_timeout")"
 
 say "the schedule makes the stanza and a first full backup"
 for _ in $(seq 180); do
