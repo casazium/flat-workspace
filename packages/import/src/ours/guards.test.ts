@@ -1,5 +1,5 @@
 import { writeWorkspace, type ExportDatabase } from "@workspace/export/workspace";
-import { aid, archiveOf, goldenWorkspace, memorySink, memorySource, pid } from "@workspace/export/workspace/testing";
+import { aid, archiveOf, goldenWorkspace, growth, memorySink, memorySource, pid } from "@workspace/export/workspace/testing";
 import { titlePropertyId } from "@workspace/schema/title";
 import { describe, expect, it } from "vitest";
 import { keepIds } from "./edited.ts";
@@ -227,11 +227,11 @@ describe("edge cases", () => {
 
   it("keeps ids in linear time however many blocks differ", () => {
     const p = (id: string, text: string) => ({ type: "paragraph", attrs: { id }, content: [{ type: "text", text }] });
-    const old = { type: "doc", content: Array.from({ length: 20_000 }, (_, i) => p(`o${i}`, `old ${i}`)) };
-    const fresh = Array.from({ length: 20_000 }, (_, i) => p(`n${i}`, `new ${i}`));
-    const started = performance.now();
-    keepIds(fresh, old);
-    expect(performance.now() - started).toBeLessThan(1_000);
+    const differing = (n: number) => {
+      const old = { type: "doc", content: Array.from({ length: n }, (_, i) => p(`o${i}`, `old ${i}`)) };
+      keepIds(Array.from({ length: n }, (_, i) => p(`n${i}`, `new ${i}`)), old);
+    };
+    expect(growth(differing, 5_000)).toBeLessThan(8);
     // Repeated blocks still match in order, each once.
     const same = { type: "doc", content: [p("a", "x"), p("b", "x"), p("c", "y")] };
     expect(keepIds([p("1", "x"), p("2", "y"), p("3", "x")], same).map((b) => (b as unknown as { attrs: { id: string } }).attrs.id)).toEqual(["a", "c", "3"]);

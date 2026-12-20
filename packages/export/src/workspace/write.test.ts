@@ -3,7 +3,7 @@ import { parse } from "yaml";
 import { titlePropertyId } from "@workspace/schema/title";
 import { cellTexts, storedText } from "./values.ts";
 import { MANIFEST, type ExportDatabase, type ExportPage } from "./format.ts";
-import { aid, goldenWorkspace, memorySink, memorySource, pid, type Workspace } from "./testing.ts";
+import { aid, goldenWorkspace, growth, memorySink, memorySource, pid, type Workspace } from "./testing.ts";
 import { keepExported, writeWorkspace } from "./write.ts";
 import { placePages } from "./names.ts";
 
@@ -169,11 +169,9 @@ describe("edge cases", () => {
     expect(sink.files.has("Tasks/Write docs.md")).toBe(false);
     expect(text("Mine.md")).toContain("[Write docs](Tasks/Tasks.csv)");
     const T = "2026-12-01T00:00:00.000Z";
-    const many = Array.from({ length: 16_000 }, (_, i) => ({ id: `u${i}`, parentId: null, kind: "page" as const, title: "", icon: null, sortKey: `a${String(i).padStart(5, "0")}`, private: false, createdAt: T, updatedAt: T }));
-    const started = performance.now();
-    const places = placePages(many);
-    expect(performance.now() - started).toBeLessThan(2_000);
-    expect(places.get("u15999")!.file).toBe("Untitled (16000).md");
+    const untitled = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `u${i}`, parentId: null, kind: "page" as const, title: "", icon: null, sortKey: `a${String(i).padStart(5, "0")}`, private: false, createdAt: T, updatedAt: T }));
+    expect(growth((n) => placePages(untitled(n)), 4_000)).toBeLessThan(8);
+    expect(placePages(untitled(16_000)).get("u15999")!.file).toBe("Untitled (16000).md");
   });
 
   it("makes the same bytes whatever order the source gives things in", async () => {

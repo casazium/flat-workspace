@@ -13,6 +13,24 @@ import type { ExportSink, ExportSource } from "./write.ts";
  */
 
 /** An id of the shape a property id must have. */
+/**
+ * How much longer work takes on four times the input: about 4 when it's linear, about 16 when it's quadratic.
+ * Each size is timed three times and the fastest kept, so a slow or busy machine slows both alike and the ratio holds.
+ */
+export function growth(work: (n: number) => void, n: number): number {
+  const fastest = (size: number) => {
+    let best = Infinity;
+    for (let i = 0; i < 3; i += 1) {
+      const started = performance.now();
+      work(size);
+      best = Math.min(best, performance.now() - started);
+    }
+    return Math.max(best, 0.001);
+  };
+  work(n); // warm up the compiler first
+  return fastest(4 * n) / fastest(n);
+}
+
 export const pid = (name: string): string => `p_${name.replace(/[^A-Za-z0-9_-]/g, "-").padEnd(22, "0")}`;
 export const aid = (name: string): string => `a_${name.replace(/[^A-Za-z0-9_-]/g, "-").padEnd(16, "0")}`;
 
