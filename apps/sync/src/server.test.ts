@@ -360,6 +360,95 @@ describe("page server", () => {
       expect(back.status).toBe("open");
     });
 
+    it("keeps someone sending too many edits out of the page a while, keeping what their device has; others still write", async () => {
+      const id = await newPage(pool);
+      let now = Date.now();
+      const server = await start({ now: () => now, writeLimit: { bytes: 1_000_000, updates: 5, windowMs: 60_000, blockMs: 1_000 } });
+      const h = await ready(server, id);
+      for (let i = 0; i < 6; i++) addParagraph(h.doc, `fast-${i}`);
+      await until(() => h.status === "blocked", "the block");
+      expect(h.reason).toMatch(/^4429 too many edits to this page/);
+      // The device's copy is kept, the edit past the limit too: it isn't purged as for lost access.
+      expect(bodyText(h.doc)).toContain("fast-5");
+      expect(h.reason).toMatch(/try again in a few minutes$/);
+      expect((await ready(server, id, "bob")).status).toBe("open");
+      const again = openPage(server, id);
+      await until(() => again.status === "blocked", "still kept out");
+      // Back once the block and the window are both over.
+      now += 61_000;
+      expect((await ready(server, id)).status).toBe("open");
+    });
+
+    it("counts bytes as well as edits", async () => {
+      const id = await newPage(pool);
+      const server = await start({ writeLimit: { bytes: 2_000, updates: 1_000, windowMs: 60_000, blockMs: 60_000 } });
+      const h = await ready(server, id);
+      addParagraph(h.doc, "x".repeat(3_000));
+      await until(() => h.status === "blocked", "the block");
+      // Refused before the gate: the page never had it.
+      const other = await ready(server, id, "bob");
+      expect(bodyText(other.doc)).not.toContain("xxxx");
+    });
+
+    it("closes all of someone's connections to the page when one goes past the limit, and keeps them out", async () => {
+      const id = await newPage(pool);
+      const server = await start({ writeLimit: { bytes: 1_000_000, updates: 8, windowMs: 60_000, blockMs: 60_000 } });
+      const tabs = [await ready(server, id), await ready(server, id), await ready(server, id)];
+      for (let i = 0; i < 10; i++) addParagraph(tabs[0]!.doc, `flood-${i}`);
+      await until(() => tabs.every((t) => t.status === "blocked"), "every tab to be kept out");
+      const elsewhere = await ready(server, id, "bob");
+      expect(bodyText(elsewhere.doc)).not.toContain("flood-9");
+    });
+
+    it("keeps counting writes still in the window after someone's connections close, however the closes fall", async () => {
+      const id = await newPage(pool);
+      const windowMs = 2_000;
+      const server = await start({ writeLimit: { bytes: 5_000, updates: 1_000, windowMs, blockMs: 60_000 }, rejectLimit: { max: 3, windowMs, blockMs: 60_000 } });
+      const change = async (label: string) => {
+        const h = await ready(server, id);
+        addParagraph(h.doc, label.repeat(1_000));
+        await until(() => h.saved || h.status === "blocked", `change ${label}`);
+        const status = h.status;
+        h.close();
+        return status;
+      };
+      const t0 = Date.now();
+      const at = (ms: number) => sleep(Math.max(0, t0 + ms - Date.now()));
+      expect(await change("a")).toBe("open");
+      await at(1_200);
+      expect(await change("b")).toBe("open");
+      // The first close's look comes at about 2 s, while b is still in the window.
+      await at(2_300);
+      expect(await change("c")).toBe("open");
+      // b, c and d: past the limit.
+      expect(await change("d")).toBe("blocked");
+    }, 15_000);
+
+    it("doesn't start a new window when someone reconnects past the limit", async () => {
+      const id = await newPage(pool);
+      let now = Date.now();
+      const server = await start({ now: () => now, writeLimit: { bytes: 1_000_000, updates: 6, windowMs: 60_000, blockMs: 1_000 } });
+      const first = await ready(server, id);
+      for (let i = 0; i < 8; i++) addParagraph(first.doc, `one-${i}`);
+      await until(() => first.status === "blocked", "the block");
+      // The block is over, but the window isn't: a new connection's first edits go past the limit at once.
+      now += 2_000;
+      const second = openPage(server, id);
+      addParagraph(second.doc, "two");
+      await until(() => second.status === "blocked", "kept out again");
+      expect(second.reason).toMatch(/^4429 /);
+    });
+
+    it("closes a page that's full with its own code, which the device takes as too large", async () => {
+      const id = await newPage(pool);
+      const server = await start({ gate: { maxPageBytes: 400 } });
+      const h = await ready(server, id);
+      addParagraph(h.doc, "y".repeat(1_000));
+      await until(() => h.status === "too-large", "the refusal");
+      expect(h.reason).toMatch(/^4413 page larger than 400 bytes/);
+      expect(server.metrics.rejected).toBe(1);
+    });
+
     it("refuses an invalid server-side edit, and one on a page that isn't loaded", async () => {
       const id = await newPage(pool);
       const server = await start();

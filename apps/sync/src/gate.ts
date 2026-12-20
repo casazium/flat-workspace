@@ -12,6 +12,8 @@ import { allTypes, checkAllStructure, checkRoots, checkStructure, markName, node
 /** Close codes sent to the client. */
 export const REJECTED = 4422;
 export const RESYNC = 4409;
+/** The page is as large as it may grow: deleting is still fine, adding isn't (decision 0114). */
+export const PAGE_FULL = 4413;
 
 export class GateRejection extends Error {
   override name = "GateRejection";
@@ -27,11 +29,116 @@ export class GateRejection extends Error {
 export type GateOptions = {
   /** Largest update accepted, in bytes. */
   maxUpdateBytes?: number;
+  /** Largest a page may grow to, encoded, in bytes; a page loaded larger still opens, and may shrink. */
+  maxPageBytes?: number;
+  /** Least time between two exact measures of the page's size, in milliseconds. */
+  measureEveryMs?: number;
+  /** Least time between two exact measures once something was deleted since the last, so a trimmed page finds its room. */
+  remeasureAfterTrimMs?: number;
+  /** How far past its size when loaded deleting may take a page loaded near or over its limit, in bytes. */
+  trimSlackBytes?: number;
+  /** The clock, for tests. */
+  now?: () => number;
 };
 
 export type CheckResult = { revision: number };
 
-const DEFAULTS = { maxUpdateBytes: 8 * 1024 * 1024 };
+/** Largest a page may grow to (decision 0114): above the largest import (100,000 blocks), far above anything typed. */
+export const MAX_PAGE_BYTES = 32 * 1024 * 1024;
+
+const DEFAULTS = { maxUpdateBytes: 8 * 1024 * 1024, maxPageBytes: MAX_PAGE_BYTES, measureEveryMs: 10_000, remeasureAfterTrimMs: 1_000, trimSlackBytes: 1024 * 1024, now: Date.now };
+
+/**
+ * What a new struct may add to the encoded page beyond its own bytes: inserted inside an item already there, it splits
+ * that item in two, and the new half carries a header and up to two ids of up to 16 bytes each.
+ */
+export const SPLIT_BYTES = 64;
+/** What a newly deleted range may add: it can split items at both of its ends, and the page's delete set grows by it. */
+export const RANGE_BYTES = 2 * SPLIT_BYTES;
+
+type Decoded = ReturnType<typeof Y.decodeUpdate>;
+
+const varLength = (n: number): number => {
+  let bytes = 1;
+  while (n >= 128) {
+    n = Math.floor(n / 128);
+    bytes++;
+  }
+  return bytes;
+};
+
+/** The bytes of an update's delete set, in the encoding updates use (each number a variable-length integer). */
+function deleteSetBytes(decoded: Decoded): number {
+  let bytes = varLength(decoded.ds.clients.size);
+  for (const [client, items] of decoded.ds.clients) {
+    bytes += varLength(client) + varLength(items.length);
+    for (const item of items) bytes += varLength(item.clock) + varLength(item.len);
+  }
+  return bytes;
+}
+
+/** The structs of an update `doc` hasn't all of: content it would add. */
+const newStructs = (decoded: Decoded, doc: Y.Doc) =>
+  decoded.structs.filter((x) => !(x instanceof Y.Skip) && x.id.clock + x.length > Y.getState(doc.store, x.id.client));
+
+/** Whether a decoded update brings anything `doc` hasn't got: content, not only deletions or what it holds already. */
+export function addsContent(update: Uint8Array | Decoded, doc: Y.Doc): boolean {
+  return newStructs(update instanceof Uint8Array ? Y.decodeUpdate(update) : update, doc).length > 0;
+}
+
+/**
+ * How many of an update's deleted ranges delete something in `doc` not yet deleted. A handshake carries the whole
+ * delete set of the page as its sender has it, almost all of it deleted already. Looks at no more than a few items a
+ * range, and a range past that is counted as new: never too few.
+ */
+function newRanges(decoded: Decoded, doc: Y.Doc): number {
+  let total = 0;
+  for (const items of decoded.ds.clients.values()) total += items.length;
+  const budget = 10_000 + 8 * total;
+  let looked = 0;
+  let found = 0;
+  for (const [client, items] of decoded.ds.clients) {
+    const structs = doc.store.clients.get(client);
+    const known = Y.getState(doc.store, client);
+    for (const { clock, len } of items) {
+      if (len === 0) continue;
+      if (structs === undefined || clock + len > known || looked >= budget) {
+        found++;
+        continue;
+      }
+      for (let i = Y.findIndexSS(structs, clock); i < structs.length && structs[i]!.id.clock < clock + len; i++) {
+        const struct = structs[i]!;
+        if (++looked >= budget || (struct instanceof Y.Item && !struct.deleted)) {
+          found++;
+          break;
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * The most an update can grow `doc`'s encoded page by: nothing if it brings nothing new; otherwise its bytes without its
+ * delete set, SPLIT_BYTES for each new struct and RANGE_BYTES for each range that deletes something not yet deleted.
+ */
+export function growthOf(update: Uint8Array, doc: Y.Doc, decoded: Decoded = Y.decodeUpdate(update)): number {
+  return partsOf(update, doc, decoded).growth;
+}
+
+function partsOf(update: Uint8Array, doc: Y.Doc, decoded: Decoded): { growth: number; ranges: number } {
+  const structs = newStructs(decoded, doc).length;
+  const ranges = newRanges(decoded, doc);
+  if (structs === 0 && ranges === 0) return { growth: 0, ranges };
+  return { growth: update.length - deleteSetBytes(decoded) + SPLIT_BYTES * structs + RANGE_BYTES * ranges, ranges };
+}
+
+/** The ranges in a delete set. */
+function rangesIn(ds: Y.Transaction["deleteSet"]): number {
+  let n = 0;
+  for (const items of ds.clients.values()) n += items.length;
+  return n;
+}
 
 /** The whole-document reference check: structural rules on every type, then yDocToDoc (parseDoc). */
 export function fullCheck(doc: Y.Doc): PMNode {
@@ -40,9 +147,9 @@ export function fullCheck(doc: Y.Doc): PMNode {
 }
 
 /** A copy of a document's integrated state plus its parked (pending) content. */
-export function copyDoc(doc: Y.Doc): Y.Doc {
+export function copyDoc(doc: Y.Doc, encoded = Y.encodeStateAsUpdate(doc)): Y.Doc {
   const copy = new Y.Doc();
-  Y.applyUpdate(copy, Y.encodeStateAsUpdate(doc));
+  Y.applyUpdate(copy, encoded);
   // Yjs keeps parked content in its V2 update encoding.
   if (doc.store.pendingStructs) Y.applyUpdateV2(copy, doc.store.pendingStructs.update);
   if (doc.store.pendingDs) Y.applyUpdateV2(copy, doc.store.pendingDs);
@@ -195,6 +302,18 @@ export class UpdateGate {
   accepted = 0;
   /** Number of changes the live document has emitted: what the writer stores and "persisted through n" counts. */
   revision = 0;
+  /**
+   * The page's encoded size: exact when the shadow is rebuilt or the page compacted, then grown by the most each update
+   * taken can add (growthOf). Deletions don't lower it, so it errs high, and an update it would refuse is measured
+   * exactly first.
+   */
+  size = 0;
+  /** The most deletions may take the page to: a quarter over the limit, or a little over its size when loaded. */
+  private trimCeiling = 0;
+  private measuredAt = Number.NEGATIVE_INFINITY;
+  private trimmed = false;
+  /** The ranges the last update applied to the shadow deleted, a deleted element's children included. */
+  private deletedRanges = 0;
   private readonly onLiveUpdate = () => {
     this.revision++;
   };
@@ -211,6 +330,7 @@ export class UpdateGate {
     this.opts = { ...DEFAULTS, ...opts };
     fullCheck(live);
     this.rebuild();
+    this.trimCeiling = Math.max(this.opts.maxPageBytes + Math.floor(this.opts.maxPageBytes / 4), this.size + this.opts.trimSlackBytes);
     live.on("update", this.onLiveUpdate);
   }
 
@@ -225,13 +345,34 @@ export class UpdateGate {
   check(update: Uint8Array, origin: unknown = null): CheckResult {
     if (update.length > this.opts.maxUpdateBytes) throw new GateRejection(REJECTED, `update larger than ${this.opts.maxUpdateBytes} bytes`);
     let missing: boolean;
+    let decoded: Decoded;
+    let parts: { growth: number; ranges: number };
     try {
       missing = missesHistory(update, this.shadow);
+      decoded = Y.decodeUpdate(update);
+      parts = missing ? { growth: 0, ranges: 0 } : partsOf(update, this.shadow, decoded);
     } catch (error) {
       throw new GateRejection(REJECTED, `invalid update: ${(error as Error).message}`);
     }
     if (missing) throw new GateRejection(RESYNC, "update depends on history the server doesn't have");
+    const growth = parts.growth;
+    // Deleting is allowed past the limit, so a full page can be trimmed; but deleting can split text, so only so far.
+    const adds = addsContent(decoded, this.shadow);
+    const ceiling = adds ? this.opts.maxPageBytes : this.trimCeiling;
+    if (this.size + growth > ceiling) {
+      // Measured only so often: near the limit, each update would otherwise encode the whole page.
+      const t = this.opts.now();
+      if (t - this.measuredAt >= (this.trimmed ? this.opts.remeasureAfterTrimMs : this.opts.measureEveryMs)) {
+        this.measuredAt = t;
+        this.trimmed = false;
+        this.size = Y.encodeStateAsUpdate(this.live).length;
+      }
+      if (this.size + growth > ceiling) throw new GateRejection(PAGE_FULL, `page larger than ${this.opts.maxPageBytes} bytes`);
+    }
     this.admit(update, origin);
+    // A deleted element takes its children with it: charged as the shadow deleted them, if more than the update named.
+    this.size += growth + RANGE_BYTES * Math.max(0, this.deletedRanges - parts.ranges);
+    if (!adds) this.trimmed = true;
     return { revision: this.revision };
   }
 
@@ -271,9 +412,13 @@ export class UpdateGate {
   /** Replace the shadow with a copy of the live document (including parked content) and rebuild the id index. */
   rebuild(): void {
     this.shadow?.destroy();
-    this.shadow = copyDoc(this.live);
+    const encoded = Y.encodeStateAsUpdate(this.live);
+    this.size = encoded.length;
+    this.shadow = copyDoc(this.live, encoded);
     this.shadow.on("afterTransaction", (tr: Y.Transaction) => {
-      if (tr.origin === GATE) this.capture = collect(tr);
+      if (tr.origin !== GATE) return;
+      this.capture = collect(tr);
+      this.deletedRanges = rangesIn(tr.deleteSet);
     });
     this.elementIds.clear();
     this.idCounts = new Map();
@@ -286,6 +431,11 @@ export class UpdateGate {
     }
   }
 
+  /** Sets the page's size from an exact measure taken elsewhere (compaction encodes the page). */
+  resize(bytes: number): void {
+    this.size = bytes;
+  }
+
   /** Release the shadow. */
   destroy(): void {
     this.live.off("update", this.onLiveUpdate);
@@ -294,6 +444,7 @@ export class UpdateGate {
 
   private applyToShadow(update: Uint8Array): Changes {
     this.capture = null;
+    this.deletedRanges = 0;
     Y.applyUpdate(this.shadow, update, GATE);
     return this.capture ?? { changed: new Map(), created: [], deleted: [] };
   }

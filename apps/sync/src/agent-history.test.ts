@@ -7,7 +7,7 @@ import { memberAccess } from "./access.ts";
 import { PageSocket } from "./client.ts";
 import { addParagraph, history, memberRow, pageRow, storedText, token, until } from "./harness.ts";
 import { HISTORY_INTERVAL_MS, listVersions, readVersion } from "./history.ts";
-import { startPageServer, type PageServer } from "./server.ts";
+import { startPageServer, type PageServer, type ServerOptions } from "./server.ts";
 import { acquire, append, compact, createBody, Fenced } from "./store.ts";
 
 /**
@@ -81,8 +81,8 @@ const texts = (snapshot: Uint8Array): string[] => {
 /** What's kept, oldest first: its kind, who edited, its blocks and, for an agent's, how it was reached. */
 const kept = async (page: string) => (await history(pool, page)).map((v) => [v.kind, v.authors, texts(v.snapshot), ...(v.kind === "agent" ? [v.note] : [])]);
 
-async function start() {
-  const server = await startPageServer({ address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: memberAccess(pool), retryBaseMs: 5, mentionQuietMs: 20 });
+async function start(options: Partial<ServerOptions> = {}) {
+  const server = await startPageServer({ address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: memberAccess(pool), retryBaseMs: 5, mentionQuietMs: 20, ...options });
   servers.push(server);
   return server;
 }
@@ -96,6 +96,24 @@ async function open(server: PageServer, page: string, who: string, agent?: Agent
 const json = (...lines: string[]) => ({ type: "doc", content: lines.map((l) => ({ type: "paragraph", attrs: { id: `b-${l}` }, content: [{ type: "text", text: l }] })) });
 
 describe("positive", () => {
+  it("lets an agent make several changes a minute to an ordinary page, on a budget apart from its person's", async () => {
+    const p = await place();
+    // The person's own budget is smaller than what these changes keep: the agent's own takes them.
+    const server = await start({ writeLimit: { bytes: 200_000, updates: 3_000, windowMs: 60_000, blockMs: 60_000 } });
+    const other = await open(server, p.page, p.ben);
+    addParagraph(other.doc, "w".repeat(50_000));
+    await until(() => other.saved, "the long paragraph to be saved");
+    const lines = ["start"];
+    for (let i = 0; i < 6; i++) {
+      const agent = await open(server, p.page, p.ann, TOKEN);
+      lines.push(`step ${i}`);
+      replaceBody(agent.doc, json(...lines), "agent");
+      await until(() => agent.saved, `the agent's change ${i} to be saved`);
+      agent.close();
+    }
+    expect((await kept(p.page)).filter(([kind]) => kind === "agent").length).toBeGreaterThan(0);
+  }, 20_000);
+
   it("keeps what people typed, then the page after the agent's change, live for whoever has it open", async () => {
     const p = await place();
     const server = await start();
@@ -176,6 +194,41 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("keeps out an agent whose edits keep being refused, but not its person", async () => {
+    const p = await place();
+    const server = await start({ rejectLimit: { max: 2, windowMs: 60_000, blockMs: 60_000 } });
+    for (let i = 0; i < 2; i++) {
+      const agent = await open(server, p.page, p.ann, TOKEN);
+      agent.doc.getXmlFragment(BODY).insert(0, [new Y.XmlElement("script")]);
+      await until(() => agent.status === "rejected", `refusal ${i}`);
+      agent.close();
+    }
+    const socket = new PageSocket(server.url);
+    sockets.push(socket);
+    const kept = socket.open(p.page, issueToken({ sub: p.ann, name: "Agent" }, { secret: DEV_SECRET, page: p.page, keep: "agent", agent: TOKEN }));
+    await until(() => kept.status === "blocked", "the agent to be kept out");
+    const own = await open(server, p.page, p.ann);
+    expect(own.status).toBe("open");
+  }, 15_000);
+
+  it("counts the page an agent's change keeps against the agent's budget, keeping out the agent but not its person", async () => {
+    const p = await place();
+    const server = await start({ writeLimit: { bytes: 1_000_000, updates: 1_000, windowMs: 60_000, blockMs: 60_000, agentBytes: 20_000 } });
+    const other = await open(server, p.page, p.ben);
+    addParagraph(other.doc, "z".repeat(8_000));
+    await until(() => other.saved, "the long paragraph to be saved");
+    const own = await open(server, p.page, p.ann);
+    const agent = await open(server, p.page, p.ann, TOKEN);
+    replaceBody(agent.doc, json("short"), "agent");
+    // The page before and after is twice its size: past the agent's budget.
+    await until(() => agent.status === "blocked", "the agent to be kept out");
+    expect(await kept(p.page)).toEqual([]);
+    // The person's own editor stays open and still saves.
+    expect([own.status, other.status]).toEqual(["open", "open"]);
+    addParagraph(own.doc, "still typing");
+    await until(() => own.saved, "the person's own edit to be saved");
+  }, 15_000);
+
   it("tells nobody about mentions an agent writes, though the person it works for could have", async () => {
     const p = await place();
     const server = await start();

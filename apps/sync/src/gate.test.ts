@@ -1,7 +1,7 @@
 import { BODY, decodeDoc, DocumentError, MAX_DEPTH } from "@workspace/editor";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
-import { copyDoc, fullCheck, GateRejection, missesHistory, pendingBytes, REJECTED, RESYNC, UpdateGate } from "./gate.ts";
+import { addsContent, copyDoc, fullCheck, GateRejection, growthOf, MAX_PAGE_BYTES, missesHistory, PAGE_FULL, pendingBytes, REJECTED, RESYNC, SPLIT_BYTES, UpdateGate } from "./gate.ts";
 import { edit, elements, firstText, oracle, page, paragraph } from "./testkit.ts";
 
 /** A live page, its gate, and a fresh client copy to make edits on. */
@@ -38,6 +38,56 @@ function rejects(gate: UpdateGate, update: Uint8Array, reason: RegExp, code = RE
 }
 
 const block = (body: Y.XmlFragment, i: number) => body.get(i) as Y.XmlElement;
+
+/** A gate whose page may grow `room` bytes past its size now, with a clock the test moves. */
+function sized(room: number, measureEveryMs = 10_000) {
+  const live = page(30);
+  const clock = { t: 0 };
+  const gate = new UpdateGate(live, { maxPageBytes: Y.encodeStateAsUpdate(live).length + room, measureEveryMs, now: () => clock.t });
+  return { live, gate, clock, client: () => copyDoc(live) };
+}
+const typing = (c: Y.Doc, text: string) => edit(c, (body) => firstText(block(body, 0)).insert(0, text));
+
+/** Bytes in the encoding updates use: unsigned and signed variable-length integers, and strings. */
+const bytes = {
+  uint(n: number): number[] {
+    const out: number[] = [];
+    while (n > 127) {
+      out.push(0x80 | n % 128);
+      n = Math.floor(n / 128);
+    }
+    return [...out, n];
+  },
+  int(n: number): number[] {
+    const out = [(n > 63 ? 0x80 : 0) | (n % 64)];
+    n = Math.floor(n / 64);
+    while (n > 0) {
+      out.push((n > 127 ? 0x80 : 0) | n % 128);
+      n = Math.floor(n / 128);
+    }
+    return out;
+  },
+  string: (text: string): number[] => [...bytes.uint(new TextEncoder().encode(text).length), ...new TextEncoder().encode(text)],
+};
+
+/** A page of one paragraph holding `chars` characters typed as one run, as a long paste is. */
+function longRun(chars: number): Y.Doc {
+  const live = new Y.Doc();
+  live.getXmlFragment(BODY).insert(0, [paragraph("p-long", "a".repeat(chars))]);
+  return live;
+}
+/** Deletes every other character of the first paragraph's text in [from, to): each a range of its own, each a split. */
+const alternate = (c: Y.Doc, from: number, to: number) =>
+  edit(c, (body) => {
+    const text = firstText(block(body, 0));
+    for (let i = to - 2; i >= from; i -= 2) text.delete(i, 1);
+  });
+/** Inserts one character at every other position of the first paragraph's text in [from, to). */
+const sprinkle = (c: Y.Doc, from: number, to: number) =>
+  edit(c, (body) => {
+    const text = firstText(block(body, 0));
+    for (let i = to - 2; i >= from; i -= 2) text.insert(i, "b");
+  });
 
 describe("UpdateGate", () => {
   describe("positive", () => {
@@ -107,7 +157,33 @@ describe("UpdateGate", () => {
     });
   });
 
+  describe("positive, the page's size (decision 0114)", () => {
+    it("knows the page's size from the start, and adds each update it takes", () => {
+      const { gate, live, client } = sized(10_000);
+      const start = Y.encodeStateAsUpdate(live).length;
+      expect(gate.size).toBe(start);
+      const update = typing(client(), "more ");
+      const growth = growthOf(update, live);
+      // Typing adds one struct and deletes nothing; its delete set is the one byte saying so.
+      expect(growth).toBe(update.length - 1 + SPLIT_BYTES);
+      gate.check(update);
+      expect(gate.size).toBe(start + growth);
+      // An estimate that errs high: never below the exact size.
+      expect(gate.size).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(live).length);
+    });
+
+    it("takes additions while the page has room", () => {
+      const { gate, client } = sized(10_000);
+      for (let i = 0; i < 5; i++) accepts(gate, typing(client(), `line ${i} `));
+    });
+  });
+
   describe("negative", () => {
+    it("refuses an addition past the page's size limit, leaving the page as it was", () => {
+      const { gate, client } = sized(100);
+      rejects(gate, typing(client(), "x".repeat(500)), /^page larger than \d+ bytes$/, PAGE_FULL);
+    });
+
     it.each([
       ["an unknown node type", (body: Y.XmlFragment) => body.insert(0, [new Y.XmlElement("script")]), /unknown node type "script"/],
       ["the doc node as a block", (body: Y.XmlFragment) => body.insert(0, [new Y.XmlElement("doc")]), /unknown node type "doc"/],
@@ -178,6 +254,207 @@ describe("UpdateGate", () => {
   });
 
   describe("edge cases", () => {
+    it("takes deletions on a full page, and additions again once a measure finds the room they freed", () => {
+      const { gate, clock, client } = sized(100);
+      rejects(gate, typing(client(), "y".repeat(500)), /^page larger than/, PAGE_FULL);
+      // Deleting most of the page: allowed, though the running size, which deletions don't lower, stays high.
+      accepts(gate, edit(client(), (body) => body.delete(0, 25)));
+      // Within the measuring interval the size isn't measured again: refused on the estimate.
+      rejects(gate, typing(client(), "y".repeat(500)), /^page larger than/, PAGE_FULL);
+      // Something was deleted since the last measure: the next comes sooner, and finds the room.
+      clock.t += 1_000;
+      accepts(gate, typing(client(), "y".repeat(500)));
+    });
+
+    it("without a deletion since, waits the full interval to measure again", () => {
+      const { gate, clock, client } = sized(100);
+      rejects(gate, typing(client(), "y".repeat(500)), /^page larger than/, PAGE_FULL);
+      clock.t += 1_000;
+      rejects(gate, typing(client(), "y".repeat(500)), /^page larger than/, PAGE_FULL);
+    });
+
+    it("never lets the running size fall below the page's, through deletions or insertions that split text", () => {
+      const live = longRun(20_000);
+      const gate = new UpdateGate(live);
+      for (let i = 0; i < 10; i++) {
+        accepts(gate, alternate(copyDoc(live), i * 2_000, i * 2_000 + 1_000));
+        expect(gate.size).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(live).length);
+        accepts(gate, sprinkle(copyDoc(live), i * 2_000 + 1_000, i * 2_000 + 2_000));
+        expect(gate.size).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(live).length);
+      }
+    });
+
+    it("charges nothing for a handshake that brings nothing new, however many deletions the page has had", () => {
+      const live = longRun(20_000);
+      const gate = new UpdateGate(live, { maxPageBytes: Y.encodeStateAsUpdate(live).length + 400_000, now: () => 0 });
+      for (let i = 0; i < 5; i++) accepts(gate, alternate(copyDoc(live), i * 4_000, i * 4_000 + 2_000));
+      const before = gate.size;
+      // Each device opening the page sends all it has, every deletion included: the page doesn't change.
+      for (let i = 0; i < 50; i++) {
+        const device = copyDoc(live);
+        expect(growthOf(Y.encodeStateAsUpdate(device), live)).toBe(0);
+        accepts(gate, Y.encodeStateAsUpdate(device));
+      }
+      expect(gate.size).toBe(before);
+      // And typing is still taken, with no exact measure in between.
+      accepts(gate, typing(copyDoc(live), "still room"));
+    });
+
+    it("charges a device's handshake for what it brings new, not for the deletions the page already has", () => {
+      const live = longRun(20_000);
+      const gate = new UpdateGate(live);
+      accepts(gate, alternate(copyDoc(live), 0, 10_000));
+      const device = copyDoc(live);
+      edit(device, (body) => firstText(block(body, 0)).insert(0, "offline"));
+      const handshake = Y.encodeStateAsUpdate(device);
+      // Its 5,000 old deletions aren't charged, so it costs about as much as the typing alone.
+      expect(growthOf(handshake, live)).toBeLessThan(handshake.length - 5_000 * 2 + 4 * SPLIT_BYTES);
+      expect(growthOf(handshake, live)).toBeGreaterThan(0);
+    });
+
+    it("stays at or above the page's size with the largest client ids and clocks an update can carry", () => {
+      const live = new Y.Doc();
+      live.getXmlFragment(BODY).insert(0, [paragraph("p1", "a")]);
+      const gate = new UpdateGate(live, { maxPageBytes: 1e9 });
+      const varuint = (n: number): number[] => {
+        const out: number[] = [];
+        while (n > 127) {
+          out.push(0x80 | n % 128);
+          n = Math.floor(n / 128);
+        }
+        return [...out, n];
+      };
+      const big = Number.MAX_SAFE_INTEGER;
+      // A struct that moves the largest client's clock far on, then text from that client, then every other letter gone.
+      gate.check(Uint8Array.from([1, 1, ...varuint(big), 0, 0, ...varuint(2 ** 52), 0]));
+      const writer = copyDoc(live);
+      writer.clientID = big;
+      accepts(gate, edit(writer, (body) => firstText(block(body, 0)).insert(1, "y")));
+      const more = copyDoc(live);
+      more.clientID = big;
+      accepts(gate, edit(more, (body) => firstText(block(body, 0)).insert(1, "z".repeat(5_000))));
+      expect(gate.size).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(live).length);
+      accepts(gate, alternate(copyDoc(live), 2, 5_000));
+      expect(gate.size).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(live).length);
+    });
+
+    it("refuses an attribute holding more than one value, which would be stored unseen", () => {
+      const live = page(3);
+      const gate = new UpdateGate(live);
+      const id = (live.getXmlFragment(BODY).get(0) as Y.XmlElement)._map.get("id")!;
+      const values = Array.from({ length: 1_000 }, () => [125, ...bytes.int(2 ** 31 + 1)]).flat();
+      // One struct from client 777: a value list for "id", placed after the attribute's current value.
+      const update = Uint8Array.from([
+        1, 1, ...bytes.uint(777), 0,
+        8 | 0x80 | 0x20, ...bytes.uint(id.id.client), ...bytes.uint(id.id.clock + id.length - 1),
+        ...bytes.uint(1_001), ...values, 119, ...bytes.string("b2"),
+        0,
+      ]);
+      rejects(gate, update, /attribute "id" must hold one value$/, REJECTED, true);
+    });
+
+    it("refuses an empty deleted range at the end of a client's history as an invalid update, not with an error", () => {
+      const live = page(3);
+      const gate = new UpdateGate(live);
+      const client = live.clientID;
+      const update = Uint8Array.from([0, 1, ...bytes.uint(client), 1, ...bytes.uint(Y.getState(live.store, client)), 0]);
+      // Yjs can't apply it; refused as such, it counts against whoever sent it.
+      expect(growthOf(update, live)).toBe(0);
+      rejects(gate, update, /^invalid update/, REJECTED, true);
+    });
+
+    it("charges an element's deletion for its children's deletions, though the update names only the element", () => {
+      const live = new Y.Doc();
+      for (const id of ["keep", "gone"]) {
+        const p = new Y.XmlElement("paragraph");
+        p.setAttribute("id", id);
+        p.insert(0, [new Y.XmlText()]);
+        live.getXmlFragment(BODY).push([p]);
+      }
+      const gate = new UpdateGate(live, { maxPageBytes: 1e9 });
+      // Many writers, each its own client with a large id, each adding a letter to the second paragraph.
+      const author = copyDoc(live);
+      for (let i = 0; i < 2_000; i++) {
+        const writer = copyDoc(author);
+        writer.clientID = 2 ** 52 + i * 7;
+        Y.applyUpdate(author, edit(writer, (body) => {
+          const text = block(body, 1).get(0) as Y.XmlText;
+          text.insert(i % 2 === 1 ? 0 : text.length, "x");
+        }));
+      }
+      accepts(gate, Y.encodeStateAsUpdate(author, Y.encodeStateVector(live)));
+      gate.rebuild();
+      const before = Y.encodeStateAsUpdate(live).length;
+      const element = (live.getXmlFragment(BODY).get(1) as Y.XmlElement)._item!;
+      // A delete set naming only the paragraph: Yjs deletes everything in it, and each writer's deletion is recorded.
+      accepts(gate, Uint8Array.from([0, 1, ...bytes.uint(element.id.client), 1, ...bytes.uint(element.id.clock), 1]));
+      expect(Y.encodeStateAsUpdate(live).length - before).toBeGreaterThan(1_000);
+      expect(gate.size).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(live).length);
+    }, 30_000);
+
+    it("refuses deletions that would split a full page far past its limit, though they add nothing", () => {
+      const live = longRun(40_000);
+      const exact = Y.encodeStateAsUpdate(live).length;
+      const gate = new UpdateGate(live, { maxPageBytes: exact });
+      const update = alternate(copyDoc(live), 0, 40_000);
+      expect(addsContent(update, live)).toBe(false);
+      // Taken, the page would grow by megabytes: more than a page loaded at its limit may grow by deleting.
+      expect(growthOf(update, live)).toBeGreaterThan(1024 * 1024);
+      rejects(gate, update, /^page larger than/, PAGE_FULL);
+      expect(Y.encodeStateAsUpdate(live).length).toBe(exact);
+    });
+
+    it("lets a page loaded over its limit grow by deleting only a little past its size then", () => {
+      const live = longRun(40_000);
+      const slack = 100_000;
+      const gate = new UpdateGate(live, { maxPageBytes: 1_000, trimSlackBytes: slack, measureEveryMs: 0, remeasureAfterTrimMs: 0 });
+      const start = gate.size;
+      for (let from = 0; from < 40_000; from += 1_000) {
+        try {
+          gate.check(alternate(copyDoc(live), from, from + 1_000));
+        } catch (error) {
+          expect((error as GateRejection).code).toBe(PAGE_FULL);
+          break;
+        }
+      }
+      // Some were taken before the refusal, and no more than the slack allows.
+      expect(gate.accepted).toBeGreaterThan(0);
+      expect(gate.accepted).toBeLessThan(40);
+      expect(Y.encodeStateAsUpdate(live).length).toBeLessThanOrEqual(start + slack);
+    }, 20_000);
+
+    it("opens a page already larger than the limit, and lets it shrink", () => {
+      const live = page(30);
+      const gate = new UpdateGate(live, { maxPageBytes: 10 });
+      expect(gate.size).toBeGreaterThan(10);
+      accepts(gate, edit(copyDoc(live), (body) => body.delete(0, 1)));
+      rejects(gate, typing(copyDoc(live), "z"), /^page larger than 10 bytes$/, PAGE_FULL);
+    });
+
+    it("tells an update that adds content from one that only deletes or repeats what the page has", () => {
+      const live = page(5);
+      expect(addsContent(typing(copyDoc(live), "a"), live)).toBe(true);
+      expect(addsContent(edit(copyDoc(live), (body) => body.delete(0, 1)), live)).toBe(false);
+      expect(addsContent(Y.encodeStateAsUpdate(live), live)).toBe(false);
+      // What the page has, with something new merged in, still adds; what it has, with deletions, doesn't.
+      const c = copyDoc(live);
+      const added = typing(c, "new");
+      expect(addsContent(Y.mergeUpdates([Y.encodeStateAsUpdate(live), added]), live)).toBe(true);
+      const d = copyDoc(live);
+      const deleted = edit(d, (body) => body.delete(0, 2));
+      expect(addsContent(Y.mergeUpdates([Y.encodeStateAsUpdate(live), deleted]), live)).toBe(false);
+    });
+
+    it("takes a size measured elsewhere, as compaction gives it", () => {
+      const { gate, client } = sized(100);
+      gate.resize(0);
+      accepts(gate, typing(client(), "w".repeat(500)));
+    });
+
+    it(`limits pages to ${MAX_PAGE_BYTES / (1024 * 1024)} MB unless told otherwise`, () => {
+      expect(MAX_PAGE_BYTES).toBe(32 * 1024 * 1024);
+    });
+
     it("accepts an empty page and deleting every block", () => {
       const live = new Y.Doc();
       live.getXmlFragment(BODY);

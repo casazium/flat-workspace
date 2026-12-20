@@ -203,6 +203,19 @@ describe("edge cases", () => {
     expect(made[1]!.doc).not.toBe(made[0]!.doc);
   });
 
+  it("says why when what the device added was too large for the page, and offers it back", async () => {
+    const { connect, made } = fakeConnector();
+    render(<PageEditor pageId="p_1" connect={connect} />);
+    await waitFor(() => expect(made).toHaveLength(1));
+    openAs(made[0]!, false);
+    typeInto(made[0]!.doc, "one paste too many");
+    act(() => made[0]!.set("too-large"));
+    await waitFor(() => expect(made).toHaveLength(2));
+    expect(screen.getByRole("alert").textContent).toContain(RECOVERED_BECAUSE.full);
+    expect(screen.getByRole("alert").textContent).not.toContain(RECOVERED_BECAUSE.refused);
+    expect(await offered()).toBe("one paste too many");
+  });
+
   it("offers nothing when the unsent change left no text, as when everything was deleted", async () => {
     const { connect, made } = fakeConnector();
     render(<PageEditor pageId="p_1" connect={connect} />);

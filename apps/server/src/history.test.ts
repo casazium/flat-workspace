@@ -11,7 +11,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import * as editor from "@workspace/editor";
 import { createInvite, ensureWorkspace } from "./invites.ts";
 import { buildApp } from "./app.ts";
-import { VERSIONS_PAGE, type VersionBody, type VersionView } from "./history.ts";
+import { RESTORES_PER_MINUTE, VERSIONS_PAGE, type VersionBody, type VersionView } from "./history.ts";
 import { syncBodies } from "./imports/bodies.ts";
 import { storedBody } from "./imports/earlier.ts";
 import { memoryTransport } from "./mail.ts";
@@ -282,6 +282,19 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it(`takes ${RESTORES_PER_MINUTE} restores of a page a minute from one person, then refuses, while others still restore`, async () => {
+    const { page, url, people } = await place(["member", "member"]);
+    const [ann, ben] = people as [Person, Person];
+    const id = await keep(page);
+    // Restores of versions that don't exist are refused before they count.
+    for (let i = 0; i < RESTORES_PER_MINUTE + 2; i++) expect((await ann.call("POST", `${url}/v_missing${i}/restore`, {})).statusCode).toBe(404);
+    for (let i = 0; i < RESTORES_PER_MINUTE; i++) expect((await ann.call("POST", `${url}/${id}/restore`, {})).statusCode).toBe(200);
+    const refused = await ann.call("POST", `${url}/${id}/restore`, {});
+    expect(refused.statusCode).toBe(429);
+    expect(json(refused).error).toBe("too many restores of this page; try again in a minute");
+    expect((await ben.call("POST", `${url}/${id}/restore`, {})).statusCode).toBe(200);
+  }, 30_000);
+
   it("pages through a long history, each version once", async () => {
     const { page, url, people } = await place();
     for (let i = 0; i < VERSIONS_PAGE + 2; i++) await keep(page, { minutesAgo: i + 1 });
