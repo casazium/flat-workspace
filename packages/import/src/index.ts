@@ -15,3 +15,5 @@ export { checkReport, type CheckReport } from "./check/report.ts";
 export { cellText, folderDatabases, MIN_FOLDER_ROWS } from "./folders.ts";
 // What a model wrote, in the agent dialect (M6): never used by the import screen.
 export { agentTarget, newBlockId, readAgentMarkdown, type AgentLookup, type AgentRead } from "./agent.ts";
+// Our own whole-workspace export, read back (docs/design/workspace-export.md).
+export * from "./ours/index.ts";

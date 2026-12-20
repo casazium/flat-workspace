@@ -76,9 +76,9 @@ Partners already use staging, so also: nothing that works today gets worse. **An
 The export is built from what the exporter can open in the app, decided by the same `pageAccess` the server uses for everything else, not from what's in the tables.
 
 - **Pages:** workspace pages the exporter can read, and the exporter's own Private pages. Other people's Private pages are never included, not even for owners (question 2).
-- **Relations:** an edge is kept only if the rows at both ends are in the export. The export never assumes that an edge's far row is one the exporter can open; it checks.
+- **Relations:** an edge is kept only if the rows at both ends are in the export. The export never assumes that an edge's far row is one the exporter can open; it checks. A relation to a database outside the export, any rollup through or onto one, and any part of a view that names them or a row outside the export, are left out of the schema file and `_exact` alike, so nothing names what the exporter can't open.
 - **Formula and rollup values** are computed over the exported rows only, as a device computes them.
-- **Names:** links and mentions resolve titles through the same view. A mention of a page outside the export is written as the app shows it to someone who can't open it, with no title. A link to a trashed page is kept as its text, and the report says so.
+- **Names:** links and mentions resolve titles through the same view. A link or mention of a page outside the export, and a file outside it, is written as text with no title or id, in the Markdown and in `_exact`. A link to a row with no file of its own goes to its database's CSV. A link to a trashed page is kept as its text, and the report says so.
 - **Files:** a file is included only if `readAttachment` would serve it to the exporter. That follows the file's own page, not the page that shows it, so an image pasted from a Private page stays out. A file that failed the malware scan, or hasn't been scanned, is left out, and its block becomes a placeholder.
 - **Tables:** the snapshot reads an **allowlist** of tables and columns, never "everything but the secrets". A test fails when a migration adds a table or column that the export neither lists nor marks as left out.
 - **No counts of what's hidden:** `workspace.yaml` lists the kinds left out (secrets, sharing, personal data, history, the trash), but never counts other people's Private pages or anything else the exporter can't see today.
@@ -89,7 +89,7 @@ An export is a ZIP named for the workspace and the date. Unzipped, it is a folde
 
 ```text
 Acme/
-  workspace.yaml                 format and version, workspace name, when, the clock and time zone used, people, what was left out, and every file's SHA-256
+  workspace.yaml                 format and version, workspace name, when, by whom, the clock and time zone used, people, and what was left out
   Plans/
     index.md                     a page with pages under it: a folder, its own text in index.md
     Q1.md                        a page with none: a file
@@ -103,6 +103,8 @@ Acme/
     pages-0001.jsonl             exact page documents, one page per line, in files of at most 64 MB
     databases-0001.jsonl         exact properties, cells, edges, views and order, one database per line
     comments-0001.jsonl          threads and replies, one page per line
+    files-0001.jsonl             each attachment's record and where its bytes are
+    hashes-0001.jsonl            each Markdown, CSV and schema file's SHA-256 at export
 ```
 
 - **Markdown, CSV and YAML are for people; `_exact` is for the way back.** Someone leaving reads the first three. Our importer reads `_exact`. All of them come from one snapshot.
@@ -111,10 +113,10 @@ Acme/
   - Characters that aren't safe on Windows, macOS or Linux are replaced, and Windows' reserved names (`CON`, `NUL` and the rest) get a suffix.
   - Names are cut to 60 bytes at a character boundary.
   - Siblings are deduplicated after NFC normalisation and case folding, as `Name (2).md`.
-  - A leaf page titled like one of `INDEX_NAMES` becomes `Index (page).md`, so no importer takes it for its folder's page.
+  - A leaf page titled like one of `INDEX_NAMES` becomes `index (page).md` (its own case kept), so no importer takes it for its folder's page.
   - An empty title becomes `Untitled`.
-  - Names never collide with `_files` or `_exact`.
-  - A path that would pass 1,024 characters or 64 segments continues in a folder at the top, with a link from where it would have been.
+  - Names never collide with `workspace.yaml`, `_files`, `_exact` or `_deep`, however they're cased.
+  - A path that would pass 1,024 characters or 64 segments continues under `_deep/`, in a folder named with the page's id so it can't collide.
 - **Front matter** on each page holds `id`, `title`, `icon`, `order`, `created` and `updated`, plus `private: true` for a Private page. A title or icon that YAML would read as syntax is quoted by the `yaml` library, never written by hand.
 - **Read by any other tool**, including our own generic importer if `_exact` is deleted, the layout gives pages, folders, links and images. Each database's CSV becomes a database named after it. PR 1 tests what our generic importer makes of the layout without `_exact`, and records the fidelity it expects.
 
@@ -122,7 +124,7 @@ Acme/
 
 - **The writer** is `writeMarkdown` with an **export dialect**. Links to pages and files are relative paths (`[Q1](../Plans/Q1.md)`, `![diagram](../_files/3f/3fa9…e1/diagram.png)`), so they work in a Markdown editor, on GitHub and in a file browser. Mentions of people and dates, cards, toggles, callouts and underline are written as the agent dialect writes them.
 - **`_exact`** holds each page's document as JSON of **our schema** (`packages/editor`'s nodes, never an editor library's output), with every block id. A comment's anchor is resolved at export from its Yjs relative positions to character offsets within its block, using `y-prosemirror` on the server.
-- **Edits are noticed, never silently dropped.** `workspace.yaml` holds each file's SHA-256 at export.
+- **Edits are noticed, never silently dropped.** `_exact/hashes-*.jsonl` holds each Markdown, CSV and schema file's SHA-256 at export.
   - **A Markdown page that was edited** is read from its Markdown, with the losses `LOSSES` names reported. Block ids are kept wherever a block is unchanged.
   - **An edited CSV or schema file** isn't read. The database comes from `_exact`, and the report names the file whose edits weren't taken.
   - **Hashes only detect edits; they are not a seal.** Anyone can recompute them, so the importer trusts nothing in the archive (see "Importing it back").
@@ -136,7 +138,7 @@ Acme/
   - a formula's readable source with property names (`displayText(toDisplay(…))`), and its stored form;
   - then the views, with their filters, sorts, grouping and hidden properties.
 - **`<Name>.csv`** is RFC 4180 with a header row, in UTF-8 with a byte-order mark so spreadsheets open it correctly.
-  - Each cell is written as a person would type it: an option's name, names joined by commas, ISO dates, `true` and `false`, a person's name, related rows' titles.
+  - Each cell is written as a person would type it: an option's name, names joined by commas, ISO dates, `true` and `false`, a person's name, related rows' titles. Numbers are written as stored, whatever their format (`0.25`, not `25%`), so no locale is assumed.
   - **Formula and rollup columns hold their values**, computed at export by `packages/formula` with the clock and time zone recorded in `workspace.yaml` (UTC, as the app uses), and marked computed in the schema.
   - A text cell starting with `=`, `+`, `-`, `@`, a tab or a carriage return gets a leading `'` in the CSV only, so a spreadsheet never runs it. Numbers, negative ones included, are written as they are.
 - **`_exact`** holds everything needed to rebuild the database exactly:
@@ -151,7 +153,7 @@ Acme/
 ### Comments and people
 
 - **`_exact` holds each thread:** its block id, its offsets within the block, its quote and whether it's resolved, plus each reply in our comment schema with its author's name and time.
-- **`workspace.yaml` lists the people the export mentions,** by id and name only, never by email (question 7).
+- **`workspace.yaml` lists the people the export mentions,** by id and name only, never by email (question 7). The writer keeps only people its pages, cells and comments name, and the exporter.
 - **Coming back, everything is written by the member importing,** through `applyUpload` as today. A file can't make a comment, a page or a cell look as if someone else wrote it.
   - A comment keeps its original author and time as a line of text at its start ("Ada Lovelace, 3 Dec 2026:"), which reads as what it is (question 3).
   - A mention or person cell keeps its person only if that id is a member of the destination workspace. A mention someone writes by hand can already name any member, so this grants nothing new. Any other person becomes their name as text.
@@ -194,7 +196,7 @@ Acme/
 
 ### Importing it back
 
-- **Recognising it:** `packages/import` recognises the format from `workspace.yaml`'s `format: flat-workspace-export` and its version, before the generic `admit`, and reads it on its own path with its own limits (question 6). It reads `_exact`, compares each file with its recorded hash, and builds the intermediate form, extended with what only our format has: page and block ids, views, relations, formulas, rollups and comments.
+- **Recognising it:** `packages/import` (in `src/ours`) recognises the format from `workspace.yaml`'s `format: flat-workspace-export` and its version, before the generic `admit`, and reads it on its own path with its own limits (question 6). It reads `_exact`, compares each file with its recorded hash, and builds the intermediate form, extended with what only our format has: page and block ids, views, relations, formulas, rollups and comments.
 - **Trusting nothing in the archive:**
   - Every document is validated with `packages/editor`'s rules, the same ones live uploads meet, and every comment with the comment schema.
   - Every formula's stored form is parsed, checked, and printed again.
