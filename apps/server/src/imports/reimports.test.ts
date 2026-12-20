@@ -17,7 +17,7 @@ import { DiskFiles } from "../attachments/files.ts";
 import { createInvite, ensureWorkspace } from "../invites.ts";
 import { memoryTransport } from "../mail.ts";
 import { syncBodies, type Bodies } from "./bodies.ts";
-import { bodyHashNow, loadEarlier, storedBody } from "./earlier.ts";
+import { bodyHashNow, loadEarlier, recordKey, recordScope, storedBody } from "./earlier.ts";
 import { loadJob } from "./jobs.ts";
 import { bodyHashOf } from "./plan.ts";
 import { RawFiles } from "./raw.ts";
@@ -390,30 +390,82 @@ describe("positive", () => {
 describe("negative", () => {
   it("never shows another member's Private import under the same name, nor replaces its records", async () => {
     const w = await workspace();
+    const privateKey = recordKey("Export", "private", w.member.userId);
     await start(w.member, (await ready(w.member, V1, "Export", "private")).id);
-    const mine = (await pool.query<{ path: string; page_id: string }>("SELECT path, page_id FROM app.import_item WHERE workspace_id = $1 ORDER BY path", [w.id])).rows;
+    const recordsOf = async (key: string) => (await pool.query<{ path: string; page_id: string }>("SELECT path, page_id FROM app.import_item WHERE workspace_id = $1 AND source_key = $2 ORDER BY path", [w.id, key])).rows;
+    const mine = await recordsOf(privateKey);
     expect(mine.length).toBeGreaterThan(0);
-    const theirs = await ready(w.other, { "Welcome.md": "# Welcome", "Notes/plan.md": "# Plan\n\nTheirs.", "Notes/people.csv": "Name,Age\nZed,1\n" }, "Export");
+    expect(await recordsOf("Export")).toEqual([]);
+    const theirFiles = { "Welcome.md": "# Welcome", "Notes/plan.md": "# Plan\n\nTheirs.", "Notes/people.csv": "Name,Age\nZed,1\n" };
+    const theirs = await ready(w.other, theirFiles, "Export");
     // Nothing of the Private import reaches the other member: no re-import, no paths, no row titles.
     expect(theirs.preview["reimport"]).toBeUndefined();
     expect(JSON.stringify(theirs.preview)).not.toMatch(/Grace|Linus|index\.md/);
-    const hidden = await loadEarlier(pool, w.id, "Export", w.other.userId);
-    expect([Object.keys(hidden.items), Object.keys(hidden.rows)]).toEqual([[], []]);
-    expect(Object.keys((await loadEarlier(pool, w.id, "Export", null)).items)).toEqual([]);
+    expect(Object.keys((await loadEarlier(pool, w.id, "Export", w.other.userId)).items)).toEqual([]);
+    // Even read under the Private key, someone else's records stay out of sight.
+    expect(Object.keys((await loadEarlier(pool, w.id, privateKey, w.other.userId)).items)).toEqual([]);
     await start(w.other, theirs.id);
-    // With records of their own now, they still get none of the first member's rows.
+    // They keep records of their own for every file, rows included, and none of the first member's.
     const after = await loadEarlier(pool, w.id, "Export", w.other.userId);
-    expect(Object.keys(after.items).length).toBeGreaterThan(0);
+    expect(Object.keys(after.items).sort()).toEqual(expect.arrayContaining(["Notes/people.csv", "Notes/plan.md", "Welcome.md"]));
+    expect(JSON.stringify(after.rows)).toMatch(/Zed/);
     expect(JSON.stringify(after.rows)).not.toMatch(/Grace|Linus|Ada/);
-    // Their import made its own pages; the first member's records still point at their Private pages.
-    expect((await pool.query("SELECT path, page_id FROM app.import_item WHERE workspace_id = $1 AND path = ANY($2) ORDER BY path", [w.id, mine.map((r) => r.path)])).rows).toEqual(mine);
-    expect((await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM app.import_row r JOIN app.page p ON p.id = r.page_id WHERE r.workspace_id = $1 AND p.scope = 'workspace'", [w.id])).rows[0]!.n).toBe(0);
-    const again = await ready(w.member, V1, "Export", "private");
+    // So their next import of it is a re-import, and makes no second copy of anything.
+    const pages = async () => (await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM app.page WHERE workspace_id = $1 AND scope = 'workspace'", [w.id])).rows[0]!.n;
+    const made = await pages();
+    const again = await ready(w.other, theirFiles, "Export");
     expect(again.preview["reimport"]).toBeDefined();
-    const seen = (await loadEarlier(pool, w.id, "Export", w.member.userId)).items;
+    await start(w.other, again.id);
+    expect(await pages()).toBe(made);
+    // The first member's records still point at their Private pages, and their re-import finds them.
+    expect(await recordsOf(privateKey)).toEqual(mine);
+    const mineAgain = await ready(w.member, V1, "Export", "private");
+    // Planned against their own records, not the other member's: the same export adds nothing.
+    expect(mineAgain.preview["reimport"]["added"]).toEqual({ pages: 0, databases: 0, rows: 0 });
+    const seen = (await loadEarlier(pool, w.id, privateKey, w.member.userId)).items;
     expect(Object.fromEntries(mine.map((r) => [r.path, seen[r.path]?.pageId]))).toEqual(Object.fromEntries(mine.map((r) => [r.path, r.page_id])));
+    const privatePages = async () => (await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM app.page WHERE workspace_id = $1 AND scope = 'private'", [w.id])).rows[0]!.n;
+    const kept = await privatePages();
+    await start(w.member, mineAgain.id);
+    expect(await privatePages()).toBe(kept);
+    expect(await recordsOf(privateKey)).toEqual(mine);
   });
 
+  it("leaves the record of a page moved into someone's Private section since out of another member's re-import", async () => {
+    const w = await workspace();
+    await imported(w.member, V1);
+    const plan = await page(w.id, "Plan");
+    await pool.query("UPDATE app.page SET scope = 'private', owner_id = $2 WHERE id = $1", [plan.id, w.member.userId]);
+    const theirs = await ready(w.other, V1, "Export");
+    expect(JSON.stringify(theirs.preview["reimport"] ?? {})).not.toMatch(/plan\.md/);
+    expect(Object.keys((await loadEarlier(pool, w.id, "Export", w.other.userId)).items)).not.toContain("Notes/plan.md");
+    await start(w.other, theirs.id);
+    const record = await pool.query<{ page_id: string }>("SELECT page_id FROM app.import_item WHERE workspace_id = $1 AND source_key = 'Export' AND path = 'Notes/plan.md'", [w.id]);
+    expect(record.rows).toEqual([{ page_id: plan.id }]);
+  });
+
+  it("keys an import under a page by that page's section, as it stands, and a page that's gone as the workspace's", async () => {
+    const w = await workspace();
+    await start(w.member, (await ready(w.member, V1, "Export", "private")).id);
+    const own = (await pool.query<{ id: string }>("SELECT id FROM app.page WHERE workspace_id = $1 AND scope = 'private' AND parent_id IS NULL LIMIT 1", [w.id])).rows[0]!.id;
+    await imported(w.other, { "Welcome.md": "# Welcome" }, {}, "Shared");
+    const shared = (await pool.query<{ id: string }>("SELECT id FROM app.page WHERE workspace_id = $1 AND scope = 'workspace' LIMIT 1", [w.id])).rows[0]!.id;
+    expect(await recordScope(pool, { destination: "page", parentId: own })).toBe("private");
+    expect(await recordScope(pool, { destination: "page", parentId: shared })).toBe("workspace");
+    expect(await recordScope(pool, { destination: "page", parentId: "p_gone" })).toBe("workspace");
+    expect(await recordScope(pool, { destination: "page", parentId: null })).toBe("workspace");
+    expect([await recordScope(pool, { destination: "private", parentId: null }), await recordScope(pool, { destination: "top", parentId: null })]).toEqual(["private", "workspace"]);
+    expect([recordKey("E", "workspace", "u"), recordKey("E", "private", "u"), recordKey("E", "private", null)]).toEqual(["E", "E\u001fprivate\u001fu", "E\u001fprivate\u001f"]);
+  });
+
+  it("refuses an export's name with control characters in it", async () => {
+    const w = await workspace();
+    for (const sourceKey of ["Ex\u001fport", "Tab\there", "Bell\u0007", "Del\u007f"]) {
+      const made = await w.member.call("POST", "/api/imports", { destination: "top", sourceKey });
+      expect(made.statusCode, sourceKey).toBe(400);
+      expect(made.body).toMatch(/control characters/);
+    }
+  });
   it("leaves a page edited here since as it is, title and all, and says so", async () => {
     const w = await workspace();
     await imported(w.member, V1);

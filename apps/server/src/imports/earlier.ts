@@ -23,6 +23,24 @@ export const VISIBLE_TO_IMPORTER = "(p.scope = 'workspace' OR p.owner_id = $3)";
 export const HIDDEN_ITEMS_SQL = `SELECT i.path FROM app.import_item i JOIN app.page p ON p.id = i.page_id
   WHERE i.workspace_id = $1 AND i.source_key = $2 AND i.path = ANY($3) AND NOT (p.scope = 'workspace' OR p.owner_id IS NOT DISTINCT FROM $4)`;
 
+/**
+ * The key an import's records are kept under (decision 0110). An import into the workspace section shares its records
+ * with every member who imports the same export there. An import into someone's Private section keeps them under a key
+ * of its own, so another member's import of an export with the same name neither sees them nor takes their place, and
+ * each keeps its own records for its next re-import. Source keys can't hold control characters (createJob), so the
+ * separator can't be typed into one.
+ */
+export function recordKey(sourceKey: string, scope: "workspace" | "private", owner: string | null): string {
+  return scope === "private" ? `${sourceKey}\u001fprivate\u001f${owner ?? ""}` : sourceKey;
+}
+
+/** The section a job's pages go to, for its records' key: its destination's, as the destination stands now. */
+export async function recordScope(db: pg.Pool | pg.ClientBase, job: { destination: "page" | "top" | "private"; parentId: string | null }): Promise<"workspace" | "private"> {
+  if (job.destination !== "page") return job.destination === "private" ? "private" : "workspace";
+  const found = await db.query<{ scope: "workspace" | "private" }>("SELECT scope FROM app.page WHERE id = $1", [job.parentId]);
+  return found.rows[0]?.scope ?? "workspace";
+}
+
 /** Everything a re-import of `sourceKey` in the workspace plans against; nothing for an export imported first now. */
 export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: string, sourceKey: string, importer: string | null): Promise<Earlier> {
   const found = await db.query<{
