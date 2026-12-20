@@ -3,7 +3,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
 import type pg from "pg";
 import { memberSession } from "../accounts.ts";
-import { loadEarlier } from "./earlier.ts";
+import { loadEarlier, recordKey } from "./earlier.ts";
 import {
   confirmBeside,
   confirmChoices,
@@ -176,7 +176,7 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
       const beside = confirmBeside(job.preview, request.body.beside);
       const choices = { databases, destination: await destinationOf(pool, job, asker.userId), ...(beside.length === 0 ? {} : { beside }) };
       // What's in the workspace from earlier imports of the export, read once: the writer plans against the same.
-      const earlier = await loadEarlier(pool, job.workspaceId, job.sourceKey);
+      const earlier = await loadEarlier(pool, job.workspaceId, recordKey(job.sourceKey, choices.destination.scope, job.createdBy), job.createdBy);
       await files.saveEarlier(job.id, earlier);
       // Planned now to count the batches, as the writer will plan it again from the same bundle, choices and earlier.
       const plan = planImport(job.id, await files.loadBundle(job.id), choices, earlier);
