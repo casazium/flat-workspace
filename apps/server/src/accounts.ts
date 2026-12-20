@@ -34,8 +34,12 @@ export type Joined = { workspace: { id: string; name: string }; role: Role };
 export type Pending = Joined & { inviteId: string };
 
 // An invite to a deleted workspace can't be used. The deletion revokes them too, so an undo brings none back (M7 PR 4).
-const USABLE =
-  "i.revoked_at IS NULL AND i.expires_at > now() AND (i.max_uses IS NULL OR i.uses < i.max_uses) AND NOT EXISTS (SELECT 1 FROM app.workspace dw WHERE dw.id = i.workspace_id AND dw.deleted_at IS NOT NULL)";
+// An invite someone made works only while they could still make it: a current owner, or a current admin for any role
+// but owner (`canInvite` in packages/access). Removed, made a member or guest, or an owner's invite after they became an
+// admin, and it stops. An operator's invite (`admin invite`) has no maker. A deleted account's are revoked (deletion.ts).
+export const MAKER_CAN_INVITE =
+  "(i.created_by IS NULL OR EXISTS (SELECT 1 FROM app.workspace_member cm WHERE cm.workspace_id = i.workspace_id AND cm.user_id = i.created_by AND cm.removed_at IS NULL AND (cm.role = 'owner' OR (cm.role = 'admin' AND i.role <> 'owner'))))";
+const USABLE = `i.revoked_at IS NULL AND i.expires_at > now() AND (i.max_uses IS NULL OR i.uses < i.max_uses) AND NOT EXISTS (SELECT 1 FROM app.workspace dw WHERE dw.id = i.workspace_id AND dw.deleted_at IS NOT NULL) AND ${MAKER_CAN_INVITE}`;
 
 /** Records a pending redemption of an invite. Returns its secret, which is never stored. */
 export async function startRedemption(pool: pg.Pool, inviteSecret: string): Promise<Joined & { secret: string }> {

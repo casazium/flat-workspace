@@ -262,6 +262,8 @@ export async function deleteAccount(pool: pg.Pool, userId: string): Promise<Work
     const gone = await client.query<{ page_id: string }>("SELECT page_id FROM app.page_link WHERE created_by = $1", [userId]);
     // Codes waiting to be used, which Better Auth keys by a hash of the address (verification.ts).
     await client.query("DELETE FROM auth.verification WHERE identifier = ANY($1)", [codeIdentifiers(user[0].email)]);
+    // Invites they made would otherwise lose their maker and work as an operator's do.
+    await client.query("UPDATE app.invite SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL", [userId]);
     await client.query('DELETE FROM auth."user" WHERE id = $1', [userId]);
     // Open connections are checked again: theirs close, and viewers of links that changed hands or went are re-read.
     await notifyAccess(client, { users: [userId] });

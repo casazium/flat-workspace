@@ -87,7 +87,7 @@ The table above says who sees what. These two say which columns of each table re
 - **API tokens and MCP clients** read and change what their person could, no more, and only at the token's level: read, write, or the trash too ([`apps/server/src/mcp`](../apps/server/src/mcp/); [below](#api-tokens-and-the-mcp-server)). A guest can't make one.
 - **AI chat and inline AI** read only pages their person can read, and propose changes their person then applies ([`apps/server/src/ai`](../apps/server/src/ai/)).
 - **Page history** goes to people who can edit the page ([`apps/server/src/history.ts`](../apps/server/src/history.ts)).
-- **Members, invites, billing, Slack and settings** have their own routes, each checking the role shown in the table at the top.
+- **Members, invites, billing, Slack and settings** have their own routes, each checking the role shown in the table at the top. An invite works only while the person who made it could still make it: removed, made a member or guest, or an owner made an admin (for an invite to be an owner), and it stops; deleting their account revokes it.
 
 These last rows are written by hand: the test can't check them.
 
