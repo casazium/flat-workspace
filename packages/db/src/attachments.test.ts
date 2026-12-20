@@ -54,7 +54,7 @@ describe("positive", () => {
     await db.pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ('p1', 'guest', 'view')");
     expect(await loadPageAccess(db.pool, "guest", "p1c")).toBe("view");
     await db.pool.query("INSERT INTO app.page_link (id, page_id, workspace_id, created_by) VALUES ('l1', 'p1', 'w1', 'owner')");
-    expect(await loadLinkAccess(db.pool, "l1", "p1c")).toEqual({ level: "view", root: "p1" });
+    expect(await loadLinkAccess(db.pool, "l1", "p1c")).toEqual({ level: "view", root: "p1", maker: "owner" });
   });
 });
 
@@ -81,7 +81,7 @@ describe("negative", () => {
     expect(await loadPageAccess(db.pool, "gone", "p1")).toBe("none");
     expect(await loadPageAccess(db.pool, "nobody", "p1")).toBe("none");
     expect(await loadPageAccess(db.pool, "owner", "missing")).toBe("none");
-    expect(await loadLinkAccess(db.pool, "missing", "p1")).toEqual({ level: "none", root: null });
+    expect(await loadLinkAccess(db.pool, "missing", "p1")).toEqual({ level: "none", root: null, maker: null });
   });
 });
 

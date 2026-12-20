@@ -21,8 +21,8 @@ describe("positive, the site's own headers (M7 PR 6)", () => {
   const site = caddyfile.split("\n\theader {\n")[1]!.split("\n\t}\n")[0]!;
   const policy = (text: string) => /Content-Security-Policy"? (?:content=)?"([^"]+)"/.exec(text)?.[1] ?? "";
 
-  it("sends HSTS for a year, no sniffing, no framing, no referrer and the permissions it never needs", () => {
-    expect(site).toContain('Strict-Transport-Security "max-age=31536000"');
+  it("sends HSTS for a year, subdomains included, no sniffing, no framing, no referrer and the permissions it never needs", () => {
+    expect(site).toContain('Strict-Transport-Security "max-age=31536000; includeSubDomains"');
     expect(site).toContain('X-Content-Type-Options "nosniff"');
     expect(site).toContain('X-Frame-Options "DENY"');
     expect(site).toContain('Referrer-Policy "no-referrer"');
@@ -82,6 +82,12 @@ describe("negative", () => {
 
 describe("edge cases", () => {
   it("tells no browser to keep a built file for good, since a 404 there would be kept too", () => {
-    expect(caddyfile).not.toMatch(/immutable|max-age=(?!31536000"\n\t\tX-Content-Type)/);
+    expect(caddyfile).not.toMatch(/immutable|max-age=(?!31536000; includeSubDomains"\n\t\tX-Content-Type)/);
+  });
+
+  it("never asks to be preloaded into browsers' HSTS lists, which can't be undone in time if a name must go back to HTTP", () => {
+    const hsts = /Strict-Transport-Security "([^"]*)"/.exec(caddyfile)?.[1];
+    expect(hsts).toBe("max-age=31536000; includeSubDomains");
+    expect(hsts).not.toMatch(/preload/i);
   });
 });

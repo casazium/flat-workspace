@@ -36,7 +36,7 @@ Each acceptance item from [the M7 plan](m7-beta.md), with the tests that show it
 - **A missed month:** `apps/server/src/stripe/ai-billing.test.ts:190` goes back to unbilled and on the next invoice.
 - **The final invoice:** `apps/server/src/stripe/ai-billing.test.ts:112` once a subscription ends, everything left, the month in progress too, is billed and charged; `:222` a declined one is left to Stripe's reminders and the operator told.
 - **Comped months never billed:** `apps/server/src/stripe/ai-billing.test.ts:179` nor a workspace's own key.
-- **The caps:** `apps/server/src/ai/route.test.ts:521` a paying workspace is held to its admins' limit or the paid default; `:546` a limit above the most is refused; `:535` what we pay for counts in both totals; `:576` comped use stops at the comp budget, paid use doesn't.
+- **The caps:** `apps/server/src/ai/route.test.ts:565` a paying workspace is held to its admins' limit or the paid default; `:590` a limit above the most is refused; `:579` what we pay for counts in both totals; `:620` comped use stops at the comp budget, paid use doesn't.
 
 ## Deleting a workspace and an account
 
@@ -73,7 +73,7 @@ Each acceptance item from [the M7 plan](m7-beta.md), with the tests that show it
 - **The scans in CI,** in `.github/workflows/ci.yml`: `secrets` (gitleaks, every pull request), `dependencies` (OSV-Scanner on the lockfile), `images` (Trivy on our images) and `zap` (a ZAP baseline against the staging stack built in CI, weekly), each failing on a finding not in its allowlist.
 - **The review:** [security-review.md](../security-review.md), against ASVS 5.0: of 117 requirements, 93 Met, 8 Partly, 0 Not met, 16 N/A. What is accepted, and why, is under "Accepted, with reasons".
 - **Sessions (PR 6b):** `apps/server/src/sessions.test.ts:116` ending another session signs that browser out and tells the page service; `:131` signing out everywhere else, or everywhere; `apps/sync/src/sessions.test.ts:65` a connection closes when its session ends.
-- **Sign-in codes (PR 6e):** `apps/server/src/codes.test.ts:73` a code is stored encrypted; `:82` requests are limited per client; `:116` wrong codes are limited per address.
+- **Sign-in codes (PR 6e):** `apps/server/src/codes.test.ts:88` a code is stored encrypted; `:97` requests are limited per client; `:131` wrong codes are limited per address.
 - **Token keys (PR 6f):** `packages/tokens/src/index.test.ts:172` each audience is signed with its own key; `:204` keys are derived the same every time, different per audience and secret; `apps/server/src/oauth/route.test.ts:618` a client's grant types are kept.
 - **Malware scanning (PR 6c):** `apps/server/src/attachments/attachments.test.ts:499` an upload with malware is refused and nothing kept; `:567` every upload is refused while the scanner can't check files; `apps/server/src/imports/imports.test.ts:762` an imported file with malware is left out; `apps/server/src/scan/rescan.test.ts:93` a stored file found infected later is marked.
 - **Signing out offline (PR 6d):** `apps/web/src/workspace/Workspace.signout.test.tsx:62` signing out offline clears the person's rows and copies; `:81` the server is told once the device is online; `:233` when a session ends, that person's copies go, unsaved ones kept.

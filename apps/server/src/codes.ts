@@ -11,6 +11,13 @@ import { storedIdentifier } from "./verification.ts";
 
 export const REQUESTS_PER_CLIENT = 5;
 export const REQUESTS_PER_ADDRESS = 30;
+/**
+ * Addresses one client may have codes mailed to in an hour while redeeming an invite. Enough for an office joining
+ * together behind one address; past it, holding an invite doesn't let a client have codes mailed to any address it
+ * likes. Every address takes a place, an account's too, so which ones do says nothing about accounts; but only an
+ * address without an account is ever refused, so no one can use it to keep a member from signing in.
+ */
+export const INVITEES_PER_CLIENT = 30;
 export const GUESSES_PER_CLIENT = 6;
 export const GUESSES_PER_ADDRESS = 30;
 /** Mails an hour per address; over it, a request that would only send the live code again mails nothing. */
@@ -105,7 +112,7 @@ export function clientKey(address: string): string {
 /** Why a request or a sign-in was refused, with the minutes until it may be tried again. */
 export type Refusal = { readonly message: string; readonly minutes: number };
 
-type Kind = "request" | "guess" | "mail";
+type Kind = "request" | "guess" | "mail" | "invitee";
 
 /** Something counted that may be given back. */
 export type Held = { release: () => Promise<void> };
@@ -134,6 +141,12 @@ export type CodeLimits = {
    * mails. A code is known by a keyed hash of it, kept with the mail's row for the hour.
    */
   mail: (email: string, code: string) => Promise<boolean>;
+  /**
+   * Counts `email`, asked for from `client` while an invite is redeemed, once an hour, and says whether a code may be
+   * mailed to it: yes if it was counted already this hour or there was a place for it, and always for an account
+   * (`account`), which is counted the same way, so the writes and the time taken don't tell the two apart.
+   */
+  invitee: (email: string, client: string, account: boolean) => Promise<boolean>;
 };
 
 export function codeLimits(pool: pg.Pool, secret: string): CodeLimits {
@@ -148,7 +161,8 @@ export function codeLimits(pool: pg.Pool, secret: string): CodeLimits {
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtext('flat-workspace.code:' || $1))", [hash]);
-      await client.query("DELETE FROM app.code_request WHERE email_hash = $1 AND requested_at <= now() - interval '1 hour'", [hash]);
+      // Not 'invitee' rows, which `invitee` deletes under a client's lock: the two never touch the same rows.
+      await client.query("DELETE FROM app.code_request WHERE email_hash = $1 AND kind <> 'invitee' AND requested_at <= now() - interval '1 hour'", [hash]);
       const result = await work(client);
       await client.query("COMMIT");
       return result;
@@ -207,6 +221,37 @@ export function codeLimits(pool: pg.Pool, secret: string): CodeLimits {
         if (n.all >= GUESSES_PER_ADDRESS) return refusal("too many wrong codes for this address", wait(n.all_wait));
         return hold(db, hash, from, "guess");
       });
+    },
+    invitee: async (email, client, account) => {
+      const hash = addressHash(email);
+      const from = clientHash(client);
+      // Only the client's lock: it's never taken with an address's, so the two can't wait on each other.
+      const db = await pool.connect();
+      try {
+        await db.query("BEGIN");
+        await db.query("SELECT pg_advisory_xact_lock(hashtext('flat-workspace.code-client:' || $1))", [from]);
+        const { rows } = await db.query<{ addresses: number; already: boolean }>(
+          `SELECT count(DISTINCT email_hash)::int AS addresses, coalesce(bool_or(email_hash = $2), false) AS already
+             FROM app.code_request WHERE client_hash = $1 AND kind = 'invitee' AND requested_at > now() - interval '1 hour'`,
+          [from, hash],
+        );
+        const { addresses, already } = rows[0]!;
+        const room = already || addresses < INVITEES_PER_CLIENT;
+        if (!already && room) await db.query("INSERT INTO app.code_request (email_hash, client_hash, kind) VALUES ($1, $2, 'invitee')", [hash, from]);
+        // Rows past the hour, any client's, a few at a time; those another request is deleting are left to it.
+        await db.query(
+          `DELETE FROM app.code_request WHERE ctid IN (
+             SELECT ctid FROM app.code_request WHERE kind = 'invitee' AND requested_at <= now() - interval '1 hour' LIMIT 100 FOR UPDATE SKIP LOCKED)`,
+        );
+        const allowed = room || account;
+        await db.query("COMMIT");
+        return allowed;
+      } catch (error) {
+        await db.query("ROLLBACK");
+        throw error;
+      } finally {
+        db.release();
+      }
     },
     mail: (email, code) => {
       const hash = addressHash(email);

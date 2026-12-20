@@ -104,7 +104,7 @@ export type ServerOptions = {
  * `guest` says the user is a guest in the page's workspace, and `clientId` is the Yjs client the connection publishes
  * presence for: both decide what presence it is sent (presence.ts).
  */
-type Context = { keep?: KeepKind; agent?: AgentNote; kept?: boolean; sid?: string; userId?: string; name?: string; exp?: number; generation?: number; stamp?: number; linkId?: string; root?: string | null; guest?: boolean; clientId?: number };
+type Context = { keep?: KeepKind; agent?: AgentNote; kept?: boolean; sid?: string; userId?: string; name?: string; exp?: number; generation?: number; stamp?: number; linkId?: string; root?: string | null; maker?: string | null; guest?: boolean; clientId?: number };
 
 /** A brand-new body: an empty Yjs document, which reads as a page with one empty paragraph. */
 const EMPTY_BODY = Y.encodeStateAsUpdate(new Y.Doc());
@@ -214,10 +214,12 @@ export async function startPageServer(options: ServerOptions) {
   const stampFor = (context: Context, pageId: string) => (context.linkId !== undefined ? allNotices : stampOf(context.userId as string, pageId));
   const linkLevel = options.linkAccess;
   const guestOf = async (userId: string, pageId: string) => (options.isGuest === undefined ? false : (await options.isGuest(userId, pageId)) === true);
-  /** The connection's level on a page now: its user's, or its link's. */
-  async function levelFor(context: Context, pageId: string): Promise<Access> {
-    if (context.linkId === undefined) return access({ userId: context.userId as string }, pageId);
-    return linkLevel !== undefined && (await linkLevel(context.linkId, pageId)).level === "view" ? "view" : "none";
+  /** The connection's level on a page now, its user's or its link's, and for a link, who made it now. */
+  async function levelFor(context: Context, pageId: string): Promise<{ level: Access; maker?: string | null }> {
+    if (context.linkId === undefined) return { level: await access({ userId: context.userId as string }, pageId) };
+    if (linkLevel === undefined) return { level: "none" };
+    const found = await linkLevel(context.linkId, pageId);
+    return { level: found.level === "view" ? "view" : "none", maker: found.maker };
   }
   const bump = (map: Map<string, number>, id: string) => map.set(id, (map.get(id) ?? 0) + 1);
   /**
@@ -239,11 +241,15 @@ export async function startPageServer(options: ServerOptions) {
    * with REVOKED; a change between view and edit with LEVEL_CHANGED, so the client reopens at the new level.
    */
   function recheck(connection: Connection<Context>, pageId: string): Promise<Close | null> {
-    connection.context.stamp = stampFor(connection.context, pageId);
+    const stamp = stampFor(connection.context, pageId);
+    connection.context.stamp = stamp;
     const check = (async () => {
       // EXPIRED, not REVOKED: the app asks for a new token, gets a 401 and goes to sign-in.
       if (!(await sessionLive(connection.context))) return closing(EXPIRED, "session ended");
-      const level = await levelFor(connection.context, pageId);
+      const { level, maker } = await levelFor(connection.context, pageId);
+      // The maker can change (an account deleted hands its links on), so the next notice looks for the new one; but
+      // only from the latest check, so one started earlier and answering later can't put back the old maker.
+      if (maker !== undefined && connection.context.stamp === stamp) connection.context.maker = maker;
       if (!opens(level)) return closing(REVOKED, "access revoked");
       // A role may have changed with the notice: a member made a guest stops seeing other guests, and the reverse.
       if (connection.context.linkId === undefined) {
@@ -283,9 +289,11 @@ export async function startPageServer(options: ServerOptions) {
     }
   }
 
-  /** Re-checks link viewers whose page, or whose link's own page, `match` names. */
-  function forEachLinkOpen(match: (pageId: string, root: string | null) => boolean): void {
-    for (const [pageId, set] of linkConnections) for (const connection of set) if (match(pageId, connection.context.root ?? null)) recheckOpen(connection, pageId);
+  /** Re-checks link viewers whose page, whose link's own page, or whose link's maker `match` names. */
+  function forEachLinkOpen(match: (pageId: string, root: string | null, maker: string | null) => boolean): void {
+    for (const [pageId, set] of linkConnections) {
+      for (const connection of set) if (match(pageId, connection.context.root ?? null, connection.context.maker ?? null)) recheckOpen(connection, pageId);
+    }
   }
 
   async function onNotice(notice: AccessNotice): Promise<void> {
@@ -294,6 +302,8 @@ export async function startPageServer(options: ServerOptions) {
       const users = new Set(notice.users);
       for (const id of users) bump(userNotices, id);
       forEachOpen((userId) => users.has(userId));
+      // A link works only while its maker may make links: removed, made a guest, or deleted, and its viewers close.
+      forEachLinkOpen((_, __, maker) => maker !== null && users.has(maker));
     } else if ("pages" in notice) {
       const pages = new Set(notice.pages);
       for (const id of pages) bump(pageNotices, id);
@@ -588,10 +598,10 @@ export async function startPageServer(options: ServerOptions) {
         }
         // Taken before the access check, as for people: a notice from here on makes the connection check again.
         const stamp = allNotices;
-        const { level, root } = await linkLevel(link.sub, documentName);
+        const { level, root, maker } = await linkLevel(link.sub, documentName);
         if (level !== "view") throw Object.assign(new TokenError("no access"), { reason: `${REVOKED} no access` });
         connectionConfig.readOnly = true;
-        return { linkId: link.sub, root, exp: link.exp, stamp };
+        return { linkId: link.sub, root, maker, exp: link.exp, stamp };
       }
       // A token limited to one page (M4 PR 4: an import replacing a re-imported page's body) opens only that page.
       if (claims.page !== undefined && claims.page !== documentName) throw Object.assign(new TokenError("token is for another page"), { reason: `${REVOKED} token is for another page` });

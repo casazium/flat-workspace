@@ -42,8 +42,8 @@ docker build -q -t "$PG_IMAGE" -f deploy/backup/postgres.Dockerfile deploy/backu
 docker build -q -t "$FILES_IMAGE" -f deploy/backup/files.Dockerfile deploy/backup >/dev/null
 docker network create "$NET" >/dev/null
 for v in "${volumes[@]}"; do docker volume create "$RUN-$v" >/dev/null; done
-# The repository folder is written by both images' users: postgres (999) and root.
-docker run --rm -v "$RUN-repo:/backups" alpine:3.22 sh -c 'mkdir -p /backups/pgbackrest && chown 999:999 /backups/pgbackrest'
+# The repository folder is written by both images' users: postgres (999), and the backup service's (1000).
+docker run --rm -v "$RUN-repo:/backups" alpine:3.22 sh -c 'chown 1000:1000 /backups && mkdir -p /backups/pgbackrest && chown 999:999 /backups/pgbackrest'
 
 backup_env=(-e BACKUP_REPO=/backups -e BACKUP_PASSPHRASE="$PASS")
 # Starts Postgres from our image on a data volume; prints the host port.
@@ -111,7 +111,9 @@ docker run --rm -v "$RUN-attachments:/a" alpine:3.22 sh -c '
     mkdir -p "$d/ab"; printf "w_1" > "$d/workspace"
     head -c 200000 /dev/urandom > /tmp/f; h=$(sha256sum /tmp/f | cut -c1-64); mkdir -p "$d/${h:0:2}"; mv /tmp/f "$d/${h:0:2}/$h"
   done
-  mkdir -p /a/tmp /a/imports/i_1 && echo partial > /a/tmp/upload && echo import > /a/imports/i_1/upload.zip'
+  mkdir -p /a/tmp /a/imports/i_1 && echo partial > /a/tmp/upload && echo import > /a/imports/i_1/upload.zip
+  # As the server leaves them: its user owns them, and no one else may read them.
+  chown -R 1000:1000 /a && chmod -R go-rwx /a'
 files_run "$PG" attachments files >/dev/null || fail "the attachments' backup failed"
 files_run "$PG" attachments dump >/dev/null || fail "the dump failed"
 files_run "$PG" attachments prune >/dev/null || fail "pruning failed"
@@ -173,6 +175,8 @@ say "restoring the attachments into an empty volume"
 files_run "$PG" restored-files restore >/dev/null || fail "restoring the attachments failed"
 sums() { docker run --rm -v "$RUN-$1:/a:ro" alpine:3.22 sh -c 'cd /a && find files -type f | sort | xargs sha256sum'; }
 [ "$(sums attachments)" = "$(sums restored-files)" ] || fail "the restored attachments differ"
+[ "$(docker run --rm -v "$RUN-restored-files:/a:ro" alpine:3.22 sh -c 'find /a ! -user 1000 | wc -l')" = 0 ] || fail "restored files aren't the server's"
+[ "$(docker run --rm --entrypoint id "$FILES_IMAGE" -u)" = 1000 ] || fail "the backup service runs as $(docker run --rm --entrypoint id "$FILES_IMAGE" -u), not the server's user"
 [ -n "$(sums restored-files)" ] || fail "no attachments were restored"
 docker run --rm -v "$RUN-restored-files:/a:ro" alpine:3.22 test ! -e /a/tmp/upload || fail "an upload in progress was backed up"
 docker run --rm -v "$RUN-restored-files:/a:ro" alpine:3.22 test ! -e /a/imports || fail "an import's upload was backed up"

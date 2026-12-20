@@ -31,7 +31,7 @@ jobs:
     outputs:
       code: ${{ steps.scope.outputs.code }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - id: scope
@@ -51,9 +51,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -71,14 +71,14 @@ jobs:
           grep -o '^[A-Z_]*=' deploy/staging/.env.example | sed 's/=$/=x/' > "$RUNNER_TEMP/staging.env"
           docker compose -f deploy/staging/docker-compose.yml --env-file "$RUNNER_TEMP/staging.env" config -q
           PUBLIC_URL=https://staging.example.com docker compose -f deploy/coolify/docker-compose.yml config -q
-          docker run --rm -e SITE_ADDRESS=:80 -v "$PWD/deploy/staging/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          docker run --rm -e SITE_ADDRESS=:80 -v "$PWD/deploy/staging/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       # Better Auth's own advisory list against the versions in pnpm-lock.yaml (decision 0018): the public databases lag
       # it by weeks. Here rather than in a job of its own, which would cost a minute's rounding on every run.
       - run: node tools/advisories/src/bin.ts
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Restore turbo's test results
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .turbo/cache
           key: turbo-${{ github.sha }}
@@ -121,11 +121,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       # gitleaks (MIT) over every commit, not only this pull request's: a secret is as public in an old commit.
-      - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1 git /repo --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore
+      - run: docker run --rm -v "$PWD:/repo:ro" ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git /repo --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore
 
   dependencies:
     needs: changes
@@ -133,9 +133,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # OSV-Scanner (Apache-2.0) on the lockfile: every package, tools included. Allowlist: osv-scanner.toml.
-      - run: docker run --rm -v "$PWD:/src:ro" ghcr.io/google/osv-scanner:v2.3.1 scan source --config /src/osv-scanner.toml --lockfile /src/pnpm-lock.yaml
+      - run: docker run --rm -v "$PWD:/src:ro" ghcr.io/google/osv-scanner:v2.3.1@sha256:81272bb0456f3e7a1217c27bf17b799aa7d48f753f648baba1c186a6079f77ef scan source --config /src/osv-scanner.toml --lockfile /src/pnpm-lock.yaml
 
   images:
     needs: changes
@@ -143,7 +143,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       # Every image the deployments build, from fresh base images, scanned by Trivy (Apache-2.0) for high and critical
@@ -174,7 +174,7 @@ jobs:
           for image in app proxy powersync postgres files; do
             echo "::group::scan-$image"
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache/trivy -v "$PWD/.trivyignore.yaml:/ignore.yaml:ro" \
-              aquasec/trivy:0.68.1 image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
+              aquasec/trivy:0.68.1@sha256:a93fd67162843c0f749002af9245fe9a2e5edc41445bd71d3949c803e95ef05b image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
               --ignorefile /ignore.yaml --exit-code 1 "scan-$image" || status=1
             echo "::endgroup::"
           done
@@ -186,7 +186,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: tools/zap/scan.sh
 
   # The backups end to end (M7 PR 5; decision 0093): our Postgres image and the backup service, built here (and weekly
@@ -197,9 +197,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -222,9 +222,9 @@ jobs:
           CLAMD_CONF_ConcurrentDatabaseReload: "no"
         ports: ["127.0.0.1:3310:3310"]
     steps:
-      - uses: actions/checkout@v7
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -250,7 +250,7 @@ jobs:
     # something it depends on changed, weekly, or by hand. Its typecheck runs in the check job either way.
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Decide whether the formula suite needs to run
@@ -264,9 +264,9 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
           if [ "$run" = false ]; then echo "Nothing the formula package depends on changed; skipping its suite." >> "$GITHUB_STEP_SUMMARY"; fi
       - if: steps.scope.outputs.run == 'true'
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - if: steps.scope.outputs.run == 'true'
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -282,7 +282,7 @@ jobs:
     # The web suite alone took about 16 of the old 20 minutes, before the editor benchmarks or a retry.
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       # The editor spike's browser benchmarks (in three browsers) only when the editor or the spike changed, or weekly.
@@ -303,15 +303,15 @@ jobs:
           echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
           if [ "$bench" = false ]; then echo "The editor and its spike didn't change; skipping the spike's benchmarks." >> "$GITHUB_STEP_SUMMARY"; fi
           if [ "$parity" = false ]; then echo "The importer and its browser build didn't change; skipping the parity test." >> "$GITHUB_STEP_SUMMARY"; fi
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       # Browsers are downloaded once per Playwright version; their system libraries are still installed each run.
       - name: Restore Playwright's browsers
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ steps.scope.outputs.browsers }}
@@ -320,7 +320,7 @@ jobs:
       # cached, and a slow attempt retries on archive.ubuntu.com (tools/ci/browser-deps.sh, decision 0042).
       - name: Restore the browsers' system packages
         id: apt-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-archives
           key: apt-${{ steps.scope.outputs.image }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ steps.scope.outputs.browsers }}
@@ -330,7 +330,7 @@ jobs:
         run: tools/ci/browser-deps.sh ${{ steps.scope.outputs.browsers }}
       - name: Keep the browsers' system packages
         if: steps.apt-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-archives
           key: ${{ steps.apt-cache.outputs.cache-primary-key }}
@@ -349,7 +349,7 @@ jobs:
       - run: pnpm --filter @workspace/web e2e:check
       # A failed run keeps its Playwright traces for a few days, so a failure on CI can be read rather than guessed.
       - if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-traces
           path: apps/web/test-results/
@@ -364,25 +364,25 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Name the runner's image, for the system packages' cache
         id: scope
         run: echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
-      - uses: pnpm/action-setup@v6
-      - uses: actions/setup-node@v7
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - name: Restore Playwright's browsers
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-chromium webkit
           restore-keys: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
       - name: Restore the browsers' system packages
         id: apt-cache
-        uses: actions/cache/restore@v6
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-archives
           key: apt-${{ steps.scope.outputs.image }}-${{ hashFiles('pnpm-lock.yaml') }}-chromium webkit
@@ -395,7 +395,7 @@ jobs:
         run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres
       - run: pnpm --filter @workspace/web e2e:phone
       - if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-phone-traces
           path: apps/web/test-results/
