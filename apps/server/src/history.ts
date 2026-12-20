@@ -4,6 +4,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { Bodies } from "./imports/bodies.ts";
+import { LinkLimiter } from "./links.ts";
 import { applyUpload } from "./upload/apply.ts";
 import { parseUpload } from "./upload/parse.ts";
 
@@ -124,12 +125,18 @@ export type HistoryRouteOptions = {
   /** null when the server has no page service to restore through: restoring answers 503. */
   bodies: Pick<Bodies, "restore"> | null;
   account: (request: FastifyRequest) => Promise<{ id: string }>;
+  /** Restores per person per page a minute; each rewrites the whole page and keeps a version (decision 0114). */
+  restoresPerMinute?: number;
 };
+
+/** Far above anyone going back and forth by hand. */
+export const RESTORES_PER_MINUTE = 10;
 
 const id = { type: "string", minLength: 1, maxLength: 200 };
 const params = (...names: string[]) => ({ type: "object", additionalProperties: false, required: names, properties: Object.fromEntries(names.map((n) => [n, id])) });
 
-export function registerHistory(app: FastifyInstance, { pool, bodies, account }: HistoryRouteOptions): void {
+export function registerHistory(app: FastifyInstance, { pool, bodies, account, restoresPerMinute = RESTORES_PER_MINUTE }: HistoryRouteOptions): void {
+  const restores = new LinkLimiter({ max: restoresPerMinute, windowMs: 60_000 });
   app.get<{ Params: { id: string }; Querystring: { after?: string } }>(
     "/api/pages/:id/history",
     { schema: { params: params("id"), querystring: { type: "object", additionalProperties: false, properties: { after: { type: "string", pattern: VERSION_ID.source } } } } },
@@ -145,6 +152,7 @@ export function registerHistory(app: FastifyInstance, { pool, bodies, account }:
     async (request) => {
       const me = await account(request);
       if (bodies === null) throw new HistoryError(503, "restoring isn't set up on this server");
+      if (!restores.allow(`${me.id}\0${request.params.id}`)) throw new HistoryError(429, "too many restores of this page; try again in a minute");
       return restoreVersion(pool, bodies, me.id, request.params.id, request.params.version);
     },
   );

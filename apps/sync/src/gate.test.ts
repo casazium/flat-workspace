@@ -141,9 +141,11 @@ describe("UpdateGate", () => {
       const start = Y.encodeStateAsUpdate(live).length;
       expect(gate.size).toBe(start);
       const update = typing(client(), "more ");
+      const growth = growthOf(update, live);
+      // Typing adds one struct and deletes nothing; its delete set is the one byte saying so.
+      expect(growth).toBe(update.length - 1 + SPLIT_BYTES);
       gate.check(update);
-      expect(gate.size).toBe(start + growthOf(update));
-      expect(growthOf(update)).toBe(update.length + SPLIT_BYTES * Y.decodeUpdate(update).structs.length);
+      expect(gate.size).toBe(start + growth);
       // An estimate that errs high: never below the exact size.
       expect(gate.size).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(live).length);
     });
@@ -260,6 +262,60 @@ describe("UpdateGate", () => {
       }
     });
 
+    it("charges nothing for a handshake that brings nothing new, however many deletions the page has had", () => {
+      const live = longRun(20_000);
+      const gate = new UpdateGate(live, { maxPageBytes: Y.encodeStateAsUpdate(live).length + 400_000, now: () => 0 });
+      for (let i = 0; i < 5; i++) accepts(gate, alternate(copyDoc(live), i * 4_000, i * 4_000 + 2_000));
+      const before = gate.size;
+      // Each device opening the page sends all it has, every deletion included: the page doesn't change.
+      for (let i = 0; i < 50; i++) {
+        const device = copyDoc(live);
+        expect(growthOf(Y.encodeStateAsUpdate(device), live)).toBe(0);
+        accepts(gate, Y.encodeStateAsUpdate(device));
+      }
+      expect(gate.size).toBe(before);
+      // And typing is still taken, with no exact measure in between.
+      accepts(gate, typing(copyDoc(live), "still room"));
+    });
+
+    it("charges a device's handshake for what it brings new, not for the deletions the page already has", () => {
+      const live = longRun(20_000);
+      const gate = new UpdateGate(live);
+      accepts(gate, alternate(copyDoc(live), 0, 10_000));
+      const device = copyDoc(live);
+      edit(device, (body) => firstText(block(body, 0)).insert(0, "offline"));
+      const handshake = Y.encodeStateAsUpdate(device);
+      // Its 5,000 old deletions aren't charged, so it costs about as much as the typing alone.
+      expect(growthOf(handshake, live)).toBeLessThan(handshake.length - 5_000 * 2 + 4 * SPLIT_BYTES);
+      expect(growthOf(handshake, live)).toBeGreaterThan(0);
+    });
+
+    it("stays at or above the page's size with the largest client ids and clocks an update can carry", () => {
+      const live = new Y.Doc();
+      live.getXmlFragment(BODY).insert(0, [paragraph("p1", "a")]);
+      const gate = new UpdateGate(live, { maxPageBytes: 1e9 });
+      const varuint = (n: number): number[] => {
+        const out: number[] = [];
+        while (n > 127) {
+          out.push(0x80 | n % 128);
+          n = Math.floor(n / 128);
+        }
+        return [...out, n];
+      };
+      const big = Number.MAX_SAFE_INTEGER;
+      // A struct that moves the largest client's clock far on, then text from that client, then every other letter gone.
+      gate.check(Uint8Array.from([1, 1, ...varuint(big), 0, 0, ...varuint(2 ** 52), 0]));
+      const writer = copyDoc(live);
+      writer.clientID = big;
+      accepts(gate, edit(writer, (body) => firstText(block(body, 0)).insert(1, "y")));
+      const more = copyDoc(live);
+      more.clientID = big;
+      accepts(gate, edit(more, (body) => firstText(block(body, 0)).insert(1, "z".repeat(5_000))));
+      expect(gate.size).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(live).length);
+      accepts(gate, alternate(copyDoc(live), 2, 5_000));
+      expect(gate.size).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(live).length);
+    });
+
     it("refuses deletions that would split a full page far past its limit, though they add nothing", () => {
       const live = longRun(40_000);
       const exact = Y.encodeStateAsUpdate(live).length;
@@ -267,7 +323,7 @@ describe("UpdateGate", () => {
       const update = alternate(copyDoc(live), 0, 40_000);
       expect(addsContent(update, live)).toBe(false);
       // Taken, the page would grow by megabytes: more than a page loaded at its limit may grow by deleting.
-      expect(growthOf(update)).toBeGreaterThan(1024 * 1024);
+      expect(growthOf(update, live)).toBeGreaterThan(1024 * 1024);
       rejects(gate, update, /^page larger than/, PAGE_FULL);
       expect(Y.encodeStateAsUpdate(live).length).toBe(exact);
     });

@@ -77,7 +77,7 @@ export type ServerOptions = {
    * What one person may send to one page in `windowMs` (decision 0114): at most `bytes` of updates in at most `updates`
    * messages. Past it they're kept out for `blockMs`, like after refused edits, and the device keeps what it has.
    */
-  writeLimit?: { bytes: number; updates: number; windowMs: number; blockMs: number };
+  writeLimit?: { bytes: number; updates: number; windowMs: number; blockMs: number; agentBytes?: number };
   retryBaseMs?: number;
   now?: () => number;
   extensions?: Extension[];
@@ -150,7 +150,9 @@ export const MAX_LINK_VIEWERS = 100;
 /** Why someone is kept out of a page a while: too many refused edits, or too many edits at once. */
 const TOO_MANY_EDITS = "too many edits to this page; try again in a few minutes";
 /** Far above typing (about 600 updates a minute) or pasting (8 MB at most at once); see decision 0114. */
-export const WRITE_LIMIT = { bytes: 16 * 1024 * 1024, updates: 3_000, windowMs: 60_000, blockMs: 60_000 };
+export const WRITE_LIMIT = { bytes: 16 * 1024 * 1024, updates: 3_000, windowMs: 60_000, blockMs: 60_000, agentBytes: 64 * 1024 * 1024 };
+/** Marks an agent's own counts apart from its person's. */
+const AGENT = "\u0001agent";
 
 export async function startPageServer(options: ServerOptions) {
   const { pool, access } = options;
@@ -326,8 +328,10 @@ export async function startPageServer(options: ServerOptions) {
    * Counts a write and says whether it's within the limit. Past it, the person is kept out of the page a while and all
    * their connections to it close; the count stays, so reconnecting doesn't start a new window.
    */
-  function noteWrite(userId: string, pageId: string, bytes: number): boolean {
-    const k = key(userId, pageId);
+  function noteWrite(userId: string, pageId: string, bytes: number, agent = false): boolean {
+    // An agent has a budget of its own: going past it keeps out the agent, not its person's own editor.
+    const k = key(agent ? userId + AGENT : userId, pageId);
+    if (!connections.has(key(userId, pageId))) forgetLater(k);
     const t = now();
     const slotMs = writeLimit.windowMs / SLOTS;
     const current = Math.floor(t / slotMs);
@@ -348,11 +352,13 @@ export async function startPageServer(options: ServerOptions) {
       updates += entry.updates[j]!;
       total += entry.bytes[j]!;
     }
-    if (updates <= writeLimit.updates && total <= writeLimit.bytes) return true;
+    if (updates <= writeLimit.updates && total <= (agent ? (writeLimit.agentBytes ?? WRITE_LIMIT.agentBytes) : writeLimit.bytes)) return true;
     const blocked = rejections.get(k) ?? { at: [], blockedUntil: 0 };
     blocked.blockedUntil = Math.max(blocked.blockedUntil, t + writeLimit.blockMs);
     rejections.set(k, blocked);
-    for (const connection of [...(connections.get(k) ?? [])]) connection.close(closing(TOO_MANY, TOO_MANY_EDITS));
+    for (const connection of [...(connections.get(key(userId, pageId)) ?? [])]) {
+      if ((connection.context.keep === "agent") === agent) connection.close(closing(TOO_MANY, TOO_MANY_EDITS));
+    }
     return false;
   }
 
@@ -572,7 +578,8 @@ export async function startPageServer(options: ServerOptions) {
       }
       // A token limited to one page (M4 PR 4: an import replacing a re-imported page's body) opens only that page.
       if (claims.page !== undefined && claims.page !== documentName) throw Object.assign(new TokenError("token is for another page"), { reason: `${REVOKED} token is for another page` });
-      if (isBlocked(claims.sub, documentName)) throw Object.assign(new TokenError("kept out of this page for now"), { reason: `${TOO_MANY} ${TOO_MANY_EDITS}` });
+      // An agent is kept out with its person, and on its own once past its own budget.
+      if (isBlocked(claims.sub, documentName) || (claims.keep === "agent" && isBlocked(claims.sub + AGENT, documentName))) throw Object.assign(new TokenError("kept out of this page for now"), { reason: `${TOO_MANY} ${TOO_MANY_EDITS}` });
       // Taken before the access check: a revocation from here on is seen in beforeSync, before any content is sent.
       const seen = generation(claims.sub, documentName);
       const stamp = stampOf(claims.sub, documentName);
@@ -716,6 +723,7 @@ export async function startPageServer(options: ServerOptions) {
         if (set.size === 0 && connections.get(k) === set) {
           connections.delete(k);
           forgetLater(k);
+          forgetLater(key((context.userId as string) + AGENT, documentName));
         }
       });
       // Access changed while the page was loading: check again now that a notice can find this connection.
@@ -752,12 +760,14 @@ export async function startPageServer(options: ServerOptions) {
       if ((context.exp as number) * 1000 <= now()) throw closing(EXPIRED, "token expired");
       // Counted before it's checked, so a flood never reaches the gate. Restores and imports are the server's; an agent
       // works for its person, and each of its changes keeps the page before and after, so those count too.
-      const keeps = context.keep === "agent" && !Y.snapshotContainsUpdate(Y.snapshot(document), payload);
-      const counted = context.keep === undefined ? payload.length : context.keep === "agent" ? payload.length + (keeps ? 2 * state.gate.size : 0) : 0;
+      const agent = context.keep === "agent";
+      const keeps = agent && !Y.snapshotContainsUpdate(Y.snapshot(document), payload);
+      const counted = context.keep === undefined || agent ? payload.length + (keeps ? 2 * Y.encodeStateAsUpdate(document).length : 0) : 0;
       if (counted > 0) {
         // Kept out of the page on another connection: this one too.
-        if (isBlocked(context.userId as string, documentName)) throw closing(TOO_MANY, TOO_MANY_EDITS);
-        if (!noteWrite(context.userId as string, documentName, counted)) throw closing(TOO_MANY, TOO_MANY_EDITS);
+        const blocked = isBlocked(context.userId as string, documentName) || (agent && isBlocked((context.userId as string) + AGENT, documentName));
+        if (blocked) throw closing(TOO_MANY, TOO_MANY_EDITS);
+        if (!noteWrite(context.userId as string, documentName, counted, agent)) throw closing(TOO_MANY, TOO_MANY_EDITS);
       }
       try {
         const { revision } = checkFrom(state, payload, connection);

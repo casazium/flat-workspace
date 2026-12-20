@@ -12,7 +12,11 @@ The update gate refuses any update over 8 MiB. Nothing limited how large a page 
 
 A page may grow to 32 MiB encoded (`MAX_PAGE_BYTES`). That is above the largest import (100,000 blocks) and far above anything typed.
 
-- **A running size that errs high.** The gate keeps a running size. It's exact when the gate rebuilds its copy (at load, after a refusal, at the self-check) and when the page is compacted, which encodes the page anyway. Each update taken then adds the most it can grow the encoded page by: its own bytes, plus `SPLIT_BYTES` (64) for each struct it brings and each range it deletes, since either can split an item already on the page into two or three. A split costs about 30 bytes, so the running size stays at or above the page's real size, deletions included.
+- **A running size that errs high.** The gate keeps a running size. It's exact when the gate rebuilds its copy (at load, after a refusal, at the self-check) and when the page is compacted, which encodes the page anyway. Each update taken then adds the most it can grow the encoded page by (`growthOf`):
+  - nothing, if it brings nothing new. A device opening the page sends everything it has, every deletion included, and the page doesn't change;
+  - otherwise its bytes less its delete set, plus `SPLIT_BYTES` (64) for each new struct, which can split an item already there, and `RANGE_BYTES` (128) for each deleted range that deletes something not yet deleted, which can split items at both its ends and adds to the page's own delete set.
+
+  A split costs at most about 35 bytes, even with the largest client ids and clocks, so the running size stays at or above the page's real size. Telling new deletions from old looks at a few items a range at most. A range past that is counted as new, so the count is never too low.
 - **Measuring before refusing.** An update that would take the running size past the limit is measured first: the page is encoded once for its exact size. That happens at most once every 10 seconds, or once a second after something was deleted, so a trimmed page finds its room soon. If there's still no room, the update is refused with its own close code, 4413. A refusal like this counts a tenth as much toward being kept out of the page as a bad edit does, because a page others filled refuses everyone.
 - **Deleting past the limit.** An update that adds no content (only deletions, or what the page already has) may go past the limit, so a full page can be trimmed. It may grow the page to a quarter over the limit at most, or to 1 MiB over the page's size when it was loaded, whichever is larger. Deleting every other character splits text and can grow a page, so deletions can't be used to pass that point either.
 - **Pages already too large.** A page larger than the limit, from a repair or from before this limit, still opens. Additions are refused, and deletions follow the rule above.
@@ -25,7 +29,8 @@ One person may send one page at most 3,000 updates or 16 MiB a minute (`WRITE_LI
 - Writes are counted before they're checked, so a flood never reaches the gate. Counts are kept in sixty slots across the minute, so each takes constant time and memory. They're forgotten a while after the person's last connection to the page closes, once nothing in them still counts.
 - Past the limit, every one of the person's connections to the page closes with 4429. The person is kept out of it for a minute, as after repeated refusals: a connection still open is refused at its next write, and a new one at its handshake. The count isn't reset, so reconnecting doesn't start a new minute.
 - The device keeps what it has and sends it once let back in. The edits weren't wrong, so they aren't refused, which would drop the device's copy.
-- Restores and re-imports write as the server and aren't counted. An agent works for its person, so its writes count against that person's budget. Each change it makes keeps the page before and after, so a change is counted at its own size plus twice the page's.
+- An agent has a budget of its own for each page: 3,000 updates or 64 MiB a minute. Each change it makes keeps the page before and after, so a change counts its own size plus twice the page's exact size. An agent past its budget is kept out of the page, and its person's own editor isn't. An agent is also kept out while its person is.
+- Restoring a version rewrites the whole page and keeps a version, so one person may restore one page 10 times a minute (`RESTORES_PER_MINUTE`, apps/server). Re-imports run as import jobs, one at a time.
 
 ### On the device
 
@@ -36,5 +41,5 @@ One person may send one page at most 3,000 updates or 16 MiB a minute (`WRITE_LI
 
 - A page can't pass 32 MiB by adding to it. Someone who needs more splits it into pages.
 - Near the limit the gate may encode the page once a second while someone alternates deleting and adding. One encode of a 32 MiB page is a fraction of a second, so the cost is bounded.
-- Agents change large pages less often than small ones: a change to an 8 MiB page uses the person's whole budget for a minute.
+- Agents change large pages less often than small ones. An agent may change a 2 MiB page about 15 times a minute, and a 16 MiB page twice.
 - Someone typing in several tabs shares one budget per page, and the limits are several times what anyone types.

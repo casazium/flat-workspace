@@ -96,6 +96,23 @@ async function open(server: PageServer, page: string, who: string, agent?: Agent
 const json = (...lines: string[]) => ({ type: "doc", content: lines.map((l) => ({ type: "paragraph", attrs: { id: `b-${l}` }, content: [{ type: "text", text: l }] })) });
 
 describe("positive", () => {
+  it("lets an agent make several changes a minute to an ordinary page", async () => {
+    const p = await place();
+    const server = await start();
+    const other = await open(server, p.page, p.ben);
+    addParagraph(other.doc, "w".repeat(50_000));
+    await until(() => other.saved, "the long paragraph to be saved");
+    const lines = ["start"];
+    for (let i = 0; i < 6; i++) {
+      const agent = await open(server, p.page, p.ann, TOKEN);
+      lines.push(`step ${i}`);
+      replaceBody(agent.doc, json(...lines), "agent");
+      await until(() => agent.saved, `the agent's change ${i} to be saved`);
+      agent.close();
+    }
+    expect((await kept(p.page)).filter(([kind]) => kind === "agent").length).toBeGreaterThan(0);
+  }, 20_000);
+
   it("keeps what people typed, then the page after the agent's change, live for whoever has it open", async () => {
     const p = await place();
     const server = await start();
@@ -176,18 +193,22 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
-  it("counts the page an agent's change keeps against its person's edits to the page", async () => {
+  it("counts the page an agent's change keeps against the agent's budget, keeping out the agent but not its person", async () => {
     const p = await place();
-    const server = await start({ writeLimit: { bytes: 20_000, updates: 1_000, windowMs: 60_000, blockMs: 60_000 } });
+    const server = await start({ writeLimit: { bytes: 1_000_000, updates: 1_000, windowMs: 60_000, blockMs: 60_000, agentBytes: 20_000 } });
     const other = await open(server, p.page, p.ben);
     addParagraph(other.doc, "z".repeat(8_000));
     await until(() => other.saved, "the long paragraph to be saved");
+    const own = await open(server, p.page, p.ann);
     const agent = await open(server, p.page, p.ann, TOKEN);
     replaceBody(agent.doc, json("short"), "agent");
-    // The page before and after is twice its size: past the person's budget.
+    // The page before and after is twice its size: past the agent's budget.
     await until(() => agent.status === "blocked", "the agent to be kept out");
     expect(await kept(p.page)).toEqual([]);
-    expect(other.status).toBe("open");
+    // The person's own editor stays open and still saves.
+    expect([own.status, other.status]).toEqual(["open", "open"]);
+    addParagraph(own.doc, "still typing");
+    await until(() => own.saved, "the person's own edit to be saved");
   }, 15_000);
 
   it("tells nobody about mentions an agent writes, though the person it works for could have", async () => {

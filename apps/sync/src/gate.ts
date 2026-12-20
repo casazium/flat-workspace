@@ -49,25 +49,83 @@ export const MAX_PAGE_BYTES = 32 * 1024 * 1024;
 const DEFAULTS = { maxUpdateBytes: 8 * 1024 * 1024, maxPageBytes: MAX_PAGE_BYTES, measureEveryMs: 10_000, remeasureAfterTrimMs: 1_000, trimSlackBytes: 1024 * 1024, now: Date.now };
 
 /**
- * What an update may add to the encoded page beyond its own bytes, for each struct it brings and each range it deletes:
- * either can split an item already there into two or three. A split costs an item's header and two ids, at most about
- * 30 bytes; this errs high so the running size never falls below the page's.
+ * What a new struct may add to the encoded page beyond its own bytes: inserted inside an item already there, it splits
+ * that item in two, and the new half carries a header and up to two ids of up to 16 bytes each.
  */
 export const SPLIT_BYTES = 64;
+/** What a newly deleted range may add: it can split items at both of its ends, and the page's delete set grows by it. */
+export const RANGE_BYTES = 2 * SPLIT_BYTES;
 
 type Decoded = ReturnType<typeof Y.decodeUpdate>;
 
-/** Whether a decoded update brings anything `doc` hasn't got: content, not only deletions or what it holds already. */
-export function addsContent(update: Uint8Array | Decoded, doc: Y.Doc): boolean {
-  const { structs } = update instanceof Uint8Array ? Y.decodeUpdate(update) : update;
-  return structs.some((x) => !(x instanceof Y.Skip) && x.id.clock + x.length > Y.getState(doc.store, x.id.client));
+const varLength = (n: number): number => {
+  let bytes = 1;
+  while (n >= 128) {
+    n = Math.floor(n / 128);
+    bytes++;
+  }
+  return bytes;
+};
+
+/** The bytes of an update's delete set, in the encoding updates use (each number a variable-length integer). */
+function deleteSetBytes(decoded: Decoded): number {
+  let bytes = varLength(decoded.ds.clients.size);
+  for (const [client, items] of decoded.ds.clients) {
+    bytes += varLength(client) + varLength(items.length);
+    for (const item of items) bytes += varLength(item.clock) + varLength(item.len);
+  }
+  return bytes;
 }
 
-/** The most an update can grow the encoded page by (see SPLIT_BYTES). */
-export function growthOf(update: Uint8Array, decoded: Decoded = Y.decodeUpdate(update)): number {
-  let ranges = 0;
-  for (const items of decoded.ds.clients.values()) ranges += items.length;
-  return update.length + SPLIT_BYTES * (decoded.structs.length + ranges);
+/** The structs of an update `doc` hasn't all of: content it would add. */
+const newStructs = (decoded: Decoded, doc: Y.Doc) =>
+  decoded.structs.filter((x) => !(x instanceof Y.Skip) && x.id.clock + x.length > Y.getState(doc.store, x.id.client));
+
+/** Whether a decoded update brings anything `doc` hasn't got: content, not only deletions or what it holds already. */
+export function addsContent(update: Uint8Array | Decoded, doc: Y.Doc): boolean {
+  return newStructs(update instanceof Uint8Array ? Y.decodeUpdate(update) : update, doc).length > 0;
+}
+
+/**
+ * How many of an update's deleted ranges delete something in `doc` not yet deleted. A handshake carries the whole
+ * delete set of the page as its sender has it, almost all of it deleted already. Looks at no more than a few items a
+ * range, and a range past that is counted as new: never too few.
+ */
+function newRanges(decoded: Decoded, doc: Y.Doc): number {
+  let total = 0;
+  for (const items of decoded.ds.clients.values()) total += items.length;
+  const budget = 10_000 + 8 * total;
+  let looked = 0;
+  let found = 0;
+  for (const [client, items] of decoded.ds.clients) {
+    const structs = doc.store.clients.get(client);
+    const known = Y.getState(doc.store, client);
+    for (const { clock, len } of items) {
+      if (structs === undefined || clock + len > known || looked >= budget) {
+        found++;
+        continue;
+      }
+      for (let i = Y.findIndexSS(structs, clock); i < structs.length && structs[i]!.id.clock < clock + len; i++) {
+        const struct = structs[i]!;
+        if (++looked >= budget || (struct instanceof Y.Item && !struct.deleted)) {
+          found++;
+          break;
+        }
+      }
+    }
+  }
+  return found;
+}
+
+/**
+ * The most an update can grow `doc`'s encoded page by: nothing if it brings nothing new; otherwise its bytes without its
+ * delete set, SPLIT_BYTES for each new struct and RANGE_BYTES for each range that deletes something not yet deleted.
+ */
+export function growthOf(update: Uint8Array, doc: Y.Doc, decoded: Decoded = Y.decodeUpdate(update)): number {
+  const structs = newStructs(decoded, doc).length;
+  const ranges = newRanges(decoded, doc);
+  if (structs === 0 && ranges === 0) return 0;
+  return update.length - deleteSetBytes(decoded) + SPLIT_BYTES * structs + RANGE_BYTES * ranges;
 }
 
 /** The whole-document reference check: structural rules on every type, then yDocToDoc (parseDoc). */
@@ -280,7 +338,7 @@ export class UpdateGate {
     }
     if (missing) throw new GateRejection(RESYNC, "update depends on history the server doesn't have");
     const decoded = Y.decodeUpdate(update);
-    const growth = growthOf(update, decoded);
+    const growth = growthOf(update, this.shadow, decoded);
     // Deleting is allowed past the limit, so a full page can be trimmed; but deleting can split text, so only so far.
     const adds = addsContent(decoded, this.shadow);
     const ceiling = adds ? this.opts.maxPageBytes : this.trimCeiling;
