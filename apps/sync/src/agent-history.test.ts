@@ -7,7 +7,7 @@ import { memberAccess } from "./access.ts";
 import { PageSocket } from "./client.ts";
 import { addParagraph, history, memberRow, pageRow, storedText, token, until } from "./harness.ts";
 import { HISTORY_INTERVAL_MS, listVersions, readVersion } from "./history.ts";
-import { startPageServer, type PageServer } from "./server.ts";
+import { startPageServer, type PageServer, type ServerOptions } from "./server.ts";
 import { acquire, append, compact, createBody, Fenced } from "./store.ts";
 
 /**
@@ -81,8 +81,8 @@ const texts = (snapshot: Uint8Array): string[] => {
 /** What's kept, oldest first: its kind, who edited, its blocks and, for an agent's, how it was reached. */
 const kept = async (page: string) => (await history(pool, page)).map((v) => [v.kind, v.authors, texts(v.snapshot), ...(v.kind === "agent" ? [v.note] : [])]);
 
-async function start() {
-  const server = await startPageServer({ address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: memberAccess(pool), retryBaseMs: 5, mentionQuietMs: 20 });
+async function start(options: Partial<ServerOptions> = {}) {
+  const server = await startPageServer({ address: "127.0.0.1", pool, tokenSecret: DEV_SECRET, access: memberAccess(pool), retryBaseMs: 5, mentionQuietMs: 20, ...options });
   servers.push(server);
   return server;
 }
@@ -176,6 +176,20 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("counts the page an agent's change keeps against its person's edits to the page", async () => {
+    const p = await place();
+    const server = await start({ writeLimit: { bytes: 20_000, updates: 1_000, windowMs: 60_000, blockMs: 60_000 } });
+    const other = await open(server, p.page, p.ben);
+    addParagraph(other.doc, "z".repeat(8_000));
+    await until(() => other.saved, "the long paragraph to be saved");
+    const agent = await open(server, p.page, p.ann, TOKEN);
+    replaceBody(agent.doc, json("short"), "agent");
+    // The page before and after is twice its size: past the person's budget.
+    await until(() => agent.status === "blocked", "the agent to be kept out");
+    expect(await kept(p.page)).toEqual([]);
+    expect(other.status).toBe("open");
+  }, 15_000);
+
   it("tells nobody about mentions an agent writes, though the person it works for could have", async () => {
     const p = await place();
     const server = await start();

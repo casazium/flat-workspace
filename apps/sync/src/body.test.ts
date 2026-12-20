@@ -48,11 +48,12 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
-  it("stores a page exactly as large as allowed, and refuses one a byte larger", () => {
+  it("stores a page just within the limit, and refuses one just over", () => {
     const doc = { type: "doc", content: [paragraph("size me")] };
+    // Each encoding has its own random client id, a varint of 1 to 5 bytes: the size moves by up to 4.
     const size = storedBody(doc).length;
-    expect(storedBody(doc, size)).toHaveLength(size);
-    expect(() => storedBody(doc, size - 1)).toThrow(/^page larger than/);
+    expect(storedBody(doc, size + 4).length).toBeLessThanOrEqual(size + 4);
+    expect(() => storedBody(doc, size - 5)).toThrow(/^page larger than/);
   });
 
   it("stores a page of a million characters with no limit given, well under the default", () => {

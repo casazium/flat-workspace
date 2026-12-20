@@ -33,6 +33,10 @@ export type GateOptions = {
   maxPageBytes?: number;
   /** Least time between two exact measures of the page's size, in milliseconds. */
   measureEveryMs?: number;
+  /** Least time between two exact measures once something was deleted since the last, so a trimmed page finds its room. */
+  remeasureAfterTrimMs?: number;
+  /** How far past its size when loaded deleting may take a page loaded near or over its limit, in bytes. */
+  trimSlackBytes?: number;
   /** The clock, for tests. */
   now?: () => number;
 };
@@ -42,11 +46,28 @@ export type CheckResult = { revision: number };
 /** Largest a page may grow to (decision 0114): above the largest import (100,000 blocks), far above anything typed. */
 export const MAX_PAGE_BYTES = 32 * 1024 * 1024;
 
-const DEFAULTS = { maxUpdateBytes: 8 * 1024 * 1024, maxPageBytes: MAX_PAGE_BYTES, measureEveryMs: 10_000, now: Date.now };
+const DEFAULTS = { maxUpdateBytes: 8 * 1024 * 1024, maxPageBytes: MAX_PAGE_BYTES, measureEveryMs: 10_000, remeasureAfterTrimMs: 1_000, trimSlackBytes: 1024 * 1024, now: Date.now };
 
-/** Whether an update brings anything `doc` hasn't got: content, not only deletions or what it holds already. */
-export function addsContent(update: Uint8Array, doc: Y.Doc): boolean {
-  return Y.decodeUpdate(update).structs.some((x) => !(x instanceof Y.Skip) && x.id.clock + x.length > Y.getState(doc.store, x.id.client));
+/**
+ * What an update may add to the encoded page beyond its own bytes, for each struct it brings and each range it deletes:
+ * either can split an item already there into two or three. A split costs an item's header and two ids, at most about
+ * 30 bytes; this errs high so the running size never falls below the page's.
+ */
+export const SPLIT_BYTES = 64;
+
+type Decoded = ReturnType<typeof Y.decodeUpdate>;
+
+/** Whether a decoded update brings anything `doc` hasn't got: content, not only deletions or what it holds already. */
+export function addsContent(update: Uint8Array | Decoded, doc: Y.Doc): boolean {
+  const { structs } = update instanceof Uint8Array ? Y.decodeUpdate(update) : update;
+  return structs.some((x) => !(x instanceof Y.Skip) && x.id.clock + x.length > Y.getState(doc.store, x.id.client));
+}
+
+/** The most an update can grow the encoded page by (see SPLIT_BYTES). */
+export function growthOf(update: Uint8Array, decoded: Decoded = Y.decodeUpdate(update)): number {
+  let ranges = 0;
+  for (const items of decoded.ds.clients.values()) ranges += items.length;
+  return update.length + SPLIT_BYTES * (decoded.structs.length + ranges);
 }
 
 /** The whole-document reference check: structural rules on every type, then yDocToDoc (parseDoc). */
@@ -212,11 +233,15 @@ export class UpdateGate {
   /** Number of changes the live document has emitted: what the writer stores and "persisted through n" counts. */
   revision = 0;
   /**
-   * The page's encoded size: exact when the shadow is rebuilt or the page compacted, then grown by each update taken.
-   * Deletions don't lower it, so it errs high, and an update it would refuse is measured exactly first.
+   * The page's encoded size: exact when the shadow is rebuilt or the page compacted, then grown by the most each update
+   * taken can add (growthOf). Deletions don't lower it, so it errs high, and an update it would refuse is measured
+   * exactly first.
    */
   size = 0;
+  /** The most deletions may take the page to: a quarter over the limit, or a little over its size when loaded. */
+  private trimCeiling = 0;
   private measuredAt = Number.NEGATIVE_INFINITY;
+  private trimmed = false;
   private readonly onLiveUpdate = () => {
     this.revision++;
   };
@@ -233,6 +258,7 @@ export class UpdateGate {
     this.opts = { ...DEFAULTS, ...opts };
     fullCheck(live);
     this.rebuild();
+    this.trimCeiling = Math.max(this.opts.maxPageBytes + Math.floor(this.opts.maxPageBytes / 4), this.size + this.opts.trimSlackBytes);
     live.on("update", this.onLiveUpdate);
   }
 
@@ -253,16 +279,24 @@ export class UpdateGate {
       throw new GateRejection(REJECTED, `invalid update: ${(error as Error).message}`);
     }
     if (missing) throw new GateRejection(RESYNC, "update depends on history the server doesn't have");
-    if (this.size + update.length > this.opts.maxPageBytes && addsContent(update, this.shadow)) {
-      // Measured at most every measureEveryMs: near the limit, each update would otherwise encode the whole page.
+    const decoded = Y.decodeUpdate(update);
+    const growth = growthOf(update, decoded);
+    // Deleting is allowed past the limit, so a full page can be trimmed; but deleting can split text, so only so far.
+    const adds = addsContent(decoded, this.shadow);
+    const ceiling = adds ? this.opts.maxPageBytes : this.trimCeiling;
+    if (this.size + growth > ceiling) {
+      // Measured only so often: near the limit, each update would otherwise encode the whole page.
       const t = this.opts.now();
-      if (t - this.measuredAt >= this.opts.measureEveryMs) {
+      if (t - this.measuredAt >= (this.trimmed ? this.opts.remeasureAfterTrimMs : this.opts.measureEveryMs)) {
         this.measuredAt = t;
+        this.trimmed = false;
         this.size = Y.encodeStateAsUpdate(this.live).length;
       }
-      if (this.size + update.length > this.opts.maxPageBytes) throw new GateRejection(PAGE_FULL, `page larger than ${this.opts.maxPageBytes} bytes`);
+      if (this.size + growth > ceiling) throw new GateRejection(PAGE_FULL, `page larger than ${this.opts.maxPageBytes} bytes`);
     }
     this.admit(update, origin);
+    this.size += growth;
+    if (!adds) this.trimmed = true;
     return { revision: this.revision };
   }
 
@@ -288,7 +322,6 @@ export class UpdateGate {
     for (const [element, id] of staged.added) this.elementIds.set(element, id);
     this.idCounts = staged.counts;
     Y.applyUpdate(this.live, update, origin);
-    this.size += update.length;
     this.accepted++;
   }
 

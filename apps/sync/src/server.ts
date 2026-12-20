@@ -147,6 +147,8 @@ const closing = (code: number, reason: string) => ({ code, reason: `${code} ${re
 
 /** Link viewers allowed on one page at once, by default: enough for a page posted to a team, not for a crowd. */
 export const MAX_LINK_VIEWERS = 100;
+/** Why someone is kept out of a page a while: too many refused edits, or too many edits at once. */
+const TOO_MANY_EDITS = "too many edits to this page; try again in a few minutes";
 /** Far above typing (about 600 updates a minute) or pasting (8 MB at most at once); see decision 0114. */
 export const WRITE_LIMIT = { bytes: 16 * 1024 * 1024, updates: 3_000, windowMs: 60_000, blockMs: 60_000 };
 
@@ -160,8 +162,9 @@ export async function startPageServer(options: ServerOptions) {
   const selfCheckEvery = options.selfCheckEvery ?? 100;
   const limit = options.rejectLimit ?? { max: 3, windowMs: 60_000, blockMs: 5 * 60_000 };
   const writeLimit = options.writeLimit ?? WRITE_LIMIT;
-  /** Each person's writes to each page in the last window: when, and how many bytes. */
-  const writes = new Map<string, { at: number[]; bytes: number[] }>();
+  /** Each person's writes to each page, in 60 slots across the window: which slot of time each holds, and its counts. */
+  const writes = new Map<string, { slot: number[]; updates: number[]; bytes: number[] }>();
+  const SLOTS = 60;
   const appendRow = options.appendRow ?? append;
   const maxLinkViewers = options.maxLinkViewers ?? MAX_LINK_VIEWERS;
   const maxUpdateBytes = options.gate?.maxUpdateBytes ?? 8 * 1024 * 1024;
@@ -319,21 +322,49 @@ export async function startPageServer(options: ServerOptions) {
     rejections.set(k, entry);
   }
 
-  /** Counts a write and says whether it's within the limit; past it, the person is kept out of the page a while. */
+  /**
+   * Counts a write and says whether it's within the limit. Past it, the person is kept out of the page a while and all
+   * their connections to it close; the count stays, so reconnecting doesn't start a new window.
+   */
   function noteWrite(userId: string, pageId: string, bytes: number): boolean {
     const k = key(userId, pageId);
     const t = now();
-    const entry = writes.get(k) ?? { at: [], bytes: [] };
-    const keep = entry.at.map((a) => t - a < writeLimit.windowMs);
-    entry.at = [...entry.at.filter((_, i) => keep[i]), t];
-    entry.bytes = [...entry.bytes.filter((_, i) => keep[i]), bytes];
+    const slotMs = writeLimit.windowMs / SLOTS;
+    const current = Math.floor(t / slotMs);
+    const entry = writes.get(k) ?? { slot: new Array<number>(SLOTS).fill(-1), updates: new Array<number>(SLOTS).fill(0), bytes: new Array<number>(SLOTS).fill(0) };
+    const i = current % SLOTS;
+    if (entry.slot[i] !== current) {
+      entry.slot[i] = current;
+      entry.updates[i] = 0;
+      entry.bytes[i] = 0;
+    }
+    entry.updates[i]! += 1;
+    entry.bytes[i]! += bytes;
     writes.set(k, entry);
-    if (entry.at.length <= writeLimit.updates && entry.bytes.reduce((a, b) => a + b, 0) <= writeLimit.bytes) return true;
-    writes.delete(k);
+    let updates = 0;
+    let total = 0;
+    for (let j = 0; j < SLOTS; j++) {
+      if (current - entry.slot[j]! >= SLOTS) continue;
+      updates += entry.updates[j]!;
+      total += entry.bytes[j]!;
+    }
+    if (updates <= writeLimit.updates && total <= writeLimit.bytes) return true;
     const blocked = rejections.get(k) ?? { at: [], blockedUntil: 0 };
     blocked.blockedUntil = Math.max(blocked.blockedUntil, t + writeLimit.blockMs);
     rejections.set(k, blocked);
+    for (const connection of [...(connections.get(k) ?? [])]) connection.close(closing(TOO_MANY, TOO_MANY_EDITS));
     return false;
+  }
+
+  /** A person's last connection to a page closed: forget their counts once nothing in them can matter any more. */
+  function forgetLater(k: string): void {
+    const timer = setTimeout(() => {
+      if (connections.has(k)) return;
+      writes.delete(k);
+      const entry = rejections.get(k);
+      if (entry !== undefined && entry.blockedUntil <= now() && entry.at.every((a) => now() - a >= limit.windowMs)) rejections.delete(k);
+    }, Math.max(writeLimit.windowMs, limit.windowMs));
+    timer.unref();
   }
 
   function compactNow(state: PageState): Promise<void> {
@@ -541,7 +572,7 @@ export async function startPageServer(options: ServerOptions) {
       }
       // A token limited to one page (M4 PR 4: an import replacing a re-imported page's body) opens only that page.
       if (claims.page !== undefined && claims.page !== documentName) throw Object.assign(new TokenError("token is for another page"), { reason: `${REVOKED} token is for another page` });
-      if (isBlocked(claims.sub, documentName)) throw Object.assign(new TokenError("too many rejected updates"), { reason: `${TOO_MANY} too many rejected updates` });
+      if (isBlocked(claims.sub, documentName)) throw Object.assign(new TokenError("kept out of this page for now"), { reason: `${TOO_MANY} ${TOO_MANY_EDITS}` });
       // Taken before the access check: a revocation from here on is seen in beforeSync, before any content is sent.
       const seen = generation(claims.sub, documentName);
       const stamp = stampOf(claims.sub, documentName);
@@ -682,7 +713,10 @@ export async function startPageServer(options: ServerOptions) {
       connection.onClose(() => {
         clearTimeout(timer);
         set.delete(connection);
-        if (set.size === 0 && connections.get(k) === set) connections.delete(k);
+        if (set.size === 0 && connections.get(k) === set) {
+          connections.delete(k);
+          forgetLater(k);
+        }
       });
       // Access changed while the page was loading: check again now that a notice can find this connection.
       if (context.stamp !== stampOf(context.userId as string, documentName)) recheckOpen(connection, documentName);
@@ -716,9 +750,14 @@ export async function startPageServer(options: ServerOptions) {
       if (state.writer.fenced) throw closing(RESYNC, "page moved to another server");
       if (!document.hasConnection(connection)) throw closing(REVOKED, "connection closed");
       if ((context.exp as number) * 1000 <= now()) throw closing(EXPIRED, "token expired");
-      // Counted before it's checked, so a flood never reaches the gate. Restores, imports and agents are the server's.
-      if (context.keep === undefined && !noteWrite(context.userId as string, documentName, payload.length)) {
-        throw closing(TOO_MANY, "too many edits to this page; try again in a minute");
+      // Counted before it's checked, so a flood never reaches the gate. Restores and imports are the server's; an agent
+      // works for its person, and each of its changes keeps the page before and after, so those count too.
+      const keeps = context.keep === "agent" && !Y.snapshotContainsUpdate(Y.snapshot(document), payload);
+      const counted = context.keep === undefined ? payload.length : context.keep === "agent" ? payload.length + (keeps ? 2 * state.gate.size : 0) : 0;
+      if (counted > 0) {
+        // Kept out of the page on another connection: this one too.
+        if (isBlocked(context.userId as string, documentName)) throw closing(TOO_MANY, TOO_MANY_EDITS);
+        if (!noteWrite(context.userId as string, documentName, counted)) throw closing(TOO_MANY, TOO_MANY_EDITS);
       }
       try {
         const { revision } = checkFrom(state, payload, connection);
@@ -727,9 +766,13 @@ export async function startPageServer(options: ServerOptions) {
       } catch (error) {
         if (!(error instanceof GateRejection)) throw error;
         // Resyncs are normal after a crash but each is a full handshake, so they have a looser limit.
-        if (error.code === REJECTED || error.code === PAGE_FULL) {
+        if (error.code === REJECTED) {
           metrics.rejected++;
           noteRejection(context.userId as string, documentName);
+        } else if (error.code === PAGE_FULL) {
+          // A page others filled refuses this person's edits too: no reason to keep them out as soon as a bad one.
+          metrics.rejected++;
+          noteRejection(context.userId as string, documentName, limit.max * RESYNC_WEIGHT);
         } else {
           metrics.resyncs++;
           noteRejection(context.userId as string, documentName, limit.max * RESYNC_WEIGHT);

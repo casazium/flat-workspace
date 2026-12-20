@@ -24,7 +24,7 @@ export const STATE_LABEL: Record<EditorState, string> = {
   "view-only": "View only. You can read this page but not change it.",
   "no-access": "You don't have access to this page.",
   rejected: "The server refused an edit again. Reload the page to continue.",
-  blocked: "The server is taking no edits to this page for a few minutes: too many were refused, or too many came at once. What this device has is kept. Reload the page then.",
+  blocked: "The server is taking no edits to this page for a few minutes: too many were refused, or too many came at once. Reload the page then. Edits not yet saved are kept if this device keeps pages for offline use.",
   "signed-out": "Your session has ended. Sign in again to keep editing.",
   invalid: "This page's content can't be shown.",
 };
