@@ -70,6 +70,32 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("never reads a page or table over its format's limit, from a ZIP or loose, and passes it on by size", async () => {
+    const zero = new Uint8Array(LIMITS.csvBytes + 1);
+    const zip = new Blob([writeZip([{ name: "x/big.csv", data: zero }, { name: "x/a.md", data: "# A" }])]);
+    expect(zip.size).toBeLessThan(MB);
+    const opened = await openDrop([{ path: "export.zip", file: zip }]);
+    const read: string[] = [];
+    const g = await gather(opened.files, PROFILES.node, { onRead: (path) => read.push(path) });
+    expect(shape(g)).toEqual([
+      ["a.md", "read 3"],
+      ["big.csv", `unread ${LIMITS.csvBytes + 1}`],
+    ]);
+    expect(read).toEqual(["a.md"]);
+    const loose = await gather([neverRead("p.md", LIMITS.markdownBytes + 1), neverRead("p.html", LIMITS.htmlBytes + 1)], browser);
+    expect(shape(loose)).toEqual([
+      ["p.html", `unread ${LIMITS.htmlBytes + 1}`],
+      ["p.md", `unread ${LIMITS.markdownBytes + 1}`],
+    ]);
+  });
+
+  it("asks for no more than a page's format allows, so an entry that grows past it is refused", async () => {
+    const limits: number[] = [];
+    const lying: SourceFile = { path: "a.md", size: 10, read: async (limit) => (limits.push(limit), new Uint8Array(10)) };
+    await gather([lying], PROFILES.node);
+    expect(limits).toEqual([LIMITS.markdownBytes]);
+  });
+
   it("refuses what a read refuses, naming the file, and keeps going", async () => {
     const broken: SourceFile = { path: "bad.md", size: 3, read: () => Promise.reject(new ArchiveError(because("archive-encrypted"))) };
     const odd: SourceFile = { path: "odd.md", size: 3, read: () => Promise.reject(new Error("disk went away")) };
@@ -103,6 +129,19 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("reads a page exactly at its format's limit, and passes on one a byte over by size", async () => {
+    const at = new Uint8Array(LIMITS.markdownBytes).fill(0x61);
+    const over = new Uint8Array(LIMITS.markdownBytes + 1).fill(0x61);
+    const zip = new Blob([writeZip([{ name: "x/at.md", data: at }, { name: "x/over.md", data: over }])]);
+    const read: string[] = [];
+    const g = await gather((await openDrop([{ path: "export.zip", file: zip }])).files, PROFILES.node, { onRead: (path) => read.push(path) });
+    expect(shape(g)).toEqual([
+      ["at.md", `read ${LIMITS.markdownBytes}`],
+      ["over.md", `unread ${LIMITS.markdownBytes + 1}`],
+    ]);
+    expect(read).toEqual(["at.md"]);
+  });
+
   it("takes an export just under 200 MB whole, and stops just over it, without reading attachments", async () => {
     const under = await gather([neverRead("big.png", 200 * MB - 10), src("a.md", "1234567890")], browser);
     expect(shape(under)).toEqual([

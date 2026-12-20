@@ -1,4 +1,4 @@
-import { formatOf, type Refused } from "../importer.ts";
+import { formatBytes, formatOf, type Refused } from "../importer.ts";
 import { LIMITS, type SizeProfile } from "../limits.ts";
 import { because } from "../reasons.ts";
 import type { ImportInput } from "../types.ts";
@@ -48,7 +48,8 @@ export async function gather(files: readonly SourceFile[], profile: SizeProfile,
       out.refused.push({ path, reason: because("check-stopped-here") });
       continue;
     }
-    const attachment = formatOf(path) === null;
+    const format = formatOf(path);
+    const attachment = format === null;
     // Past the file count, or the bytes left, a file is passed on unread and the importer reports it as too large.
     // One past the count is enough for that; nothing beyond it is listed.
     if (count > LIMITS.files) break;
@@ -62,9 +63,17 @@ export async function gather(files: readonly SourceFile[], profile: SizeProfile,
       total += file.size;
       continue;
     }
+    // A page or table over its format's limit is dropped by the importer whatever it holds, so it's passed on unread:
+    // a small archive can't make the server inflate hundreds of megabytes only to drop them.
+    if (format !== null && file.size > formatBytes(format)) {
+      out.input.push({ path, size: file.size });
+      total += file.size;
+      continue;
+    }
     hooks.onRead?.(path);
     try {
-      const bytes = await file.read(profile.totalBytes - total);
+      // Never more than its format allows: a ZIP entry that produces more than it declared is refused as it inflates.
+      const bytes = await file.read(format === null ? profile.totalBytes - total : Math.min(profile.totalBytes - total, formatBytes(format)));
       out.input.push({ path, bytes });
       total += bytes.length;
     } catch (error) {
