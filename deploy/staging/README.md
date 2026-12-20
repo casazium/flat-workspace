@@ -27,13 +27,21 @@ cp .env.example .env    # set SITE_ADDRESS and PUBLIC_URL to the name; fill the 
 docker compose up -d --build --wait
 ```
 
+Use a name of its own for `SITE_ADDRESS`, such as `staging.example.com`, rather than a bare domain: the site tells browsers that it and every name under it are HTTPS-only for a year ([decision 0111](../../docs/decisions/0111-smaller-surfaces.md)).
+
 Caddy gets a Let's Encrypt certificate for the name on first start. `db-setup` runs the migrations, then makes the role the server and sync connect as ([decision 0109](../../docs/decisions/0109-a-runtime-role-for-the-services.md)); they start only once it has finished. `powersync-setup` runs the migrations too (the runner takes a lock, so the two don't race), then gives PowerSync's replication role its login and makes PowerSync's storage database. PowerSync starts only once that has finished. To change `APP_RUNTIME_PASSWORD` or a PowerSync password, change it in `.env` and run `docker compose up -d --wait` again.
 
 Postgres runs with logical replication on. The first update to this version restarts it.
 
 ## Check PowerSync's storage
 
-`https://<site>/api/health` answers with PowerSync's storage as last measured, after the night's compaction. The figure to watch is `opsPerRow`, which should stay near 1. The server also logs each measure, and its 02:30 UTC defragmentation; `powersync-compact` logs each compaction. To compact now rather than wait for the night:
+`/api/health` answers the operator, asking from inside the deployment, with PowerSync's storage as last measured, after the night's compaction; from outside it says only whether the server and its database are up:
+
+```bash
+docker compose exec server node -e "fetch('http://127.0.0.1:4323/api/health').then((r) => r.text()).then(console.log)"
+```
+
+The figure to watch is `opsPerRow`, which should stay near 1. The server also logs each measure, and its 02:30 UTC defragmentation; `powersync-compact` logs each compaction. To compact now rather than wait for the night:
 
 ```bash
 docker compose exec powersync-compact /usr/local/bin/powersync.sh compact
@@ -107,7 +115,7 @@ Workspaces start on Free (3 members, no managed AI). Set a workspace's plan by h
 
 Imports (M4 PR 2; [decision 0061](../../docs/decisions/0061-import-jobs.md)) keep their uploads on the same volume under `imports/`, counted toward the workspace's storage while the import is open, and deleted when it ends; the daily sweep deletes any left behind. They aren't backed up.
 
-Every uploaded and imported file is checked for malware by ClamAV's `clamd`, which runs as the `clamav` service from its own image, reached only by the server ([decision 0097](../../docs/decisions/0097-malware-scanning.md)). It needs about 1 GB of memory. On the first start it loads its signatures for a minute or a few; until it answers, uploads are refused with "files can't be checked for malware right now" and everything else works. `/api/health` shows `malwareScanner` with the signatures' age in days; `freshclam` in the container updates them. A file found to hold malware is refused, and one found later in the nightly rescan can't be downloaded. Setting `MALWARE_SCAN=off` and `CLAMD_ADDRESS=` (empty) runs without it, knowingly: files then aren't checked, and the `clamav` service can be stopped.
+Every uploaded and imported file is checked for malware by ClamAV's `clamd`, which runs as the `clamav` service from its own image, reached only by the server ([decision 0097](../../docs/decisions/0097-malware-scanning.md)). It needs about 1 GB of memory. On the first start it loads its signatures for a minute or a few; until it answers, uploads are refused with "files can't be checked for malware right now" and everything else works. `/api/health`, asked from inside (above), shows `malwareScanner` with the signatures' age in days; `freshclam` in the container updates them. A file found to hold malware is refused, and one found later in the nightly rescan can't be downloaded. Setting `MALWARE_SCAN=off` and `CLAMD_ADDRESS=` (empty) runs without it, knowingly: files then aren't checked, and the `clamav` service can be stopped.
 
 ## Reset all data
 

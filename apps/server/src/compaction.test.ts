@@ -298,6 +298,11 @@ describe("positive", () => {
       malwareScanner: { scanner: "off", signaturesDays: null },
     });
     expect(response.body).not.toContain("secret-name");
+    // Through the proxy, which always sets the client's address: whether it's up, and nothing more.
+    const outside = await server.inject({ method: "GET", url: "/api/health", headers: { "x-real-ip": "203.0.113.9" } });
+    expect([outside.statusCode, outside.json()]).toEqual([200, { ok: true, database: "up" }]);
+    const empty = await server.inject({ method: "GET", url: "/api/health", headers: { "x-real-ip": "" } });
+    expect(empty.json()).toEqual({ ok: true, database: "up" });
     await server.close();
   });
 
@@ -405,6 +410,8 @@ describe("negative", () => {
     const response = await server.inject({ method: "GET", url: "/api/health" });
     expect(response.statusCode).toBe(503);
     expect(response.json()).toEqual({ ok: false, database: "down", powersync: null, malwareScanner: { scanner: "off", signaturesDays: null } });
+    const outside = await server.inject({ method: "GET", url: "/api/health", headers: { "x-real-ip": "203.0.113.9" } });
+    expect([outside.statusCode, outside.json()]).toEqual([503, { ok: false, database: "down" }]);
     await server.close();
 
     const { timer, scheduled } = recordingTimer();

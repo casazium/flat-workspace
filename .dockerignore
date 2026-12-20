@@ -1,10 +1,23 @@
+# The image is built with `COPY . .`, so whatever isn't listed here ends up in it. Keep out what's built here, what's
+# local to a machine (git's history, settings, secrets, keys, logs) and research scratch, as .gitignore does.
 **/node_modules
 **/dist
+**/dist-parity
 **/coverage
 **/.turbo
 **/test-results
 **/playwright-report
 .git
+.claude
 .env
 .env.*
+**/*.env
+**/.envrc
 deploy/staging/.env
+**/*.pem
+**/*.key
+**/*.p12
+**/*.log
+**/.DS_Store
+reports
+research_notes
