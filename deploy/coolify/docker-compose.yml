@@ -201,6 +201,8 @@ services:
     environment:
       # Plain HTTP inside: Coolify's proxy serves the domain over HTTPS and forwards here.
       SITE_ADDRESS: ":80"
+      # Coolify's proxy, on the stack's private network, reports the client's address; it replaces any a client sent.
+      TRUSTED_PROXIES: private_ranges
     # Tells Coolify which port the domain routes to; nothing is published on the host.
     expose: ["80"]
     healthcheck:
