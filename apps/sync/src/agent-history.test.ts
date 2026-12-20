@@ -96,9 +96,10 @@ async function open(server: PageServer, page: string, who: string, agent?: Agent
 const json = (...lines: string[]) => ({ type: "doc", content: lines.map((l) => ({ type: "paragraph", attrs: { id: `b-${l}` }, content: [{ type: "text", text: l }] })) });
 
 describe("positive", () => {
-  it("lets an agent make several changes a minute to an ordinary page", async () => {
+  it("lets an agent make several changes a minute to an ordinary page, on a budget apart from its person's", async () => {
     const p = await place();
-    const server = await start();
+    // The person's own budget is smaller than what these changes keep: the agent's own takes them.
+    const server = await start({ writeLimit: { bytes: 200_000, updates: 3_000, windowMs: 60_000, blockMs: 60_000 } });
     const other = await open(server, p.page, p.ben);
     addParagraph(other.doc, "w".repeat(50_000));
     await until(() => other.saved, "the long paragraph to be saved");
@@ -193,6 +194,23 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("keeps out an agent whose edits keep being refused, but not its person", async () => {
+    const p = await place();
+    const server = await start({ rejectLimit: { max: 2, windowMs: 60_000, blockMs: 60_000 } });
+    for (let i = 0; i < 2; i++) {
+      const agent = await open(server, p.page, p.ann, TOKEN);
+      agent.doc.getXmlFragment(BODY).insert(0, [new Y.XmlElement("script")]);
+      await until(() => agent.status === "rejected", `refusal ${i}`);
+      agent.close();
+    }
+    const socket = new PageSocket(server.url);
+    sockets.push(socket);
+    const kept = socket.open(p.page, issueToken({ sub: p.ann, name: "Agent" }, { secret: DEV_SECRET, page: p.page, keep: "agent", agent: TOKEN }));
+    await until(() => kept.status === "blocked", "the agent to be kept out");
+    const own = await open(server, p.page, p.ann);
+    expect(own.status).toBe("open");
+  }, 15_000);
+
   it("counts the page an agent's change keeps against the agent's budget, keeping out the agent but not its person", async () => {
     const p = await place();
     const server = await start({ writeLimit: { bytes: 1_000_000, updates: 1_000, windowMs: 60_000, blockMs: 60_000, agentBytes: 20_000 } });

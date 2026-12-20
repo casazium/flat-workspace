@@ -101,6 +101,7 @@ function newRanges(decoded: Decoded, doc: Y.Doc): number {
     const structs = doc.store.clients.get(client);
     const known = Y.getState(doc.store, client);
     for (const { clock, len } of items) {
+      if (len === 0) continue;
       if (structs === undefined || clock + len > known || looked >= budget) {
         found++;
         continue;
@@ -122,10 +123,21 @@ function newRanges(decoded: Decoded, doc: Y.Doc): number {
  * delete set, SPLIT_BYTES for each new struct and RANGE_BYTES for each range that deletes something not yet deleted.
  */
 export function growthOf(update: Uint8Array, doc: Y.Doc, decoded: Decoded = Y.decodeUpdate(update)): number {
+  return partsOf(update, doc, decoded).growth;
+}
+
+function partsOf(update: Uint8Array, doc: Y.Doc, decoded: Decoded): { growth: number; ranges: number } {
   const structs = newStructs(decoded, doc).length;
   const ranges = newRanges(decoded, doc);
-  if (structs === 0 && ranges === 0) return 0;
-  return update.length - deleteSetBytes(decoded) + SPLIT_BYTES * structs + RANGE_BYTES * ranges;
+  if (structs === 0 && ranges === 0) return { growth: 0, ranges };
+  return { growth: update.length - deleteSetBytes(decoded) + SPLIT_BYTES * structs + RANGE_BYTES * ranges, ranges };
+}
+
+/** The ranges in a delete set. */
+function rangesIn(ds: Y.Transaction["deleteSet"]): number {
+  let n = 0;
+  for (const items of ds.clients.values()) n += items.length;
+  return n;
 }
 
 /** The whole-document reference check: structural rules on every type, then yDocToDoc (parseDoc). */
@@ -300,6 +312,8 @@ export class UpdateGate {
   private trimCeiling = 0;
   private measuredAt = Number.NEGATIVE_INFINITY;
   private trimmed = false;
+  /** The ranges the last update applied to the shadow deleted, a deleted element's children included. */
+  private deletedRanges = 0;
   private readonly onLiveUpdate = () => {
     this.revision++;
   };
@@ -331,14 +345,17 @@ export class UpdateGate {
   check(update: Uint8Array, origin: unknown = null): CheckResult {
     if (update.length > this.opts.maxUpdateBytes) throw new GateRejection(REJECTED, `update larger than ${this.opts.maxUpdateBytes} bytes`);
     let missing: boolean;
+    let decoded: Decoded;
+    let parts: { growth: number; ranges: number };
     try {
       missing = missesHistory(update, this.shadow);
+      decoded = Y.decodeUpdate(update);
+      parts = missing ? { growth: 0, ranges: 0 } : partsOf(update, this.shadow, decoded);
     } catch (error) {
       throw new GateRejection(REJECTED, `invalid update: ${(error as Error).message}`);
     }
     if (missing) throw new GateRejection(RESYNC, "update depends on history the server doesn't have");
-    const decoded = Y.decodeUpdate(update);
-    const growth = growthOf(update, this.shadow, decoded);
+    const growth = parts.growth;
     // Deleting is allowed past the limit, so a full page can be trimmed; but deleting can split text, so only so far.
     const adds = addsContent(decoded, this.shadow);
     const ceiling = adds ? this.opts.maxPageBytes : this.trimCeiling;
@@ -353,7 +370,8 @@ export class UpdateGate {
       if (this.size + growth > ceiling) throw new GateRejection(PAGE_FULL, `page larger than ${this.opts.maxPageBytes} bytes`);
     }
     this.admit(update, origin);
-    this.size += growth;
+    // A deleted element takes its children with it: charged as the shadow deleted them, if more than the update named.
+    this.size += growth + RANGE_BYTES * Math.max(0, this.deletedRanges - parts.ranges);
     if (!adds) this.trimmed = true;
     return { revision: this.revision };
   }
@@ -398,7 +416,9 @@ export class UpdateGate {
     this.size = encoded.length;
     this.shadow = copyDoc(this.live, encoded);
     this.shadow.on("afterTransaction", (tr: Y.Transaction) => {
-      if (tr.origin === GATE) this.capture = collect(tr);
+      if (tr.origin !== GATE) return;
+      this.capture = collect(tr);
+      this.deletedRanges = rangesIn(tr.deleteSet);
     });
     this.elementIds.clear();
     this.idCounts = new Map();
@@ -424,6 +444,7 @@ export class UpdateGate {
 
   private applyToShadow(update: Uint8Array): Changes {
     this.capture = null;
+    this.deletedRanges = 0;
     Y.applyUpdate(this.shadow, update, GATE);
     return this.capture ?? { changed: new Map(), created: [], deleted: [] };
   }

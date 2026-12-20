@@ -400,6 +400,30 @@ describe("page server", () => {
       expect(bodyText(elsewhere.doc)).not.toContain("flood-9");
     });
 
+    it("keeps counting writes still in the window after someone's connections close, however the closes fall", async () => {
+      const id = await newPage(pool);
+      const windowMs = 2_000;
+      const server = await start({ writeLimit: { bytes: 5_000, updates: 1_000, windowMs, blockMs: 60_000 }, rejectLimit: { max: 3, windowMs, blockMs: 60_000 } });
+      const change = async (label: string) => {
+        const h = await ready(server, id);
+        addParagraph(h.doc, label.repeat(1_000));
+        await until(() => h.saved || h.status === "blocked", `change ${label}`);
+        const status = h.status;
+        h.close();
+        return status;
+      };
+      const t0 = Date.now();
+      const at = (ms: number) => sleep(Math.max(0, t0 + ms - Date.now()));
+      expect(await change("a")).toBe("open");
+      await at(1_200);
+      expect(await change("b")).toBe("open");
+      // The first close's look comes at about 2 s, while b is still in the window.
+      await at(2_300);
+      expect(await change("c")).toBe("open");
+      // b, c and d: past the limit.
+      expect(await change("d")).toBe("blocked");
+    }, 15_000);
+
     it("doesn't start a new window when someone reconnects past the limit", async () => {
       const id = await newPage(pool);
       let now = Date.now();

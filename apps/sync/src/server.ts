@@ -167,6 +167,8 @@ export async function startPageServer(options: ServerOptions) {
   /** Each person's writes to each page, in 60 slots across the window: which slot of time each holds, and its counts. */
   const writes = new Map<string, { slot: number[]; updates: number[]; bytes: number[] }>();
   const SLOTS = 60;
+  /** Keys with a look already scheduled by forgetLater. */
+  const forgetting = new Set<string>();
   const appendRow = options.appendRow ?? append;
   const maxLinkViewers = options.maxLinkViewers ?? MAX_LINK_VIEWERS;
   const maxUpdateBytes = options.gate?.maxUpdateBytes ?? 8 * 1024 * 1024;
@@ -331,7 +333,7 @@ export async function startPageServer(options: ServerOptions) {
   function noteWrite(userId: string, pageId: string, bytes: number, agent = false): boolean {
     // An agent has a budget of its own: going past it keeps out the agent, not its person's own editor.
     const k = key(agent ? userId + AGENT : userId, pageId);
-    if (!connections.has(key(userId, pageId))) forgetLater(k);
+    forgetLater(key(userId, pageId), k);
     const t = now();
     const slotMs = writeLimit.windowMs / SLOTS;
     const current = Math.floor(t / slotMs);
@@ -362,15 +364,30 @@ export async function startPageServer(options: ServerOptions) {
     return false;
   }
 
-  /** A person's last connection to a page closed: forget their counts once nothing in them can matter any more. */
-  function forgetLater(k: string): void {
-    const timer = setTimeout(() => {
-      if (connections.has(k)) return;
+  /**
+   * Forgets counts kept under `k` once nothing in them can matter any more: no connection of the person (`person`) to the
+   * page is open, every write counted is outside the window, and no block or refusal still counts. Looks again later
+   * until then.
+   */
+  function forgetLater(person: string, k: string): void {
+    if (forgetting.has(k)) return;
+    forgetting.add(k);
+    const look = () => {
+      const t = now();
+      const entry = writes.get(k);
+      const current = Math.floor(t / (writeLimit.windowMs / SLOTS));
+      const writing = entry !== undefined && entry.slot.some((slot) => current - slot < SLOTS);
+      const refused = rejections.get(k);
+      const holding = refused !== undefined && (refused.blockedUntil > t || refused.at.some((a) => t - a < limit.windowMs));
+      if (connections.has(person) || writing || holding) {
+        setTimeout(look, Math.max(writeLimit.windowMs, limit.windowMs)).unref();
+        return;
+      }
+      forgetting.delete(k);
       writes.delete(k);
-      const entry = rejections.get(k);
-      if (entry !== undefined && entry.blockedUntil <= now() && entry.at.every((a) => now() - a >= limit.windowMs)) rejections.delete(k);
-    }, Math.max(writeLimit.windowMs, limit.windowMs));
-    timer.unref();
+      rejections.delete(k);
+    };
+    setTimeout(look, Math.max(writeLimit.windowMs, limit.windowMs)).unref();
   }
 
   function compactNow(state: PageState): Promise<void> {
@@ -722,8 +739,8 @@ export async function startPageServer(options: ServerOptions) {
         set.delete(connection);
         if (set.size === 0 && connections.get(k) === set) {
           connections.delete(k);
-          forgetLater(k);
-          forgetLater(key((context.userId as string) + AGENT, documentName));
+          forgetLater(k, k);
+          forgetLater(k, key((context.userId as string) + AGENT, documentName));
         }
       });
       // Access changed while the page was loading: check again now that a notice can find this connection.
@@ -776,16 +793,18 @@ export async function startPageServer(options: ServerOptions) {
       } catch (error) {
         if (!(error instanceof GateRejection)) throw error;
         // Resyncs are normal after a crash but each is a full handshake, so they have a looser limit.
+        // An agent's refusals keep out the agent, not its person's own editor.
+        const refusedAs = agent ? (context.userId as string) + AGENT : (context.userId as string);
         if (error.code === REJECTED) {
           metrics.rejected++;
-          noteRejection(context.userId as string, documentName);
+          noteRejection(refusedAs, documentName);
         } else if (error.code === PAGE_FULL) {
           // A page others filled refuses this person's edits too: no reason to keep them out as soon as a bad one.
           metrics.rejected++;
-          noteRejection(context.userId as string, documentName, limit.max * RESYNC_WEIGHT);
+          noteRejection(refusedAs, documentName, limit.max * RESYNC_WEIGHT);
         } else {
           metrics.resyncs++;
-          noteRejection(context.userId as string, documentName, limit.max * RESYNC_WEIGHT);
+          noteRejection(refusedAs, documentName, limit.max * RESYNC_WEIGHT);
         }
         throw closing(error.code, error.reason);
       }

@@ -109,9 +109,18 @@ async function rename(pool: pg.Pool, userId: string, pageId: string, guest: bool
 }
 
 /** Puts a version back: the body first, through the page service, then the title it had, if it was kept. */
-export async function restoreVersion(pool: pg.Pool, bodies: Pick<Bodies, "restore">, userId: string, pageId: string, versionId: string): Promise<RestoreOutcome> {
+export async function restoreVersion(
+  pool: pg.Pool,
+  bodies: Pick<Bodies, "restore">,
+  userId: string,
+  pageId: string,
+  versionId: string,
+  allowed: () => boolean = () => true,
+): Promise<RestoreOutcome> {
   const page = await editablePage(pool, userId, pageId);
   const { version, doc } = await bodyOf(pool, pageId, versionId);
+  // Counted only for a page the person may restore, so made-up ids neither count nor fill the limiter.
+  if (!allowed()) throw new HistoryError(429, "too many restores of this page; try again in a minute");
   const restored = await bodies.restore({ pageId, userId, doc, by: (await wasReimported(pool, pageId)) ? "content" : "id" });
   if (restored.outcome === "refused") throw new HistoryError(409, `the version couldn't be restored: ${restored.reason}`);
   if (version.title === null || version.title === page.title) return restored;
@@ -152,8 +161,7 @@ export function registerHistory(app: FastifyInstance, { pool, bodies, account, r
     async (request) => {
       const me = await account(request);
       if (bodies === null) throw new HistoryError(503, "restoring isn't set up on this server");
-      if (!restores.allow(`${me.id}\0${request.params.id}`)) throw new HistoryError(429, "too many restores of this page; try again in a minute");
-      return restoreVersion(pool, bodies, me.id, request.params.id, request.params.version);
+      return restoreVersion(pool, bodies, me.id, request.params.id, request.params.version, () => restores.allow(`${me.id}\0${request.params.id}`));
     },
   );
 }

@@ -47,6 +47,8 @@ function checkElement(element: Y.XmlElement): void {
   const declared = type.spec.attrs ?? {};
   for (const key of liveMapKeys(element)) {
     if (!Object.hasOwn(declared, key)) fail(`${type.name}: attribute "${key}" isn't part of the schema`);
+    // An attribute is one value. An item holding more is read as its last, with the rest stored unseen.
+    if (element._map.get(key)?.length !== 1) fail(`${type.name}: attribute "${key}" must hold one value`);
     if (!isPrimitive(element.getAttribute(key))) fail(`${type.name}: attribute "${key}" must be a string, number, boolean or null`);
   }
   for (const item of liveItems(element)) {

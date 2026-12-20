@@ -286,6 +286,8 @@ describe("edge cases", () => {
     const { page, url, people } = await place(["member", "member"]);
     const [ann, ben] = people as [Person, Person];
     const id = await keep(page);
+    // Restores of versions that don't exist are refused before they count.
+    for (let i = 0; i < RESTORES_PER_MINUTE + 2; i++) expect((await ann.call("POST", `${url}/v_missing${i}/restore`, {})).statusCode).toBe(404);
     for (let i = 0; i < RESTORES_PER_MINUTE; i++) expect((await ann.call("POST", `${url}/${id}/restore`, {})).statusCode).toBe(200);
     const refused = await ann.call("POST", `${url}/${id}/restore`, {});
     expect(refused.statusCode).toBe(429);
