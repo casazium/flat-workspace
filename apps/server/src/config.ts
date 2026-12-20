@@ -221,10 +221,9 @@ function readClamd(env: Record<string, string | undefined>, production: boolean)
   const scan = env["MALWARE_SCAN"] || undefined;
   if (scan !== undefined && scan !== "on" && scan !== "off") throw new RangeError(`MALWARE_SCAN must be on or off, not ${JSON.stringify(scan)}`);
   const address = env["CLAMD_ADDRESS"] || undefined;
-  if (scan === "off") {
-    if (address !== undefined) throw new RangeError("CLAMD_ADDRESS is set but MALWARE_SCAN=off: remove one");
-    return null;
-  }
+  // Off is said knowingly, and wins over an address: the compose files always give one (decision 0118). The server warns
+  // at start that files aren't checked, and /api/health says so.
+  if (scan === "off") return null;
   if (address === undefined) {
     if (production || scan === "on") throw new RangeError("CLAMD_ADDRESS is required to check files for malware; set MALWARE_SCAN=off to run without it");
     return null;

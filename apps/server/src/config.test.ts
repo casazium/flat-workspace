@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { DEV_POWERSYNC_SECRET, DEV_SECRET } from "@workspace/tokens";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ATTACHMENTS_DIR, DEFAULT_IP_HEADER, DEFAULT_MAIL_FILE, DEFAULT_PORT, DEFAULT_PUBLIC_URL, DEFAULT_STORAGE_GB, DEFAULT_SYNC_URL, DEV_AUTH_SECRET, readConfig } from "./config.ts";
@@ -421,6 +422,8 @@ describe("positive, malware scanning (M7 PR 6c)", () => {
   it("runs production without scanning only when told so", () => {
     expect(readConfig({ ...prod, CLAMD_ADDRESS: undefined, MALWARE_SCAN: "off" }).clamd).toBeNull();
     expect(readConfig({ MALWARE_SCAN: "off" }).clamd).toBeNull();
+    // Off wins over the address the compose files always give.
+    expect(readConfig({ ...prod, CLAMD_ADDRESS: "clamav:3310", MALWARE_SCAN: "off" }).clamd).toBeNull();
   });
 });
 
@@ -438,12 +441,21 @@ describe("negative, malware scanning (M7 PR 6c)", () => {
     for (const bad of ["yes", "true", "OFF", "0"]) expect(() => readConfig({ ...prod, MALWARE_SCAN: bad }), bad).toThrow("MALWARE_SCAN must be on or off");
   });
 
-  it("refuses an address with scanning off, which would leave someone believing files are checked", () => {
-    expect(() => readConfig({ ...prod, MALWARE_SCAN: "off" })).toThrow("CLAMD_ADDRESS is set but MALWARE_SCAN=off");
+  it("doesn't take an empty address for scanning off: in production it refuses to start", () => {
+    expect(() => readConfig({ ...prod, CLAMD_ADDRESS: "" })).toThrow("CLAMD_ADDRESS is required");
+    expect(() => readConfig({ ...prod, CLAMD_ADDRESS: "", MALWARE_SCAN: "" })).toThrow("CLAMD_ADDRESS is required");
   });
 });
 
 describe("edge cases, malware scanning (M7 PR 6c)", () => {
+  it("gives the server clamav's address from both compose files when CLAMD_ADDRESS is empty, not only when unset", () => {
+    for (const file of ["deploy/coolify/docker-compose.yml", "deploy/staging/docker-compose.yml"]) {
+      const text = readFileSync(new URL(`../../../${file}`, import.meta.url), "utf8");
+      expect(text, file).toContain("CLAMD_ADDRESS: ${CLAMD_ADDRESS:-clamav:3310}");
+      expect(text, file).not.toMatch(/\$\{[A-Z0-9_]+-[^}]/);
+    }
+  });
+
   it("takes the lowest and highest ports, and an empty MALWARE_SCAN as unset", () => {
     expect(readConfig({ ...prod, CLAMD_ADDRESS: "c:1" }).clamd).toEqual({ host: "c", port: 1 });
     expect(readConfig({ ...prod, CLAMD_ADDRESS: "c:65535" }).clamd).toEqual({ host: "c", port: 65535 });

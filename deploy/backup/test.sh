@@ -128,6 +128,18 @@ done
 taken="$(files_run "$PG" attachments latest-time)"
 [[ "$taken" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T ]] || fail "latest-time printed '$taken'"
 
+say "a repository that can't be read isn't taken for a missing one"
+mode="$(docker run --rm -v "$RUN-repo:/backups" alpine:3.22 stat -c %a /backups/files/config)"
+keys() { docker run --rm -v "$RUN-repo:/backups" alpine:3.22 sh -c 'ls /backups/files/keys | wc -l'; }
+before="$(keys)"
+docker run --rm -v "$RUN-repo:/backups" alpine:3.22 chmod 000 /backups/files/config
+said="$(files_run "$PG" attachments files 2>&1)" && fail "the attachments' backup ran on a repository it can't read"
+echo "$said" | grep -q "so not making a new one" || fail "an unreadable repository wasn't reported as such: $said"
+echo "$said" | grep -q "create key in repository" && fail "an unreadable repository was made again"
+[ "$(keys)" = "$before" ] || fail "an unreadable repository was given another key"
+docker run --rm -v "$RUN-repo:/backups" alpine:3.22 chmod "$mode" /backups/files/config
+files_run "$PG" attachments files >/dev/null || fail "the attachments' backup failed once the repository could be read again"
+
 say "a failed run is recorded as failed"
 files_run "$PG" attachments restore no-such-snapshot >/dev/null 2>&1 && fail "restoring a missing snapshot succeeded"
 docker run --rm --network "$NET" -e BACKUP_REPO=/backups -e BACKUP_PASSPHRASE=wrong-passphrase-of-length -e DATABASE_URL="postgres://app:$PGPASS@$PG:5432/app" \

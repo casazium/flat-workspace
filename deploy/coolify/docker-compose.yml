@@ -135,9 +135,9 @@ services:
       # Where to report a security problem, served as /.well-known/security.txt (decision 0101): an email address or an
       # https URL. Empty serves none.
       SECURITY_CONTACT: ${SECURITY_CONTACT:-}
-      # clamd, which checks every upload and imported file for malware (M7 PR 6c; decision 0097). To run without it,
-      # knowingly, set MALWARE_SCAN=off and CLAMD_ADDRESS to nothing (CLAMD_ADDRESS=).
-      CLAMD_ADDRESS: ${CLAMD_ADDRESS-clamav:3310}
+      # clamd, which checks every upload and imported file for malware (M7 PR 6c; decision 0097). An empty CLAMD_ADDRESS
+      # is the clamav service's, as an unset one is (decision 0118). To run without it, knowingly, set MALWARE_SCAN=off.
+      CLAMD_ADDRESS: ${CLAMD_ADDRESS:-clamav:3310}
       MALWARE_SCAN: ${MALWARE_SCAN:-}
     volumes: [compact_requests:/var/lib/compact, attachments:/var/lib/attachments]
     healthcheck:

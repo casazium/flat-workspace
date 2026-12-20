@@ -302,6 +302,9 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
       return body.mode === "anthropic-key" ? CLAUDE_MODELS.filter((m) => models.includes(m)) : models;
     } catch (error) {
       const why = error instanceof AiError ? error.code : "unavailable";
+      if (why === "key" && body.mode === "endpoint" && body.key === undefined) {
+        throw new AiRefusal(400, "input", config.keyKey === null ? "the endpoint asks for a key, and this server can't keep one: AI_KEY_KEY isn't set" : "the endpoint asks for a key");
+      }
       if (why === "key") throw new AiRefusal(400, "input", "the provider refused that key");
       throw new AiRefusal(400, "input", body.mode === "endpoint" ? (error instanceof Error && error.cause instanceof EndpointRefused ? error.cause.message : "the endpoint didn't answer with its models") : "the provider couldn't be reached to check the key");
     }

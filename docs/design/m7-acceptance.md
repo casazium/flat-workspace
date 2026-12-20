@@ -36,7 +36,7 @@ Each acceptance item from [the M7 plan](m7-beta.md), with the tests that show it
 - **A missed month:** `apps/server/src/stripe/ai-billing.test.ts:190` goes back to unbilled and on the next invoice.
 - **The final invoice:** `apps/server/src/stripe/ai-billing.test.ts:112` once a subscription ends, everything left, the month in progress too, is billed and charged; `:222` a declined one is left to Stripe's reminders and the operator told.
 - **Comped months never billed:** `apps/server/src/stripe/ai-billing.test.ts:179` nor a workspace's own key.
-- **The caps:** `apps/server/src/ai/route.test.ts:565` a paying workspace is held to its admins' limit or the paid default; `:590` a limit above the most is refused; `:579` what we pay for counts in both totals; `:620` comped use stops at the comp budget, paid use doesn't.
+- **The caps:** `apps/server/src/ai/route.test.ts:573` a paying workspace is held to its admins' limit or the paid default; `:598` a limit above the most is refused; `:587` what we pay for counts in both totals; `:628` comped use stops at the comp budget, paid use doesn't.
 
 ## Deleting a workspace and an account
 

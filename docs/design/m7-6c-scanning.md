@@ -135,7 +135,7 @@ An independent reviewer read this plan against the code and clamd's behaviour. W
   - **Order:** an upload's scan runs before it takes a pool client, and its verdict is inserted in the same transaction as the attachment row.
 - **After a restore,** `admin rescan` marks every file due, so a restored "clean" is checked again within the next nights (the rescan takes an hour a night); deploy/restore.md says to run it.
 - **Configuration:**
-  - `MALWARE_SCAN` takes only `on` or `off`. `CLAMD_ADDRESS` together with `MALWARE_SCAN=off` is refused.
+  - `MALWARE_SCAN` takes only `on` or `off`. `MALWARE_SCAN=off` wins over an address ([decision 0118](../decisions/0118-configuration-slips.md); it was refused before).
   - Upgrading needs the new compose file: the READMEs say so.
 - **Logs:** a finding logs the workspace, the hash, the signature (as clamd's text, which the client already limits to printable ASCII) and the uploader's id.
 - **Tests:**
@@ -165,5 +165,5 @@ After a second review of the built code:
 - **A file waits at most a minute for one of the 4 places,** then gets 503 like a scanner that's down; past 2 of one person's at once, 429.
 - **The rescan carries on past one file clamd fails on** while clamd still answers its PING (counted as "couldn't be checked"), and stops only when clamd doesn't. It stops between files at shutdown, which waits for it.
 - **An import's hour of waiting counts from its first wait** (`app.import_job.scanner_waiting_since`, cleared by a batch), so a job that sat in the queue isn't given up at once. A batch's files are read and checked before anything is asked of apps/sync, so a wait repeats nothing.
-- **`MALWARE_SCAN=off` works in both deployments:** set it and `CLAMD_ADDRESS=` empty.
+- **`MALWARE_SCAN=off` works in both deployments:** set it; an empty `CLAMD_ADDRESS` is the clamav service's (decision 0118).
 - **The web:** a link viewer's `/state` asks again with a new token after a 401; 429's text is shown only for the scanner's 429; a file found infected never gets its link back from a URL that arrives later.

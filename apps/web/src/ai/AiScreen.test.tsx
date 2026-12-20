@@ -224,6 +224,15 @@ describe("negative", () => {
     expect(radio(/Your own OpenAI key/).disabled).toBe(true);
     expect(radio(/Your own endpoint/).disabled).toBe(false);
   });
+
+  it("says why an endpoint can't be given a key when the server can't keep one", async () => {
+    setup({ ...BASE, ownKeysAvailable: false });
+    await screen.findByText(/Where AI runs/);
+    fireEvent.click(radio(/Your own endpoint/));
+    expect(screen.queryByLabelText(/Key/)).toBeNull();
+    expect(screen.getByText(/This server can't keep a key: whoever runs it hasn't set AI_KEY_KEY/)).toBeTruthy();
+    expect(screen.queryByText(/kept sealed on the server/)).toBeNull();
+  });
 });
 
 describe("edge cases", () => {

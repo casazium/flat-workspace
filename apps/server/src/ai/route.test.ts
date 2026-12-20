@@ -316,6 +316,9 @@ describe("negative", () => {
   it("a key the provider refuses isn't saved; an endpoint at a private address isn't either", async () => {
     listFails = new AiError("key", "no");
     expect((await owner.call("POST", "/api/ai/key", { mode: "anthropic-key", key: "sk-bad", model: "claude-opus-5-5" })).json()).toMatchObject({ code: "input", error: "the provider refused that key" });
+    // An endpoint that wants a key, asked without one, isn't said to have refused a key it wasn't given.
+    expect((await owner.call("POST", "/api/ai/check", { mode: "endpoint", endpointUrl: "https://llm.example.com/v1" })).json()).toMatchObject({ code: "input", error: "the endpoint asks for a key" });
+    expect((await owner.call("POST", "/api/ai/check", { mode: "endpoint", endpointUrl: "https://llm.example.com/v1", key: "wrong" })).json()).toMatchObject({ error: "the provider refused that key" });
     listFails = null;
     const priv = await owner.call("POST", "/api/ai/check", { mode: "endpoint", endpointUrl: "https://169.254.169.254/v1" });
     expect(priv.json()).toMatchObject({ code: "input", error: "the endpoint must be on a public address" });
@@ -360,7 +363,12 @@ describe("negative", () => {
       expect([res.statusCode, res.json().code]).toEqual([503, "not-set-up"]);
       const own = await bare.inject({ method: "POST", url: "/api/ai/check", headers: { origin: ORIGIN, cookie: owner.cookie(), "x-workspace-id": WS }, payload: { mode: "openai-key", key: "sk" } });
       expect([own.statusCode, own.json().code]).toEqual([503, "not-set-up"]);
+      // An endpoint that wants a key: the admin is told this server can't keep one, rather than that a key was refused.
+      listFails = new AiError("key", "no");
+      const endpoint = await bare.inject({ method: "POST", url: "/api/ai/check", headers: { origin: ORIGIN, cookie: owner.cookie(), "x-workspace-id": WS }, payload: { mode: "endpoint", endpointUrl: "https://llm.example.com/v1" } });
+      expect(endpoint.json()).toMatchObject({ code: "input", error: "the endpoint asks for a key, and this server can't keep one: AI_KEY_KEY isn't set" });
     } finally {
+      listFails = null;
       await bare.close();
     }
   });
