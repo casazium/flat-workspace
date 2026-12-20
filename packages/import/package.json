@@ -18,6 +18,8 @@
   "dependencies": {
     "@noble/hashes": "2.5.0",
     "@workspace/editor": "workspace:*",
+    "@workspace/export": "workspace:*",
+    "@workspace/formula": "workspace:*",
     "@workspace/schema": "workspace:*",
     "fflate": "0.8.4",
     "parse5": "8.1.1",
@@ -34,7 +36,6 @@
     }
   },
   "devDependencies": {
-    "@workspace/export": "workspace:*",
     "fast-check": "4.11.0",
     "prosemirror-model": "^1.25.13"
   }

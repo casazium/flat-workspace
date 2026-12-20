@@ -22,6 +22,13 @@ import type { Node as PMNode } from "prosemirror-model";
 /** Names for what a document refers to by id. null: not known to whoever reads (deleted, or a page they can't open). */
 export type Names = { readonly user: (id: string) => string | null; readonly page: (id: string) => string | null };
 
+/**
+ * Where a whole-workspace export put what a page links to (docs/design/workspace-export.md, "Page text"): a relative
+ * address from the page's own file, already encoded, or null for a page or file outside the export, which is then
+ * written as text with no link. Without it the agent dialect's `fw-page:` and `fw-file:` addresses are written.
+ */
+export type Paths = { readonly page: (id: string) => string | null; readonly file: (id: string) => string | null };
+
 /** The link schemes of the agent dialect. */
 export const SCHEMES = { mention: "fw-mention:", page: "fw-page:", card: "fw-card:", file: "fw-file:" } as const;
 
@@ -149,10 +156,12 @@ const idPart = (id: string) => encodeURIComponent(id).replace(/[()!'*~]/g, (c) =
 
 class Writer {
   readonly names: Names;
+  readonly paths: Paths | null;
   readonly lost = new Set<Loss>();
 
-  constructor(names: Names) {
+  constructor(names: Names, paths: Paths | null) {
     this.names = names;
+    this.paths = paths;
   }
 
   /** A container's blocks, a blank line between each. Lists of one kind next to each other alternate markers. */
@@ -222,14 +231,30 @@ class Writer {
         if (node.attrs["width"] !== null) this.lost.add("image-width");
         const alt = escapeText(node.attrs["alt"] as string, false, false);
         const id = node.attrs["attachmentId"] as string | null;
+        if (id !== null && this.paths !== null) {
+          const path = this.paths.file(id);
+          return { lines: [path === null ? escapeText(alt === "" ? "an image" : (node.attrs["alt"] as string), true, true) : `![${alt}](${path})`], list: null };
+        }
         const src = id === null ? destination(node.attrs["url"] as string) : `${SCHEMES.file}${idPart(id)}`;
         return { lines: [`![${alt}](${src})`], list: null };
       }
-      case "file":
-        return { lines: [`[${escapeText(node.attrs["name"] as string, false, false)}](${SCHEMES.file}${idPart(node.attrs["attachmentId"] as string)})`], list: null };
+      case "file": {
+        const name = escapeText(node.attrs["name"] as string, false, false);
+        const id = node.attrs["attachmentId"] as string;
+        if (this.paths !== null) {
+          const path = this.paths.file(id);
+          return { lines: [path === null ? escapeText(node.attrs["name"] as string, true, true) : `[${name}](${path})`], list: null };
+        }
+        return { lines: [`[${name}](${SCHEMES.file}${idPart(id)})`], list: null };
+      }
       case "pageLink": {
         const id = node.attrs["pageId"] as string;
-        return { lines: [`[${escapeText(this.names.page(id) ?? "a page", false, false)}](${SCHEMES.page}${idPart(id)})`], list: null };
+        const title = escapeText(this.names.page(id) ?? "a page", false, false);
+        if (this.paths !== null) {
+          const path = this.paths.page(id);
+          return { lines: [path === null ? escapeText(this.names.page(id) ?? "a page", true, true) : `[${title}](${path})`], list: null };
+        }
+        return { lines: [`[${title}](${SCHEMES.page}${idPart(id)})`], list: null };
       }
       case "linkCard": {
         const url = node.attrs["url"] as string;
@@ -381,6 +406,10 @@ class Writer {
     const id = node.attrs["targetId"] as string;
     if (kind === "date" && !isDate(id)) this.lost.add("date-mention");
     const label = kind === "user" ? `@${this.names.user(id) ?? "someone"}` : kind === "page" ? (this.names.page(id) ?? "a page") : id;
+    if (kind === "page" && this.paths !== null) {
+      const path = this.paths.page(id);
+      return path === null ? escapeText(label, false, false) : `[${escapeText(label, false, false)}](${path})`;
+    }
     return `[${escapeText(label, false, false)}](${SCHEMES.mention}${kind}/${idPart(id)})`;
   }
 
@@ -418,9 +447,9 @@ class Writer {
   }
 }
 
-/** The document, or any node holding blocks, as agent-dialect Markdown. */
-export function writeMarkdown(doc: PMNode, names: Names): Written {
-  const writer = new Writer(names);
+/** The document, or any node holding blocks, as agent-dialect Markdown; with `paths`, as a workspace export writes it. */
+export function writeMarkdown(doc: PMNode, names: Names, paths: Paths | null = null): Written {
+  const writer = new Writer(names, paths);
   if (!restores(doc)) writer.lost.add("empty-paragraph");
   const blocks: WrittenBlock[] = [];
   let previous: ListKind | null = null;

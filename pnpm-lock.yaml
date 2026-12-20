@@ -328,9 +328,18 @@ importers:
       '@workspace/editor':
         specifier: workspace:*
         version: link:../editor
+      '@workspace/formula':
+        specifier: workspace:*
+        version: link:../formula
+      '@workspace/schema':
+        specifier: workspace:*
+        version: link:../schema
       prosemirror-model:
         specifier: ^1.25.13
         version: 1.25.13
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
     devDependencies:
       fast-check:
         specifier: 4.11.0
@@ -350,6 +359,12 @@ importers:
       '@workspace/editor':
         specifier: workspace:*
         version: link:../editor
+      '@workspace/export':
+        specifier: workspace:*
+        version: link:../export
+      '@workspace/formula':
+        specifier: workspace:*
+        version: link:../formula
       '@workspace/schema':
         specifier: workspace:*
         version: link:../schema
@@ -375,9 +390,6 @@ importers:
         specifier: 2.9.1
         version: 2.9.1
     devDependencies:
-      '@workspace/export':
-        specifier: workspace:*
-        version: link:../export
       fast-check:
         specifier: 4.11.0
         version: 4.11.0
