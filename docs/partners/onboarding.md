@@ -39,14 +39,14 @@ Our importer reads open formats: **Markdown** (with front matter), **CSV** and *
 ## 5. What's comped, and after
 
 - **Team, free for 12 months** from the day the workspace is made, with every Team limit: no member cap (fair use to 100), 250 GB, a year of page history.
-- **Two weeks before the comp ends,** owners get an email. On the day, the workspace moves to Free unless an owner has bought a plan: no pages, files or members are removed, but Free allows 3 members (nobody is removed; nobody new can join above it), 2 GB of files (nothing deleted; no new uploads above it) and 7 days of history (versions older than that are kept 90 more days, with a notice, then deleted). Managed AI stops on Free; their own key still works.
+- **Two weeks before the comp ends,** owners get an email. On the day, the workspace moves to Free unless an owner has bought a plan: no pages, files or members are removed, but Free allows 3 members (nobody is removed; nobody new can join above it), 2 GB of files (no new uploads above it) and 7 days of history (versions older than that are kept 90 more days, with a notice, then deleted). Managed AI stops on Free; their own key still works.
 - **Buying:** an owner chooses **Billing** in the sidebar, then a plan, and pays on Stripe's page. They can buy any time during the comp; the comp ends when they do. Changing or cancelling is on Stripe's page too.
 
 ## 6. Leaving
 
 - **Today:** any page can be read out as Markdown through a connected AI tool, and a database's rows through the same tools. That's per page, not the whole workspace.
 - **Planned, not yet available:** a whole-workspace export to Markdown and CSV that our own importer reads back.
-- **Deleting:** an owner deletes the workspace at the bottom of **Billing**, after typing its name. Everyone loses it at once; it's purged after 30 days, and is designed to leave our backups within about 35 days more. Copies already sent by email or Slack, or kept on people's devices, aren't covered. Each person can delete their own account under **This device**; it asks for a new sign-in code first unless they signed in within the last 10 minutes.
+- **Deleting:** an owner deletes the workspace at the bottom of **Billing**, after typing its name. Everyone loses it at once. It's purged about 30 days later (longer while billing is settled), and backups holding it expire within about 35 days after that. Copies already sent by email or Slack, kept on people's devices, or held by our providers (such as our mail provider) aren't covered. Each person can delete their own account under **This device**; it asks for a new sign-in code first unless they signed in within the last 10 minutes.
 
 ## Who to talk to
 
