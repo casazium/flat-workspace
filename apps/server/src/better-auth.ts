@@ -6,7 +6,7 @@ import type pg from "pg";
 import { hasAccount, pendingRedemption } from "./accounts.ts";
 import { cookieValue } from "./cookies.ts";
 import type { GoogleConfig } from "./config.ts";
-import { CODE_LIFE_MINUTES, codeCipher, codeLimits, type CodeLimits } from "./codes.ts";
+import { clientKey, CODE_LIFE_MINUTES, codeCipher, codeLimits, type CodeLimits } from "./codes.ts";
 import { signInCode, type Transport } from "./mail.ts";
 
 /**
@@ -54,6 +54,9 @@ export function authOptions(settings: AuthSettings) {
   const codes = settings.codes ?? codeLimits(pool, secret);
   const pending = (ctx: { headers?: Headers | undefined; request?: Request | undefined } | null | undefined) =>
     pendingRedemption(pool, cookieValue((ctx?.headers ?? ctx?.request?.headers)?.get("cookie") ?? undefined, inviteCookieName(production)));
+  /** The client a request came from, as app.ts counts it; app.ts has already refused a missing or malformed address. */
+  const clientOf = (ctx: { headers?: Headers | undefined; request?: Request | undefined } | null | undefined) =>
+    clientKey((ctx?.headers ?? ctx?.request?.headers)?.get(ipHeader)?.trim() || "local");
   return {
     appName: "flat-workspace",
     baseURL: publicUrl,
@@ -152,8 +155,13 @@ export function authOptions(settings: AuthSettings) {
           }
           // Over the hourly mails, a code sent again isn't mailed: the inbox has it already.
           const within = await codes.mail(email, otp);
-          if (!(await hasAccount(pool, email)) && (await pending(ctx)) === null) return;
-          if (within) void mail.send(signInCode(email, otp, minutes)).catch(onMailError);
+          const account = await hasAccount(pool, email);
+          const invited = (await pending(ctx)) !== null;
+          if (!account && !invited) return;
+          // While an invite is redeemed, addresses are counted per client (decision 0112): an account's as well, so which
+          // take a place says nothing, but only one without an account goes unmailed once the places are taken.
+          const allowed = invited ? await codes.invitee(email, clientOf(ctx), account) : true;
+          if (within && allowed) void mail.send(signInCode(email, otp, minutes)).catch(onMailError);
         },
       }),
     ],
