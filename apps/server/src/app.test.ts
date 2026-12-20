@@ -1,4 +1,5 @@
 import { testDatabase } from "@workspace/db/testing";
+import { TERMS_VERSION } from "@workspace/schema/terms";
 import { DEV_SECRET, verifyToken } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -55,7 +56,7 @@ async function signedIn(role: "owner" | "member" | "guest" = "member", name = "G
   expect((await call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })).statusCode).toBe(200);
   const code = /is (\d{8})/.exec(mail.sent.filter((m) => m.to === email).at(-1)!.text)![1]!;
   expect((await call("POST", "/api/auth/sign-in/email-otp", { email, otp: code })).statusCode).toBe(200);
-  expect((await call("POST", "/api/invites/redeem", { name })).statusCode).toBe(200);
+  expect((await call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name })).statusCode).toBe(200);
   const userId = (await pool.query<{ id: string }>(`SELECT id FROM auth."user" WHERE email = $1`, [email])).rows[0]!.id;
   return { call, userId };
 }
@@ -101,7 +102,7 @@ describe("positive", () => {
     const me = await signedIn("member", "Two places");
     const { secret } = await createInvite(pool, "w_other", { role: "owner" });
     expect((await me.call("POST", "/api/invites/start", { invite: secret })).statusCode).toBe(200);
-    expect((await me.call("POST", "/api/invites/redeem", {})).statusCode).toBe(200);
+    expect((await me.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION })).statusCode).toBe(200);
     for (const workspace of ["w_studio", "w_other"]) expect((await token(me.call, workspace)).statusCode).toBe(200);
   });
 });

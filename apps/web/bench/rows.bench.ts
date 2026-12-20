@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { test, type Page } from "@playwright/test";
 import pg from "pg";
-import { newContext, newEmail, signInWithCode } from "../e2e/helpers.ts";
+import { newContext, newEmail, signInWithCode, join } from "../e2e/helpers.ts";
 import { E2E_DATABASE_URL } from "../e2e/stack.ts";
 
 /**
@@ -78,7 +78,7 @@ test("10,000 pages on the real stack", async ({ browser, browserName }, info) =>
     // 1. Joining, until the sidebar lists every page: the account, PowerSync's first sync of 10,000 rows into the
     //    device's SQLite, and the sidebar drawn from it.
     let t = Date.now();
-    await page.getByRole("button", { name: "Join" }).click();
+    await join(page);
     await links(page, PAGES);
     run["join to 10,000 pages listed"] = Date.now() - t;
 

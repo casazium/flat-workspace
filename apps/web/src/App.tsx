@@ -1,6 +1,7 @@
 import { LinkPage, type LinkServices } from "./links/LinkPage.tsx";
 import { LINK_PATH, tokenOfPath } from "./links/token.ts";
 import { PricingPage } from "./pricing/PricingPage.tsx";
+import { isLegalPath, LegalLinks, LegalPage } from "./legal/LegalPage.tsx";
 import type { Api } from "./workspace/api.ts";
 import type { LocalServices } from "./offline/local.ts";
 import type { RowService } from "./rows/store.ts";
@@ -27,12 +28,13 @@ export type AppProps = {
 /**
  * Routes: the workspace at "/" and "/p/<id>" (with "?w=<workspace>" in links from emails), invite links at
  * "/invite#<secret>" (and "/invite?resume" back from Google), the public pricing calculator at "/pricing"
- * (docs/design/partner-demo.md), a read-only link's page at "/s/<token>" (M2 PR 12c), and the OAuth consent screen at
+ * (docs/design/partner-demo.md), the beta terms at "/terms" and privacy notice at "/privacy" (decision 0107), a read-only link's page at "/s/<token>" (M2 PR 12c), and the OAuth consent screen at
  * "/oauth/authorize" (and "/oauth/authorize?resume" back from Google; M6 PR 4a). Services are
  * made on first use, so the pricing page never opens a socket and a link's page never opens the workspace's rows.
  */
 export function App({ path, search, hash = "", navigate = () => {}, services, links }: AppProps) {
   if (path === "/pricing") return <PricingPage search={search} />;
+  if (isLegalPath(path)) return <LegalPage path={path} />;
   if (path.startsWith(LINK_PATH) && links !== undefined) {
     const token = tokenOfPath(path);
     if (token !== null) return <LinkPage key={token} token={token} {...links()} />;
@@ -63,6 +65,7 @@ export function App({ path, search, hash = "", navigate = () => {}, services, li
       <p>
         <a href="/">Go to the workspace</a> or <a href="/pricing">see the pricing calculator</a>
       </p>
+      <LegalLinks />
     </main>
   );
 }

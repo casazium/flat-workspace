@@ -1,4 +1,5 @@
 import { loadPageAccess } from "@workspace/db/access";
+import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { decodeDoc, yDocToDoc } from "@workspace/editor";
 import { inlineHost } from "@workspace/import/testing/host";
@@ -87,7 +88,7 @@ async function signedIn(role: "owner" | "admin" | "member" | "guest", workspace:
   expect((await call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })).statusCode).toBe(200);
   const code = /is (\d{8})/.exec(mail.sent.filter((m) => m.to === email).at(-1)!.text)![1]!;
   expect((await call("POST", "/api/auth/sign-in/email-otp", { email, otp: code })).statusCode).toBe(200);
-  expect((await call("POST", "/api/invites/redeem", { name: `Importer ${n}` })).statusCode).toBe(200);
+  expect((await call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: `Importer ${n}` })).statusCode).toBe(200);
   const userId = (await pool.query<{ id: string }>(`SELECT id FROM auth."user" WHERE email = $1`, [email])).rows[0]!.id;
   if (role === "guest") await pool.query("UPDATE app.workspace_member SET role = 'guest' WHERE workspace_id = $1 AND user_id = $2", [workspace, userId]);
   return { call, userId, workspace };

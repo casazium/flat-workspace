@@ -1,4 +1,5 @@
 import { MAX_WORKSPACES_PER_USER } from "@workspace/access";
+import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { AUDIENCE, DEV_POWERSYNC_SECRET, DEV_SECRET, POWERSYNC_AUDIENCE, verifyToken } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
@@ -9,6 +10,7 @@ import { buildApp, WORKSPACE_HEADER } from "./app.ts";
 import { createInvite, revokeInvite } from "./invites.ts";
 import { ensureWorkspaceOn } from "./plans/testing.ts";
 import { INVITE_COOKIE } from "./better-auth.ts";
+import { TERMS_CHANGED, TERMS_REQUIRED } from "./terms.ts";
 import { memoryTransport, type Message } from "./mail.ts";
 import { hashSecret, newSecret } from "./secrets.ts";
 
@@ -77,7 +79,7 @@ async function inviteSecret(workspace = "w_one", role: "owner" | "admin" | "memb
 async function join(browser: Browser, email: string, invite: string, name: string | null = "Ada"): Promise<LightMyRequestResponse> {
   expect((await browser.call("POST", "/api/invites/start", { invite })).statusCode).toBe(200);
   await signIn(browser, email);
-  return browser.call("POST", "/api/invites/redeem", name === null ? {} : { name });
+  return browser.call("POST", "/api/invites/redeem", name === null ? { terms: TERMS_VERSION } : { terms: TERMS_VERSION, name });
 }
 
 async function signIn(browser: Browser, email: string): Promise<LightMyRequestResponse> {
@@ -116,7 +118,37 @@ async function guestWorkspace(id: string): Promise<{ owner: Browser; shared: str
   return { owner, shared };
 }
 
+/** Signs in by invite without joining, so a test can try the join itself. */
+async function signedInByInvite(email: string, workspace = "w_one"): Promise<Browser> {
+  const browser = new Browser();
+  const { secret } = await inviteSecret(workspace, "member");
+  expect((await browser.call("POST", "/api/invites/start", { invite: secret })).statusCode).toBe(200);
+  await signIn(browser, email);
+  return browser;
+}
+const acceptedVersions = async (email: string) =>
+  (await pool.query<{ version: string }>(`SELECT t.version FROM meta.terms_acceptance t JOIN auth."user" u ON u.id = t.user_id WHERE u.email = $1 ORDER BY t.version`, [email])).rows.map((r) => r.version);
+
 describe("positive", () => {
+  it("records the beta terms accepted when joining, and says so on the account (decision 0107)", async () => {
+    const email = nextEmail();
+    const browser = await signedInByInvite(email);
+    expect((await browser.call("GET", "/api/account")).json()).toMatchObject({ termsAccepted: false });
+    expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: "Terry" })).statusCode).toBe(200);
+    expect(await acceptedVersions(email)).toEqual([TERMS_VERSION]);
+    expect((await browser.call("GET", "/api/account")).json()).toMatchObject({ termsAccepted: true });
+  });
+
+  it("lets a member accept the terms in force on their own, and joins later without sending them again", async () => {
+    const email = nextEmail();
+    const browser = await signedInByInvite(email);
+    const accepted = await browser.call("POST", "/api/terms/accept", { version: TERMS_VERSION });
+    expect(accepted.statusCode).toBe(200);
+    expect(accepted.json()).toEqual({ accepted: TERMS_VERSION });
+    expect((await browser.call("POST", "/api/invites/redeem", { name: "Tess" })).statusCode).toBe(200);
+    expect(await acceptedVersions(email)).toEqual([TERMS_VERSION]);
+  });
+
   it("joins a workspace by invite: code by mail, an account, the role, and the name others see", async () => {
     const browser = new Browser();
     const email = nextEmail();
@@ -127,7 +159,7 @@ describe("positive", () => {
     await signIn(browser, email);
     expect(codesFor(email)).toHaveLength(1);
     expect(codesFor(email)[0]!.subject).toMatch(/^Your Decklepad sign-in code: \d{8}$/);
-    const joined = await browser.call("POST", "/api/invites/redeem", { name: "  Ada Lovelace " });
+    const joined = await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: "  Ada Lovelace " });
     expect(joined.json()).toEqual({ workspace: { id: "w_one", name: "One" }, role: "owner" });
     expect(browser.jar.has(INVITE_COOKIE)).toBe(false);
     const me = (await browser.call("GET", "/api/account")).json<{ user: { id: string; email: string; name: string }; workspaces: unknown[] }>();
@@ -228,6 +260,31 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("refuses a join without the beta terms accepted, and makes no membership (decision 0107)", async () => {
+    const email = nextEmail();
+    const browser = await signedInByInvite(email);
+    const refused = await browser.call("POST", "/api/invites/redeem", { name: "Nora" });
+    expect(refused.statusCode).toBe(428);
+    expect(refused.json()).toEqual({ error: TERMS_REQUIRED });
+    expect((await browser.call("GET", "/api/account")).json()).toMatchObject({ workspaces: [], termsAccepted: false });
+    expect(await acceptedVersions(email)).toEqual([]);
+  });
+
+  it("refuses an earlier or malformed version of the terms, at the join and on their own", async () => {
+    const email = nextEmail();
+    const browser = await signedInByInvite(email);
+    const old = await browser.call("POST", "/api/invites/redeem", { terms: "2000-01-01", name: "Otto" });
+    expect(old.statusCode).toBe(409);
+    expect(old.json()).toEqual({ error: TERMS_CHANGED });
+    expect((await browser.call("POST", "/api/terms/accept", { version: "2000-01-01" })).statusCode).toBe(409);
+    for (const version of ["yesterday!", "2026-02-30"]) expect((await browser.call("POST", "/api/terms/accept", { version })).statusCode).toBe(400);
+    for (const body of [{}, { version: TERMS_VERSION, extra: 1 }, { version: 20261220 }]) expect((await browser.call("POST", "/api/terms/accept", body)).statusCode).toBe(400);
+    expect(await acceptedVersions(email)).toEqual([]);
+  });
+
+  it("refuses to record terms for someone who isn't signed in", async () => {
+    expect((await new Browser().call("POST", "/api/terms/accept", { version: TERMS_VERSION })).statusCode).toBe(401);
+  });
   it("mails nothing to an address with no account and no invite, and answers exactly as for one with an account", async () => {
     const known = nextEmail();
     await join(new Browser(), known, (await inviteSecret()).secret);
@@ -325,7 +382,7 @@ describe("negative", () => {
     expect((await stranger.call("GET", "/api/account")).statusCode).toBe(401);
     expect((await stranger.call("POST", "/api/session/token", undefined, ws("w_one"))).statusCode).toBe(401);
     expect((await stranger.call("POST", "/api/invites", { role: "member" }, ws("w_one"))).statusCode).toBe(401);
-    expect((await stranger.call("POST", "/api/invites/redeem", { name: "X" })).statusCode).toBe(401);
+    expect((await stranger.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: "X" })).statusCode).toBe(401);
     const browser = new Browser();
     await join(browser, nextEmail(), (await inviteSecret("w_one")).secret);
     for (const workspace of ["w_two", "w_missing"]) {
@@ -369,19 +426,19 @@ describe("negative", () => {
     const browser = new Browser();
     const email = nextEmail();
     await join(browser, email, (await inviteSecret()).secret);
-    expect((await browser.call("POST", "/api/invites/redeem", {})).statusCode).toBe(403);
+    expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION })).statusCode).toBe(403);
     const invite = await inviteSecret("w_two");
     await browser.call("POST", "/api/invites/start", { invite: invite.secret });
     await revokeInvite(pool, invite.id);
-    expect((await browser.call("POST", "/api/invites/redeem", {})).json()).toEqual({ error: "this invite has expired or was already used; open the invite link again" });
+    expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION })).json()).toEqual({ error: "this invite has expired or was already used; open the invite link again" });
   });
 
   it("asks for a name the first time, and refuses one that isn't visible text", async () => {
     const browser = new Browser();
     const invite = (await inviteSecret()).secret;
     expect((await join(browser, nextEmail(), invite, null)).json()).toEqual({ error: "choose the name others will see" });
-    for (const name of ["   ", "Ada\u0007"]) expect((await browser.call("POST", "/api/invites/redeem", { name })).statusCode).toBe(400);
-    expect((await browser.call("POST", "/api/invites/redeem", { name: "Ada" })).statusCode).toBe(200);
+    for (const name of ["   ", "Ada\u0007"]) expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name })).statusCode).toBe(400);
+    expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: "Ada" })).statusCode).toBe(200);
   });
 
   it(`limits code requests to ${REQUESTS_PER_ADDRESS} an hour per address in all, whether or not it has an account`, async () => {
@@ -428,6 +485,34 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("keeps the first date when the terms are accepted again, at the join or on their own", async () => {
+    const email = nextEmail();
+    const browser = await signedInByInvite(email);
+    expect((await browser.call("POST", "/api/terms/accept", { version: TERMS_VERSION })).statusCode).toBe(200);
+    await pool.query(`UPDATE meta.terms_acceptance t SET accepted_at = '2026-01-01T00:00:00Z' FROM auth."user" u WHERE u.id = t.user_id AND u.email = $1`, [email]);
+    expect((await browser.call("POST", "/api/terms/accept", { version: TERMS_VERSION })).statusCode).toBe(200);
+    expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: "Eve" })).statusCode).toBe(200);
+    const rows = await pool.query<{ at: Date }>(`SELECT t.accepted_at AS at FROM meta.terms_acceptance t JOIN auth."user" u ON u.id = t.user_id WHERE u.email = $1`, [email]);
+    expect(rows.rows.map((r) => r.at.toISOString())).toEqual(["2026-01-01T00:00:00.000Z"]);
+  });
+
+  it("records an acceptance sent with a join even when the join itself fails, and the next try needs no terms", async () => {
+    const email = nextEmail();
+    const browser = await signedInByInvite(email);
+    // No name yet, so the join is refused after the terms are recorded.
+    expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION })).statusCode).toBe(400);
+    expect(await acceptedVersions(email)).toEqual([TERMS_VERSION]);
+    expect((await browser.call("POST", "/api/invites/redeem", { name: "Ian" })).statusCode).toBe(200);
+  });
+
+  it("deletes an account's acceptances with the account", async () => {
+    const email = nextEmail();
+    const browser = await signedInByInvite(email);
+    expect((await browser.call("POST", "/api/terms/accept", { version: TERMS_VERSION })).statusCode).toBe(200);
+    await pool.query(`DELETE FROM auth."user" WHERE email = $1`, [email]);
+    expect(await acceptedVersions(email)).toEqual([]);
+    expect((await pool.query(`SELECT 1 FROM meta.terms_acceptance t LEFT JOIN auth."user" u ON u.id = t.user_id WHERE u.id IS NULL`)).rowCount).toBe(0);
+  });
   it("never extends a session, however late it's used: it ends 7 days after sign-in (M7 PR 6)", async () => {
     const browser = new Browser();
     const email = nextEmail("expiry");
@@ -510,10 +595,10 @@ describe("edge cases", () => {
     const again = await inviteSecret("w_one", "member", { maxUses: 1 });
     await browser.call("POST", "/api/invites/start", { invite: again.secret });
     const cookie = browser.jar.get(INVITE_COOKIE);
-    expect((await browser.call("POST", "/api/invites/redeem", {})).json()).toMatchObject({ role: "admin" });
+    expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION })).json()).toMatchObject({ role: "admin" });
     expect((await pool.query("SELECT uses FROM app.invite WHERE id = $1", [again.id])).rows[0].uses).toBe(0);
     browser.jar.set(INVITE_COOKIE, cookie!);
-    expect((await browser.call("POST", "/api/invites/redeem", {})).statusCode).toBe(403);
+    expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION })).statusCode).toBe(403);
   });
 
   it("lets only as many redeem as an invite has uses, even when more started", async () => {
@@ -523,7 +608,7 @@ describe("edge cases", () => {
       await browser.call("POST", "/api/invites/start", { invite: invite.secret });
       await signIn(browser, email);
     }
-    const results = await Promise.all([a.call("POST", "/api/invites/redeem", { name: "A" }), b.call("POST", "/api/invites/redeem", { name: "B" })]);
+    const results = await Promise.all([a.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: "A" }), b.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: "B" })]);
     expect(results.map((r) => r.statusCode).sort()).toEqual([200, 403]);
   });
 
@@ -562,7 +647,7 @@ describe("edge cases", () => {
     expect((await browser.call("POST", "/api/session/token", undefined, ws("w_three"))).statusCode).toBe(404);
     // Still signed in: open the new invite, then redeem.
     await browser.call("POST", "/api/invites/start", { invite: (await inviteSecret("w_three", "member")).secret });
-    expect((await browser.call("POST", "/api/invites/redeem", {})).json()).toMatchObject({ role: "member" });
+    expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION })).json()).toMatchObject({ role: "member" });
     expect((await browser.call("POST", "/api/session/token", undefined, ws("w_three"))).statusCode).toBe(200);
   });
 
@@ -577,13 +662,13 @@ describe("edge cases", () => {
     expect((await pool.query("SELECT level FROM app.page_share WHERE user_id = $1", [id])).rows).toEqual([{ level: "edit" }]);
     // Invited back as a guest: the share was kept, so its pages come back, at its level, in the same transaction.
     await guest.call("POST", "/api/invites/start", { invite: (await inviteSecret("w_return", "guest")).secret });
-    expect((await guest.call("POST", "/api/invites/redeem", {})).statusCode).toBe(200);
+    expect((await guest.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION })).statusCode).toBe(200);
     expect(await guestPages(id)).toEqual(["Inside", "Shared"]);
     expect((await pool.query("SELECT DISTINCT level FROM app.guest_page WHERE user_id = $1", [id])).rows).toEqual([{ level: "edit" }]);
     // Removed again and invited back as a member: members see pages through their role, so no guest rows.
     expect(await upload(owner, "DELETE", "workspace_member", `${id}:w_return`)).toBe("applied");
     await guest.call("POST", "/api/invites/start", { invite: (await inviteSecret("w_return", "member")).secret });
-    expect((await guest.call("POST", "/api/invites/redeem", {})).json()).toMatchObject({ role: "member" });
+    expect((await guest.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION })).json()).toMatchObject({ role: "member" });
     expect(await guestPages(id)).toEqual([]);
     expect((await guest.call("POST", "/api/session/token", undefined, ws("w_return"))).statusCode).toBe(200);
   });
@@ -607,7 +692,7 @@ describe("edge cases", () => {
       [MAX_WORKSPACES_PER_USER, id],
     );
     await browser.call("POST", "/api/invites/start", { invite: (await inviteSecret("w_two")).secret });
-    expect((await browser.call("POST", "/api/invites/redeem", {})).statusCode).toBe(409);
+    expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION })).statusCode).toBe(409);
     await pool.query("DELETE FROM app.workspace WHERE id LIKE 'w_cap_%'");
   });
 
@@ -635,6 +720,6 @@ describe("edge cases", () => {
     await expect(redeem(pool, browser.jar.get(INVITE_COOKIE), id, "x".repeat(101))).rejects.toThrow(RangeError);
     await expect(redeem(pool, browser.jar.get(INVITE_COOKIE), id)).rejects.toThrow("choose the name");
     expect((await pool.query("SELECT uses FROM app.invite WHERE id = $1", [invite.id])).rows[0].uses).toBe(0);
-    expect((await browser.call("POST", "/api/invites/redeem", { name: "Ada" })).statusCode).toBe(200);
+    expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: "Ada" })).statusCode).toBe(200);
   });
 });

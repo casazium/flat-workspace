@@ -1,4 +1,5 @@
 import { testDatabase } from "@workspace/db/testing";
+import { TERMS_VERSION } from "@workspace/schema/terms";
 import { DEV_SECRET } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -43,7 +44,7 @@ async function signedIn(role: "owner" | "member" | "guest"): Promise<Person> {
   await raw("/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" });
   const code = /is (\d{8})/.exec(mail.sent.filter((m) => m.to === email).at(-1)!.text)![1]!;
   await raw("/api/auth/sign-in/email-otp", { email, otp: code });
-  expect((await raw("/api/invites/redeem", { name: `Previewer ${n}` })).statusCode).toBe(200);
+  expect((await raw("/api/invites/redeem", { terms: TERMS_VERSION, name: `Previewer ${n}` })).statusCode).toBe(200);
   const id = (await pool.query<{ id: string }>(`SELECT id FROM auth."user" WHERE email = $1`, [email])).rows[0]!.id;
   return { ask: (body, at = app) => raw("/api/link-preview", body, { "x-workspace-id": WS }, at), id };
 }

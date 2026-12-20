@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, editor, needsAnotherLoad, networkSwitch, newWorkspace, saved, signIn, type, openSidebar } from "./helpers.ts";
+import { closeContexts, editor, needsAnotherLoad, networkSwitch, newWorkspace, saved, signIn, type, openSidebar, join } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, shareWithGus } from "./sharing.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
@@ -69,7 +69,7 @@ test.describe("positive", () => {
     await rename(a.page, "Studio plan");
     await expect(sidebar(a.page).getByRole("link", { name: "Studio plan" })).toBeVisible();
     await a.page.goto(second.invite);
-    await a.page.getByRole("button", { name: "Join" }).click();
+    await join(a.page);
     const switcher = sidebar(a.page).getByRole("combobox", { name: "Workspace" });
     await expect(switcher).toHaveValue(second.workspaceId);
     await expect(sidebar(a.page).getByRole("link", { name: "Studio plan" })).toHaveCount(0);

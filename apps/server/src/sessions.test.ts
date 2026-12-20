@@ -1,4 +1,5 @@
 import { ACCESS_CHANNEL, notifyAccess, parseNotice, type AccessNotice } from "@workspace/db";
+import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { DEV_SECRET, verifyToken } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
@@ -84,7 +85,7 @@ async function person(browser = new Browser()): Promise<{ browser: Browser; emai
   const invite = await createInvite(pool, "w_s", { role: "member" });
   expect((await browser.call("POST", "/api/invites/start", { invite: invite.secret })).statusCode).toBe(200);
   await signIn(browser, email);
-  expect((await browser.call("POST", "/api/invites/redeem", { name: "Sam" })).statusCode).toBe(200);
+  expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: "Sam" })).statusCode).toBe(200);
   const id = (await browser.call("GET", "/api/account")).json<{ user: { id: string } }>().user.id;
   return { browser, email, id };
 }

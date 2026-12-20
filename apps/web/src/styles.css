@@ -620,3 +620,12 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
   /* Beside chat, the page keeps its width for text rather than for margins. */
   .workspace.with-chat .main { padding-left: 20px; padding-right: 20px; }
 }
+
+/* The beta terms and privacy notice (decision 0107). */
+.legal h2 { margin-top: 32px; }
+.legal .table-scroll { overflow-x: auto; }
+.legal table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+.legal th, .legal td { text-align: left; vertical-align: top; padding: 6px 10px; border-bottom: 1px solid var(--line, #ddd); }
+.legal-links { margin-top: 24px; font-size: 13px; }
+.agree { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0; }
+.agree input { margin-top: 4px; flex: none; }

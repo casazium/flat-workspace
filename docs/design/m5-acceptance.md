@@ -30,7 +30,7 @@ Each acceptance item from [the M5 plan](m5-comments.md), with the tests that sho
 Shown against a stand-in for Slack that answers as its documentation says. **The real Slack is still to be checked by hand** once the app is registered: [sign-in.md](../../deploy/sign-in.md#slack) has the steps.
 
 - `apps/web/e2e/slack.spec.ts:43` an owner connects; a mention left unread reaches its person once; its link opens the page; they turn it off and get email alone; `:102` removed from Slack, it says so and is connected again; disconnected, the choice goes from everyone's inbox.
-- **Who connects:** `apps/server/src/slack/routes.test.ts:124` owners and admins only; `:135` Slack's answer is believed only from the person who asked; `:152` and not once they've stopped being an admin.
+- **Who connects:** `apps/server/src/slack/routes.test.ts:125` owners and admins only; `:136` Slack's answer is believed only from the person who asked; `:153` and not once they've stopped being an admin.
 - **The token:** `apps/server/src/slack/install.test.ts:38` kept encrypted; `:69` opens with no other key and for no other workspace; `packages/db/src/slack.test.ts:54` in no synced table.
 - **Words stay words:** `packages/notify/src/slack.test.ts:53` nothing written can ping a channel, hide a link or format the message.
 - **When Slack says no:** `apps/server/src/slack/messages.test.ts:160` a dead token is used no more; `:202` told to slow down, that workspace waits and the others go on; `:149` someone who isn't in that Slack is passed over.
@@ -39,7 +39,7 @@ Shown against a stand-in for Slack that answers as its documentation says. **The
 
 - `apps/web/e2e/history.spec.ts:41` a member restores an old version while another has the page open, and undoes it; `:107` a comment finds its text again.
 - **No edit left out, nothing lost by restoring:** `apps/sync/src/history.test.ts:108` what was left alone is kept before later edits replace it; `:174` the page as it was is kept with the change.
-- **Only people who can edit:** `history.spec.ts:89` a guest who views or comments has none, in the app or from the server; `apps/server/src/history.test.ts:176` nor anyone else.
+- **Only people who can edit:** `history.spec.ts:89` a guest who views or comments has none, in the app or from the server; `apps/server/src/history.test.ts:177` nor anyone else.
 - **Expiring:** `apps/sync/src/history.test.ts:337` versions last the days they're told.
 
 ## Speed

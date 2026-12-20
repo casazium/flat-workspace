@@ -1,4 +1,5 @@
 import { testDatabase } from "@workspace/db/testing";
+import { TERMS_VERSION } from "@workspace/schema/terms";
 import { replaceBody, yDocToDoc } from "@workspace/editor";
 import { memberAccess } from "@workspace/sync/access";
 import { PageSocket } from "@workspace/sync/client";
@@ -63,7 +64,7 @@ async function signedIn(role: "owner" | "member" | "guest", workspace: string): 
   expect((await call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })).statusCode).toBe(200);
   const code = /is (\d{8})/.exec(mail.sent.filter((m) => m.to === email).at(-1)!.text)![1]!;
   expect((await call("POST", "/api/auth/sign-in/email-otp", { email, otp: code })).statusCode).toBe(200);
-  expect((await call("POST", "/api/invites/redeem", { name: `Person ${n}` })).statusCode).toBe(200);
+  expect((await call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: `Person ${n}` })).statusCode).toBe(200);
   const id = (await pool.query<{ id: string }>(`SELECT id FROM auth."user" WHERE email = $1`, [email])).rows[0]!.id;
   return { call, id, name: `Person ${n}` };
 }
