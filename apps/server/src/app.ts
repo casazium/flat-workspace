@@ -43,6 +43,7 @@ import { registerStripeWebhook } from "./stripe/webhook.ts";
 import { registerMcp } from "./mcp/route.ts";
 import { ConsentRefusal, registerOAuth } from "./oauth/route.ts";
 import { registerSecurityTxt } from "./security-txt.ts";
+import { acceptTerms, hasAcceptedTerms, requireTerms, TermsError } from "./terms.ts";
 import type { MetadataClients } from "./oauth/clients.ts";
 import { TokenRefusal } from "./tokens/tokens.ts";
 import { registerChat, type ChatDeps } from "./ai/chat.ts";
@@ -204,6 +205,7 @@ export function buildApp({
     if (error instanceof BadRequest) return reply.status(400).send({ error: error.message });
     if (error instanceof InviteError) return reply.status(403).send({ error: error.message });
     if (error instanceof AccountError) return reply.status(error.status).send({ error: error.message });
+    if (error instanceof TermsError) return reply.status(error.status).send({ error: error.message });
     // Our own refusals say what they mean, a 503 included; only unexpected errors become "internal error".
     if (error instanceof HttpError) return reply.status(error.statusCode).send({ error: error.message });
     if (error instanceof AttachmentError) return reply.status(error.status).send({ error: error.message });
@@ -351,17 +353,21 @@ export function buildApp({
     },
   );
 
-  /** Step 2: the signed-in account joins the workspace. The name others see is required the first time. */
-  app.post<{ Body: { name?: string } }>(
+  /**
+   * Step 2: the signed-in account joins the workspace. The name others see is required the first time, and so is
+   * accepting the beta terms in force (`terms`, its version; decision 0107).
+   */
+  app.post<{ Body: { name?: string; terms?: string } }>(
     "/api/invites/redeem",
     {
       preValidation: async (request) => {
         request.body ??= {};
       },
-      schema: { body: { type: "object", additionalProperties: false, properties: { name: text(200, 1) } } },
+      schema: { body: { type: "object", additionalProperties: false, properties: { name: text(200, 1), terms: text(10, 10) } } },
     },
     async (request, reply) => {
       const me = await accountOf(request);
+      await requireTerms(pool, me.id, request.body.terms);
       const joined = await redeem(pool, cookieOf(request.headers.cookie, INVITE_COOKIE), me.id, request.body.name);
       reply.header("set-cookie", inviteCookie("", 0));
       return joined;
@@ -380,8 +386,18 @@ export function buildApp({
 
   app.get("/api/account", async (request) => {
     const me = await accountOf(request);
-    return account(pool, me.id, me.email);
+    return { ...(await account(pool, me.id, me.email)), termsAccepted: await hasAcceptedTerms(pool, me.id) };
   });
+
+  /** The signed-in account accepts the beta terms in force, by their version (decision 0107). */
+  app.post<{ Body: { version: string } }>(
+    "/api/terms/accept",
+    { schema: { body: { type: "object", additionalProperties: false, required: ["version"], properties: { version: text(10, 10) } } } },
+    async (request) => {
+      const me = await accountOf(request);
+      return { accepted: await acceptTerms(pool, me.id, request.body.version) };
+    },
+  );
 
   /** A new invite to the workspace in the header, by an owner or admin; only owners may invite owners. */
   app.post<{ Body: { role: Role; days?: number; uses?: number } }>(

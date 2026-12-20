@@ -112,10 +112,22 @@ export async function signIn(
   await page.goto(invite);
   await signInWithCode(page, email);
   await page.getByLabel("Your name").fill(name);
-  await page.getByRole("button", { name: "Join" }).click();
+  await join(page);
   // On a phone the list is a drawer, closed on a page: there it need only be attached.
   await page.getByRole("navigation", { name: "Pages" }).waitFor({ state: phone() ? "attached" : "visible" });
   return { context, page, email };
+}
+
+/**
+ * Presses Join on an invite's confirm step, first agreeing to the beta terms when the account hasn't yet (decision 0107).
+ * The box and the button render together, so once the button shows, the box is there if it's asked for.
+ */
+export async function join(page: Page): Promise<void> {
+  const button = page.getByRole("button", { name: "Join" });
+  await button.waitFor();
+  const agree = page.getByLabel(/I agree to the/);
+  if ((await agree.count()) > 0) await agree.check();
+  await button.click();
 }
 
 /** Whether the test runs in WebKit, at a desktop's size or a phone's. */

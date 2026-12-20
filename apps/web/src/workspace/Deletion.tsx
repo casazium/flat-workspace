@@ -6,7 +6,7 @@ import { ApiError, type AccountDeletion } from "./api.ts";
  * decision 0092). Both need the network, and both say what happens and what stays in backups before anything goes.
  */
 
-/** What backups keep after a deletion, as the privacy page says. */
+/** What backups keep after a deletion, as the privacy notice at /privacy says (decision 0107). */
 export const BACKUP_TEXT = "Backups keep deleted data for up to 35 days, then it's gone from them too.";
 
 const message = (e: unknown) => ((e as { status?: number }).status === 0 ? "That needs a connection. Try again once you're online." : `That didn't work: ${(e as Error).message}`);

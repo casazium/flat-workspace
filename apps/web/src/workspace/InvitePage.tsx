@@ -1,6 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ApiError, type Account, type Api, type Joined } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
+import { TERMS_VERSION } from "@workspace/schema/terms";
+import { TermsCheckbox } from "../legal/TermsCheckbox.tsx";
 
 /**
  * Joining by invite link: /invite#<secret> (M2 PR 5b; docs/design/m2-sync.md, "Accounts and tokens"). The secret stays
@@ -38,6 +40,9 @@ export function inviteProblem(error: unknown): string {
   return (error as Error).message;
 }
 
+/** The server's 428: the account hasn't accepted the beta terms in force (decision 0107). */
+const termsWanted = (e: unknown) => e instanceof ApiError && e.status === 428;
+
 /** Said when the invite's joining window has closed: open the link again for a new one. */
 export const WINDOW_CLOSED = "This invite has run out in this browser, so no code would be sent. Open the invite link again, then ask for a code.";
 
@@ -60,6 +65,7 @@ export function InvitePage({ api, secret, onJoined, resume = false, returned = n
   const [name, setName] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [agreed, setAgreed] = useState(false);
 
   // The signed-in account, if any, decides what comes next.
   async function next(invite: Joined, justSignedIn: boolean): Promise<Step | null> {
@@ -70,16 +76,23 @@ export function InvitePage({ api, secret, onJoined, resume = false, returned = n
       if (e instanceof ApiError && e.status === 401) return { kind: "sign-in", invite };
       throw e;
     }
-    // Someone who has just proved their address and already has a name has nothing left to choose.
-    if (justSignedIn && account.user.name !== null) {
-      await join(undefined);
+    // Someone who has just proved their address, already has a name and has accepted the terms in force has nothing
+    // left to choose (decision 0107).
+    if (justSignedIn && account.user.name !== null && account.termsAccepted !== false) {
+      try {
+        await join(undefined);
+      } catch (e) {
+        // The server wants the terms after all (a new version since the account was read): ask for them.
+        if (!termsWanted(e)) throw e;
+        return { kind: "confirm", invite, account: { ...account, termsAccepted: false }, switchable: false };
+      }
       return null;
     }
     return { kind: "confirm", invite, account, switchable: !justSignedIn };
   }
 
-  async function join(chosen: string | undefined) {
-    const joined = await api.redeemInvite(chosen);
+  async function join(chosen: string | undefined, terms?: string) {
+    const joined = await api.redeemInvite(chosen, terms);
     onJoined(joined.workspace.id);
   }
 
@@ -140,15 +153,19 @@ export function InvitePage({ api, secret, onJoined, resume = false, returned = n
 
   const { invite, account, switchable } = step;
   const needsName = account.user.name === null;
+  const needsTerms = account.termsAccepted === false;
   async function submit(event: FormEvent) {
     event.preventDefault();
     if (needsName && name.trim() === "") return setError("Enter the name others will see.");
+    if (needsTerms && !agreed) return setError("To join, agree to the beta terms and privacy notice.");
     setBusy(true);
     setError(null);
     try {
-      await join(needsName ? name.trim() : undefined);
+      await join(needsName ? name.trim() : undefined, needsTerms ? TERMS_VERSION : undefined);
     } catch (e) {
-      setError(inviteProblem(e));
+      // Asked for the terms after the account was read: show the box (decision 0107).
+      if (termsWanted(e)) setStep({ kind: "confirm", invite, account: { ...account, termsAccepted: false }, switchable });
+      setError(termsWanted(e) ? "To join, agree to the beta terms and privacy notice." : inviteProblem(e));
       setBusy(false);
     }
   }
@@ -175,6 +192,7 @@ export function InvitePage({ api, secret, onJoined, resume = false, returned = n
             <input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} autoFocus autoComplete="name" />
           </label>
         ) : null}
+        {needsTerms ? <TermsCheckbox checked={agreed} onChange={setAgreed} /> : null}
         <button type="submit" disabled={busy}>
           {busy ? "Joining…" : "Join"}
         </button>

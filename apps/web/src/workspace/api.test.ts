@@ -77,6 +77,19 @@ describe("positive", () => {
     expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")} ${s.init.body ?? ""} ${headers(s)[WORKSPACE_HEADER]}`)).toEqual(["GET /api/slack  w_9", "POST /api/slack/connect {} w_9", "DELETE /api/slack  w_9"]);
   });
 
+  it("sends the terms' version with a join, and accepts the terms on their own (decision 0107)", async () => {
+    const seen: Seen[] = [];
+    const api = server(200, { accepted: "2026-12-20" }, seen);
+    await api.redeemInvite("Ada", "2026-12-20");
+    await api.redeemInvite(undefined, "2026-12-20");
+    expect(await api.acceptTerms("2026-12-20")).toEqual({ accepted: "2026-12-20" });
+    expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")} ${s.init.body ?? ""}`)).toEqual([
+      'POST /api/invites/redeem {"terms":"2026-12-20","name":"Ada"}',
+      'POST /api/invites/redeem {"terms":"2026-12-20"}',
+      'POST /api/terms/accept {"version":"2026-12-20"}',
+    ]);
+  });
+
   it("calls each endpoint with the right method, path and body", async () => {
     const seen: Seen[] = [];
     const api = server(200, { success: true, pages: [], ids: [], page: {}, token: "t", expiresAt: "x", members: [], user: {}, workspaces: [], workspace: {}, role: "member" }, seen);

@@ -1,4 +1,5 @@
 import { testDatabase } from "@workspace/db/testing";
+import { TERMS_VERSION } from "@workspace/schema/terms";
 import { DEV_SECRET } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -110,7 +111,7 @@ async function codeAccount(name = "Ada"): Promise<string> {
   await b.call("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" });
   const code = /is (\d{8})/.exec(mail.sent.filter((m) => m.to === email).at(-1)!.text)![1]!;
   expect((await b.call("POST", "/api/auth/sign-in/email-otp", { email, otp: code })).statusCode).toBe(200);
-  expect((await b.call("POST", "/api/invites/redeem", { name })).statusCode).toBe(200);
+  expect((await b.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name })).statusCode).toBe(200);
   return email;
 }
 const users = async (email: string) => (await pool.query(`SELECT id FROM auth."user" WHERE email = $1`, [email])).rows.length;
@@ -157,7 +158,7 @@ describe("positive", () => {
     expect((await b.call("GET", "/api/invites/pending")).json()).toEqual({ workspace: { id: "w_g", name: "Gee" }, role: "admin" });
     // Google's name and picture aren't used: the name others see is chosen when joining.
     expect((await b.call("GET", "/api/account")).json()).toMatchObject({ user: { email, name: null } });
-    const joined = await b.call("POST", "/api/invites/redeem", { name: "Grace" });
+    const joined = await b.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: "Grace" });
     expect(joined.json()).toEqual({ workspace: { id: "w_g", name: "Gee" }, role: "admin" });
     expect((await b.call("GET", "/api/invites/pending")).statusCode).toBe(403);
     const { rows } = await pool.query(`SELECT name, image FROM auth."user" WHERE email = $1`, [email]);
