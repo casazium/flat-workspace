@@ -7,7 +7,8 @@ const check = (files: Record<string, string>) => checkRuntime(Object.keys(files)
 const manifest = (fields: object) => JSON.stringify({ name: "@workspace/a", ...fields });
 
 describe("positive", () => {
-  it("passes this repository", () => {
+  // Parses every source file in the repository: about a second alone, but past the default 5 on CI's busy runner.
+  it("passes this repository", { timeout: 60_000 }, () => {
     const { root, files } = listRepoFiles();
     expect(files).toContain("apps/server/src/imports/write.ts");
     expect(checkRuntime(files, readerFor(root))).toEqual([]);
