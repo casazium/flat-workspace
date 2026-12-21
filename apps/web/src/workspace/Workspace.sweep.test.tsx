@@ -81,9 +81,13 @@ describe("negative", () => {
     local.markUnsent(theirs("u_2", "p_b"), true);
     open(local);
     await screen.findByText("Alpha");
+    const shown = vi.spyOn(Element.prototype, "scrollIntoView");
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     // Not without asking: the text is nowhere else.
     const ask = await screen.findByRole("alertdialog", { name: "Sign out with unsaved changes" });
+    // Below its button, at the end of the page list: brought into view.
+    expect(shown.mock.contexts).toEqual([ask]);
+    shown.mockRestore();
     expect(ask.textContent).toContain("1 change on this device hasn't reached the server yet. Signing out deletes it.");
     expect(ask.textContent).toContain("Text written on “Alpha” is waiting. Open the page while you're online to send it.");
     expect(left(local)).toEqual([mine("p_a"), theirs("u_2", "p_b")]);

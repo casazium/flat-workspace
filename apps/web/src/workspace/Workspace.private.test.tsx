@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { memoryLocal } from "../offline/testing.ts";
 import type { FakeRows } from "../rows/testing.ts";
@@ -108,11 +108,21 @@ describe("positive", () => {
 
   it("lists a trashed Private page as Private, and puts it back in the Private section on restore", async () => {
     const { rows } = setup();
+    // As newer browsers do, it returns a promise, which mustn't become an effect's cleanup.
+    const shown = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation((() => Promise.resolve()) as unknown as () => void);
     fireEvent.click(await screen.findByRole("button", { name: "Trash" }));
     put(rows.latest(), "p_draft", { scope: "private", title: "Draft", trashed_at: "2026-12-08T00:00:00Z" });
-    const trash = await screen.findByRole("list", { name: "Trash" });
-    await waitFor(() => expect(within(trash).getByRole("listitem").textContent).toBe("DraftPrivateRestore"));
-    fireEvent.click(within(trash).getByRole("button", { name: "Restore" }));
+    await waitFor(() => expect(within(screen.getByRole("list", { name: "Trash" })).getByRole("listitem").textContent).toBe("DraftPrivateRestore"));
+    const trash = screen.getByRole("list", { name: "Trash" });
+    // It opens below its button, at the end of the page list: brought into view as it opens and once its pages are read
+    // (decision 0123), and not again as they change.
+    expect(shown.mock.contexts).toHaveLength(2);
+    expect(shown.mock.contexts[1]).toBe(trash);
+    put(rows.latest(), "p_draft2", { scope: "private", title: "Second", trashed_at: "2026-12-08T00:00:01Z" });
+    await waitFor(() => expect(within(trash).getAllByRole("listitem")).toHaveLength(2));
+    expect(shown).toHaveBeenCalledTimes(2);
+    shown.mockRestore();
+    fireEvent.click(within(within(trash).getByText("Draft").closest("li")!).getByRole("button", { name: "Restore" }));
     await waitFor(() => expect(privateLinks()).toEqual(["Draft"]));
   });
 });

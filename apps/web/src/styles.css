@@ -54,6 +54,11 @@ form label { display: grid; gap: 4px; font-weight: 600; margin-bottom: 12px; }
 form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: transparent; color: inherit; }
 .workspace { display: grid; grid-template-columns: minmax(200px, 260px) 1fr; min-height: 100vh; }
 .sidebar { border-right: 1px solid var(--line); padding: 16px 12px; display: flex; flex-direction: column; gap: 12px; font-size: 14px; }
+/* Beside the page, the list scrolls on its own and stays put, so what its last links open is in view (decision 0123).
+   Narrower, it's a drawer that does the same ("Phones", below). */
+@media (min-width: 721px) {
+  .sidebar { position: sticky; top: 0; box-sizing: border-box; height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
+}
 .sidebar header { display: grid; }
 .sidebar .who { color: var(--muted); font-size: 13px; }
 .sidebar ul { list-style: none; margin: 0; padding: 0 0 0 12px; }
