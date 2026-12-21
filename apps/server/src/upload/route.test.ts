@@ -110,6 +110,18 @@ describe("negative", () => {
     expect(written).toEqual([]);
   });
 
+  it("applies nothing sent for another account, and takes the same changes from their own (decision 0121)", async () => {
+    const [ada, grace] = [await signedIn("member"), await signedIn("member")];
+    const body = { installId: "d1", ops: [newPage("r_theirs")] };
+    const res = await grace.call("POST", "/api/sync/upload", body, { "x-changes-by": ada.userId });
+    expect([res.statusCode, res.json()]).toEqual([401, { error: "these changes were made by another account" }]);
+    expect((await pool.query("SELECT 1 FROM app.page WHERE id = 'r_theirs'")).rowCount).toBe(0);
+    for (const wrong of ["", "nobody", `${grace.userId}x`]) expect((await grace.call("POST", "/api/sync/upload", body, { "x-changes-by": wrong })).statusCode, wrong).toBe(401);
+    const own = await ada.call("POST", "/api/sync/upload", body, { "x-changes-by": ada.userId });
+    expect(own.json().results).toMatchObject([{ status: "applied" }]);
+    expect((await pool.query("SELECT created_by FROM app.page WHERE id = 'r_theirs'")).rows).toEqual([{ created_by: ada.userId }]);
+  });
+
   it("answers 401 without a session, whatever the body", async () => {
     const res = await app.inject({ method: "POST", url: "/api/sync/upload", payload: { installId: "d1", ops: [newPage("r_anon")] } });
     expect(res.statusCode).toBe(401);

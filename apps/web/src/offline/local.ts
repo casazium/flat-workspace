@@ -31,12 +31,6 @@ export type LocalServices = {
   /** Remembers the workspace for this user; with no user (an invite just joined), for whoever opens the app next. */
   rememberWorkspace: (userId: string | null, id: string) => void;
   /**
-   * Whose rows database stays while nobody is signed in (M2 PR 10b): set when a session ends without the person
-   * signing out, so changes still waiting to upload survive until they sign in again. Null forgets it.
-   */
-  keepRows: (userId: string | null) => void;
-  keptRows: () => string | null;
-  /**
    * Marks a page copy as holding edits the server hasn't saved, or clears the mark (M2 PR 13d). The first mark's time
    * is kept, so a copy is spared for SPARE_UNSENT_DAYS from its oldest unsaved edit.
    */
@@ -50,14 +44,15 @@ export type LocalServices = {
   /** Deletes everyone's recent pages but `keep`'s, wherever the device's rows of other people go; null deletes all. */
   forgetRecent?: (keep: string | null) => void;
   /**
-   * Whose rows hold changes still waiting to upload, noted as they change (M7 PR 6d): a session that ends while the
-   * app is closed keeps that person's rows and nobody else's. Null clears it.
+   * Notes that a person's rows hold changes still waiting to upload, or clears the note (decision 0121). Told on every
+   * change to the rows, so it's written at most once a day: the time says when they were last seen waiting.
    */
-  markRowsUnsent?: (userId: string | null) => void;
-  rowsUnsent?: () => string | null;
+  markRowsUnsent: (userId: string, unsent: boolean, now?: number) => void;
+  /** Everyone whose rows hold such changes, with that time (NaN for a note that can't be read). */
+  unsentRows: () => Map<string, number>;
 };
 
-/** How long another person's page copy with unsaved edits outlives a sign-in by someone else on the device. */
+/** How long another person's page copy with unsaved edits, or rows with changes to upload, outlive a sign-in by someone else. */
 export const SPARE_UNSENT_DAYS = 30;
 const DAY_MS = 86_400_000;
 
@@ -167,19 +162,32 @@ export const SNAPSHOT_KEY = `${LOCAL_PREFIX}user`;
 export const OLD_SNAPSHOT_KEY = `${LOCAL_PREFIX}snapshot`;
 export const WORKSPACE_KEY = `${LOCAL_PREFIX}workspace`;
 export const workspaceKey = (userId: string) => `${WORKSPACE_KEY}:${encodeURIComponent(userId)}`;
-export const KEEP_ROWS_KEY = `${LOCAL_PREFIX}keep-rows`;
 export const UNSENT_KEY = `${LOCAL_PREFIX}unsent:`;
 export const RECENT_KEY = `${LOCAL_PREFIX}recent:`;
-export const UNSENT_ROWS_KEY = `${LOCAL_PREFIX}unsent-rows`;
+export const UNSENT_ROWS_KEY = `${LOCAL_PREFIX}unsent-rows:`;
+/** Where versions before decision 0121 named one person whose rows to keep; read once, into notes of their own. */
+export const OLD_ROWS_KEYS = [`${LOCAL_PREFIX}keep-rows`, `${LOCAL_PREFIX}unsent-rows`] as const;
 export const recentKey = (userId: string, workspaceId: string) => `${RECENT_KEY}${encodeURIComponent(userId)}:${encodeURIComponent(workspaceId)}`;
+/** Who was signed in last, from what SNAPSHOT_KEY holds; null for nothing or anything unreadable. */
+export function readSnapshot(raw: string | null): Snapshot | null {
+  if (raw === null) return null;
+  try {
+    const value = JSON.parse(raw) as Snapshot;
+    if (typeof value?.user?.id !== "string" || value.user.id === "" || typeof value.user.name !== "string") return null;
+    const features: unknown = value.features;
+    return { user: { id: value.user.id, name: value.user.name }, ...(Array.isArray(features) ? { features: features.filter((f) => typeof f === "string") } : {}) };
+  } catch {
+    return null;
+  }
+}
 /** Pages kept as recent, per person and workspace. */
 export const MAX_RECENT = 20;
 
 /** The snapshot kept in localStorage. Storage may be missing or full; then the workspace just needs the network. */
 export function storageSnapshots(
   storage: (Pick<Storage, "getItem" | "setItem" | "removeItem"> & Partial<Pick<Storage, "key" | "length">>) | undefined,
-): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace" | "keepRows" | "keptRows" | "markUnsent" | "unsentCopies"> &
-  Required<Pick<LocalServices, "recent" | "rememberRecent" | "forgetRecent" | "markRowsUnsent" | "rowsUnsent">> {
+): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace" | "markUnsent" | "unsentCopies" | "markRowsUnsent" | "unsentRows"> &
+  Required<Pick<LocalServices, "recent" | "rememberRecent" | "forgetRecent">> {
   const get = (key: string): string | null => {
     try {
       return storage?.getItem(key) ?? null;
@@ -215,6 +223,22 @@ export function storageSnapshots(
       return [];
     }
   };
+  const markRowsUnsent = (userId: string, unsent: boolean, now = Date.now()) => {
+    if (userId === "") return;
+    const key = UNSENT_ROWS_KEY + encodeURIComponent(userId);
+    const noted = get(key);
+    if (!unsent) return noted === null ? undefined : set(key, null);
+    const age = now - Number(noted ?? NaN);
+    if (!(age >= 0 && age < DAY_MS)) set(key, String(now));
+  };
+  const readOldRowsKeys = () => {
+    for (const key of OLD_ROWS_KEYS) {
+      const userId = get(key);
+      if (userId === null) continue;
+      markRowsUnsent(userId, true);
+      set(key, null);
+    }
+  };
   return {
     recent,
     rememberRecent: (userId, workspaceId, pageId) => {
@@ -233,19 +257,22 @@ export function storageSnapshots(
       if (get(key) === null) set(key, String(now));
     },
     unsentCopies: () => new Map(keys().filter((k) => k.startsWith(UNSENT_KEY)).map((k) => [k.slice(UNSENT_KEY.length), Number(get(k) ?? NaN)])),
-    markRowsUnsent: (userId) => {
-      // Written only when it changes: this is told on every change to the rows.
-      const next = userId === "" ? null : userId;
-      if (get(UNSENT_ROWS_KEY) !== next) set(UNSENT_ROWS_KEY, next);
+    markRowsUnsent: (userId, unsent, now) => {
+      readOldRowsKeys();
+      markRowsUnsent(userId, unsent, now);
     },
-    rowsUnsent: () => {
-      const who = get(UNSENT_ROWS_KEY);
-      return who === "" ? null : who;
-    },
-    keepRows: (userId) => set(KEEP_ROWS_KEY, userId === "" ? null : userId),
-    keptRows: () => {
-      const kept = get(KEEP_ROWS_KEY);
-      return kept === "" ? null : kept;
+    unsentRows: () => {
+      readOldRowsKeys();
+      const found = new Map<string, number>();
+      for (const key of keys()) {
+        if (!key.startsWith(UNSENT_ROWS_KEY)) continue;
+        try {
+          found.set(decodeURIComponent(key.slice(UNSENT_ROWS_KEY.length)), Number(get(key) ?? NaN));
+        } catch {
+          // Not a name of ours: it keeps nobody's rows.
+        }
+      }
+      return found;
     },
     // A workspace an invite just joined opens first, once; then the one this user opened last.
     lastWorkspace: (userId) => get(WORKSPACE_KEY) ?? get(workspaceKey(userId)),
@@ -259,18 +286,7 @@ export function storageSnapshots(
       set(OLD_SNAPSHOT_KEY, null);
       set(SNAPSHOT_KEY, JSON.stringify({ user: { id: snapshot.user.id, name: snapshot.user.name }, ...(snapshot.features === undefined ? {} : { features: snapshot.features }) }));
     },
-    recall: () => {
-      const raw = get(SNAPSHOT_KEY);
-      if (raw === null) return null;
-      try {
-        const value = JSON.parse(raw) as Snapshot;
-        if (typeof value?.user?.id !== "string" || value.user.id === "" || typeof value.user.name !== "string") return null;
-        const features: unknown = value.features;
-        return { user: { id: value.user.id, name: value.user.name }, ...(Array.isArray(features) ? { features: features.filter((f) => typeof f === "string") } : {}) };
-      } catch {
-        return null;
-      }
-    },
+    recall: () => readSnapshot(get(SNAPSHOT_KEY)),
     forget: () => {
       set(OLD_SNAPSHOT_KEY, null);
       set(SNAPSHOT_KEY, null);
@@ -309,6 +325,21 @@ export async function sweepOthers(local: LocalServices, userId: string, now = Da
   }
   const mine = ofUser(userId);
   return purgeCopies(local, (name) => !mine(name) && !spared.has(name));
+}
+
+/**
+ * Whose rows databases stay whoever signs in or out (decision 0121): those last seen with changes to upload in the
+ * past SPARE_UNSENT_DAYS, which wait for their owner to sign in again and send them. The server refuses changes older
+ * than that. An older or unreadable note is dropped, except `keep`'s, whose rows stay anyway.
+ */
+export function sparedRows(local: Pick<LocalServices, "unsentRows" | "markRowsUnsent">, keep: string | null, now = Date.now()): Set<string> {
+  const oldest = now - SPARE_UNSENT_DAYS * DAY_MS;
+  const spared = new Set<string>();
+  for (const [userId, at] of local.unsentRows()) {
+    if (at >= oldest) spared.add(userId);
+    else if (userId !== keep) local.markRowsUnsent(userId, false);
+  }
+  return spared;
 }
 
 /** Whether the body passes our validation; a local copy that doesn't is never mounted. */

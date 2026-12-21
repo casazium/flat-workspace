@@ -1,7 +1,7 @@
 import { schemaFingerprint } from "@workspace/editor";
 import { TermsGate } from "../legal/TermsGate.tsx";
 import { findBlock, RefStore } from "@workspace/editor/tiptap";
-import { localName, notSchema, ofUser, ofUserNotIn, olderUnsent, pageOfName, purgeCopies, sweepOthers, unsentOf, type LocalServices } from "../offline/local.ts";
+import { localName, notSchema, ofUser, ofUserNotIn, olderUnsent, pageOfName, purgeCopies, readSnapshot, SNAPSHOT_KEY, sparedRows, sweepOthers, unsentOf, type LocalServices } from "../offline/local.ts";
 import type { LinkRow, MemberRow, RowTitle, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
 import { ELSEWHERE_DEFAULT, type Notification } from "../rows/notifications.ts";
 import type { Favorite } from "../rows/favorites.ts";
@@ -311,28 +311,28 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     void purgeCopies(local, (name) => notSchema(SCHEMA)(name) && !unsentNames.has(name)).catch(() => {});
   }, [local, ready]);
 
-  // Each load keeps only the rows of the person it opens for: whatever a sign-out or removal couldn't delete at the
+  // Each load keeps only the rows of the person it opens for, and those of anyone whose changes still wait to upload
+  // (decision 0121): whatever a sign-out or removal couldn't delete at the
   // time (another tab, or PowerSync's shared worker, still had it open) goes now.
   const sweep = useCallback(
     (keep: string | null) => {
       // Recent pages (search, M1b PR 2) go wherever other people's rows go.
       local?.forgetRecent?.(keep);
-      void rowService.sweep(keep).catch(() => {});
+      void rowService.sweep(keep, local === undefined ? undefined : sparedRows(local, keep)).catch(() => {});
     },
     [rowService, local],
   );
-  // Signed out, by choice (`finishSignOut` has cleared the device) or because the session ended. `keep` is whose rows
-  // stay: those of someone whose session ended with changes still waiting to upload, sent once they sign in again
-  // (signing in as someone else deletes them). When a session ends, nothing else of that person's stays (M7 PR 6d):
+  // `person` is signed out, by choice (`finishSignOut` has cleared the device) or because their session ended. With
+  // `keep`, their rows stay: their changes still wait to upload, and are sent once they sign in again, whoever signs in
+  // between (decision 0121). When a session ends, nothing else of that person's stays (M7 PR 6d):
   // their page copies go but those holding unsaved edits, and their recent pages and kept files go. Other people's
   // copies are left to the next sign-in's sweep, as before.
   const signedOut = useCallback(
-    (keep: string | null, ended = true) => {
+    (person: string | null, keep: boolean, ended = true) => {
       const last = local?.recall()?.user.id ?? null;
       local?.forget();
-      local?.keepRows(keep);
-      if (keep === null) local?.markRowsUnsent?.(null);
-      sweep(keep);
+      if (person !== null) local?.markRowsUnsent(person, keep);
+      sweep(keep ? person : null);
       if (ended && last !== null) {
         local?.forgetRecent?.(null);
         if (local !== undefined) {
@@ -345,17 +345,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     },
     [local, sweep],
   );
-  /**
-   * Whose rows stay when a session is found ended: the person last signed in here, if their rows hold changes not yet
-   * uploaded, as noted while they were (M7 PR 6d); or whoever's were kept already. Never after a sign-out.
-   */
-  const keptAfterEnd = useCallback((): string | null => {
-    if (api.signOutPending?.() === true) return null;
-    const kept = local?.keptRows() ?? null;
-    if (kept !== null) return kept;
-    const last = local?.recall()?.user.id ?? null;
-    return last !== null && local?.rowsUnsent?.() === last ? last : null;
-  }, [api, local]);
   // A sign-out made offline waits for the server (M7 PR 6d): the sign-in screen says so until it's sent.
   const [signOutWaiting, setSignOutWaiting] = useState(() => api.signOutPending?.() === true);
   // Sent as soon as the device is online again, and every half minute in case the server was down instead, not only at
@@ -379,16 +368,22 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     };
   }, [api, signOutWaiting]);
   // Another tab signed out offline: this one loads again, which closes its rows and pages and finds itself signed out,
-  // rather than keep the device's data open or write to it.
+  // rather than keep the device's data open or write to it. So does a tab still showing one person once someone else has
+  // signed in from another: the browser has one session, and it's theirs now (decision 0121).
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key === SIGN_OUT_PENDING_KEY && e.newValue !== null) reloadApp();
+      const now = e.key === SNAPSHOT_KEY ? readSnapshot(e.newValue) : null;
+      if (now !== null && userId !== null && now.user.id !== userId) reloadApp();
     };
     addEventListener("storage", onStorage);
     return () => removeEventListener("storage", onStorage);
-  }, [reloadApp]);
+  }, [reloadApp, userId]);
   const fail = useCallback((e: unknown) => setError(e instanceof Error ? e.message : String(e)), []);
 
+  // Held apart from the load below, which mustn't start again because the default is a new function at each render.
+  const reloadNow = useRef(reloadApp);
+  reloadNow.current = reloadApp;
   // Bumped to load again, after signing in.
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -402,7 +397,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         if (!live) return;
         const rows = opened;
         // Nothing is kept for later once the person has signed out, offline included.
-        void (rows === null ? Promise.resolve(1) : rows.unsent().catch(() => 1)).then((n) => live && signedOut(api.signOutPending?.() !== true && n > 0 ? id : null));
+        void (rows === null ? Promise.resolve(1) : rows.unsent().catch(() => 1)).then((n) => {
+          if (!live) return;
+          // Someone else has signed in from another tab: this one opens again as them, and what they have here stays.
+          const last = local?.recall()?.user.id ?? id;
+          if (last !== id) return reloadNow.current();
+          signedOut(id, api.signOutPending?.() !== true && n > 0);
+        });
       });
       setRows(opened);
       return opened;
@@ -418,14 +419,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       if (!live) return;
       // Nothing opens until the beta terms in force are accepted (decision 0107); an earlier server doesn't say.
       if (account.termsAccepted === false) return setLoad({ state: "terms", email: account.user.email, userId: account.user.id });
-      // Whoever's rows were kept are deleted by the sweep below unless this is them, whose queue then drains.
-      local?.keepRows(null);
-      // So are other people's page copies, M1's included, except those holding edits not yet saved (M2 PR 13d).
+      // Other people's page copies are deleted, M1's included, except those holding edits not yet saved (M2 PR 13d).
       if (local !== undefined) void sweepOthers(local, account.user.id).catch(() => {});
       // Kept attachments may be someone else's: they go unless they're this person's (M4 PR 1).
       void claimAttachmentCache(account.user.id).catch(() => {});
       if (chosen === undefined) {
         // In no workspace, so nothing of this person's should stay on the device: removed while the app was closed.
+        local?.markRowsUnsent(account.user.id, false);
         sweep(null);
         if (local !== undefined) void purgeCopies(local, ofUser(account.user.id)).catch(() => {});
         return setLoad({ state: "no-workspace", email: account.user.email });
@@ -441,7 +441,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       if (!live) return;
       if (e instanceof ApiError && e.status === 401) {
         setSignOutWaiting(api.signOutPending?.() === true);
-        return signedOut(keptAfterEnd());
+        // The person last signed in here: their rows stay if they were noted to hold changes not yet uploaded, but
+        // never after a sign-out (M7 PR 6d).
+        const last = local?.recall()?.user.id ?? null;
+        return signedOut(last, last !== null && api.signOutPending?.() !== true && local?.unsentRows().has(last) === true);
       }
       // Offline: open what this device synced for whoever was signed in last.
       const saved = e instanceof ApiError && e.status === 0 ? local?.recall() : null;
@@ -457,7 +460,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       live = false;
       void opened?.close().catch(() => {});
     };
-  }, [api, local, rowService, sweep, signedOut, keptAfterEnd, attempt]);
+  }, [api, local, rowService, sweep, signedOut, attempt]);
 
   // Reads the workspace's rows again whenever PowerSync changes them, and reconciles after each full sync.
   useEffect(() => {
@@ -547,13 +550,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   }, [ready, device, device?.installed]);
 
   // Whose rows hold changes not yet uploaded, noted as they change (M7 PR 6d): a session that ends while the app is
-  // closed keeps only those rows.
+  // closed, and a sign-in by someone else, keep those rows.
   useEffect(() => {
-    if (rows === null || userId === null || local?.markRowsUnsent === undefined) return;
+    if (rows === null || userId === null || local === undefined) return;
     let live = true;
     const note = () =>
       void rows.unsent().then(
-        (n) => live && local.markRowsUnsent?.(n > 0 ? userId : null),
+        (n) => live && local.markRowsUnsent(userId, n > 0),
         () => {},
       );
     note();
@@ -911,9 +914,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     }
     await clearAttachmentCache().catch(() => {});
     api.useWorkspace(null);
-    // Chosen, so nothing is kept for later.
-    local?.keepRows(null);
-    signedOut(null, false);
+    // Chosen, so nothing of theirs is kept for later.
+    signedOut(load.state === "ready" ? load.me.user.id : load.state === "terms" ? load.userId : null, false, false);
   };
 
   if (load.state === "loading") return <main className="page">Loading…</main>;

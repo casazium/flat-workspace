@@ -1,7 +1,7 @@
 import { PowerSyncDatabase, WASQLiteVFS } from "@powersync/web";
 import { AppSchema } from "./schema.ts";
 import { ApiError } from "../workspace/api.ts";
-import { rowsConnector, rowsDatabaseName, rowsOf, rowsOwner, ROWS_PREFIX, type RowDb, type RowService, type TokenSource } from "./store.ts";
+import { ownTokens, rowsConnector, rowsDatabaseName, rowsOf, rowsOwner, ROWS_PREFIX, type RowDb, type RowService, type TokenSource } from "./store.ts";
 import { uploader } from "./upload.ts";
 import { recordUnsaved } from "./writes.ts";
 
@@ -76,12 +76,13 @@ export function powerSyncOptions(dbFilename: string, hints: DeviceHints) {
 const makePowerSync = (dbFilename: string): RowDb =>
   new PowerSyncDatabase(powerSyncOptions(dbFilename, globalThis.navigator ?? {})) as unknown as RowDb;
 
-/** Deletes the rows databases on this origin that aren't `keep`'s, without waiting on any another tab holds open. */
-export async function sweepRows(idb: IDBFactory | undefined, keep: string | null): Promise<string[]> {
+/** Deletes the rows databases on this origin that aren't `keep`'s or `spared`'s, without waiting on any another tab holds open. */
+export async function sweepRows(idb: IDBFactory | undefined, keep: string | null, spared: ReadonlySet<string> = new Set()): Promise<string[]> {
+  const stays = (owner: string | null) => owner !== null && (owner === keep || spared.has(owner));
   if (idb === undefined || typeof idb.databases !== "function") return [];
   const names = (await idb.databases())
     .map((d) => d.name)
-    .filter((n): n is string => typeof n === "string" && n.startsWith(ROWS_PREFIX) && (keep === null || rowsOwner(n) !== keep));
+    .filter((n): n is string => typeof n === "string" && n.startsWith(ROWS_PREFIX) && !stays(rowsOwner(n)));
   await Promise.all(names.map((n) => deleteIndexedDb(idb, n)));
   return names;
 }
@@ -102,12 +103,13 @@ export function browserRows({ origin, token, storage, idb = globalThis.indexedDB
       const upload = uploader({
         origin,
         installId: install,
+        userId,
         signedIn,
         onSignedOut,
         record: (entries) => recordUnsaved((sql, params) => db.execute(sql, params), entries),
         ...(fetcher === undefined ? {} : { fetcher }),
       });
-      const rows = rowsOf(db, rowsConnector(origin, token, onSignedOut, upload));
+      const rows = rowsOf(db, rowsConnector(origin, ownTokens(userId, token), onSignedOut, upload));
       return {
         ...rows,
         // Clearing empties the tables at once; deleting the file follows when nothing holds it open.
@@ -117,6 +119,6 @@ export function browserRows({ origin, token, storage, idb = globalThis.indexedDB
         },
       };
     },
-    sweep: (keep) => sweepRows(idb, keep),
+    sweep: (keep, spared) => sweepRows(idb, keep, spared),
   };
 }

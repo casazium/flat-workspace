@@ -61,11 +61,11 @@ export type Rows = RowReads &
 export type OpenRows = (userId: string, onSignedOut: () => void) => Rows;
 
 /**
- * The rows service: `open` a user's rows, and `sweep` away every user's rows database but `keep`'s (all of them for
- * null). Deleting can wait on a database another tab or PowerSync's shared worker still has open; the request then
+ * The rows service: `open` a user's rows, and `sweep` away every user's rows database but `keep`'s and those of
+ * `spared`, whose changes still wait to upload. Deleting can wait on a database another tab or PowerSync's shared worker still has open; the request then
  * waits, and the next sweep asks again.
  */
-export type RowService = { open: OpenRows; sweep: (keep: string | null) => Promise<string[]> };
+export type RowService = { open: OpenRows; sweep: (keep: string | null, spared?: ReadonlySet<string>) => Promise<string[]> };
 
 /** The user a rows database belongs to, from its name; null for a name that isn't one. */
 export function rowsOwner(name: string): string | null {
@@ -95,6 +95,27 @@ export const rowsDatabaseName = (userId: string, install: string): string => `${
 
 /** A PowerSync token from apps/server; null when the account is signed out (401), so the connector stops asking. */
 export type TokenSource = () => Promise<{ token: string; expiresAt: string }>;
+
+/** Whose token this is, from its claims, unverified; null if it doesn't say. */
+export function tokenOwner(token: string): string | null {
+  try {
+    const claims = JSON.parse(atob(token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown } | null;
+    return typeof claims?.sub === "string" ? claims.sub : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tokens for one person's rows only (decision 0121). The browser has one session, so once someone else signs in, a tab
+ * still showing the last person would otherwise fetch the new person's rows into theirs.
+ */
+export const ownTokens = (userId: string, token: TokenSource): TokenSource => async () => {
+  const made = await token();
+  const owner = tokenOwner(made.token);
+  if (owner !== null && owner !== userId) throw new Error("someone else is signed in on this browser");
+  return made;
+};
 
 /** Talks to PowerSync on the app's own origin; `upload` sends the queue to apps/server (upload.ts). */
 export function rowsConnector(origin: string, token: TokenSource, onSignedOut: () => void, upload: PowerSyncBackendConnector["uploadData"]): PowerSyncBackendConnector {

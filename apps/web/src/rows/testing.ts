@@ -380,15 +380,20 @@ export function fakeOpenRows(make: (userId: string) => FakeRows = () => sqliteRo
   open: OpenRows;
   made: Array<{ userId: string; rows: FakeRows; signOut: () => void }>;
   swept: Array<string | null>;
+  /** Whose rows each sweep spared, in the same order. */
+  spared: string[][];
   latest: () => FakeRows;
 } {
   const made: Array<{ userId: string; rows: FakeRows; signOut: () => void }> = [];
   const swept: Array<string | null> = [];
+  const spared: string[][] = [];
   return {
     made,
     swept,
-    sweep: async (keep) => {
+    spared,
+    sweep: async (keep, others = new Set()) => {
       swept.push(keep);
+      spared.push([...others].sort());
       return [];
     },
     open: (userId, onSignedOut) => {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KEEP_ROWS_KEY, OLD_SNAPSHOT_KEY, SNAPSHOT_KEY, storageSnapshots, UNSENT_KEY, UNSENT_ROWS_KEY, WORKSPACE_KEY, workspaceKey, type Snapshot } from "./local.ts";
+import { OLD_SNAPSHOT_KEY, SPARE_UNSENT_DAYS, sparedRows, SNAPSHOT_KEY, storageSnapshots, UNSENT_KEY, UNSENT_ROWS_KEY, WORKSPACE_KEY, workspaceKey, type Snapshot } from "./local.ts";
 
 const SNAP: Snapshot = { user: { id: "u_1", name: "Ada" } };
 function memory() {
@@ -46,41 +46,7 @@ describe("positive", () => {
   });
 });
 
-describe("positive, kept rows", () => {
-  it("keeps whose rows stay while nobody is signed in, apart from who signed in last, and forgets it with null", () => {
-    const { map, storage } = memory();
-    const s = storageSnapshots(storage);
-    expect(s.keptRows()).toBeNull();
-    s.remember(SNAP);
-    s.keepRows("u_1");
-    s.forget();
-    expect(s.keptRows()).toBe("u_1");
-    expect(map.get(KEEP_ROWS_KEY)).toBe("u_1");
-    s.keepRows(null);
-    expect(s.keptRows()).toBeNull();
-    expect(map.has(KEEP_ROWS_KEY)).toBe(false);
-  });
-});
-
 describe("negative", () => {
-  it("keeps no rows without storage, when storage throws, or for an empty id", () => {
-    const none = storageSnapshots(undefined);
-    none.keepRows("u_1");
-    expect(none.keptRows()).toBeNull();
-    const boom = () => {
-      throw new Error("blocked");
-    };
-    const blocked = storageSnapshots({ getItem: boom, setItem: boom, removeItem: boom });
-    expect(() => blocked.keepRows("u_1")).not.toThrow();
-    expect(blocked.keptRows()).toBeNull();
-    const { map, storage } = memory();
-    const s = storageSnapshots(storage);
-    s.keepRows("");
-    expect(map.has(KEEP_ROWS_KEY)).toBe(false);
-    map.set(KEEP_ROWS_KEY, "");
-    expect(s.keptRows()).toBeNull();
-  });
-
   it("recalls nothing from damaged or foreign data", () => {
     const { map, storage } = memory();
     const s = storageSnapshots(storage);
@@ -111,13 +77,6 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
-  it("keeps the latest person's rows when two sessions end in turn, and keeps ids with any characters", () => {
-    const s = storageSnapshots(memory().storage);
-    s.keepRows("u_1");
-    s.keepRows("u:2/é 🧪");
-    expect(s.keptRows()).toBe("u:2/é 🧪");
-  });
-
   it("deletes M1's snapshot, which held a page list, when remembering or forgetting", () => {
     const { map, storage } = memory();
     const s = storageSnapshots(storage);
@@ -150,54 +109,118 @@ describe("edge cases", () => {
   });
 });
 
-describe("positive, rows not yet uploaded (M7 PR 6d)", () => {
-  it("notes whose rows hold changes not yet uploaded, apart from who signed in last, and clears it with null", () => {
-    const { map, storage } = memory();
-    const s = storageSnapshots(storage);
-    expect(s.rowsUnsent()).toBeNull();
-    s.markRowsUnsent("u_1");
+/** Notes of whose rows hold changes not yet uploaded, and whose rows they spare (decision 0121). */
+const DAY = 86_400_000;
+const NOW = 1_800_000_000_000;
+
+describe("positive, rows not yet uploaded", () => {
+  it("notes each person apart, whoever signed in last, and clears one without the others", () => {
+    const s = storageSnapshots(listable());
+    expect(s.unsentRows().size).toBe(0);
+    s.markRowsUnsent("u_1", true, NOW);
+    s.markRowsUnsent("u_2", true, NOW + 5);
     s.forget();
-    expect(s.rowsUnsent()).toBe("u_1");
-    expect(map.get(UNSENT_ROWS_KEY)).toBe("u_1");
-    s.markRowsUnsent(null);
-    expect(s.rowsUnsent()).toBeNull();
-    expect(map.has(UNSENT_ROWS_KEY)).toBe(false);
+    expect([...s.unsentRows()].sort()).toEqual([["u_1", NOW], ["u_2", NOW + 5]]);
+    s.markRowsUnsent("u_1", false);
+    expect([...s.unsentRows()]).toEqual([["u_2", NOW + 5]]);
+  });
+
+  it("spares everyone noted in the past 30 days, and drops an older note", () => {
+    const s = storageSnapshots(listable());
+    s.markRowsUnsent("u_2", true, NOW - DAY);
+    s.markRowsUnsent("u_3", true, NOW - (SPARE_UNSENT_DAYS + 1) * DAY);
+    expect([...sparedRows(s, "u_1", NOW)]).toEqual(["u_2"]);
+    expect([...s.unsentRows().keys()]).toEqual(["u_2"]);
+  });
+
+  it("takes over what an earlier version noted, once, so an update loses nobody's changes", () => {
+    const map = new Map<string, string>([["fw1:keep-rows", "u_ended"], ["fw1:unsent-rows", "u_last"]]);
+    const s = storageSnapshots(listable(map));
+    expect([...sparedRows(s, null)].sort()).toEqual(["u_ended", "u_last"]);
+    expect(map.has("fw1:keep-rows") || map.has("fw1:unsent-rows")).toBe(false);
+    s.markRowsUnsent("u_last", false);
+    expect([...s.unsentRows().keys()]).toEqual(["u_ended"]);
   });
 });
 
-describe("negative, rows not yet uploaded (M7 PR 6d)", () => {
+describe("negative, rows not yet uploaded", () => {
   it("notes nobody without storage, when storage throws, or for an empty id", () => {
     const none = storageSnapshots(undefined);
-    none.markRowsUnsent("u_1");
-    expect(none.rowsUnsent()).toBeNull();
+    none.markRowsUnsent("u_1", true);
+    expect(none.unsentRows().size).toBe(0);
     const boom = () => {
       throw new Error("blocked");
     };
-    const blocked = storageSnapshots({ getItem: boom, setItem: boom, removeItem: boom });
-    expect(() => blocked.markRowsUnsent("u_1")).not.toThrow();
-    expect(blocked.rowsUnsent()).toBeNull();
-    const { map, storage } = memory();
-    const s = storageSnapshots(storage);
-    s.markRowsUnsent("");
-    expect(map.has(UNSENT_ROWS_KEY)).toBe(false);
-    map.set(UNSENT_ROWS_KEY, "");
-    expect(s.rowsUnsent()).toBeNull();
+    const blocked = storageSnapshots({ getItem: boom, setItem: boom, removeItem: boom, key: boom, length: 1 });
+    expect(() => blocked.markRowsUnsent("u_1", true)).not.toThrow();
+    expect([...sparedRows(blocked, "u_1")]).toEqual([]);
+    const map = new Map([["fw1:keep-rows", ""]]);
+    const s = storageSnapshots(listable(map));
+    s.markRowsUnsent("", true);
+    expect(s.unsentRows().size).toBe(0);
+    expect(map.size).toBe(0);
+  });
+
+  it("spares nobody for a note it can't read, by its time or its name", () => {
+    const map = new Map([[`${UNSENT_ROWS_KEY}u_2`, "yesterday"], [`${UNSENT_ROWS_KEY}%E0%A4%A`, String(NOW)]]);
+    const s = storageSnapshots(listable(map));
+    expect(s.unsentRows().get("u_2")).toBeNaN();
+    expect([...sparedRows(s, null, NOW)]).toEqual([]);
+    expect(map.has(`${UNSENT_ROWS_KEY}u_2`)).toBe(false);
+  });
+
+  it("clears an earlier version's note with the person's own, so a sign-out isn't undone by it", () => {
+    const s = storageSnapshots(listable(new Map([["fw1:unsent-rows", "u_1"]])));
+    s.markRowsUnsent("u_1", false);
+    expect(s.unsentRows().size).toBe(0);
   });
 });
 
-describe("edge cases, rows not yet uploaded (M7 PR 6d)", () => {
-  it("writes only when the note changes, since it's told on every change to the rows", () => {
-    const { storage } = memory();
+describe("edge cases, rows not yet uploaded", () => {
+  it("spares a note exactly 30 days old and not a millisecond older, and keeps the old note of the person signing in", () => {
+    const s = storageSnapshots(listable());
+    const limit = NOW - SPARE_UNSENT_DAYS * DAY;
+    s.markRowsUnsent("at", true, limit);
+    s.markRowsUnsent("past", true, limit - 1);
+    s.markRowsUnsent("mine", true, limit - DAY);
+    expect([...sparedRows(s, "mine", NOW)]).toEqual(["at"]);
+    expect([...s.unsentRows().keys()].sort()).toEqual(["at", "mine"]);
+  });
+
+  it("writes at most once a day while changes wait, since it's told of every change, and moves the time on after that", () => {
+    const map = new Map<string, string>();
+    const storage = listable(map);
     let writes = 0;
-    const counted = { ...storage, setItem: (k: string, v: string) => (writes++, storage.setItem(k, v)), removeItem: (k: string) => (writes++, storage.removeItem(k)) };
-    const s = storageSnapshots(counted);
-    s.markRowsUnsent(null);
-    s.markRowsUnsent("u_1");
-    s.markRowsUnsent("u_1");
-    s.markRowsUnsent("u_2");
-    s.markRowsUnsent(null);
-    s.markRowsUnsent(null);
-    expect(writes).toBe(3);
+    const s = storageSnapshots({ ...storage, key: storage.key, get length() { return map.size; }, setItem: (k, v) => (writes++, storage.setItem(k, v)), removeItem: (k) => (writes++, storage.removeItem(k)) });
+    s.markRowsUnsent("u_1", false, NOW);
+    s.markRowsUnsent("u_1", true, NOW);
+    s.markRowsUnsent("u_1", true, NOW + DAY - 1);
+    expect([writes, s.unsentRows().get("u_1")]).toEqual([1, NOW]);
+    s.markRowsUnsent("u_1", true, NOW + DAY);
+    expect([writes, s.unsentRows().get("u_1")]).toEqual([2, NOW + DAY]);
+    // A clock put back: the note doesn't stay in the future.
+    s.markRowsUnsent("u_1", true, NOW);
+    expect(s.unsentRows().get("u_1")).toBe(NOW);
+  });
+
+  it("keeps ids with any characters, and isn't mistaken for a page copy's mark", () => {
+    const s = storageSnapshots(listable());
+    s.markRowsUnsent("u:2/é 🧪", true, NOW);
+    expect([...s.unsentRows().keys()]).toEqual(["u:2/é 🧪"]);
+    expect(s.unsentCopies().size).toBe(0);
     expect(UNSENT_ROWS_KEY.startsWith(UNSENT_KEY)).toBe(false);
   });
 });
+
+/** Storage that can list its keys, as a browser's does. */
+function listable(map = new Map<string, string>()) {
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => void map.set(k, v),
+    removeItem: (k: string) => void map.delete(k),
+    key: (i: number) => [...map.keys()][i] ?? null,
+    get length() {
+      return map.size;
+    },
+  };
+}

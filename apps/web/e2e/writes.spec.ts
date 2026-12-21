@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, editor, networkSwitch, newPage, newWorkspace, saved, signIn, openSidebar } from "./helpers.ts";
+import { closeContexts, editor, needsAnotherLoad, networkSwitch, newPage, newWorkspace, saved, signIn, signInWithCode, openSidebar } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -86,6 +86,32 @@ test.describe("negative", () => {
 });
 
 test.describe("edge cases", () => {
+  test("changes waiting when a session ends outlast someone else's sign-in on the same browser, and are sent as their owner's", async ({ browser }) => {
+    needsAnotherLoad();
+    const { invite } = newWorkspace();
+    const ada = await signIn(browser, invite, "Ada");
+    const grace = await signIn(browser, invite, "Grace");
+    const network = await networkSwitch(ada.context);
+    await newPage(ada.page);
+    const id = pageIdOf(ada.page);
+    await expect.poll(async () => (await sql("SELECT 1 FROM app.page WHERE id = $1", [id])).length, { timeout: 30_000 }).toBe(1);
+    await network.off();
+    await rename(ada.page, "Written before the session ended");
+    await expect(sidebar(ada.page).getByRole("link", { name: "Written before the session ended" })).toBeVisible();
+    const title = async () => (await sql<{ title: string }>("SELECT title FROM app.page WHERE id = $1", [id]))[0]?.title;
+    await sql(`DELETE FROM auth.session WHERE "userId" = (SELECT id FROM auth."user" WHERE email = $1)`, [ada.email]);
+    await network.on();
+    await expect(ada.page.getByRole("heading", { name: "Sign in" })).toBeVisible({ timeout: 30_000 });
+    // Grace uses Ada's browser: she sees what the server has, and nothing of Ada's is sent as hers.
+    await signInWithCode(ada.page, grace.email);
+    await expect(sidebar(ada.page).getByRole("link", { name: "Untitled" })).toBeVisible({ timeout: 30_000 });
+    expect(await title()).not.toBe("Written before the session ended");
+    await (await openSidebar(ada.page)).getByRole("button", { name: "Sign out" }).click();
+    await expect(ada.page.getByRole("heading", { name: "Sign in" })).toBeVisible();
+    await signInWithCode(ada.page, ada.email);
+    await expect.poll(title, { timeout: 30_000 }).toBe("Written before the session ended");
+  });
+
   test("signing out with a change still waiting asks first, and doesn't once it has reached the server", async ({ browser }) => {
     const { invite } = newWorkspace();
     const a = await signIn(browser, invite, "Ada");

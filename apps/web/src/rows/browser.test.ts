@@ -192,6 +192,34 @@ describe("positive, sweeping", () => {
   });
 });
 
+describe("positive, someone else signed in", () => {
+  it("keeps the rows of those spared as well as the person signing in", async () => {
+    for (const u of ["u_1", "u_10", "u_2", "ü 3"]) await createIdb(rowsDatabaseName(u, "i"));
+    expect(await sweepRows(indexedDB, "u_1", new Set(["ü 3"]))).toEqual([rowsDatabaseName("u_10", "i"), rowsDatabaseName("u_2", "i")]);
+    expect((await idbNames()).sort()).toEqual([rowsDatabaseName("u_1", "i"), rowsDatabaseName("ü 3", "i")].sort());
+    // With nobody signed in, the spared stay all the same.
+    expect(await sweepRows(indexedDB, null, new Set(["ü 3"]))).toEqual([rowsDatabaseName("u_1", "i")]);
+  });
+});
+
+describe("negative, someone else signed in", () => {
+  it("takes no token for another person's rows, and doesn't call it signed out", async () => {
+    const jwt = (claims: unknown) => `h.${btoa(JSON.stringify(claims)).replace(/=+$/, "")}.s`;
+    const { made, make } = fakeMake();
+    const out: string[] = [];
+    let token = jwt({ sub: "u_2" });
+    const { open } = browserRows({ signedIn: async () => true, origin: "https://app.example.test", token: async () => ({ token, expiresAt: "2027-01-01T00:00:00Z" }), storage: memory().storage, make });
+    open("u_1", () => out.push("u_1"));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(await made[0]!.connector()!.fetchCredentials()).toBeNull();
+    expect(out).toEqual([]);
+    token = jwt({ sub: "u_1" });
+    expect(await made[0]!.connector()!.fetchCredentials()).toMatchObject({ token });
+    // One that doesn't say whose it is is PowerSync's to judge.
+    for (token of [jwt({}), jwt(null), jwt({ sub: 5 }), "opaque", "a.%.c"]) expect(await made[0]!.connector()!.fetchCredentials(), token).toMatchObject({ token });
+  });
+});
+
 describe("negative", () => {
   it("takes a session as gone only when apps/server answers 401", async () => {
     expect(await sessionCheck(async () => ({}))()).toBe(true);

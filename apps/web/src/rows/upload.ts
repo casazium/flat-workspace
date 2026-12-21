@@ -10,7 +10,9 @@ import { gatedFetch } from "../workspace/api.ts";
  * - a 200 whose results name every change exactly once completes the transaction; refused changes go to the
  *   "couldn't save" list with their reason;
  * - network errors and 5xx are retried, by PowerSync, for as long as they last;
- * - a 401 asks whether the session is really gone; if so the app shows sign-in, and the queue waits on the device;
+ * - a 401 asks whether the session is really gone; if so the app shows sign-in, and the queue waits on the device. It
+ *   waits too when someone else is signed in: each request names whose changes it carries, and apps/server answers 401
+ *   unless that's who the session belongs to (decision 0121);
  * - anything else (a 400, a results list that doesn't match) is retried a few times, then every change in the
  *   transaction goes to the list and the transaction completes.
  *
@@ -22,6 +24,8 @@ export type UploadDb = { getNextCrudTransaction: () => Promise<UploadTx | null> 
 export type UploaderOptions = {
   origin: string;
   installId: string;
+  /** Whose changes these are. */
+  userId: string;
   fetcher?: typeof fetch;
   /** Whether the session is still good, after a 401: false only when apps/server says it's gone. */
   signedIn: () => Promise<boolean>;
@@ -34,6 +38,9 @@ export type UploaderOptions = {
 };
 
 export type UploadResult = { opId: string; status: string; originalStatus?: string; reason?: string };
+
+/** The header naming whose changes an upload carries. In a header, not the body, so a server that doesn't know it ignores it. */
+export const CHANGES_BY = "x-changes-by";
 
 /** Thrown to make PowerSync try again later; the queue keeps the transaction. */
 export class RetryLater extends Error {
@@ -65,7 +72,7 @@ export function coversAll(opIds: readonly string[], results: unknown): results i
 /** Whether a result means the change is on the server. Anything else, a status this app doesn't know included, is a refusal. */
 export const saved = (r: UploadResult): boolean => r.status === "applied" || (r.status === "duplicate" && r.originalStatus === "applied");
 
-export function uploader({ origin, installId, fetcher = gatedFetch, signedIn, onSignedOut, record, maxBadAttempts = 3, now = Date.now }: UploaderOptions) {
+export function uploader({ origin, installId, userId, fetcher = gatedFetch, signedIn, onSignedOut, record, maxBadAttempts = 3, now = Date.now }: UploaderOptions) {
   // Bad answers for the transaction at the head of the queue; a new head starts again from none.
   let bad = { tx: undefined as number | undefined, tries: 0 };
   return async function uploadData(db: UploadDb): Promise<void> {
@@ -94,7 +101,7 @@ export function uploader({ origin, installId, fetcher = gatedFetch, signedIn, on
     const body = JSON.stringify({ installId, ops: sendable.map(({ entry: c }) => ({ op: c.op, table: c.table, id: c.id, data: c.opData ?? {}, metadata: c.metadata })) });
     let response: Response;
     try {
-      response = await fetcher(`${origin}/api/sync/upload`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body });
+      response = await fetcher(`${origin}/api/sync/upload`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", [CHANGES_BY]: encodeURIComponent(userId) }, body });
     } catch {
       throw new RetryLater("can't reach the server; will retry");
     }
