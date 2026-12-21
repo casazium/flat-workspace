@@ -345,6 +345,31 @@ describe("edge cases", () => {
     expect([noted(local), world.rows.spared.at(-1), local.discards()]).toEqual([["u_2"], ["u_2"], []]);
   });
 
+  it("says whose pages it opens, online and offline, so no page is sent as someone else's (decision 0121)", async () => {
+    const local = memoryLocal();
+    const online = open(local);
+    await screen.findByText("Alpha");
+    expect([online.api.workspace(), online.api.person()]).toEqual(["w_1", "u_1"]);
+    cleanup();
+    const world = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    world.api.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    render(<Workspace api={world.api} connect={fakeConnector().connect} rows={world.rows} path="/" navigate={() => {}} local={local} />);
+    await waitFor(() => expect([world.api.workspace(), world.api.person()]).toEqual(["w_1", "u_1"]));
+  });
+
+  it("notes a deleted account before asking, and takes the note back when it's refused (decision 0121)", async () => {
+    const local = memoryLocal();
+    const world = open(local, { account: { ...ACCOUNT, termsAccepted: false } });
+    const during: string[][] = [];
+    world.api.deleteAccount = async () => (during.push(local.discards()), Promise.reject(new ApiError(500, "the server failed")));
+    cleanup();
+    render(<Workspace api={world.api} connect={fakeConnector().connect} rows={world.rows} path="/" navigate={() => {}} local={local} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete your account…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete your account" }));
+    await waitFor(() => expect(during).toEqual([["u_1"]]));
+    await waitFor(() => expect(local.discards()).toEqual([]));
+  });
+
   it("loads the workspace once, however often it's drawn, with the browser's own reload", async () => {
     const world = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
     const { connect } = fakeConnector();

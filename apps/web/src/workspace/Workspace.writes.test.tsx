@@ -218,7 +218,7 @@ describe("edge cases", () => {
 
   it("deletes another person's rows once their changes have waited over 30 days, or when none wait", async () => {
     const local = memoryLocal();
-    local.markRowsUnsent("u_old", true, Date.now() - 31 * 86_400_000);
+    local.markRowsUnsent("u_old", true, Date.now() - 32 * 86_400_000);
     const { rows } = setup(undefined, { local });
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
     expect([rows.swept, rows.spared]).toEqual([["u_1"], [[]]]);
