@@ -1,7 +1,7 @@
 import { schemaFingerprint } from "@workspace/editor";
 import { TermsGate } from "../legal/TermsGate.tsx";
 import { findBlock, RefStore } from "@workspace/editor/tiptap";
-import { localName, notSchema, ofUser, ofUserNotIn, olderUnsent, pageOfName, purgeCopies, readSnapshot, SNAPSHOT_KEY, sparedRows, sweepOthers, unsentOf, type LocalServices } from "../offline/local.ts";
+import { localName, notSchema, ofUser, ofUserNotIn, olderUnsent, pageOfName, finishDiscards, purgeCopies, readSnapshot, SNAPSHOT_KEY, sparedRows, sweepOthers, unsentOf, type LocalServices } from "../offline/local.ts";
 import type { LinkRow, MemberRow, RowTitle, ShareRow, SubtreeRow, TrashedPage, WorkspaceLinkRow, WorkspaceRow } from "../rows/queries.ts";
 import { ELSEWHERE_DEFAULT, type Notification } from "../rows/notifications.ts";
 import type { Favorite } from "../rows/favorites.ts";
@@ -171,6 +171,27 @@ export async function reconcile(rows: Rows, local: LocalServices | undefined, us
 /** The ids of this user's pages with text on this device that the server hasn't saved. */
 const unsentPagesOf = (local: LocalServices | undefined, userId: string): string[] => (local === undefined ? [] : [...new Set(unsentOf(local, userId).map((name) => pageOfName(name)).filter((id) => id !== null))]);
 
+/** What signing out would delete. `changes` is null when some wait but, with nothing opened, can't be counted. */
+type Unsent = { changes: number | null; pages: string[] };
+
+function SignOutQuestion({ unsent, stay, signOut }: { unsent: Unsent; stay: () => void; signOut: () => void }) {
+  const count = unsent.changes === null ? null : unsent.changes + unsent.pages.length;
+  return (
+    <div className="confirm" role="alertdialog" aria-label="Sign out with unsaved changes">
+      <p>
+        {count === null ? "Changes on this device haven't" : count === 1 ? "1 change on this device hasn't" : `${count} changes on this device haven't`} reached the server yet. Signing out deletes {count === 1 ? "it" : "them"}.
+      </p>
+      {unsent.pages.length === 0 ? null : <p>Text written on {unsent.pages.map((title) => (title === "a page" ? title : `“${title}”`)).join(", ")} is waiting. Open the page while you're online to send it.</p>}
+      <button type="button" onClick={stay}>
+        Stay signed in
+      </button>
+      <button type="button" className="link" onClick={signOut}>
+        Sign out anyway
+      </button>
+    </div>
+  );
+}
+
 export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, slackOutcome = null, origin = location.origin, imports: givenImports, device, reloadApp = () => location.reload() }: WorkspaceProps) {
   const deviceState = useSyncExternalStore(device?.subscribe ?? noChanges, () => device?.state() ?? null);
   const imports = useMemo(() => givenImports ?? createImports(undefined, () => api.workspace()), [givenImports, api]);
@@ -229,7 +250,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [commentable, setCommentable] = useState<ReadonlySet<string>>(new Set());
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
   // Signing out would delete this many changes that haven't reached the server; null when not asked.
-  const [unsent, setUnsent] = useState<{ changes: number; pages: string[] } | null>(null);
+  const [unsent, setUnsent] = useState<Unsent | null>(null);
   const [error, setError] = useState<string | null>(null);
   const selected = pageIdOf(path);
   // Titles and names for page links and mentions; kept current as pages and people change.
@@ -331,7 +352,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     (person: string | null, keep: boolean, ended = true) => {
       const last = local?.recall()?.user.id ?? null;
       local?.forget();
-      if (person !== null) local?.markRowsUnsent(person, keep);
+      if (person !== null && !keep) {
+        local?.markRowsUnsent(person, false);
+        local?.markDiscard(person, false);
+      }
       sweep(keep ? person : null);
       if (ended && last !== null) {
         local?.forgetRecent?.(null);
@@ -393,16 +417,20 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       sweep(id);
       // The session ended while open: the rows stay only if they hold changes not yet uploaded (M7 PR 6d). If they
       // can't be counted, they stay.
-      opened = rowService.open(id, () => {
+      opened = rowService.open(id, (someoneElse) => {
         if (!live) return;
+        // This one opens again as whoever is signed in now, and what this person has here stays (decision 0121).
+        if (someoneElse === true) return reloadNow.current();
         const rows = opened;
         // Nothing is kept for later once the person has signed out, offline included.
         void (rows === null ? Promise.resolve(1) : rows.unsent().catch(() => 1)).then((n) => {
           if (!live) return;
-          // Someone else has signed in from another tab: this one opens again as them, and what they have here stays.
+          // The session ended, but someone else had already opened the app from another tab: theirs is left alone.
           const last = local?.recall()?.user.id ?? id;
           if (last !== id) return reloadNow.current();
-          signedOut(id, api.signOutPending?.() !== true && n > 0);
+          const keep = api.signOutPending?.() !== true && n > 0;
+          if (keep) local?.markRowsUnsent(id, true);
+          signedOut(id, keep);
         });
       });
       setRows(opened);
@@ -413,7 +441,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       const last = local?.lastWorkspace(id);
       return workspaces.find((w) => w.id === wanted) ?? workspaces.find((w) => w.id === last) ?? workspaces[0];
     };
+    let discarded: string[] = [];
     (async () => {
+      // Someone who chose to sign out or delete their account when the app died: finished before anything opens.
+      if (local !== undefined && local.discards().length > 0) discarded = await finishDiscards(local, rowService.remove);
+      if (!live) return;
       const account = await api.account();
       const chosen = choose(account.user.id, account.workspaces);
       if (!live) return;
@@ -431,7 +463,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         return setLoad({ state: "no-workspace", email: account.user.email });
       }
       const me = { user: { id: account.user.id, name: account.user.name ?? account.user.email }, workspace: { id: chosen.id, name: chosen.name } };
-      api.useWorkspace(chosen.id);
+      api.useWorkspace(chosen.id, me.user.id);
       local?.rememberWorkspace(me.user.id, chosen.id);
       local?.remember({ user: me.user, ...(account.features === undefined ? {} : { features: account.features }) });
       setFeatures(account.features ?? []);
@@ -444,15 +476,16 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         // The person last signed in here: their rows stay if they were noted to hold changes not yet uploaded, but
         // never after a sign-out (M7 PR 6d).
         const last = local?.recall()?.user.id ?? null;
-        return signedOut(last, last !== null && api.signOutPending?.() !== true && local?.unsentRows().has(last) === true);
+        return signedOut(last, last !== null && local !== undefined && api.signOutPending?.() !== true && sparedRows(local, null).has(last));
       }
       // Offline: open what this device synced for whoever was signed in last.
       const saved = e instanceof ApiError && e.status === 0 ? local?.recall() : null;
       if (saved === null || saved === undefined) return setLoad({ state: "failed", message: (e as Error).message });
+      if (discarded.includes(saved.user.id)) return signedOut(saved.user.id, false);
       const chosen = choose(saved.user.id, await open(saved.user.id).workspaces(saved.user.id));
       if (!live) return;
       if (chosen === undefined) return setLoad({ state: "failed", message: (e as Error).message });
-      api.useWorkspace(chosen.id);
+      api.useWorkspace(chosen.id, saved.user.id);
       setFeatures(saved.features ?? []);
       setLoad({ state: "ready", me: { user: saved.user, workspace: { id: chosen.id, name: chosen.name } }, role: chosen.role, offline: true });
     });
@@ -771,7 +804,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setFavorites([]);
     setTrash(null);
     setMember(true);
-    api.useWorkspace(to.id);
+    api.useWorkspace(to.id, userId);
     local?.rememberWorkspace(load.me.user.id, to.id);
     setLoad({ ...load, me: { ...load.me, workspace: { id: to.id, name: to.name } }, role: to.role });
     navigate("/");
@@ -868,6 +901,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       const unsentPages = unsentPagesOf(local, load.me.user.id).map(unsentTitle);
       if (changes > 0 || unsentPages.length > 0) return setUnsent({ changes, pages: unsentPages });
     }
+    // Nothing is open at the terms, so what waits is known only from what was noted.
+    if (load.state === "terms" && waitingAtTerms(load.userId) > 0) return setUnsent({ changes: null, pages: [] });
     await finishSignOut();
   });
   const signOutAnyway = act(async () => {
@@ -875,12 +910,24 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     await finishSignOut();
   });
   const accountEmail = async () => (await api.account()).user.email;
-  const unsentCount = async () => (load.state === "ready" ? ((await rows?.unsent()) ?? 0) + unsentPagesOf(local, load.me.user.id).length : 0);
+  const waitingAtTerms = (id: string) => (local === undefined ? 0 : Number(local.unsentRows().has(id)) + unsentPagesOf(local, id).length);
+  const unsentCount = async () => (load.state === "ready" ? ((await rows?.unsent()) ?? 0) + unsentPagesOf(local, load.me.user.id).length : load.state === "terms" ? waitingAtTerms(load.userId) : 0);
+  /** Who is leaving, if the app knows: noted as it's asked, so that a sign-out or deletion cut short is finished later. */
+  const leaving = load.state === "ready" ? load.me.user.id : load.state === "terms" ? load.userId : null;
+  const leave = async <T,>(ask: () => Promise<T>, gone: (e: unknown) => boolean = () => false): Promise<T> => {
+    if (leaving !== null) local?.markDiscard(leaving, true);
+    try {
+      return await ask();
+    } catch (e) {
+      if (leaving !== null && !gone(e)) local?.markDiscard(leaving, false);
+      throw e;
+    }
+  };
   // Where you're signed in (M7 PR 6b), then deleting the account (M7 PR 4): shown together wherever the account is.
   const deleteAccount = (
     <>
       <Sessions list={api.sessions} end={api.endSession} endOthers={api.endOtherSessions} />
-      <DeleteAccount plan={api.accountDeletion} remove={api.deleteAccount} email={accountEmail} requestCode={api.requestCode} signIn={api.signIn} done={() => finishSignOut(true)} unsent={unsentCount} />
+      <DeleteAccount plan={api.accountDeletion} remove={() => leave(api.deleteAccount)} email={accountEmail} requestCode={api.requestCode} signIn={api.signIn} done={() => finishSignOut(true)} unsent={unsentCount} />
     </>
   );
   /**
@@ -890,11 +937,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
    */
   const finishSignOut = async (accountGone = false) => {
     let waiting = false;
+    // Already signed out on the server: carry on and clear the device.
+    const gone = (e: unknown) => accountGone || (e instanceof ApiError && e.status === 401);
     try {
-      waiting = (await api.signOut()) === "pending";
+      waiting = (await leave(api.signOut, gone)) === "pending";
     } catch (e) {
-      // Already signed out on the server: carry on and clear the device.
-      if (!accountGone && !(e instanceof ApiError && e.status === 401)) throw e;
+      if (!gone(e)) throw e;
     }
     setSignOutWaiting(waiting);
     // Nothing of this person's rows or pages stays on the device after they sign out. Once the account is gone there's
@@ -915,7 +963,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     await clearAttachmentCache().catch(() => {});
     api.useWorkspace(null);
     // Chosen, so nothing of theirs is kept for later.
-    signedOut(load.state === "ready" ? load.me.user.id : load.state === "terms" ? load.userId : null, false, false);
+    signedOut(leaving, false, false);
   };
 
   if (load.state === "loading") return <main className="page">Loading…</main>;
@@ -962,6 +1010,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         }}
         signOut={signOut}
       >
+        {unsent === null ? null : <SignOutQuestion unsent={unsent} stay={() => setUnsent(null)} signOut={signOutAnyway} />}
         {/* Someone who won't accept can still delete their account (decision 0107). */}
         {deleteAccount}
       </TermsGate>
@@ -1350,19 +1399,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           </button>
         </footer>
         {unsent === null ? null : (
-          <div className="confirm" role="alertdialog" aria-label="Sign out with unsaved changes">
-            <p>
-              {unsent.changes + unsent.pages.length === 1 ? "1 change on this device hasn't" : `${unsent.changes + unsent.pages.length} changes on this device haven't`} reached the server yet. Signing out deletes{" "}
-              {unsent.changes + unsent.pages.length === 1 ? "it" : "them"}.
-            </p>
-            {unsent.pages.length === 0 ? null : <p>Text written on {unsent.pages.map((title) => (title === "a page" ? title : `“${title}”`)).join(", ")} is waiting. Open the page while you're online to send it.</p>}
-            <button type="button" onClick={() => setUnsent(null)}>
-              Stay signed in
-            </button>
-            <button type="button" className="link" onClick={signOutAnyway}>
-              Sign out anyway
-            </button>
-          </div>
+          <SignOutQuestion unsent={unsent} stay={() => setUnsent(null)} signOut={signOutAnyway} />
         )}
         {unsaved.length === 0 ? null : (
           <section className="unsaved" aria-label="Couldn't save">

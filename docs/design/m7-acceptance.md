@@ -76,7 +76,7 @@ Each acceptance item from [the M7 plan](m7-beta.md), with the tests that show it
 - **Sign-in codes (PR 6e):** `apps/server/src/codes.test.ts:88` a code is stored encrypted; `:97` requests are limited per client; `:131` wrong codes are limited per address.
 - **Token keys (PR 6f):** `packages/tokens/src/index.test.ts:172` each audience is signed with its own key; `:204` keys are derived the same every time, different per audience and secret; `apps/server/src/oauth/route.test.ts:618` a client's grant types are kept.
 - **Malware scanning (PR 6c):** `apps/server/src/attachments/attachments.test.ts:499` an upload with malware is refused and nothing kept; `:567` every upload is refused while the scanner can't check files; `apps/server/src/imports/imports.test.ts:762` an imported file with malware is left out; `apps/server/src/scan/rescan.test.ts:93` a stored file found infected later is marked.
-- **Signing out offline (PR 6d):** `apps/web/src/workspace/Workspace.signout.test.tsx:62` signing out offline clears the person's rows and copies; `:81` the server is told once the device is online; `:233` when a session ends, that person's copies go, unsaved ones kept.
+- **Signing out offline (PR 6d):** `apps/web/src/workspace/Workspace.signout.test.tsx:65` signing out offline clears the person's rows and copies; `:84` the server is told once the device is online; `:361` when a session ends, that person's copies go, unsaved ones kept.
 
 ## The iOS install test
 

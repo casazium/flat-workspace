@@ -256,6 +256,95 @@ describe("edge cases", () => {
     expect(world.rows.swept).toHaveLength(sweeps);
   });
 
+  it("loads again when the rows find someone else signed in, keeping what waits, though nobody else opened the app yet", async () => {
+    const local = memoryLocal();
+    local.markRowsUnsent("u_1", true);
+    const world = open(local);
+    await screen.findByText("Alpha");
+    const sweeps = world.rows.swept.length;
+    await act(async () => world.rows.made[0]!.signOut(true));
+    expect(world.state.reloads).toBe(1);
+    expect(world.rows.swept).toHaveLength(sweeps);
+    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
+  });
+
+  it("finishes a sign-out the app died in the middle of, rather than keep the changes they chose to delete (decision 0121)", async () => {
+    const local = device(mine("p_a"), theirs("u_2", "p_c"));
+    local.markUnsent(mine("p_a"), true);
+    // Grace's waits to be sent, so Ada opening the app leaves it.
+    local.markUnsent(theirs("u_2", "p_c"), true);
+    const world = open(local);
+    await screen.findByText("Alpha");
+    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    await waitFor(() => expect(noted(local)).toEqual(["u_1"]));
+    // The server ends the session, and the app is gone before the device is cleared.
+    world.rows.latest().clear = () => new Promise(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out anyway" }));
+    await waitFor(() => expect(local.discards()).toEqual(["u_1"]));
+    cleanup();
+    const next = open(local, { account: null });
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(next.rows.removed).toEqual(["u_1"]);
+    expect([noted(local), local.discards(), left(local)]).toEqual([[], [], [theirs("u_2", "p_c")]]);
+    expect(next.rows.spared.at(-1)).toEqual([]);
+  });
+
+  it("doesn't open, offline, the copy of someone whose sign-out was cut short", async () => {
+    const local = memoryLocal();
+    local.remember({ user: { id: "u_1", name: "Ada" } });
+    local.markDiscard("u_1", true);
+    const world = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    world.api.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    render(<Workspace api={world.api} connect={fakeConnector().connect} rows={world.rows} path="/" navigate={() => {}} local={local} />);
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(world.rows.made).toHaveLength(0);
+    expect(local.recall()).toBeNull();
+  });
+
+  it("takes the note of a sign-out back when the server refuses it, so nothing is deleted later", async () => {
+    const local = memoryLocal();
+    const world = open(local);
+    await screen.findByText("Alpha");
+    const during: string[][] = [];
+    world.api.signOut = async () => (during.push(local.discards()), Promise.reject(new ApiError(500, "the server failed")));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await screen.findByRole("alert");
+    expect([during, local.discards()]).toEqual([[["u_1"]], []]);
+  });
+
+  it("doesn't renew an old note when a session is found ended: what it was about has expired", async () => {
+    const local = memoryLocal();
+    local.remember({ user: { id: "u_1", name: "Ada" } });
+    local.markRowsUnsent("u_1", true, Date.now() - 40 * 86_400_000);
+    const world = open(local, { account: null });
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect([world.rows.swept, noted(local)]).toEqual([[null], []]);
+    cleanup();
+    // A recent one keeps its time too.
+    const at = Date.now() - 2 * 86_400_000;
+    local.remember({ user: { id: "u_1", name: "Ada" } });
+    local.markRowsUnsent("u_1", true, at);
+    open(local, { account: null });
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(local.unsentRows().get("u_1")).toBe(at);
+  });
+
+  it("asks before a sign-out from the terms deletes changes that wait, and clears only that person's (decision 0121)", async () => {
+    const local = memoryLocal();
+    for (const u of ["u_1", "u_2"]) local.markRowsUnsent(u, true);
+    const world = open(local, { account: { ...ACCOUNT, termsAccepted: false } });
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("Changes on this device haven't reached the server yet. Signing out deletes them.");
+    fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect([world.api.calls, noted(local)]).toEqual([[], ["u_1", "u_2"]]);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out anyway" }));
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect([noted(local), world.rows.spared.at(-1), local.discards()]).toEqual([["u_2"], ["u_2"], []]);
+  });
+
   it("loads the workspace once, however often it's drawn, with the browser's own reload", async () => {
     const world = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
     const { connect } = fakeConnector();
@@ -319,7 +408,6 @@ describe("edge cases", () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     fireEvent.click(await screen.findByRole("button", { name: "Sign out anyway" }));
     await screen.findByText(SIGN_OUT_PENDING_TEXT);
-    expect(noted(local)).toEqual([]);
     expect(noted(local)).toEqual([]);
   });
 

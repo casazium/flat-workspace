@@ -110,6 +110,9 @@ test.describe("edge cases", () => {
     await expect(ada.page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     await signInWithCode(ada.page, ada.email);
     await expect.poll(title, { timeout: 30_000 }).toBe("Written before the session ended");
+    // The server recorded it as Ada's, and nothing at all as Grace's, who wrote nothing.
+    const writers = await sql<{ email: string }>(`SELECT DISTINCT u.email FROM app.write_ledger l JOIN auth."user" u ON u.id = l.user_id WHERE u.email = ANY($1)`, [[ada.email, grace.email]]);
+    expect(writers.map((w) => w.email)).toEqual([ada.email]);
   });
 
   test("signing out with a change still waiting asks first, and doesn't once it has reached the server", async ({ browser }) => {

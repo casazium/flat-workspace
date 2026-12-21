@@ -197,32 +197,46 @@ describe("positive, someone else signed in", () => {
     for (const u of ["u_1", "u_10", "u_2", "ü 3"]) await createIdb(rowsDatabaseName(u, "i"));
     expect(await sweepRows(indexedDB, "u_1", new Set(["ü 3"]))).toEqual([rowsDatabaseName("u_10", "i"), rowsDatabaseName("u_2", "i")]);
     expect((await idbNames()).sort()).toEqual([rowsDatabaseName("u_1", "i"), rowsDatabaseName("ü 3", "i")].sort());
-    // With nobody signed in, the spared stay all the same.
-    expect(await sweepRows(indexedDB, null, new Set(["ü 3"]))).toEqual([rowsDatabaseName("u_1", "i")]);
+    // With nobody signed in, the spared stay all the same, asked of the service as the app does.
+    const { sweep } = browserRows({ signedIn: async () => true, origin: "https://app.example.test", token: async () => ({ token: "t", expiresAt: "x" }), storage: memory().storage, make: fakeMake().make });
+    expect(await sweep(null, new Set(["ü 3"]))).toEqual([rowsDatabaseName("u_1", "i")]);
+  });
+
+  it("deletes one person's rows by name, whichever install made them, and nobody else's", async () => {
+    for (const n of [rowsDatabaseName("u_1", "i"), rowsDatabaseName("u_1", "j"), rowsDatabaseName("u_10", "i"), `${ROWS_PREFIX}%E0%A4%A:i.sqlite`]) await createIdb(n);
+    const service = (idb?: IDBFactory) => browserRows({ signedIn: async () => true, origin: "https://app.example.test", token: async () => ({ token: "t", expiresAt: "x" }), storage: memory().storage, make: fakeMake().make, ...(idb === undefined ? {} : { idb }) });
+    await service().remove("u_1");
+    const left = await idbNames();
+    expect(left).toContain(rowsDatabaseName("u_10", "i"));
+    expect(left.filter((n) => n.includes("u_1:"))).toEqual([]);
+    // A browser that can't list its databases has nothing it can delete by name.
+    await expect(service({} as IDBFactory).remove("u_10")).resolves.toBeUndefined();
   });
 });
 
 describe("negative, someone else signed in", () => {
-  it("takes no token for another person's rows, and doesn't call it signed out", async () => {
+  it("takes no token for another person's rows, and says someone else is signed in", async () => {
     const jwt = (claims: unknown) => `h.${btoa(JSON.stringify(claims)).replace(/=+$/, "")}.s`;
     const { made, make } = fakeMake();
-    const out: string[] = [];
+    const out: unknown[] = [];
     let token = jwt({ sub: "u_2" });
     const { open } = browserRows({ signedIn: async () => true, origin: "https://app.example.test", token: async () => ({ token, expiresAt: "2027-01-01T00:00:00Z" }), storage: memory().storage, make });
-    open("u_1", () => out.push("u_1"));
+    open("u_1", (someoneElse) => out.push(someoneElse));
     await new Promise((r) => setTimeout(r, 0));
     expect(await made[0]!.connector()!.fetchCredentials()).toBeNull();
-    expect(out).toEqual([]);
+    expect(out).toEqual([true]);
     token = jwt({ sub: "u_1" });
     expect(await made[0]!.connector()!.fetchCredentials()).toMatchObject({ token });
     // One that doesn't say whose it is is PowerSync's to judge.
     for (token of [jwt({}), jwt(null), jwt({ sub: 5 }), "opaque", "a.%.c"]) expect(await made[0]!.connector()!.fetchCredentials(), token).toMatchObject({ token });
+    expect(out).toEqual([true]);
   });
 });
 
 describe("negative", () => {
   it("takes a session as gone only when apps/server answers 401", async () => {
     expect(await sessionCheck(async () => ({}))()).toBe(true);
+    expect(await sessionCheck(async () => ({ user: { id: "u_2" } }))()).toBe("u_2");
     expect(await sessionCheck(async () => Promise.reject(new ApiError(401, "sign in first")))()).toBe(false);
     for (const error of [new ApiError(0, "can't reach the server"), new ApiError(500, "internal"), new Error("odd")]) {
       expect(await sessionCheck(async () => Promise.reject(error))(), error.message).toBe(true);

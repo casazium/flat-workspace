@@ -6,6 +6,7 @@ import { favoriteWrites, readFavorites, type FavoriteWrites } from "./favorites.
 import { notificationWrites, readNotifications, type NotificationWrites } from "./notifications.ts";
 import { readRows, type GetAll, type RowReads } from "./queries.ts";
 import { SYNCED_TABLES } from "./schema.ts";
+import { mayBeFor } from "./token.ts";
 import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, shareWrites, workspaceWrites, type LinkWrites, type MemberWrites, type PageWrites, type ShareWrites, type Unsaved, type WorkspaceWrites, type WriteDb } from "./writes.ts";
 
 /**
@@ -57,15 +58,20 @@ export type Rows = RowReads &
   close: () => Promise<void>;
 };
 
-/** Opens the rows of one user. `onSignedOut` is called when apps/server says the account is signed out. */
-export type OpenRows = (userId: string, onSignedOut: () => void) => Rows;
+/**
+ * Called when apps/server says this person's session is over: with true when someone else is signed in on this browser
+ * instead (decision 0121).
+ */
+export type OnSignedOut = (someoneElse?: boolean) => void;
+/** Opens the rows of one user. */
+export type OpenRows = (userId: string, onSignedOut: OnSignedOut) => Rows;
 
 /**
  * The rows service: `open` a user's rows, and `sweep` away every user's rows database but `keep`'s and those of
  * `spared`, whose changes still wait to upload. Deleting can wait on a database another tab or PowerSync's shared worker still has open; the request then
- * waits, and the next sweep asks again.
+ * waits, and the next sweep asks again. `remove` deletes one user's.
  */
-export type RowService = { open: OpenRows; sweep: (keep: string | null, spared?: ReadonlySet<string>) => Promise<string[]> };
+export type RowService = { open: OpenRows; sweep: (keep: string | null, spared?: ReadonlySet<string>) => Promise<string[]>; remove: (userId: string) => Promise<void> };
 
 /** The user a rows database belongs to, from its name; null for a name that isn't one. */
 export function rowsOwner(name: string): string | null {
@@ -96,24 +102,16 @@ export const rowsDatabaseName = (userId: string, install: string): string => `${
 /** A PowerSync token from apps/server; null when the account is signed out (401), so the connector stops asking. */
 export type TokenSource = () => Promise<{ token: string; expiresAt: string }>;
 
-/** Whose token this is, from its claims, unverified; null if it doesn't say. */
-export function tokenOwner(token: string): string | null {
-  try {
-    const claims = JSON.parse(atob(token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { sub?: unknown } | null;
-    return typeof claims?.sub === "string" ? claims.sub : null;
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Tokens for one person's rows only (decision 0121). The browser has one session, so once someone else signs in, a tab
- * still showing the last person would otherwise fetch the new person's rows into theirs.
+ * still showing the last person would otherwise fetch the new person's rows into theirs. `someoneElse` hears of it.
  */
-export const ownTokens = (userId: string, token: TokenSource): TokenSource => async () => {
+export const ownTokens = (userId: string, token: TokenSource, someoneElse: () => void): TokenSource => async () => {
   const made = await token();
-  const owner = tokenOwner(made.token);
-  if (owner !== null && owner !== userId) throw new Error("someone else is signed in on this browser");
+  if (!mayBeFor(made.token, userId)) {
+    someoneElse();
+    throw new Error("someone else is signed in on this browser");
+  }
   return made;
 };
 

@@ -111,6 +111,17 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("keeps the change and says someone else is signed in when a 401 isn't about this person's session (decision 0121)", async () => {
+    await addPage("p_1");
+    const { fetcher } = server(() => ({ status: 401 }));
+    for (const [who, heard] of [["u_2", [true]], ["u_1", []], [true, []], [false, [undefined]]] as const) {
+      const out: unknown[] = [];
+      await expect(upload(fetcher, { signedIn: async () => who, onSignedOut: (other) => out.push(other) }).run()).rejects.toBeInstanceOf(RetryLater);
+      expect(out, String(who)).toEqual(heard);
+    }
+    expect([await reads().unsent(), await listed()]).toEqual([1, []]);
+  });
+
   it("keeps the transaction for a retry when the server can't be reached or fails", async () => {
     await addPage("p_1");
     for (const answer of [new TypeError("network down"), { status: 500 }, { status: 503, body: { error: "busy" } }]) {

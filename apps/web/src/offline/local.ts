@@ -50,6 +50,13 @@ export type LocalServices = {
   markRowsUnsent: (userId: string, unsent: boolean, now?: number) => void;
   /** Everyone whose rows hold such changes, with that time (NaN for a note that can't be read). */
   unsentRows: () => Map<string, number>;
+  /**
+   * Notes, before anything is asked of the server, that a person chose to sign out or delete their account, or takes
+   * the note back if it was refused (decision 0121). If the app dies before the device is cleared, the next load
+   * finishes it (`finishDiscards`) rather than take it for a session that ended by itself, and keep their changes.
+   */
+  markDiscard: (userId: string, discard: boolean) => void;
+  discards: () => string[];
 };
 
 /** How long another person's page copy with unsaved edits, or rows with changes to upload, outlive a sign-in by someone else. */
@@ -165,6 +172,7 @@ export const workspaceKey = (userId: string) => `${WORKSPACE_KEY}:${encodeURICom
 export const UNSENT_KEY = `${LOCAL_PREFIX}unsent:`;
 export const RECENT_KEY = `${LOCAL_PREFIX}recent:`;
 export const UNSENT_ROWS_KEY = `${LOCAL_PREFIX}unsent-rows:`;
+export const DISCARD_KEY = `${LOCAL_PREFIX}discard:`;
 /** Where versions before decision 0121 named one person whose rows to keep; read once, into notes of their own. */
 export const OLD_ROWS_KEYS = [`${LOCAL_PREFIX}keep-rows`, `${LOCAL_PREFIX}unsent-rows`] as const;
 export const recentKey = (userId: string, workspaceId: string) => `${RECENT_KEY}${encodeURIComponent(userId)}:${encodeURIComponent(workspaceId)}`;
@@ -186,7 +194,7 @@ export const MAX_RECENT = 20;
 /** The snapshot kept in localStorage. Storage may be missing or full; then the workspace just needs the network. */
 export function storageSnapshots(
   storage: (Pick<Storage, "getItem" | "setItem" | "removeItem"> & Partial<Pick<Storage, "key" | "length">>) | undefined,
-): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace" | "markUnsent" | "unsentCopies" | "markRowsUnsent" | "unsentRows"> &
+): Pick<LocalServices, "remember" | "recall" | "forget" | "lastWorkspace" | "rememberWorkspace" | "markUnsent" | "unsentCopies" | "markRowsUnsent" | "unsentRows" | "markDiscard" | "discards"> &
   Required<Pick<LocalServices, "recent" | "rememberRecent" | "forgetRecent">> {
   const get = (key: string): string | null => {
     try {
@@ -223,6 +231,17 @@ export function storageSnapshots(
       return [];
     }
   };
+  /** The people named by keys starting with `prefix`, each with what its key holds. */
+  const peopleOf = (prefix: string): Array<[string, string | null]> =>
+    keys().flatMap((key): Array<[string, string | null]> => {
+      if (!key.startsWith(prefix)) return [];
+      try {
+        return [[decodeURIComponent(key.slice(prefix.length)), get(key)]];
+      } catch {
+        // Not a name of ours.
+        return [];
+      }
+    });
   const markRowsUnsent = (userId: string, unsent: boolean, now = Date.now()) => {
     if (userId === "") return;
     const key = UNSENT_ROWS_KEY + encodeURIComponent(userId);
@@ -263,17 +282,10 @@ export function storageSnapshots(
     },
     unsentRows: () => {
       readOldRowsKeys();
-      const found = new Map<string, number>();
-      for (const key of keys()) {
-        if (!key.startsWith(UNSENT_ROWS_KEY)) continue;
-        try {
-          found.set(decodeURIComponent(key.slice(UNSENT_ROWS_KEY.length)), Number(get(key) ?? NaN));
-        } catch {
-          // Not a name of ours: it keeps nobody's rows.
-        }
-      }
-      return found;
+      return new Map(peopleOf(UNSENT_ROWS_KEY).map(([userId, at]) => [userId, Number(at ?? NaN)]));
     },
+    markDiscard: (userId, discard) => set(DISCARD_KEY + encodeURIComponent(userId), discard ? "1" : null),
+    discards: () => peopleOf(DISCARD_KEY).map(([userId]) => userId),
     // A workspace an invite just joined opens first, once; then the one this user opened last.
     lastWorkspace: (userId) => get(WORKSPACE_KEY) ?? get(workspaceKey(userId)),
     rememberWorkspace: (userId, id) => {
@@ -330,16 +342,33 @@ export async function sweepOthers(local: LocalServices, userId: string, now = Da
 /**
  * Whose rows databases stay whoever signs in or out (decision 0121): those last seen with changes to upload in the
  * past SPARE_UNSENT_DAYS, which wait for their owner to sign in again and send them. The server refuses changes older
- * than that. An older or unreadable note is dropped, except `keep`'s, whose rows stay anyway.
+ * than that. A note is up to a day behind the last change, so it counts for a day longer. An older or unreadable one is
+ * dropped, except `keep`'s, whose rows stay anyway; one from the future, by a clock since put right, starts from now.
  */
 export function sparedRows(local: Pick<LocalServices, "unsentRows" | "markRowsUnsent">, keep: string | null, now = Date.now()): Set<string> {
-  const oldest = now - SPARE_UNSENT_DAYS * DAY_MS;
+  const oldest = now - (SPARE_UNSENT_DAYS + 1) * DAY_MS;
   const spared = new Set<string>();
   for (const [userId, at] of local.unsentRows()) {
+    if (at > now) local.markRowsUnsent(userId, true, now);
     if (at >= oldest) spared.add(userId);
     else if (userId !== keep) local.markRowsUnsent(userId, false);
   }
   return spared;
+}
+
+/**
+ * Clears the device of everyone whose chosen sign-out or deletion was cut short, before anything of theirs opens, and
+ * returns them. `removeRows` deletes a person's rows. Tried once: the note goes whatever happens, or it could delete
+ * what they do after signing in again.
+ */
+export async function finishDiscards(local: LocalServices, removeRows: (userId: string) => Promise<void>): Promise<string[]> {
+  const people = local.discards();
+  for (const userId of people) {
+    local.markRowsUnsent(userId, false);
+    await Promise.allSettled([removeRows(userId), purgeCopies(local, ofUser(userId))]);
+    local.markDiscard(userId, false);
+  }
+  return people;
 }
 
 /** Whether the body passes our validation; a local copy that doesn't is never mounted. */

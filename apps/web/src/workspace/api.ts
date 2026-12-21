@@ -1,3 +1,5 @@
+import { mayBeFor } from "../rows/token.ts";
+
 /**
  * The web app's client for apps/server (M1 plan, PR 4; accounts in M2 PR 5b). Same-origin requests with the session
  * cookie; errors become an ApiError carrying the status, so the app can tell "sign in first" (401) from the rest.
@@ -259,6 +261,7 @@ export type TemplateCopyRequest = { requestId: string; template: string; destina
 /** `storage`: where a pending sign-out is noted; without one, signing out needs the server (tests, and blocked storage). */
 export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), base = "", storage?: Pick<Storage, "getItem" | "setItem" | "removeItem">) {
   let workspace: string | null = null;
+  let person: string | null = null;
   const pending = (): boolean => {
     try {
       return storage?.getItem(SIGN_OUT_PENDING_KEY) != null;
@@ -388,9 +391,14 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
   const monthQuery = (month?: string) => (month === undefined ? "" : `?month=${encodeURIComponent(month)}`);
   const scoped = <T>(method: string, path: string, body?: unknown) => call<T>(method, path, body, true);
   return {
-    /** The workspace that sync token requests are about; null until one is chosen. */
-    useWorkspace: (id: string | null) => {
+    /**
+     * The workspace that sync token requests are about, and the person whose pages they open; null until one is chosen.
+     * A token made for anyone else is refused as signed out, so what one person wrote is never sent as another's when
+     * someone else signs in on this browser (decision 0121).
+     */
+    useWorkspace: (id: string | null, userId: string | null = null) => {
       workspace = id;
+      person = userId;
     },
     workspace: () => workspace,
     account: () => call<Account>("GET", "/api/account"),
@@ -429,7 +437,11 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     startInvite: (invite: string) => call<Joined>("POST", "/api/invites/start", { invite }),
     redeemInvite: (name?: string, terms?: string) => call<Joined>("POST", "/api/invites/redeem", { ...(terms === undefined ? {} : { terms }), ...(name === undefined ? {} : { name }) }),
     acceptTerms: (version: string) => call<{ accepted: string }>("POST", "/api/terms/accept", { version }),
-    syncToken: async () => (await scoped<{ token: string; expiresAt: string }>("POST", "/api/session/token")).token,
+    syncToken: async () => {
+      const { token } = await scoped<{ token: string; expiresAt: string }>("POST", "/api/session/token");
+      if (person !== null && !mayBeFor(token, person)) throw new ApiError(401, "someone else is signed in on this browser");
+      return token;
+    },
     /**
      * A new invite link to the workspace in use, for owners and admins (M2 PR 11a). It lets one person in, so a link
      * passed on can't let in more. Needs the network.

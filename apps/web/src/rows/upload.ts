@@ -1,4 +1,5 @@
 import type { CrudEntry } from "@powersync/common";
+import type { OnSignedOut } from "./store.ts";
 import type { Unsaved } from "./writes.ts";
 import { gatedFetch } from "../workspace/api.ts";
 
@@ -11,7 +12,7 @@ import { gatedFetch } from "../workspace/api.ts";
  *   "couldn't save" list with their reason;
  * - network errors and 5xx are retried, by PowerSync, for as long as they last;
  * - a 401 asks whether the session is really gone; if so the app shows sign-in, and the queue waits on the device. It
- *   waits too when someone else is signed in: each request names whose changes it carries, and apps/server answers 401
+ *   waits too when someone else is signed in, and the app opens again as them: each request names whose changes it carries, and apps/server answers 401
  *   unless that's who the session belongs to (decision 0121);
  * - anything else (a 400, a results list that doesn't match) is retried a few times, then every change in the
  *   transaction goes to the list and the transaction completes.
@@ -21,15 +22,17 @@ import { gatedFetch } from "../workspace/api.ts";
 export type UploadTx = { crud: CrudEntry[]; transactionId?: number | undefined; complete: () => Promise<void> };
 export type UploadDb = { getNextCrudTransaction: () => Promise<UploadTx | null> };
 
+/** Whose session it is, after a 401: false only when apps/server says it's gone, and true when it can't say whose. */
+export type SignedIn = () => Promise<string | boolean>;
+
 export type UploaderOptions = {
   origin: string;
   installId: string;
   /** Whose changes these are. */
   userId: string;
   fetcher?: typeof fetch;
-  /** Whether the session is still good, after a 401: false only when apps/server says it's gone. */
-  signedIn: () => Promise<boolean>;
-  onSignedOut: () => void;
+  signedIn: SignedIn;
+  onSignedOut: OnSignedOut;
   /** Records refused changes, before the transaction completes. */
   record: (entries: Unsaved[]) => Promise<void>;
   /** Tries before a request the server won't take is given up on. */
@@ -106,7 +109,9 @@ export function uploader({ origin, installId, userId, fetcher = gatedFetch, sign
       throw new RetryLater("can't reach the server; will retry");
     }
     if (response.status === 401) {
-      if (!(await signedIn().catch(() => true))) onSignedOut();
+      const who = await signedIn().catch(() => true);
+      if (who === false) onSignedOut();
+      else if (typeof who === "string" && who !== userId) onSignedOut(true);
       throw new RetryLater("signed out; the change waits on this device");
     }
     if (response.status >= 500) throw new RetryLater(`the server failed (${response.status}); will retry`);

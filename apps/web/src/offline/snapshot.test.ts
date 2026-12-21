@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { OLD_SNAPSHOT_KEY, SPARE_UNSENT_DAYS, sparedRows, SNAPSHOT_KEY, storageSnapshots, UNSENT_KEY, UNSENT_ROWS_KEY, WORKSPACE_KEY, workspaceKey, type Snapshot } from "./local.ts";
+import { finishDiscards, OLD_SNAPSHOT_KEY, SPARE_UNSENT_DAYS, sparedRows, SNAPSHOT_KEY, storageSnapshots, UNSENT_KEY, UNSENT_ROWS_KEY, WORKSPACE_KEY, workspaceKey, type Snapshot } from "./local.ts";
+import { memoryLocal } from "./testing.ts";
 
 const SNAP: Snapshot = { user: { id: "u_1", name: "Ada" } };
 function memory() {
@@ -128,7 +129,7 @@ describe("positive, rows not yet uploaded", () => {
   it("spares everyone noted in the past 30 days, and drops an older note", () => {
     const s = storageSnapshots(listable());
     s.markRowsUnsent("u_2", true, NOW - DAY);
-    s.markRowsUnsent("u_3", true, NOW - (SPARE_UNSENT_DAYS + 1) * DAY);
+    s.markRowsUnsent("u_3", true, NOW - (SPARE_UNSENT_DAYS + 2) * DAY);
     expect([...sparedRows(s, "u_1", NOW)]).toEqual(["u_2"]);
     expect([...s.unsentRows().keys()]).toEqual(["u_2"]);
   });
@@ -177,9 +178,9 @@ describe("negative, rows not yet uploaded", () => {
 });
 
 describe("edge cases, rows not yet uploaded", () => {
-  it("spares a note exactly 30 days old and not a millisecond older, and keeps the old note of the person signing in", () => {
+  it("counts a note for a day over the 30, as it may be a day behind the last change, and not a millisecond more; and keeps the old note of the person signing in", () => {
     const s = storageSnapshots(listable());
-    const limit = NOW - SPARE_UNSENT_DAYS * DAY;
+    const limit = NOW - (SPARE_UNSENT_DAYS + 1) * DAY;
     s.markRowsUnsent("at", true, limit);
     s.markRowsUnsent("past", true, limit - 1);
     s.markRowsUnsent("mine", true, limit - DAY);
@@ -203,12 +204,48 @@ describe("edge cases, rows not yet uploaded", () => {
     expect(s.unsentRows().get("u_1")).toBe(NOW);
   });
 
+  it("starts a note from the future again from now, so a clock once wrong can't keep someone's rows for years", () => {
+    const s = storageSnapshots(listable());
+    s.markRowsUnsent("u_1", true, NOW + 365 * DAY);
+    expect([...sparedRows(s, null, NOW)]).toEqual(["u_1"]);
+    expect(s.unsentRows().get("u_1")).toBe(NOW);
+  });
+
   it("keeps ids with any characters, and isn't mistaken for a page copy's mark", () => {
     const s = storageSnapshots(listable());
     s.markRowsUnsent("u:2/é 🧪", true, NOW);
     expect([...s.unsentRows().keys()]).toEqual(["u:2/é 🧪"]);
     expect(s.unsentCopies().size).toBe(0);
     expect(UNSENT_ROWS_KEY.startsWith(UNSENT_KEY)).toBe(false);
+  });
+});
+
+describe("positive, a sign-out cut short", () => {
+  it("clears the device of whoever chose to leave, and of nobody else, once", async () => {
+    const local = memoryLocal();
+    for (const n of ["fw1:u_1:s:p_a", "fw1:u_2:s:p_b"]) local.stored.set(n, new Uint8Array()), local.markUnsent(n, true);
+    for (const u of ["u_1", "u_2"]) local.markRowsUnsent(u, true);
+    local.markDiscard("u_1", true);
+    const removed: string[] = [];
+    expect(await finishDiscards(local, async (u) => void removed.push(u))).toEqual(["u_1"]);
+    expect(removed).toEqual(["u_1"]);
+    expect([[...local.stored.keys()], [...local.unsentCopies().keys()], [...local.unsentRows().keys()]]).toEqual([["fw1:u_2:s:p_b"], ["fw1:u_2:s:p_b"], ["u_2"]]);
+    expect(await finishDiscards(local, async (u) => void removed.push(u))).toEqual([]);
+    expect(removed).toEqual(["u_1"]);
+  });
+});
+
+describe("negative, a sign-out cut short", () => {
+  it("clears nothing once the choice is taken back, and doesn't leave the note when deleting fails", async () => {
+    const local = memoryLocal();
+    local.markDiscard("u_1", true);
+    local.markDiscard("u_1", false);
+    expect(local.discards()).toEqual([]);
+    local.markDiscard("ü 1", true);
+    local.markRowsUnsent("ü 1", true);
+    // Left behind, the note would delete what they do after signing in again.
+    expect(await finishDiscards(local, async () => Promise.reject(new Error("blocked")))).toEqual(["ü 1"]);
+    expect([local.discards(), local.unsentRows().size]).toEqual([[], 0]);
   });
 });
 

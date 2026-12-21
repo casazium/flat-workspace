@@ -30,7 +30,7 @@ const TRACKED = new Set([
 
 /** A change queued on the device: its row, and for a database write (M3 PR 3) its table and a cell edit's properties. */
 export type Queued = { op: "PUT" | "PATCH" | "DELETE"; id: string; keepLinks?: string[]; table?: string; props?: string[]; baseRev?: number; afterOpId?: string };
-import type { OpenRows, Rows, RowService } from "./store.ts";
+import type { OnSignedOut, OpenRows, Rows, RowService } from "./store.ts";
 import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, workspaceWrites, type Unsaved, WAITING_MAX, type WriteTx } from "./writes.ts";
 
 /**
@@ -378,19 +378,24 @@ export function mirror(rows: FakeRows, account: Account, pages: readonly Page[],
 /** A rows service that opens fake rows per user and records them (the newest is `latest()`) and every sweep. */
 export function fakeOpenRows(make: (userId: string) => FakeRows = () => sqliteRows()): RowService & {
   open: OpenRows;
-  made: Array<{ userId: string; rows: FakeRows; signOut: () => void }>;
+  made: Array<{ userId: string; rows: FakeRows; signOut: OnSignedOut }>;
   swept: Array<string | null>;
+  /** Whose rows were deleted by name. */
+  removed: string[];
   /** Whose rows each sweep spared, in the same order. */
   spared: string[][];
   latest: () => FakeRows;
 } {
-  const made: Array<{ userId: string; rows: FakeRows; signOut: () => void }> = [];
+  const made: Array<{ userId: string; rows: FakeRows; signOut: OnSignedOut }> = [];
+  const removed: string[] = [];
   const swept: Array<string | null> = [];
   const spared: string[][] = [];
   return {
     made,
     swept,
     spared,
+    removed,
+    remove: async (userId) => void removed.push(userId),
     sweep: async (keep, others = new Set()) => {
       swept.push(keep);
       spared.push([...others].sort());

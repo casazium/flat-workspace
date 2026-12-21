@@ -213,6 +213,18 @@ describe("positive, Google", () => {
 });
 
 describe("negative", () => {
+  it("opens no page with a token made for someone else, and says the session is over (decision 0121)", async () => {
+    const jwt = (sub: string) => `h.${btoa(JSON.stringify({ sub }))}.s`;
+    const theirs = server(200, { token: jwt("u_2"), expiresAt: "x" });
+    theirs.useWorkspace("w_1", "u_1");
+    expect(await theirs.syncToken().catch((e: unknown) => e)).toMatchObject({ name: "ApiError", status: 401 });
+    theirs.useWorkspace("w_1", "u_2");
+    expect(await theirs.syncToken()).toBe(jwt("u_2"));
+    // With nobody named there's nobody to compare with.
+    theirs.useWorkspace("w_1");
+    expect(await theirs.syncToken()).toBe(jwt("u_2"));
+  });
+
   it("turns an error response into an ApiError with the server's message and status", async () => {
     const error = await server(401, { error: "sign in first" })
       .account()
