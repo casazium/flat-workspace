@@ -1,3 +1,5 @@
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { titlePropertyId } from "@workspace/schema/title";
@@ -23,6 +25,9 @@ async function write(w?: Workspace, shardBytes?: number) {
   const all = [...sink.files.values()].map((b) => dec.decode(b)).join("\n");
   return { workspace, sink, result, text, all };
 }
+
+setFlagsFromString("--expose_gc");
+const gc = runInNewContext("gc") as () => void;
 
 describe("positive", () => {
   it("writes each page as Markdown with front matter, linking to pages and files relatively", async () => {
@@ -160,6 +165,35 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("holds few databases' rows at once, however many there are, and writes the same", async () => {
+    const w = await goldenWorkspace();
+    const plain = memorySink(w.bytes);
+    await writeWorkspace(memorySource(w), plain);
+    const database = w.pages.find((p) => p.kind === "database")!;
+    const more = Array.from({ length: 12 }, (_, i) => ({ ...database, id: `db_more_${i}`, title: `More ${i}`, parentId: null }));
+    const source = memorySource({ ...w, pages: [...w.pages, ...more] });
+    // Whether each copy handed over is still held is asked of the garbage collector.
+    const made: WeakRef<object>[] = [];
+    let most = 0;
+    const counted = {
+      ...source,
+      database: async (id: string) => {
+        gc();
+        most = Math.max(most, made.filter((r) => r.deref() !== undefined).length);
+        if (!id.startsWith("db_more_")) return source.database(id);
+        const rows: object[] = [];
+        made.push(new WeakRef(rows));
+        return { id, properties: [], formulas: [], views: [], rows, edges: [] } as never;
+      },
+    };
+    await writeWorkspace(counted, memorySink(w.bytes));
+    expect(made).toHaveLength(12);
+    expect(most).toBeLessThanOrEqual(4);
+    const again = memorySink(w.bytes);
+    await writeWorkspace(memorySource(w), again);
+    expect([...again.files]).toEqual([...plain.files]);
+  });
+
   it("gives siblings of one name their numbers in linear time, and links to a row whose only block was hidden by its CSV", async () => {
     const golden = await goldenWorkspace();
     const bodies = new Map(golden.bodies);

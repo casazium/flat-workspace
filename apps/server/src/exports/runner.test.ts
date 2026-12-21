@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { DiskFiles } from "../attachments/files.ts";
-import { ExportFiles, NO_ROOM, type FreeBytes } from "./files.ts";
+import { ExportFiles, NO_ROOM, SPARE_BYTES, type FreeBytes } from "./files.ts";
 import { inlineBuild, type BuildHost } from "./host.ts";
 import { downloadable, EXPORTS_A_DAY, exportsLeft, loadExport, MAX_ASKS_A_DAY, MAX_ATTEMPTS, MAX_RUNNING, newExportId, requestExport, type ExportJob } from "./jobs.ts";
 import { discardExport, ExportRunner, EXPIRED, NO_LONGER_YOURS, REPLACED, SERVER_PROBLEM, sweepExports, type ExportRunnerDeps } from "./runner.ts";
@@ -111,11 +111,13 @@ describe("positive", () => {
     await closing.stop();
     expect((await loadExport(pool, job.id))!).toMatchObject({ state: "queued", attempts: 0 });
     // A server that died leaves its lease to lapse.
+    await exports.work(job.id, "c".repeat(32));
     await pool.query("UPDATE app.export_job SET state = 'running', token = $2, lease_until = now() - interval '1 second', attempts = 1 WHERE id = $1", [job.id, "c".repeat(32)]);
     const next = runnerWith(exports);
     await next.kick();
     await next.idle();
     expect((await loadExport(pool, job.id))!).toMatchObject({ state: "ready", attempts: 2 });
+    expect(await readdir(join(exports.root, job.id))).toEqual([`${(await loadExport(pool, job.id))!.token}.zip`]);
   });
 });
 
@@ -270,6 +272,38 @@ describe("edge cases", () => {
       expect(await readdir(join(exports.root, job.id))).toEqual([]);
       expect(await discardExport(pool, exports, runner, (await loadExport(pool, job.id))!)).toBe(false);
     }
+  });
+
+  it("doesn't take up again a job of its own whose lease lapsed while it was still being made", async () => {
+    const { ask } = await workspace();
+    const job = await ask();
+    const held = gate();
+    const exports = store();
+    const runner = runnerWith(exports, { host: held.host, renewMs: 60_000 });
+    await runner.kick();
+    await held.started;
+    const { token } = (await loadExport(pool, job.id))!;
+    await pool.query("UPDATE app.export_job SET lease_until = now() - interval '1 second' WHERE id = $1", [job.id]);
+    await runner.kick();
+    expect(await loadExport(pool, job.id)).toMatchObject({ token, attempts: 1, state: "running" });
+    held.open();
+    await runner.idle();
+    expect(await loadExport(pool, job.id)).toMatchObject({ token, attempts: 1, state: "ready" });
+  });
+
+  it("stops, saying why, when the disk runs low while an export is made", async () => {
+    const { ask } = await workspace();
+    const job = await ask();
+    let free = 10 * SPARE_BYTES;
+    const held = gate();
+    const exports = store(async () => free);
+    const runner = runnerWith(exports, { host: held.host });
+    await runner.kick();
+    await held.started;
+    free = SPARE_BYTES / 2 - 1;
+    await runner.idle();
+    expect(await state(job)).toEqual({ state: "failed", problem: NO_ROOM });
+    expect(await readdir(join(exports.root, job.id))).toEqual([]);
   });
 
   it("a server that lost its lease leaves the new one's work alone", async () => {

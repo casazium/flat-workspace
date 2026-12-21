@@ -93,6 +93,17 @@ describe("edge cases", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("keeps offering a ready export while a newer one is made, and after that one is cancelled or fails", async () => {
+    for (const newer of [view({ id: "x_2", state: "running" }), view({ id: "x_2", state: "cancelled", problem: "You cancelled this export." })]) {
+      const { calls } = setup([list([newer, READY])]);
+      expect((await screen.findByRole("link", { name: /^Download/ })).getAttribute("href")).toBe("/api/exports/x_1/download");
+      expect(screen.queryByText("You cancelled this export.") === null).toBe(newer.state === "running");
+      fireEvent.click(screen.getByRole("button", { name: "Delete it now" }));
+      await waitFor(() => expect(calls).toContain("remove x_1"));
+      cleanup();
+    }
+  });
+
   it("words progress and what's left at their ends", () => {
     expect(progressLine(view({ state: "running", done: 0, total: 0 }))).toBe("Reading the workspace…");
     expect(progressLine(view({ state: "running", done: 4, total: 4 }))).toBe("Writing 4 of 4 pages and files");

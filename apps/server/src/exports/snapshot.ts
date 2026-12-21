@@ -1,8 +1,9 @@
 import { READABLE_PAGES_SQL } from "@workspace/db/access";
 import type { Role } from "@workspace/access";
 import type { ExportAttachment, ExportPage } from "@workspace/export/workspace";
+import { filePath } from "@workspace/export/workspace";
 import type { Property, View } from "@workspace/schema";
-import type pg from "pg";
+import pg from "pg";
 import { mirrorId } from "../upload/databases.ts";
 import { ExportProblem, scopeFor, type ExportScope } from "./jobs.ts";
 import { SpoolWriter, type Ref, type SnapshotIndex, type SpooledThread } from "./spool.ts";
@@ -68,9 +69,9 @@ export type SnapshotOptions = {
   readonly scanned: boolean;
   /** Whether a file's bytes are here. */
   readonly has: (workspaceId: string, hash: string) => Promise<boolean>;
-  /** Refuses, by throwing, an export the disk has no room for: how many bytes its bodies and files are. */
+  /** Refuses, by throwing, an export the disk has no room for: about how many bytes it is. */
   readonly room: (bytes: number) => Promise<void>;
-  /** Stops the snapshot between reads. */
+  /** Stops the snapshot, a query under way included. */
   readonly signal?: AbortSignal;
 };
 
@@ -78,6 +79,11 @@ export type SnapshotOptions = {
 const BODIES_AT_ONCE = 8 * 1024 * 1024;
 /** Databases', and pages' comments, are read for this many pages at once. */
 const PAGES_AT_ONCE = 500;
+
+/** The longest one query may take, so a snapshot can't hold its transaction open for ever. */
+const QUERY_TIMEOUT_MS = 5 * 60_000;
+/** About what an edge, and a row or comment beside its cells or text, take as JSON. */
+const RECORD_BYTES = 200;
 
 const iso = (at: Date): string => at.toISOString();
 function* chunks<T>(list: readonly T[], size: number): Generator<T[]> {
@@ -88,20 +94,51 @@ export type Asked = { readonly workspaceId: string; readonly userId: string; rea
 
 /** Takes the snapshot into `dir`, which exists and is empty. */
 export async function takeSnapshot(pool: pg.Pool, asked: Asked, dir: string, options: SnapshotOptions): Promise<SnapshotIndex> {
-  const spool = await SpoolWriter.create(dir);
+  const { signal } = options;
+  signal?.throwIfAborted();
   const client = await pool.connect();
+  const { rows } = await client.query<{ pid: number }>("SELECT pg_backend_pid() AS pid").catch((error: unknown) => {
+    client.release(true);
+    throw error;
+  });
+  // Waited for before the connection goes back, so it can't stop someone else's query on it.
+  let cancelling: Promise<void> = Promise.resolve();
+  const cancel = () => {
+    cancelling = cancelQuery(pool, rows[0]!.pid);
+  };
+  signal?.addEventListener("abort", cancel);
+  let spool: SpoolWriter | null = null;
   try {
+    spool = await SpoolWriter.create(dir);
     await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ, READ ONLY");
+    await client.query(`SET LOCAL statement_timeout = ${QUERY_TIMEOUT_MS}`);
     const index = await read(client, asked, spool, options);
     await client.query("COMMIT");
     await spool.close(index);
     return index;
   } catch (error) {
+    signal?.removeEventListener("abort", cancel);
+    await cancelling;
     await client.query("ROLLBACK").catch(() => {});
-    await spool.abandon();
-    throw error;
+    await spool?.abandon();
+    throw signal?.aborted === true ? signal.reason : error;
   } finally {
+    signal?.removeEventListener("abort", cancel);
+    await cancelling;
     client.release();
+  }
+}
+
+/** Stops the query a connection is running, from one of its own: the pool may have none to spare. */
+async function cancelQuery(pool: pg.Pool, pid: number): Promise<void> {
+  const other = new pg.Client(pool.options);
+  try {
+    await other.connect();
+    await other.query("SELECT pg_cancel_backend($1)", [pid]);
+  } catch {
+    // The query ends by itself, or at its timeout.
+  } finally {
+    await other.end().catch(() => {});
   }
 }
 
@@ -164,8 +201,15 @@ async function read(client: pg.PoolClient, { workspaceId, userId, scope }: Asked
      FROM page_bodies.page_body b WHERE b.page_id = ANY($1) ORDER BY b.page_id`,
     [pageIds],
   );
-  const fileBytes = [...new Map(files.map((f) => [f.sha256, f.size])).values()].reduce((n, size) => n + size, 0);
-  await room(fileBytes + sizes.reduce((n, s) => n + Number(s.bytes), 0));
+  // As the archive holds them: a file once under each name it has, though the disk holds its bytes once.
+  const fileBytes = [...new Map(files.map((f) => [filePath(f.sha256, f.name), f.size])).values()].reduce((n, size) => n + size, 0);
+  const [records] = await q<{ bytes: string }>(
+    `SELECT (SELECT coalesce(sum(octet_length(cells::text) + octet_length(unconverted::text) + $2), 0) FROM app.row_values WHERE database_id = ANY($1))
+          + (SELECT count(id) * $2 FROM app.relation_edge WHERE database_id = ANY($1))
+          + (SELECT coalesce(sum(octet_length(c.body::text) + $2), 0) FROM app.comment c JOIN app.comment_thread t ON t.id = c.thread_id WHERE t.page_id = ANY($1)) AS bytes`,
+    [pageIds, RECORD_BYTES],
+  );
+  await room(fileBytes + Number(records!.bytes) + sizes.reduce((n, s) => n + Number(s.bytes), 0));
 
   const bodies: Record<string, Ref[]> = {};
   const readBodies = async (ids: string[]) => {

@@ -1,6 +1,7 @@
 import { FORMAT, MANIFEST } from "@workspace/export/workspace";
 import { parse as parseYaml } from "yaml";
 import { openDrop, type SourceFile } from "../archive/gather.ts";
+import { BREATHE_EVERY, breathe } from "../archive/zip.ts";
 import { stripRoot } from "../archive/root.ts";
 import type { BlobLike } from "../archive/source.ts";
 import { normalizeImportPath } from "../paths.ts";
@@ -19,13 +20,16 @@ const MANIFEST_PEEK = 1024 * 1024;
  * Paths are those the import job's writer finds files by: the drop's shared folder taken off, then normalized.
  */
 export async function openExport(dropped: readonly { path: string; file: BlobLike }[]): Promise<ExportArchive | null> {
-  const opened = await openDrop(dropped, OURS_LIMITS.entries);
+  // Only a ZIP of more entries than any other upload may have is listed again, up to what an export of ours may.
+  let opened = await openDrop(dropped);
+  if (opened.refused.some((r) => r.reason.code === "archive-too-many-entries")) opened = await openDrop(dropped, OURS_LIMITS.entries);
   const stripped = stripRoot(opened.files.map((f) => f.path));
   const files = new Map<string, SourceFile>();
-  opened.files.forEach((file, i) => {
+  for (const [i, file] of opened.files.entries()) {
+    if (i % BREATHE_EVERY === BREATHE_EVERY - 1) await breathe();
     const normal = normalizeImportPath(stripped[i]!);
     if (normal.ok && !files.has(normal.path)) files.set(normal.path, file);
-  });
+  }
   const paths = [...files.keys()];
   const root = exportRoot(paths);
   if (root === null) return null;

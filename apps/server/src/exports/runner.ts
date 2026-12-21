@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type pg from "pg";
 import type { DiskFiles } from "../attachments/files.ts";
-import type { ExportFiles } from "./files.ts";
+import { NO_ROOM, type ExportFiles } from "./files.ts";
 import { workerHost, type BuildHost } from "./host.ts";
 import { endExport, ENTITLED, ExportProblem, loadExport, MAX_ATTEMPTS, MAX_RUNNING, READY_HOURS, RECORD_DAYS, type ExportJob } from "./jobs.ts";
 import { takeSnapshot } from "./snapshot.ts";
@@ -118,13 +118,14 @@ export class ExportRunner {
     const client = await this.deps.pool.connect();
     try {
       await client.query("BEGIN");
+      // One of this server's own whose lease lapsed, as when the database was away, is still being made here.
       // Servers claim one after the other, so together they never run more than MAX_RUNNING.
       await client.query("SELECT pg_advisory_xact_lock(hashtext('flat-workspace.exports'))");
       const claimed = await client.query<{ id: string }>(
         `UPDATE app.export_job SET state = 'running', token = $1, lease_until = now() + make_interval(secs => $2), attempts = attempts + 1, done = 0, total = NULL
-         WHERE id = (SELECT id FROM app.export_job WHERE state = 'queued' OR (state = 'running' AND lease_until < now()) ORDER BY created_at, id LIMIT 1 FOR UPDATE)
+         WHERE id = (SELECT id FROM app.export_job WHERE state = 'queued' OR (state = 'running' AND lease_until < now() AND id <> ALL ($4)) ORDER BY created_at, id LIMIT 1 FOR UPDATE)
            AND (SELECT count(*) FROM app.export_job WHERE state = 'running' AND lease_until >= now()) < $3 RETURNING id`,
-        [token, LEASE_S, MAX_RUNNING],
+        [token, LEASE_S, MAX_RUNNING, [...this.active.keys()]],
       );
       const id = claimed.rows[0]?.id;
       const job = id === undefined ? null : await loadExport(client, id);
@@ -151,6 +152,7 @@ export class ExportRunner {
       try {
         const kept = await pool.query(`UPDATE app.export_job j SET lease_until = now() + make_interval(secs => $3) WHERE ${held} AND ${ENTITLED}`, [job.id, token, LEASE_S]);
         if (kept.rowCount !== 1) abort.abort(new Stopped("no longer wanted"));
+        else if (await exports.low()) abort.abort(new ExportProblem(NO_ROOM));
       } finally {
         renewing = false;
       }
@@ -181,8 +183,9 @@ export class ExportRunner {
       );
       ready = finished.rowCount === 1;
       if (ready) await this.replaceOlder(job);
-    } catch (error) {
-      if (!signal.aborted) {
+    } catch (thrown) {
+      const error: unknown = signal.aborted ? signal.reason : thrown;
+      if (!(error instanceof Stopped)) {
         const theirs = error instanceof ExportProblem;
         if (!theirs) log?.(`exports: job ${job.id} failed`, error);
         await pool
@@ -191,7 +194,7 @@ export class ExportRunner {
       }
     } finally {
       clearInterval(keeping);
-      await exports.removeWork(job.id, token, { keepZip: ready }).catch((error: unknown) => log?.(`exports: deleting job ${job.id}'s snapshot failed`, error));
+      await (ready ? exports.keepOnlyZip(job.id, token) : exports.removeWork(job.id, token)).catch((error: unknown) => log?.(`exports: deleting job ${job.id}'s snapshot failed`, error));
       // Let go of because this server is closing: not a failed attempt, so the next server starts it at once.
       if (this.stopped && !ready) {
         await pool.query(`UPDATE app.export_job SET state = 'queued', lease_until = NULL, attempts = greatest(attempts - 1, 0) WHERE ${held}`, [job.id, token]).catch(() => {});

@@ -120,6 +120,10 @@ async function findEnd(source: ByteSource): Promise<End> {
   throw new ArchiveError(because("archive-not-zip"));
 }
 
+/** Entries handled between pauses, so a long list doesn't hold up whatever else runs here. */
+export const BREATHE_EVERY = 5_000;
+export const breathe = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
 /** Lists an archive's entries; nothing is inflated until an entry is read. */
 export async function readZip(source: ByteSource, maxEntries: number = LIMITS.files): Promise<ZipListing> {
   const end = await findEnd(source);
@@ -129,6 +133,7 @@ export async function readZip(source: ByteSource, maxEntries: number = LIMITS.fi
   const listing: ZipListing = { files: [], refused: [], ignored: [], truncated: false };
   let at = 0;
   for (let index = 0; index < end.entries; index++) {
+    if (index % BREATHE_EVERY === BREATHE_EVERY - 1) await breathe();
     if (at + 46 > directory.length || v.getUint32(at, true) !== SIG.central) throw damaged("central directory entry missing");
     const host = v.getUint16(at + 4, true) >> 8;
     const flags = v.getUint16(at + 8, true);

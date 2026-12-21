@@ -37,6 +37,8 @@ export function ExportScreen({ exports, workspaceName, pollMs = POLL_MS }: Expor
   useEffect(() => void read(), [read]);
   const current = list?.exports[0] ?? null;
   const open = current !== null && isOpen(current);
+  // Kept until a newer one is ready, so it stays here while one is made, and after one fails or is cancelled.
+  const ready = list?.exports.find((e) => e.state === "ready") ?? null;
   // While one is made, and while the server can't be reached.
   const waiting = open || (list === null && problem !== null);
   useEffect(() => {
@@ -80,17 +82,17 @@ export function ExportScreen({ exports, workspaceName, pollMs = POLL_MS }: Expor
               </button>
             </div>
           ) : null}
-          {current?.state === "ready" ? (
+          {ready !== null ? (
             <div data-testid="export-ready">
               <p>
-                <a className="button" href={exports.href(current.id)} download>
-                  Download ({bytes(current.bytes ?? 0)})
+                <a className="button" href={exports.href(ready.id)} download>
+                  Download ({bytes(ready.bytes ?? 0)})
                 </a>
               </p>
               <p>
-                Made {when(current.createdAt)}. It's deleted {when(current.expiresAt!)}. Only you can download it.
+                Made {when(ready.createdAt)}. It's deleted {when(ready.expiresAt!)}, or once a newer one is ready. Only you can download it.
               </p>
-              <button type="button" disabled={busy} onClick={act(() => exports.remove(current.id))}>
+              <button type="button" disabled={busy} onClick={act(() => exports.remove(ready.id))}>
                 Delete it now
               </button>
             </div>
@@ -99,7 +101,7 @@ export function ExportScreen({ exports, workspaceName, pollMs = POLL_MS }: Expor
           {open ? null : (
             <p>
               <button type="button" disabled={busy || list.left === 0} onClick={act(() => exports.ask())}>
-                {current?.state === "ready" ? "Make a new export" : list.scope === "workspace" ? "Export workspace" : "Export my Private pages"}
+                {ready !== null ? "Make a new export" : list.scope === "workspace" ? "Export workspace" : "Export my Private pages"}
               </button>{" "}
               {leftLine(list.left)}
             </p>

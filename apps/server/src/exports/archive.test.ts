@@ -1,5 +1,5 @@
 import { testDatabase } from "@workspace/db/testing";
-import { mkdir, mkdtemp, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, truncate, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -127,6 +127,7 @@ describe("negative", () => {
     await expect(store.remove("..")).rejects.toThrow("not an export's id");
     await store.room(100);
     await expect(store.room(101)).rejects.toThrow(NO_ROOM);
+    for (const [free, low] of [[SPARE_BYTES / 2, false], [SPARE_BYTES / 2 - 1, true]] as const) expect(await new ExportFiles(store.root, async () => free).low()).toBe(low);
     await new ExportFiles(join(root, "exports-real")).room(0);
   });
 });
@@ -168,7 +169,11 @@ describe("edge cases", () => {
     expect((await stat(await store.work(id, a))).mode & 0o777).toBe(0o700);
     await store.removeWork(id, a);
     expect(await store.open(id, a)).toBeNull();
-    await store.removeWork(id, b, { keepZip: true });
+    // A server that died making it left its files, which go once another's are ready.
+    await store.work(id, "c".repeat(32));
+    await writeFile(store.zip(id, "c".repeat(32)), "half made");
+    await store.keepOnlyZip(id, b);
+    expect(await readdir(join(store.root, id))).toEqual([`${b}.zip`]);
     const file = (await store.open(id, b))!;
     expect((await file.readFile()).toString()).toBe(b);
     await file.close();

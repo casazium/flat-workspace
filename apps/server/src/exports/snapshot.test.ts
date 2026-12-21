@@ -2,7 +2,7 @@ import { testDatabase } from "@workspace/db/testing";
 import { READABLE_PAGES_SQL } from "@workspace/db/access";
 import { encodeDoc, jsonToYDoc } from "@workspace/editor";
 import { randomBytes } from "node:crypto";
-import { mkdir, mkdtemp, rm, stat } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import pg from "pg";
@@ -252,10 +252,69 @@ describe("edge cases", () => {
     let asked = 0;
     await expect(archive(ws, ann, "workspace", { room: async (bytes) => { asked = bytes; throw new Error("no room"); } })).rejects.toThrow("no room");
     const { rows } = await pool.query<{ n: number }>("SELECT octet_length(snapshot) AS n FROM page_bodies.page_body WHERE page_id = $1", [page]);
-    // The two files are one file on disk, but are in the archive once too.
-    expect(asked).toBe(rows[0]!.n + "same bytes".length);
+    // One file on disk under two names is in the archive under each.
+    expect(asked).toBe(rows[0]!.n + 2 * "same bytes".length);
     await expect(archive(ws, ann, "workspace", { signal: AbortSignal.abort(new Error("cancelled")) })).rejects.toThrow("cancelled");
     expect((await pool.query("SELECT 1")).rowCount).toBe(1);
+  });
+
+  it("counts what rows, links and comments take, and a file once under each name it has", async () => {
+    const ws = await TestWorkspace.create(pool, root);
+    const ann = await ws.person("Ann", "owner");
+    const page = await ws.page("One");
+    for (const name of ["a.txt", "a.txt", "b.txt"]) await ws.file(page, name, "x".repeat(1000));
+    const table = await ws.page("Table", { kind: "database" });
+    await ws.property(table, { id: "pr_size", name: "Note", type: "text" });
+    let asked = 0;
+    const count = async () => {
+      await archive(ws, ann, "workspace", { room: async (bytes) => void (asked = bytes) });
+      return asked;
+    };
+    expect(await count()).toBe(2000);
+    const rows = [await ws.row(table, "R1", { pr_size: "n".repeat(5000) }), await ws.row(table, "R2")];
+    const withRows = await count();
+    expect(withRows).toBeGreaterThan(7000 + 2 * 200);
+    await ws.edge(table, "pr_size", rows[0]!, rows[1]!);
+    expect(await count()).toBe(withRows + 200);
+    await ws.thread(page, "b1", ann, "c".repeat(3000));
+    expect(await count()).toBeGreaterThan(withRows + 200 + 3000);
+  });
+
+  it("stops a query under way when cancelled, and gives its connection back fit for use", async () => {
+    const ws = await TestWorkspace.create(pool, root);
+    const ann = await ws.person("Ann", "owner");
+    await ws.page("One", { doc: docOf(paragraph("b1", "text")) });
+    // Held out of the bodies by another transaction, the snapshot would wait for as long as it lasts.
+    const holder = await pool.connect();
+    const only = new pg.Pool({ connectionString: db.url, max: 1 });
+    try {
+      await holder.query("BEGIN");
+      await holder.query("LOCK TABLE page_bodies.page_body IN ACCESS EXCLUSIVE MODE");
+      const stop = new AbortController();
+      const taken = takeSnapshot(only, { workspaceId: ws.id, userId: ann, scope: "workspace" }, await workdir(), options({ signal: stop.signal }));
+      const waiting = async () => (await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rowCount;
+      await vi.waitFor(async () => expect(await waiting()).toBe(1));
+      stop.abort(new Error("cancelled"));
+      await expect(taken).rejects.toThrow(/^cancelled$/);
+      expect(await waiting()).toBe(0);
+      expect((await only.query("SELECT 1 AS one")).rows).toEqual([{ one: 1 }]);
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+      await only.end();
+    }
+  });
+
+  it("leaves no file open or made when the database can't be reached", async () => {
+    const dir = await workdir();
+    const away = { connect: async () => { throw new Error("no database"); } } as never;
+    await expect(takeSnapshot(away, { workspaceId: "w", userId: "u", scope: "workspace" }, dir, options())).rejects.toThrow("no database");
+    expect(await readdir(dir)).toEqual([]);
+    const release = vi.fn();
+    const dead = { connect: async () => ({ query: async () => { throw new Error("gone"); }, release }) } as never;
+    await expect(takeSnapshot(dead, { workspaceId: "w", userId: "u", scope: "workspace" }, dir, options())).rejects.toThrow("gone");
+    expect(release).toHaveBeenCalledWith(true);
+    expect(await readdir(dir)).toEqual([]);
   });
 
   it("is of one moment: nothing written, changed or deleted while it is taken shows in it", async () => {

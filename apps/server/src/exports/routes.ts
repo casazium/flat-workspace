@@ -63,7 +63,8 @@ export function registerExports(app: FastifyInstance, { pool, exports, runner, a
     return exportView(await ownExport(pool, job.id, me.id));
   });
 
-  app.get<{ Params: { id: string } }>("/api/exports/:id/download", { schema: { params } }, async (request, reply) => {
+  // No HEAD: answering one would read the whole file to send none of it.
+  app.get<{ Params: { id: string } }>("/api/exports/:id/download", { schema: { params }, exposeHeadRoute: false }, async (request, reply) => {
     const files = store();
     const me = await account(request);
     const job = await downloadable(pool, request.params.id, me.id);

@@ -48,10 +48,15 @@ export class ExportFiles {
     return dir;
   }
 
-  /** Deletes what one server made of a job, or only its snapshot, leaving another server's alone. */
-  async removeWork(id: string, token: string, { keepZip = false } = {}): Promise<void> {
+  /** Deletes what one server made of a job, leaving another server's alone. */
+  async removeWork(id: string, token: string): Promise<void> {
     await rm(this.named(id, token), { recursive: true, force: true });
-    if (!keepZip) await rm(this.zip(id, token), { force: true });
+    await rm(this.zip(id, token), { force: true });
+  }
+
+  /** Deletes all of a finished job's but its ZIP: its snapshot, and what a server that died making it left. */
+  async keepOnlyZip(id: string, token: string): Promise<void> {
+    for (const name of await readdir(this.folder(id))) if (name !== `${token}.zip`) await rm(join(this.folder(id), name), { recursive: true, force: true });
   }
 
   /** Deletes everything of a job's. */
@@ -73,6 +78,11 @@ export class ExportFiles {
   async room(bytes: number): Promise<void> {
     await mkdir(this.root, { recursive: true, mode: 0o700 });
     if ((await this.free(this.root)) < bytes * 2 + SPARE_BYTES) throw new ExportProblem(NO_ROOM);
+  }
+
+  /** Whether the disk has fallen so low, while an export is made, that it must stop. */
+  async low(): Promise<boolean> {
+    return (await this.free(this.root)) < SPARE_BYTES / 2;
   }
 
   /** Deletes the folders of jobs `keep` doesn't name. Returns how many. */

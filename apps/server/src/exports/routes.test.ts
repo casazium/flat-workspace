@@ -244,11 +244,12 @@ describe("edge cases", () => {
     await quiet.close();
   });
 
-  it("answers a HEAD as a GET without the file", async () => {
+  it("answers no HEAD, which would read the whole file to send none of it", async () => {
     const { ws, ann, annIs } = await made();
     const { id } = (await annIs.ask()).json<ExportView>();
     await runner.idle();
     const head = await app.inject({ method: "HEAD", url: `/api/exports/${id}/download`, headers: { "x-user": ann, "x-workspace": ws.id } });
-    expect([head.statusCode, head.payload]).toEqual([200, ""]);
+    expect(head.statusCode).toBe(404);
+    expect((await annIs.download(id)).statusCode).toBe(200);
   });
 });
