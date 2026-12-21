@@ -3,6 +3,7 @@ import { isWritable } from "@workspace/schema/cells";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { nameProblem, PICKABLE_TYPES, retyped, type PickableType } from "../rows/databases.ts";
 import { TYPE_NAMES } from "./cells.ts";
+import { optionTint } from "./tints.ts";
 
 type Props = {
   property: Property;
@@ -105,7 +106,9 @@ export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onCh
           <ul className="options">
             {property.options.map((o) => (
               <li key={o.id}>
-                <span className="chip">{o.name}</span>
+                <span className="chip" data-tint={optionTint(property.options, o.id)}>
+                  {o.name}
+                </span>
                 <button
                   type="button"
                   className="link"

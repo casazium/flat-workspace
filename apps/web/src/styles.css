@@ -6,6 +6,8 @@
   --line: #d9dee5;
   --accent: #1f7a5c;
   --warn: #b3261e;
+  /* Behind quoted or quiet text. */
+  --wash: #f1f3f5;
   font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
   color: var(--ink);
   background: var(--paper);
@@ -18,6 +20,7 @@
     --line: #2c333c;
     --accent: #4fc39a;
     --warn: #f2938c;
+    --wash: #272e37;
   }
 }
 body { margin: 0; }
@@ -88,7 +91,12 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .sidebar .private > ul { padding: 0; }
 .sidebar .private .hint { margin: 0; font-size: 12px; color: var(--muted); }
 /* The app on this device (M1b PR 1). */
-.update-notice { position: fixed; right: 16px; bottom: 16px; z-index: 20; max-width: min(420px, calc(100vw - 32px)); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--bg, Canvas); font-size: 14px; }
+/* What was just moved to the trash, with Undo. Over the page list on a phone, and over a new version's notice. */
+.trashed-notice { position: fixed; left: 50%; bottom: 24px; z-index: 46; transform: translateX(-50%); box-sizing: border-box; max-width: min(480px, calc(100vw - 32px)); display: flex; align-items: center; gap: 16px; padding: 10px 16px; font-size: 14px; background: var(--ink); color: var(--paper); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); }
+.trashed-notice .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trashed-notice .link { color: inherit; font-weight: 600; text-decoration: underline; }
+.trashed-notice .link[aria-label] { text-decoration: none; }
+.update-notice { position: fixed; right: 16px; bottom: 16px; z-index: 20; max-width: min(420px, calc(100vw - 32px)); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--paper); font-size: 14px; }
 .install-steps { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
 .install-steps p { margin: 0 0 6px; }
 .device { max-width: 640px; line-height: 1.5; }
@@ -111,13 +119,23 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .main { padding: 32px 48px 96px; min-width: 0; }
 .empty { color: var(--muted); }
 .page-view { max-width: 760px; margin: 0 auto; }
-.page-view header { display: flex; align-items: baseline; gap: 12px; }
-.page-view .title { flex: 1; font: inherit; font-size: 32px; font-weight: 700; border: 0; background: transparent; color: inherit; padding: 0; outline: none; }
+/* The actions go under the title where the page is too narrow for both, never off its edge. */
+.page-view > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.page-view > header button { white-space: nowrap; }
+.page-view .title { flex: 1 1 280px; min-width: 0; font: inherit; font-size: 32px; font-weight: 700; border: 0; background: transparent; color: inherit; padding: 0; outline: none; }
+/* A narrow page gives the title a line of its own. */
+@media (max-width: 1000px) { .page-view > header .title { flex-basis: 100%; } }
+@media (max-width: 1400px) { .with-chat .page-view > header .title { flex-basis: 100%; } }
 .save-state { color: var(--muted); font-size: 13px; margin: 4px 0 16px; min-height: 1.5em; }
 .editor .ProseMirror { outline: none; line-height: 1.6; min-height: 40vh; }
 .editor blockquote { border-left: 3px solid var(--line); margin-left: 0; padding-left: 14px; }
 .editor pre { background: color-mix(in srgb, var(--line) 40%, transparent); padding: 12px; border-radius: 6px; overflow-x: auto; }
 .editor aside { background: color-mix(in srgb, var(--line) 40%, transparent); padding: 10px 14px; border-radius: 6px; }
+.editor aside > :first-child { margin-top: 0; }
+.editor aside > :last-child { margin-bottom: 0; }
+/* A callout's icon, from the page: text only, and never wider than its place. */
+.editor aside[data-icon] { position: relative; padding-left: 44px; }
+.editor aside[data-icon]::before { content: attr(data-icon); position: absolute; left: 14px; width: 24px; overflow: hidden; white-space: nowrap; }
 .editor div[data-type="todo"] { display: flex; gap: 8px; align-items: flex-start; }
 .editor div[data-type="todo"], .editor div[data-type="toggle"] { margin: 0.35em 0; }
 .editor .todo-content > :first-child, .editor .toggle-content > :first-child { margin-top: 0; }
@@ -212,7 +230,13 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .sidebar footer > * { white-space: nowrap; overflow: visible; text-overflow: clip; }
 
 /* The share dialog (M2 PR 11b). */
-.share-dialog { max-width: 640px; margin: 16px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
+/* A dialog (Dialog.tsx): over the middle of the window, the page dimmed behind it. A phone's is a sheet, below. */
+.dialog:focus { outline: none; }
+@media (min-width: 721px) {
+  .dialog-backdrop { position: fixed; inset: 0; z-index: 40; display: flex; justify-content: center; align-items: flex-start; padding: 10vh 16px 16px; background: rgb(0 0 0 / 0.35); }
+  .dialog { box-sizing: border-box; width: min(560px, 100%); max-height: 80vh; overflow-y: auto; overscroll-behavior: contain; padding: 20px; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 40px rgb(0 0 0 / 0.25); }
+  .dialog.template-picker { width: min(760px, 100%); max-width: none; margin: 0; }
+}
 .share-dialog h2 { font-size: 15px; margin: 0 0 6px; }
 .share-dialog h3 { font-size: 13px; margin: 14px 0 4px; color: var(--muted); }
 .share-dialog .hint, .share-dialog .empty { font-size: 13px; color: var(--muted); }
@@ -223,7 +247,6 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .share-dialog .share-add { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 10px 0; }
 
 /* The move dialog (M2 PR 11c). */
-.move-dialog { max-width: 640px; margin: 16px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
 .move-dialog h2 { font-size: 15px; margin: 0 0 6px; }
 .move-dialog .hint, .move-dialog .empty { font-size: 13px; color: var(--muted); }
 .move-dialog .warn { font-size: 13px; border-left: 3px solid var(--warn); padding-left: 8px; }
@@ -276,8 +299,16 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .computed.error { color: var(--warn); }
 .check-row { flex-direction: row !important; align-items: center; gap: 8px; color: inherit !important; font-size: 14px !important; }
 .relation-picker .picker-rows { max-height: 320px; overflow-y: auto; }
-.check { display: inline-block; width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: 3px; }
+/* An option's colours, each pair at least 7:1 in light and dark. */
+.chip[data-tint="grey"] { background: light-dark(#e9ecf0, #2b323b); color: light-dark(#3f4853, #c5ccd6); }
+.chip[data-tint="blue"] { background: light-dark(#e1ecfa, #1d3350); color: light-dark(#1d4b86, #a3c8f5); }
+.chip[data-tint="green"] { background: light-dark(#dff1ea, #1c3a30); color: light-dark(#17573f, #8fdcc0); }
+.chip[data-tint="amber"] { background: light-dark(#faecd0, #42321a); color: light-dark(#6e4300, #efc67c); }
+.chip[data-tint="violet"] { background: light-dark(#ece7fa, #32294f); color: light-dark(#523a96, #c7b8f3); }
+.chip[data-tint="rose"] { background: light-dark(#fbe4e6, #472329); color: light-dark(#8a2331, #f5aab3); }
+.check { position: relative; display: inline-block; width: 14px; height: 14px; border: 1.5px solid var(--muted); border-radius: 3px; }
 .check.on { background: var(--accent); border-color: var(--accent); }
+.check.on::after { content: ""; position: absolute; left: 4px; top: 0; width: 4px; height: 9px; border: solid var(--paper); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .property-menu { position: fixed; top: 96px; right: 48px; z-index: 10; width: 300px; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.15); }
 .property-menu label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 .property-menu .options { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -319,7 +350,7 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .board-column .count { color: var(--muted); font-weight: 400; }
 .cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-height: 8px; }
 .cards .drop-before { box-shadow: 0 -3px 0 var(--accent); }
-.card { background: var(--bg, Canvas); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; font-size: 14px; }
+.card { background: var(--paper); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; cursor: pointer; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; font-size: 14px; }
 .card:focus-visible { outline: 2px solid var(--accent); }
 .card.dragging { opacity: 0.5; }
 .card-title { font-weight: 500; }
@@ -479,7 +510,6 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 
 /* Templates (M1b PR 4). */
 .template-picker { max-width: 720px; margin: 16px 0; }
-.template-picker.dialog { padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; }
 .template-picker h2 { font-size: 15px; margin: 0 0 8px; }
 .template-picker .hint { font-size: 13px; color: var(--muted); }
 .template-picker .warn { font-size: 13px; border-left: 3px solid var(--warn); padding-left: 8px; }
@@ -521,12 +551,13 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
   }
   .drawer-button { position: relative; font: inherit; font-weight: 600; background: none; border: 0; color: inherit; padding: 0 10px; cursor: pointer; }
   /* Unread notifications or a change that couldn't be saved, waiting in the closed drawer. */
-  .drawer-button .news { position: absolute; top: 8px; left: 22px; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); border: 2px solid var(--paper); }
+  .drawer-button .menu-icon { position: relative; margin-right: 6px; }
+  .drawer-button .news { position: absolute; top: -5px; right: -8px; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); border: 2px solid var(--paper); }
   /* Room on the left for the blocks' drag handles, which sit just outside the text. */
   .page-view .editor { margin-left: 22px; }
-  .page-view header { flex-wrap: wrap; align-items: center; gap: 0 12px; }
+  .page-view > header { align-items: center; gap: 0 12px; }
   /* min-width 0: an input is otherwise as wide as 20 of its characters, which in a wide font is wider than a phone. */
-  .page-view header .title { flex: 1 0 100%; min-width: 0; width: 100%; font-size: 26px; }
+  .page-view > header .title { flex: 1 0 100%; min-width: 0; width: 100%; font-size: 26px; }
   /* Sheets: the page's comments and history, and the dialogs, over the whole screen. */
   .sheet, .share-dialog, .move-dialog, .template-picker.dialog, .property-menu {
     position: fixed; inset: 0; z-index: 40; box-sizing: border-box; max-width: none; margin: 0; border: 0; border-radius: 0;
@@ -538,6 +569,8 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
   .sheet[hidden] { display: none; }
   .sheet > .comments, .sheet > .history { position: static; max-height: none; overflow: visible; }
   .sheet-close { float: right; margin-left: 16px; }
+  .trashed-notice { width: max-content; bottom: max(16px, env(safe-area-inset-bottom)); }
+  .notice-up .trashed-notice { bottom: 136px; }
   .update-notice { left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: none; z-index: 45; }
   /* The notice is over everything: what scrolls under it can be scrolled past it. */
   .notice-up .sidebar.drawer, .notice-up .sheet, .notice-up .share-dialog, .notice-up .move-dialog, .notice-up .template-picker.dialog, .notice-up .property-menu, .notice-up .main { padding-bottom: 120px; }
@@ -557,7 +590,7 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
   .sidebar a, .sidebar button, .sidebar select, .drawer-button, .page-view header button, .sheet button, .comments button,
   .history button, .share-dialog button, .move-dialog button, .share-dialog select, .move-dialog select, .template-picker button,
   .template-picker select, .inbox button, .view-tabs [role="tab"], .database .add-row, .version-bar button, .versions-back,
-  .update-notice button, .install-steps button, .search-dialog [role="option"] { min-height: 44px; }
+  .update-notice button, .trashed-notice button, .install-steps button, .search-dialog [role="option"] { min-height: 44px; }
   .sidebar a, .sidebar .inbox-link { display: flex; align-items: center; }
   .sidebar .add, .database .title-cell .link { visibility: visible; min-width: 44px; }
 }
@@ -603,13 +636,13 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .chat-panel p { margin: 0; }
 .chat-panel .hint { color: var(--muted); font-size: 12px; }
 .chat-log { overflow-y: auto; display: grid; gap: 12px; align-content: start; }
-.chat-you { justify-self: end; max-width: 90%; background: var(--wash, #f3f3f3); border-radius: 10px; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-you { justify-self: end; max-width: 90%; background: var(--wash); border-radius: 10px; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-answer { display: grid; gap: 6px; }
 .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-cites { color: var(--muted); font-size: 12px; }
 .proposal { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
 .proposal h3 { margin: 0; font-size: 14px; }
-.proposal pre { margin: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; background: var(--wash, #f6f6f6); padding: 6px 8px; border-radius: 6px; }
+.proposal pre { margin: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; background: var(--wash); padding: 6px 8px; border-radius: 6px; }
 .proposal pre.removed { text-decoration: line-through; color: var(--muted); }
 .proposal dl { margin: 0; display: grid; gap: 2px; }
 .proposal dl div { display: grid; grid-template-columns: max-content 1fr; gap: 8px; }

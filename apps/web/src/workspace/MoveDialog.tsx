@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { Section } from "../rows/writes.ts";
+import { Dialog } from "./Dialog.tsx";
 import type { Page } from "./api.ts";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 
@@ -69,7 +70,7 @@ export function MoveDialog({ page, section, pages, privatePages, below, notPriva
   const unsharing = to !== null && to.section === "private" && section === "workspace" && shares > 0;
 
   return (
-    <div className="move-dialog" role="dialog" aria-labelledby="move-heading" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+    <Dialog className="move-dialog" labelledBy="move-heading" onClose={onClose}>
       <h2 id="move-heading">Move “{pageTitle(page)}”</h2>
       <p className="hint">The pages inside it move with it.</p>
       {to === null ? (
@@ -116,6 +117,6 @@ export function MoveDialog({ page, section, pages, privatePages, below, notPriva
           Cancel
         </button>
       </div>
-    </div>
+    </Dialog>
   );
 }

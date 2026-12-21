@@ -1,5 +1,6 @@
 import { TEMPLATE_CHOICES } from "@workspace/templates";
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { Dialog } from "./Dialog.tsx";
 import { ApiError, type TemplateCopyRequest } from "./api.ts";
 import { useOnline } from "./online.ts";
 
@@ -61,17 +62,7 @@ export function TemplatePicker({ places, copy, blank, opened, onClose, online: g
   const own = useRef<PendingRequest | null>(null);
   const pending = shared ?? own;
   const alive = useRef(true);
-  const section = useRef<HTMLElement>(null);
-  const dialog = onClose !== undefined;
-  useEffect(() => {
-    // A dialog takes the focus when it opens, and gives it back to what had it when it closes.
-    const before = dialog ? (document.activeElement as HTMLElement | null) : null;
-    if (dialog) section.current?.focus();
-    return () => {
-      alive.current = false;
-      if (before?.isConnected === true) before.focus();
-    };
-  }, [dialog]);
+  useEffect(() => () => void (alive.current = false), []);
   const place = places.find((p) => keyOf("", p) === where) ?? places[0]!;
 
   const choose = (template: string) => {
@@ -107,17 +98,8 @@ export function TemplatePicker({ places, copy, blank, opened, onClose, online: g
   };
 
   const name = (id: string) => TEMPLATE_CHOICES.find((c) => c.id === id)?.name ?? id;
-  return (
-    <section
-      ref={section}
-      className={dialog ? "template-picker dialog" : "template-picker"}
-      role={dialog ? "dialog" : undefined}
-      aria-modal={dialog ? true : undefined}
-      aria-labelledby="template-heading"
-      tabIndex={-1}
-      // Escape closes it, as Cancel does, except while a copy is being made.
-      onKeyDown={(e) => e.key === "Escape" && busy === null && onClose?.()}
-    >
+  const inside = (
+    <>
       <h2 id="template-heading">Start a page</h2>
       {places.length > 1 ? (
         <label className="template-place">
@@ -172,6 +154,16 @@ export function TemplatePicker({ places, copy, blank, opened, onClose, online: g
           </button>
         </div>
       )}
+    </>
+  );
+  // In an empty workspace it takes the page's place; anywhere else it is a dialog.
+  return onClose === undefined ? (
+    <section className="template-picker" aria-labelledby="template-heading">
+      {inside}
     </section>
+  ) : (
+    <Dialog className="template-picker" labelledBy="template-heading" onClose={onClose} busy={busy !== null}>
+      {inside}
+    </Dialog>
   );
 }
