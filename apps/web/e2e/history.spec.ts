@@ -81,7 +81,8 @@ test.describe("positive", () => {
     await owner.page.screenshot({ path: info.outputPath("before-restore.png") });
     await oldVersion(owner.page).getByRole("button", { name: "Restore this version" }).click();
     await expect(editor(mel.page)).toContainText("Second draft", { timeout: 30_000 });
-    expect((await keptOf(planId)).map((v) => v.title)).toEqual(["Plan", "Plan B", "Plan"]);
+    // Kept with the restore as it's stored, which is just after everyone sees it.
+    await expect.poll(async () => (await keptOf(planId)).map((v) => v.title), { timeout: 30_000 }).toEqual(["Plan", "Plan B", "Plan"]);
   });
 });
 
