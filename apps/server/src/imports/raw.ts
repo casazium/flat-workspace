@@ -1,4 +1,4 @@
-import type { BlobLike, ImportBundle, Journal } from "@workspace/import";
+import type { BlobLike, ImportBundle, Journal, ReadWorkspace } from "@workspace/import";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { mkdir, open, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
@@ -111,6 +111,19 @@ export class RawFiles {
 
   async loadBundle(jobId: string): Promise<ImportBundle> {
     return JSON.parse(await readFile(join(this.folder(jobId), "bundle.json"), "utf8")) as ImportBundle;
+  }
+
+  /** An export as read when the job was read (decision 0119): its maps kept as lists of pairs. */
+  async saveExport(jobId: string, read: ReadWorkspace): Promise<void> {
+    const target = join(this.folder(jobId), "export.json");
+    await mkdir(this.folder(jobId), { recursive: true });
+    await writeFile(`${target}.tmp`, JSON.stringify({ ...read, bodies: [...read.bodies], threads: [...read.threads] }));
+    await rename(`${target}.tmp`, target);
+  }
+
+  async loadExport(jobId: string): Promise<ReadWorkspace> {
+    const saved = JSON.parse(await readFile(join(this.folder(jobId), "export.json"), "utf8")) as Omit<ReadWorkspace, "bodies" | "threads"> & { bodies: [string, unknown][]; threads: [string, ReadWorkspace["threads"] extends ReadonlyMap<string, infer T> ? T : never][] };
+    return { ...saved, bodies: new Map(saved.bodies), threads: new Map(saved.threads) };
   }
 
   /** What earlier imports of the export wrote, as read when the job started (decision 0063). */

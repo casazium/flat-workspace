@@ -2,7 +2,7 @@
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
-import { jsonToYDoc, replaceBody, schema } from "../index.ts";
+import { anchorsAt, jsonToYDoc, rangesOf, replaceBody, schema } from "../index.ts";
 import { anchorFromSelection, Comments, commentsState, findBlock, MAX_QUOTE, placeThreads, setActiveThread, setThreads, threadAt, type ThreadAnchor } from "./comments.ts";
 import { editingExtensions } from "./editing.ts";
 import { mountEditor } from "./mount.ts";
@@ -58,6 +58,23 @@ function threadOn(editor: ReturnType<typeof mountEditor>, text: string, id = "t_
 const highlighted = (editor: ReturnType<typeof mountEditor>) => [...editor.view.dom.querySelectorAll(".comment-anchor")].map((e) => e.textContent);
 
 describe("positive", () => {
+  it("places a thread an import anchored from offsets on the text the offsets name, and anchorFromSelection reads back the same offsets", () => {
+    // What the import does (decision 0119): the body stored, then anchors encoded in it from the export's offsets.
+    const ydoc = new Y.Doc();
+    Y.applyUpdate(ydoc, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content: PAGE })));
+    const [brown, lazy] = anchorsAt(ydoc, [{ blockId: "b_one", start: 10, end: 15 }, { blockId: "b_two", start: 15, end: 19 }]);
+    const editor = mount(ydoc);
+    const placed = placeThreads(editor.state, [
+      { id: "t_brown", blockId: "b_one", start: brown!.start, end: brown!.end },
+      { id: "t_lazy", blockId: "b_two", start: lazy!.start, end: lazy!.end },
+    ]);
+    const textOf = (p: { from: number; to: number } | null | undefined) => editor.state.doc.textBetween(p!.from, p!.to);
+    expect([textOf(placed.get("t_brown")), textOf(placed.get("t_lazy"))]).toEqual(["brown", "lazy"]);
+    // And the other way: a thread made in the editor is read back to the offsets the export writes.
+    const made = threadOn(editor, "quick", "t_quick");
+    expect(rangesOf(ydoc, [{ start: made.start!, end: made.end! }])).toEqual([{ blockId: "b_one", start: 4, end: 9 }]);
+  });
+
   it("anchors a thread to the selected text and its block, quoting it, and highlights it", () => {
     const { first } = pair();
     const from = at(first, "brown");

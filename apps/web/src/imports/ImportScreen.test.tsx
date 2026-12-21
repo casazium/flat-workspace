@@ -261,6 +261,26 @@ describe("positive", () => {
 });
 
 describe("positive", () => {
+  it("shows what an export from this product brings, and starts it with no choices to make (decision 0119)", async () => {
+    const ours: Preview = {
+      counts: { pages: 40, databases: 2, attachments: 3 },
+      databases: [],
+      ignored: [],
+      export: { workspace: "Golden", exportedAt: "2026-12-21T12:00:00.000Z", counts: { pages: 40, databases: 2, rows: 5, comments: 4, files: 3, private: 1 }, notes: 0 },
+    };
+    const s = setup([view({ state: "ready", preview: ours })]);
+    const summary = await screen.findByTestId("export-summary");
+    expect([...summary.querySelectorAll("p")].map((p) => p.textContent)).toEqual([
+      "Export from this product: “Golden”, exported 21 December 2026.",
+      "It brings 40 pages, 2 databases with 5 rows, 4 comments, 3 files.",
+      "1 page was in the Private section of whoever exported it, so it goes into yours.",
+      "Comments are added by you, each starting with who wrote it and when. Nobody is notified.",
+    ]);
+    fireEvent.click(screen.getByRole("button", { name: "Start the import" }));
+    await screen.findByText(/Writing part/);
+    expect(steps(s.calls).at(-1)).toBe("start {}");
+  });
+
   it("shows what importing an export again will do, and starts with the edited pages to import beside", async () => {
     const s = setup([view({ state: "ready", preview: AGAIN })]);
     expect((await screen.findByTestId("reimport-line")).textContent).toBe("This export was imported before: 2 pages changed, 1 new page, 2 new rows; 5 unchanged.");

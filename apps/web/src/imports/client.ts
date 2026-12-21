@@ -50,6 +50,14 @@ export type Preview = {
   check?: CheckReport;
   ignored: { path: string; why: string }[];
   reimport?: Reimport;
+  /** Set when the upload is a whole-workspace export from this product (decision 0119). */
+  export?: ExportSummary;
+};
+export type ExportSummary = {
+  workspace: string;
+  exportedAt: string;
+  counts: { pages: number; databases: number; rows: number; comments: number; files: number; private: number };
+  notes: number;
 };
 export type Left = { path: string; what: "page" | "database" | "attachment"; why: string };
 export type Made = { id: string; title: string; kind: "page" | "database" };

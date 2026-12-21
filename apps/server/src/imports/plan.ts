@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { MAX_TITLE } from "../upload/changes.ts";
 import { MAX_ROWS } from "../upload/databases.ts";
 import { hashOp, type Op, type Table } from "../upload/parse.ts";
+import type { OursChoices } from "./ours.ts";
 
 /**
  * What an import job writes, worked out from the importer's bundle and the member's choices before anything is
@@ -41,7 +42,7 @@ export type Destination = { workspaceId: string; parentId: string | null; scope:
  * What the start route fixes once, so a resumed job plans exactly what it started with. `beside` names the changed
  * pages, edited in the workspace since, that the member asked to have imported again as new pages beside them.
  */
-export type Choices = { databases: Record<string, DatabaseChoice>; destination: Destination; beside?: string[] };
+export type Choices = { databases: Record<string, DatabaseChoice>; destination: Destination; beside?: string[]; ours?: OursChoices };
 
 /** A database's columns as an import wrote them: each column's name, property and reading, and the title column. */
 export type WrittenColumns = { title: string | null; columns: { name: string; property: string; choice: ColumnChoice; type: string }[] };
@@ -89,7 +90,25 @@ export type ReplaceWrite = { pageId: string; path: string; title: string; expect
 export type Guard =
   | { opId: string; kind: "replaced"; pageId: string }
   | { opId: string; kind: "cells"; rowId: string; path: string; label: string; written: Record<string, JsonValue | null>; names: Record<string, string> };
-export type Batch = { ops: Op[]; bodies: BodyWrite[]; attachments: AttachmentWrite[]; items: ItemWrite[]; rows: number; rowRecords: RowWrite[]; replaces: ReplaceWrite[]; guards: Guard[] };
+/**
+ * A comment thread an import of an export writes (decision 0119), on a page of the same batch. Its range is offsets in
+ * its block; the anchors are encoded when the batch is written, against the body it stores.
+ */
+export type ThreadWrite = {
+  id: string;
+  pageId: string;
+  /** The page's title, for the result. */
+  title: string;
+  blockId: string;
+  start: number | null;
+  end: number | null;
+  quote: string;
+  resolvedAt: string | null;
+  comments: { id: string; body: unknown }[];
+};
+export type Batch = { ops: Op[]; bodies: BodyWrite[]; attachments: AttachmentWrite[]; items: ItemWrite[]; rows: number; rowRecords: RowWrite[]; replaces: ReplaceWrite[]; guards: Guard[]; threads?: ThreadWrite[];
+  /** Formulas an export had turned off, kept off: no op turns one off, as only an admin may (decision 0119). */
+  disabled?: string[] };
 /** Something the bundle had that this job won't write, and why, for the result report. */
 export type Left = { path: string; what: "page" | "database" | "attachment"; why: string };
 /** A page or database the job puts straight under its destination, for the result's links. */

@@ -56,8 +56,9 @@ export const MAX_SKEW_MS = 5 * 60_000;
  * `within`: more work for the same transaction, run once every operation has been decided and written, before the
  * ledger records the results and the transaction commits. An import job (M4 PR 2) writes the bodies of the pages a
  * batch made this way, so a page never exists without its body. Throwing rolls everything back, the ledger included.
+ * `quiet`: comments are written without telling anyone, as an import of an export writes them (decision 0119).
  */
-export type ApplyOptions = { now?: number; within?: (db: pg.ClientBase, results: readonly Result[]) => Promise<void> };
+export type ApplyOptions = { now?: number; within?: (db: pg.ClientBase, results: readonly Result[]) => Promise<void>; quiet?: boolean };
 
 /**
  * What an upload did, for the route's logs and the query-count test. `rowWrites`: operations applied to databases'
@@ -349,11 +350,11 @@ async function applyDatabase(db: pg.ClientBase, w: Working, actor: string, insta
 }
 
 /** Applies an operation on comments in a savepoint, after writing out the page changes before it, as for a database's. */
-async function applyComment(db: pg.ClientBase, w: Working, actor: string, op: Op & { table: CommentTable }): Promise<Result> {
+async function applyComment(db: pg.ClientBase, w: Working, actor: string, op: Op & { table: CommentTable }, quiet: boolean): Promise<Result> {
   await writeOut(db, w);
   await db.query("SAVEPOINT comment_op");
   try {
-    await applyCommentOp({ db, actor, view: w.view }, op);
+    await applyCommentOp({ db, actor, view: w.view, quiet }, op);
     await db.query("RELEASE SAVEPOINT comment_op");
     return { opId: op.opId, status: "applied" };
   } catch (error) {
@@ -403,7 +404,7 @@ const touchesFailed = (op: Op, failed: ReadonlySet<string>): boolean => failed.h
  * Applies an upload for a user. Always returns one result per operation; throws only for errors the client should
  * retry (the transaction rolls back, the ledger with it).
  */
-export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, { now = Date.now(), within }: ApplyOptions = {}): Promise<Applied> {
+export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, { now = Date.now(), within, quiet = false }: ApplyOptions = {}): Promise<Applied> {
   const client = await pool.connect();
   const { db, count } = counting(client);
   try {
@@ -461,7 +462,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
       else if (now - op.createdAt > MAX_AGE_MS) result = { opId: op.opId, status: "expired" };
       else if (touchesFailed(op, failedRows)) result = { opId: op.opId, status: "skipped:dependency" };
       else if (isDatabaseTable(op.table)) result = await applyDatabase(db, w, actor, upload.installId, op as Op & { table: DatabaseTable }, earlier);
-      else if (isCommentTable(op.table)) result = await applyComment(db, w, actor, op as Op & { table: CommentTable });
+      else if (isCommentTable(op.table)) result = await applyComment(db, w, actor, op as Op & { table: CommentTable }, quiet);
       else if (isNotificationTable(op.table)) result = await applyNotification(db, actor, op);
       else if (op.table === "favorite") result = await applyFavorite(db, w, actor, op);
       else result = await applyOp(db, w, actor, op as PageOp, taken, links, stamp);

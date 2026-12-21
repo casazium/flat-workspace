@@ -1,5 +1,5 @@
 import { readCell, type ReadingKey } from "@workspace/import/screen";
-import type { JobView, PreviewColumn, PreviewDatabase, Reimport, Result, StartBody, StartChoices } from "./client.ts";
+import type { ExportSummary, JobView, PreviewColumn, PreviewDatabase, Reimport, Result, StartBody, StartChoices } from "./client.ts";
 
 /**
  * What the import screen shows (M4 PR 3; decision 0062), worked out apart from React so each rule is tested on its
@@ -123,6 +123,26 @@ export function reimportLine(r: Reimport): string {
     r.added.rows > 0 ? count(r.added.rows, "new row", "new rows") : null,
   ].filter((x) => x !== null);
   return `This export was imported before: ${[changed, ...added].join(", ")}; ${r.unchanged.toLocaleString("en-US")} unchanged.`;
+}
+
+/**
+ * What an export from this product holds, before it's imported (decision 0119): where it came from, what it brings,
+ * and what happens to its Private pages and comments.
+ */
+export function exportLines(e: ExportSummary): string[] {
+  const day = new Date(e.exportedAt).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  const { pages, databases, rows, comments, files } = e.counts;
+  const parts = [
+    count(pages, "page", "pages"),
+    databases > 0 ? `${count(databases, "database", "databases")} with ${count(rows, "row", "rows")}` : null,
+    comments > 0 ? count(comments, "comment", "comments") : null,
+    files > 0 ? count(files, "file", "files") : null,
+  ].filter((x) => x !== null);
+  const lines = [`Export from this product: “${e.workspace}”, exported ${day}.`, `It brings ${parts.join(", ")}.`];
+  if (e.counts.private > 0) lines.push(`${count(e.counts.private, "page was", "pages were")} in the Private section of whoever exported it, so ${e.counts.private === 1 ? "it goes" : "they go"} into yours.`);
+  if (comments > 0) lines.push("Comments are added by you, each starting with who wrote it and when. Nobody is notified.");
+  if (e.notes > 0) lines.push(`${count(e.notes, "thing in it was", "things in it were")} changed or left out when it was read; the result lists ${e.notes === 1 ? "it" : "them"}.`);
+  return lines;
 }
 
 /** What a re-import changed, for the result; null for a first import. */

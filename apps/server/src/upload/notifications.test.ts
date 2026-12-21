@@ -236,6 +236,25 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("tells nobody of comments written quietly, as an import of an export writes them, new or edited (decision 0119)", async () => {
+    const { page, ben, cy } = await setup();
+    const [t, c] = [id("t"), id("c")];
+    const quietly = async (...ops: RawOp[]) => {
+      const sent = { installId: "i1", ops: ops.map((o) => ({ ...o, metadata: JSON.stringify({ opId: `op_${++opCount}`, createdAt: NOW - 1000 }) })) };
+      return (await applyUpload(pool, ben, parseUpload(sent), { now: NOW, quiet: true })).results.map((r) => r.status);
+    };
+    expect(await quietly(newThread(t, page), says(c, t, "Ask ", { user: cy }))).toEqual(["applied", "applied"]);
+    expect(await notes(page)).toEqual([]);
+    // An edit that names someone new is quiet too: the reply named nobody, the edit names Ben's colleague Cy.
+    const [t2, c2] = [id("t"), id("c")];
+    expect(await quietly(newThread(t2, page), says(c2, t2, "Ask"))).toEqual(["applied", "applied"]);
+    expect(await quietly(edits(c2, "Now ", { user: cy }))).toEqual(["applied"]);
+    expect(await notes(page)).toEqual([]);
+    // The same reply written as a member writes it is heard.
+    await applied(ben, says(id("c"), t, "Hey ", { user: cy }));
+    expect(Object.values(await kinds(page))).toEqual(["comment_mention"]);
+  });
+
   it("gives one person one notification per comment, as the strongest kind", async () => {
     const { page, ann, ben } = await setup();
     const t = id("t");

@@ -1,6 +1,8 @@
+import { anchorsAt } from "@workspace/editor";
 import { normalizeImportPath, openDrop, stripRoot } from "@workspace/import";
 import { storedBody } from "@workspace/sync/body";
 import { Readable } from "node:stream";
+import * as Y from "yjs";
 import type pg from "pg";
 import { storageQuota } from "../plans/plans.ts";
 import { MAX_ATTACHMENT_BYTES } from "../attachments/attachments.ts";
@@ -12,7 +14,8 @@ import { hashOp, type Op } from "../upload/parse.ts";
 import type { Bodies, Replaced } from "./bodies.ts";
 import { HIDDEN_ITEMS_SQL, recordKey } from "./earlier.ts";
 import { filesOf, transition, type Job, type Result } from "./jobs.ts";
-import { bodyHashOf, canonicalJson, planImport, type AttachmentWrite, type Batch, type Guard, type Left, type Plan } from "./plan.ts";
+import { cutUnits, planExport } from "./ours.ts";
+import { bodyHashOf, canonicalJson, planImport, type AttachmentWrite, type Batch, type Guard, type Left, type Plan, type ThreadWrite } from "./plan.ts";
 import type { RawFiles } from "./raw.ts";
 
 /**
@@ -145,6 +148,50 @@ function bodyFor(doc: unknown): { bytes: Uint8Array; doc: unknown; problem: stri
   }
 }
 
+/** The longest quote and block id a thread keeps (upload/comments.ts). */
+const MAX_QUOTE = 500;
+const MAX_BLOCK_ID = 64;
+
+const opOf = (kind: "PUT" | "PATCH", table: "comment_thread" | "comment", id: string, data: Record<string, unknown>, opId: string): Op => {
+  const base = { op: kind, table, id, data };
+  return { ...base, opId, createdAt: 0, hash: hashOp(base) };
+};
+
+/**
+ * An export's comment threads as operations (decision 0119): each range's anchors encoded against the body this batch
+ * stores, so they name its items; a range that no longer fits its block is kept on the block as a whole. A resolved
+ * thread is made open, its replies written, and then resolved, as a new thread must be.
+ */
+export function threadOps(threads: readonly ThreadWrite[], bodies: ReadonlyMap<string, Uint8Array>, left: Left[]): Op[] {
+  const ops: Op[] = [];
+  const docs = new Map<string, Y.Doc>();
+  const docOf = (pageId: string): Y.Doc | null => {
+    const bytes = bodies.get(pageId);
+    if (bytes === undefined) return null;
+    let doc = docs.get(pageId);
+    if (doc === undefined) {
+      doc = new Y.Doc();
+      Y.applyUpdate(doc, bytes);
+      docs.set(pageId, doc);
+    }
+    return doc;
+  };
+  for (const t of threads) {
+    if (t.blockId.length > MAX_BLOCK_ID) {
+      left.push({ path: t.title, what: "page", why: "a comment thread on a block whose id is too long to keep" });
+      continue;
+    }
+    const doc = t.start === null || t.end === null ? null : docOf(t.pageId);
+    const anchor = doc === null ? null : anchorsAt(doc, [{ blockId: t.blockId, start: t.start!, end: t.end! }])[0]!;
+    const quote = cutUnits(t.quote, MAX_QUOTE);
+    ops.push(opOf("PUT", "comment_thread", t.id, { page_id: t.pageId, block_id: t.blockId, anchor_start: anchor?.start ?? null, anchor_end: anchor?.end ?? null, quote }, `thread.${t.id}`));
+    for (const c of t.comments) ops.push(opOf("PUT", "comment", c.id, { thread_id: t.id, body: c.body }, `comment.${c.id}`));
+    if (t.resolvedAt !== null) ops.push(opOf("PATCH", "comment_thread", t.id, { resolved_at: t.resolvedAt }, `resolve.${t.id}`));
+  }
+  for (const doc of docs.values()) doc.destroy();
+  return ops;
+}
+
 const same = (a: unknown, b: unknown): boolean => canonicalJson(a ?? null) === canonicalJson(b ?? null);
 
 /**
@@ -235,7 +282,17 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
     for (const p of prepared) if (p.received !== null) await files.discard(p.received);
     throw error;
   }
-  const { ops, patched } = guardedOps;
+  const { patched } = guardedOps;
+  // Bodies are made before the upload: an export's threads are anchored in them (decision 0119).
+  const written = new Map(batch.bodies.map((b) => [b.pageId, bodyFor(b.doc)]));
+  // A page's threads may come in a later batch than the page: their body is the one an earlier batch stored.
+  const bodies = new Map([...written].map(([id, w]) => [id, w.bytes]));
+  const earlier = [...new Set((batch.threads ?? []).map((t) => t.pageId))].filter((id) => !bodies.has(id));
+  if (earlier.length > 0) {
+    const stored = await pool.query<{ page_id: string; snapshot: Uint8Array }>("SELECT page_id, snapshot FROM page_bodies.page_body WHERE page_id = ANY($1)", [earlier]);
+    for (const row of stored.rows) bodies.set(row.page_id, row.snapshot);
+  }
+  const ops = [...guardedOps.ops, ...threadOps(batch.threads ?? [], bodies, left)];
   const replaced = [...outcomes.values()].filter((o) => o.outcome === "replaced").length;
   const kept = new Set<Prepared>();
   const now = Date.now();
@@ -246,16 +303,18 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
     const refused = results.filter((r) => r.status !== "applied" && r.status !== "duplicate");
     if (refused.length > 0) throw new Refused(refused);
     const applied = new Set(results.filter((r) => r.status === "applied").map((r) => r.opId));
+    const off = (batch.disabled ?? []).filter((id) => applied.has(`formula.${id}`));
+    if (off.length > 0) await db.query("UPDATE app.formula_definition SET disabled = true WHERE id = ANY($1) AND workspace_id = $2", [off, job.workspaceId]);
     const bodyHashes = new Map<string, string>();
     for (const body of batch.bodies) {
       if (!applied.has(`page.${body.pageId}`)) continue;
-      const written = bodyFor(body.doc);
-      if (written.problem !== null) {
+      const made = written.get(body.pageId)!;
+      if (made.problem !== null) {
         const item = batch.items.find((i) => i.pageId === body.pageId);
-        left.push({ path: item?.path ?? body.pageId, what: "page", why: `its content broke a rule (${written.problem}); the page says so instead` });
-        bodyHashes.set(body.pageId, bodyHashOf(written.doc));
+        left.push({ path: item?.path ?? body.pageId, what: "page", why: `its content broke a rule (${made.problem}); the page says so instead` });
+        bodyHashes.set(body.pageId, bodyHashOf(made.doc));
       }
-      await db.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2) ON CONFLICT (page_id) DO NOTHING", [body.pageId, written.bytes]);
+      await db.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2) ON CONFLICT (page_id) DO NOTHING", [body.pageId, made.bytes]);
     }
     for (const r of batch.replaces) {
       const outcome = outcomes.get(r.pageId)?.outcome;
@@ -336,7 +395,7 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
       }
       return;
     }
-    const applied = await applyUpload(pool, actor, { installId: `import.${job.id}`, ops: ops.map((op) => ({ ...op, createdAt: now })) }, { now, within: record });
+    const applied = await applyUpload(pool, actor, { installId: `import.${job.id}`, ops: ops.map((op) => ({ ...op, createdAt: now })) }, { now, within: record, quiet: true });
     if (applied.rowWrites > 0) deps.onRowsWritten?.(applied.rowWrites);
   } finally {
     // Files received but not kept (refused, over quota, or rolled back) go now; one kept and then rolled back is left
@@ -345,10 +404,16 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
   }
 }
 
+/** What a job writes: an export's plan (decision 0119), or another format's. */
+export async function planOf(raw: RawFiles, job: Job): Promise<Plan> {
+  if (job.preview?.export !== undefined) return planExport(job.id, await raw.loadExport(job.id), job.choices!);
+  return planImport(job.id, await raw.loadBundle(job.id), job.choices!, await raw.loadEarlier(job.id));
+}
+
 /** Writes a job from its cursor to the end, and finishes it. */
 export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
   const { pool, raw } = deps;
-  const plan = planImport(job.id, await raw.loadBundle(job.id), job.choices!, await raw.loadEarlier(job.id));
+  const plan = await planOf(raw, job);
   let opened: Promise<ReadonlyMap<string, Source>> | null = null;
   const sources = () => (opened ??= sourcesOf(pool, raw, job.id));
   for (let index = job.cursor; index < plan.batches.length; index++) {

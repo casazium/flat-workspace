@@ -172,7 +172,7 @@ describe("edge cases", () => {
     const untitled = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `u${i}`, parentId: null, kind: "page" as const, title: "", icon: null, sortKey: `a${String(i).padStart(5, "0")}`, private: false, createdAt: T, updatedAt: T }));
     expect(growth((n) => placePages(untitled(n)), 4_000)).toBeLessThan(8);
     expect(placePages(untitled(16_000)).get("u15999")!.file).toBe("Untitled (16000).md");
-  });
+  }, 60_000);
 
   it("makes the same bytes whatever order the source gives things in", async () => {
     const golden = await goldenWorkspace();

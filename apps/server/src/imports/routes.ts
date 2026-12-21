@@ -16,6 +16,7 @@ import {
   loadJob,
   MAX_PIECE_BYTES,
   MAX_SOURCE_KEY,
+  oursChoices,
   own,
   recordReceived,
   transition,
@@ -23,7 +24,8 @@ import {
   type Asker,
   type Job,
 } from "./jobs.ts";
-import { planImport } from "./plan.ts";
+import { planExport } from "./ours.ts";
+import { NO_EARLIER, planImport, type Choices } from "./plan.ts";
 import { JOB_ID, type RawFiles } from "./raw.ts";
 import { removeIfIdle, type ImportRunner } from "./runner.ts";
 
@@ -174,7 +176,16 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
       if (job.state !== "ready" || job.preview === null) throw new ImportError(409, `this import is ${job.state}; it can start once it has been read`);
       const databases = confirmChoices(job.preview, request.body.databases);
       const beside = confirmBeside(job.preview, request.body.beside);
-      const choices = { databases, destination: await destinationOf(pool, job, asker.userId), ...(beside.length === 0 ? {} : { beside }) };
+      const choices: Choices = { databases, destination: await destinationOf(pool, job, asker.userId), ...(beside.length === 0 ? {} : { beside }) };
+      if (job.preview.export !== undefined) {
+        // An export is always written anew (decision 0119): what it shares with earlier imports isn't looked for.
+        choices.ours = await oursChoices(pool, job, asker.userId, await files.loadExport(job.id));
+        await files.saveEarlier(job.id, NO_EARLIER);
+        const plan = planExport(job.id, await files.loadExport(job.id), choices);
+        if (!(await transition(pool, job.id, ["ready"], "writing", { choices, batches: plan.batches.length }))) throw new ImportError(409, "this import has already started or been cancelled");
+        void runner?.kick();
+        return show((await loadJob(pool, job.id))!, asker.userId);
+      }
       // What's in the workspace from earlier imports of the export, read once: the writer plans against the same.
       const earlier = await loadEarlier(pool, job.workspaceId, recordKey(job.sourceKey, choices.destination.scope, job.createdBy), job.createdBy);
       await files.saveEarlier(job.id, earlier);

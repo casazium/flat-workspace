@@ -88,9 +88,10 @@ describe("golden files", () => {
       expect(constructScores([item("p", "exact", 3), item("p", "approximate", 1)])).toEqual({ p: 0.875 });
     });
 
-    it("weights database columns five times a block", () => {
+    it("weights columns and views five times a block, and relations, rollups and formulas ten times", () => {
       expect(weightOf("column:number")).toBe(5);
       expect(weightOf("paragraph")).toBe(1);
+      expect([weightOf("view:board"), weightOf("relation"), weightOf("rollup"), weightOf("formula"), weightOf("relations"), weightOf("view")]).toEqual([5, 10, 10, 10, 1, 1]);
       expect(formatScore({ paragraph: 1, "column:text": 0 })).toBeCloseTo(1 / 6, 3);
     });
 
