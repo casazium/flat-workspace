@@ -129,7 +129,8 @@ export class ZipFileWriter {
       crc = crc32(chunk, crc);
       await this.put(chunk);
     }
-    if (written !== size) throw new Error(`${path} holds ${written > size ? "more" : "fewer"} bytes than its record says`);
+    // Without the path: this is logged, and a file's name is its owner's.
+    if (written !== size) throw new Error(`an entry holds ${written > size ? "more" : "fewer"} bytes than its record says`);
     // The checksum's place in the header just written.
     await this.put(fields([crc, 4]), offset + 14);
     this.list(name, STORED, crc, size, size, offset);

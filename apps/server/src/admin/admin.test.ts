@@ -212,28 +212,32 @@ describe("edge cases, admin rescan (M7 PR 6c)", () => {
 
 describe("positive, admin export (decision 0120)", () => {
   it("writes the export a person would get, given their address, and says whose it is", async () => {
-    const { lines, code, out } = await exporting(["--as", "admin-export@example.test", "w_admin_export"]);
+    const { lines, code, out } = await exporting(["--as", "admin-export@example.test", "--by", " Olga Ops ", "w_admin_export"]);
     expect(code).toBe(0);
     expect(lines[0]).toContain("their Private pages only");
-    expect(lines[1]).toContain("Recorded as made by ops.");
+    expect(lines[1]).toContain("Recorded as made by Olga Ops.");
     expect((await stat(out)).mode & 0o777).toBe(0o600);
-    expect((await pool.query("SELECT operator FROM app.export_job WHERE workspace_id = 'w_admin_export'")).rows).toEqual([{ operator: "ops" }]);
+    expect((await pool.query("SELECT operator FROM app.export_job WHERE workspace_id = 'w_admin_export'")).rows).toEqual([{ operator: "Olga Ops" }]);
   });
 });
 
 describe("negative, admin export (decision 0120)", () => {
   it("prints the usage without --as or with too little, and says when there is no attachments folder", async () => {
-    for (const argv of [["export"], ["export", "a@b.test", "w_x", "/tmp/x.zip"], ["export", "--as", "a@b.test", "w_x"], ["export", "--as", "a@b.test", "w_x", "/tmp/x.zip", "more"]]) {
+    for (const argv of [["export"], ["export", "a@b.test", "w_x", "/tmp/x.zip"], ["export", "--as", "a@b.test", "w_x"], ["export", "--as", "a@b.test", "w_x", "/tmp/x.zip"], ["export", "--as", "a@b.test", "--by", "O", "w_x", "/tmp/x.zip", "more"]]) {
       expect(await run(...argv)).toEqual({ code: 2, lines: [USAGE] });
     }
-    expect(await run("export", "--as", "a@b.test", "w_x", "/tmp/x.zip")).toEqual({ code: 1, lines: ["no attachments folder: set ATTACHMENTS_DIR"] });
+    expect(await run("export", "--as", "a@b.test", "--by", "O", "w_x", "/tmp/x.zip")).toEqual({ code: 1, lines: ["no attachments folder: set ATTACHMENTS_DIR"] });
+    for (const by of ["  ", "x".repeat(201)]) {
+      const { code, lines } = await exporting(["--as", `admin-by-${by.length}@example.test`, "--by", by, "w_admin_export"]);
+      expect([code, lines]).toEqual([2, ["--by needs your name, of 1 to 200 characters"]]);
+    }
   });
 });
 
 describe("edge cases, admin export (decision 0120)", () => {
   it("writes and records nothing for someone removed from the workspace", async () => {
     const before = (await pool.query("SELECT 1 FROM app.export_job")).rowCount;
-    const { lines, code, out } = await exporting(["--as", "admin-export-gone@example.test", "w_admin_export"], true);
+    const { lines, code, out } = await exporting(["--as", "admin-export-gone@example.test", "--by", "Olga", "w_admin_export"], true);
     expect([code, lines]).toEqual([1, ["admin-export-gone@example.test isn't in w_admin_export"]]);
     await expect(stat(out)).rejects.toThrow("ENOENT");
     expect((await pool.query("SELECT 1 FROM app.export_job")).rowCount).toBe(before);
@@ -250,6 +254,6 @@ async function exporting(args: string[], removed = false): Promise<{ code: numbe
   const out = join(root, "out.zip");
   const lines: string[] = [];
   const none = undefined;
-  const code = await runAdmin(["export", ...args, out], pool, "https://staging.example.test", (l) => lines.push(l), none, none, { files: new DiskFiles(root), walLimitBytes: 1 }, none, { scanned: false, operator: "ops" });
+  const code = await runAdmin(["export", ...args, out], pool, "https://staging.example.test", (l) => lines.push(l), none, none, { files: new DiskFiles(join(root, "attachments")), walLimitBytes: 1 }, none, { scanned: false });
   return { code, lines, out };
 }

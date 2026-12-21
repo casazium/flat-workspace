@@ -56,8 +56,8 @@ describe("negative", () => {
     await expect(ZipFileWriter.create(path, MADE)).rejects.toThrow("EEXIST");
     await expect(zip.add("", bytes("x"))).rejects.toThrow("an entry's name");
     await expect(zip.add("x".repeat(65_536), bytes("x"))).rejects.toThrow("an entry's name");
-    await expect(zip.store("short", pieces("ab"), 3)).rejects.toThrow("short holds fewer bytes than its record says");
-    await expect(zip.store("long", pieces("ab", "cd"), 3)).rejects.toThrow("long holds more bytes than its record says");
+    await expect(zip.store("short", pieces("ab"), 3)).rejects.toThrow(/^an entry holds fewer bytes than its record says$/);
+    await expect(zip.store("long", pieces("ab", "cd"), 3)).rejects.toThrow(/^an entry holds more bytes than its record says$/);
     await zip.abandon();
     await zip.abandon();
   });

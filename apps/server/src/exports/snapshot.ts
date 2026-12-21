@@ -129,7 +129,7 @@ async function read(client: pg.PoolClient, { workspaceId, userId, scope }: Asked
   const pages: ExportPage[] = pageRows.map((p) => ({ id: p.id, parentId: p.parent_id, kind: p.kind, title: p.title, icon: p.icon, sortKey: p.sort_key, private: p.scope === "private", createdAt: iso(p.created_at), updatedAt: iso(p.updated_at) }));
   const pageIds = pages.map((p) => p.id);
 
-  // Names as the person's own device has them: current members', and M1 members', never a removed member's.
+  // Names as the person's own device has them (PEOPLE_SQL in apps/web): current members', and M1 members' as M1 had them.
   const people = await q<{ id: string; name: string }>(
     `SELECT m.user_id AS id, m.name FROM app.workspace_member m WHERE m.workspace_id = $1 AND m.removed_at IS NULL AND m.name IS NOT NULL
      UNION ALL

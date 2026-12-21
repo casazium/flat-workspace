@@ -24,6 +24,8 @@ vi.setConfig({ testTimeout: 30_000 });
 const db = await testDatabase();
 const pool = db.pool;
 let root: string;
+/** Outside the attachments, where an operator writes an export. */
+let elsewhere: string;
 let files: DiskFiles;
 let exports: ExportFiles;
 let runner: ExportRunner;
@@ -58,6 +60,7 @@ function server(more: Partial<Parameters<typeof registerExports>[1]> = {}): Fast
 }
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "fw-export-routes-"));
+  elsewhere = await mkdtemp(join(tmpdir(), "fw-export-operator-"));
   files = new DiskFiles(root);
   exports = new ExportFiles(join(root, "exports"));
   runner = new ExportRunner({ pool, exports, files, scanned: false, host: inlineBuild, renewMs: 50 });
@@ -68,6 +71,7 @@ afterAll(async () => {
   await app.close();
   await db.drop();
   await rm(root, { recursive: true, force: true });
+  await rm(elsewhere, { recursive: true, force: true });
 });
 
 const as = (ws: TestWorkspace, userId: string, on: () => FastifyInstance = () => app) => {
@@ -141,7 +145,7 @@ describe("positive", () => {
     await ws.page("Ben's own", { owner: ben, doc: docOf(paragraph("b1", "private to ben")) });
     const lines: string[] = [];
     const deps = { files, scanned: false, operator: "ops" };
-    const [annZip, benZip] = [join(root, "ann.zip"), join(root, "ben.zip")];
+    const [annZip, benZip] = [join(elsewhere, "ann.zip"), join(elsewhere, "ben.zip")];
     expect(await exportAs(pool, [`${ann.toUpperCase()}@example.test `, ws.id, annZip], (l) => lines.push(l), deps)).toBe(0);
     expect(await exportAs(pool, [ben, ws.id, benZip], (l) => lines.push(l), deps)).toBe(0);
     const anns = everything(await unzipped(annZip));
@@ -155,7 +159,7 @@ describe("positive", () => {
     expect(rows).toEqual([{ created_by: ann, scope: "workspace", state: "deleted", operator: "ops" }, { created_by: ben, scope: "private", state: "deleted", operator: "ops" }]);
     // Not the person's own doing: neither listed for them nor taken from their day.
     expect((await as(ws, ann).list()).json()).toMatchObject({ left: 3, exports: [] });
-    expect((await readdir(root)).filter((f) => f.startsWith(".ann") || f.startsWith(".ben"))).toEqual([]);
+    expect((await readdir(elsewhere)).sort()).toEqual(["ann.zip", "ben.zip"]);
   });
 });
 
@@ -194,14 +198,31 @@ describe("negative", () => {
     const lines: string[] = [];
     const deps = { files, scanned: false, operator: "ops" };
     const run = (person: string, path: string, more = {}) => exportAs(pool, [person, ws.id, path], (l) => lines.push(l), { ...deps, ...more });
-    const taken = join(root, "taken.zip");
+    const taken = join(elsewhere, "taken.zip");
     await writeFile(taken, "mine");
-    expect([await run("nobody@example.test", join(root, "a.zip")), await run(gus, join(root, "a.zip")), await run(ann, taken), await run(ann, join(root, "a.zip"), { free: async () => 0 })]).toEqual([1, 1, 1, 1]);
+    expect([await run("nobody@example.test", join(elsewhere, "a.zip")), await run(gus, join(elsewhere, "a.zip")), await run(ann, taken), await run(ann, join(elsewhere, "a.zip"), { free: async () => 0 })]).toEqual([1, 1, 1, 1]);
     expect(lines).toEqual([expect.stringContaining("isn't in"), expect.stringContaining("guests can't export"), `${taken} is already there`, expect.stringContaining("free disk space")]);
-    expect((await readdir(root)).filter((f) => f === "a.zip" || f.startsWith("."))).toEqual([]);
-    await expect(run(ann, join(root, "a.zip"), { files: { root, has: async () => { throw new Error("disk trouble"); } } })).resolves.toBe(0);
+    expect((await readdir(elsewhere)).filter((f) => f === "a.zip" || f.startsWith("."))).toEqual([]);
+    await expect(run(ann, join(elsewhere, "a.zip"), { files: { root, has: async () => { throw new Error("disk trouble"); } } })).resolves.toBe(0);
     await ws.file(await ws.page("F"), "f.txt", "f");
-    await expect(run(ann, join(root, "b.zip"), { files: { root, has: async () => { throw new Error("disk trouble"); } } })).rejects.toThrow("disk trouble");
+    await expect(run(ann, join(elsewhere, "b.zip"), { files: { root, has: async () => { throw new Error("disk trouble"); } } })).rejects.toThrow("disk trouble");
+    await expect(readdir(elsewhere)).resolves.not.toContain("b.zip");
+  });
+
+  it("writes no operator's export in the attachments' folder, which is backed up, and leaves nothing when stopped", async () => {
+    const { ws, ann } = await made();
+    const lines: string[] = [];
+    const run = (path: string, signal?: AbortSignal, has = files.has.bind(files)) =>
+      exportAs(pool, [ann, ws.id, path], (l) => lines.push(l), { files: { root, has } as never, scanned: false, operator: "ops", ...(signal === undefined ? {} : { signal }) });
+    expect([await run(join(root, "in.zip")), await run(join(root, "exports", "in.zip"))]).toEqual([1, 1]);
+    expect(lines.every((l) => l.includes("which is backed up"))).toBe(true);
+    await ws.file(await ws.page("F"), "f.txt", "f");
+    const before = await readdir(elsewhere);
+    const stop = new AbortController();
+    const stopped = join(elsewhere, "stopped.zip");
+    expect(await run(stopped, stop.signal, async () => (stop.abort(), true))).toBe(1);
+    expect(lines.at(-1)).toBe("stopped; nothing was written");
+    expect(await readdir(elsewhere)).toEqual(before);
   });
 });
 

@@ -215,7 +215,7 @@ export class ExportRunner {
 /**
  * Deletes exports past their day, those whose person may no longer have them, and files no live job owns (a deleted
  * account's rows are gone already). Rows change before files go, so nothing is offered for download once its file is.
- * Records of finished exports go after RECORD_DAYS.
+ * Records of finished exports go after RECORD_DAYS; those of `admin export` are kept.
  */
 export async function sweepExports(pool: pg.Pool, exports: ExportFiles): Promise<{ ended: number; folders: number; records: number }> {
   const ended = await pool.query(
@@ -228,7 +228,7 @@ export async function sweepExports(pool: pg.Pool, exports: ExportFiles): Promise
     const { rows } = await pool.query<{ id: string }>("SELECT id FROM app.export_job WHERE id = ANY($1) AND state IN ('queued', 'running', 'ready')", [ids]);
     return new Set(rows.map((r) => r.id));
   });
-  const records = await pool.query("DELETE FROM app.export_job WHERE state NOT IN ('queued', 'running', 'ready') AND finished_at < now() - make_interval(days => $1)", [RECORD_DAYS]);
+  const records = await pool.query("DELETE FROM app.export_job WHERE state NOT IN ('queued', 'running', 'ready') AND operator IS NULL AND finished_at < now() - make_interval(days => $1)", [RECORD_DAYS]);
   return { ended: ended.rowCount ?? 0, folders, records: records.rowCount ?? 0 };
 }
 

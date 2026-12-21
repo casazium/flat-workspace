@@ -90,6 +90,15 @@ describe("positive", () => {
 
   it("reads only the tables and columns it says it does: run as a role that may read nothing else", async () => {
     const { ws, ann } = await seeded();
+    // A database with each of what one has, so every query runs as the role.
+    const table = await ws.page("KEEP table", { kind: "database" });
+    await ws.property(table, { id: "pr_note", name: "KEEP note", type: "text" });
+    await ws.property(table, { id: "pr_sum", name: "KEEP sum", type: "formula" }, "a1");
+    await ws.property(table, { id: "pr_rel", name: "KEEP self", type: "relation", targetDatabaseId: table }, "a2");
+    await pool.query("INSERT INTO app.formula_definition (id, database_id, workspace_id, scope, language_version, source) VALUES ('pr_sum', $1, $2, 'workspace', 1, '40+2')", [table, ws.id]);
+    await pool.query("INSERT INTO app.database_view (id, database_id, workspace_id, scope, position, view) VALUES ('v_keep', $1, $2, 'workspace', 'a0', $3)", [table, ws.id, { id: "v_keep", name: "KEEP view", type: "table", filters: [], sorts: [], hiddenPropertyIds: [] }]);
+    const row = await ws.row(table, "KEEP row", { pr_note: "KEEP cell" });
+    await ws.edge(table, "pr_rel", row, row);
     const role = `export_reader_${randomBytes(6).toString("hex")}`;
     const reader = new pg.Pool({ connectionString: db.url, max: 1, options: `-c role=${role}` });
     reader.on("error", () => {});
@@ -100,7 +109,7 @@ describe("positive", () => {
       await expect(reader.query("SELECT * FROM app.page_share")).rejects.toThrow("permission denied");
       await expect(reader.query(`SELECT 1 FROM auth."user"`)).rejects.toThrow("permission denied");
       const { all } = await archive(ws, ann, "workspace", {}, reader);
-      expect(all).toContain("KEEP home text");
+      for (const kept of ["KEEP home text", "KEEP comment", "KEEP file bytes", "KEEP cell", "KEEP sum", "KEEP self", "KEEP view"]) expect(all).toContain(kept);
       expect(all).not.toContain("SECRET");
     } finally {
       await reader.end();

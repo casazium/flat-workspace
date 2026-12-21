@@ -200,6 +200,14 @@ describe("negative", () => {
     await refused(ann);
     await pool.query("UPDATE app.workspace_member SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2", [ws.id, ann]);
     await downloadable(pool, job.id, ann);
+    await pool.query("UPDATE app.workspace_member SET removed_at = now() WHERE workspace_id = $1 AND user_id = $2", [ws.id, ann]);
+    await refused(ann);
+    await pool.query("UPDATE app.workspace_member SET removed_at = NULL WHERE workspace_id = $1 AND user_id = $2", [ws.id, ann]);
+    await downloadable(pool, job.id, ann);
+    await pool.query("UPDATE app.workspace SET deleted_at = now() WHERE id = $1", [ws.id]);
+    await refused(ann);
+    await pool.query("UPDATE app.workspace SET deleted_at = NULL WHERE id = $1", [ws.id]);
+    await downloadable(pool, job.id, ann);
     await pool.query("UPDATE app.export_job SET expires_at = now() WHERE id = $1", [job.id]);
     await refused(ann);
   });
@@ -307,8 +315,12 @@ describe("edge cases", () => {
     expect((await state(kept)).state).toBe("ready");
     expect(await readdir(exports.root)).toEqual([kept.id]);
     await pool.query("UPDATE app.export_job SET finished_at = now() - interval '31 days' WHERE id = ANY($1)", [[old.id, kept.id]]);
+    // Who had whose export made on the server is kept.
+    const operators = newExportId();
+    await pool.query("INSERT INTO app.export_job (id, workspace_id, created_by, scope, state, finished_at, operator) VALUES ($1, $2, $3, 'workspace', 'deleted', now() - interval '31 days', 'ops')", [operators, kept.workspaceId, kept.createdBy]);
     await sweepExports(pool, exports);
     expect(await loadExport(pool, old.id)).toBeNull();
+    expect(await loadExport(pool, operators)).not.toBeNull();
     // A ready one is ended before its record is old enough to go.
     expect(await loadExport(pool, kept.id)).not.toBeNull();
     expect(await exists(join(exports.root, kept.id))).toBe(true);
