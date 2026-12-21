@@ -48,7 +48,8 @@ test.describe("positive", () => {
     const { page } = await signIn(browser, from.invite, "Olive");
     await importZip(page, START);
     const { name, zip } = await exportZip(page, "Export workspace");
-    expect(name).toMatch(/^Tea Room \d{4}-\d\d-\d\d\.zip$/);
+    // The server sends the name with spaces (its route's test checks); WebKit on Linux saves them as underscores.
+    expect(name).toMatch(/^Tea[ _]Room[ _]\d{4}-\d\d-\d\d\.zip$/);
     expect(zip.subarray(0, 2).toString()).toBe("PK");
 
     const to = newWorkspace(false, "New Room", "owner");
