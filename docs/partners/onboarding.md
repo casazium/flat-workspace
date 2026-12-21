@@ -44,8 +44,9 @@ Our importer reads open formats: **Markdown** (with front matter), **CSV** and *
 
 ## 6. Leaving
 
-- **Today:** any page can be read out as Markdown through a connected AI tool, and a database's rows through the same tools. That's per page, not the whole workspace.
-- **Planned, not yet available:** a whole-workspace export to Markdown and CSV that our own importer reads back.
+- **Taking everything out:** an owner or admin chooses **Export** at the bottom of the page list, then **Export workspace**. It makes one ZIP of ordinary files: pages as Markdown, databases as CSV and YAML, with the comments and files. It runs on the server, can be left and come back to, and stays ready to download for a day. Each person can make three a day.
+- **What it holds:** what the person exporting can open, their own Private pages included. It leaves out other people's Private pages, the trash, page history and settings. Members can export only their own Private pages, so each person who wants theirs exports them.
+- **Bringing it back:** **Import** reads the ZIP into any workspace here, databases with their relations, formulas and views included. Comments come back under the importer's name, each starting with its author's.
 - **Deleting:** an owner deletes the workspace at the bottom of **Billing**, after typing its name. Everyone loses it at once. It's purged about 30 days later (longer while billing is settled), and backups holding it expire within about 35 days after that. Copies already sent by email or Slack, kept on people's devices, or held by our providers (such as our mail provider) aren't covered. Each person can delete their own account under **This device**; it asks for a new sign-in code first unless they signed in within the last 10 minutes.
 
 ## Who to talk to

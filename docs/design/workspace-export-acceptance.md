@@ -35,4 +35,12 @@ Each acceptance item from [the plan](workspace-export.md), with the tests that s
 
 ## By hand
 
+- **Timings on staging, 21 December 2026:** a made-up workspace of 1,000 pages, 200 images and 10,000 rows (2,000 with bodies), with 200 comments, a relation, a formula and a rollup: 3,210 files, a 37 MB ZIP. Timed by hand:
+
+  | Step | Took | Target |
+  | --- | --- | --- |
+  | Import | about 2 minutes | under 4 minutes |
+  | Export | about 20 seconds | under 2 minutes |
+
+  Exported again on a development machine, every page, row, relation and file came back. Memory as the workspace grows wasn't measured on staging.
 - **Backups leave exports out:** `deploy/backup/test.sh` puts a file in `exports/`, backs up, restores, and checks it isn't there.
