@@ -74,6 +74,8 @@ export type FakeApi = Api & {
   calls: string[];
   account: () => Promise<Account>;
   signedIn: () => Account | null;
+  /** Whose pages the app said it opens, with the workspace (decision 0121). */
+  person: () => string | null;
   /** How the fake server answers searches; nothing found until a test says otherwise. */
   searching: (query: string, signal?: AbortSignal) => Promise<SearchAnswer>;
   /** How the fake server answers link cards' titles; none until a test says otherwise. */
@@ -86,6 +88,7 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
   const calls: string[] = [];
   let current = account;
   let workspace: string | null = null;
+  let person: string | null = null;
   const refuse = (status: number, message: string) => Promise.reject(new ApiError(status, message));
   const scoped = <T>(work: () => T): Promise<T> => {
     if (current === null) return refuse(401, "sign in first");
@@ -97,8 +100,10 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     pages,
     calls,
     signedIn: () => current,
-    useWorkspace: (id: string | null) => {
+    person: () => person,
+    useWorkspace: (id: string | null, userId: string | null = null) => {
       workspace = id;
+      person = userId;
     },
     workspace: () => workspace,
     account: async () => (current === null ? refuse(401, "sign in first") : current),

@@ -1,8 +1,8 @@
 import { PowerSyncDatabase, WASQLiteVFS } from "@powersync/web";
 import { AppSchema } from "./schema.ts";
 import { ApiError } from "../workspace/api.ts";
-import { rowsConnector, rowsDatabaseName, rowsOf, rowsOwner, ROWS_PREFIX, type RowDb, type RowService, type TokenSource } from "./store.ts";
-import { uploader } from "./upload.ts";
+import { ownTokens, rowsConnector, rowsDatabaseName, rowsOf, rowsOwner, ROWS_PREFIX, type RowDb, type RowService, type TokenSource } from "./store.ts";
+import { uploader, type SignedIn } from "./upload.ts";
 import { recordUnsaved } from "./writes.ts";
 
 /**
@@ -41,8 +41,8 @@ export type BrowserRowsOptions = {
   token: TokenSource;
   storage: Store | undefined;
   idb?: IDBFactory | undefined;
-  /** Whether the session is still good, asked after an upload is refused with 401 (`sessionCheck`). */
-  signedIn: () => Promise<boolean>;
+  /** Whose session it is now, asked after an upload is refused with 401 (`sessionCheck`). */
+  signedIn: SignedIn;
   fetcher?: typeof fetch;
   /** Makes the database; tests pass a fake, since SQLite's WebAssembly doesn't run outside a browser. */
   make?: (dbFilename: string) => RowDb;
@@ -76,20 +76,21 @@ export function powerSyncOptions(dbFilename: string, hints: DeviceHints) {
 const makePowerSync = (dbFilename: string): RowDb =>
   new PowerSyncDatabase(powerSyncOptions(dbFilename, globalThis.navigator ?? {})) as unknown as RowDb;
 
-/** Deletes the rows databases on this origin that aren't `keep`'s, without waiting on any another tab holds open. */
-export async function sweepRows(idb: IDBFactory | undefined, keep: string | null): Promise<string[]> {
+/** Deletes the rows databases on this origin that aren't `keep`'s or `spared`'s, without waiting on any another tab holds open. */
+export async function sweepRows(idb: IDBFactory | undefined, keep: string | null, spared: ReadonlySet<string> = new Set()): Promise<string[]> {
+  const stays = (owner: string | null) => owner !== null && (owner === keep || spared.has(owner));
   if (idb === undefined || typeof idb.databases !== "function") return [];
   const names = (await idb.databases())
     .map((d) => d.name)
-    .filter((n): n is string => typeof n === "string" && n.startsWith(ROWS_PREFIX) && (keep === null || rowsOwner(n) !== keep));
+    .filter((n): n is string => typeof n === "string" && n.startsWith(ROWS_PREFIX) && !stays(rowsOwner(n)));
   await Promise.all(names.map((n) => deleteIndexedDb(idb, n)));
   return names;
 }
 
-/** Asks apps/server whether the session is still good: false only for a 401, since anything else may pass. */
-export const sessionCheck = (account: () => Promise<unknown>) => (): Promise<boolean> =>
+/** Asks apps/server whose session it is: false only for a 401, and true when it can't say, since anything else may pass. */
+export const sessionCheck = (account: () => Promise<{ user?: { id?: string } }>): SignedIn => () =>
   account().then(
-    () => true,
+    (a) => a.user?.id ?? true,
     (error: unknown) => !(error instanceof ApiError && error.status === 401),
   );
 
@@ -102,12 +103,13 @@ export function browserRows({ origin, token, storage, idb = globalThis.indexedDB
       const upload = uploader({
         origin,
         installId: install,
+        userId,
         signedIn,
         onSignedOut,
         record: (entries) => recordUnsaved((sql, params) => db.execute(sql, params), entries),
         ...(fetcher === undefined ? {} : { fetcher }),
       });
-      const rows = rowsOf(db, rowsConnector(origin, token, onSignedOut, upload));
+      const rows = rowsOf(db, rowsConnector(origin, ownTokens(userId, token, () => onSignedOut(true)), onSignedOut, upload));
       return {
         ...rows,
         // Clearing empties the tables at once; deleting the file follows when nothing holds it open.
@@ -117,6 +119,11 @@ export function browserRows({ origin, token, storage, idb = globalThis.indexedDB
         },
       };
     },
-    sweep: (keep) => sweepRows(idb, keep),
+    remove: async (userId) => {
+      if (typeof idb?.databases !== "function") return;
+      const names = (await idb.databases()).flatMap((d) => (typeof d.name === "string" && rowsOwner(d.name) === userId ? [d.name] : []));
+      await Promise.all(names.map((n) => deleteIndexedDb(idb, n)));
+    },
+    sweep: (keep, spared) => sweepRows(idb, keep, spared),
   };
 }

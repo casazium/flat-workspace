@@ -151,7 +151,7 @@ Permission is checked when each operation applies, under the workspace's access 
 
 - On a 200 whose results cover every `opId` exactly once, it completes the transaction. Rejected operations go to a local "couldn't save" list with their reason.
 - On 5xx and network errors it retries with backoff.
-- On 401 it asks `/api/account`. If the session is really gone, the app shows the sign-in screen; local data stays until the person signs in again (the queue then drains) or chooses to discard it, and signing in as someone else deletes it.
+- On 401 it asks `/api/account`. If the session is really gone, the app shows the sign-in screen; local data stays until the person signs in again (the queue then drains) or chooses to discard it, or 30 days pass and someone else signs in (they used to be deleted at once, until [decision 0121](../decisions/0121-changes-wait-for-their-owner.md)).
 - On a 400, or any response that doesn't cover every operation, it retries a few times, then copies the transaction to the "couldn't save" list and completes it, so the queue drains and revocation still reaches the device.
 
 This deliberately differs from `spikes/row-sync`, whose connector completes the whole transaction on 400, 403 or 422 with no record, silently throwing away the user's other edits. Tests cover one rejected operation in a transaction of several, and a revoked user whose queue holds a poisoned transaction still being purged.

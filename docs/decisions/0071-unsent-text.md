@@ -27,4 +27,4 @@ Each page is kept on the device in a copy named by the person, the document sche
 - Text waits until its page is opened, as any offline edit to a page does. Nothing sends it in the background.
 - Changing the schema still isn't free: an older page service refuses what a new one adds, and a server rolled back would repair those blocks away. A schema change needs two releases, the first only accepting what's new.
 - A tab still running the version before an update keeps its edits only in memory once a newer tab has taken its copy. They are sent while it is connected; closed offline, they are lost. This was so before.
-- Signing in as someone else still deletes the previous person's waiting changes other than page text ([security.md](../security.md)).
+- Signing in as someone else still deleted the previous person's waiting changes other than page text, until [0121](0121-changes-wait-for-their-owner.md).

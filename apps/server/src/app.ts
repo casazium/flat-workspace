@@ -569,9 +569,13 @@ export function buildApp({
    * The write endpoint (docs/design/m2-sync.md, "Writes"; M2 PR 8a): every row change from PowerSync's upload queue.
    * Every signed-in, well-formed request gets a 200 with one result per operation, even when all are refused; 400 is
    * for a malformed request and 401 for no session. Guests use it too: it names no workspace, each row does.
+   * `x-changes-by` names whose changes these are: another account's get a 401 and nothing is applied, so they wait on
+   * the device for their owner (decision 0121). Versions of the app before it don't send it.
    */
   app.post("/api/sync/upload", { bodyLimit: MAX_BODY_BYTES }, async (request) => {
     const me = await accountOf(request);
+    const by = request.headers["x-changes-by"];
+    if (by !== undefined && by !== encodeURIComponent(me.id)) throw new HttpError(401, "these changes were made by another account");
     const { results, rowWrites } = await applyUpload(pool, me.id, parseUpload(request.body));
     if (rowWrites > 0) onRowsWritten(rowWrites);
     return { results };

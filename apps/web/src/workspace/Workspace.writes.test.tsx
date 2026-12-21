@@ -109,8 +109,9 @@ describe("positive", () => {
     expect(api.calls).toEqual(["signOut"]);
     expect(rows.latest().state.cleared).toBe(true);
     // Chosen, so nothing is kept for later: the next load deletes every rows database.
-    expect(local.keptRows()).toBeNull();
+    expect(local.unsentRows().size).toBe(0);
     expect(rows.swept.at(-1)).toBeNull();
+    expect(rows.spared.at(-1)).toEqual([]);
   });
 
   it("keeps the rows of someone whose session ended, so their changes upload when they sign in again", async () => {
@@ -122,7 +123,7 @@ describe("positive", () => {
     // PowerSync's connector hears 401 and apps/server confirms the session is gone.
     await act(async () => rows.made[0]!.signOut());
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
-    expect(local.keptRows()).toBe("u_1");
+    expect([...local.unsentRows().keys()]).toEqual(["u_1"]);
     expect(rows.swept.at(-1)).toBe("u_1");
     expect(rows.made[0]!.rows.state.cleared).toBe(false);
     expect(local.recall()).toBeNull();
@@ -135,7 +136,7 @@ describe("positive", () => {
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
     await act(async () => rows.made[0]!.signOut());
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
-    expect(local.keptRows()).toBeNull();
+    expect(local.unsentRows().size).toBe(0);
     expect(rows.swept.at(-1)).toBeNull();
     expect(local.recall()).toBeNull();
   });
@@ -184,29 +185,57 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
-  it("after a session ends, a reload while signed out still keeps that person's rows, and their next sign-in stops keeping them", async () => {
+  it("after a session ends, a reload while signed out still keeps that person's rows, and their next sign-in stops keeping them once nothing waits", async () => {
     const local = memoryLocal();
-    local.keepRows("u_1");
+    local.markRowsUnsent("u_1", true);
     const first = setup(undefined, { account: null, local });
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
-    expect(first.rows.swept).toEqual(["u_1"]);
-    expect(local.keptRows()).toBe("u_1");
+    expect(first.rows.spared).toEqual([["u_1"]]);
+    expect([...local.unsentRows().keys()]).toEqual(["u_1"]);
     cleanup();
     // Signing in as them opens the same rows, whose queue then drains; the keep is no longer needed.
     const again = setup(undefined, { local });
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
     expect(again.rows.swept).toEqual(["u_1"]);
-    expect(local.keptRows()).toBeNull();
+    await waitFor(() => expect(local.unsentRows().size).toBe(0));
   });
 
-  it("deletes the kept rows when someone else signs in", async () => {
+  it("keeps the rows of someone whose changes wait when another person signs in, works, and signs out (decision 0121)", async () => {
     const local = memoryLocal();
-    local.keepRows("u_other");
+    local.markRowsUnsent("u_other", true);
     const { rows } = setup(undefined, { local });
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
-    // The sweep keeps only the person signing in; u_other's database is deleted.
-    expect(rows.swept).toEqual(["u_1"]);
-    expect(local.keptRows()).toBeNull();
+    expect([rows.swept, rows.spared]).toEqual([["u_1"], [["u_other"]]]);
+    // This person's own changes come and go without touching the other's note.
+    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    await waitFor(() => expect([...local.unsentRows().keys()].sort()).toEqual(["u_1", "u_other"]));
+    await act(async () => rows.latest().deliver());
+    await waitFor(() => expect([...local.unsentRows().keys()]).toEqual(["u_other"]));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect([rows.swept.at(-1), rows.spared.at(-1)]).toEqual([null, ["u_other"]]);
+  });
+
+  it("deletes another person's rows once their changes have waited over 30 days, or when none wait", async () => {
+    const local = memoryLocal();
+    local.markRowsUnsent("u_old", true, Date.now() - 32 * 86_400_000);
+    const { rows } = setup(undefined, { local });
+    await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
+    expect([rows.swept, rows.spared]).toEqual([["u_1"], [[]]]);
+    expect(local.unsentRows().size).toBe(0);
+  });
+
+  it("keeps nothing of someone found in no workspace, and still spares another person's changes", async () => {
+    const local = memoryLocal();
+    local.markRowsUnsent("u_1", true);
+    local.markRowsUnsent("u_other", true);
+    const { rows } = setup(undefined, { local, account: { ...ACCOUNT, workspaces: [] } });
+    expect(await screen.findByRole("heading", { name: "No workspace yet" })).toBeTruthy();
+    expect([rows.swept, rows.spared]).toEqual([[null], [["u_other"]]]);
+    // Nor is it theirs to clear when this person signs out.
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(rows.spared.at(-1)).toEqual(["u_other"]);
   });
 
   it("lists several refusals oldest first, keeps one entry for a change refused twice, and empties with the last dismissal", async () => {

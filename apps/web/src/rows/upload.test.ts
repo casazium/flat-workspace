@@ -1,7 +1,7 @@
 import type { PowerSyncDatabase } from "@powersync/node";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { queueDb } from "./queue-testing.ts";
-import { coversAll, opIdOf, RetryLater, saved, uploader, type UploadDb, type UploaderOptions } from "./upload.ts";
+import { CHANGES_BY, coversAll, opIdOf, RetryLater, saved, uploader, type UploadDb, type UploaderOptions } from "./upload.ts";
 import { metadata, readQueue, recordUnsaved, type Unsaved } from "./writes.ts";
 
 /**
@@ -43,6 +43,7 @@ function upload(fetcher: typeof fetch, over: Partial<UploaderOptions> = {}) {
   const options: UploaderOptions = {
     origin: "https://app.example.test",
     installId: "i_1",
+    userId: "u_1",
     fetcher,
     signedIn: async () => true,
     onSignedOut: () => signedOut.push(1),
@@ -62,7 +63,7 @@ describe("positive", () => {
     await upload(fetcher).run();
     expect(sent).toHaveLength(1);
     expect(sent[0]!.url).toBe("https://app.example.test/api/sync/upload");
-    expect(sent[0]!.init).toMatchObject({ method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" } });
+    expect(sent[0]!.init).toMatchObject({ method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", [CHANGES_BY]: "u_1" } });
     expect(sent[0]!.body).toEqual({
       installId: "i_1",
       ops: [{ op: "PUT", table: "page", id: "p_1", data: { workspace_id: "w_1", scope: "workspace", title: "One", sort_key: "a0000" }, metadata: expect.stringMatching(/"opId":"o_\d+"/) }],
@@ -110,6 +111,17 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("keeps the change and says someone else is signed in when a 401 isn't about this person's session (decision 0121)", async () => {
+    await addPage("p_1");
+    const { fetcher } = server(() => ({ status: 401 }));
+    for (const [who, heard] of [["u_2", [true]], ["u_1", []], [true, []], [false, [undefined]]] as const) {
+      const out: unknown[] = [];
+      await expect(upload(fetcher, { signedIn: async () => who, onSignedOut: (other) => out.push(other) }).run()).rejects.toBeInstanceOf(RetryLater);
+      expect(out, String(who)).toEqual(heard);
+    }
+    expect([await reads().unsent(), await listed()]).toEqual([1, []]);
+  });
+
   it("keeps the transaction for a retry when the server can't be reached or fails", async () => {
     await addPage("p_1");
     for (const answer of [new TypeError("network down"), { status: 500 }, { status: 503, body: { error: "busy" } }]) {
@@ -278,15 +290,19 @@ describe("edge cases", () => {
     await addPage("p_1");
     const original = globalThis.fetch;
     const urls: string[] = [];
+    const by: unknown[] = [];
     globalThis.fetch = (async (url: string, init: RequestInit) => {
       urls.push(url);
+      // Encoded: a header holds only plain characters.
+      by.push(new Headers(init.headers).get(CHANGES_BY));
       return new Response(JSON.stringify(all("applied")(JSON.parse(init.body as string) as Sent["body"]).body), { status: 200 });
     }) as unknown as typeof fetch;
     try {
-      await uploader({ origin: "", installId: "i_1", signedIn: async () => true, onSignedOut: () => {}, record: async () => {} })(db as unknown as UploadDb);
+      await uploader({ origin: "", installId: "i_1", userId: "ü 1", signedIn: async () => true, onSignedOut: () => {}, record: async () => {} })(db as unknown as UploadDb);
     } finally {
       globalThis.fetch = original;
     }
     expect(urls).toEqual(["/api/sync/upload"]);
+    expect(by).toEqual(["%C3%BC%201"]);
   });
 });

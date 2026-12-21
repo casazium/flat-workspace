@@ -188,6 +188,8 @@ describe("edge cases", () => {
     const before = asked.length;
     fireEvent.change(within(sidebar()).getByRole("combobox", { name: "Workspace" }), { target: { value: "w_2" } });
     await waitFor(() => expect(asked.length).toBeGreaterThan(before));
+    // Lab's pages are still opened as this person's (decision 0121).
+    expect([api.workspace(), api.person()]).toEqual(["w_2", "u_1"]);
     // Studio's answer, late: Lab says nothing of Studio's seats.
     for (const resolve of asked.slice(0, before)) await act(async () => resolve(free));
     expect(screen.queryByText(/seat/)).toBeNull();

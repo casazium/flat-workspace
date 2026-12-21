@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { ApiError, SIGN_OUT_PENDING_CODE, SIGN_OUT_PENDING_KEY, type Account } from "./api.ts";
 import { ATTACHMENT_CACHE } from "../attachments/cache.ts";
+import { SNAPSHOT_KEY } from "../offline/local.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { SCHEMA, SIGN_OUT_PENDING_TEXT, SIGN_OUT_RETRY_MS, Workspace } from "./Workspace.tsx";
@@ -22,6 +23,8 @@ const EMPTY = Y.encodeStateAsUpdate(new Y.Doc());
 const mine = (p: string) => `fw1:u_1:${SCHEMA}:${p}`;
 const theirs = (user: string, p: string) => `fw1:${user}:${SCHEMA}:${p}`;
 const left = (local: ReturnType<typeof memoryLocal>) => [...local.stored.keys()].sort();
+/** Whose rows are noted to hold changes not yet uploaded. */
+const noted = (local: ReturnType<typeof memoryLocal>) => [...local.unsentRows().keys()].sort();
 const UNSENT_TEXT = /changes? on this device ha/;
 
 function device(...names: string[]) {
@@ -74,7 +77,7 @@ describe("positive", () => {
     expect(world.rows.latest().state.cleared).toBe(true);
     await waitFor(() => expect(left(local)).toEqual([theirs("u_2", "p_x")]));
     expect(local.recall()).toBeNull();
-    expect(local.keptRows()).toBeNull();
+    expect(noted(local)).toEqual([]);
     expect(local.recent?.("u_1", "w_1")).toEqual([]);
   });
 
@@ -130,12 +133,12 @@ describe("positive", () => {
   it("opens on the sign-in screen, saying so, while a sign-out made earlier still waits", async () => {
     const local = memoryLocal();
     local.remember({ user: { id: "u_1", name: "Ada" } });
-    local.markRowsUnsent?.("u_1");
+    local.markRowsUnsent("u_1", true);
     const world = open(local, { pending: true });
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(notice()).toBeTruthy();
     // Nothing is kept for later after a sign-out, even rows that were waiting to upload.
-    expect(local.keptRows()).toBeNull();
+    expect(noted(local)).toEqual([]);
     expect(world.rows.swept.at(-1)).toBeNull();
     expect(world.rows.made).toHaveLength(0);
   });
@@ -143,10 +146,10 @@ describe("positive", () => {
   it("keeps the rows of the person last signed in, found signed out on opening, when they hold changes not yet uploaded", async () => {
     const local = memoryLocal();
     local.remember({ user: { id: "u_1", name: "Ada" } });
-    local.markRowsUnsent?.("u_1");
+    local.markRowsUnsent("u_1", true);
     const world = open(local, { account: null });
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
-    expect(local.keptRows()).toBe("u_1");
+    expect(noted(local)).toEqual(["u_1"]);
     expect(world.rows.swept.at(-1)).toBe("u_1");
     expect(notice()).toBeNull();
   });
@@ -155,11 +158,11 @@ describe("positive", () => {
     const local = memoryLocal();
     const world = open(local);
     await screen.findByText("Alpha");
-    expect(local.rowsUnsent?.()).toBeNull();
+    expect(noted(local)).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
-    await waitFor(() => expect(local.rowsUnsent?.()).toBe("u_1"));
+    await waitFor(() => expect(noted(local)).toEqual(["u_1"]));
     await act(async () => world.rows.latest().deliver());
-    await waitFor(() => expect(local.rowsUnsent?.()).toBeNull());
+    await waitFor(() => expect(noted(local)).toEqual([]));
   });
 });
 
@@ -204,17 +207,18 @@ describe("negative", () => {
     local.remember({ user: { id: "u_1", name: "Ada" } });
     const world = open(local, { account: null });
     await screen.findByRole("heading", { name: "Sign in" });
-    expect(local.keptRows()).toBeNull();
+    expect(noted(local)).toEqual([]);
     expect(world.rows.swept.at(-1)).toBeNull();
   });
 
-  it("keeps no rows for a note about someone other than the person last signed in", async () => {
+  it("keeps the rows of anyone else whose changes wait, but not those of the person last signed in when theirs don't", async () => {
     const local = memoryLocal();
     local.remember({ user: { id: "u_1", name: "Ada" } });
-    local.markRowsUnsent?.("u_2");
-    open(local, { account: null });
+    local.markRowsUnsent("u_2", true);
+    const world = open(local, { account: null });
     await screen.findByRole("heading", { name: "Sign in" });
-    expect(local.keptRows()).toBeNull();
+    expect(noted(local)).toEqual(["u_2"]);
+    expect([world.rows.swept, world.rows.spared]).toEqual([[null], [["u_2"]]]);
   });
 });
 
@@ -230,6 +234,155 @@ describe("edge cases", () => {
     expect(world.state.reloads).toBe(1);
   });
 
+  it("loads again when someone else signs in from another tab, and not for its own person or anything unreadable (decision 0121)", async () => {
+    const world = open(memoryLocal());
+    await screen.findByText("Alpha");
+    const signedIn = (newValue: string | null) => act(async () => void dispatchEvent(new StorageEvent("storage", { key: SNAPSHOT_KEY, newValue })));
+    for (const same of [null, "not json", '{"user":{"id":"u_1","name":"Ada again"}}']) await signedIn(same);
+    expect(world.state.reloads).toBe(0);
+    await signedIn('{"user":{"id":"u_2","name":"Grace"}}');
+    expect(world.state.reloads).toBe(1);
+  });
+
+  it("when its session ends because someone else signed in, loads again and leaves theirs alone", async () => {
+    const local = memoryLocal();
+    const world = open(local);
+    await screen.findByText("Alpha");
+    const sweeps = world.rows.swept.length;
+    local.remember({ user: { id: "u_2", name: "Grace" } });
+    await act(async () => world.rows.made[0]!.signOut());
+    await waitFor(() => expect(world.state.reloads).toBe(1));
+    expect(local.recall()?.user.id).toBe("u_2");
+    expect(world.rows.swept).toHaveLength(sweeps);
+  });
+
+  it("loads again when the rows find someone else signed in, keeping what waits, though nobody else opened the app yet", async () => {
+    const local = memoryLocal();
+    local.markRowsUnsent("u_1", true);
+    const world = open(local);
+    await screen.findByText("Alpha");
+    const sweeps = world.rows.swept.length;
+    await act(async () => world.rows.made[0]!.signOut(true));
+    expect(world.state.reloads).toBe(1);
+    expect(world.rows.swept).toHaveLength(sweeps);
+    expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
+  });
+
+  it("finishes a sign-out the app died in the middle of, rather than keep the changes they chose to delete (decision 0121)", async () => {
+    const local = device(mine("p_a"), theirs("u_2", "p_c"));
+    local.markUnsent(mine("p_a"), true);
+    // Grace's waits to be sent, so Ada opening the app leaves it.
+    local.markUnsent(theirs("u_2", "p_c"), true);
+    const world = open(local);
+    await screen.findByText("Alpha");
+    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    await waitFor(() => expect(noted(local)).toEqual(["u_1"]));
+    // The server ends the session, and the app is gone before the device is cleared.
+    world.rows.latest().clear = () => new Promise(() => {});
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out anyway" }));
+    await waitFor(() => expect(local.discards()).toEqual(["u_1"]));
+    cleanup();
+    const next = open(local, { account: null });
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(next.rows.removed).toEqual(["u_1"]);
+    expect([noted(local), local.discards(), left(local)]).toEqual([[], [], [theirs("u_2", "p_c")]]);
+    expect(next.rows.spared.at(-1)).toEqual([]);
+  });
+
+  it("doesn't open, offline, the copy of someone whose sign-out was cut short", async () => {
+    const local = memoryLocal();
+    local.remember({ user: { id: "u_1", name: "Ada" } });
+    local.markDiscard("u_1", true);
+    const world = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    world.api.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    render(<Workspace api={world.api} connect={fakeConnector().connect} rows={world.rows} path="/" navigate={() => {}} local={local} />);
+    expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(world.rows.made).toHaveLength(0);
+    expect(local.recall()).toBeNull();
+  });
+
+  it("takes the note of a sign-out back when the server refuses it, so nothing is deleted later", async () => {
+    const local = memoryLocal();
+    const world = open(local);
+    await screen.findByText("Alpha");
+    const during: string[][] = [];
+    world.api.signOut = async () => (during.push(local.discards()), Promise.reject(new ApiError(500, "the server failed")));
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    await screen.findByRole("alert");
+    expect([during, local.discards()]).toEqual([[["u_1"]], []]);
+  });
+
+  it("doesn't renew an old note when a session is found ended: what it was about has expired", async () => {
+    const local = memoryLocal();
+    local.remember({ user: { id: "u_1", name: "Ada" } });
+    local.markRowsUnsent("u_1", true, Date.now() - 40 * 86_400_000);
+    const world = open(local, { account: null });
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect([world.rows.swept, noted(local)]).toEqual([[null], []]);
+    cleanup();
+    // A recent one keeps its time too.
+    const at = Date.now() - 2 * 86_400_000;
+    local.remember({ user: { id: "u_1", name: "Ada" } });
+    local.markRowsUnsent("u_1", true, at);
+    open(local, { account: null });
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(local.unsentRows().get("u_1")).toBe(at);
+  });
+
+  it("asks before a sign-out from the terms deletes changes that wait, and clears only that person's (decision 0121)", async () => {
+    const local = memoryLocal();
+    for (const u of ["u_1", "u_2"]) local.markRowsUnsent(u, true);
+    const world = open(local, { account: { ...ACCOUNT, termsAccepted: false } });
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("Changes on this device haven't reached the server yet. Signing out deletes them.");
+    fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    expect([world.api.calls, noted(local)]).toEqual([[], ["u_1", "u_2"]]);
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out anyway" }));
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect([noted(local), world.rows.spared.at(-1), local.discards()]).toEqual([["u_2"], ["u_2"], []]);
+  });
+
+  it("says whose pages it opens, online and offline, so no page is sent as someone else's (decision 0121)", async () => {
+    const local = memoryLocal();
+    const online = open(local);
+    await screen.findByText("Alpha");
+    expect([online.api.workspace(), online.api.person()]).toEqual(["w_1", "u_1"]);
+    cleanup();
+    const world = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    world.api.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
+    render(<Workspace api={world.api} connect={fakeConnector().connect} rows={world.rows} path="/" navigate={() => {}} local={local} />);
+    await waitFor(() => expect([world.api.workspace(), world.api.person()]).toEqual(["w_1", "u_1"]));
+  });
+
+  it("notes a deleted account before asking, and takes the note back when it's refused (decision 0121)", async () => {
+    const local = memoryLocal();
+    const world = open(local, { account: { ...ACCOUNT, termsAccepted: false } });
+    const during: string[][] = [];
+    world.api.deleteAccount = async () => (during.push(local.discards()), Promise.reject(new ApiError(500, "the server failed")));
+    cleanup();
+    render(<Workspace api={world.api} connect={fakeConnector().connect} rows={world.rows} path="/" navigate={() => {}} local={local} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete your account…" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete your account" }));
+    await waitFor(() => expect(during).toEqual([["u_1"]]));
+    await waitFor(() => expect(local.discards()).toEqual([]));
+  });
+
+  it("loads the workspace once, however often it's drawn, with the browser's own reload", async () => {
+    const world = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    const { connect } = fakeConnector();
+    const screenOf = () => <Workspace api={world.api} connect={connect} rows={world.rows} path="/" navigate={() => {}} local={memoryLocalOnce} />;
+    const memoryLocalOnce = memoryLocal();
+    const { rerender } = render(screenOf());
+    await screen.findByText("Alpha");
+    rerender(screenOf());
+    rerender(screenOf());
+    await new Promise((r) => setTimeout(r, 20));
+    expect(world.rows.made).toHaveLength(1);
+  });
+
   it("when a session ends, deletes that person's other copies, recent pages and kept files, but not unsaved copies or anyone else's", async () => {
     const deleted: string[] = [];
     vi.stubGlobal("caches", { delete: async (name: string) => (deleted.push(name), true) });
@@ -237,13 +390,13 @@ describe("edge cases", () => {
     local.markUnsent(mine("p_a"), true);
     local.rememberRecent?.("u_1", "w_1", "p_b");
     local.remember({ user: { id: "u_1", name: "Ada" } });
-    local.markRowsUnsent?.("u_1");
+    local.markRowsUnsent("u_1", true);
     open(local, { account: null });
     await screen.findByRole("heading", { name: "Sign in" });
     await waitFor(() => expect(left(local)).toEqual([mine("p_a"), theirs("u_2", "p_c")]));
     expect(local.recent?.("u_1", "w_1")).toEqual([]);
     await waitFor(() => expect(deleted).toContain(ATTACHMENT_CACHE));
-    expect(local.keptRows()).toBe("u_1");
+    expect(noted(local)).toEqual(["u_1"]);
   });
 
   it("keeps the rows of a session that ends while open when their changes can't be counted", async () => {
@@ -253,7 +406,7 @@ describe("edge cases", () => {
     world.rows.made[0]!.rows.unsent = async () => Promise.reject(new Error("database closed"));
     await act(async () => world.rows.made[0]!.signOut());
     await screen.findByRole("heading", { name: "Sign in" });
-    expect(local.keptRows()).toBe("u_1");
+    expect(noted(local)).toEqual(["u_1"]);
   });
 
   it("asks about changes not yet uploaded before an offline sign-out, as before", async () => {
@@ -275,13 +428,12 @@ describe("edge cases", () => {
     const world = open(local);
     await screen.findByText("Alpha");
     fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
-    await waitFor(() => expect(local.rowsUnsent?.()).toBe("u_1"));
+    await waitFor(() => expect(noted(local)).toEqual(["u_1"]));
     offline(world);
     fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
     fireEvent.click(await screen.findByRole("button", { name: "Sign out anyway" }));
     await screen.findByText(SIGN_OUT_PENDING_TEXT);
-    expect(local.rowsUnsent?.()).toBeNull();
-    expect(local.keptRows()).toBeNull();
+    expect(noted(local)).toEqual([]);
   });
 
   it("keeps nothing when the session is found ended while a sign-out waits, even changes not yet uploaded", async () => {
@@ -294,7 +446,7 @@ describe("edge cases", () => {
     world.state.pending = true;
     await act(async () => world.rows.made[0]!.signOut());
     await screen.findByRole("heading", { name: "Sign in" });
-    expect(local.keptRows()).toBeNull();
+    expect(noted(local)).toEqual([]);
     expect(world.rows.swept.at(-1)).toBeNull();
   });
 });

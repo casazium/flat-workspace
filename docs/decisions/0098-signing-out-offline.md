@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-17
-- Evidence: `apps/web/src/workspace/api.ts` (the pending sign-out), `apps/web/src/workspace/Workspace.tsx` (`finishSignOut`, `signedOut`, `keptAfterEnd`), `apps/web/src/offline/local.ts` (`markRowsUnsent`, `rowsUnsent`); tests `api.test.ts` ("signing out offline" suites), `Workspace.signout.test.tsx`, `Workspace.writes.test.tsx`, `snapshot.test.ts`. `apps/server/src/accounts.ts` (`CLEAR_CACHE`), `apps/server/src/app.ts`, `apps/server/src/deletion/route.ts`; `apps/server/src/attachments/kind.ts` (`storedName`); `apps/sync/src/server.ts` (`onRequest`); `apps/server/src/upload/fields.test.ts`
+- Evidence: `apps/web/src/workspace/api.ts` (the pending sign-out), `apps/web/src/workspace/Workspace.tsx` (`finishSignOut`, `signedOut`), `apps/web/src/offline/local.ts` (`markRowsUnsent`, `unsentRows`; [0121](0121-changes-wait-for-their-owner.md) gave each person a note of their own); tests `api.test.ts` ("signing out offline" suites), `Workspace.signout.test.tsx`, `Workspace.writes.test.tsx`, `snapshot.test.ts`. `apps/server/src/accounts.ts` (`CLEAR_CACHE`), `apps/server/src/app.ts`, `apps/server/src/deletion/route.ts`; `apps/server/src/attachments/kind.ts` (`storedName`); `apps/sync/src/server.ts` (`onRequest`); `apps/server/src/upload/fields.test.ts`
 - Plan: [M7 PR 6d](../design/m7-6d-offline-and-inputs.md), from [the security review](../security-review.md): V14.3.1, V5.2.2, V4.1.1, V2.1.1 and V8.1.2. The user chose, on 2026-12-17, to clear the device at once and tell the server later, and to keep only unsent work when a session ends.
 
 ## Context
