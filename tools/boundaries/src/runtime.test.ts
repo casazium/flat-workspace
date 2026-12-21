@@ -1,13 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { checkRepo, listRepoFiles, readerFor, report } from "./index.ts";
-import { checkRuntime, installedFor, NOT_INSTALLED, packageOf, runtimeImports, TEST_CODE, TEST_ONLY } from "./runtime.ts";
+import { checkRuntime, installedFor, mightLoad, NOT_INSTALLED, packageOf, runtimeImports, TEST_CODE, TEST_ONLY } from "./runtime.ts";
 
 const loads = (content: string, file = "apps/a/src/x.ts") => runtimeImports(file, content).map((i) => i.specifier);
 const check = (files: Record<string, string>) => checkRuntime(Object.keys(files), (p) => files[p]);
 const manifest = (fields: object) => JSON.stringify({ name: "@workspace/a", ...fields });
 
 describe("positive", () => {
-  // Parses every source file in the repository: about a second alone, but past the default 5 on CI's busy runner.
   it("passes this repository", { timeout: 60_000 }, () => {
     const { root, files } = listRepoFiles();
     expect(files).toContain("apps/server/src/imports/write.ts");
@@ -80,6 +79,19 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("looks quickly for at least everything the parser finds, across lines and comments", () => {
+    const code = 'import a from\n  "a"; import /* x */ "b"; import{c}from"c"; await import(\n  /* @vite-ignore */ "d"\n); require( // y\n "e"); require.resolve("f"); import.meta.resolve(`g`); export*from "h"; import type { I } from "i";';
+    expect(loads(code)).toEqual(["a", "b", "c", "d", "e", "f", "g", "h"]);
+    expect(mightLoad(code)).toEqual(["a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+    expect(check({ "apps/a/src/x.ts": code, "apps/a/package.json": manifest({}) }).map((v) => v.specifier)).toEqual(["a", "b", "c", "d", "e", "f", "g", "h"]);
+  });
+
+  it("isn't taken in by a type, comment or string that made it look", () => {
+    const code = 'import type { A } from "a"; // import "b"\nconst s = \'import "c"\';';
+    expect(mightLoad(code)).toEqual(["a", "b", "c"]);
+    expect(check({ "apps/a/src/x.ts": code, "apps/a/package.json": manifest({}) })).toEqual([]);
+  });
+
   it("counts an import of types alone when it isn't marked as one, since the module still loads", () => {
     expect(loads('import { type A } from "a"; import {} from "b"; export { type C } from "c";')).toEqual(["a", "b", "c"]);
   });

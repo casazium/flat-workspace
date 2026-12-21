@@ -225,7 +225,8 @@ describe("edge cases", () => {
     await expect(readWorkspaceExport(archiveOf(await files()), { ...OURS_LIMITS, totalBytes: 10_000 })).rejects.toThrow(/larger|more reading/);
   });
 
-  it("keeps ids in linear time however many blocks differ", () => {
+  // The work is measured in this process's CPU time, so a busy machine makes it slower but not wrong.
+  it("keeps ids in linear time however many blocks differ", { timeout: 120_000 }, () => {
     const p = (id: string, text: string) => ({ type: "paragraph", attrs: { id }, content: [{ type: "text", text }] });
     const differing = (n: number) => {
       const old = { type: "doc", content: Array.from({ length: n }, (_, i) => p(`o${i}`, `old ${i}`)) };

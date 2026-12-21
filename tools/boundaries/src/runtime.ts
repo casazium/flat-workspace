@@ -44,6 +44,13 @@ export function runtimeImports(file: string, content: string): RuntimeImport[] {
   return found;
 }
 
+/**
+ * Anything that might name a module to load, types, comments and strings included: a quick first look, so that only a
+ * file with something to report is parsed. It must find at least what `runtimeImports` does.
+ */
+const MAYBE = /\b(?:from|import|require|resolve)\b(?:\s|\(|\/\*[\s\S]*?\*\/|\/\/[^\n]*\n)*(["'`])([^"'`\n]+)\1/g;
+export const mightLoad = (content: string): string[] => [...content.matchAll(MAYBE)].map((m) => m[2] as string);
+
 /** The package a specifier names, or null for a file, a package's own "#" import or one of Node's modules. */
 export function packageOf(specifier: string): string | null {
   if (/^[./#]/.test(specifier) || isBuiltin(specifier)) return null;
@@ -66,10 +73,16 @@ export function checkRuntime(files: string[], read: Read): Violation[] {
     if (content === undefined) continue;
     let installed = manifests.get(dir);
     if (installed === undefined) manifests.set(dir, (installed = installedFor(read(`${dir}/package.json`) ?? "{}")));
-    for (const { specifier, line } of runtimeImports(file, content)) {
+    const has = installed;
+    const wrong = (specifier: string) => {
+      if (TEST_SPECIFIER.test(specifier)) return { rule: "test-helper", why: TEST_ONLY };
       const name = packageOf(specifier);
-      if (TEST_SPECIFIER.test(specifier)) violations.push({ file, line, specifier, rule: "test-helper", why: TEST_ONLY });
-      else if (name !== null && !installed.has(name)) violations.push({ file, line, specifier, rule: "dependency", why: NOT_INSTALLED });
+      return name === null || has.has(name) ? null : { rule: "dependency", why: NOT_INSTALLED };
+    };
+    if (!mightLoad(content).some((specifier) => wrong(specifier) !== null)) continue;
+    for (const { specifier, line } of runtimeImports(file, content)) {
+      const problem = wrong(specifier);
+      if (problem !== null) violations.push({ file, line, specifier, ...problem });
     }
   }
   return violations;
