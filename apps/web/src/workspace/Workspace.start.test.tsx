@@ -19,8 +19,8 @@ const B = page({ id: "p_b", title: "Beta", sortKey: "a2" });
 const phone = () => vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: () => {}, removeEventListener: () => {} }));
 
 /** The workspace with an address that moves, as in the app. */
-function setup(pages: Page[] = [A, KID, B], { path = "/", recent = [] as string[], synced = true, kept = true } = {}) {
-  const { api, rows } = fakeWorld(pages, ACCOUNT, { synced });
+function setup(pages: Page[] = [A, KID, B], { path = "/", recent = [] as string[], synced = true, kept = true, account = ACCOUNT } = {}) {
+  const { api, rows } = fakeWorld(pages, account, { synced });
   const { connect, made } = fakeConnector();
   const local = memoryLocal();
   for (const id of [...recent].reverse()) local.rememberRecent?.("u_1", "w_1", id);
@@ -234,6 +234,45 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("leaves the reader where they are when a page arrives under the template picker, or before all have", async () => {
+    const { rows, visited } = setup([], { synced: false, recent: ["p_n"] });
+    await press("+ From a template");
+    await screen.findByRole("heading", { name: "Start a page" });
+    act(() => rows.latest().put("page", { id: "p_n", workspace_id: "w_1", parent_id: null, scope: "workspace", title: "New", icon: null, sort_key: "a5", trashed_at: null, created_by: "u_2" }));
+    await screen.findByRole("link", { name: "New" });
+    expect(visited).toEqual([]);
+    cleanup();
+    // The page opened last may still be on its way.
+    const other = setup(undefined, { synced: false, recent: ["p_later"] });
+    await screen.findByRole("link", { name: "Alpha" });
+    await act(async () => {});
+    expect(other.visited).toEqual([]);
+  });
+
+  it("stays on a phone's page list when the phone is turned", async () => {
+    let matches = true;
+    const listeners = new Set<() => void>();
+    vi.stubGlobal("matchMedia", () => ({ get matches() { return matches; }, addEventListener: (_: string, l: () => void) => listeners.add(l), removeEventListener: (_: string, l: () => void) => listeners.delete(l) }));
+    const { visited } = setup();
+    await screen.findByRole("link", { name: "Alpha" });
+    act(() => {
+      matches = false;
+      for (const l of [...listeners]) l();
+    });
+    expect(await screen.findByText("Pick a page, or create a new one.")).toBeTruthy();
+    expect(visited).toEqual([]);
+  });
+
+  it("takes the notice away with the workspace it was in", async () => {
+    const two = { ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_2", name: "Lab", role: "owner" as const }] };
+    setup(undefined, { path: "/p/p_b", account: two });
+    await opened("Beta");
+    await press("Move to trash");
+    await waitFor(() => expect(notice()).not.toBeNull());
+    fireEvent.change(await screen.findByRole("combobox", { name: "Workspace" }), { target: { value: "w_2" } });
+    await waitFor(() => expect(notice()).toBeNull());
+  });
+
   it("keeps early words while another page is open, and puts them in when the page opens later", async () => {
     const { made, go } = setup(undefined, { path: "/p/p_a" });
     await opened("Alpha");
