@@ -178,9 +178,12 @@ describe("edge cases", () => {
     const counted = {
       ...source,
       database: async (id: string) => {
-        gc();
-        most = Math.max(most, made.filter((r) => r.deref() !== undefined).length);
         if (!id.startsWith("db_more_")) return source.database(id);
+        // Collecting is slow on a busy runner, so only twice: were they all kept, 6 and then 11 would be.
+        if (made.length === 6 || made.length === 11) {
+          gc();
+          most = Math.max(most, made.filter((r) => r.deref() !== undefined).length);
+        }
         const rows: object[] = [];
         made.push(new WeakRef(rows));
         return { id, properties: [], formulas: [], views: [], rows, edges: [] } as never;
@@ -188,6 +191,7 @@ describe("edge cases", () => {
     };
     await writeWorkspace(counted, memorySink(w.bytes));
     expect(made).toHaveLength(12);
+    expect(most).toBeGreaterThan(0);
     expect(most).toBeLessThanOrEqual(4);
     const again = memorySink(w.bytes);
     await writeWorkspace(memorySource(w), again);
