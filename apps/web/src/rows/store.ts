@@ -44,6 +44,8 @@ export type Rows = RowReads &
   favoriteWrites: FavoriteWrites;
   /** Pages created here whose creation hasn't reached the server yet. */
   creating: () => Promise<Set<string>>;
+  /** Pages restored here whose restore hasn't reached the server yet. */
+  restoring: () => Promise<Set<string>>;
   /** How many changes are waiting to upload. */
   unsent: () => Promise<number>;
   /** The first of them, for the "This device" screen (M1b PR 1). */

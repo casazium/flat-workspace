@@ -262,6 +262,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [member, setMember] = useState(true);
   // Pages made here whose creation hasn't reached the server: apps/sync can't open their bodies yet.
   const [creating, setCreating] = useState<ReadonlySet<string>>(new Set());
+  const [restoring, setRestoring] = useState<ReadonlySet<string>>(new Set());
   // The pages a guest may edit (M2 PR 11d); members edit every workspace page.
   const [editable, setEditable] = useState<ReadonlySet<string>>(new Set());
   // The pages a guest may comment on (M5 PR 1); members comment on every page they see.
@@ -524,13 +525,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       // Asked before the rows are read. A first sync that ends while they are being read would otherwise make rows from
       // before it look like the whole answer, and a workspace that hadn't arrived yet look like one they were removed from.
       const done = rows.synced();
-      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told, toldElsewhere, starred] = await Promise.all([
+      const [list, mine, people, gone, all, made, back, refused, everyone, mayEdit, mayComment, told, toldElsewhere, starred] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
         rows.people(workspaceId),
         showingTrash ? rows.trash(workspaceId) : Promise.resolve(null),
         rows.workspaces(userId),
         rows.creating(),
+        rows.restoring(),
         rows.unsaved(),
         rows.members(workspaceId),
         rows.editable(workspaceId),
@@ -554,6 +556,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       setPrivatePages(mine);
       setWorkspaces(all);
       setCreating(made);
+      setRestoring(back);
       setEditable(mayEdit);
       setCommentable(mayComment);
       setUnsaved(refused);
@@ -1168,6 +1171,15 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         onError={fail}
       />
     );
+  // With a page out of the trash come the pages inside it, and a database's rows.
+  const comingBack = (page: Page): boolean => {
+    const parents = new Map([...pages, ...privatePages].map((p) => [p.id, p.parentId]));
+    for (let at: string | null = page.id, n = 0; at !== null && n < 100; n++) {
+      if (restoring.has(at)) return true;
+      at = parents.get(at) ?? (at === page.id ? page.parentId : null);
+    }
+    return false;
+  };
   const waiting = selected !== null && open === undefined && (!synced || selected === arriving || (!inSidebar && openRow === undefined));
   // Where a new page can go: the workspace, Private, or inside the open page when the person can add to it.
   const templatePlaces: Place[] = [
@@ -1708,7 +1720,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             connect={connect}
             refs={refs}
             writer={canEdit(open.id)}
-            creating={creating.has(open.id)}
+            arriving={creating.has(open.id) ? "new" : comingBack(open) ? "restored" : null}
             made={justMade}
             earlyTexts={earlyTexts.current}
             private={open === openPrivate}
@@ -1967,13 +1979,13 @@ function PageList({
 /** As long as a slow double-click takes. */
 const DOUBLE_PRESS_MS = 700;
 
-/** `creating`: the page was made on this device and the server doesn't have it yet, so its body can't open. */
+/** `arriving`: the page was made, or taken out of the trash, on this device and the server doesn't know yet, so its body can't open. */
 type PageViewProps = {
   page: Page;
   connect: Connect;
   refs: RefStore;
   writer: boolean;
-  creating: boolean;
+  arriving: "new" | "restored" | null;
   /** The page just made here, which takes the keyboard for its name as it opens; emptied once it has. */
   made: { current: string | null };
   /** What was typed for pages not open yet, by page. */
@@ -2024,7 +2036,7 @@ type PageAi = {
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
 type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
-function PageView({ page, connect, refs, writer, creating, made, earlyTexts, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet, ai }: PageViewProps) {
+function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet, ai }: PageViewProps) {
   // The history panel, and the version shown in the page's place.
   const [inHistory, setInHistory] = useState(false);
   const [version, setVersion] = useState<VersionBody | null>(null);
@@ -2154,7 +2166,7 @@ function PageView({ page, connect, refs, writer, creating, made, earlyTexts, pri
             {favorite.on ? "★" : "☆"}
           </button>
         )}
-        {!narrow || comments === undefined || body !== undefined || creating ? null : (
+        {!narrow || comments === undefined || body !== undefined || arriving !== null ? null : (
           // Pressing it mustn't take the selection from the page before the sheet's Comment reads it.
           <button
             ref={commentsButton}
@@ -2174,7 +2186,7 @@ function PageView({ page, connect, refs, writer, creating, made, earlyTexts, pri
             Comments
           </button>
         )}
-        {history === undefined || comments === undefined || creating ? null : (
+        {history === undefined || comments === undefined || arriving !== null ? null : (
           <button
             ref={historyButton}
             type="button"
@@ -2243,9 +2255,9 @@ function PageView({ page, connect, refs, writer, creating, made, earlyTexts, pri
         <div className="page-above" inert={behind}>
           {body}
         </div>
-      ) : creating ? (
+      ) : arriving !== null ? (
         <p className="empty" role="status">
-          Saving the new page. Its text opens once the server has it, which needs a connection.
+          {arriving === "new" ? "Saving the new page." : "Bringing the page back."} Its text opens once the server has it, which needs a connection.
         </p>
       ) : (
         <div className={comments === undefined ? "page-body" : "page-body with-comments"}>

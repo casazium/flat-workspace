@@ -99,6 +99,20 @@ describe("positive", () => {
     expect(await queue().unsent()).toBe(0);
   });
 
+  it("knows which pages out of the trash the server hasn't heard of, not those trashed, renamed or new", async () => {
+    await serverPage("p_a", { trashed_at: "2025-12-01T00:00:00Z" });
+    await serverPage("p_b");
+    const w = writes();
+    await w.create("w_1", null);
+    await w.trash("p_b");
+    await w.rename("p_b", "Renamed");
+    expect(await queue().restoring()).toEqual(new Set());
+    await w.restore("p_a");
+    expect(await queue().restoring()).toEqual(new Set(["p_a"]));
+    await queued();
+    expect(await queue().restoring()).toEqual(new Set());
+  });
+
   it("keeps refused changes on the device only, lists them oldest first, and dismisses one", async () => {
     const execute = (sql: string, params?: unknown[]) => db.execute(sql, params);
     await recordUnsaved(execute, [refusal({ id: "o_2", at: "2026-12-08T02:00:00.000Z" }), refusal({ id: "o_1", at: "2026-12-08T01:00:00.000Z", data: { title: "é 🧪" } })]);
@@ -531,6 +545,14 @@ describe("positive, guests (M2 PR 11d)", () => {
     expect((await queued()).map(({ op, table, id, data }) => ({ op, table, id, data }))).toEqual([
       { op: "PATCH", table: "guest_page", id: "u_g:p_a", data: { parent_id: "p_t", sort_key: "a0008" } },
     ]);
+  });
+
+  it("knows a guest's restore hasn't reached the server, by the page's id", async () => {
+    await serverGuestRow("p_s", { trashed_at: "2025-12-01T00:00:00Z" });
+    await writes().restore("p_s");
+    expect(await queue().restoring()).toEqual(new Set(["p_s"]));
+    await queued();
+    expect(await queue().restoring()).toEqual(new Set());
   });
 
   it("knows a guest's new page hasn't reached the server, by the page's id", async () => {

@@ -234,6 +234,24 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("opens a restored page's text, and that of a page inside it, only once the server has the restore", async () => {
+    const { rows, made, go } = setup(undefined, { path: "/p/p_a" });
+    await opened("Alpha");
+    await press("Move to trash");
+    await opened("Beta");
+    const before = made.length;
+    await press("Undo");
+    await opened("Alpha");
+    expect((await screen.findByText(/Bringing the page back/)).getAttribute("role")).toBe("status");
+    go("/p/p_kid");
+    await opened("Kid");
+    expect(screen.getByText(/Bringing the page back/)).toBeTruthy();
+    expect(made).toHaveLength(before);
+    act(() => rows.latest().deliver());
+    await waitFor(() => expect(made.slice(before).map((c) => c.pageId)).toEqual(["p_kid"]));
+    expect(screen.queryByText(/Bringing the page back/)).toBeNull();
+  });
+
   it("leaves the reader where they are when a page arrives under the template picker, or before all have", async () => {
     const { rows, visited } = setup([], { synced: false, recent: ["p_n"] });
     await press("+ From a template");

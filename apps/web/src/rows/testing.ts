@@ -111,9 +111,11 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
     db.prepare("SELECT 1 FROM page WHERE id = ?").get(id) !== undefined
       ? id
       : (db.prepare("SELECT id FROM guest_page WHERE page_id = ? LIMIT 1").get(id) as { id: string } | undefined)?.id;
-  const queued = (op: "PUT" | "PATCH", id: string) => {
+  const restores: Array<{ id: string; change: (typeof queue)[number] }> = [];
+  const queued = (op: "PUT" | "PATCH", id: string, restore = false) => {
     const row = rowOf(id);
     if (row !== undefined) queue.push({ op, id: row });
+    if (restore && row !== undefined) restores.push({ id, change: queue.at(-1)! });
     emit();
   };
   // PowerSync deletes a row whose `_deleted` is set; these plain tables have no such column, so the stand-in deletes it.
@@ -211,6 +213,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
           .map((q) => (db.prepare("SELECT 1 FROM page WHERE id = ?").get(q.id) !== undefined ? q.id : (db.prepare("SELECT page_id FROM guest_page WHERE id = ?").get(q.id) as { page_id: string } | undefined)?.page_id))
           .filter((id) => id !== undefined),
       ),
+    restoring: async () => new Set(restores.filter((r) => queue.includes(r.change)).map((r) => r.id)),
     unsent: async () => queue.length,
     writes: {
       create: async (workspaceId, parentId, section) => {
@@ -228,7 +231,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
       },
       restore: async (id) => {
         await real.restore(id);
-        queued("PATCH", id);
+        queued("PATCH", id, true);
       },
       // Queues what PowerSync would: each share stopped, then the page's PATCH, if anything changed.
       move: async (id, parentId, section) => {
