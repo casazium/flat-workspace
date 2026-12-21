@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, networkSwitch, newPage, newWorkspace, signIn, openSidebar } from "./helpers.ts";
+import { closeContexts, networkSwitch, newPage, newWorkspace, signIn, openSidebar, madePage } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -46,7 +46,7 @@ async function titledPage(page: Page, text: string): Promise<string> {
 async function subpage(page: Page, parent: string, text: string): Promise<string> {
   await (await openSidebar(page)).getByRole("link", { name: parent, exact: true }).hover();
   await (await openSidebar(page)).getByRole("button", { name: `New page inside ${parent}` }).click();
-  await page.waitForURL(/\/p\//);
+  await madePage(page);
   await expect(page.getByLabel("Page title")).toHaveValue("");
   await title(page, text);
   const id = pageIdOf(page);

@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, networkSwitch, newWorkspace, saved, signIn, type, openSidebar } from "./helpers.ts";
+import { closeContexts, editor, networkSwitch, newWorkspace, saved, signIn, type, openSidebar, madePage } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -87,18 +87,16 @@ async function moveInside(page: Page, parentId: string) {
 }
 /** A new top-level page called `title`, made on the device: offline, the server can't save it yet. */
 async function offlinePage(page: Page, title: string) {
-  const before = page.url();
   await (await openSidebar(page)).getByRole("button", { name: "+ New page" }).click();
-  await page.waitForURL((url) => url.href !== before && url.pathname.startsWith("/p/"));
+  await madePage(page);
   await expect(page.getByLabel("Page title")).toHaveValue("");
   await rename(page, title);
 }
 /** A new page called `title` inside the page called `parent`, made from the sidebar. */
 async function pageInside(page: Page, parent: string, title: string) {
   await (await openSidebar(page)).getByRole("link", { name: parent, exact: true }).hover();
-  const before = page.url();
   await (await openSidebar(page)).getByRole("button", { name: `New page inside ${parent}` }).click();
-  await page.waitForURL((url) => url.href !== before && url.pathname.startsWith("/p/"));
+  await madePage(page);
   await expect(page.getByLabel("Page title")).toHaveValue("");
   await rename(page, title);
 }

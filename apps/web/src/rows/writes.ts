@@ -333,6 +333,17 @@ export function readQueue(getAll: Read) {
           )
         ).map((r) => r.id),
       ),
+    /** Pages taken out of the trash on this device where the server doesn't know it yet: apps/sync still refuses them. */
+    restoring: async (): Promise<Set<string>> =>
+      new Set(
+        (
+          await getAll<{ id: string }>(
+            // A guest's restore is queued as their guest row, which names the page.
+            `SELECT CASE json_extract(data, '$.type') WHEN 'page' THEN json_extract(data, '$.id') ELSE (SELECT page_id FROM guest_page WHERE guest_page.id = json_extract(ps_crud.data, '$.id')) END AS id
+              FROM ps_crud WHERE json_extract(data, '$.type') IN ('page', 'guest_page') AND json_extract(data, '$.op') = 'PATCH' AND json_type(data, '$.data.trashed_at') = 'null'`,
+          )
+        ).map((r) => r.id),
+      ),
     /** How many changes are waiting to upload. */
     unsent: async (): Promise<number> => (await getAll<{ n: number }>("SELECT count(*) AS n FROM ps_crud"))[0]?.n ?? 0,
     /** What is waiting to upload, the oldest first, up to WAITING_MAX. */

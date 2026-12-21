@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { DatabaseWrites } from "../rows/databases.ts";
 import { cellText, editText, fits, parseCell, TYPE_NAMES, type Parsed, type Person } from "./cells.ts";
 import { useComputed } from "./computed.ts";
+import { optionTint } from "./tints.ts";
 
 /**
  * One cell, shown and edited (M3 PR 3). A value of another type, from a type change the server hasn't converted yet,
@@ -53,7 +54,7 @@ export function CellValue({ property, value, kept, people, rowId }: { property: 
     return (
       <span className="chips">
         {ids.map((id) => (
-          <span key={String(id)} className="chip">
+          <span key={String(id)} className="chip" data-tint={optionTint(property.options, id)}>
             {property.options.find((o) => o.id === id)?.name}
           </span>
         ))}

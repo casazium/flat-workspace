@@ -42,6 +42,12 @@ function press(target: Element, pointerType: "touch" | "pen" | "mouse") {
 const selected = () => grid().querySelector(".cell.active")?.getAttribute("aria-label") ?? grid().querySelector(".title-cell.active .row-title")?.textContent;
 
 describe("positive", () => {
+  it("draws each option in its colour", async () => {
+    setup({ cells: (i) => ({ [PROPS.select.id]: i === 0 ? "o_todo" : "o_done" }) });
+    const chip = (row: string) => cell("Status", row).querySelector(".chip")!;
+    await waitFor(() => expect(shownRows()).toHaveLength(3));
+    expect([chip("Row 1"), chip("Row 2")].map((c) => [c.textContent, c.getAttribute("data-tint")])).toEqual([["To do", "grey"], ["Done", "blue"]]);
+  });
   // Under 0.2 s on a developer machine; a loaded shared CI runner has taken over 5 s, vitest's default limit.
   it("draws only the rows in view of 10,000, and the rows further down once scrolled there", async () => {
     setup({ count: 10_000 });
@@ -159,7 +165,8 @@ describe("positive", () => {
     const options = await screen.findByRole("region", { name: "Options" });
     fireEvent.change(within(options).getByLabelText("New option"), { target: { value: "Draft" } });
     fireEvent.click(within(options).getByRole("button", { name: "Add option" }));
-    await within(options).findByText("Draft");
+    // Each option in the colour of its place (decision 0124).
+    expect((await within(options).findByText("Draft")).getAttribute("data-tint")).toBe("grey");
     fireEvent.change(within(options).getByLabelText("New option"), { target: { value: "Final" } });
     fireEvent.click(within(options).getByRole("button", { name: "Add option" }));
     await within(options).findByText("Final");

@@ -100,7 +100,8 @@ describe("positive", () => {
     expect(switcher()!.value).toBe("w_2");
     expect(api.workspace()).toBe("w_2");
     expect(local.lastWorkspace("u_1")).toBe("w_2");
-    expect(visited).toEqual(["/"]);
+    // Studio's first page as it opened (decision 0124), then the switch.
+    expect(visited).toEqual(["/p/p_a", "/"]);
     // Still the one rows database: a switch reads another workspace from it, nothing more.
     expect(rows.made).toHaveLength(1);
     expect(rows.latest().state.closed).toBe(false);
@@ -192,7 +193,7 @@ describe("negative", () => {
     expect(screen.queryByRole("heading", { name: /No longer in/ })).toBeNull();
     await waitFor(() => expect(within(sidebar()).getByText("Lab")).toBeTruthy());
     expect(local.lastWorkspace("u_1")).toBe("w_2");
-    expect(visited).toEqual(["/"]);
+    expect(visited).toEqual(["/p/p_a", "/"]);
   });
 
   it("ignores a choice that isn't one of the account's workspaces", async () => {
@@ -205,7 +206,7 @@ describe("negative", () => {
     fireEvent.change(switcher()!, { target: { value: "w_other" } });
     expect(api.workspace()).toBe("w_1");
     expect(local.lastWorkspace("u_1")).toBe("w_1");
-    expect(visited).toEqual([]);
+    expect(visited).toEqual(["/p/p_a"]);
     expect(workspaceLinks()).toEqual(["Alpha"]);
   });
 

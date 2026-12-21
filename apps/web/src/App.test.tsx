@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, type Services } from "./App.tsx";
 import type { LinkServices } from "./links/LinkPage.tsx";
@@ -203,7 +203,8 @@ describe("edge cases", () => {
     render(<Root where={where} history={h} services={() => ({ api, connect: fakeConnector().connect, rows, local })} />);
     fireEvent.click(await screen.findByRole("button", { name: "Join" }));
     expect(await screen.findByRole("link", { name: "One" })).toBeTruthy();
-    expect(calls).toEqual(["replace /"]);
+    // Then the workspace's first page takes the bare address's place (decision 0124).
+    await waitFor(() => expect(calls).toEqual(["replace /", "replace /p/p_1"]));
     expect(local.lastWorkspace("u_1")).toBe("w_1");
   });
 

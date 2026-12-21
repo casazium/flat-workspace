@@ -63,7 +63,7 @@ test.describe("negative", () => {
     await editor(owner.page).click();
     await type(owner.page, "Shared roadmap milestones");
     await saved(owner.page);
-    await shareWithGus(owner.page, "view");
+    await (await shareWithGus(owner.page, "view")).getByRole("button", { name: "Done" }).click();
     await titledPage(owner.page, "Salaries");
     await editor(owner.page).click();
     await type(owner.page, "Confidential milestones and pay bands");

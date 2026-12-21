@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { LinkRow } from "../rows/queries.ts";
+import { useDialogHold } from "../workspace/Dialog.tsx";
 
 /**
  * The share dialog's links (M2 PR 12c; decision 0033): anyone with a page's link can read it and the pages under it,
@@ -42,6 +43,8 @@ export function LinkSection({ links, enabled, me, onMake, onRevoke, day = defaul
   const [made, setMade] = useState<string | null>(null);
   const [copied, setCopied] = useState<"no" | "yes" | "failed">("no");
   const [busy, setBusy] = useState(false);
+  // Until it is copied, a stray press beside the dialog would lose it for good.
+  useDialogHold(busy || (made !== null && copied !== "yes"));
   const maker = (l: LinkRow) => (l.createdBy === me ? "you" : l.name.trim() === "" ? "a former member" : l.name);
 
   const make = () => {
@@ -67,7 +70,7 @@ export function LinkSection({ links, enabled, me, onMake, onRevoke, day = defaul
           <p>
             <strong>Copy this link now.</strong> It's shown only once: to share the page again later, replace the link.
           </p>
-          <input type="text" readOnly aria-label="Link" value={made} onFocus={(e) => e.currentTarget.select()} />
+          <input type="text" readOnly aria-label="Link" value={made} onFocus={(e) => e.currentTarget.select()} onCopy={() => setCopied("yes")} />
           <button type="button" onClick={() => copyMade(made)}>
             {copied === "yes" ? "Copied" : "Copy link"}
           </button>

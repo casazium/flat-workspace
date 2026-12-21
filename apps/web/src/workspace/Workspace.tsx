@@ -23,6 +23,8 @@ import { ChatPanel } from "../ai/ChatPanel.tsx";
 import { InlineAssist } from "../ai/InlineAssist.tsx";
 import { Members } from "./Members.tsx";
 import { SlackConnection, type SlackOutcome } from "./SlackConnection.tsx";
+import { EarlyText } from "./EarlyText.tsx";
+import { landingPage, without } from "./landing.ts";
 import { MoveDialog } from "./MoveDialog.tsx";
 import { ShareDialog } from "./ShareDialog.tsx";
 import { LinkSection } from "../links/LinkSection.tsx";
@@ -40,6 +42,7 @@ import { DevicePanel, InstallSteps, UpdateNotice, type Waiting } from "./DeviceP
 import { Favorites } from "./Favorites.tsx";
 import { SearchDialog, type Titled } from "./SearchDialog.tsx";
 import { onlineNow } from "./online.ts";
+import { TrashedNotice } from "./TrashedNotice.tsx";
 import { TemplatePicker, type PendingRequest, type Place } from "./TemplatePicker.tsx";
 import { HistoryPanel, VersionView, type HistoryApi } from "./HistoryPanel.tsx";
 import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
@@ -80,7 +83,7 @@ export type WorkspaceProps = {
   hash?: string;
   /** The workspace a link from an email is in, to open instead of the last one used here (M5 PR 3). */
   wanted?: string | null;
-  navigate: (path: string) => void;
+  navigate: (path: string, options?: { replace?: boolean }) => void;
   local?: LocalServices;
   signInError?: string | null;
   /** How connecting Slack went, just back from there (M5 PR 5). */
@@ -259,6 +262,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [member, setMember] = useState(true);
   // Pages made here whose creation hasn't reached the server: apps/sync can't open their bodies yet.
   const [creating, setCreating] = useState<ReadonlySet<string>>(new Set());
+  const [restoring, setRestoring] = useState<ReadonlySet<string>>(new Set());
   // The pages a guest may edit (M2 PR 11d); members edit every workspace page.
   const [editable, setEditable] = useState<ReadonlySet<string>>(new Set());
   // The pages a guest may comment on (M5 PR 1); members comment on every page they see.
@@ -521,13 +525,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       // Asked before the rows are read. A first sync that ends while they are being read would otherwise make rows from
       // before it look like the whole answer, and a workspace that hadn't arrived yet look like one they were removed from.
       const done = rows.synced();
-      const [list, mine, people, gone, all, made, refused, everyone, mayEdit, mayComment, told, toldElsewhere, starred] = await Promise.all([
+      const [list, mine, people, gone, all, made, back, refused, everyone, mayEdit, mayComment, told, toldElsewhere, starred] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
         rows.people(workspaceId),
         showingTrash ? rows.trash(workspaceId) : Promise.resolve(null),
         rows.workspaces(userId),
         rows.creating(),
+        rows.restoring(),
         rows.unsaved(),
         rows.members(workspaceId),
         rows.editable(workspaceId),
@@ -551,6 +556,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       setPrivatePages(mine);
       setWorkspaces(all);
       setCreating(made);
+      setRestoring(back);
       setEditable(mayEdit);
       setCommentable(mayComment);
       setUnsaved(refused);
@@ -794,16 +800,47 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     work().catch(fail);
   };
   // Writes go to the device and queue for the server; they work offline.
+  // What a person makes here opens ready for its name (decision 0124). The page takes the keyboard as it's drawn, once:
+  // opened again later, it leaves the keyboard alone.
+  const justMade = useRef<string | null>(null);
+  const openMade = (id: string) => {
+    justMade.current = id;
+    // Closed with the page's opening, not after it: a page behind the open drawer can't take the keyboard.
+    setDrawer(null);
+    navigate(pagePath(id));
+  };
+  // Until then the button pressed would have it, and the space in a name typed at once would press it again.
+  const letGo = () => document.activeElement instanceof HTMLButtonElement && document.activeElement.blur();
   const newPage = (parentId: string | null, section: Section = "workspace") =>
     act(async () => {
       if (rows === null || workspaceId === null) return;
-      navigate(pagePath(await rows.writes.create(workspaceId, parentId, section)));
+      letGo();
+      openMade(await rows.writes.create(workspaceId, parentId, section));
     });
   const newDatabase = (parentId: string | null, section: Section = "workspace") =>
     act(async () => {
       if (rows === null || workspaceId === null) return;
-      navigate(pagePath(await rows.databaseWrites.create(workspaceId, parentId, section)));
+      letGo();
+      openMade(await rows.databaseWrites.create(workspaceId, parentId, section));
     });
+  // The page or row moved to the trash last, while its notice offers it back; `from`: the page it was open at, to open
+  // again. Private or not, it belongs to the workspace it was in.
+  const [trashed, setTrashed] = useState<{ id: string; title: string; from: string | null } | null>(null);
+  useEffect(() => setTrashed(null), [workspaceId]);
+  // When this person last moved a page to the trash. The page that opens next has the same button in the same place, and the
+  // second press of a double-click mustn't take that page too.
+  const trashedAt = useRef(-Infinity);
+  // Words typed for pages that haven't opened yet, by page.
+  const earlyTexts = useRef(new Map<string, string>());
+  const undoTrash = () => {
+    if (trashed === null) return;
+    const { id, from } = trashed;
+    act(async () => {
+      await rows?.writes.restore(id);
+      setTrashed(null);
+      if (from !== null) navigate(from);
+    })();
+  };
   // Opens another of this account's workspaces, from the device's rows; the next load opens it again.
   const switchTo = (id: string) => {
     if (load.state !== "ready" || id === load.me.workspace.id) return;
@@ -832,7 +869,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setError(null);
     setTrash(trash === null ? UNREAD : null);
   };
-  const restore = (id: string) => act(async () => void (await rows?.writes.restore(id)));
+  const restore = (id: string) =>
+    act(async () => {
+      await rows?.writes.restore(id);
+      setTrashed((t) => (t?.id === id ? null : t));
+    });
   const dismiss = (id: string) => act(async () => void (await rows?.dismiss(id)));
   const unsentTitle = (id: string) => [...pages, ...privatePages].find((p) => p.id === id)?.title.trim() || "a page";
   // Search (M1b PR 2): open with its button, or Ctrl+K or Cmd+K anywhere, the editor included. The rows of databases are
@@ -912,6 +953,25 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     if (userId === null || workspaceId === null || selected === null) return;
     if (pages.some((p) => p.id === selected) || privatePages.some((p) => p.id === selected) || openRow?.id === selected) local?.rememberRecent?.(userId, workspaceId, selected);
   }, [local, userId, workspaceId, selected, pages, privatePages, openRow]);
+
+  // The workspace opens on a page, not on nothing (decision 0124): what was open last on this device, or the first page.
+  // On a phone it opens on the page list. Once each time the reader arrives with no page, and never over a picker.
+  const landed = useRef(false);
+  useEffect(() => {
+    if (path !== "/") {
+      landed.current = false;
+      return;
+    }
+    // A phone turned on its side is still on its page list.
+    if (narrow) landed.current = true;
+    if (landed.current || starting || picking || userId === null || workspaceId === null || local?.recent === undefined) return;
+    const gone = trashed?.id ?? null;
+    const to = landingPage(local.recent(userId, workspaceId), without(pages, gone), without(privatePages, gone), synced);
+    if (to === null) return;
+    landed.current = true;
+    // In the place of the bare address, so Back doesn't stop there.
+    navigate(pagePath(to), { replace: true });
+  }, [path, narrow, starting, picking, userId, workspaceId, local, pages, privatePages, synced, trashed]);
 
   // Changes still waiting to upload would go with the device's rows, so signing out asks first.
   const signOut = act(async () => {
@@ -1101,12 +1161,25 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         editable={canEdit(page.id)}
         writes={rows!.databaseWrites}
         renameRow={(id, title) => rows!.writes.rename(id, title)}
-        trashRow={(id) => rows!.writes.trash(id)}
+        trashRow={async (id) => {
+          const title = database.rows.find((r) => r.id === id)?.title ?? "";
+          await rows!.writes.trash(id);
+          setTrashed({ id, title: title.trim() === "" ? "Untitled" : title, from: null });
+        }}
         openRow={(id) => navigate(pagePath(id))}
         loadDatabases={() => rows!.databases(database.workspaceId, database.scope)}
         onError={fail}
       />
     );
+  // With a page out of the trash come the pages inside it, and a database's rows.
+  const comingBack = (page: Page): boolean => {
+    const parents = new Map([...pages, ...privatePages].map((p) => [p.id, p.parentId]));
+    for (let at: string | null = page.id, n = 0; at !== null && n < 100; n++) {
+      if (restoring.has(at)) return true;
+      at = parents.get(at) ?? (at === page.id ? page.parentId : null);
+    }
+    return false;
+  };
   const waiting = selected !== null && open === undefined && (!synced || selected === arriving || (!inSidebar && openRow === undefined));
   // Where a new page can go: the workspace, Private, or inside the open page when the person can add to it.
   const templatePlaces: Place[] = [
@@ -1485,8 +1558,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               aria-label={["Pages", ...drawerNews].join(", ")}
               onClick={() => setDrawer(true)}
             >
-              <span aria-hidden="true">☰</span> Pages
-              {drawerNews.length === 0 ? null : <span className="news" aria-hidden="true" />}
+              <span className="menu-icon" aria-hidden="true">
+                ☰{drawerNews.length === 0 ? null : <span className="news" />}
+              </span>{" "}
+              Pages
             </button>
           </div>
         ) : null}
@@ -1645,7 +1720,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             connect={connect}
             refs={refs}
             writer={canEdit(open.id)}
-            creating={creating.has(open.id)}
+            arriving={creating.has(open.id) ? "new" : comingBack(open) ? "restored" : null}
+            made={justMade}
+            earlyTexts={earlyTexts.current}
             private={open === openPrivate}
             target={targetOf(hash)}
             openPage={(id) => navigate(pagePath(id))}
@@ -1734,8 +1811,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               : {})}
             onRename={(title) => act(async () => void (await rows?.writes.rename(open.id, title)))()}
             onTrash={act(async () => {
+              if (performance.now() - trashedAt.current < DOUBLE_PRESS_MS) return;
               await rows?.writes.trash(open.id);
-              navigate("/");
+              trashedAt.current = performance.now();
+              setTrashed({ id: open.id, title: pageTitle(open), from: pagePath(open.id) });
+              // A row's place is its database.
+              navigate(open.kind === "row" && openRow !== null && openRow !== undefined ? pagePath(openRow.parentId) : "/");
             })}
           />
         )}
@@ -1794,6 +1875,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           />
         ) : null}
       </main>
+      {/* Always here: a screen reader reads out what is put in it, not a part of the page that arrives with its words. */}
+      <div className="trashed-status" aria-live="polite">
+        {trashed === null ? null : <TrashedNotice key={trashed.id} title={trashed.title} onUndo={undoTrash} onClose={() => setTrashed(null)} />}
+      </div>
       {(chatOpen || chatKept) && !guest ? (
         <ChatPanel
           key={load.me.workspace.id}
@@ -1891,13 +1976,20 @@ function PageList({
   );
 }
 
-/** `creating`: the page was made on this device and the server doesn't have it yet, so its body can't open. */
+/** As long as a slow double-click takes. */
+const DOUBLE_PRESS_MS = 700;
+
+/** `arriving`: the page was made, or taken out of the trash, on this device and the server doesn't know yet, so its body can't open. */
 type PageViewProps = {
   page: Page;
   connect: Connect;
   refs: RefStore;
   writer: boolean;
-  creating: boolean;
+  arriving: "new" | "restored" | null;
+  /** The page just made here, which takes the keyboard for its name as it opens; emptied once it has. */
+  made: { current: string | null };
+  /** What was typed for pages not open yet, by page. */
+  earlyTexts: Map<string, string>;
   /** In the reader's Private section. */
   private: boolean;
   openPage: (id: string) => void;
@@ -1944,7 +2036,7 @@ type PageAi = {
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
 type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
-function PageView({ page, connect, refs, writer, creating, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet, ai }: PageViewProps) {
+function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet, ai }: PageViewProps) {
   // The history panel, and the version shown in the page's place.
   const [inHistory, setInHistory] = useState(false);
   const [version, setVersion] = useState<VersionBody | null>(null);
@@ -2035,20 +2127,46 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
   const commit = () => {
     if (writer && title !== page.title) onRename(title);
   };
+  const titleField = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (made.current !== page.id) return;
+    made.current = null;
+    // Unless something being typed in took the keyboard meanwhile, such as search.
+    if (document.activeElement?.matches("input, textarea, [contenteditable='true']") !== true) titleField.current?.focus();
+  }, []);
+  // Enter in the title goes on to the page's text. Until that has opened, `EarlyText` takes what is typed.
+  const [early, setEarly] = useState<"none" | "kept" | "typing">(earlyTexts.has(page.id) ? "kept" : "none");
+  const startText = (at: NonNullable<typeof editor>) => {
+    at.commands.focus("start", { scrollIntoView: false });
+    // The command waits for the next frame, and a letter typed before it would go in the title.
+    at.view.focus();
+  };
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+    // The Enter that picks a word being composed (Japanese, Chinese, Korean) isn't the title's.
+    // Safari says so only by the key's code.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === "Enter") {
+      // Or the text, which has the keyboard by then, would take the Enter too.
+      e.preventDefault();
+      (e.target as HTMLInputElement).blur();
+      if (writer && body === undefined && !browsing) {
+        if (editor !== null) startText(editor);
+        // Offline a new page may not open for hours, and nothing typed here is kept once the app closes.
+        else if (onlineNow()) setEarly("typing");
+      }
+    }
     if (e.key === "Escape") setTitle(page.title);
   };
   return (
     <article className="page-view">
       <header inert={behind}>
-        <input className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} readOnly={!writer} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
+        <input ref={titleField} className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} readOnly={!writer} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
         {favorite === undefined ? null : (
           <button type="button" className="link star" aria-pressed={favorite.on} aria-label="Favorite" title={favorite.on ? "Remove from Favorites" : "Add to Favorites"} onClick={() => favorite.set(!favorite.on)}>
             {favorite.on ? "★" : "☆"}
           </button>
         )}
-        {!narrow || comments === undefined || body !== undefined || creating ? null : (
+        {!narrow || comments === undefined || body !== undefined || arriving !== null ? null : (
           // Pressing it mustn't take the selection from the page before the sheet's Comment reads it.
           <button
             ref={commentsButton}
@@ -2068,7 +2186,7 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
             Comments
           </button>
         )}
-        {history === undefined || comments === undefined || creating ? null : (
+        {history === undefined || comments === undefined || arriving !== null ? null : (
           <button
             ref={historyButton}
             type="button"
@@ -2119,13 +2237,27 @@ function PageView({ page, connect, refs, writer, creating, private: mine, openPa
           />
         </div>
       )}
+      {early === "none" || body !== undefined || browsing ? null : (
+        <div className="page-above" inert={behind}>
+          <EarlyText
+            editor={editor}
+            start={earlyTexts.get(page.id) ?? ""}
+            focus={early === "typing"}
+            onKeep={(text) => void (text === "" ? earlyTexts.delete(page.id) : earlyTexts.set(page.id, text))}
+            onDone={(keyboard) => {
+              setEarly("none");
+              if (keyboard) editor?.view.focus();
+            }}
+          />
+        </div>
+      )}
       {body !== undefined ? (
         <div className="page-above" inert={behind}>
           {body}
         </div>
-      ) : creating ? (
+      ) : arriving !== null ? (
         <p className="empty" role="status">
-          Saving the new page. Its text opens once the server has it, which needs a connection.
+          {arriving === "new" ? "Saving the new page." : "Bringing the page back."} Its text opens once the server has it, which needs a connection.
         </p>
       ) : (
         <div className={comments === undefined ? "page-body" : "page-body with-comments"}>

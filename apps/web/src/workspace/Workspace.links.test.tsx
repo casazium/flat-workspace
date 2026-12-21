@@ -110,6 +110,20 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("keeps a new link on the screen through a press beside the dialog, until it's copied", async () => {
+    setup();
+    const d = await openDialog();
+    const beside = () => fireEvent.mouseDown(document.querySelector(".dialog-backdrop")!);
+    fireEvent.click(d.getByRole("button", { name: "Make a link" }));
+    const field = await d.findByRole("textbox", { name: "Link" });
+    beside();
+    expect(linkField(d)).toBe(field);
+    // Copied by hand, with the keyboard.
+    fireEvent.copy(field);
+    beside();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("drops a revoked link from the list when the server's copy arrives, even one made here", async () => {
     const { rows } = setup();
     const d = await openDialog();

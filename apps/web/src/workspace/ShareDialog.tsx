@@ -1,6 +1,7 @@
 import { useState, type ReactNode } from "react";
 import type { MemberRow, ShareRow } from "../rows/queries.ts";
 import type { ShareLevel } from "../rows/writes.ts";
+import { Dialog } from "./Dialog.tsx";
 import { personName } from "./Members.tsx";
 
 /**
@@ -46,7 +47,7 @@ export function ShareDialog({ pageTitle, workspaceName, shares, members, manager
   const adding = addable.find((m) => m.userId === chosen) ?? addable[0];
 
   return (
-    <div className="share-dialog" role="dialog" aria-labelledby="share-heading" onKeyDown={(e) => e.key === "Escape" && onClose()}>
+    <Dialog className="share-dialog" labelledBy="share-heading" onClose={onClose}>
       <h2 id="share-heading">Share {shown(pageTitle)}</h2>
       <p className="hint">Everyone in {workspaceName} except guests already sees and edits this page. Guests see only the pages shared with them, and the pages inside those.</p>
       {direct.length === 0 ? (
@@ -126,6 +127,6 @@ export function ShareDialog({ pageTitle, workspaceName, shares, members, manager
       <button type="button" className="link" onClick={onClose}>
         Done
       </button>
-    </div>
+    </Dialog>
   );
 }

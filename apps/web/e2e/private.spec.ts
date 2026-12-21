@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, editor, needsAnotherLoad, networkSwitch, newWorkspace, saved, signIn, type, openSidebar, join } from "./helpers.ts";
+import { closeContexts, editor, needsAnotherLoad, networkSwitch, newWorkspace, saved, signIn, type, openSidebar, join, madePage } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, shareWithGus } from "./sharing.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
@@ -42,7 +42,7 @@ test.describe("positive", () => {
     const a = await signIn(browser, invite, "Ada");
     await openSidebar(a.page);
     await privateSection(a.page).getByRole("button", { name: "New private page" }).click();
-    await a.page.waitForURL(/\/p\//);
+    await madePage(a.page);
     const id = pageIdOf(a.page);
     await rename(a.page, "Diary");
     await expect(a.page.getByRole("note")).toHaveText("Private: only you can see this page.");
@@ -65,7 +65,7 @@ test.describe("positive", () => {
     const second = newWorkspace(false, "Second Lab");
     const a = await signIn(browser, first.invite, "Ada");
     await (await openSidebar(a.page)).getByRole("button", { name: "+ New page" }).click();
-    await a.page.waitForURL(/\/p\//);
+    await madePage(a.page);
     await rename(a.page, "Studio plan");
     await expect(sidebar(a.page).getByRole("link", { name: "Studio plan" })).toBeVisible();
     await a.page.goto(second.invite);
@@ -89,13 +89,13 @@ test.describe("negative", () => {
     const b = await signIn(browser, invite, "Grace");
     await openSidebar(a.page);
     await privateSection(a.page).getByRole("button", { name: "New private page" }).click();
-    await a.page.waitForURL(/\/p\//);
+    await madePage(a.page);
     const id = pageIdOf(a.page);
     await rename(a.page, "Diary");
     await editor(a.page).waitFor({ timeout: 30_000 });
     // A workspace page made after it: once Grace has this one, she would have had the Private one too.
     await (await openSidebar(a.page)).getByRole("button", { name: "+ New page" }).click();
-    await a.page.waitForURL((url) => !url.pathname.endsWith(encodeURIComponent(id)));
+    await madePage(a.page);
     await rename(a.page, "Shared");
     await expect(sidebar(b.page).getByRole("link", { name: "Shared" })).toBeVisible({ timeout: 30_000 });
     await expect(sidebar(b.page).getByRole("link", { name: "Diary" })).toHaveCount(0);
@@ -114,14 +114,14 @@ async function miasDiary(browser: Parameters<typeof signIn>[0], invite: string):
   const mia = await signIn(browser, invite, "Mia");
   await openSidebar(mia.page);
   await privateSection(mia.page).getByRole("button", { name: "New private page" }).click();
-  await mia.page.waitForURL(/\/p\//);
+  await madePage(mia.page);
   const diaryId = pageIdOf(mia.page);
   await rename(mia.page, "Diary");
   await editor(mia.page).waitFor({ timeout: 30_000 });
   await type(mia.page, "Not for the team.");
   await saved(mia.page);
   await (await openSidebar(mia.page)).getByRole("button", { name: "+ New page" }).click();
-  await mia.page.waitForURL((url) => !url.pathname.endsWith(encodeURIComponent(diaryId)));
+  await madePage(mia.page);
   await rename(mia.page, "Shared");
   return { diaryId };
 }
@@ -170,7 +170,7 @@ test.describe("edge cases", () => {
     await network.off();
     await openSidebar(a.page);
     await privateSection(a.page).getByRole("button", { name: "New private page" }).click();
-    await a.page.waitForURL(/\/p\//);
+    await madePage(a.page);
     const id = pageIdOf(a.page);
     await expect(a.page.getByRole("status").filter({ hasText: "Saving the new page" })).toBeVisible();
     await rename(a.page, "Offline diary");

@@ -35,6 +35,29 @@ const links = () =>
     .map((a) => a.textContent);
 
 describe("positive", () => {
+  it("offers a row trashed from its table back by name, and Undo returns it there", async () => {
+    const { visited, seeded } = setup("/p/d_1");
+    const rows = await seeded;
+    fireEvent.click(await screen.findByRole("button", { name: "Move Row 1 to the trash" }));
+    expect((await screen.findByText(/^Moved “/)).textContent).toBe("Moved “Row 1” to the trash.");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Move Row 1 to the trash" })).toBeNull());
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(await screen.findByRole("button", { name: "Move Row 1 to the trash" })).toBeTruthy();
+    expect(screen.queryByText(/^Moved “/)).toBeNull();
+    expect(visited).toEqual([]);
+    expect(rows.queue.map((q) => q.op)).toEqual(["PATCH", "PATCH"]);
+  });
+
+  it("goes to the database when an open row is trashed, and back to the row on Undo", async () => {
+    const { visited, seeded } = setup("/p/r_00001");
+    await seeded;
+    await screen.findByLabelText("Properties");
+    fireEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+    await waitFor(() => expect(visited).toEqual(["/p/d_1"]));
+    fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(visited).toEqual(["/p/d_1", "/p/r_00001"]));
+  });
+
   it("opens a database shared with a guest to edit as a database: they add a row, and edit a row's properties", async () => {
     const { rows, go } = await asGuest("edit");
     expect(await screen.findByRole("grid", { name: "Rows" })).toBeTruthy();

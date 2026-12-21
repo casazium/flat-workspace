@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { closeContexts, newWorkspace, signIn, openSidebar } from "./helpers.ts";
+import { closeContexts, newWorkspace, signIn, openSidebar, madePage } from "./helpers.ts";
 import { ownerAndGuest, query, sharesOf, shareWithGus, sidebar, visit } from "./sharing.ts";
 
 /**
@@ -57,7 +57,7 @@ test.describe("edge cases", () => {
     // The add button shows on hovering its row.
     await (await openSidebar(owner.page)).getByRole("link", { name: "Plan" }).hover();
     await (await openSidebar(owner.page)).getByRole("button", { name: "New page inside Plan" }).click();
-    await owner.page.waitForURL((u) => !u.pathname.endsWith(planId));
+    await madePage(owner.page);
     await owner.page.getByLabel("Page title").fill("Steps");
     await owner.page.getByLabel("Page title").press("Enter");
     await expect(sidebar(owner.page).getByRole("link", { name: "Steps" })).toBeVisible();

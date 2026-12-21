@@ -1,0 +1,78 @@
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+
+const STOPS = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+
+/** What holds the open dialog against a stray press. */
+const Held = createContext<Set<object> | null>(null);
+
+/** While `on`, a press beside the dialog this is in leaves it open: it shows something that won't be shown again. */
+export function useDialogHold(on: boolean): void {
+  const held = useContext(Held);
+  useEffect(() => {
+    if (!on || held === null) return;
+    const mine = {};
+    held.add(mine);
+    return () => void held.delete(mine);
+  }, [on, held]);
+}
+
+export type DialogProps = {
+  /** The dialog's own class, for its contents' styles. */
+  className: string;
+  /** The id of the heading that names it. */
+  labelledBy: string;
+  onClose: () => void;
+  /** Escape and a press beside it don't close it: something in it is under way. */
+  busy?: boolean;
+  children: ReactNode;
+};
+
+/**
+ * A dialog over the page (decision 0124), wherever the page is scrolled to; over the whole screen on a phone. It takes
+ * the keyboard as it opens, keeps it, and gives it back to what had it. Not the browser's own `<dialog>`: that is drawn
+ * over everything, and the notice of a new version has to stay above this on a phone.
+ */
+export function Dialog({ className, labelledBy, onClose, busy = false, children }: DialogProps) {
+  const box = useRef<HTMLDivElement>(null);
+  const held = useRef(new Set<object>()).current;
+  const latest = useRef({ onClose, busy });
+  latest.current = { onClose, busy };
+  useEffect(() => {
+    const before = document.activeElement;
+    box.current?.focus();
+    // On the document, not the dialog: a button that goes when pressed (Stop sharing) leaves the keyboard on nothing.
+    const onKey = (e: KeyboardEvent) => {
+      const inside = box.current;
+      // Prevented, it was someone else's: search opened over this one, or a list in it.
+      if (inside === null || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (e.key === "Escape") {
+        if (!latest.current.busy) latest.current.onClose();
+        return;
+      }
+      if (e.key !== "Tab") return;
+      const stops = [...inside.querySelectorAll<HTMLElement>(STOPS)];
+      const at = document.activeElement;
+      const first = stops[0] ?? inside;
+      const last = stops.at(-1) ?? inside;
+      const out = !inside.contains(at);
+      if (e.shiftKey ? out || at === inside || at === first : out || at === last) {
+        e.preventDefault();
+        (e.shiftKey ? last : first).focus();
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      // Whatever took the keyboard meanwhile (the page this opened) keeps it.
+      const now = document.activeElement;
+      if (before instanceof HTMLElement && before.isConnected && (now === null || now === document.body)) before.focus({ preventScroll: true });
+    };
+  }, []);
+  return (
+    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && held.size === 0 && onClose()}>
+      <div ref={box} className={`dialog ${className}`} role="dialog" aria-modal="true" aria-labelledby={labelledBy} tabIndex={-1}>
+        <Held.Provider value={held}>{children}</Held.Provider>
+      </div>
+    </div>
+  );
+}
