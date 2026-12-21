@@ -1,8 +1,12 @@
 import { BODY, decodeDoc, DocumentError, MAX_DEPTH } from "@workspace/editor";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { addsContent, copyDoc, fullCheck, GateRejection, growthOf, MAX_PAGE_BYTES, missesHistory, PAGE_FULL, pendingBytes, REJECTED, RESYNC, SPLIT_BYTES, UpdateGate } from "./gate.ts";
 import { edit, elements, firstText, oracle, page, paragraph } from "./testkit.ts";
+
+/** Long synchronous work yields between steps, so Vitest's worker can answer its heartbeat on a slow CI machine. */
+const breathe = () => new Promise((resolve) => setImmediate(resolve));
+afterEach(async () => void (await breathe()));
 
 /** A live page, its gate, and a fresh client copy to make edits on. */
 function setup(blocks = 30) {
@@ -284,13 +288,14 @@ describe("UpdateGate", () => {
       }
     });
 
-    it("charges nothing for a handshake that brings nothing new, however many deletions the page has had", () => {
+    it("charges nothing for a handshake that brings nothing new, however many deletions the page has had", async () => {
       const live = longRun(20_000);
       const gate = new UpdateGate(live, { maxPageBytes: Y.encodeStateAsUpdate(live).length + 400_000, now: () => 0 });
       for (let i = 0; i < 5; i++) accepts(gate, alternate(copyDoc(live), i * 4_000, i * 4_000 + 2_000));
       const before = gate.size;
       // Each device opening the page sends all it has, every deletion included: the page doesn't change.
       for (let i = 0; i < 50; i++) {
+        await breathe();
         const device = copyDoc(live);
         expect(growthOf(Y.encodeStateAsUpdate(device), live)).toBe(0);
         accepts(gate, Y.encodeStateAsUpdate(device));
@@ -298,7 +303,8 @@ describe("UpdateGate", () => {
       expect(gate.size).toBe(before);
       // And typing is still taken, with no exact measure in between.
       accepts(gate, typing(copyDoc(live), "still room"));
-    });
+      // CI's runners have taken 14 to 28 s, so the default 20 was no margin.
+    }, 120_000);
 
     it("charges a device's handshake for what it brings new, not for the deletions the page already has", () => {
       const live = longRun(20_000);
@@ -363,7 +369,7 @@ describe("UpdateGate", () => {
       rejects(gate, update, /^invalid update/, REJECTED, true);
     });
 
-    it("charges an element's deletion for its children's deletions, though the update names only the element", () => {
+    it("charges an element's deletion for its children's deletions, though the update names only the element", async () => {
       const live = new Y.Doc();
       for (const id of ["keep", "gone"]) {
         const p = new Y.XmlElement("paragraph");
@@ -375,6 +381,7 @@ describe("UpdateGate", () => {
       // Many writers, each its own client with a large id, each adding a letter to the second paragraph.
       const author = copyDoc(live);
       for (let i = 0; i < 2_000; i++) {
+        if (i % 100 === 0) await breathe();
         const writer = copyDoc(author);
         writer.clientID = 2 ** 52 + i * 7;
         Y.applyUpdate(author, edit(writer, (body) => {
@@ -390,7 +397,7 @@ describe("UpdateGate", () => {
       accepts(gate, Uint8Array.from([0, 1, ...bytes.uint(element.id.client), 1, ...bytes.uint(element.id.clock), 1]));
       expect(Y.encodeStateAsUpdate(live).length - before).toBeGreaterThan(1_000);
       expect(gate.size).toBeGreaterThanOrEqual(Y.encodeStateAsUpdate(live).length);
-    }, 30_000);
+    }, 120_000);
 
     it("refuses deletions that would split a full page far past its limit, though they add nothing", () => {
       const live = longRun(40_000);
