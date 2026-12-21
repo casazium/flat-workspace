@@ -30,7 +30,8 @@ test.describe("positive", () => {
     await page.addStyleTag({ content: ".page-text { min-height: 3000px; }" });
     for (const [button, name] of [["Share", /^Share/], ["Move", /^Move/]] as const) {
       const opener = page.getByRole("button", { name: button, exact: true });
-      await opener.click();
+      // By the keyboard: Safari doesn't give a clicked button the keyboard, so there is nothing to give back.
+      await opener.press("Enter");
       const dialog = page.getByRole("dialog", { name });
       await expect(dialog.getByRole("heading").first()).toBeInViewport({ ratio: 1 });
       await expect(dialog).toBeFocused();

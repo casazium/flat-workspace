@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, networkSwitch, saved, type, openSidebar } from "./helpers.ts";
+import { closeContexts, editor, networkSwitch, saved, type, openSidebar, madePage } from "./helpers.ts";
 import { ownerAndGuest, pageIdOf, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -15,11 +15,10 @@ const pageRow = (id: string) =>
   );
 /** Adds a page inside `parent` from the sidebar, titles it, and returns its id. */
 async function pageInside(page: Page, parent: string, title: string): Promise<string> {
-  const before = page.url();
   // The add button shows on hovering its row.
   await (await openSidebar(page)).getByRole("link", { name: parent, exact: true }).hover();
   await (await openSidebar(page)).getByRole("button", { name: `New page inside ${parent}` }).click();
-  await page.waitForURL((u) => u.href !== before);
+  await madePage(page);
   await expect(page.getByLabel("Page title")).toHaveValue("");
   await page.getByLabel("Page title").fill(title);
   await page.getByLabel("Page title").press("Enter");

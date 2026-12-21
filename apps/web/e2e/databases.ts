@@ -1,4 +1,4 @@
-import { openSidebar } from "./helpers.ts";
+import { openSidebar, madePage } from "./helpers.ts";
 import { expect, type Page } from "@playwright/test";
 import pg from "pg";
 import { E2E_DATABASE_URL } from "./stack.ts";
@@ -25,10 +25,8 @@ export const cellsOf = async (rowId: string) => (await one<{ cells: Record<strin
 
 /** Makes a database with one row and a select named Status, and returns its id and the row's. */
 export async function tableWithStatus(page: Page): Promise<{ databaseId: string; rowId: string }> {
-  // From a page already open, the address changes from one /p/ path to another.
-  const before = page.url();
   await (await openSidebar(page)).getByRole("button", { name: "+ New database" }).click();
-  await page.waitForURL((u) => u.href !== before && u.pathname.startsWith("/p/"));
+  await madePage(page);
   const databaseId = pageIdOf(page);
   await grid(page).waitFor();
   await page.getByRole("button", { name: "+ New row" }).click();
@@ -55,10 +53,8 @@ export async function waitForRow(databaseId: string): Promise<{ id: string }> {
 
 /** Makes a database with rows named `titles`, and returns its id; in Private with `private`. */
 export async function newDatabase(page: Page, titles: string[], where: "workspace" | "private" = "workspace"): Promise<string> {
-  const before = page.url();
   await (await openSidebar(page)).getByRole("button", { name: where === "private" ? "New private database" : "+ New database" }).click();
-  // A new database's own address: the page may already be on another database's.
-  await page.waitForURL((url) => url.pathname.startsWith("/p/") && url.href !== before);
+  await madePage(page);
   const id = pageIdOf(page);
   await grid(page).waitFor();
   for (const [i, title] of titles.entries()) {

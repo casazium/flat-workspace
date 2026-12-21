@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, editor, needsAnotherLoad, networkSwitch, newPage, newWorkspace, saved, signIn, signInWithCode, openSidebar } from "./helpers.ts";
+import { closeContexts, editor, needsAnotherLoad, networkSwitch, newPage, newWorkspace, saved, signIn, signInWithCode, openSidebar, madePage } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -40,7 +40,7 @@ test.describe("positive", () => {
     await expect(a.page.getByText("No pages yet.", { exact: true })).toBeVisible();
     await network.off();
     await (await openSidebar(a.page)).getByRole("button", { name: "+ New page" }).click();
-    await a.page.waitForURL(/\/p\//);
+    await madePage(a.page);
     // On the device at once, but apps/sync can't open a page the server doesn't have yet.
     await expect(a.page.getByRole("status").filter({ hasText: "Saving the new page" })).toBeVisible();
     await rename(a.page, "Offline plan");

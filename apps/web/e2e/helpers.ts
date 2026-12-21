@@ -214,10 +214,19 @@ export const needsAnotherLoad = () =>
     "Linux WebKit on CI stalls opening PowerSync's database on a later page load (decision 0026)",
   );
 
+/**
+ * Waits for the page or database just made to be the one open: its title takes the keyboard, once (decision 0124). Its
+ * address alone doesn't say so, since the workspace may only then have opened the page open last.
+ */
+export async function madePage(page: Page): Promise<void> {
+  await page.waitForURL(/\/p\//);
+  await expect(page.getByLabel("Page title")).toBeFocused({ timeout: 30_000 });
+}
+
 /** Creates a page and returns its path once the editor is ready. */
 export async function newPage(page: Page): Promise<string> {
   await (await openSidebar(page)).getByRole("button", { name: "+ New page" }).click();
-  await page.waitForURL(/\/p\//);
+  await madePage(page);
   await editor(page).waitFor();
   await saved(page);
   return new URL(page.url()).pathname;
