@@ -305,7 +305,8 @@ describe("edge cases", () => {
       setup(editor);
       select(editor, "Some");
       const toolbar = screen.getByRole("toolbar", { name: "Selected text" }) as HTMLElement;
-      expect([toolbar.style.left, toolbar.style.right, toolbar.style.top]).toEqual(["8px", "8px", `${seen - 52}px`]);
+      // 8px above the keyboard, measured from the bottom so a second line grows upwards.
+      expect([toolbar.style.left, toolbar.style.right, toolbar.style.top, toolbar.style.bottom]).toEqual(["8px", "8px", "", "308px"]);
       fireEvent.click(button("Ask AI"));
       const panel = screen.getByRole("region", { name: "Ask AI" });
       expect(panel.className).toBe("ai-panel ai-sheet");

@@ -76,11 +76,19 @@ test.describe("negative", () => {
     await page.getByLabel("Link address").fill("e.com");
     await page.getByLabel("Link address").press("Enter");
     const url = page.url();
+    await page.evaluate(() => {
+      const w = window as unknown as { opened: string[] };
+      w.opened = [];
+      window.open = (href) => (w.opened.push(String(href)), null);
+    });
+    const opened = () => page.evaluate(() => (window as unknown as { opened: string[] }).opened);
     // On a phone a tap selects the word, and the toolbar is how to open it.
     if (!phone()) {
       await editor(page).locator("a").click();
       await expect(page).toHaveURL(url);
-      await expect(page.context().pages()).toHaveLength(1);
+      expect(await opened()).toEqual([]);
+      await editor(page).locator("a").click({ modifiers: ["ControlOrMeta"] });
+      await expect.poll(opened).toEqual(["https://e.com"]);
     }
   });
 });

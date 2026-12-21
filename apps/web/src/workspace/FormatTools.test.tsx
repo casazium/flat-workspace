@@ -4,7 +4,7 @@ import { editingExtensions, mountEditor } from "@workspace/editor/tiptap";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { InlineAssist } from "../ai/InlineAssist.tsx";
-import { keysFor } from "./FormatTools.tsx";
+import { ariaKeys, FormatTools, keysFor } from "./FormatTools.tsx";
 
 /** The selection toolbar's formatting and links, in the page (decision 0125). */
 const editors: Array<ReturnType<typeof mountEditor>> = [];
@@ -61,6 +61,8 @@ describe("positive", () => {
     open(editor, { comment: true, ai: true });
     select(editor, "the plan");
     expect(screen.getByRole("toolbar").textContent).toContain("Ask AI");
+    // A press leaves the keyboard in the page, so the selection and its keys stay.
+    for (const name of ["Bold", "Link"]) expect(fireEvent.mouseDown(button(name))).toBe(false);
     for (const name of ["Bold", "Italic", "Underline", "Strikethrough", "Code"]) press(name);
     expect(runs(editor)).toEqual([["Ship ", []], ["the plan", ["bold", "italic", "underline", "strike", "inlineCode"]], [" today", []]]);
     expect(["Bold", "Italic", "Code"].map((n) => button(n).getAttribute("aria-pressed"))).toEqual(["true", "true", "true"]);
@@ -68,6 +70,12 @@ describe("positive", () => {
     expect(button("Bold").getAttribute("aria-pressed")).toBe("false");
     expect(runs(editor)[1]![1]).not.toContain("bold");
     expect(button("Bold").title).toMatch(/^Bold \((Ctrl\+B|⌘B)\)$/);
+    // While the address is typed, Ask AI and Comment step aside, and come back after.
+    press("Link");
+    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
+    fireEvent.keyDown(address(), { key: "Escape" });
+    expect(button("Ask AI")).toBeTruthy();
   });
 
   it("links the selected words to a typed address, then changes, opens and removes it", () => {
@@ -127,11 +135,34 @@ describe("negative", () => {
     editors.push(code);
     open(code);
     select(code, "let");
+    // The buttons are there but off: marks don't go in code, and nothing blames the address.
+    expect(["Bold", "Italic", "Code", "Link"].map((n) => button(n).disabled)).toEqual([true, true, true, true]);
     const before = code.state.doc;
     press("Bold");
-    press("Link");
-    typeAddress("example.com");
     expect(code.state.doc.eq(before)).toBe(true);
+    expect(screen.queryByLabelText("Link address")).toBeNull();
+  });
+
+  it("changes nothing once the page stops being editable with the toolbar or the link form up", () => {
+    const editor = editorOf([text("Was editable")]);
+    open(editor);
+    select(editor, "Was");
+    // Access taken away: TipTap says so with "update", not a transaction, and the toolbar goes.
+    act(() => editor.setEditable(false));
+    expect(screen.queryByRole("toolbar")).toBeNull();
+    cleanup();
+    // Buttons still drawn a moment longer change nothing, and the form closes.
+    let linking = true;
+    act(() => editor.setEditable(true));
+    render(<FormatTools editor={editor} onLinking={(on) => (linking = on)} />);
+    press("Link");
+    fireEvent.change(address(), { target: { value: "e.com" } });
+    act(() => editor.setEditable(false));
+    act(() => void fireEvent.submit(address().form!));
+    expect(screen.queryByLabelText("Link address")).toBeNull();
+    expect(linking).toBe(false);
+    press("Bold");
+    expect(runs(editor)).toEqual([["Was editable", []]]);
   });
 });
 
@@ -166,7 +197,26 @@ describe("edge cases", () => {
     expect(runs(editor)).toEqual([["A long link end", []]]);
   });
 
-  it("names the keys as the reader's keyboard has them", () => {
+  it("closes the link form when other words are selected, so the address can't land on them", () => {
+    const editor = editorOf([text("Ship the plan")]);
+    open(editor, { comment: true });
+    select(editor, "Ship");
+    press("Link");
+    fireEvent.change(address(), { target: { value: "a.com" } });
+    // Widened from the same start counts too.
+    select(editor, "Ship the");
+    expect(screen.queryByLabelText("Link address")).toBeNull();
+    press("Link");
+    select(editor, "plan");
+    expect(screen.queryByLabelText("Link address")).toBeNull();
+    expect(button("Comment")).toBeTruthy();
+    press("Link");
+    expect(address().value).toBe("");
+    expect(runs(editor)).toEqual([["Ship the plan", []]]);
+  });
+
+  it("names the keys as the reader's keyboard has them, for people and for screen readers", () => {
     expect([keysFor("Mod-B", true), keysFor("Mod-Shift-X", true), keysFor("Mod-B", false), keysFor("Mod-Shift-X", false)]).toEqual(["⌘B", "⌘⇧X", "Ctrl+B", "Ctrl+Shift+X"]);
+    expect([ariaKeys("Mod-B", true), ariaKeys("Mod-Shift-X", false)]).toEqual(["Meta+B", "Control+Shift+X"]);
   });
 });

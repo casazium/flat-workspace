@@ -1,4 +1,4 @@
-import { FORMATS, hasMark, linkOf, openLink, removeLink, runSlashItem, setLink, toggleFormat } from "@workspace/editor/tiptap";
+import { canFormat, FORMATS, hasMark, linkOf, openLink, removeLink, runSlashItem, setLink, toggleFormat } from "@workspace/editor/tiptap";
 import { useEffect, useState, type FormEvent, type ReactElement } from "react";
 
 type Editor = Parameters<typeof runSlashItem>[0];
@@ -14,6 +14,8 @@ const LOOK: Record<(typeof FORMATS)[number]["mark"], ReactElement> = {
 const mac = typeof navigator !== "undefined" && /Mac|iP(hone|[oa]d)/.test(navigator.platform);
 /** "Mod-Shift-X" as the reader's keyboard says it. */
 export const keysFor = (keys: string, onMac = mac): string => (onMac ? keys.replace("Mod-", "⌘").replace("Shift-", "⇧") : keys.replace("Mod-", "Ctrl+").replace("Shift-", "Shift+"));
+/** The same keys for `aria-keyshortcuts`, where Mod is Meta on a Mac. */
+export const ariaKeys = (keys: string, onMac = mac): string => keys.replace("Mod-", onMac ? "Meta+" : "Control+").replace("Shift-", "Shift+");
 
 export type FormatToolsProps = {
   editor: Editor;
@@ -28,11 +30,17 @@ export type FormatToolsProps = {
  * keeps the selection in the page, so several can be pressed in a row.
  */
 export function FormatTools({ editor, onLinking, open = openLink }: FormatToolsProps) {
-  const [link, setLinkForm] = useState<{ typed: string; wrong: boolean } | null>(null);
+  // The form belongs to the selection it was opened on: a new selection closes it.
+  const [link, setLinkForm] = useState<{ typed: string; wrong: boolean; from: number; to: number } | null>(null);
+  const { from, to } = editor.state.selection;
+  const stale = link !== null && (link.from !== from || link.to !== to);
   const linked = linkOf(editor.state);
   // Gone with the toolbar, the form is gone too: the toolbar's other buttons come back next time.
   useEffect(() => () => onLinking(false), []);
-  const linking = (on: { typed: string; wrong: boolean } | null) => {
+  useEffect(() => {
+    if (stale) linking(null);
+  });
+  const linking = (on: typeof link) => {
     setLinkForm(on);
     onLinking(on !== null);
   };
@@ -40,12 +48,18 @@ export function FormatTools({ editor, onLinking, open = openLink }: FormatToolsP
     linking(null);
     editor.view.focus();
   };
-  if (link !== null) {
+  // Nothing changes a page that has stopped being editable, as when access is taken away with the toolbar up.
+  const change = (tr: Parameters<Editor["view"]["dispatch"]>[0] | null) => {
+    if (tr === null || !editor.isEditable) return false;
+    editor.view.dispatch(tr);
+    return true;
+  };
+  if (link !== null && !stale) {
     const apply = (e: FormEvent) => {
       e.preventDefault();
       const tr = setLink(editor.state, link.typed);
       if (tr === null) return setLinkForm({ ...link, wrong: true });
-      editor.view.dispatch(tr);
+      change(tr);
       back();
     };
     return (
@@ -59,12 +73,9 @@ export function FormatTools({ editor, onLinking, open = openLink }: FormatToolsP
           value={link.typed}
           aria-invalid={link.wrong}
           aria-describedby={link.wrong ? "link-wrong" : undefined}
-          onChange={(e) => setLinkForm({ typed: e.target.value, wrong: false })}
+          onChange={(e) => setLinkForm({ ...link, typed: e.target.value, wrong: false })}
           onKeyDown={(e) => {
-            if (e.key !== "Escape") return;
-            // Only the form: the toolbar's own Escape would leave the toolbar too.
-            e.stopPropagation();
-            back();
+            if (e.key === "Escape") back();
           }}
         />
         <button type="submit">{linked === null ? "Add link" : "Save"}</button>
@@ -76,7 +87,7 @@ export function FormatTools({ editor, onLinking, open = openLink }: FormatToolsP
             <button
               type="button"
               onClick={() => {
-                editor.view.dispatch(removeLink(editor.state));
+                change(removeLink(editor.state));
                 back();
               }}
             >
@@ -103,19 +114,17 @@ export function FormatTools({ editor, onLinking, open = openLink }: FormatToolsP
             className="format"
             aria-label={f.label}
             aria-pressed={on}
-            aria-keyshortcuts={f.keys.replace("Mod-", "Control+").replace("Shift-", "Shift+")}
+            disabled={!canFormat(editor.state, f.mark)}
+            aria-keyshortcuts={ariaKeys(f.keys)}
             title={`${f.label} (${keysFor(f.keys)})`}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => {
-              const tr = toggleFormat(editor.state, f.mark);
-              if (tr !== null) editor.view.dispatch(tr);
-            }}
+            onClick={() => change(toggleFormat(editor.state, f.mark))}
           >
             {LOOK[f.mark]}
           </button>
         );
       })}
-      <button type="button" className="format" aria-pressed={linked !== null} onMouseDown={(e) => e.preventDefault()} onClick={() => linking({ typed: linked ?? "", wrong: false })}>
+      <button type="button" className="format" aria-pressed={linked !== null} disabled={!canFormat(editor.state, "link")} onMouseDown={(e) => e.preventDefault()} onClick={() => linking({ typed: linked ?? "", wrong: false, from, to })}>
         Link
       </button>
       <span className="toolbar-gap" aria-hidden="true" />

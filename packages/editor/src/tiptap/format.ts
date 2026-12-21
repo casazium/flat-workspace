@@ -19,45 +19,57 @@ export const FORMATS = [
 ] as const;
 export type FormatMark = (typeof FORMATS)[number]["mark"];
 
-/** Each run of text the selection covers, cut to the selection. */
-function selectedText(state: EditorState): Array<{ node: PMNode; from: number; to: number }> {
+type Run = { node: PMNode; parent: PMNode; from: number; to: number };
+
+/** Each run of text the selection covers, cut to the selection, with the block it's in. */
+function selectedText(state: EditorState): Run[] {
   const { from, to } = state.selection;
-  const runs: Array<{ node: PMNode; from: number; to: number }> = [];
-  state.doc.nodesBetween(from, to, (node, pos) => {
-    if (node.isText) runs.push({ node, from: Math.max(from, pos), to: Math.min(to, pos + node.nodeSize) });
+  const runs: Run[] = [];
+  state.doc.nodesBetween(from, to, (node, pos, parent) => {
+    if (node.isText && parent !== null) runs.push({ node, parent, from: Math.max(from, pos), to: Math.min(to, pos + node.nodeSize) });
     return true;
   });
   return runs.filter((r) => r.to > r.from);
 }
 
-/** Whether every selected character has the mark; false where nothing with text is selected. */
-export function hasMark(state: EditorState, name: string): boolean {
-  const type = state.schema.marks[name];
-  const runs = selectedText(state);
-  return type !== undefined && runs.length > 0 && runs.every((r) => type.isInSet(r.node.marks) !== undefined);
+/**
+ * The selected text a mark can go on: text only, so never a mention, a hard break or another inline node (our schema
+ * takes no marks on those, and the stored copy would drop them), and not in a block that takes no marks, as code.
+ */
+function markable(state: EditorState, type: MarkType): Run[] {
+  return selectedText(state).filter((r) => r.parent.type.allowsMarkType(type));
 }
 
-/** Whether the mark can go on the selection: not inside code blocks, or with marks the selection's text excludes. */
-function allowed(state: EditorState, type: MarkType): boolean {
-  if (state.selection.empty) return false;
-  let ok = false;
-  const { from, to } = state.selection;
-  state.doc.nodesBetween(from, to, (node, pos, parent) => {
-    if (node.isText && parent !== null && parent.type.allowsMarkType(type) && pos + node.nodeSize > from && pos < to) ok = true;
-    return !ok;
-  });
-  return ok;
+/** Whether the mark can go on any of the selection; the toolbar's buttons are off where it can't. */
+export function canFormat(state: EditorState, name: FormatMark | "link"): boolean {
+  const type = state.schema.marks[name];
+  return type !== undefined && markable(state, type).length > 0;
+}
+
+/** Whether all the selected text that can take the mark has it; false where none can. */
+export function hasMark(state: EditorState, name: string): boolean {
+  const type = state.schema.marks[name];
+  if (type === undefined) return false;
+  const runs = markable(state, type);
+  return runs.length > 0 && runs.every((r) => type.isInSet(r.node.marks) !== undefined);
 }
 
 /** Puts the mark on the selected text, or takes it off where all of it has it; null where it can't go. */
 export function toggleFormat(state: EditorState, name: FormatMark): Transaction | null {
   const type = state.schema.marks[name];
-  if (type === undefined || !allowed(state, type)) return null;
-  const { from, to } = state.selection;
-  return hasMark(state, name) ? state.tr.removeMark(from, to, type) : state.tr.addMark(from, to, type.create());
+  if (type === undefined) return null;
+  const runs = markable(state, type);
+  if (runs.length === 0) return null;
+  const on = hasMark(state, name);
+  const tr = state.tr;
+  for (const r of runs) {
+    if (on) tr.removeMark(r.from, r.to, type);
+    else tr.addMark(r.from, r.to, type.create());
+  }
+  return tr;
 }
 
-/** The address of the link the selection starts in, or null. */
+/** The address of the first link in the selection, or null. */
 export function linkOf(state: EditorState): string | null {
   const type = state.schema.marks["link"]!;
   for (const run of selectedText(state)) {
@@ -67,13 +79,16 @@ export function linkOf(state: EditorState): string | null {
   return null;
 }
 
-/** Links the selected text to what was typed (`linkHref`); null where it isn't an address that may be stored. */
+/** Links the selected text to what was typed (`linkHref`); null where it isn't an address that may be stored, or there's no text a link can go on. */
 export function setLink(state: EditorState, typed: string): Transaction | null {
   const type = state.schema.marks["link"]!;
   const href = linkHref(typed);
-  if (href === null || !allowed(state, type)) return null;
-  const { from, to } = state.selection;
-  return state.tr.removeMark(from, to, type).addMark(from, to, type.create({ href }));
+  const runs = markable(state, type);
+  if (href === null || runs.length === 0) return null;
+  const tr = state.tr;
+  // A mark replaces any link already there: links exclude each other.
+  for (const r of runs) tr.addMark(r.from, r.to, type.create({ href }));
+  return tr;
 }
 
 /** The whole of each link the selection touches, so a link half selected goes in one piece. */
@@ -99,8 +114,11 @@ export function removeLink(state: EditorState): Transaction {
   return tr;
 }
 
-/** Opens a link in a new tab, never in the app's own. */
-export const openLink = (href: string): void => void window.open(href, "_blank", "noopener,noreferrer");
+/** Opens a link in a new tab, never in the app's own; an email address goes to the mail app, with no tab left behind. */
+export function openLink(href: string): void {
+  if (/^mailto:/i.test(href)) window.open(href, "_self");
+  else window.open(href, "_blank", "noopener,noreferrer");
+}
 
 export const emptyHintKey = new PluginKey("emptyHint");
 

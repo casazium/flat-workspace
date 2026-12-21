@@ -115,12 +115,15 @@ export function InlineAssist({ editor, pageId, title, status, online: given, pri
     };
     const onScroll = () => moved((n) => n + 1);
     editor.on("transaction", update);
+    // A page made read-only says so with "update", not a transaction: the toolbar goes with it.
+    editor.on("update", update);
     editor.on("focus", onFocus);
     editor.on("blur", onBlur);
     document.addEventListener("keydown", onKey);
     document.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => {
       editor.off("transaction", update);
+      editor.off("update", update);
       editor.off("focus", onFocus);
       editor.off("blur", onBlur);
       document.removeEventListener("keydown", onKey);
@@ -236,7 +239,8 @@ export function InlineAssist({ editor, pageId, title, status, online: given, pri
     if (narrow) {
       // Above the keyboard, at the bottom of what can be seen, away from the phone's own menu over the selection.
       const seen = seenNow();
-      return { left: 8, right: 8, top: seen.bottom - 52 };
+      // From the bottom, so a second line, as the link form's complaint, grows upwards and stays in view.
+      return { left: 8, right: 8, bottom: Math.max(0, layoutHeight() - seen.bottom) + 8 };
     }
     const place = placeAt(editor, editor.state.selection.to);
     return { left: place.left, ...(place.top === undefined ? { bottom: place.bottom } : { top: place.top }) };

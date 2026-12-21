@@ -2,7 +2,9 @@
 import { TextSelection } from "@tiptap/pm/state";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { handleOf } from "./drag.ts";
-import { hasMark, isEmptyPage, linkOf, removeLink, setLink, toggleFormat } from "./format.ts";
+import { canFormat, hasMark, isEmptyPage, linkOf, removeLink, setLink, toggleFormat } from "./format.ts";
+import { parseDoc } from "../validate.ts";
+import { yDocToDoc } from "../yjs.ts";
 import { mountBlocks, p, unmountAll } from "./setup.ts";
 import { typeText } from "./testing.ts";
 
@@ -68,7 +70,8 @@ describe("positive", () => {
     expect(opened).toEqual([
       ["https://e.com/b", "_blank", "noopener,noreferrer"],
       ["https://e.com/b", "_blank", "noopener,noreferrer"],
-      ["mailto:a@e.com", "_blank", "noopener,noreferrer"],
+      // An email address goes to the mail app, leaving no empty tab.
+      ["mailto:a@e.com", "_self"],
     ]);
   });
 });
@@ -105,6 +108,36 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("marks and links the text around a mention or a line break, never the mention or the break, so the stored copy agrees", () => {
+    const { editor, ydoc } = mountBlocks([
+      { type: "paragraph", attrs: { id: "b_1" }, content: [{ type: "text", text: "Ask " }, { type: "mention", attrs: { kind: "user", targetId: "u_1" } }, { type: "text", text: " now" }, { type: "hardBreak" }, { type: "text", text: "next" }] },
+    ]);
+    select(editor, 1, editor.state.doc.firstChild!.nodeSize - 1);
+    apply(editor, toggleFormat(editor.state, "bold"));
+    apply(editor, setLink(editor.state, "e.com"));
+    const marks: Array<[string, string[]]> = [];
+    editor.state.doc.firstChild!.forEach((n) => marks.push([n.type.name, n.marks.map((m) => m.type.name)]));
+    expect(marks).toEqual([["text", ["bold", "link"]], ["mention", []], ["text", ["bold", "link"]], ["hardBreak", []], ["text", ["bold", "link"]]]);
+    expect(hasMark(editor.state, "bold")).toBe(true);
+    // What the editor holds is what's stored, and it's a valid document.
+    expect(() => parseDoc(editor.getJSON())).not.toThrow();
+    expect(yDocToDoc(ydoc).toJSON()).toEqual(editor.state.doc.toJSON());
+    apply(editor, toggleFormat(editor.state, "bold"));
+    expect(editor.state.doc.rangeHasMark(0, editor.state.doc.content.size, editor.schema.marks["bold"]!)).toBe(false);
+  });
+
+  it("takes bold off a selection that also covers a code block, and offers nothing for a picture alone", () => {
+    const { editor } = mountBlocks([{ type: "paragraph", attrs: { id: "b_1" }, content: [{ type: "text", text: "bold", marks: [{ type: "bold" }] }] }, { type: "code", attrs: { id: "b_c", language: null }, content: [{ type: "text", text: "x" }] }]);
+    select(editor, 1, editor.state.doc.content.size - 1);
+    expect(hasMark(editor.state, "bold")).toBe(true);
+    expect(canFormat(editor.state, "bold")).toBe(true);
+    apply(editor, toggleFormat(editor.state, "bold"));
+    expect(editor.state.doc.rangeHasMark(0, editor.state.doc.content.size, editor.schema.marks["bold"]!)).toBe(false);
+    const code = editor.state.doc.child(0).nodeSize + 1;
+    select(editor, code, code + 1);
+    expect([canFormat(editor.state, "bold"), canFormat(editor.state, "link"), hasMark(editor.state, "bold"), hasMark(editor.state, "nope")]).toEqual([false, false, false, false]);
+  });
+
   it("has nothing to mark or link in an empty selection", () => {
     const { editor } = mountBlocks([p("Words", "b_1")]);
     select(editor, 2, 2);
@@ -124,6 +157,12 @@ describe("edge cases", () => {
     const hrefs = new Set<string>();
     editor.state.doc.descendants((n) => void n.marks.forEach((m) => hrefs.add(String(m.attrs["href"]))));
     expect([...hrefs]).toEqual(["https://c.com"]);
+    select(editor, 3, 5);
+    apply(editor, setLink(editor.state, "https://d.com"));
+    const marks: number[] = [];
+    editor.state.doc.descendants((n) => void (n.isText && marks.push(n.marks.length)));
+    expect(Math.max(...marks)).toBe(1);
+    expect(linkOf(editor.state)).toBe("https://d.com");
   });
 
   it("brings the hint back when the page is emptied, and with the page made editable again", () => {
