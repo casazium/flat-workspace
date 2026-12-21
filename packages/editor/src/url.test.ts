@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isSafeUrl } from "./url.ts";
+import { isSafeUrl, linkHref } from "./url.ts";
 
 describe("isSafeUrl", () => {
   describe("positive", () => {
@@ -150,5 +150,31 @@ describe("isSafeUrl", () => {
         [true, false],
       ]);
     });
+  });
+});
+
+describe("linkHref", () => {
+  describe("positive", () => {
+    it.each([
+      ["https://example.com/a?b#c", "https://example.com/a?b#c"],
+      ["example.com", "https://example.com"],
+      ["docs.example.co.uk/a/b?x=1", "https://docs.example.co.uk/a/b?x=1"],
+      ["ada@example.com", "mailto:ada@example.com"],
+      ["mailto:ada@example.com", "mailto:ada@example.com"],
+      ["  http://e.com  ", "http://e.com"],
+    ])("takes %j as %j", (typed, href) => expect(linkHref(typed)).toBe(href));
+  });
+  describe("negative", () => {
+    it.each(["", "   ", "javascript:alert(1)", "data:text/html,x", "ftp://e.com", "two words", "notaurl", "https://user:pw@e.com", "a@b", "file:///etc/passwd"])("refuses %j", (typed) => expect(linkHref(typed)).toBeNull());
+  });
+  describe("edge cases", () => {
+    it.each([
+      ["localhost:3000", null],
+      ["e.com:8080/x", "https://e.com:8080/x"],
+      ["münchen.de", "https://münchen.de"],
+      ["e.c", null],
+      ["JavaScript:alert(1)", null],
+      ["e.com/\u0000", null],
+    ])("takes %j as %j", (typed, href) => expect(linkHref(typed)).toBe(href));
   });
 });

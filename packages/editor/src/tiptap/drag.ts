@@ -1,6 +1,7 @@
 import { Extension, type Editor } from "@tiptap/core";
 import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/state";
 import type { EditorView } from "@tiptap/pm/view";
+import { isEmptyPage } from "./format.ts";
 
 /**
  * Moving blocks (M1 plan, step 7b). A handle appears beside the top-level block under the pointer; dragging it selects
@@ -100,7 +101,8 @@ class HandleView {
   };
 
   show(block: number | null): void {
-    this.block = this.view.editable ? block : null;
+    // Not on an empty page, where its one empty line has nothing to move.
+    this.block = this.view.editable && !isEmptyPage(this.view.state.doc) ? block : null;
     const dom = this.block === null ? null : this.view.nodeDOM(this.block);
     if (!(dom instanceof HTMLElement)) {
       this.handle.hidden = true;

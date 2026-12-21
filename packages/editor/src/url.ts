@@ -30,3 +30,19 @@ export function isSafeUrl(value: unknown): value is string {
     return false;
   }
 }
+
+/** A host with a dot in it and a part after the last dot, as people type a web address: "example.com", "docs.example.com/a". */
+const BARE_HOST = /^[^\s/?#@:]+\.[^\s/?#@:.]{2,}(?::\d{1,5})?(?:[/?#]\S*)?$/u;
+/** An email address as people type one. */
+const BARE_EMAIL = /^[^\s:@/]+@[^\s@/]+\.[^\s@/]+$/u;
+
+/**
+ * What a person typed as a link's address, as a stored link (decision 0125): "example.com" becomes "https://example.com",
+ * "ada@example.com" becomes "mailto:ada@example.com". Null for anything `isSafeUrl` rejects, so nothing else is stored.
+ */
+export function linkHref(typed: string): string | null {
+  const text = typed.trim();
+  // A scheme is a word and "://", or mailto: a host's port isn't one.
+  const href = /^([a-z][a-z0-9+.-]*:\/\/|mailto:)/i.test(text) ? text : BARE_EMAIL.test(text) ? `mailto:${text}` : BARE_HOST.test(text) ? `https://${text}` : text;
+  return isSafeUrl(href) ? href : null;
+}
