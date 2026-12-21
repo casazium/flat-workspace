@@ -1,5 +1,5 @@
 import { anchorsAt } from "@workspace/editor";
-import { normalizeImportPath, openDrop, stripRoot } from "@workspace/import";
+import { normalizeImportPath, openDrop, OURS_LIMITS, stripRoot } from "@workspace/import";
 import { storedBody } from "@workspace/sync/body";
 import { Readable } from "node:stream";
 import * as Y from "yjs";
@@ -73,9 +73,9 @@ export function refusalProblem(error: Refused, done: number, total: number): str
 type Source = { read(limit: number): Promise<Uint8Array> };
 
 /** The upload's files by the path the importer gave them, so an attachment's bytes can be read where they are. */
-async function sourcesOf(pool: pg.Pool, raw: RawFiles, jobId: string): Promise<Map<string, Source>> {
+async function sourcesOf(pool: pg.Pool, raw: RawFiles, { id: jobId, preview }: Job): Promise<Map<string, Source>> {
   const files = await filesOf(pool, jobId);
-  const opened = await openDrop(files.map((f) => ({ path: f.path, file: raw.blob(jobId, f.path, f.size) })));
+  const opened = await openDrop(files.map((f) => ({ path: f.path, file: raw.blob(jobId, f.path, f.size) })), preview?.export === undefined ? undefined : OURS_LIMITS.entries);
   const roots = stripRoot(opened.files.map((f) => f.path));
   const out = new Map<string, Source>();
   opened.files.forEach((file, i) => {
@@ -415,7 +415,7 @@ export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
   const { pool, raw } = deps;
   const plan = await planOf(raw, job);
   let opened: Promise<ReadonlyMap<string, Source>> | null = null;
-  const sources = () => (opened ??= sourcesOf(pool, raw, job.id));
+  const sources = () => (opened ??= sourcesOf(pool, raw, job));
   for (let index = job.cursor; index < plan.batches.length; index++) {
     if (deps.stopping?.() === true) return;
     await deps.renew?.();

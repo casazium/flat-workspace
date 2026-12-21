@@ -2,6 +2,7 @@ import { FORMAT, MANIFEST, writeWorkspace } from "@workspace/export/workspace";
 import { goldenWorkspace, memorySink, memorySource } from "@workspace/export/workspace/testing";
 import { describe, expect, it } from "vitest";
 import { writeZip } from "../archive/zip-writer.ts";
+import { LIMITS } from "../limits.ts";
 import { openExport } from "./open.ts";
 import { ExportFormatError, readWorkspaceExport } from "./read.ts";
 
@@ -51,6 +52,15 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("opens a zipped export of more files than loose files may be, whose workspace.yaml is its last entry", async () => {
+    const many = Array.from({ length: LIMITS.files + 1 }, (_, i) => ({ name: `Golden/_files/x/${i}.txt`, data: text("x"), method: 0 }));
+    const rest = [...GOLDEN].filter(([path]) => path !== MANIFEST).map(([name, data]) => ({ name: `Golden/${name}`, data }));
+    const zip = writeZip([...many, ...rest, { name: `Golden/${MANIFEST}`, data: GOLDEN.get(MANIFEST)! }]);
+    const archive = (await openExport([{ path: "golden.zip", file: blob(zip) }]))!;
+    expect(archive.paths.length).toBe(many.length + GOLDEN.size);
+    expect((await readWorkspaceExport(archive)).files.length).toBe(3);
+  });
+
   it("doesn't read a workspace.yaml past 1 MiB, and keeps the first of two files at one path", async () => {
     const big = new Uint8Array(1024 * 1024 + 1).fill(0x20);
     big.set(text(`format: ${FORMAT}\n`));

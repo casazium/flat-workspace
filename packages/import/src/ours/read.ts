@@ -61,6 +61,8 @@ export const OURS_LIMITS = {
   /** One attachment: the most an upload takes (the server's MAX_ATTACHMENT_BYTES). */
   fileBytes: 25 * 1024 * 1024,
   files: 100_000,
+  /** A ZIP's entries: every page's and row's Markdown, the databases' files, and the attachments. */
+  entries: 340_000,
   /** Per database, as the server allows (MAX_PROPS, MAX_VIEWS, MAX_ROWS). */
   propertiesPerDatabase: 200,
   viewsPerDatabase: 50,

@@ -85,13 +85,14 @@ export async function gather(files: readonly SourceFile[], profile: SizeProfile,
 
 /**
  * What a team dropped, as files to gather: one ZIP is opened (a ZIP inside it, or beside other files, stays an
- * attachment), anything else is taken as it is. Archive refusals and noise come back with the files.
+ * attachment), anything else is taken as it is. Archive refusals and noise come back with the files. A ZIP's entries
+ * past `maxEntries` aren't listed; an export of ours takes more than loose files do (OURS_LIMITS).
  */
-export async function openDrop(dropped: readonly { path: string; file: BlobLike }[]): Promise<{ files: SourceFile[]; refused: Refused[]; ignored: Ignored[] }> {
+export async function openDrop(dropped: readonly { path: string; file: BlobLike }[], maxEntries: number = LIMITS.files): Promise<{ files: SourceFile[]; refused: Refused[]; ignored: Ignored[] }> {
   const only = dropped.length === 1 ? dropped[0]! : null;
   if (only && /\.zip$/i.test(only.path)) {
     try {
-      const listing = await readZip(blobSource(only.file));
+      const listing = await readZip(blobSource(only.file), maxEntries);
       const refused = [...listing.refused];
       if (listing.truncated) refused.push({ path: only.path, reason: because("archive-too-many-entries") });
       return { files: listing.files, refused, ignored: listing.ignored };

@@ -17,6 +17,7 @@ import { checkFiles } from "../backups/check-files.ts";
 import { backupProblems } from "../backups/watch.ts";
 import { DEFAULT_WAL_ALERT_GB } from "../config.ts";
 import { endSessionsOf } from "../sessions.ts";
+import { exportAs } from "../exports/operator.ts";
 import { tellOwners, type TellOptions } from "./restore-notice.ts";
 
 /**
@@ -58,15 +59,20 @@ import { tellOwners, type TellOptions } from "./restore-notice.ts";
  *       after a restore: email every workspace's owners and admins to check who has access, since changes after the
  *       moment are gone (M7 PR 7). Without --send it prints who would be told and the message. Refused while
  *       BACKUP_MODE is restore-only, and with mail off. Running it again sends only to those not yet told.
+ *   export --as <account id or email> --by <your name> <workspace-id> <path>
+ *       write the whole-workspace export that person would get to a new file only this user can read (decision 0120):
+ *       what they can open, their own Private pages included, and nobody else's. Recorded with whose name `--by` gives.
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
 export const USAGE =
-  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force] | admin backups | admin check-files | admin rescan | admin sign-out <email> | admin sign-out --all | admin tell-owners --restored-to <time> [--send]";
+  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force] | admin backups | admin check-files | admin rescan | admin sign-out <email> | admin sign-out --all | admin tell-owners --restored-to <time> [--send] | admin export --as <account id or email> --by <your name> <workspace-id> <path>";
 
 /** Stripe, for `checkout` and `stripe-setup`; null when the server has no STRIPE_SECRET_KEY. */
 export type AdminBilling = { stripe: StripeApi; billing: Billing } | null;
 /** What the backup commands read: the attachments' folder, and the write-ahead log's limit. */
 export type AdminBackups = { files: DiskFiles | null; walLimitBytes: number };
+/** For `export`: whether this server checks files for malware, and what stops it partway, leaving nothing behind. */
+export type AdminExports = { scanned: boolean; signal?: AbortSignal };
 
 export async function runAdmin(
   argv: string[],
@@ -77,6 +83,7 @@ export async function runAdmin(
   billing: AdminBilling = null,
   backups: AdminBackups = { files: null, walLimitBytes: DEFAULT_WAL_ALERT_GB * 1024 ** 3 },
   tell: TellOptions = { transport: null, restoreOnly: false },
+  exporting: AdminExports = { scanned: false },
 ): Promise<number> {
   const [command, ...rest] = argv;
   if (command === "tell-owners") return tellOwners(rest, pool, print, tell, USAGE);
@@ -108,6 +115,18 @@ export async function runAdmin(
     for (const u of check.unused) print(`unused:  ${u.workspaceId ?? `folder ${u.folder}, no workspace named`} ${u.hash}`);
     print(`${check.missing.length} missing, ${check.unused.length} unused`);
     return check.missing.length === 0 ? 0 : 1;
+  }
+  if (command === "export" && rest.length === 6 && rest[0] === "--as" && rest[2] === "--by") {
+    const operator = rest[3]!.trim();
+    if (operator === "" || operator.length > 200) {
+      print("--by needs your name, of 1 to 200 characters");
+      return 2;
+    }
+    if (backups.files === null) {
+      print("no attachments folder: set ATTACHMENTS_DIR");
+      return 1;
+    }
+    return exportAs(pool, [rest[1]!, rest[4]!, rest[5]!], print, { files: backups.files, operator, ...exporting });
   }
   if (command === "invite") {
     const options: { days?: number; maxUses?: number; role?: Role } = {};

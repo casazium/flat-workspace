@@ -1,5 +1,9 @@
 import { testDatabase } from "@workspace/db/testing";
-import { afterAll, describe, expect, it } from "vitest";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterAll, describe, expect, it, onTestFinished } from "vitest";
+import { DiskFiles } from "../attachments/files.ts";
 import { startRedemption } from "../accounts.ts";
 import { createInvite, ensureWorkspace, revokeInvite } from "../invites.ts";
 import { runAdmin, USAGE } from "./admin.ts";
@@ -205,3 +209,51 @@ describe("edge cases, admin rescan (M7 PR 6c)", () => {
     expect((await run("rescan")).lines[0]).toMatch(/^1 file marked/);
   });
 });
+
+describe("positive, admin export (decision 0120)", () => {
+  it("writes the export a person would get, given their address, and says whose it is", async () => {
+    const { lines, code, out } = await exporting(["--as", "admin-export@example.test", "--by", " Olga Ops ", "w_admin_export"]);
+    expect(code).toBe(0);
+    expect(lines[0]).toContain("their Private pages only");
+    expect(lines[1]).toContain("Recorded as made by Olga Ops.");
+    expect((await stat(out)).mode & 0o777).toBe(0o600);
+    expect((await pool.query("SELECT operator FROM app.export_job WHERE workspace_id = 'w_admin_export'")).rows).toEqual([{ operator: "Olga Ops" }]);
+  });
+});
+
+describe("negative, admin export (decision 0120)", () => {
+  it("prints the usage without --as or with too little, and says when there is no attachments folder", async () => {
+    for (const argv of [["export"], ["export", "a@b.test", "w_x", "/tmp/x.zip"], ["export", "--as", "a@b.test", "w_x"], ["export", "--as", "a@b.test", "w_x", "/tmp/x.zip"], ["export", "--as", "a@b.test", "--by", "O", "w_x", "/tmp/x.zip", "more"]]) {
+      expect(await run(...argv)).toEqual({ code: 2, lines: [USAGE] });
+    }
+    expect(await run("export", "--as", "a@b.test", "--by", "O", "w_x", "/tmp/x.zip")).toEqual({ code: 1, lines: ["no attachments folder: set ATTACHMENTS_DIR"] });
+    for (const by of ["  ", "x".repeat(201)]) {
+      const { code, lines } = await exporting(["--as", `admin-by-${by.length}@example.test`, "--by", by, "w_admin_export"]);
+      expect([code, lines]).toEqual([2, ["--by needs your name, of 1 to 200 characters"]]);
+    }
+  });
+});
+
+describe("edge cases, admin export (decision 0120)", () => {
+  it("writes and records nothing for someone removed from the workspace", async () => {
+    const before = (await pool.query("SELECT 1 FROM app.export_job")).rowCount;
+    const { lines, code, out } = await exporting(["--as", "admin-export-gone@example.test", "--by", "Olga", "w_admin_export"], true);
+    expect([code, lines]).toEqual([1, ["admin-export-gone@example.test isn't in w_admin_export"]]);
+    await expect(stat(out)).rejects.toThrow("ENOENT");
+    expect((await pool.query("SELECT 1 FROM app.export_job")).rowCount).toBe(before);
+  });
+});
+
+/** Runs `admin export` for a member made for it, into a folder of its own. */
+async function exporting(args: string[], removed = false): Promise<{ code: number; lines: string[]; out: string }> {
+  await ensureWorkspace(pool, "w_admin_export", "Exported");
+  const email = await signedIn(0, args[1]);
+  await pool.query(`INSERT INTO app.workspace_member (workspace_id, user_id, role, removed_at) SELECT 'w_admin_export', id, 'member', $2 FROM auth."user" WHERE email = $1`, [email, removed ? new Date() : null]);
+  const root = await mkdtemp(join(tmpdir(), "fw-admin-export-"));
+  onTestFinished(() => rm(root, { recursive: true, force: true }));
+  const out = join(root, "out.zip");
+  const lines: string[] = [];
+  const none = undefined;
+  const code = await runAdmin(["export", ...args, out], pool, "https://staging.example.test", (l) => lines.push(l), none, none, { files: new DiskFiles(join(root, "attachments")), walLimitBytes: 1 }, none, { scanned: false });
+  return { code, lines, out };
+}

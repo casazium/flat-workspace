@@ -409,8 +409,9 @@ describe("negative", () => {
     // They keep records of their own for every file, rows included, and none of the first member's.
     const after = await loadEarlier(pool, w.id, "Export", w.other.userId);
     expect(Object.keys(after.items).sort()).toEqual(expect.arrayContaining(["Notes/people.csv", "Notes/plan.md", "Welcome.md"]));
-    expect(JSON.stringify(after.rows)).toMatch(/Zed/);
-    expect(JSON.stringify(after.rows)).not.toMatch(/Grace|Linus|Ada/);
+    // Titles and cells, not ids: a random id can spell anyone's name.
+    const rows = Object.values(after.rows).flat().map((r) => ({ title: r.title, cells: Object.values(r.cells) }));
+    expect(rows).toEqual([{ title: "Zed", cells: [1] }]);
     // So their next import of it is a re-import, and makes no second copy of anything.
     const pages = async () => (await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM app.page WHERE workspace_id = $1 AND scope = 'workspace'", [w.id])).rows[0]!.n;
     const made = await pages();
