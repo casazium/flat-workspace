@@ -117,7 +117,8 @@ export function report(fileCount: number, violations: Violation[]): RunResult {
     err: [
       `boundaries: ${violations.length} violation(s):`,
       ...violations.map((v) => `  ${v.file}:${v.line}  ${v.specifier}  (${v.why})`),
-      "The rule is in CLAUDE.md: the document format is ours, not the editor's.",
+      // Only the editor's rules are CLAUDE.md's; the others say what to do beside each finding.
+      ...(violations.some((v) => v.rule.startsWith("editor")) ? ["The rule is in CLAUDE.md: the document format is ours, not the editor's."] : []),
     ],
   };
 }

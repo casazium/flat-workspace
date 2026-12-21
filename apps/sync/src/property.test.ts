@@ -84,7 +84,8 @@ describe("gate property test", () => {
         expect(alone!.ok, `"${name}" was accepted`).toBe(0);
       }
       expect(OP_NAMES).toEqual(expect.arrayContaining(attacks));
-    }, 120_000);
+      // As for the 2,000 edits above, which take as long: CI has needed 57 to 122 s.
+    }, 300_000);
   });
 
   describe("edge cases", () => {

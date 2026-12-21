@@ -108,7 +108,9 @@ jobs:
           pnpm --filter @workspace/db migrate
           docker compose -f spikes/row-sync/docker-compose.yml up -d --wait powersync-app
       # The formula package runs in its own job below.
-      - run: pnpm exec turbo run test --filter='!@workspace/formula' ${{ steps.plan.outputs.force }} --summarize
+      # Two suites at a time: each already uses every core, and when the lockfile changes and all of them run, turbo's
+      # ten at once made tests that take half a second run past their 20.
+      - run: pnpm exec turbo run test --filter='!@workspace/formula' ${{ steps.plan.outputs.force }} --concurrency=2 --summarize
       - name: Report what ran
         if: always()
         run: |
