@@ -17,3 +17,6 @@ export { cellText, folderDatabases, MIN_FOLDER_ROWS } from "./folders.ts";
 export { agentTarget, newBlockId, readAgentMarkdown, type AgentLookup, type AgentRead } from "./agent.ts";
 // Our own whole-workspace export, read back (docs/design/workspace-export.md).
 export * from "./ours/index.ts";
+// Our format's fidelity: two exports compared construct by construct, and scored as every format is.
+export { compareExports, type CompareOptions } from "./fidelity/ours.ts";
+export { constructScores, formatScore } from "./fidelity/scores.ts";

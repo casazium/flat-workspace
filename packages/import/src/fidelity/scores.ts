@@ -7,7 +7,9 @@ import type { Outcome, ReportItem } from "../types.ts";
  */
 
 const VALUE: Record<Outcome, number> = { exact: 1, approximate: 0.5, skipped: 0, failed: 0 };
-export const weightOf = (construct: string): number => (construct.startsWith("column:") ? 5 : 1);
+/** 1 per block or inline construct, 5 per column type and view, 10 per relation, rollup and formula (our format's). */
+export const weightOf = (construct: string): number =>
+  construct === "relation" || construct === "rollup" || construct === "formula" ? 10 : construct.startsWith("column:") || construct.startsWith("view:") ? 5 : 1;
 
 export const formatOfFile = (file: string): "markdown" | "html" | "csv" | "other" => {
   const ext = extension(file);
@@ -36,7 +38,7 @@ export function constructScores(items: readonly ReportItem[]): ConstructScores {
   return out;
 }
 
-/** Weighted mean over constructs: 1 for blocks and inline constructs, 5 for database columns. */
+/** Weighted mean over constructs, by `weightOf`. */
 export function formatScore(scores: ConstructScores): number {
   let value = 0;
   let weight = 0;

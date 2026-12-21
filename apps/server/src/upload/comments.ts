@@ -23,7 +23,8 @@ const MAX_ANCHOR = 1_024;
 const MAX_QUOTE = 500;
 const MAX_BLOCK_ID = 64;
 
-export type CommentCtx = { db: pg.ClientBase; actor: string; view: AccessView };
+/** `quiet`: nobody is told (an import of an export, decision 0119). */
+export type CommentCtx = { db: pg.ClientBase; actor: string; view: AccessView; quiet?: boolean };
 
 const invalid = (message: string) => new Refusal("invalid", message);
 const notFound = (what: string) => new Refusal("not_found", `${what} not found`);
@@ -145,7 +146,7 @@ async function comment(ctx: CommentCtx, op: Op): Promise<void> {
       actor,
       JSON.stringify(doc),
     ]);
-    await notifyOfComment(ctx, { commentId: op.id, threadId: found.id, pageId: found.page_id, body: doc });
+    if (ctx.quiet !== true) await notifyOfComment(ctx, { commentId: op.id, threadId: found.id, pageId: found.page_id, body: doc });
     return;
   }
   const { rows } = await db.query<{ thread_id: string; page_id: string; author_id: string | null; body: object }>("SELECT thread_id, page_id, author_id, body FROM app.comment WHERE id = $1", [op.id]);
@@ -158,7 +159,7 @@ async function comment(ctx: CommentCtx, op: Op): Promise<void> {
     check(view, actor, { kind: "edit", pageId: row.page_id, authorId: row.author_id ?? "" });
     const doc = body(op.data["body"]);
     await db.query("UPDATE app.comment SET body = $2, edited_at = now() WHERE id = $1", [op.id, JSON.stringify(doc)]);
-    await notifyOfComment(ctx, { commentId: op.id, threadId: row.thread_id, pageId: row.page_id, body: doc, before: row.body });
+    if (ctx.quiet !== true) await notifyOfComment(ctx, { commentId: op.id, threadId: row.thread_id, pageId: row.page_id, body: doc, before: row.body });
     return;
   }
   check(view, actor, { kind: "delete", pageId: row.page_id, authorId: row.author_id ?? "" });

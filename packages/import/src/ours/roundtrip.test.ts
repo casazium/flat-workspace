@@ -119,7 +119,8 @@ describe("positive", () => {
       }),
       { numRuns: RUNS },
     );
-  });
+    // 200 workspaces written, read and written again: seconds alone, more under coverage beside other suites.
+  }, 60_000);
 });
 
 describe("negative", () => {

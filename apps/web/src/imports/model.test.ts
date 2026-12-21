@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JobView, PreviewColumn, PreviewDatabase } from "./client.ts";
-import { bytes, columnOptions, destinationLine, initialChoices, leftLabel, madeLine, needsLook, progressLine, READING_LABELS, reimportLine, sampleAs, sourceKeyOf, startBody, TYPE_LABELS, updatedLine } from "./model.ts";
+import { bytes, columnOptions, destinationLine, exportLines, initialChoices, leftLabel, madeLine, needsLook, progressLine, READING_LABELS, reimportLine, sampleAs, sourceKeyOf, startBody, TYPE_LABELS, updatedLine } from "./model.ts";
 
 /** What the import screen shows (M4 PR 3; decision 0062). */
 
@@ -109,6 +109,12 @@ describe("positive", () => {
 });
 
 describe("positive", () => {
+  it("says what an export from this product left out when it was read, one thing or many (decision 0119)", () => {
+    const e = { workspace: "W", exportedAt: "2026-01-05T23:30:00.000Z", counts: { pages: 1, databases: 0, rows: 0, comments: 0, files: 0, private: 0 }, notes: 1 };
+    expect(exportLines(e)).toEqual(["Export from this product: “W”, exported 5 January 2026.", "It brings 1 page.", "1 thing in it was changed or left out when it was read; the result lists it."]);
+    expect(exportLines({ ...e, notes: 3 }).at(-1)).toBe("3 things in it were changed or left out when it was read; the result lists them.");
+  });
+
   it("sends only what a re-import or a folder lets the member choose (decision 0063)", () => {
     const fresh = database();
     const fixed = database({ id: "d2", fixed: true, columns: [column({ index: 0, name: "Name" }), column({ index: 1, type: "number", written: "number" }), column({ index: 2, name: "Note" })] });
@@ -160,6 +166,17 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("counts an empty export's pages, and several Private pages, in English and in UTC", () => {
+    const e = { workspace: "", exportedAt: "2026-12-31T23:59:59.000Z", counts: { pages: 0, databases: 1, rows: 1, comments: 1, files: 1, private: 2 }, notes: 0 };
+    expect(exportLines(e)).toEqual([
+      "Export from this product: “”, exported 31 December 2026.",
+      "It brings 0 pages, 1 database with 1 row, 1 comment, 1 file.",
+      "2 pages were in the Private section of whoever exported it, so they go into yours.",
+      "Comments are added by you, each starting with who wrote it and when. Nobody is notified.",
+    ]);
+    expect(exportLines({ ...e, counts: { ...e.counts, rows: 1_200, pages: 12_000 } })[1]).toBe("It brings 12,000 pages, 1 database with 1,200 rows, 1 comment, 1 file.");
+  });
+
   it("names an export of no files, of generic names only, and of mixed folders", () => {
     expect(sourceKeyOf([])).toBe("");
     expect(sourceKeyOf(["index.md", "README.md"])).toBe("Import");

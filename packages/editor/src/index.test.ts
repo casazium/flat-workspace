@@ -17,6 +17,8 @@ describe("package entry point", () => {
           "MAX_DEPTH",
           "MAX_LIST_START",
           "MENTION_KINDS",
+          "anchorsAt",
+          "rangesOf",
           "checkDepth",
           "checkNodeLocal",
           "checkTableWidths",

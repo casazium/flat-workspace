@@ -211,6 +211,12 @@ Acme/
   - Comment anchors are encoded again against the new document from their offsets.
 - **Writing:** the import writes database operations the way template copies do (`templates/copy.ts`), and comments through the comment path, all as the importer, with notifications off.
 - **Destination:** a page, the top level or the importer's Private section, as for any import. **Pages marked `private: true` always go into the importer's Private section**, whatever the destination, so a Private page never lands where the whole workspace can see it. The import screen shows "Export from this product" with counts.
+- **As built** ([decision 0119](../decisions/0119-importing-a-workspace-export.md)):
+  - Comments start with a line naming their author and when, in UTC.
+  - A thread on a page as a whole goes on its first block, since our threads are always on a block.
+  - Threads and comments get ids in the order they were written, as one transaction gives them all one time.
+  - A property the export had deleted is made, then deleted last. A formula an admin had turned off stays off.
+  - A relation that would link Private and workspace pages is left out (decision 0117).
 
 ### Fidelity
 

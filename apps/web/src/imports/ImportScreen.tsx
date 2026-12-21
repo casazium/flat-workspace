@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type DragEvent } from "react";
 import { GroupView } from "../check/GroupView.tsx";
 import { groupsOf, headline, ignoredLine } from "../check/model.ts";
 import { ImportError, OPEN_STATES, uploadFiles, type Destination, type Imports, type JobView, type Left, type PreviewDatabase, type StartBody, type StartChoices } from "./client.ts";
-import { bytes, columnOptions, destinationLine, initialChoices, leftLabel, madeLine, needsLook, progressLine, reimportLine, sampleAs, sourceKeyOf, startBody, TYPE_LABELS, updatedLine } from "./model.ts";
+import { bytes, columnOptions, destinationLine, exportLines, initialChoices, leftLabel, madeLine, needsLook, progressLine, reimportLine, sampleAs, sourceKeyOf, startBody, TYPE_LABELS, updatedLine } from "./model.ts";
 
 /**
  * The import screen (M4 PR 3; docs/design/m4-import.md, "Scope"; decision 0062). A member drops an export, chooses
@@ -409,6 +409,13 @@ function Preview({ job, onStart }: { job: JobView; onStart: (choices: StartBody,
   const reimport = preview.reimport;
   return (
     <>
+      {preview.export === undefined ? null : (
+        <section aria-label="Export from this product" data-testid="export-summary">
+          {exportLines(preview.export).map((line) => (
+            <p key={line}>{line}</p>
+          ))}
+        </section>
+      )}
       {reimport === undefined ? null : (
         <section aria-label="Imported before">
           <p data-testid="reimport-line">{reimportLine(reimport)}</p>

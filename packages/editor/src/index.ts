@@ -5,3 +5,4 @@ export { BODY, decodeDoc, docToYDoc, emptyDoc, encodeDoc, jsonToYDoc, measureYjs
 export { replaceBody, type PairBy } from "./replace.ts";
 export { commentFromText, commentLength, commentMentions, commentSchema, commentText, commentToText, MAX_COMMENT_CHARS, MAX_COMMENT_PARAGRAPHS, parseComment, type DraftMention } from "./comment.ts";
 export { diffVersion, type BlockChange, type BlockMark, type VersionDiff } from "./diff.ts";
+export { anchorsAt, rangesOf, type BlockRange, type EncodedAnchor } from "./anchors.ts";

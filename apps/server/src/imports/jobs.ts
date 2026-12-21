@@ -1,9 +1,10 @@
 import type { Role } from "@workspace/access";
 import { loadPageAccess } from "@workspace/db/access";
-import { checkReport, folderDatabases, LIMITS, readingsFor, type CheckReport, type ImportBundle, type ImportDatabase, type ImportReport, type ReadingKey } from "@workspace/import";
+import { checkReport, folderDatabases, LIMITS, readingsFor, type CheckReport, type ImportBundle, type ImportDatabase, type ImportReport, type ReadingKey, type ReadWorkspace } from "@workspace/import";
 import { randomBytes } from "node:crypto";
 import type pg from "pg";
 import { storageQuota } from "../plans/plans.ts";
+import type { OursChoices } from "./ours.ts";
 import { databaseRefusal, defaultChoice, NO_EARLIER, type Choices, type ColumnChoice, type DatabaseChoice, type Earlier, type Left, type Made } from "./plan.ts";
 
 /**
@@ -72,6 +73,16 @@ export type Preview = {
   ignored: { path: string; why: string }[];
   /** Set when the export was imported before. */
   reimport?: Reimport;
+  /** Set when the upload is a whole-workspace export from this product (decision 0119). */
+  export?: ExportSummary;
+};
+/** What an export holds, as the import screen shows it before it starts. */
+export type ExportSummary = {
+  workspace: string;
+  exportedAt: string;
+  counts: { pages: number; databases: number; rows: number; comments: number; files: number; private: number };
+  /** What the reader left out or changed, for the result. */
+  notes: number;
 };
 export type Result = {
   counts: { pages: number; databases: number; rows: number; attachments: number };
@@ -393,6 +404,21 @@ export async function destinationOf(pool: pg.Pool, job: Job, userId: string): Pr
         )
       : await pool.query<{ key: string | null }>(`SELECT max(sort_key COLLATE "C") AS key FROM app.page WHERE parent_id = $1`, [job.parentId]);
   return { workspaceId: job.workspaceId, parentId: job.parentId, scope, afterKey: last.rows[0]?.key ?? null };
+}
+
+/**
+ * What an export's import plans against, read once when it starts (decision 0119): which of the export's people the
+ * workspace has, who keep their mentions and person cells, and the last of the importer's own Private pages, which
+ * Private pages from the export go after.
+ */
+export async function oursChoices(pool: pg.Pool, job: Job, userId: string, read: ReadWorkspace): Promise<OursChoices> {
+  const ids = read.manifest.people.map((p) => p.id);
+  const members = ids.length === 0 ? [] : (await pool.query<{ user_id: string }>("SELECT user_id FROM app.workspace_member WHERE workspace_id = $1 AND user_id = ANY($2) AND removed_at IS NULL ORDER BY user_id", [job.workspaceId, ids])).rows.map((r) => r.user_id);
+  const last = await pool.query<{ key: string | null }>(
+    `SELECT max(sort_key COLLATE "C") AS key FROM app.page WHERE workspace_id = $1 AND parent_id IS NULL AND scope = 'private' AND owner_id = $2`,
+    [job.workspaceId, userId],
+  );
+  return { people: members, privateAfterKey: last.rows[0]?.key ?? null };
 }
 
 /** A job as the app shows it: never the raw files' contents, only their names and progress. */
