@@ -83,13 +83,17 @@ export const notificationMail = (email: string): Array<{ subject: string; text: 
 export async function signInWithCode(page: Page, email: string): Promise<void> {
   const before = codesSent(email);
   // Under load, WebKit can take the click before React has the typed address, and the form then asks for one. So the
-  // step is retried until the code field shows; a second code does no harm, since the newest is the one read.
+  // step is retried until the code field shows; a second code does no harm, since the newest is the one read. A slow
+  // answer can bring the code field after a try has given up, and the address field is gone by then: it's looked for first.
+  const code = page.getByLabel("Sign-in code");
   await expect(async () => {
-    await page.getByLabel("Email").fill(email, { timeout: 2_000 });
-    await page.getByRole("button", { name: "Send code" }).click({ timeout: 2_000 });
-    await expect(page.getByLabel("Sign-in code")).toBeVisible({ timeout: 2_000 });
+    if (!(await code.isVisible())) {
+      await page.getByLabel("Email").fill(email, { timeout: 2_000 });
+      await page.getByRole("button", { name: "Send code" }).click({ timeout: 2_000 });
+    }
+    await expect(code).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 30_000 });
-  await page.getByLabel("Sign-in code").fill(await codeFor(email, before));
+  await code.fill(await codeFor(email, before));
   await page.getByRole("button", { name: "Sign in" }).click();
 }
 
