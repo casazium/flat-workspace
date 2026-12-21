@@ -220,14 +220,15 @@ describe("negative, secrets and what pages reach", () => {
     await ws.property(open, { id: "pr_items", name: "Items", type: "relation", targetDatabaseId: seen });
     await ws.property(open, { id: "pr_total", name: "Total", type: "rollup", relationPropertyId: "pr_items", targetPropertyId: "pr_price", aggregate: "sum" }, "a1");
     const order = await ws.row(open, "KEEP order");
-    const [one, gone] = [await ws.row(seen, "KEEP item", { pr_price: 40 }), await ws.row(seen, "SECRET item", { pr_price: 7000 }, { trashed: true })];
+    const [one, gone] = [await ws.row(seen, "KEEP item", { pr_price: 40_123_457 }), await ws.row(seen, "SECRET item", { pr_price: 70_000_891 }, { trashed: true })];
     await ws.edge(open, "pr_items", order, one);
     await ws.edge(open, "pr_items", order, gone);
     const { all, found } = await archive(ws, ann, "workspace");
     const csv = new TextDecoder().decode([...found].find(([p]) => /orders\/.*\.csv$/.test(p))![1]);
     expect(csv).toContain("KEEP order");
-    expect(csv).toContain("40");
-    for (const no of ["SECRET", "7040", "7000", gone]) expect(all).not.toContain(no);
+    // Long enough that no id or hash holds one by chance.
+    expect(csv).toContain("40123457");
+    for (const no of ["SECRET", "110124348", "70000891", gone]) expect(all).not.toContain(no);
   });
 
   it("holds no file of a page the person can't open, though a page they can open shows it", async () => {
