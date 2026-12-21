@@ -52,8 +52,14 @@ export function Root({ where, history: h, services: s, links: l = links }: { whe
   }, []);
   // Replacing, after an invite, drops the invite's secret from the tab's history.
   const navigate = (path: string, { replace = false } = {}) => {
+    const from = where.pathname;
     if (replace) h.replaceState(null, "", path);
-    else h.pushState(null, "", path);
+    else {
+      h.pushState(null, "", path);
+      // What opens is read from its top, wherever the last one was scrolled to, as a loaded page is. A place on the page
+      // already open is left to the page, which brings it into view. Back and forward are left to the browser.
+      if (!path.includes("#") || where.pathname !== from) scrollTo(0, 0);
+    }
     setVersion((v) => v + 1);
   };
   return <App path={where.pathname} search={where.search} hash={where.hash} navigate={navigate} services={s} links={l} />;

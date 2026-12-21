@@ -179,10 +179,19 @@ const unsentPagesOf = (local: LocalServices | undefined, userId: string): string
 /** What signing out would delete. `changes` is null when some wait but, with nothing opened, can't be counted. */
 type Unsent = { changes: number | null; pages: string[] };
 
+/** The trash as it opens, before its pages are read. */
+const UNREAD: TrashedPage[] = [];
+
+/** For what a button near the end of the page list opens below itself: in view, not past the list's edge.
+ * Braces: an effect's or a ref's value is its cleanup, and newer browsers' scrollIntoView returns a promise. */
+const intoView = (el: Element | null): void => {
+  el?.scrollIntoView?.({ block: "nearest" });
+};
+
 function SignOutQuestion({ unsent, stay, signOut }: { unsent: Unsent; stay: () => void; signOut: () => void }) {
   const count = unsent.changes === null ? null : unsent.changes + unsent.pages.length;
   return (
-    <div className="confirm" role="alertdialog" aria-label="Sign out with unsaved changes">
+    <div className="confirm" role="alertdialog" aria-label="Sign out with unsaved changes" ref={intoView}>
       <p>
         {count === null ? "Changes on this device haven't" : count === 1 ? "1 change on this device hasn't" : `${count} changes on this device haven't`} reached the server yet. Signing out deletes {count === 1 ? "it" : "them"}.
       </p>
@@ -815,9 +824,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setLoad({ ...load, me: { ...load.me, workspace: { id: to.id, name: to.name } }, role: to.role });
     navigate("/");
   };
+  // Brought into view as it opens and again once its pages are read, but not as they change later.
+  const trashList = useRef<HTMLUListElement>(null);
+  const trashShows = trash === null ? "nothing" : trash === UNREAD ? "reading" : "pages";
+  useEffect(() => intoView(trashList.current), [trashShows]);
   const showTrash = () => {
     setError(null);
-    setTrash(trash === null ? [] : null);
+    setTrash(trash === null ? UNREAD : null);
   };
   const restore = (id: string) => act(async () => void (await rows?.writes.restore(id)));
   const dismiss = (id: string) => act(async () => void (await rows?.dismiss(id)));
@@ -1439,7 +1452,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           </section>
         )}
         {trash === null ? null : (
-          <ul className="trash" aria-label="Trash">
+          <ul className="trash" aria-label="Trash" ref={trashList}>
             {trash.length === 0 ? <li>The trash is empty.</li> : null}
             {trash.map((page) => (
               <li key={page.id}>

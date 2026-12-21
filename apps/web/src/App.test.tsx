@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { App, type Services } from "./App.tsx";
 import type { LinkServices } from "./links/LinkPage.tsx";
 import { lazyServices, mount, registerShell, Root } from "./main.tsx";
@@ -10,7 +10,20 @@ import { ACCOUNT, fakeConnector, fakeWorld, page } from "./workspace/testing.ts"
 afterEach(() => {
   cleanup();
   document.body.innerHTML = "";
+  vi.restoreAllMocks();
 });
+/** The app at `path`, and how the window was scrolled as it moved: `go` follows links as the app's own do. */
+function scrolling(path: string, hash = "") {
+  const scrolled: unknown[][] = [];
+  vi.spyOn(window, "scrollTo").mockImplementation(((...to: unknown[]) => void scrolled.push(to)) as typeof window.scrollTo);
+  const where = { pathname: path, search: "", hash } as { pathname: string; search: string; hash: string };
+  const to = (_: unknown, __: string, url: string) => {
+    const next = new URL(url, "http://localhost");
+    [where.pathname, where.search, where.hash] = [next.pathname, next.search, next.hash];
+  };
+  const h = { pushState: to, replaceState: to } as unknown as History;
+  return { scrolled, where, h };
+}
 const services = (): (() => Services) => {
   const { api, rows } = fakeWorld([page({ id: "p_1", title: "One" })]);
   return () => ({ api, connect: fakeConnector().connect, rows });
@@ -72,6 +85,20 @@ describe("positive", () => {
     fireEvent.click(await screen.findByRole("link", { name: "One" }));
     expect(pushed).toEqual(["/p/p_1"]);
     expect(((await screen.findByLabelText("Page title")) as HTMLInputElement).value).toBe("One");
+  });
+
+  it("opens a page and a screen at the top, wherever the last one was scrolled to (decision 0123)", async () => {
+    const { scrolled, where, h } = scrolling("/");
+    render(<Root where={where as Location} history={h} services={services()} />);
+    fireEvent.click(await screen.findByRole("link", { name: "One" }));
+    await screen.findByLabelText("Page title");
+    expect(scrolled).toEqual([[0, 0]]);
+    fireEvent.click(screen.getByRole("link", { name: "Inbox" }));
+    await screen.findByRole("heading", { name: "Inbox" });
+    expect(scrolled).toEqual([[0, 0], [0, 0]]);
+    // Pressed again on its own screen, which may be scrolled down: back to its top.
+    fireEvent.click(screen.getByRole("link", { name: "Inbox" }));
+    expect(scrolled).toHaveLength(3);
   });
 });
 
@@ -178,6 +205,37 @@ describe("edge cases", () => {
     expect(await screen.findByRole("link", { name: "One" })).toBeTruthy();
     expect(calls).toEqual(["replace /"]);
     expect(local.lastWorkspace("u_1")).toBe("w_1");
+  });
+
+  it("scrolls nothing on back and forward, which the browser restores, or when an invite's address is replaced", async () => {
+    const { scrolled, where, h } = scrolling("/invite", "#SECRET");
+    render(<Root where={where as Location} history={h} services={services()} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Join" }));
+    await screen.findByRole("link", { name: "One" });
+    where.pathname = "/inbox";
+    await act(async () => void dispatchEvent(new PopStateEvent("popstate")));
+    await screen.findByRole("heading", { name: "Inbox" });
+    expect(scrolled).toEqual([]);
+  });
+
+  it("starts another page at its top even for a place on it, and leaves a place on the open page to the page", () => {
+    const { scrolled, where, h } = scrolling("/p/p_2");
+    let navigate: (path: string) => void = () => {};
+    const s = services();
+    const connect = fakeConnector().connect;
+    const { api, rows } = s();
+    // The app's own way of moving, caught as a notification's link would call it.
+    const Probe = () => {
+      const root = Root({ where: where as Location, history: h, services: () => ({ api, connect, rows }) });
+      navigate = root.props.navigate;
+      return null;
+    };
+    render(<Probe />);
+    act(() => navigate("/p/p_1#b-1"));
+    expect(scrolled).toEqual([[0, 0]]);
+    act(() => navigate("/p/p_1#b-2"));
+    expect(scrolled).toHaveLength(1);
+    expect(where.hash).toBe("#b-2");
   });
 
   it("registers the offline shell only in a built app with service workers", async () => {
