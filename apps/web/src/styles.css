@@ -92,10 +92,11 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .sidebar .private .hint { margin: 0; font-size: 12px; color: var(--muted); }
 /* The app on this device (M1b PR 1). */
 /* What was just moved to the trash, with Undo. Over the page list on a phone, and over a new version's notice. */
-.trashed-notice { position: fixed; left: 50%; bottom: 24px; z-index: 46; transform: translateX(-50%); box-sizing: border-box; max-width: min(480px, calc(100vw - 32px)); display: flex; align-items: center; gap: 16px; padding: 10px 16px; font-size: 14px; background: var(--ink); color: var(--paper); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); }
+.trashed-status { position: fixed; left: 50%; bottom: 24px; z-index: 46; transform: translateX(-50%); }
+.trashed-notice { box-sizing: border-box; width: max-content; max-width: min(480px, calc(100vw - 32px)); display: flex; align-items: center; gap: 16px; padding: 10px 16px; font-size: 14px; background: var(--ink); color: var(--paper); border-radius: 8px; box-shadow: 0 6px 24px rgb(0 0 0 / 0.25); }
 .trashed-notice .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.trashed-notice .link { color: inherit; font-weight: 600; text-decoration: underline; }
-.trashed-notice .link[aria-label] { text-decoration: none; }
+.trashed-notice button.link, .trashed-notice button.link:hover { color: inherit; font-weight: 600; text-decoration: underline; }
+.trashed-notice button.link[aria-label] { text-decoration: none; }
 .update-notice { position: fixed; right: 16px; bottom: 16px; z-index: 20; max-width: min(420px, calc(100vw - 32px)); box-sizing: border-box; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 6px; background: var(--paper); font-size: 14px; }
 .install-steps { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; font-size: 13px; }
 .install-steps p { margin: 0 0 6px; }
@@ -468,6 +469,8 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
 .history .versions button[aria-busy="true"] { opacity: 0.6; }
 .history .kind, .history .authors { color: var(--muted); font-size: 12px; }
 .page-text { min-width: 0; }
+/* The page's text, typed before the page has opened: as it will look there. */
+.early-text { display: block; box-sizing: border-box; width: 100%; margin: 1em 0; padding: 0; border: 0; outline: none; background: transparent; color: inherit; font: inherit; line-height: 1.6; resize: none; field-sizing: content; }
 .version-bar { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between; border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px; margin-bottom: 12px; font-size: 14px; }
 .version-bar p { margin: 0; flex: 1 1 240px; }
 .version-title { color: var(--muted); font-size: 14px; }
@@ -555,6 +558,7 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
   .drawer-button .news { position: absolute; top: -5px; right: -8px; width: 9px; height: 9px; border-radius: 50%; background: var(--warn); border: 2px solid var(--paper); }
   /* Room on the left for the blocks' drag handles, which sit just outside the text. */
   .page-view .editor { margin-left: 22px; }
+  .early-text { width: calc(100% - 22px); margin-left: 22px; }
   .page-view > header { align-items: center; gap: 0 12px; }
   /* min-width 0: an input is otherwise as wide as 20 of its characters, which in a wide font is wider than a phone. */
   .page-view > header .title { flex: 1 0 100%; min-width: 0; width: 100%; font-size: 26px; }
@@ -569,8 +573,8 @@ form input { font: inherit; font-weight: 400; padding: 8px 10px; border: 1px sol
   .sheet[hidden] { display: none; }
   .sheet > .comments, .sheet > .history { position: static; max-height: none; overflow: visible; }
   .sheet-close { float: right; margin-left: 16px; }
-  .trashed-notice { width: max-content; bottom: max(16px, env(safe-area-inset-bottom)); }
-  .notice-up .trashed-notice { bottom: 136px; }
+  .trashed-status { bottom: max(16px, env(safe-area-inset-bottom)); }
+  .notice-up .trashed-status { bottom: 136px; }
   .update-notice { left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: none; z-index: 45; }
   /* The notice is over everything: what scrolls under it can be scrolled past it. */
   .notice-up .sidebar.drawer, .notice-up .sheet, .notice-up .share-dialog, .notice-up .move-dialog, .notice-up .template-picker.dialog, .notice-up .property-menu, .notice-up .main { padding-bottom: 120px; }

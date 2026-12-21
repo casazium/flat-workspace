@@ -23,6 +23,7 @@ import { ChatPanel } from "../ai/ChatPanel.tsx";
 import { InlineAssist } from "../ai/InlineAssist.tsx";
 import { Members } from "./Members.tsx";
 import { SlackConnection, type SlackOutcome } from "./SlackConnection.tsx";
+import { EarlyText } from "./EarlyText.tsx";
 import { landingPage, without } from "./landing.ts";
 import { MoveDialog } from "./MoveDialog.tsx";
 import { ShareDialog } from "./ShareDialog.tsx";
@@ -823,6 +824,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // again. Private or not, it belongs to the workspace it was in.
   const [trashed, setTrashed] = useState<{ id: string; title: string; from: string | null } | null>(null);
   useEffect(() => setTrashed(null), [workspaceId]);
+  // When this person last moved a page to the trash. The page that opens next has the same button in the same place, and the
+  // second press of a double-click mustn't take that page too.
+  const trashedAt = useRef(-Infinity);
+  // Words typed for pages that haven't opened yet, by page.
+  const earlyTexts = useRef(new Map<string, string>());
   const undoTrash = () => {
     if (trashed === null) return;
     const { id, from } = trashed;
@@ -860,7 +866,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setError(null);
     setTrash(trash === null ? UNREAD : null);
   };
-  const restore = (id: string) => act(async () => void (await rows?.writes.restore(id)));
+  const restore = (id: string) =>
+    act(async () => {
+      await rows?.writes.restore(id);
+      setTrashed((t) => (t?.id === id ? null : t));
+    });
   const dismiss = (id: string) => act(async () => void (await rows?.dismiss(id)));
   const unsentTitle = (id: string) => [...pages, ...privatePages].find((p) => p.id === id)?.title.trim() || "a page";
   // Search (M1b PR 2): open with its button, or Ctrl+K or Cmd+K anywhere, the editor included. The rows of databases are
@@ -949,7 +959,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       landed.current = false;
       return;
     }
-    if (landed.current || narrow || starting || picking || userId === null || workspaceId === null || local?.recent === undefined) return;
+    // A phone turned on its side is still on its page list.
+    if (narrow) landed.current = true;
+    if (landed.current || starting || picking || userId === null || workspaceId === null || local?.recent === undefined) return;
     const gone = trashed?.id ?? null;
     const to = landingPage(local.recent(userId, workspaceId), without(pages, gone), without(privatePages, gone), synced);
     if (to === null) return;
@@ -1698,6 +1710,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             writer={canEdit(open.id)}
             creating={creating.has(open.id)}
             made={justMade}
+            earlyTexts={earlyTexts.current}
             private={open === openPrivate}
             target={targetOf(hash)}
             openPage={(id) => navigate(pagePath(id))}
@@ -1786,7 +1799,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               : {})}
             onRename={(title) => act(async () => void (await rows?.writes.rename(open.id, title)))()}
             onTrash={act(async () => {
+              if (performance.now() - trashedAt.current < DOUBLE_PRESS_MS) return;
               await rows?.writes.trash(open.id);
+              trashedAt.current = performance.now();
               setTrashed({ id: open.id, title: pageTitle(open), from: pagePath(open.id) });
               // A row's place is its database.
               navigate(open.kind === "row" && openRow !== null && openRow !== undefined ? pagePath(openRow.parentId) : "/");
@@ -1848,7 +1863,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           />
         ) : null}
       </main>
-      {trashed === null ? null : <TrashedNotice key={trashed.id} title={trashed.title} onUndo={undoTrash} onClose={() => setTrashed(null)} />}
+      {/* Always here: a screen reader reads out what is put in it, not a part of the page that arrives with its words. */}
+      <div className="trashed-status" aria-live="polite">
+        {trashed === null ? null : <TrashedNotice key={trashed.id} title={trashed.title} onUndo={undoTrash} onClose={() => setTrashed(null)} />}
+      </div>
       {(chatOpen || chatKept) && !guest ? (
         <ChatPanel
           key={load.me.workspace.id}
@@ -1946,6 +1964,9 @@ function PageList({
   );
 }
 
+/** As long as a slow double-click takes. */
+const DOUBLE_PRESS_MS = 700;
+
 /** `creating`: the page was made on this device and the server doesn't have it yet, so its body can't open. */
 type PageViewProps = {
   page: Page;
@@ -1955,6 +1976,8 @@ type PageViewProps = {
   creating: boolean;
   /** The page just made here, which takes the keyboard for its name as it opens; emptied once it has. */
   made: { current: string | null };
+  /** What was typed for pages not open yet, by page. */
+  earlyTexts: Map<string, string>;
   /** In the reader's Private section. */
   private: boolean;
   openPage: (id: string) => void;
@@ -2001,7 +2024,7 @@ type PageAi = {
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
 type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
-function PageView({ page, connect, refs, writer, creating, made, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet, ai }: PageViewProps) {
+function PageView({ page, connect, refs, writer, creating, made, earlyTexts, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet, ai }: PageViewProps) {
   // The history panel, and the version shown in the page's place.
   const [inHistory, setInHistory] = useState(false);
   const [version, setVersion] = useState<VersionBody | null>(null);
@@ -2096,30 +2119,28 @@ function PageView({ page, connect, refs, writer, creating, made, private: mine, 
   useEffect(() => {
     if (made.current !== page.id) return;
     made.current = null;
-    titleField.current?.focus();
+    // Unless something being typed in took the keyboard meanwhile, such as search.
+    if (document.activeElement?.matches("input, textarea, [contenteditable='true']") !== true) titleField.current?.focus();
   }, []);
-  // Enter in the title goes on to the page's text: at once, or when it opens, if the keyboard is still free by then.
-  const intoText = useRef(false);
+  // Enter in the title goes on to the page's text. Until that has opened, `EarlyText` takes what is typed.
+  const [early, setEarly] = useState<"none" | "kept" | "typing">(earlyTexts.has(page.id) ? "kept" : "none");
   const startText = (at: NonNullable<typeof editor>) => {
     at.commands.focus("start", { scrollIntoView: false });
     // The command waits for the next frame, and a letter typed before it would go in the title.
     at.view.focus();
   };
-  useEffect(() => {
-    if (editor === null || !intoText.current) return;
-    intoText.current = false;
-    if (document.activeElement === null || document.activeElement === document.body) startText(editor);
-  }, [editor]);
   const onKey = (e: KeyboardEvent<HTMLInputElement>) => {
     // The Enter that picks a word being composed (Japanese, Chinese, Korean) isn't the title's.
-    if (e.nativeEvent.isComposing) return;
+    // Safari says so only by the key's code.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === "Enter") {
       // Or the text, which has the keyboard by then, would take the Enter too.
       e.preventDefault();
       (e.target as HTMLInputElement).blur();
       if (writer && body === undefined && !browsing) {
-        if (editor === null) intoText.current = true;
-        else startText(editor);
+        if (editor !== null) startText(editor);
+        // Offline a new page may not open for hours, and nothing typed here is kept once the app closes.
+        else if (onlineNow()) setEarly("typing");
       }
     }
     if (e.key === "Escape") setTitle(page.title);
@@ -2201,6 +2222,20 @@ function PageView({ page, connect, refs, writer, creating, made, private: mine, 
             nameOf={comments.nameOf}
             onDismiss={() => setMentioned([])}
             {...(onShare === undefined ? {} : { onShare })}
+          />
+        </div>
+      )}
+      {early === "none" || body !== undefined || browsing ? null : (
+        <div className="page-above" inert={behind}>
+          <EarlyText
+            editor={editor}
+            start={earlyTexts.get(page.id) ?? ""}
+            focus={early === "typing"}
+            onKeep={(text) => void (text === "" ? earlyTexts.delete(page.id) : earlyTexts.set(page.id, text))}
+            onDone={(keyboard) => {
+              setEarly("none");
+              if (keyboard) editor?.view.focus();
+            }}
           />
         </div>
       )}

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Dialog } from "./Dialog.tsx";
+import { Dialog, useDialogHold } from "./Dialog.tsx";
 
 /** The dialog over the page (decision 0124): where the keyboard goes, and what closes it. */
 afterEach(cleanup);
@@ -94,13 +94,37 @@ describe("negative", () => {
     const { dialog } = open();
     const used = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     used.preventDefault();
-    dialog.dispatchEvent(used);
+    act(() => void dialog.dispatchEvent(used));
+    expect(screen.getByRole("dialog")).toBe(dialog);
     fireEvent.keyDown(dialog, { key: "Escape", isComposing: true });
+    fireEvent.keyDown(dialog, { key: "Escape", keyCode: 229 });
     expect(screen.getByRole("dialog")).toBe(dialog);
   });
 });
 
 describe("edge cases", () => {
+  it("stays on a press beside it while something in it would be lost, but still closes by Escape", () => {
+    function Once() {
+      const [on, setOn] = useState(true);
+      useDialogHold(on);
+      return <button onClick={() => setOn((o) => !o)}>Copy</button>;
+    }
+    const { dialog } = open({ children: <Once /> });
+    const beside = () => fireEvent.mouseDown(dialog.parentElement!);
+    beside();
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    beside();
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    fireEvent.click(screen.getByRole("button", { name: "Copy" }));
+    beside();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("still closes, and takes Tab back in, when the button pressed went and left the keyboard on nothing", () => {
     const { dialog } = open();
     (document.activeElement as HTMLElement).blur();

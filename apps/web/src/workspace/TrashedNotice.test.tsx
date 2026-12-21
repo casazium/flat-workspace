@@ -20,7 +20,7 @@ const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 describe("positive", () => {
   it("says what went, undoes it, and goes by itself after a while", () => {
     const { onUndo, onClose } = setup();
-    expect(screen.getByRole("status").textContent).toContain("Moved “Plan” to the trash.");
+    expect(screen.getByText(/^Moved “/).parentElement!.textContent).toContain("Moved “Plan” to the trash.");
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     expect(onUndo).toHaveBeenCalledOnce();
     pass(NOTICE_MS);
@@ -38,7 +38,7 @@ describe("positive", () => {
 describe("negative", () => {
   it("doesn't go while the pointer or the keyboard is on it, and waits the whole time again after", () => {
     const { onClose } = setup();
-    const notice = screen.getByRole("status");
+    const notice = screen.getByText(/^Moved “/).parentElement!;
     pass(NOTICE_MS - 1);
     fireEvent.mouseEnter(notice);
     pass(NOTICE_MS * 3);

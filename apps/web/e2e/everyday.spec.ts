@@ -15,9 +15,9 @@ test.describe("positive", () => {
     await expect(title(page)).toBeFocused();
     await type(page, "Review notes");
     await page.keyboard.press("Enter");
-    // The text opens once the server has the page; the keyboard goes to it then.
-    await expect(editor(page)).toBeFocused({ timeout: 30_000 });
+    // Without waiting for the text, which opens once the server has the page.
     await type(page, "First line");
+    await expect(editor(page)).toBeFocused({ timeout: 30_000 });
     await expect(title(page)).toHaveValue("Review notes");
     await expect(editor(page).locator("p")).toHaveText(["First line"]);
     await saved(page);
@@ -47,7 +47,7 @@ test.describe("positive", () => {
     await type(page, "Kept words");
     await saved(page);
     await page.getByRole("button", { name: "Move to trash" }).click();
-    const notice = page.getByRole("status").filter({ hasText: "Moved “Plan” to the trash." });
+    const notice = page.locator(".trashed-notice").filter({ hasText: "Moved “Plan” to the trash." });
     await expect(notice).toBeInViewport({ ratio: 1 });
     await expect(pageLinks(page)).toHaveCount(0);
     await notice.getByRole("button", { name: "Undo" }).click();
@@ -73,6 +73,21 @@ test.describe("positive", () => {
 });
 
 test.describe("negative", () => {
+  test("a double-click on Move to trash takes one page, not the one that opens next", async ({ browser }) => {
+    test.skip(phone(), "a phone goes to the page list");
+    const { page } = await signIn(browser, newWorkspace().invite, "Ada");
+    await titledPage(page, "One");
+    await titledPage(page, "Two");
+    await page.getByRole("button", { name: "Move to trash" }).dblclick({ delay: 60 });
+    await expect(title(page)).toHaveValue("One");
+    await expect(pageLinks(page)).toHaveText(["One"]);
+    const undo = page.getByRole("button", { name: "Undo" });
+    await undo.hover();
+    // Still readable under the pointer.
+    const colours = await undo.evaluate((el) => [getComputedStyle(el).color, getComputedStyle(el.closest(".trashed-notice")!).backgroundColor]);
+    expect(colours[0]).not.toBe(colours[1]);
+  });
+
   test("a press beside a dialog closes it and does nothing to the page behind", async ({ browser }) => {
     test.skip(phone(), "a phone's dialog covers the screen");
     const { page } = await signIn(browser, newWorkspace().invite, "Ada");

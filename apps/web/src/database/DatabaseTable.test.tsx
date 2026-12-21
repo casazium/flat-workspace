@@ -159,7 +159,8 @@ describe("positive", () => {
     const options = await screen.findByRole("region", { name: "Options" });
     fireEvent.change(within(options).getByLabelText("New option"), { target: { value: "Draft" } });
     fireEvent.click(within(options).getByRole("button", { name: "Add option" }));
-    await within(options).findByText("Draft");
+    // Each option in the colour of its place (decision 0124).
+    expect((await within(options).findByText("Draft")).getAttribute("data-tint")).toBe("grey");
     fireEvent.change(within(options).getByLabelText("New option"), { target: { value: "Final" } });
     fireEvent.click(within(options).getByRole("button", { name: "Add option" }));
     await within(options).findByText("Final");

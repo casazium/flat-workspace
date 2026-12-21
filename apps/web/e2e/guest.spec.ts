@@ -32,7 +32,7 @@ test.afterEach(closeContexts);
 test.describe("positive", () => {
   test("a guest with edit access adds a page inside the shared one, writes in it, and renames the shared page; the owner sees both", async ({ browser }) => {
     const { owner, gus, planId } = await ownerAndGuest(browser);
-    await shareWithGus(owner.page, "edit");
+    await (await shareWithGus(owner.page, "edit")).getByRole("button", { name: "Done" }).click();
     await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(gus.page.getByLabel("Page title")).toHaveValue("Plan");
     // Only what is shared: no top level, no Private section.

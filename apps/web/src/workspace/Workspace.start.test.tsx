@@ -4,7 +4,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { memoryLocal } from "../offline/testing.ts";
 import type { Page } from "./api.ts";
-import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
+import { ACCOUNT, fakeConnector, fakeWorld, page, typeInto, type FakeConnection } from "./testing.ts";
 import { Workspace } from "./Workspace.tsx";
 
 /** What opening, making and trashing a page leaves on the screen, and where the keyboard goes (decision 0124). */
@@ -51,7 +51,39 @@ const opened = (name: string) => waitFor(() => expect(title()?.value).toBe(name)
 const press = async (name: string) => fireEvent.click(await screen.findByRole("button", { name }));
 const notice = () => screen.queryByText(/^Moved “/);
 
+const textField = () => screen.queryByLabelText("Page text") as HTMLTextAreaElement | null;
+const editorText = () => [...document.querySelectorAll(".editor .ProseMirror p")].map((p) => p.textContent);
+const inEditor = () => document.activeElement?.classList.contains("ProseMirror") === true;
+const openText = (connection: FakeConnection) => act(() => connection.set("open", true));
+const enter = (init: object = {}) => fireEvent.keyDown(title()!, { key: "Enter", ...init });
+
 describe("positive", () => {
+  it("goes from the title to an open page's text on Enter, before anything written there", async () => {
+    const { made } = setup(undefined, { path: "/p/p_a" });
+    await opened("Alpha");
+    typeInto(made[0]!.doc, "Written before");
+    openText(made[0]!);
+    await waitFor(() => expect(editorText()).toEqual(["Written before"]));
+    title()!.focus();
+    // Taken by the title, so the text doesn't get the Enter too.
+    expect(enter()).toBe(false);
+    expect(inEditor()).toBe(true);
+    expect(textField()).toBeNull();
+  });
+
+  it("keeps what is typed after the name until the page opens, then puts it in the page", async () => {
+    const { made } = setup(undefined, { path: "/p/p_a" });
+    await opened("Alpha");
+    title()!.focus();
+    enter();
+    expect(document.activeElement).toBe(textField());
+    fireEvent.change(textField()!, { target: { value: "First\nSecond" } });
+    openText(made[0]!);
+    await waitFor(() => expect(editorText()).toEqual(["First", "Second"]));
+    expect(textField()).toBeNull();
+    expect(inEditor()).toBe(true);
+  });
+
   it("opens the page opened last here, in the place of the bare address", async () => {
     const { visited } = setup(undefined, { recent: ["p_b", "p_a"] });
     await opened("Beta");
@@ -91,6 +123,83 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("doesn't trash the page that opens next with the second press of a double-click, but does later", async () => {
+    const clock = vi.spyOn(performance, "now");
+    const start = performance.now();
+    clock.mockReturnValue(start);
+    const { rows } = setup(undefined, { path: "/p/p_a" });
+    await opened("Alpha");
+    await press("Move to trash");
+    await opened("Beta");
+    clock.mockReturnValue(start + 300);
+    await press("Move to trash");
+    await act(async () => {});
+    expect(title()?.value).toBe("Beta");
+    expect(rows.latest().queue).toHaveLength(1);
+    clock.mockReturnValue(start + 1000);
+    await press("Move to trash");
+    await waitFor(() => expect(notice()?.textContent).toBe("Moved “Beta” to the trash."));
+    clock.mockRestore();
+  });
+
+  it("stays in the title on the Enter that picks a word being composed, and on a page this person can't write", async () => {
+    setup(undefined, { path: "/p/p_a" });
+    await opened("Alpha");
+    title()!.focus();
+    enter({ isComposing: true });
+    enter({ keyCode: 229 });
+    expect(document.activeElement).toBe(title());
+    cleanup();
+    const guest = { ...ACCOUNT, workspaces: [{ ...ACCOUNT.workspaces[0]!, role: "guest" as const }] };
+    const { api, rows } = fakeWorld([A], guest);
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/p/p_a" navigate={() => {}} />);
+    await opened("Alpha");
+    title()!.focus();
+    enter();
+    expect(textField()).toBeNull();
+  });
+
+  it("takes no text offline, where a page may not open for hours", async () => {
+    vi.stubGlobal("navigator", { ...navigator, onLine: false });
+    setup(undefined, { path: "/p/p_a" });
+    await opened("Alpha");
+    title()!.focus();
+    enter();
+    expect(textField()).toBeNull();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("doesn't open the page just trashed while the list still has it", async () => {
+    const { rows, visited } = setup(undefined, { path: "/p/p_a", recent: ["p_a"] });
+    await opened("Alpha");
+    rows.latest().writes.trash = () => Promise.resolve();
+    await press("Move to trash");
+    await opened("Beta");
+    expect(visited).toEqual(["/", "replace /p/p_b"]);
+  });
+
+  it("doesn't take the keyboard from search opened before the new page was drawn", async () => {
+    const { rows } = setup(undefined, { path: "/p/p_a" });
+    await opened("Alpha");
+    const create = rows.latest().writes.create.bind(rows.latest().writes);
+    let go: () => void = () => {};
+    rows.latest().writes.create = async (...args) => {
+      await new Promise<void>((r) => (go = r));
+      return create(...args);
+    };
+    const button = screen.getByRole("button", { name: "+ New page" });
+    button.focus();
+    fireEvent.click(button);
+    // The button lets go at once, or a space typed now would press it again.
+    expect(document.activeElement).toBe(document.body);
+    fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
+    const box = await screen.findByRole("combobox");
+    expect(document.activeElement).toBe(box);
+    act(() => go());
+    await opened("");
+    expect(document.activeElement).toBe(box);
+  });
+
   it("doesn't open the page just trashed, or one inside it, though it was opened last", async () => {
     const { visited } = setup(undefined, { path: "/p/p_kid", recent: ["p_kid", "p_a"] });
     await opened("Kid");
@@ -125,6 +234,46 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("keeps early words while another page is open, and puts them in when the page opens later", async () => {
+    const { made, go } = setup(undefined, { path: "/p/p_a" });
+    await opened("Alpha");
+    title()!.focus();
+    enter();
+    fireEvent.change(textField()!, { target: { value: "Kept" } });
+    go("/p/p_b");
+    await opened("Beta");
+    expect(textField()).toBeNull();
+    go("/p/p_a");
+    await opened("Alpha");
+    expect(textField()!.value).toBe("Kept");
+    expect(document.activeElement).not.toBe(textField());
+    openText(made.filter((c) => c.pageId === "p_a").at(-1)!);
+    await waitFor(() => expect(editorText()).toEqual(["Kept"]));
+    go("/p/p_b");
+    go("/p/p_a");
+    await opened("Alpha");
+    expect(textField()).toBeNull();
+  });
+
+  it("drops the notice when the page is restored from the trash list instead", async () => {
+    setup(undefined, { path: "/p/p_b" });
+    await opened("Beta");
+    await press("Move to trash");
+    await waitFor(() => expect(notice()).not.toBeNull());
+    await press("Trash");
+    await press("Restore");
+    await waitFor(() => expect(notice()).toBeNull());
+  });
+
+  it("has the notice's place on the page before there is a notice, so it's read out", async () => {
+    setup(undefined, { path: "/p/p_b" });
+    await opened("Beta");
+    const place = document.querySelector("[aria-live].trashed-status")!;
+    expect(place.childElementCount).toBe(0);
+    await press("Move to trash");
+    await waitFor(() => expect(place.textContent).toContain("Moved “Beta”"));
+  });
+
   it("leaves an empty workspace on its templates, and stays there when a first page arrives", async () => {
     const { rows, visited } = setup([]);
     expect(await screen.findByRole("heading", { name: "Start a page" })).toBeTruthy();

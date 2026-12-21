@@ -1,6 +1,20 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 
 const STOPS = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
+
+/** What holds the open dialog against a stray press. */
+const Held = createContext<Set<object> | null>(null);
+
+/** While `on`, a press beside the dialog this is in leaves it open: it shows something that won't be shown again. */
+export function useDialogHold(on: boolean): void {
+  const held = useContext(Held);
+  useEffect(() => {
+    if (!on || held === null) return;
+    const mine = {};
+    held.add(mine);
+    return () => void held.delete(mine);
+  }, [on, held]);
+}
 
 export type DialogProps = {
   /** The dialog's own class, for its contents' styles. */
@@ -20,6 +34,7 @@ export type DialogProps = {
  */
 export function Dialog({ className, labelledBy, onClose, busy = false, children }: DialogProps) {
   const box = useRef<HTMLDivElement>(null);
+  const held = useRef(new Set<object>()).current;
   const latest = useRef({ onClose, busy });
   latest.current = { onClose, busy };
   useEffect(() => {
@@ -29,7 +44,7 @@ export function Dialog({ className, labelledBy, onClose, busy = false, children 
     const onKey = (e: KeyboardEvent) => {
       const inside = box.current;
       // Prevented, it was someone else's: search opened over this one, or a list in it.
-      if (inside === null || e.defaultPrevented || e.isComposing) return;
+      if (inside === null || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if (e.key === "Escape") {
         if (!latest.current.busy) latest.current.onClose();
         return;
@@ -54,9 +69,9 @@ export function Dialog({ className, labelledBy, onClose, busy = false, children 
     };
   }, []);
   return (
-    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+    <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && held.size === 0 && onClose()}>
       <div ref={box} className={`dialog ${className}`} role="dialog" aria-modal="true" aria-labelledby={labelledBy} tabIndex={-1}>
-        {children}
+        <Held.Provider value={held}>{children}</Held.Provider>
       </div>
     </div>
   );
