@@ -18,6 +18,7 @@ restic keeps a cache of each repository's index and trees on the `restic_cache` 
 What isn't backed up:
 - PowerSync's storage, which fills again from the database.
 - Uploads in flight (`tmp/`) and imports' uploads (`imports/`).
+- Workspace exports waiting to be downloaded (`exports/`), which are deleted within a day.
 - Replication slots.
 
 ## Setting it up

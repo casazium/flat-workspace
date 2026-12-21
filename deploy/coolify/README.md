@@ -100,6 +100,14 @@ Workspaces start on Free (3 members, no managed AI). Set a workspace's plan by h
 
 Imports (M4 PR 2; [decision 0061](../../docs/decisions/0061-import-jobs.md)) keep their uploads on the same volume under `imports/`, counted toward the workspace's storage while the import is open, and deleted when it ends; the daily sweep deletes any left behind. They aren't backed up.
 
+Workspace exports ([decision 0120](../../docs/decisions/0120-exporting-a-workspace.md)) are made on the same volume under `exports/` and deleted within a day. Each needs free disk of twice its size and 1 GiB more, and says so when there isn't enough. They aren't backed up. To make one on the server, as a person would get it, run this in the server's container:
+
+```bash
+node apps/server/src/admin/bin.ts export --as <account id or email> --by <your name> <workspace-id> /tmp/export.zip
+```
+
+The file holds that person's Private pages, so give it to nobody else, and delete it once they have it. Don't write it to the attachments volume, which is backed up; the command refuses to. Whom it was for and the name given with `--by` are kept in `app.export_job`.
+
 Every uploaded and imported file is checked for malware by ClamAV's `clamd`, which runs as the `clamav` service from its own image, reached only by the server ([decision 0097](../../docs/decisions/0097-malware-scanning.md)). It needs about 1 GB of memory. On the first start it loads its signatures for a minute or a few; until it answers, uploads are refused with "files can't be checked for malware right now" and everything else works. `/api/health`, asked from inside the server container (step 6 above), shows `malwareScanner` with the signatures' age in days; `freshclam` in the container updates them. A file found to hold malware is refused, and one found later in the nightly rescan can't be downloaded. Setting `MALWARE_SCAN=off` runs without it, knowingly: files then aren't checked, and the `clamav` service can be stopped. A resource deployed before M7 PR 6c gets the service on its next deploy from the repository, as the compose file names it.
 
 ## Where to report a security problem

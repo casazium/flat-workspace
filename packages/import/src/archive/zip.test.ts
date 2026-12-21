@@ -4,7 +4,7 @@ import { LIMITS } from "../limits.ts";
 import { crc32 } from "./crc32.ts";
 import { CP437_HIGH } from "./cp437.ts";
 import { blobSource, bytesSource, type ByteSource } from "./source.ts";
-import { ArchiveError, INFLATE_CHUNK, readZip } from "./zip.ts";
+import { ArchiveError, BREATHE_EVERY, INFLATE_CHUNK, readZip } from "./zip.ts";
 import { extraField, unicodePath, writeZip, zerosStream, type WriteEntry } from "./zip-writer.ts";
 
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -171,6 +171,16 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("pauses as it lists many entries, so other work goes on meanwhile", async () => {
+    const zip = writeZip(Array.from({ length: 3 * BREATHE_EVERY }, (_, i) => ({ name: `${i}.txt`, data: new Uint8Array(), method: 0 })));
+    let turns = 0;
+    const other = setInterval(() => turns++, 0);
+    const listing = await readZip(blobSource(new Blob([zip])), 4 * BREATHE_EVERY);
+    clearInterval(other);
+    expect(listing.files).toHaveLength(3 * BREATHE_EVERY);
+    expect(turns).toBeGreaterThanOrEqual(2);
+  });
+
   it("lists an empty archive as empty, and one entry as one", async () => {
     expect(await list([])).toEqual({ files: [], refused: [], ignored: [], truncated: false });
     expect((await list([{ name: "only.md", data: "" }])).files).toHaveLength(1);

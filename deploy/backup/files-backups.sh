@@ -53,7 +53,7 @@ repo() {
 }
 
 files() {
-  repo "$BACKUP_FILES_REPO" && rs -r "$BACKUP_FILES_REPO" backup --host "$BACKUP_RESTIC_HOST" --tag files --exclude "$ATTACHMENTS/tmp" --exclude "$ATTACHMENTS/imports" "$ATTACHMENTS"
+  repo "$BACKUP_FILES_REPO" && rs -r "$BACKUP_FILES_REPO" backup --host "$BACKUP_RESTIC_HOST" --tag files --exclude "$ATTACHMENTS/tmp" --exclude "$ATTACHMENTS/imports" --exclude "$ATTACHMENTS/exports" "$ATTACHMENTS"
 }
 
 # The roles first (without their passwords: powersync-setup gives the logins back), then the database.

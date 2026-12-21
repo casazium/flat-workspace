@@ -50,6 +50,7 @@ describe("positive", () => {
       "database_property",
       "database_text_due",
       "database_view",
+      "export_job",
       "favorite",
       "file_scan",
       "formula_definition",

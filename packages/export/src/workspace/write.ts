@@ -178,6 +178,9 @@ export function withinExport(doc: unknown, pages: ReadonlySet<string>, files: Re
   return walk(doc);
 }
 
+/** Databases held with their rows at once, beyond those one database's relations reach. */
+const RECENT_DATABASES = 2;
+
 /** Every person a document names. */
 function mentioned(doc: unknown, into: Set<string>): void {
   if (typeof doc !== "object" || doc === null) return;
@@ -255,23 +258,26 @@ export async function writeWorkspace(source: ExportSource, sink: ExportSink, opt
     if ((siblings.get(page.id) ?? []).length > 0 || hasContent(await bodyOf(page.id))) rowFiles.add(page.id);
   }
   // Each database as the export holds it, with what its rollups reach checked across databases.
-  const raw = new Map<string, Promise<ExportDatabase>>();
-  const load = (id: string) => {
-    let found = raw.get(id);
-    if (found === undefined) {
-      found = source.database(id);
-      raw.set(id, found);
-    }
+  // Properties are kept once read; rows only for the last databases used, so memory doesn't grow with how many there are.
+  const properties = new Map<string, ExportDatabase["properties"]>();
+  const recent = new Map<string, ExportDatabase>();
+  const load = async (id: string): Promise<ExportDatabase> => {
+    const found = recent.get(id) ?? (await source.database(id));
+    recent.delete(id);
+    recent.set(id, found);
+    if (recent.size > RECENT_DATABASES) recent.delete(recent.keys().next().value!);
+    properties.set(id, found.properties);
     return found;
   };
+  const propertiesOf = async (id: string) => properties.get(id) ?? (await load(id)).properties;
   /** Whether a property of a database leans on a database outside the export: a relation to one, or a rollup through or onto one. */
   const leansOutside = async (databaseId: string, propertyId: string, depth = 0): Promise<boolean> => {
     if (depth > 8) return true;
-    const database = await load(databaseId);
-    const property = database.properties.find((p) => p.property.id === propertyId)?.property;
+    const own = await propertiesOf(databaseId);
+    const property = own.find((p) => p.property.id === propertyId)?.property;
     if (property?.type === "relation") return byId.get(property.targetDatabaseId)?.kind !== "database";
     if (property?.type !== "rollup") return false;
-    const relation = database.properties.find((p) => p.property.id === property.relationPropertyId)?.property;
+    const relation = own.find((p) => p.property.id === property.relationPropertyId)?.property;
     if (relation?.type !== "relation" || byId.get(relation.targetDatabaseId)?.kind !== "database") return true;
     return leansOutside(relation.targetDatabaseId, property.targetPropertyId, depth + 1);
   };

@@ -9,6 +9,9 @@ import { runAdmin } from "./admin.ts";
 
 runMode(process.env); // NODE_ENV must say the mode, or the service would run with the development secret (M7 PR 6)
 const config = readConfig(process.env);
+// An export stopped partway deletes what it had read; every other command just stops.
+const stop = new AbortController();
+if (process.argv[2] === "export") for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => stop.abort());
 const pool = newPool(config.databaseUrl, 1);
 if (config.migrate) await migrate(pool);
 try {
@@ -18,7 +21,7 @@ try {
   // The sign-in transport, for `tell-owners` (M7 PR 7): Postmark's transactional stream, never the notification one.
   const transport = config.mail.kind === "postmark" ? postmarkTransport(config.mail) : config.mail.kind === "file" ? fileTransport(config.mail.path) : null;
   const tell = { transport, restoreOnly: config.backups.restoreOnly };
-  process.exitCode = await runAdmin(process.argv.slice(2), pool, config.publicUrl, (line) => console.log(line), config.storageQuotaBytes, billing, backups, tell);
+  process.exitCode = await runAdmin(process.argv.slice(2), pool, config.publicUrl, (line) => console.log(line), config.storageQuotaBytes, billing, backups, tell, { scanned: config.clamd !== null, signal: stop.signal });
 } finally {
   await pool.end();
 }

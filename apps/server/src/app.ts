@@ -19,6 +19,10 @@ import { ATTACHMENT_ID, AttachmentError, DEFAULT_QUOTA_BYTES, MAX_ATTACHMENT_BYT
 import { TooLarge, type FileStore } from "./attachments/files.ts";
 import { SCANNING_OFF, type Scanning } from "./scan/scanning.ts";
 import { disposition } from "./attachments/kind.ts";
+import type { ExportFiles } from "./exports/files.ts";
+import { ExportError } from "./exports/jobs.ts";
+import { registerExports } from "./exports/routes.ts";
+import type { ExportRunner } from "./exports/runner.ts";
 import { ImportError } from "./imports/jobs.ts";
 import { OutOfOrder, type RawFiles } from "./imports/raw.ts";
 import { HistoryError, registerHistory } from "./history.ts";
@@ -91,6 +95,8 @@ export type AppOptions = {
   attachmentLimits?: { maxBytes: number; quotaBytes: number };
   /** Import jobs' uploads (M4 PR 2), beside the attachments; null answers the import routes with 503. */
   imports?: { raw: RawFiles; runner: ImportRunner | null } | null;
+  /** Export jobs' files, beside the attachments (decision 0120); null answers the export routes with 503. */
+  exports?: { files: ExportFiles; runner: ExportRunner | null } | null;
   /** Page bodies through apps/sync: restoring a version (M5 PR 4) and chat's reads and changes (M6); null answers those with 503. */
   bodies?: Pick<Bodies, "restore" | "read" | "edit"> | null;
   /** Slack (M5 PR 5); null answers its routes with 503, and the members screen leaves it out. */
@@ -177,6 +183,7 @@ export function buildApp({
   files = null,
   attachmentLimits = { maxBytes: MAX_ATTACHMENT_BYTES, quotaBytes: DEFAULT_QUOTA_BYTES },
   imports = null,
+  exports = null,
   bodies = null,
   slack = null,
   billing = null,
@@ -210,6 +217,7 @@ export function buildApp({
     if (error instanceof HttpError) return reply.status(error.statusCode).send({ error: error.message });
     if (error instanceof AttachmentError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof TooLarge) return reply.status(413).send({ error: error.message });
+    if (error instanceof ExportError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof ImportError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof SlackRefusal) return reply.status(error.status).send({ error: error.message });
     if (error instanceof HistoryError) return reply.status(error.status).send({ error: error.message });
@@ -661,6 +669,9 @@ export function buildApp({
 
   /** Import jobs (M4 PR 2; docs/design/m4-import.md, "Jobs"; decision 0061). */
   registerImports(app, { pool, raw: imports?.raw ?? null, runner: imports?.runner ?? null, quotaBytes: attachmentLimits.quotaBytes, account: accountOf, session });
+
+  /** Whole-workspace exports (decision 0120). */
+  registerExports(app, { pool, exports: exports?.files ?? null, runner: exports?.runner ?? null, account: accountOf, session });
 
   /** Page history (M5 PR 4; decision 0068). */
   registerHistory(app, { pool, bodies, account: accountOf });

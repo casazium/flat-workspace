@@ -111,7 +111,7 @@ docker run --rm -v "$RUN-attachments:/a" alpine:3.22 sh -c '
     mkdir -p "$d/ab"; printf "w_1" > "$d/workspace"
     head -c 200000 /dev/urandom > /tmp/f; h=$(sha256sum /tmp/f | cut -c1-64); mkdir -p "$d/${h:0:2}"; mv /tmp/f "$d/${h:0:2}/$h"
   done
-  mkdir -p /a/tmp /a/imports/i_1 && echo partial > /a/tmp/upload && echo import > /a/imports/i_1/upload.zip
+  mkdir -p /a/tmp /a/imports/i_1 /a/exports/x_1 && echo export > /a/exports/x_1/export.zip && echo partial > /a/tmp/upload && echo import > /a/imports/i_1/upload.zip
   # As the server leaves them: its user owns them, and no one else may read them.
   chown -R 1000:1000 /a && chmod -R go-rwx /a'
 files_run "$PG" attachments files >/dev/null || fail "the attachments' backup failed"
@@ -196,6 +196,7 @@ sums() { docker run --rm -v "$RUN-$1:/a:ro" alpine:3.22 sh -c 'cd /a && find fil
 [ -n "$(sums restored-files)" ] || fail "no attachments were restored"
 docker run --rm -v "$RUN-restored-files:/a:ro" alpine:3.22 test ! -e /a/tmp/upload || fail "an upload in progress was backed up"
 docker run --rm -v "$RUN-restored-files:/a:ro" alpine:3.22 test ! -e /a/imports || fail "an import's upload was backed up"
+docker run --rm -v "$RUN-restored-files:/a:ro" alpine:3.22 test ! -e /a/exports || fail "an export was backed up"
 
 say "a new cluster on the old stanza is told to take a new one"
 start_pg "$RUN-clash" pgdata-clash "${backup_env[@]}" >/dev/null

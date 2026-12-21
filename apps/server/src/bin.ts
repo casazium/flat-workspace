@@ -14,6 +14,8 @@ import { startRescan } from "./scan/rescan.ts";
 import { PROBE_TIMEOUT_MS, scanning, SCANNING_OFF } from "./scan/scanning.ts";
 import { requestCompaction, startStorageJobs } from "./compaction.ts";
 import { readConfig } from "./config.ts";
+import { ExportFiles } from "./exports/files.ts";
+import { ExportRunner } from "./exports/runner.ts";
 import { RawFiles } from "./imports/raw.ts";
 import { ImportRunner, sweepImports } from "./imports/runner.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
@@ -87,6 +89,9 @@ const runner = new ImportRunner({
   found: (f) => console.warn(`server: an imported file holds malware (${f.signature}); left out (workspace ${f.workspaceId}, file ${f.hash}, import ${f.jobId})`),
   log: (message, error) => console.error(`server: ${message}`, error ?? ""),
 });
+// Whole-workspace exports (decision 0120), in a folder of their own beside the attachments, which backups leave out.
+const exportFiles = new ExportFiles(join(config.attachmentsDir, "exports"));
+const exportRunner = new ExportRunner({ pool, exports: exportFiles, files, scanned: malware.on, log: (message, error) => console.error(`server: ${message}`, error ?? "") });
 if (config.ai.managedKey === null && !config.ai.standin) console.log("server: managed AI is off (no AI_ANTHROPIC_KEY)");
 if (config.ai.keyKey === null) console.log("server: workspaces can't save their own AI keys (no AI_KEY_KEY)");
 if (config.ai.standin) console.warn("server: AI answers from the stand-in provider (AI_STANDIN=on), for tests");
@@ -137,6 +142,7 @@ const app = buildApp({
   files,
   attachmentLimits: { maxBytes: MAX_ATTACHMENT_BYTES, quotaBytes: config.storageQuotaBytes },
   imports: { raw, runner },
+  exports: { files: exportFiles, runner: exportRunner },
   bodies,
   slack,
   billing: stripe === null || billing === null ? null : { stripe, billing },
@@ -148,6 +154,7 @@ const app = buildApp({
 await app.listen({ host: config.host, port: config.port });
 // Jobs a stopped server left reading or writing are taken up again.
 runner.start();
+exportRunner.start();
 const telling = { pool, publicUrl: config.publicUrl, log: (message: string) => console.error(`server: ${message}`) };
 const tellEveryMs = config.notificationMailEveryS * 1000;
 const notifiers = [
@@ -284,7 +291,7 @@ const shutdown = async (signal: string) => {
   // A rescan running stops after the file it is checking, and lets its database connection go.
   await stopRescan();
   await backupWatch?.stop();
-  await runner.stop();
+  await Promise.all([runner.stop(), exportRunner.stop()]);
   await Promise.all([...notifiers.map((n) => n.stop()), indexer.stop()]);
   await app.close();
   await pool.end();

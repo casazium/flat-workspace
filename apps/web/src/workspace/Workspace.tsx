@@ -30,6 +30,8 @@ import { linkUrl } from "../links/token.ts";
 import { WorkspaceLinks } from "../links/WorkspaceLinks.tsx";
 import { claimAttachmentCache, clearAttachmentCache } from "../attachments/cache.ts";
 import { memberAttachments } from "../attachments/source.ts";
+import { createExports, type Exports } from "../exports/client.ts";
+import { ExportScreen } from "../exports/ExportScreen.tsx";
 import { createImports, type Imports } from "../imports/client.ts";
 import { ImportScreen } from "../imports/ImportScreen.tsx";
 import { PageEditor, type LocalOption } from "./PageEditor.tsx";
@@ -88,6 +90,8 @@ export type WorkspaceProps = {
   device?: Device;
   /** Import jobs on apps/server (M4 PR 3); made from `api`'s workspace when not given. */
   imports?: Imports;
+  /** The whole-workspace export's client (decision 0120); tests pass one. */
+  exports?: Exports;
   /** Loads the app again; tests replace it. A tab does so when another signs out offline (M7 PR 6d). */
   reloadApp?: () => void;
 };
@@ -138,6 +142,7 @@ export function sameStatus(a: AiStatus | null, b: AiStatus | null): boolean {
 export const TOKENS_PATH = "/tokens";
 /** The import screen, for members (M4 PR 3). */
 export const IMPORT_PATH = "/import";
+export const EXPORT_PATH = "/export";
 /** What others said to the reader (M5 PR 2). */
 export const INBOX_PATH = "/inbox";
 /** What this device keeps, and what it hasn't sent (M1b PR 1). */
@@ -171,9 +176,10 @@ export async function reconcile(rows: Rows, local: LocalServices | undefined, us
 /** The ids of this user's pages with text on this device that the server hasn't saved. */
 const unsentPagesOf = (local: LocalServices | undefined, userId: string): string[] => (local === undefined ? [] : [...new Set(unsentOf(local, userId).map((name) => pageOfName(name)).filter((id) => id !== null))]);
 
-export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, slackOutcome = null, origin = location.origin, imports: givenImports, device, reloadApp = () => location.reload() }: WorkspaceProps) {
+export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, slackOutcome = null, origin = location.origin, imports: givenImports, exports: givenExports, device, reloadApp = () => location.reload() }: WorkspaceProps) {
   const deviceState = useSyncExternalStore(device?.subscribe ?? noChanges, () => device?.state() ?? null);
   const imports = useMemo(() => givenImports ?? createImports(undefined, () => api.workspace()), [givenImports, api]);
+  const exports = useMemo(() => givenExports ?? createExports(undefined, () => api.workspace()), [givenExports, api]);
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [rows, setRows] = useState<Rows | null>(null);
   const [pages, setPages] = useState<Page[]>([]);
@@ -1072,12 +1078,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const showingTokens = path === TOKENS_PATH;
   const showingLinks = path === LINKS_PATH;
   const showingImport = path === IMPORT_PATH;
+  const showingExport = path === EXPORT_PATH;
   const showingInbox = path === INBOX_PATH;
   const showingDevice = path === DEVICE_PATH && device !== undefined;
   const unread = notifications.filter((n) => !n.read).length;
   // An empty workspace's members start with the templates in the page's place (M1b PR 4).
   const startHere = selected === null && writer && !picking && (starting || (synced && pages.length === 0 && privatePages.length === 0));
-  const elsewhereShown = showingMembers || showingAi || showingTokens || showingLinks || showingImport || showingInbox || showingDevice;
+  const elsewhereShown = showingMembers || showingAi || showingTokens || showingLinks || showingImport || showingExport || showingInbox || showingDevice;
   // Left closed until the first sync says whether the workspace has pages: opened before, it would close again under
   // the reader's finger once an empty workspace's templates take the page's place.
   const drawerOpen = narrow && (drawer ?? (synced && selected === null && !elsewhereShown && !startHere && !picking && searching === null));
@@ -1312,6 +1319,19 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               Import
             </a>
           ) : null}
+          {writer ? (
+            <a
+              href={EXPORT_PATH}
+              className="link"
+              aria-current={showingExport ? "page" : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                navigate(EXPORT_PATH);
+              }}
+            >
+              Export
+            </a>
+          ) : null}
           {manager ? (
             <a
               href={LINKS_PATH}
@@ -1535,6 +1555,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             />
           ) : (
             <p className="empty">{guest ? "Only the workspace's members can import." : "Importing needs a connection to the server."}</p>
+          )
+        ) : showingExport ? (
+          writer && load.offline !== true ? (
+            <ExportScreen key={load.me.workspace.id} exports={exports} workspaceName={load.me.workspace.name} />
+          ) : (
+            <p className="empty">{guest ? "Only the workspace's members can export." : "Exporting needs a connection to the server."}</p>
           )
         ) : startHere ? (
           // An empty workspace starts with the templates, a blank page first (M1b plan, "Templates").
