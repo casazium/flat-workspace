@@ -6,6 +6,7 @@ import { fileTransport, postmarkTransport } from "../mail.ts";
 import { stripeApi } from "../stripe/api.ts";
 import { createBilling } from "../stripe/billing.ts";
 import { runAdmin } from "./admin.ts";
+import { userInfo } from "node:os";
 
 runMode(process.env); // NODE_ENV must say the mode, or the service would run with the development secret (M7 PR 6)
 const config = readConfig(process.env);
@@ -18,7 +19,7 @@ try {
   // The sign-in transport, for `tell-owners` (M7 PR 7): Postmark's transactional stream, never the notification one.
   const transport = config.mail.kind === "postmark" ? postmarkTransport(config.mail) : config.mail.kind === "file" ? fileTransport(config.mail.path) : null;
   const tell = { transport, restoreOnly: config.backups.restoreOnly };
-  process.exitCode = await runAdmin(process.argv.slice(2), pool, config.publicUrl, (line) => console.log(line), config.storageQuotaBytes, billing, backups, tell);
+  process.exitCode = await runAdmin(process.argv.slice(2), pool, config.publicUrl, (line) => console.log(line), config.storageQuotaBytes, billing, backups, tell, { scanned: config.clamd !== null, operator: userInfo().username });
 } finally {
   await pool.end();
 }

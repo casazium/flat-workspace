@@ -1,21 +1,22 @@
 import { testDatabase } from "@workspace/db/testing";
 import { decodeDoc, rangesOf, yDocToDoc } from "@workspace/editor";
-import { FORMAT_VERSION, writeWorkspace, type ExportDatabase, type ExportPage, type ExportSource, type ExportThread } from "@workspace/export/workspace";
+import { FORMAT_VERSION, writeWorkspace, type ExportThread } from "@workspace/export/workspace";
 import { goldenWorkspace, memorySink, memorySource, type Workspace } from "@workspace/export/workspace/testing";
 import { archiveOf } from "@workspace/export/workspace/testing";
-import { compareExports, constructScores, formatScore, readWorkspaceExport, type ReadWorkspace } from "@workspace/import";
+import { compareExports, constructScores, formatScore, openDrop, readWorkspaceExport, type ReadWorkspace } from "@workspace/import";
 import { inlineHost } from "@workspace/import/testing/host";
 import { writeZip } from "@workspace/import/testing/zip";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { DEV_SECRET } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app.ts";
 import { DiskFiles } from "../attachments/files.ts";
-import { mirrorId } from "../upload/databases.ts";
+import { buildArchive } from "../exports/archive.ts";
+import { takeSnapshot } from "../exports/snapshot.ts";
 import { createInvite, ensureWorkspace } from "../invites.ts";
 import { memoryTransport } from "../mail.ts";
 import { authorLine, withAuthor } from "./ours.ts";
@@ -312,98 +313,15 @@ describe("edge cases", () => {
   });
 });
 
-/**
- * PR 1's writer over a workspace in Postgres, as the member sees it: every workspace page and their own Private ones,
- * each body as our schema, each thread's anchors read back to offsets, and mirror edges left out. The export job's
- * snapshot (PR 3) adds the access rules and the limits; this reads the tables directly, so the round trip tests the
- * import and not the snapshot.
- */
+/** The workspace exported as the server exports it (exports/), as the member sees it: the ZIP's files, less its folder. */
 async function exportFiles(ws: string, member: Browser): Promise<Map<string, Uint8Array>> {
-  const name = (await pool.query<{ name: string }>("SELECT name FROM app.workspace WHERE id = $1", [ws])).rows[0]!.name;
-  const people = (
-    await pool.query<{ id: string; name: string }>(`SELECT u.id, u.name FROM app.workspace_member m JOIN auth."user" u ON u.id = m.user_id WHERE m.workspace_id = $1 AND m.removed_at IS NULL ORDER BY u.id`, [ws])
-  ).rows;
-  type Row = { id: string; parent_id: string | null; kind: ExportPage["kind"]; title: string; icon: string | null; sort_key: string; scope: string; created_at: Date; updated_at: Date };
-  const rows = (
-    await pool.query<Row>("SELECT id, parent_id, kind, title, icon, sort_key, scope, created_at, updated_at FROM app.page WHERE workspace_id = $1 AND trashed_at IS NULL AND (scope = 'workspace' OR owner_id = $2) ORDER BY id", [ws, member.userId])
-  ).rows;
-  const pages: ExportPage[] = rows.map((p) => ({ id: p.id, parentId: p.parent_id, kind: p.kind, title: p.title, icon: p.icon, sortKey: p.sort_key, private: p.scope === "private", createdAt: p.created_at.toISOString(), updatedAt: p.updated_at.toISOString() }));
-  const ids = pages.map((p) => p.id);
-  const attachments = (
-    await pool.query<{ id: string; page_id: string; name: string; media_type: string; size: string; content_hash: string }>("SELECT id, page_id, name, media_type, size, content_hash FROM app.attachment WHERE page_id = ANY($1) ORDER BY id", [ids])
-  ).rows.map((a) => ({ id: a.id, pageId: a.page_id, name: a.name, mediaType: a.media_type, size: Number(a.size), sha256: a.content_hash }));
-  const bytes = new Map<string, Uint8Array>();
-  for (const a of attachments) {
-    const chunks: Buffer[] = [];
-    for await (const chunk of (await files.open(ws, a.sha256))!) chunks.push(chunk as Buffer);
-    bytes.set(a.id, new Uint8Array(Buffer.concat(chunks)));
-  }
-  const ydoc = async (pageId: string) => {
-    const row = (await pool.query<{ snapshot: Uint8Array }>("SELECT snapshot FROM page_bodies.page_body WHERE page_id = $1", [pageId])).rows[0];
-    return row === undefined ? null : decodeDoc(row.snapshot);
-  };
-  const source: ExportSource = {
-    workspace: { id: ws, name },
-    exportedAt: "2026-12-21T12:00:00.000Z",
-    exporter: people.find((p) => p.id === member.userId)!,
-    people,
-    pages,
-    attachments,
-    leftOut: [],
-    filesLeftOut: [],
-    body: async (pageId) => {
-      const doc = await ydoc(pageId);
-      return doc === null ? null : yDocToDoc(doc).toJSON();
-    },
-    database: async (databaseId): Promise<ExportDatabase> => {
-      const q = <T extends object>(sql: string) => pool.query<T>(sql, [databaseId]).then((r) => r.rows);
-      const edges = await q<{ id: string; property_id: string; from_row: string; to_row: string }>("SELECT id, property_id, from_row, to_row FROM app.relation_edge WHERE workspace_id = (SELECT workspace_id FROM app.page WHERE id = $1)");
-      const mirrors = new Set(edges.map((e) => mirrorId(e.id)));
-      const own = await q<{ id: string }>("SELECT id FROM app.relation_edge WHERE database_id = $1");
-      const mine = new Set(own.map((e) => e.id));
-      return {
-        id: databaseId,
-        properties: (await q<{ position: string; property: never }>("SELECT position, property FROM app.database_property WHERE database_id = $1 ORDER BY position, id")).map((p) => ({ position: p.position, property: p.property })),
-        formulas: (await q<{ id: string; language_version: number; source: string; disabled: boolean }>("SELECT id, language_version, source, disabled FROM app.formula_definition WHERE database_id = $1 ORDER BY id")).map((f) => ({ propertyId: f.id, languageVersion: f.language_version, source: f.source, disabled: f.disabled })),
-        views: (await q<{ position: string; view: never }>("SELECT position, view FROM app.database_view WHERE database_id = $1 ORDER BY position, id")).map((v) => ({ position: v.position, view: v.view })),
-        rows: (await q<{ id: string; cells: Record<string, unknown>; unconverted: Record<string, unknown> }>("SELECT id, cells, unconverted FROM app.row_values WHERE database_id = $1 ORDER BY id")).map((r) => ({ id: r.id, cells: r.cells, unconverted: r.unconverted })),
-        edges: edges.filter((e) => mine.has(e.id) && !mirrors.has(e.id)).map((e) => ({ id: e.id, propertyId: e.property_id, fromRow: e.from_row, toRow: e.to_row })),
-      };
-    },
-    threads: async (pageId): Promise<ExportThread[]> => {
-      const threads = (
-        await pool.query<{ id: string; block_id: string; anchor_start: string | null; anchor_end: string | null; quote: string; created_at: Date; resolved_at: Date | null }>(
-          "SELECT id, block_id, anchor_start, anchor_end, quote, created_at, resolved_at FROM app.comment_thread WHERE page_id = $1 ORDER BY created_at, id",
-          [pageId],
-        )
-      ).rows;
-      const doc = await ydoc(pageId);
-      const out: ExportThread[] = [];
-      for (const t of threads) {
-        const range = t.anchor_start === null || doc === null ? null : rangesOf(doc, [{ start: t.anchor_start, end: t.anchor_end! }])[0]!;
-        const comments = (
-          await pool.query<{ id: string; author_id: string | null; name: string | null; created_at: Date; edited_at: Date | null; body: unknown }>(
-            `SELECT c.id, c.author_id, u.name, c.created_at, c.edited_at, c.body FROM app.comment c LEFT JOIN auth."user" u ON u.id = c.author_id WHERE c.thread_id = $1 ORDER BY c.created_at, c.id`,
-            [t.id],
-          )
-        ).rows;
-        out.push({
-          id: t.id,
-          blockId: t.block_id,
-          start: range?.start ?? null,
-          end: range?.end ?? null,
-          quote: t.quote,
-          createdAt: t.created_at.toISOString(),
-          resolvedAt: t.resolved_at?.toISOString() ?? null,
-          comments: comments.map((c) => ({ id: c.id, authorId: c.author_id, authorName: c.name ?? "A former member", createdAt: c.created_at.toISOString(), editedAt: c.edited_at?.toISOString() ?? null, body: c.body })),
-        });
-      }
-      return out;
-    },
-  };
-  const sink = memorySink(bytes);
-  await writeWorkspace(source, sink);
-  return sink.files;
+  // Only owners and admins export a whole workspace.
+  await pool.query("UPDATE app.workspace_member SET role = 'admin' WHERE workspace_id = $1 AND user_id = $2 AND role = 'member'", [ws, member.userId]);
+  const dir = await mkdtemp(join(root, "export-"));
+  await takeSnapshot(pool, { workspaceId: ws, userId: member.userId, scope: "workspace" }, dir, { scanned: false, has: (w, hash) => files.has(w, hash), room: async () => {} });
+  await buildArchive({ dir, out: join(dir, "export.zip"), files: root });
+  const { files: entries } = await openDrop([{ path: "export.zip", file: new Blob([await readFile(join(dir, "export.zip"))]) }]);
+  return new Map(await Promise.all(entries.map(async (e) => [e.path.slice(e.path.indexOf("/") + 1), await e.read(e.size)] as const)));
 }
 const exportFromPostgres = async (ws: string, member: Browser): Promise<ReadWorkspace> => readWorkspaceExport(archiveOf(await exportFiles(ws, member)));
 

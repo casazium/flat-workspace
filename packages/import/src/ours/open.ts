@@ -4,7 +4,7 @@ import { openDrop, type SourceFile } from "../archive/gather.ts";
 import { stripRoot } from "../archive/root.ts";
 import type { BlobLike } from "../archive/source.ts";
 import { normalizeImportPath } from "../paths.ts";
-import { exportRoot, type ExportArchive } from "./read.ts";
+import { exportRoot, OURS_LIMITS, type ExportArchive } from "./read.ts";
 
 /** The most of workspace.yaml read to tell whether an upload is an export. */
 const MANIFEST_PEEK = 1024 * 1024;
@@ -19,7 +19,7 @@ const MANIFEST_PEEK = 1024 * 1024;
  * Paths are those the import job's writer finds files by: the drop's shared folder taken off, then normalized.
  */
 export async function openExport(dropped: readonly { path: string; file: BlobLike }[]): Promise<ExportArchive | null> {
-  const opened = await openDrop(dropped);
+  const opened = await openDrop(dropped, OURS_LIMITS.entries);
   const stripped = stripRoot(opened.files.map((f) => f.path));
   const files = new Map<string, SourceFile>();
   opened.files.forEach((file, i) => {
