@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
 const STOPS = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
 
@@ -37,8 +37,10 @@ export function Dialog({ className, labelledBy, onClose, busy = false, children 
   const held = useRef(new Set<object>()).current;
   const latest = useRef({ onClose, busy });
   latest.current = { onClose, busy };
+  // Read while drawing, not once drawn: the page behind is inert by then, and Safari may already have taken the
+  // keyboard from what opened this.
+  const [before] = useState(() => document.activeElement);
   useEffect(() => {
-    const before = document.activeElement;
     box.current?.focus();
     // On the document, not the dialog: a button that goes when pressed (Stop sharing) leaves the keyboard on nothing.
     const onKey = (e: KeyboardEvent) => {
@@ -67,7 +69,7 @@ export function Dialog({ className, labelledBy, onClose, busy = false, children 
       const now = document.activeElement;
       if (before instanceof HTMLElement && before.isConnected && (now === null || now === document.body)) before.focus({ preventScroll: true });
     };
-  }, []);
+  }, [before]);
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && held.size === 0 && onClose()}>
       <div ref={box} className={`dialog ${className}`} role="dialog" aria-modal="true" aria-labelledby={labelledBy} tabIndex={-1}>

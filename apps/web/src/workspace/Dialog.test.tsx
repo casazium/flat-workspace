@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog, useDialogHold } from "./Dialog.tsx";
 
@@ -154,5 +154,29 @@ describe("edge cases", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(other);
     other.remove();
+  });
+
+  it("gives the keyboard back to its opener even when the page behind lost it before the dialog took it", () => {
+    // As Safari does once the page behind is inert: after the dialog is drawn, before its effects run.
+    function Behind() {
+      const [on, setOn] = useState(false);
+      useLayoutEffect(() => {
+        if (on) (document.activeElement as HTMLElement).blur();
+      }, [on]);
+      return (
+        <>
+          <button onClick={() => setOn(true)}>Move</button>
+          {on ? <Dialog className="x" labelledBy="h" onClose={() => setOn(false)}><h2 id="h">Things</h2></Dialog> : null}
+        </>
+      );
+    }
+    render(<Behind />);
+    const opener = screen.getByRole("button", { name: "Move" });
+    opener.focus();
+    fireEvent.click(opener);
+    expect(document.activeElement).toBe(screen.getByRole("dialog"));
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
   });
 });
