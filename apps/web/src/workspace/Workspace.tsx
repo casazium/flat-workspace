@@ -200,10 +200,10 @@ function SignOutQuestion({ unsent, stay, signOut }: { unsent: Unsent; stay: () =
         {count === null ? "Changes on this device haven't" : count === 1 ? "1 change on this device hasn't" : `${count} changes on this device haven't`} reached the server yet. Signing out deletes {count === 1 ? "it" : "them"}.
       </p>
       {unsent.pages.length === 0 ? null : <p>Text written on {unsent.pages.map((title) => (title === "a page" ? title : `“${title}”`)).join(", ")} is waiting. Open the page while you're online to send it.</p>}
-      <button type="button" className="primary" onClick={stay}>
+      <button type="button" onClick={stay}>
         Stay signed in
       </button>
-      <button type="button" className="link" onClick={signOut}>
+      <button type="button" className="danger" onClick={signOut}>
         Sign out anyway
       </button>
     </div>

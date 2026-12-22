@@ -208,7 +208,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
       {forgetting ? (
         <div className="confirm" role="alertdialog" aria-label="Go back to managed AI">
           <p>The saved {now.mode === "endpoint" ? "endpoint" : "key"} is forgotten, and requests go through managed AI, which the workspace pays for.</p>
-          <button type="button" disabled={busy} onClick={() => void act("Going back to managed AI", async () => (shown(await forgetKey()), setForgetting(false)), "Back to managed AI.")}>
+          <button type="button" className="danger" disabled={busy} onClick={() => void act("Going back to managed AI", async () => (shown(await forgetKey()), setForgetting(false)), "Back to managed AI.")}>
             Use managed AI
           </button>
           <button type="button" className="link" onClick={() => setForgetting(false)}>

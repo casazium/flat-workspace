@@ -330,11 +330,11 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, activity, co
           </form>
         </>
       )}
-      <h3>Your tokens</h3>
+      <h2>Your tokens</h2>
       {list.mine.length === 0 ? <p className="empty">You have no tokens here.</p> : table(list.mine, false)}
       {others === null ? null : (
         <>
-          <h3>Everyone else's tokens</h3>
+          <h2>Everyone else's tokens</h2>
           <p className="hint">As an owner or admin you can revoke anyone's token here. A person's tokens stop by themselves when they leave {workspaceName}.</p>
           {others.length === 0 ? <p className="empty">Nobody else has a token here.</p> : table(others, true)}
         </>

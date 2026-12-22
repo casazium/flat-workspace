@@ -23,13 +23,29 @@ function contrast(a: string, b: string): number {
   const [x, y] = [luminance(a), luminance(b)].sort((m, n) => n - m) as [number, number];
   return (x + 0.05) / (y + 0.05);
 }
-/** What breaks the foundation in some rules, in words. */
+/** Every name a `:root` block gives, colours and shadows. */
+const names = new Set([...css.matchAll(/^\s*--([\w-]+):/gm)].map((m) => m[1]!));
+const SIZES = ["12px", "14px", "16px", "18px", "24px", "26px", "32px", "0.92em", "inherit"];
+const CORNERS = ["0", "3px", "6px", "8px", "12px", "50%", "999px", "inherit"];
+/** A colour written out: hex, a colour function (but `color-mix` and `light-dark` of named ones), or a plain name. */
+const RAW = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black|red|green|blue|yellow|orange|purple|pink|gr[ae]y|silver)(?![\w-])/gi;
+/** What breaks the foundation in some rules, in words: every declaration's whole value is looked at. */
 function strays(text: string): string[] {
   const out: string[] = [];
-  for (const m of text.matchAll(/font(?:-size)?:\s*(?:[\w-]+\s+)*?([\d.]+)(px|em|rem)/g)) if (!["12px", "14px", "16px", "18px", "24px", "26px", "32px", "0.92em"].includes(m[1]! + m[2]!)) out.push(`text ${m[1]}${m[2]}`);
-  for (const m of text.matchAll(/border-radius:\s*([^;}]+)/g)) for (const r of m[1]!.trim().split(/\s+/)) if (!["0", "3px", "6px", "8px", "12px", "50%", "999px"].includes(r)) out.push(`corner ${r}`);
-  for (const line of text.split("\n")) if (!line.includes("[data-tint=")) for (const m of line.matchAll(/#[0-9a-f]{3,8}\b(?=[^{]*(?:;|\}))/gi)) out.push(`colour ${m[0]}`);
-  for (const m of text.matchAll(/var\(--([\w-]+)/g)) if (!(m[1]! in light) && m[1] !== "since") out.push(`name --${m[1]}`);
+  for (const [, selector, body] of text.matchAll(/([^{};]*)\{([^{}]*)\}/g)) {
+    for (const line of body!.split(";")) {
+      const at = line.indexOf(":");
+      if (at < 0) continue;
+      const name = line.slice(0, at).trim().toLowerCase();
+      const value = line.slice(at + 1).replace("!important", "").trim();
+      // `font: 600 14px/1.5 serif`: the size is the part with a number and a unit, before any line height.
+      const size = name === "font-size" ? value : name === "font" && value !== "inherit" ? (value.split(/\s+/).find((v) => /^[\d.]+[a-z%]+/i.test(v)) ?? value).split("/")[0]! : null;
+      if (size !== null && !SIZES.includes(size)) out.push(`text ${size}`);
+      if (/^border-.*radius$/.test(name)) for (const r of value.split(/\s+/)) if (!CORNERS.includes(r)) out.push(`corner ${r}`);
+      if (!selector!.includes("[data-tint=")) for (const m of value.replace(/"[^"]*"/g, "").matchAll(RAW)) out.push(`colour ${m[0]}`);
+      for (const m of value.matchAll(/var\(--([\w-]+)/g)) if (!names.has(m[1]!) && m[1] !== "since") out.push(`name --${m[1]}`);
+    }
+  }
   return out;
 }
 
@@ -60,8 +76,22 @@ describe("negative", () => {
     expect(strays(rules)).toEqual([]);
   });
 
-  it("would catch one", () => {
-    expect(strays(".a { font-size: 13px; border-radius: 4px; color: #ddd; }\n.b { font: 11px/1.6 serif; background: var(--wash); }")).toEqual(["text 13px", "text 11px", "corner 4px", "colour #ddd", "name --wash"]);
+  it.each([
+    ["font-size: 13px", "text 13px"],
+    ["font: 600 11px/1.6 serif", "text 11px"],
+    ["font-size: 85%", "text 85%"],
+    ["font-size: small", "text small"],
+    ["font-size: max(14px, 1vw)", "text max(14px, 1vw)"],
+    ["border-radius: 4px", "corner 4px"],
+    ["border-top-left-radius: 5px", "corner 5px"],
+    ["color: #ddd", "colour #ddd"],
+    ["color: red", "colour red"],
+    ["border: 1px solid rgb(1 2 3)", "colour rgb("],
+    ["background: hsl(1 2% 3%)", "colour hsl("],
+    ["background: var(--wash)", "name --wash"],
+  ])("would catch %s, also as a rule's last line without its semicolon", (declaration, found) => {
+    expect(strays(`.a { ${declaration}; }`)).toEqual([found]);
+    expect(strays(`@media print {\n  .a {\n    margin: 0;\n    ${declaration}\n  }\n}`)).toEqual([found]);
   });
 });
 
@@ -83,6 +113,6 @@ describe("edge cases", () => {
   it("base rules carry no weight, so a screen's own rule wins wherever it stands", () => {
     const base = rules.slice(0, rules.indexOf("body {"));
     const weighty = [...base.matchAll(/(?:^|\})\s*([^{}]+)\{/g)].map((m) => m[1]!.trim()).filter((s) => !s.startsWith(":where(") && !s.startsWith("@media"));
-    expect(weighty).toEqual(["button.primary", "button.risky", "button.danger:not(.link)", "button.primary:hover:not(:disabled)", "button.danger:not(.link):hover:not(:disabled)", ".glyph"]);
+    expect(weighty).toEqual(["button.primary", "button.risky", "button.danger:not(.link)", "a.button", "button.primary:hover:not(:disabled)", "button.danger:not(.link):hover:not(:disabled)", ".glyph"]);
   });
 });

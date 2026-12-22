@@ -48,7 +48,35 @@ test.describe("positive", () => {
   });
 });
 
+test.describe("positive, fields", () => {
+  test("a link's address on the selection toolbar is big enough for a phone not to zoom in, and its buttons are one height", async ({ browser }) => {
+    const { page } = await signIn(browser, newWorkspace().invite, "Ada");
+    await titledPage(page, "Notes");
+    await page.locator(".ProseMirror").click();
+    await page.keyboard.type("Words");
+    await page.keyboard.press("Shift+ArrowLeft");
+    const toolbar = page.locator(".selection-toolbar");
+    await expect(toolbar).toBeVisible();
+    const heights = await toolbar.getByRole("button").evaluateAll((all) => [...new Set(all.map((b) => b.getBoundingClientRect().height))]);
+    expect(heights).toEqual([phone() ? 44 : 32]);
+    await toolbar.getByRole("button", { name: /link/i }).click();
+    expect(await style(toolbar.getByRole("textbox"), "font-size")).toBe(phone() ? "16px" : "14px");
+  });
+});
+
 test.describe("negative", () => {
+  test("a field that can't be used looks it, and a radio button on a narrow page keeps its own size", async ({ browser }) => {
+    const page = await (await newContext(browser)).newPage();
+    await page.goto("/");
+    const email = page.getByLabel("Email");
+    await expect(email).toBeVisible();
+    // Beside the page's own field, as the page for connecting an app has them.
+    await email.evaluate((e) => e.closest("form")!.insertAdjacentHTML("beforeend", '<input type="radio" id="r"><select id="s" disabled><option>A</option></select>'));
+    expect((await page.locator("#r").boundingBox())!.width).toBeLessThan(30);
+    expect(await style(page.locator("#s"), "opacity")).toBe("0.5");
+    expect(await style(email, "opacity")).toBe("1");
+  });
+
   test("opening the way to deleting an account isn't a filled red button; the last step is", async ({ browser }) => {
     const { page } = await signIn(browser, newWorkspace().invite, "Ada");
     await page.goto("/device");

@@ -8,6 +8,25 @@ import { Icon, ICONS } from "./Icon.tsx";
 
 /** Icons and the product's mark (decision 0126). */
 afterEach(cleanup);
+/** Where a path goes, in the commands our icons use. */
+function points(d: string): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  let [x, y, sx, sy] = [0, 0, 0, 0];
+  for (const [, c, rest] of d.matchAll(/([a-zA-Z])([^a-zA-Z]*)/g)) {
+    const n = [...rest!.matchAll(/-?(?:\d+\.\d+|\.\d+|\d+)/g)].map((m) => Number(m[0]));
+    const relative = c === c!.toLowerCase();
+    const size = { m: 2, l: 2, h: 1, v: 1, a: 7, z: 0 }[c!.toLowerCase()];
+    if (size === undefined) throw new Error(`a command this test can't follow: ${c}`);
+    if (size === 0) [x, y] = [sx, sy];
+    for (let i = 0; size > 0 && i < n.length; i += size) {
+      const [a, b] = size === 1 ? (c!.toLowerCase() === "h" ? [n[i]!, relative ? 0 : y] : [relative ? 0 : x, n[i]!]) : [n[i + size - 2]!, n[i + size - 1]!];
+      [x, y] = relative ? [x + a, y + b] : [a, b];
+      if (c!.toLowerCase() === "m" && i === 0) [sx, sy] = [x, y];
+      out.push([x, y]);
+    }
+  }
+  return out;
+}
 const svg = () => document.querySelector("svg")!;
 
 describe("positive", () => {
@@ -49,7 +68,11 @@ describe("edge cases", () => {
   it("every icon stays inside its square, and so does the mark", () => {
     for (const name of ICONS) {
       render(<Icon name={name} />);
-      for (const c of document.querySelectorAll("circle")) for (const a of ["cx", "cy"]) expect(Number(c.getAttribute(a))).toBeLessThanOrEqual(14.8);
+      const at = [...svg().querySelectorAll("path")].flatMap((p) => points(p.getAttribute("d")!));
+      for (const c of svg().querySelectorAll("circle")) for (const by of [-1.2, 1.2]) at.push([Number(c.getAttribute("cx")) + by, Number(c.getAttribute("cy")) + by]);
+      expect(at.length, name).toBeGreaterThan(1);
+      // Half the line's width stays inside too.
+      for (const [x, y] of at) expect(Math.min(x, y) >= 0.75 && Math.max(x, y) <= 15.25, `${name} at ${x} ${y}`).toBe(true);
       cleanup();
     }
     for (const b of PRODUCT_MARK) expect(b.x >= 0 && b.y >= 0 && b.x + b.w <= 1 && b.y + b.h <= 1).toBe(true);

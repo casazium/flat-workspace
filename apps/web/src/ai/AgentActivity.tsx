@@ -91,7 +91,7 @@ export function AgentActivity({ activity, everyone }: AgentActivityProps) {
 
   return (
     <section className="activity" aria-labelledby="activity-heading">
-      <h3 id="activity-heading">What agents did</h3>
+      <h2 id="activity-heading">What agents did</h2>
       <p className="hint">
         Changes an agent made to a page's text are in that page's history. Everything else it did through a token, a connected app or chat is listed here for 90 days.
       </p>

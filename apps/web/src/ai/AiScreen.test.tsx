@@ -132,6 +132,8 @@ describe("positive", () => {
     await screen.findByText(/Requests go to/);
     expect(container.textContent).toContain("Requests go to https://llm.example.com/v1.");
     fireEvent.click(radio(/Managed by us/));
+    // It forgets the key, which is never shown again.
+    expect(screen.getByRole("button", { name: "Use managed AI" }).className).toBe("danger");
     fireEvent.click(screen.getByRole("button", { name: "Use managed AI" }));
     await screen.findByText("Back to managed AI.");
     expect(calls.slice(-1)).toEqual(["forget"]);
