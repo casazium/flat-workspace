@@ -568,7 +568,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       refs.setMembers(people);
       if (gone !== null) setTrash(gone);
       // Nor is a workspace just joined empty: its pages come with it.
-      setSynced(done && (heard || inWorkspace));
+      setSynced(done && inWorkspace);
       // An absent workspace only means it hasn't arrived yet until a full sync has ended since the rows were opened: one
       // from an earlier visit knows nothing of a workspace just joined.
       setMember(!heard || inWorkspace);
