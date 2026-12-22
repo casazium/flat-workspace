@@ -43,6 +43,7 @@ What the first runs found, and what was done:
 | Postgres | Go standard library in the official image's `gosu` | gosu runs once at start to drop root and reads no input; none of these can reach it | 2027-03-17 |
 | app | tinypool 1.1 | Installed as a peer of Better Auth's test helpers, which the app never loads; goes with Vitest 4 | 2027-03-17 |
 | PowerSync | MongoDB and SQL Server drivers | Our PowerSync reads and stores in Postgres only, so neither driver is loaded; still there in PowerSync 1.31.1, the newest | 2027-03-17 |
+| PowerSync | MySQL driver | The same: PowerSync imports a database's module only for a connection of its kind, and ours are Postgres only | 2027-03-17 |
 | proxy, PowerSync, backups | Alpine's busybox and OpenSSL | Fixed upstream, not yet in the Alpine release these images are built on (each build runs `apk upgrade`) | 2027-01-31 |
 
 - **ZAP:** no failure. It warned that the main site's policy didn't set `base-uri`, `form-action` and `object-src`, which don't fall back to `default-src`, and that no `Permissions-Policy` was sent. Both are fixed in this PR. It raises seven more, each set to ignore with its reason in the rules file: four are informational, two are low (timestamps in minified code, no Cross-Origin-Embedder-Policy) and one medium. One is the policy's `img-src https: http:`, which lets people's pages show images from other sites; ZAP ignores whole rules, so the rest of the policy is pinned by [caddy.test.ts](../apps/web/src/install/caddy.test.ts) instead.
