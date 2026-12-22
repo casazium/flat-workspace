@@ -40,7 +40,11 @@ test.describe("positive", () => {
     expect(await style(move, "background-color")).toBe(await named(move, "accent"));
     const least = phone() ? 44 : 32;
     expect(await height(move)).toBe(least);
-    expect(await height(dialog.getByRole("combobox"))).toBe(least);
+    // Safari's own dropdown keeps its own height, so ours is drawn, with an arrow.
+    const choice = dialog.getByRole("combobox");
+    expect(await height(choice)).toBe(least);
+    expect(await style(choice, "appearance")).toBe("none");
+    expect(await style(choice, "background-image")).toContain("linear-gradient");
   });
 });
 

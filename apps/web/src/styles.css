@@ -63,6 +63,12 @@ button.danger:not(.link):hover:not(:disabled) { background: color-mix(in srgb, v
   background: var(--paper); color: inherit; font: inherit;
 }
 :where(input, select, textarea):where(:focus-visible) { outline-offset: -1px; }
+/* Safari keeps its own dropdown at its own height whatever it's told, too short for a finger: so it's drawn here, arrow and all. */
+:where(select) {
+  appearance: none; -webkit-appearance: none; padding-right: 28px; text-overflow: ellipsis;
+  background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(-45deg, transparent 50%, currentColor 50%);
+  background-position: right 15px center, right 10px center; background-size: 5px 5px; background-repeat: no-repeat;
+}
 :where(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
 :where([aria-invalid="true"]) { border-color: var(--warn); }
 /* Titles of screens, sections and parts of one. A page's own text keeps its sizes. */
@@ -341,6 +347,8 @@ form input { font-weight: 400; }
 .database .column-name { all: unset; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
 .database .column-name:disabled { cursor: default; }
 .database .cell-editor { display: flex; flex-direction: column; width: 100%; }
+/* A cell keeps the browser's own dropdown: the row sets its height. */
+.database .cell-editor select { appearance: auto; -webkit-appearance: menulist; }
 .database .cell-editor input, .database .cell-editor select, .database .title-cell input { width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; outline: none; }
 .cell-editor .problem { font-size: 12px; white-space: normal; }
 .database .add-row { margin-top: 8px; }
