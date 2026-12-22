@@ -290,3 +290,27 @@ describe("edge cases", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("internal error");
   });
 });
+
+describe("the look (decision 0126)", () => {
+  const brand = () => screen.getAllByText("Decklepad").length;
+
+  it("names the product once from opening the link to joining, with Join as the main button", async () => {
+    show(server().api);
+    expect(brand()).toBe(1);
+    await screen.findByLabelText("Email");
+    expect(brand()).toBe(1);
+    await signInWithCode();
+    await screen.findByLabelText("Your name");
+    expect(brand()).toBe(1);
+    expect([...document.querySelectorAll("button.primary")].map((b) => b.textContent)).toEqual(["Join"]);
+  });
+
+  it("names it on an invite that can't be used, and a link without its secret", async () => {
+    show(server({ start: () => Promise.reject(new ApiError(403, "this invite link isn't valid")) }).api);
+    await screen.findByRole("alert");
+    expect(brand()).toBe(1);
+    cleanup();
+    show(server().api, "");
+    expect(brand()).toBe(1);
+  });
+});

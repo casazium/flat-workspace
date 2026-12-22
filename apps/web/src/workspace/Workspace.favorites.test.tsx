@@ -242,3 +242,13 @@ describe("edge cases", () => {
     await waitFor(() => expect(names()).toEqual(["Alpha", "🐝Beta"]));
   });
 });
+
+describe("the look (decision 0126)", () => {
+  it("the star is outlined until the page is a favorite, then filled", async () => {
+    await opened(setup({ path: "/p/p_a" }));
+    const fill = async () => (await starButton()).querySelector('[data-icon-name="star"]')!.getAttribute("fill");
+    expect(await fill()).toBe("none");
+    fireEvent.click(await starButton());
+    await waitFor(async () => expect(await fill()).toBe("currentColor"));
+  });
+});

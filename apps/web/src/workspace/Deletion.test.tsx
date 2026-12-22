@@ -246,3 +246,20 @@ describe("edge cases", () => {
     expect(listText(["A", "B", "C"])).toBe("A, B and C");
   });
 });
+
+describe("the look (decision 0126)", () => {
+  it("only the last step is a filled red button; the one that opens the way isn't", async () => {
+    const filled = () => [...document.querySelectorAll("button.danger")].map((b) => b.textContent);
+    render(<DeleteWorkspace workspaceName="Studio" remove={async () => {}} />);
+    expect(screen.getByRole("button", { name: "Delete Studio…" }).className).toBe("risky");
+    expect(filled()).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Delete Studio…" }));
+    expect(filled()).toEqual(["Delete the workspace"]);
+    cleanup();
+    account();
+    expect(screen.getByRole("button", { name: "Delete your account…" }).className).toBe("risky");
+    open();
+    await screen.findByRole("button", { name: "Delete your account" });
+    expect(filled()).toEqual(["Delete your account"]);
+  });
+});

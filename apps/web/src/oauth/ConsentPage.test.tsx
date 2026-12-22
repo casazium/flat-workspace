@@ -246,3 +246,28 @@ describe("edge cases", () => {
     expect(s.approved).toHaveLength(1);
   });
 });
+
+describe("the look (decision 0126)", () => {
+  const brand = () => screen.getAllByText("Decklepad", { exact: true }).length;
+
+  it("names the product while checking and when asking, with Connect as the one main button", async () => {
+    setup([ok()]);
+    expect(brand()).toBe(1);
+    await screen.findByRole("form", { name: "Connect Agent" });
+    expect(brand()).toBe(1);
+    expect([...document.querySelectorAll("button.primary")].map((b) => b.textContent)).toEqual(["Connect"]);
+  });
+
+  it("names it when the request can't be trusted, is given twice, or needs signing in first", async () => {
+    setup([{ state: "untrusted", message: "No." }]);
+    await screen.findByText("No.");
+    expect(brand()).toBe(1);
+    cleanup();
+    setup([ok()], { search: `${SEARCH}&state=other` });
+    expect(brand()).toBe(1);
+    cleanup();
+    setup([ok({ account: null })]);
+    await screen.findByLabelText("Email");
+    expect(brand()).toBe(1);
+  });
+});
