@@ -1,6 +1,6 @@
 import { Comments, editingExtensions, mountEditor, RefStore, type AttachmentSource } from "@workspace/editor/tiptap";
 import { LinkOfferButton } from "./LinkOffer.tsx";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import * as Y from "yjs";
 import { hasContent, isValidBody, paintPreview, recoverText, takeOver, type LocalCopy, type OpenLocal } from "../offline/local.ts";
 import type { Connect, PageConnection } from "./connection.ts";
@@ -28,6 +28,12 @@ export const STATE_LABEL: Record<EditorState, string> = {
   "signed-out": "Your session has ended. Sign in again to keep editing.",
   invalid: "This page's content can't be shown.",
 };
+
+/** The states said in a word or two; the others are something to read, and to do something about. */
+export const SHORT_STATES: ReadonlySet<EditorState> = new Set(["connecting", "saving", "saved"]);
+const PROBLEMS: ReadonlySet<EditorState> = new Set(["no-access", "rejected", "blocked", "signed-out", "invalid"]);
+/** The class of the line that says how a page is saved. */
+export const stateClass = (state: EditorState): string => (PROBLEMS.has(state) ? "save-state problem" : state === "offline" ? "save-state offline" : "save-state");
 
 /** A token expiring mid-session closes the socket; reopen with a new one, but don't loop if every reopen fails. */
 export const MAX_REOPENS = 3;
@@ -87,6 +93,8 @@ export type PageEditorProps = {
   local?: LocalOption;
   onNoAccess?: () => void;
   labels?: Partial<Record<EditorState, string>>;
+  /** Told how the page is saved, by someone who says so in a place of their own; without it, a line over the text does. */
+  onState?: (state: EditorState) => void;
   /** Where images and files are read from and, where the reader may add them, uploaded to (M4 PR 1). */
   attachments?: AttachmentSource;
   /** The page's comments (M5 PR 1): told of the editor as it mounts and goes, and of a highlight clicked in the page. */
@@ -102,7 +110,7 @@ export type PageEditorProps = {
 const NO_REFS = new RefStore();
 const isOnline = () => typeof navigator === "undefined" || navigator.onLine !== false;
 
-export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels, attachments, comments, onMention, linkTitle, aiSlash }: PageEditorProps) {
+export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {}, local, onNoAccess, labels, onState, attachments, comments, onMention, linkTitle, aiSlash }: PageEditorProps) {
   const aiHook = useRef(aiSlash);
   aiHook.current = aiSlash;
   const mentionHook = useRef(onMention);
@@ -386,12 +394,17 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
     commentHooks.current?.onEditor(editor);
   }, [editor]);
 
-  const problem = state === "no-access" || state === "rejected" || state === "blocked" || state === "signed-out" || state === "invalid";
+  const tell = useRef(onState);
+  tell.current = onState;
+  useLayoutEffect(() => tell.current?.(state), [state]);
+
   return (
     <section className="editor-pane">
-      <p className={problem ? "save-state problem" : state === "offline" ? "save-state offline" : "save-state"} role="status" aria-live="polite" data-state={state}>
-        {labels?.[state] ?? STATE_LABEL[state]}
-      </p>
+      {onState !== undefined ? null : (
+        <p className={stateClass(state)} role="status" aria-live="polite" data-state={state}>
+          {labels?.[state] ?? STATE_LABEL[state]}
+        </p>
+      )}
       {uploadProblem === null ? null : (
         <p className="problem upload-problem" role="alert">
           {uploadProblem}{" "}

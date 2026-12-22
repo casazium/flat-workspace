@@ -24,6 +24,8 @@ export type DialogProps = {
   onClose: () => void;
   /** Escape and a press beside it don't close it: something in it is under way. */
   busy?: boolean;
+  /** "alertdialog" for a question that has to be answered before going on. */
+  role?: "dialog" | "alertdialog";
   children: ReactNode;
 };
 
@@ -32,7 +34,7 @@ export type DialogProps = {
  * the keyboard as it opens, keeps it, and gives it back to what had it. Not the browser's own `<dialog>`: that is drawn
  * over everything, and the notice of a new version has to stay above this on a phone.
  */
-export function Dialog({ className, labelledBy, onClose, busy = false, children }: DialogProps) {
+export function Dialog({ className, labelledBy, onClose, busy = false, role = "dialog", children }: DialogProps) {
   const box = useRef<HTMLDivElement>(null);
   const held = useRef(new Set<object>()).current;
   const latest = useRef({ onClose, busy });
@@ -72,7 +74,7 @@ export function Dialog({ className, labelledBy, onClose, busy = false, children 
   }, [before]);
   return (
     <div className="dialog-backdrop" onMouseDown={(e) => e.target === e.currentTarget && !busy && held.size === 0 && onClose()}>
-      <div ref={box} className={`dialog ${className}`} role="dialog" aria-modal="true" aria-labelledby={labelledBy} tabIndex={-1}>
+      <div ref={box} className={`dialog ${className}`} role={role} aria-modal="true" aria-labelledby={labelledBy} tabIndex={-1}>
         <Held.Provider value={held}>{children}</Held.Provider>
       </div>
     </div>

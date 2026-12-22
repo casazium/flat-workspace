@@ -225,7 +225,8 @@ export async function madePage(page: Page): Promise<void> {
 
 /** Creates a page and returns its path once the editor is ready. */
 export async function newPage(page: Page): Promise<string> {
-  await (await openSidebar(page)).getByRole("button", { name: "+ New page" }).click();
+  await (await openSidebar(page)).getByRole("button", { name: "New", exact: true }).click();
+  await item(page, "New page").click();
   await madePage(page);
   await editor(page).waitFor();
   await saved(page);
@@ -303,4 +304,48 @@ export function presenceFrames(page: Page): string[] {
     });
   });
   return frames;
+}
+
+/** An item of the menu that's open. */
+const item = (page: Page, name: string) => page.getByRole("menu").getByRole("menuitem", { name, exact: true });
+/** Makes a page or database, or starts one from a template, with the sidebar's New menu, or the one beside Private. */
+export async function startNew(page: Page, name: "New page" | "New database" | "From a template" | "New private page" | "New private database"): Promise<void> {
+  await (await openSidebar(page)).getByRole("button", { name: name.startsWith("New private") ? "New in Private" : "New", exact: true }).click();
+  await item(page, name).click();
+}
+/** The button of the menu over an open page's title. */
+export const pageActions = (page: Page) => page.getByRole("button", { name: "Page actions" });
+/** Does something to the open page with that menu. */
+export async function pageAction(page: Page, name: "History" | "Close history" | "Move" | "Move to trash"): Promise<void> {
+  await pageActions(page).click();
+  await item(page, name).click();
+}
+/** Expects the open page's menu to offer exactly these; none: that there's no menu. */
+export async function expectPageActions(page: Page, names: string[]): Promise<void> {
+  if (names.length === 0) return expect(pageActions(page)).toHaveCount(0);
+  await expect(async () => {
+    await pageActions(page).click({ timeout: 2_000 });
+    const offered = await page.getByRole("menuitem").allTextContents();
+    await page.keyboard.press("Escape");
+    expect(offered).toEqual(names);
+  }).toPass({ timeout: 30_000 });
+}
+/** The workspace's menu, open: Settings, Invite people, the account's workspaces, Sign out. */
+export async function openWorkspaceMenu(page: Page) {
+  await (await openSidebar(page)).locator(".workspace-menu").click();
+  return page.getByRole("menu");
+}
+export async function signOut(page: Page): Promise<void> {
+  await (await openWorkspaceMenu(page)).getByRole("menuitem", { name: "Sign out" }).click();
+}
+/** Opens Settings, on General, and returns its list of screens. */
+export async function openSettings(page: Page) {
+  await (await openSidebar(page)).getByRole("link", { name: "Settings", exact: true }).click();
+  const list = page.getByRole("navigation", { name: "Settings" });
+  await expect(list).toBeVisible();
+  return list;
+}
+/** Opens one of Settings' screens from that list. */
+export async function openScreen(page: Page, name: "Members" | "Billing" | "AI" | "Shared links" | "Import" | "Export" | "This device" | "Connected AI tools"): Promise<void> {
+  await (await openSettings(page)).getByRole("link", { name, exact: true }).click();
 }

@@ -1,5 +1,5 @@
 import { expect, test, type Locator } from "@playwright/test";
-import { closeContexts, newContext, newWorkspace, phone, signIn } from "./helpers.ts";
+import { closeContexts, newContext, newWorkspace, pageAction, phone, signIn } from "./helpers.ts";
 import { titledPage } from "./sharing.ts";
 
 /** The visual foundation as drawn (decision 0126): the product's name, one main button, sizes a finger can press, focus. */
@@ -33,7 +33,7 @@ test.describe("positive", () => {
   test("a dialog has one filled button, controls are the same height, and big enough for a finger on a phone", async ({ browser }) => {
     const { page } = await signIn(browser, newWorkspace().invite, "Ada");
     await titledPage(page, "Notes");
-    await page.getByRole("button", { name: "Move", exact: true }).click();
+    await pageAction(page, "Move");
     const dialog = page.getByRole("dialog", { name: /^Move/ });
     const move = dialog.getByRole("button", { name: "Move", exact: true });
     await expect(dialog.locator("button.primary")).toHaveCount(1);

@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { addProperty, grid, tableWithStatus } from "./databases.ts";
-import { closeContexts, editor, newPage, newWorkspace, openSidebar, phone, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, newPage, newWorkspace, openSidebar, pageAction, phone, saved, signIn, type } from "./helpers.ts";
 import { titledPage } from "./sharing.ts";
 
 /**
@@ -72,7 +72,7 @@ test.describe("positive", () => {
     await (await openSidebar(page)).getByRole("link", { name: "Groceries" }).click();
     await expect(page.getByLabel("Page title")).toHaveValue("Groceries");
     await expect(list(page)).not.toHaveClass(/\bopen\b/);
-    await page.getByRole("button", { name: "Move to trash" }).click();
+    await pageAction(page, "Move to trash");
     await expect(list(page)).toHaveClass(/\bopen\b/);
   });
 
@@ -111,7 +111,8 @@ test.describe("positive", () => {
       ["Share", /Share/, "Done"],
       ["Move", /Move/, "Cancel"],
     ] as const) {
-      await page.getByRole("button", { name: button, exact: true }).click();
+      if (button === "Move") await pageAction(page, button);
+      else await page.getByRole("button", { name: button, exact: true }).click();
       const dialog = page.getByRole("dialog", { name });
       expect(await box(dialog)).toEqual({ x: 0, y: 0, width: width(page), height: page.viewportSize()!.height });
       await dialog.getByRole("button", { name: close }).click();
@@ -180,16 +181,16 @@ test.describe("edge cases", () => {
     const nav = await openSidebar(page);
     await expect.poll(async () => (await box(nav)).x).toBe(0);
     expect(await nav.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(0);
-    const signOut = nav.getByRole("button", { name: "Sign out" });
-    await signOut.waitFor();
+    const last = nav.getByRole("link", { name: "Settings", exact: true });
+    await last.waitFor();
     // Swiped to the end, as a finger would; again while the list may still be growing.
     await expect(async () => {
       await nav.evaluate((el) => el.scrollTo({ top: el.scrollHeight }));
-      const { x, y, width: w, height: h } = await box(signOut);
+      const { x, y, width: w, height: h } = await box(last);
       expect(y).toBeGreaterThanOrEqual(0);
       expect(y + h).toBeLessThanOrEqual(page.viewportSize()!.height);
       // Not under anything: a tap there reaches it.
-      expect(await page.evaluate(([cx, cy]) => document.elementFromPoint(cx!, cy!)?.textContent?.trim(), [x + w / 2, y + h / 2])).toBe("Sign out");
+      expect(await page.evaluate(([cx, cy]) => document.elementFromPoint(cx!, cy!)?.textContent?.trim(), [x + w / 2, y + h / 2])).toBe("Settings");
     }).toPass({ timeout: 15_000 });
   });
 

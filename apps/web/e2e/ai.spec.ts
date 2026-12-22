@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newWorkspace, openSidebar, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, newWorkspace, openScreen, openSettings, openSidebar, saved, signIn, type } from "./helpers.ts";
 import { inviteFrom, query, titledPage } from "./sharing.ts";
 
 /**
@@ -65,13 +65,13 @@ test.describe("positive", () => {
     await planWith(owner.page, "a line to improve");
     await ask(owner.page, "a line to improve", "Fix spelling and grammar");
     await panel(owner.page).getByRole("button", { name: "Accept" }).click();
-    await (await openSidebar(owner.page)).getByRole("link", { name: "AI", exact: true }).click();
+    await openScreen(owner.page, "AI");
     await expect(owner.page.getByRole("heading", { name: "AI", exact: true })).toBeVisible();
     await expect(owner.page.getByRole("radio", { name: "Managed by us" })).toBeChecked();
     await expect(owner.page.getByText(/in 1 request\./)).toBeVisible();
     await expect(owner.page.getByRole("cell", { name: "Olu" })).toBeVisible();
     const mel = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");
-    await expect((await openSidebar(mel.page)).getByRole("link", { name: "AI", exact: true })).toHaveCount(0);
+    await expect((await openSettings(mel.page)).getByRole("link")).toHaveText(["General", "Import", "Export", "This device", "Connected AI tools"]);
   });
 });
 
@@ -80,7 +80,7 @@ test.describe("negative", () => {
     const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");
     await planWith(owner.page, "nothing to ask");
-    await (await openSidebar(owner.page)).getByRole("link", { name: "AI", exact: true }).click();
+    await openScreen(owner.page, "AI");
     // The switch changes once the server has saved it.
     await owner.page.getByRole("checkbox", { name: "AI for E2E Studio" }).click();
     await expect(owner.page.getByRole("checkbox", { name: "AI for E2E Studio" })).not.toBeChecked();

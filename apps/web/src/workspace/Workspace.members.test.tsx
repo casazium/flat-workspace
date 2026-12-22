@@ -1,11 +1,13 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { pickNow, settingsLink, settingsListed, workspacesListed } from "../ui/testing.ts";
 import type { FakeRows } from "../rows/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
 import { ApiError, type Account, type PlanView } from "./api.ts";
 import { ACCOUNT, BILLING_OFF, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { MEMBERS_PATH, PLAN_PATH, Workspace } from "./Workspace.tsx";
+import { MEMBERS_PATH, PLAN_PATH, SETTINGS_PATH } from "./settings.ts";
+import { Workspace } from "./Workspace.tsx";
 
 /**
  * The members screen in the workspace (M2 PR 11a): who sees it, role changes and removals written on the device and
@@ -35,7 +37,7 @@ async function others(service: { made: unknown[]; latest: () => FakeRows }) {
   );
 }
 const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
-const membersLink = () => within(sidebar()).queryByRole("link", { name: "Members" });
+const membersLink = () => settingsLink("Members");
 const names = () =>
   within(screen.getByRole("list", { name: "Members" }))
     .queryAllByRole("listitem")
@@ -80,9 +82,10 @@ describe("positive", () => {
     }
   });
 
-  it("opens the screen from the sidebar's Members link, and follows a member made an admin elsewhere", async () => {
-    const { rows, visited, go } = setup(as("member"), "/");
+  it("lists the screen in Settings for a member made an admin elsewhere, and opens it", async () => {
+    const { rows, visited, go } = setup(as("member"), SETTINGS_PATH);
     await waitFor(() => expect(within(sidebar()).getByRole("link", { name: "Alpha" })).toBeTruthy());
+    expect(settingsListed()).toContain("General");
     expect(membersLink()).toBeNull();
     await setOwnRole(rows.latest(), "admin");
     await waitFor(() => expect(membersLink()).not.toBeNull());
@@ -98,7 +101,7 @@ describe("negative", () => {
   it("gives a member no Members link, and only a sentence at its address", async () => {
     setup(as("member"));
     expect(await screen.findByText("Only the workspace's owners and admins manage its members.")).toBeTruthy();
-    expect(membersLink()).toBeNull();
+    expect(settingsListed()).toEqual(["General", "Import", "Export", "Connected AI tools"]);
     expect(screen.queryByRole("list", { name: "Members" })).toBeNull();
   });
 
@@ -128,9 +131,12 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
-  it("offers deleting the workspace under its plan to owners only, and deletes it with its name (M7 PR 4)", async () => {
+  it("offers deleting the workspace under General to owners only, with a word about it under Billing, and deletes it with its name (M7 PR 4)", async () => {
     const { api, rows, go } = setup(as("owner"), "/");
     go(PLAN_PATH);
+    await screen.findByText("To delete the workspace, open General in Settings.");
+    expect(screen.queryByRole("button", { name: "Delete Studio…" })).toBeNull();
+    go(SETTINGS_PATH);
     fireEvent.click(await screen.findByRole("button", { name: "Delete Studio…" }));
     fireEvent.change(screen.getByLabelText(/to confirm/), { target: { value: "Studio" } });
     fireEvent.click(screen.getByRole("button", { name: "Delete the workspace" }));
@@ -138,7 +144,10 @@ describe("edge cases", () => {
     expect(api.calls).toContain("delete workspace Studio");
     await setOwnRole(rows.latest(), "admin");
     await waitFor(() => expect(screen.queryByRole("region", { name: "Delete this workspace" })).toBeNull());
+    expect(screen.getByRole("heading", { level: 1, name: "General" })).toBeTruthy();
+    go(PLAN_PATH);
     expect(await screen.findByText(/is on/)).toBeTruthy();
+    expect(screen.queryByText(/To delete the workspace/)).toBeNull();
   });
 
   it("shows the seats a Free plan has left, and the plan screen to owners from the sidebar (M7 PR 1)", async () => {
@@ -159,7 +168,7 @@ describe("edge cases", () => {
     await others(rows);
     // Ada and Bo are members; Gus, a guest, takes no seat.
     expect((await screen.findByText(/seat left/)).textContent).toBe("Free: 1 member seat left. Guests take no seat.");
-    const link = within(sidebar()).getByRole("link", { name: "Billing" });
+    const link = settingsLink("Billing")!;
     expect(link.getAttribute("href")).toBe(PLAN_PATH);
     go(PLAN_PATH);
     expect((await screen.findByText(/is on/)).textContent).toBe("Studio is on Free.");
@@ -186,7 +195,7 @@ describe("edge cases", () => {
     await waitFor(() => expect(names()).toEqual(["Ada (you)", "Bo", "Gus"]));
     expect(asked.length).toBeGreaterThan(0);
     const before = asked.length;
-    fireEvent.change(within(sidebar()).getByRole("combobox", { name: "Workspace" }), { target: { value: "w_2" } });
+    pickNow("Lab");
     await waitFor(() => expect(asked.length).toBeGreaterThan(before));
     // Lab's pages are still opened as this person's (decision 0121).
     expect([api.workspace(), api.person()]).toEqual(["w_2", "u_1"]);
@@ -208,7 +217,7 @@ describe("edge cases", () => {
     go(MEMBERS_PATH);
     await others(rows);
     expect((await screen.findByText(/seats left/)).textContent).toBe("Starter: 8 member seats left. Guests take no seat.");
-    expect(within(sidebar()).getByRole("link", { name: "Billing" })).toBeTruthy();
+    expect(settingsLink("Billing")).not.toBeNull();
     cleanup();
     const failing = setup(as("owner"), "/");
     failing.api.plan = () => Promise.reject(new ApiError(0, "offline"));
@@ -223,7 +232,8 @@ describe("edge cases", () => {
   it("offers members no plan link and no plan screen", async () => {
     setup(as("member"), PLAN_PATH);
     expect((await screen.findByText(/see its plan/)).textContent).toBe("Only the workspace's owners and admins see its plan.");
-    expect(within(sidebar()).queryByRole("link", { name: "Billing" })).toBeNull();
+    expect(settingsListed()).toContain("General");
+    expect(settingsLink("Billing")).toBeNull();
   });
 
   it("follows the role of the workspace that's open only, and drops the last workspace's members on a switch", async () => {
@@ -232,10 +242,10 @@ describe("edge cases", () => {
     await waitFor(() => expect(names()).toEqual(["Ada (you)", "Bo", "Gus"]));
     // A change to the role in Lab leaves Studio's screen as it is.
     await setOwnRole(rows.latest(), "guest", "w_2");
-    await waitFor(() => expect(within(sidebar()).getByRole("combobox", { name: "Workspace" })).toBeTruthy());
+    await waitFor(() => expect(workspacesListed()).toEqual(["Lab", "Studio *"]));
     expect(names()).toEqual(["Ada (you)", "Bo", "Gus"]);
     await setOwnRole(rows.latest(), "admin", "w_2");
-    fireEvent.change(within(sidebar()).getByRole("combobox", { name: "Workspace" }), { target: { value: "w_2" } });
+    pickNow("Lab");
     expect(names()).toEqual([]);
     // Lab's rows hold only Ada; none of Studio's members show while they are read, or after.
     await waitFor(() => expect(names()).toEqual(["Ada (you)"]));

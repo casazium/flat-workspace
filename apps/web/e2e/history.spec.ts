@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeComments, closeContexts, editor, newWorkspace, openComments, openSidebar, saved, signIn, type } from "./helpers.ts";
+import { closeComments, closeContexts, editor, expectPageActions, newWorkspace, openComments, openSidebar, pageAction, saved, signIn, type } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -52,7 +52,7 @@ test.describe("positive", () => {
     await expect(sidebar(mel.page).getByRole("link", { name: "Plan B" })).toBeVisible({ timeout: 30_000 });
     await expect(editor(owner.page)).toContainText("Second draft", { timeout: 30_000 });
 
-    await owner.page.getByRole("button", { name: "History" }).click();
+    await pageAction(owner.page, "History");
     await expect(versions(owner.page)).toHaveCount(1);
     await expect(versions(owner.page)).toContainText("You");
     await versions(owner.page).getByRole("button").click();
@@ -97,8 +97,8 @@ test.describe("negative", () => {
     await dialog.getByRole("button", { name: "Done" }).click();
     await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(editor(gus.page)).toContainText("Secret figures", { timeout: 30_000 });
-    await expect(owner.page.getByRole("button", { name: "History" })).toBeVisible();
-    await expect(gus.page.getByRole("button", { name: "History" })).toHaveCount(0);
+    await expectPageActions(owner.page, ["History", "Move", "Move to trash"]);
+    await expectPageActions(gus.page, []);
     expect(await gus.page.evaluate(async (id) => (await fetch(`/api/pages/${id}/history`)).status, planId)).toBe(403);
     expect(await owner.page.evaluate(async (id) => (await fetch(`/api/pages/${id}/history`)).status, planId)).toBe(200);
   });
@@ -123,7 +123,7 @@ test.describe("edge cases", () => {
     await saved(owner.page);
     await expect(editor(owner.page).locator(".comment-anchor")).toHaveCount(0);
 
-    await owner.page.getByRole("button", { name: "History" }).click();
+    await pageAction(owner.page, "History");
     await versions(owner.page).first().getByRole("button").click();
     await expect(oldVersion(owner.page).locator(".since-removed")).toHaveText("Keep this");
     await oldVersion(owner.page).getByRole("button", { name: "Restore this version" }).click();

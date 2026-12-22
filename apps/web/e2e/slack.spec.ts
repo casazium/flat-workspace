@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newWorkspace, notificationMail, saved, signIn, type, openSidebar } from "./helpers.ts";
+import { closeContexts, editor, newWorkspace, notificationMail, openScreen, openSidebar, saved, signIn, type } from "./helpers.ts";
 import { inviteFrom, query, sidebar, titledPage, visit } from "./sharing.ts";
 import { SLACK_STAND_IN, type SentToSlack } from "./slack-stand-in.ts";
 
@@ -29,7 +29,7 @@ async function ownerAndMel(browser: Parameters<typeof signIn>[0]) {
   return { workspaceId, owner, mel, planId };
 }
 async function connect(page: Page): Promise<string> {
-  await (await openSidebar(page)).getByRole("link", { name: "Members" }).click();
+  await openScreen(page, "Members");
   await slack(page).getByRole("button", { name: "Connect Slack" }).click();
   const team = /Team \d+/.exec((await page.getByRole("heading", { name: /^Let this app into/ }).textContent())!)![0];
   await page.getByRole("link", { name: "Allow" }).click();
@@ -87,7 +87,7 @@ test.describe("positive", () => {
 test.describe("negative", () => {
   test("turning it down in Slack connects nothing, and a member isn't offered it", async ({ browser }) => {
     const { workspaceId, owner, mel } = await ownerAndMel(browser);
-    await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
+    await openScreen(owner.page, "Members");
     await slack(owner.page).getByRole("button", { name: "Connect Slack" }).click();
     await owner.page.getByRole("link", { name: "Cancel" }).click();
     await expect(slack(owner.page).getByRole("status")).toContainText("turned down", { timeout: 30_000 });

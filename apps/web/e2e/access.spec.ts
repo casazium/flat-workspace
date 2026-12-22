@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, editor, newPage, newWorkspace, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, newPage, newWorkspace, pageAction, saved, signIn, type } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -33,7 +33,7 @@ test.describe("positive", () => {
     const b = await signIn(browser, invite, "Grace");
     await b.page.goto(path);
     await expect(editor(b.page)).toContainText("soon in the trash");
-    await a.page.getByRole("button", { name: "Move to trash" }).click();
+    await pageAction(a.page, "Move to trash");
     // apps/sync closes the page (4403) and PowerSync takes it out of the sidebar; whichever comes first, it closes.
     await expect(editor(b.page)).toBeHidden();
     await expect(b.page.getByText("This page isn't in the workspace. It may be in the trash.")).toBeVisible();
@@ -53,7 +53,7 @@ test.describe("negative", () => {
     const b = await signIn(browser, invite, "Grace");
     await b.page.goto(path);
     await expect(editor(b.page)).toContainText("not for after the trash");
-    await a.page.getByRole("button", { name: "Move to trash" }).click();
+    await pageAction(a.page, "Move to trash");
     await expect(editor(b.page)).toBeHidden();
     await b.page.reload();
     await b.page.getByRole("navigation", { name: "Pages" }).waitFor();

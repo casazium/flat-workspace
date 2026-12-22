@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, editor, needsAnotherLoad, networkSwitch, newWorkspace, saved, signIn, type, openSidebar, join, madePage } from "./helpers.ts";
+import { closeContexts, editor, join, madePage, needsAnotherLoad, networkSwitch, newWorkspace, openSettings, openSidebar, openWorkspaceMenu, saved, signIn, startNew, type } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, shareWithGus } from "./sharing.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
@@ -41,7 +41,7 @@ test.describe("positive", () => {
     const { invite } = newWorkspace();
     const a = await signIn(browser, invite, "Ada");
     await openSidebar(a.page);
-    await privateSection(a.page).getByRole("button", { name: "New private page" }).click();
+    await startNew(a.page, "New private page");
     await madePage(a.page);
     const id = pageIdOf(a.page);
     await rename(a.page, "Diary");
@@ -64,20 +64,22 @@ test.describe("positive", () => {
     const first = newWorkspace(false, "First Studio");
     const second = newWorkspace(false, "Second Lab");
     const a = await signIn(browser, first.invite, "Ada");
-    await (await openSidebar(a.page)).getByRole("button", { name: "+ New page" }).click();
+    await startNew(a.page, "New page");
     await madePage(a.page);
     await rename(a.page, "Studio plan");
     await expect(sidebar(a.page).getByRole("link", { name: "Studio plan" })).toBeVisible();
     await a.page.goto(second.invite);
     await join(a.page);
-    const switcher = sidebar(a.page).getByRole("combobox", { name: "Workspace" });
-    await expect(switcher).toHaveValue(second.workspaceId);
+    const name = sidebar(a.page).locator(".workspace-menu");
+    await expect(name).toHaveText("Second Lab");
     await expect(sidebar(a.page).getByRole("link", { name: "Studio plan" })).toHaveCount(0);
-    await openSidebar(a.page);
-    await switcher.selectOption({ label: "First Studio" });
+    const menu = await openWorkspaceMenu(a.page);
+    await expect(menu.getByRole("menuitemradio", { name: "Second Lab" })).toBeChecked();
+    await menu.getByRole("menuitemradio", { name: "First Studio" }).click();
+    await expect(name).toHaveText("First Studio");
     await expect(sidebar(a.page).getByRole("link", { name: "Studio plan" })).toBeVisible();
     await a.page.reload();
-    await expect(sidebar(a.page).getByRole("combobox", { name: "Workspace" })).toHaveValue(first.workspaceId);
+    await expect(name).toHaveText("First Studio");
     await expect(sidebar(a.page).getByRole("link", { name: "Studio plan" })).toBeVisible();
   });
 });
@@ -88,13 +90,13 @@ test.describe("negative", () => {
     const a = await signIn(browser, invite, "Ada");
     const b = await signIn(browser, invite, "Grace");
     await openSidebar(a.page);
-    await privateSection(a.page).getByRole("button", { name: "New private page" }).click();
+    await startNew(a.page, "New private page");
     await madePage(a.page);
     const id = pageIdOf(a.page);
     await rename(a.page, "Diary");
     await editor(a.page).waitFor({ timeout: 30_000 });
     // A workspace page made after it: once Grace has this one, she would have had the Private one too.
-    await (await openSidebar(a.page)).getByRole("button", { name: "+ New page" }).click();
+    await startNew(a.page, "New page");
     await madePage(a.page);
     await rename(a.page, "Shared");
     await expect(sidebar(b.page).getByRole("link", { name: "Shared" })).toBeVisible({ timeout: 30_000 });
@@ -113,14 +115,14 @@ test.describe("negative", () => {
 async function miasDiary(browser: Parameters<typeof signIn>[0], invite: string): Promise<{ diaryId: string }> {
   const mia = await signIn(browser, invite, "Mia");
   await openSidebar(mia.page);
-  await privateSection(mia.page).getByRole("button", { name: "New private page" }).click();
+  await startNew(mia.page, "New private page");
   await madePage(mia.page);
   const diaryId = pageIdOf(mia.page);
   await rename(mia.page, "Diary");
   await editor(mia.page).waitFor({ timeout: 30_000 });
   await type(mia.page, "Not for the team.");
   await saved(mia.page);
-  await (await openSidebar(mia.page)).getByRole("button", { name: "+ New page" }).click();
+  await startNew(mia.page, "New page");
   await madePage(mia.page);
   await rename(mia.page, "Shared");
   return { diaryId };
@@ -147,7 +149,7 @@ test.describe("negative, owners, admins and guests (M2 PR 14a)", () => {
       await expect(viewer.getByText("This page isn't in the workspace. It may be in the trash.")).toBeVisible();
     }
     // The admin can see the members screen, and so everyone in the workspace, but not Mia's Private pages.
-    await expect(sidebar(admin.page).getByRole("link", { name: "Members" })).toBeVisible();
+    await expect((await openSettings(admin.page)).getByRole("link", { name: "Members" })).toBeVisible();
   });
 
   test("a guest doesn't get a member's Private page, even with a share made after it", async ({ browser }) => {
@@ -169,7 +171,7 @@ test.describe("edge cases", () => {
     await expect(a.page.getByText("No pages yet.", { exact: true })).toBeVisible();
     await network.off();
     await openSidebar(a.page);
-    await privateSection(a.page).getByRole("button", { name: "New private page" }).click();
+    await startNew(a.page, "New private page");
     await madePage(a.page);
     const id = pageIdOf(a.page);
     await expect(a.page.getByRole("status").filter({ hasText: "Saving the new page" })).toBeVisible();

@@ -390,7 +390,7 @@ AI tools of the person's own, such as Claude, Claude Code or Cursor, can read an
 - **Limits:** 60 calls a minute for each token and 600 for each workspace.
 - **Who sees them.** Each person sees their own tokens, with when each was last used. Owners and admins see everyone's in the workspace, and revoke any.
 - **What agents did.** Under the tokens, each person sees what their agents did other than page text, through a token, a connected app or Chat: pages made, moved or trashed, rows added, changed or trashed, with when and through what. Owners and admins can see everyone's. A page is named only to someone who may see it: someone else's Private page is "a page you can't open", even to an owner ([decision 0086](decisions/0086-agent-activity-list.md)). Changes to a page's text are in its history.
-- **Private pages included.** A token acts as its person, Private pages included, and no admin can read what the person's own tool is sent. The Tokens screen warns not to put a token in a connector a whole team shares: everyone using it would act as you.
+- **Private pages included.** A token acts as its person, Private pages included, and no admin can read what the person's own tool is sent. The Connected AI tools screen warns not to put a token in a connector a whole team shares: everyone using it would act as you.
 - **Only the token gets in.** `/mcp` ignores the session cookie, answers no other site's page, and takes the token only as an `Authorization` header. A token never goes in an address, the server's log or an error.
 
 ## Connecting AI tools by OAuth

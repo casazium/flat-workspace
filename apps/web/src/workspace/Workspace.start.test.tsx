@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { pick } from "../ui/testing.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import type { Page } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page, typeInto, type FakeConnection } from "./testing.ts";
@@ -99,19 +100,17 @@ describe("positive", () => {
   it("gives a new page's title the keyboard, and a new database's", async () => {
     setup(undefined, { path: "/p/p_a" });
     await opened("Alpha");
-    const button = screen.getByRole("button", { name: "+ New page" });
-    button.focus();
-    fireEvent.click(button);
+    await pick("New page");
     await opened("");
     expect(document.activeElement).toBe(title());
-    await press("+ New database");
+    await pick("New database");
     await waitFor(() => expect(document.activeElement).toBe(title()));
   });
 
   it("offers a page just trashed back, opens another meanwhile, and Undo restores it and opens it", async () => {
     const { rows } = setup(undefined, { path: "/p/p_b", recent: ["p_b", "p_kid"] });
     await opened("Beta");
-    await press("Move to trash");
+    await pick("Move to trash");
     expect((await screen.findByText(/^Moved “/)).textContent).toBe("Moved “Beta” to the trash.");
     await opened("Kid");
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
@@ -129,15 +128,15 @@ describe("negative", () => {
     clock.mockReturnValue(start);
     const { rows } = setup(undefined, { path: "/p/p_a" });
     await opened("Alpha");
-    await press("Move to trash");
+    await pick("Move to trash");
     await opened("Beta");
     clock.mockReturnValue(start + 300);
-    await press("Move to trash");
+    await pick("Move to trash");
     await act(async () => {});
     expect(title()?.value).toBe("Beta");
     expect(rows.latest().queue).toHaveLength(1);
     clock.mockReturnValue(start + 1000);
-    await press("Move to trash");
+    await pick("Move to trash");
     await waitFor(() => expect(notice()?.textContent).toBe("Moved “Beta” to the trash."));
     clock.mockRestore();
   });
@@ -173,7 +172,7 @@ describe("negative", () => {
     const { rows, visited } = setup(undefined, { path: "/p/p_a", recent: ["p_a"] });
     await opened("Alpha");
     rows.latest().writes.trash = () => Promise.resolve();
-    await press("Move to trash");
+    await pick("Move to trash");
     await opened("Beta");
     expect(visited).toEqual(["/", "replace /p/p_b"]);
   });
@@ -187,9 +186,7 @@ describe("negative", () => {
       await new Promise<void>((r) => (go = r));
       return create(...args);
     };
-    const button = screen.getByRole("button", { name: "+ New page" });
-    button.focus();
-    fireEvent.click(button);
+    await pick("New page");
     // The button lets go at once, or a space typed now would press it again.
     expect(document.activeElement).toBe(document.body);
     fireEvent.keyDown(document.body, { key: "k", ctrlKey: true });
@@ -205,7 +202,7 @@ describe("negative", () => {
     await opened("Kid");
     fireEvent.click(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("link", { name: "Alpha" }));
     await opened("Alpha");
-    await press("Move to trash");
+    await pick("Move to trash");
     await opened("Beta");
     expect(visited).toEqual(["/p/p_a", "/", "replace /p/p_b"]);
   });
@@ -214,7 +211,7 @@ describe("negative", () => {
     const { rows } = setup(undefined, { path: "/p/p_a" });
     await opened("Alpha");
     rows.latest().writes.trash = () => Promise.reject(new Error("The device is full."));
-    await press("Move to trash");
+    await pick("Move to trash");
     expect((await screen.findByRole("alert")).textContent).toContain("The device is full.");
     expect(notice()).toBeNull();
     expect(title()?.value).toBe("Alpha");
@@ -237,7 +234,7 @@ describe("edge cases", () => {
   it("opens a restored page's text, and that of a page inside it, only once the server has the restore", async () => {
     const { rows, made, go } = setup(undefined, { path: "/p/p_a" });
     await opened("Alpha");
-    await press("Move to trash");
+    await pick("Move to trash");
     await opened("Beta");
     const before = made.length;
     await press("Undo");
@@ -254,7 +251,7 @@ describe("edge cases", () => {
 
   it("leaves the reader where they are when a page arrives under the template picker, or before all have", async () => {
     const { rows, visited } = setup([], { synced: false, recent: ["p_n"] });
-    await press("+ From a template");
+    await pick("From a template");
     await screen.findByRole("heading", { name: "Start a page" });
     act(() => rows.latest().put("page", { id: "p_n", workspace_id: "w_1", parent_id: null, scope: "workspace", title: "New", icon: null, sort_key: "a5", trashed_at: null, created_by: "u_2" }));
     await screen.findByRole("link", { name: "New" });
@@ -285,9 +282,9 @@ describe("edge cases", () => {
     const two = { ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_2", name: "Lab", role: "owner" as const }] };
     setup(undefined, { path: "/p/p_b", account: two });
     await opened("Beta");
-    await press("Move to trash");
+    await pick("Move to trash");
     await waitFor(() => expect(notice()).not.toBeNull());
-    fireEvent.change(await screen.findByRole("combobox", { name: "Workspace" }), { target: { value: "w_2" } });
+    await pick("Lab");
     await waitFor(() => expect(notice()).toBeNull());
   });
 
@@ -315,7 +312,7 @@ describe("edge cases", () => {
   it("drops the notice when the page is restored from the trash list instead", async () => {
     setup(undefined, { path: "/p/p_b" });
     await opened("Beta");
-    await press("Move to trash");
+    await pick("Move to trash");
     await waitFor(() => expect(notice()).not.toBeNull());
     await press("Trash");
     await press("Restore");
@@ -327,7 +324,7 @@ describe("edge cases", () => {
     await opened("Beta");
     const place = document.querySelector("[aria-live].trashed-status")!;
     expect(place.childElementCount).toBe(0);
-    await press("Move to trash");
+    await pick("Move to trash");
     await waitFor(() => expect(place.textContent).toContain("Moved “Beta”"));
   });
 
@@ -342,7 +339,7 @@ describe("edge cases", () => {
   it("gives the title the keyboard once: opened again, the page leaves it alone", async () => {
     const { visited, go } = setup(undefined, { path: "/p/p_a" });
     await opened("Alpha");
-    await press("+ New page");
+    await pick("New page");
     await waitFor(() => expect(document.activeElement).toBe(title()));
     const made = visited.at(-1)!;
     go("/p/p_a");
@@ -357,7 +354,7 @@ describe("edge cases", () => {
     setup(undefined, { path: "/p/p_a" });
     await opened("Alpha");
     fireEvent.click(screen.getByRole("button", { name: /^Pages/ }));
-    await press("+ New page");
+    await pick("New page");
     await opened("");
     expect(document.activeElement).toBe(title());
     expect(title()!.closest("[inert]")).toBeNull();
@@ -366,7 +363,7 @@ describe("edge cases", () => {
   it("calls a page without a name Untitled, and drops the notice when dismissed", async () => {
     setup([page({ id: "p_u", title: "  ", sortKey: "a1" }), B], { path: "/p/p_u" });
     await waitFor(() => expect(title()).not.toBeNull());
-    await press("Move to trash");
+    await pick("Move to trash");
     expect((await screen.findByText(/^Moved “/)).textContent).toBe("Moved “Untitled” to the trash.");
     fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
     expect(notice()).toBeNull();

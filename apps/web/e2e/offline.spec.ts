@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, networkSwitch, newWorkspace, saved, signIn, type, openSidebar, madePage } from "./helpers.ts";
+import { closeContexts, editor, madePage, networkSwitch, newWorkspace, openScreen, openSidebar, pageAction, saved, signIn, startNew, type } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -79,7 +79,7 @@ async function open(page: Page, title: string) {
 }
 /** Moves the open page inside the page `parentId` with the move dialog. */
 async function moveInside(page: Page, parentId: string) {
-  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await pageAction(page, "Move");
   const dialog = page.getByRole("dialog", { name: /^Move / });
   await dialog.getByLabel("Move to").selectOption(`workspace:${parentId}`);
   await dialog.getByRole("button", { name: "Move", exact: true }).click();
@@ -87,7 +87,7 @@ async function moveInside(page: Page, parentId: string) {
 }
 /** A new top-level page called `title`, made on the device: offline, the server can't save it yet. */
 async function offlinePage(page: Page, title: string) {
-  await (await openSidebar(page)).getByRole("button", { name: "+ New page" }).click();
+  await startNew(page, "New page");
   await madePage(page);
   await expect(page.getByLabel("Page title")).toHaveValue("");
   await rename(page, title);
@@ -198,7 +198,7 @@ test.describe("negative", () => {
     poisoned = true;
     await rename(grace.page, "Grace's plan");
     await expect.poll(() => refusals, { timeout: 30_000 }).toBeGreaterThan(0);
-    await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
+    await openScreen(owner.page, "Members");
     await owner.page.getByRole("button", { name: "Remove Grace" }).click();
     await owner.page.getByRole("alertdialog", { name: "Remove Grace" }).getByRole("button", { name: "Remove" }).click();
     await expect(grace.page.getByRole("heading", { name: "No longer in E2E Studio" })).toBeVisible({ timeout: 90_000 });

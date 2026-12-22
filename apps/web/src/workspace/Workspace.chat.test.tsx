@@ -4,7 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Account, AiStatus, ChatLine, ChatRequest } from "./api.ts";
 import type { FakeRows } from "../rows/testing.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { AI_PATH, PLAN_PATH, Workspace } from "./Workspace.tsx";
+import { AI_PATH, PLAN_PATH } from "./settings.ts";
+import { Workspace } from "./Workspace.tsx";
 
 /** Chat in the workspace (M6 PR 2c): the Chat button, the panel beside the page or over it on a phone, and AI notices. */
 let narrow = false;

@@ -22,7 +22,7 @@ Run each service in its own terminal. `admin invite` prints Olive's invite link.
 ## Script
 
 1. **Sign in with a code.** As Olive, open the invite link, enter an email address, copy the 8-digit code from the mail file, enter a name and choose **Join**. Make two pages, **Plans** and **Notes**, and a page inside Plans.
-2. **Invite a member.** Open **Members**, set **Invite as** to *member*, choose **Make an invite link**, and open the link as Max. Max sees Olive's pages at once. Rename a page as Olive: Max's sidebar follows without a reload.
+2. **Invite a member.** Open **Settings → Members**, set **Invite as** to *member*, choose **Make an invite link**, and open the link as Max. Max sees Olive's pages at once. Rename a page as Olive: Max's sidebar follows without a reload.
 3. **Offline, then converge.** Turn off the network in both Olive's and Max's windows (developer tools, Network, Offline). Rename **Notes** in one, move a page in the other, and make a new page in each. Turn the network back on: both sidebars end up the same, and the server has every change. If both renamed the same page, the later upload's title wins in both.
 4. **Private.** As Max, make a page in **Private**. Olive, the owner, never sees it: not in the sidebar, and not by opening its address.
 5. **A guest.** As Olive, make an invite link on **Members** with **Invite as** set to *guest*, and open it as Gil: Gil sees no pages yet. Open Plans as Olive, choose **Share**, pick Gil with *view* access and choose **Share**. Gil sees Plans and the page inside it, and nothing else: no Notes, no **+ New page** at the top, and Olive and Max but no other guests. Gil can't type into Plans. Change Gil to *edit* in the share dialog: Gil can type now.

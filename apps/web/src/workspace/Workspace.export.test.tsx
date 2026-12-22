@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { findSettingsLink, settingsLink, settingsListed } from "../ui/testing.ts";
 import type { Exports } from "../exports/client.ts";
 import type { Account } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { EXPORT_PATH, Workspace } from "./Workspace.tsx";
+import { EXPORT_PATH, SETTINGS_PATH } from "./settings.ts";
+import { Workspace } from "./Workspace.tsx";
 
 /** The export screen in the workspace (decision 0120): its sidebar link and route, for owners, admins and members. */
 afterEach(cleanup);
@@ -22,9 +24,9 @@ function setup(role: Account["workspaces"][number]["role"] = "member", path = EX
 }
 
 describe("positive", () => {
-  it("opens the export screen from the sidebar's Export link, for a member too", async () => {
-    const { visited } = setup("member", "/");
-    const link = await within(await screen.findByRole("navigation", { name: "Pages" })).findByRole("link", { name: "Export" });
+  it("opens the export screen from the list of Settings, for a member too", async () => {
+    const { visited } = setup("member", SETTINGS_PATH);
+    const link = await findSettingsLink("Export");
     fireEvent.click(link);
     expect(visited).toEqual([EXPORT_PATH]);
   });
@@ -33,7 +35,7 @@ describe("positive", () => {
     setup("owner");
     await screen.findByRole("heading", { name: "Export" });
     expect(await screen.findByText(/A copy of Studio as one ZIP/)).toBeTruthy();
-    expect(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("link", { name: "Export" }).getAttribute("aria-current")).toBe("page");
+    expect(settingsLink("Export")!.getAttribute("aria-current")).toBe("page");
   });
 });
 
@@ -41,7 +43,8 @@ describe("negative", () => {
   it("has no Export link or screen for a guest", async () => {
     const { calls } = setup("guest");
     await screen.findByText("Only the workspace's members can export.");
-    expect(within(screen.getByRole("navigation", { name: "Pages" })).queryByRole("link", { name: "Export" })).toBeNull();
+    expect(settingsListed()).toContain("General");
+    expect(settingsLink("Export")).toBeNull();
     expect(calls).toEqual([]);
   });
 });

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, editor, needsAnotherLoad, newPage, newWorkspace, saved, signIn, signInWithCode, openSidebar, join } from "./helpers.ts";
+import { closeContexts, editor, join, needsAnotherLoad, newPage, newWorkspace, saved, signIn, signInWithCode, signOut } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -73,7 +73,7 @@ test.describe("edge cases", () => {
     await newPage(a.page);
     await expect.poll(async () => (await databases(a.page)).filter((n) => n.startsWith(`fw-rows:${ada}:`))).toHaveLength(1);
     // Grace joins her own workspace in the same browser after Ada signs out.
-    await (await openSidebar(a.page)).getByRole("button", { name: "Sign out" }).click();
+    await signOut(a.page);
     await expect(a.page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     // The rows are emptied at once; the file goes when nothing holds it open (Chromium's shared worker does until the
     // page goes), so the next load's sweep deletes it.

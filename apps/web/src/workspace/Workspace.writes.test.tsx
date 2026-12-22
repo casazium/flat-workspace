@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { offered, pick, pickNow, signOut } from "../ui/testing.ts";
 import { ApiError, type Account, type Page } from "./api.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
@@ -84,7 +85,7 @@ describe("positive", () => {
     fireEvent.change(title, { target: { value: "Alpha plan" } });
     fireEvent.blur(title);
     await waitFor(() => expect(rows.latest().queue).toHaveLength(1));
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     const ask = await screen.findByRole("alertdialog", { name: "Sign out with unsaved changes" });
     expect(ask.textContent).toContain("1 change on this device hasn't reached the server yet. Signing out deletes it.");
     fireEvent.click(within(ask).getByRole("button", { name: "Stay signed in" }));
@@ -97,11 +98,11 @@ describe("positive", () => {
   it("signs out anyway when told to, deleting the waiting changes with the device's rows", async () => {
     const local = memoryLocal();
     const { api, rows } = setup(undefined, { local });
-    fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
+    await pick("New page");
     await waitFor(() => expect(rows.latest().queue).toHaveLength(1));
-    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    pickNow("New page");
     await waitFor(() => expect(rows.latest().queue).toHaveLength(2));
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     const ask = await screen.findByRole("alertdialog");
     expect(ask.textContent).toContain("2 changes on this device haven't reached the server yet. Signing out deletes them.");
     fireEvent.click(within(ask).getByRole("button", { name: "Sign out anyway" }));
@@ -118,7 +119,7 @@ describe("positive", () => {
     const local = memoryLocal();
     const { api, rows } = setup(undefined, { local });
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
-    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    pickNow("New page");
     await waitFor(() => expect(rows.latest().queue).toHaveLength(1));
     // PowerSync's connector hears 401 and apps/server confirms the session is gone.
     await act(async () => rows.made[0]!.signOut());
@@ -155,7 +156,7 @@ describe("negative", () => {
   it("doesn't ask, and signs out at once, when nothing is waiting to upload", async () => {
     const { api } = setup();
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(api.calls).toEqual(["signOut"]);
@@ -165,7 +166,7 @@ describe("negative", () => {
     const { api, rows } = setup();
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
     api.signOut = async () => Promise.reject(new ApiError(0, "can't reach the server"));
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     expect((await screen.findByRole("alert")).textContent).toBe("can't reach the server");
     expect(rows.latest().state.cleared).toBe(false);
     expect(links()).toEqual(["Alpha", "Beta"]);
@@ -178,8 +179,8 @@ describe("negative", () => {
     expect(title.readOnly).toBe(true);
     fireEvent.change(title, { target: { value: "Changed" } });
     fireEvent.blur(title);
-    expect(screen.queryByRole("button", { name: "+ New page" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Move to trash" })).toBeNull();
+    expect(offered("New page")).toBe(false);
+    expect(offered("Move to trash")).toBe(false);
     expect(rows.latest().queue).toEqual([]);
   });
 });
@@ -207,11 +208,11 @@ describe("edge cases", () => {
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
     expect([rows.swept, rows.spared]).toEqual([["u_1"], [["u_other"]]]);
     // This person's own changes come and go without touching the other's note.
-    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    pickNow("New page");
     await waitFor(() => expect([...local.unsentRows().keys()].sort()).toEqual(["u_1", "u_other"]));
     await act(async () => rows.latest().deliver());
     await waitFor(() => expect([...local.unsentRows().keys()]).toEqual(["u_other"]));
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect([rows.swept.at(-1), rows.spared.at(-1)]).toEqual([null, ["u_other"]]);
   });
@@ -233,7 +234,7 @@ describe("edge cases", () => {
     expect(await screen.findByRole("heading", { name: "No workspace yet" })).toBeTruthy();
     expect([rows.swept, rows.spared]).toEqual([[null], [["u_other"]]]);
     // Nor is it theirs to clear when this person signs out.
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(rows.spared.at(-1)).toEqual(["u_other"]);
   });
@@ -267,7 +268,7 @@ describe("edge cases", () => {
 
   it("a rename typed before a page's creation reached the server queues behind it", async () => {
     const { rows, visited } = setup();
-    fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
+    await pick("New page");
     await waitFor(() => expect(visited).toHaveLength(1));
     const id = rows.latest().queue[0]!.id;
     await act(() => rows.latest().writes.rename(id, "Notes"));

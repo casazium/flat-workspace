@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { offered, pickNow } from "../ui/testing.ts";
 import type { FakeRows } from "../rows/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
 import type { Account } from "./api.ts";
@@ -56,7 +57,7 @@ describe("positive", () => {
     await waitFor(() => expect(outline()).toEqual(["Alpha", "Alpha > Kid", "Beta", "Gamma"]));
     expect(within(sidebar()).getByRole("region", { name: "Shared with you" })).toBeTruthy();
     expect(addButtons()).toEqual(["New page inside Alpha", "New page inside Kid", "New page inside Gamma"]);
-    expect(screen.queryByRole("button", { name: "+ New page" })).toBeNull();
+    expect(offered("New page")).toBe(false);
     expect(within(sidebar()).queryByRole("region", { name: "Private" })).toBeNull();
     expect(within(sidebar()).queryByRole("link", { name: "Members" })).toBeNull();
   });
@@ -80,7 +81,7 @@ describe("positive", () => {
     fireEvent.change(title(), { target: { value: "Alpha’s plan" } });
     fireEvent.blur(title());
     await waitFor(() => expect(outline()).toContain("Alpha’s plan"));
-    fireEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+    pickNow("Move to trash");
     await waitFor(() => expect(outline()).toEqual(["Beta", "Gamma"]));
     expect(visited).toEqual(["/"]);
     fireEvent.click(within(sidebar()).getByRole("button", { name: "Trash" }));
@@ -98,7 +99,7 @@ describe("positive", () => {
   it("moves a page into another page they can edit, offering no top level, no Private and no view-only page", async () => {
     const { rows } = setup({ path: "/p/p_kid" });
     const r = await opened(rows);
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    pickNow("Move");
     const d = within(await screen.findByRole("dialog", { name: "Move “Kid”" }));
     const options = [...(d.getByLabelText("Move to") as HTMLSelectElement).options].map((o) => `${o.textContent}${o.disabled ? " [x]" : ""}`);
     expect(options).toEqual(["Alpha (here now) [x]", "Beta (view only) [x]", "Gamma"]);
@@ -116,8 +117,8 @@ describe("negative", () => {
     expect(title().readOnly).toBe(true);
     fireEvent.change(title(), { target: { value: "Mine now" } });
     fireEvent.blur(title());
-    expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Move to trash" })).toBeNull();
+    expect(offered("Move")).toBe(false);
+    expect(offered("Move to trash")).toBe(false);
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
     expect(r.queue).toEqual([]);
     expect(guestRow(r, "p_b")).toMatchObject({ title: "Beta" });
@@ -133,7 +134,7 @@ describe("negative", () => {
   it("never offers a guest sharing, even on a page they can edit", async () => {
     const { rows } = setup();
     await opened(rows);
-    expect(screen.getByRole("button", { name: "Move" })).toBeTruthy();
+    expect(offered("Move")).toBe(true);
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
   });
 
@@ -175,18 +176,18 @@ describe("edge cases", () => {
     const row = { id: "u_1:p_b", page_id: "p_b", user_id: "u_1", workspace_id: "w_1", parent_id: null, title: "Beta", icon: null, sort_key: "a2", trashed_at: null };
     act(() => r.put("guest_page", { ...row, level: "edit" }));
     await waitFor(() => expect(title().readOnly).toBe(false));
-    expect(screen.getByRole("button", { name: "Move" })).toBeTruthy();
+    expect(offered("Move")).toBe(true);
     expect(addButtons()).toContain("New page inside Beta");
     act(() => r.put("guest_page", { ...row, level: "view" }));
     await waitFor(() => expect(title().readOnly).toBe(true));
-    expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
+    expect(offered("Move")).toBe(false);
   });
 
   it("gives a guest made a member the workspace's controls once their membership row says so", async () => {
     const { rows } = setup();
     const r = await opened(rows);
     act(() => r.put("workspace_member", { id: "m_w_1_u_1", workspace_id: "w_1", user_id: "u_1", role: "member" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "+ New page" })).toBeTruthy());
+    await waitFor(() => expect(offered("New page")).toBe(true));
     expect(within(sidebar()).getByRole("region", { name: "Private" })).toBeTruthy();
     expect(within(sidebar()).queryByRole("region", { name: "Shared with you" })).toBeNull();
     expect(addButtons()).toEqual(["New page inside Alpha", "New page inside Kid", "New page inside Beta", "New page inside Gamma"]);

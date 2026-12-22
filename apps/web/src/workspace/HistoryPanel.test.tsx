@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { jsonToYDoc, replaceBody } from "@workspace/editor";
 import { editingExtensions, mountEditor, RefStore } from "@workspace/editor/tiptap";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { menuOf, offered, offeredBeside, pick } from "../ui/testing.ts";
 import { ApiError, type PageVersion, type VersionBody } from "./api.ts";
 import { editedBy, HistoryPanel, kindLabel, VersionView, type HistoryApi, type HistoryPanelProps, type VersionViewProps } from "./HistoryPanel.tsx";
 import { fakeConnector, fakeWorld, page, typeInto } from "./testing.ts";
@@ -120,9 +121,8 @@ describe("positive", () => {
     await waitFor(() => expect(made).toHaveLength(1));
     typeInto(made[0]!.doc, "new text", "a");
     act(() => made[0]!.set("open", true));
-    const button = await screen.findByRole("button", { name: "History" });
-    expect(button.getAttribute("aria-expanded")).toBe("false");
-    fireEvent.click(button);
+    await pick("History");
+    expect(offeredBeside("History")).toContain("Close history");
     expect(screen.queryByRole("complementary", { name: "Comments" })).toBeNull();
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(rows()[1]!);
@@ -138,6 +138,7 @@ describe("positive", () => {
     await waitFor(() => expect(history.calls).toEqual(["list ", "read v", "restore v", "list "]));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("complementary", { name: "Page history" })).toBeNull();
+    expect(document.activeElement).toBe(menuOf("History"));
   });
 
   it("names who edited, you first, counting those it can't name and those past three", () => {
@@ -173,7 +174,7 @@ describe("negative", () => {
     const { api, rows: rowService } = fakeWorld([page({ id: "p_a", title: "Alpha" })], guest);
     render(<Workspace api={api} connect={fakeConnector().connect} rows={rowService} path="/p/p_a" navigate={() => {}} />);
     await screen.findByLabelText("Page title");
-    expect(screen.queryByRole("button", { name: "History" })).toBeNull();
+    expect(offered("History")).toBe(false);
   });
 
   it("says when the list or a version can't be had, and keeps what is there", async () => {
@@ -196,7 +197,7 @@ describe("negative", () => {
     const history = fakeHistory([version("v", { title: "Other" })]);
     Object.assign(api, history.api, { restoreVersion: async () => Promise.reject(new ApiError(409, "the version couldn't be restored: no")) });
     render(<Workspace api={api} connect={fakeConnector().connect} rows={rowService} path="/p/p_a" navigate={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "History" }));
+    await pick("History");
     await waitFor(() => expect(rows()).toHaveLength(2));
     fireEvent.click(rows()[1]!);
     await screen.findByRole("region", { name: "Old version" });

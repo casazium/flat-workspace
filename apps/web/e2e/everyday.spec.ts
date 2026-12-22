@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { one, pageLinks } from "./databases.ts";
-import { closeContexts, editor, newPage, newWorkspace, openSidebar, phone, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, newPage, newWorkspace, openSidebar, pageAction, pageActions, phone, saved, signIn, startNew, type } from "./helpers.ts";
 import { titledPage } from "./sharing.ts";
 
 /** Everyday steps that seemed to do nothing, or did the wrong thing (decision 0124): naming a page, sharing one, trashing one. */
@@ -11,7 +11,7 @@ const title = (page: Parameters<typeof editor>[0]) => page.getByLabel("Page titl
 test.describe("positive", () => {
   test("a new page takes its name and then its text from the keyboard alone, and is one page", async ({ browser }) => {
     const { page } = await signIn(browser, newWorkspace().invite, "Ada");
-    await (await openSidebar(page)).getByRole("button", { name: "+ New page" }).click();
+    await startNew(page, "New page");
     await expect(title(page)).toBeFocused();
     await type(page, "Review notes");
     await page.keyboard.press("Enter");
@@ -28,10 +28,17 @@ test.describe("positive", () => {
     const { page } = await signIn(browser, newWorkspace().invite, "Ada");
     await titledPage(page, "Long");
     await page.addStyleTag({ content: ".page-text { min-height: 3000px; }" });
-    for (const [button, name] of [["Share", /^Share/], ["Move", /^Move/]] as const) {
-      const opener = page.getByRole("button", { name: button, exact: true });
+    for (const [opener, name] of [
+      [page.getByRole("button", { name: "Share", exact: true }), /^Share/],
+      [pageActions(page), /^Move/],
+    ] as const) {
       // By the keyboard: Safari doesn't give a clicked button the keyboard, so there is nothing to give back.
       await opener.press("Enter");
+      if (name.source === "^Move") {
+        await expect(page.getByRole("menuitem", { name: "History" })).toBeFocused();
+        await page.keyboard.press("m");
+        await page.keyboard.press("Enter");
+      }
       const dialog = page.getByRole("dialog", { name });
       await expect(dialog.getByRole("heading").first()).toBeInViewport({ ratio: 1 });
       await expect(dialog).toBeFocused();
@@ -47,7 +54,7 @@ test.describe("positive", () => {
     await editor(page).click();
     await type(page, "Kept words");
     await saved(page);
-    await page.getByRole("button", { name: "Move to trash" }).click();
+    await pageAction(page, "Move to trash");
     const notice = page.locator(".trashed-notice").filter({ hasText: "Moved “Plan” to the trash." });
     await expect(notice).toBeInViewport({ ratio: 1 });
     await expect(pageLinks(page)).toHaveCount(0);
@@ -79,7 +86,8 @@ test.describe("negative", () => {
     const { page } = await signIn(browser, newWorkspace().invite, "Ada");
     await titledPage(page, "One");
     await titledPage(page, "Two");
-    await page.getByRole("button", { name: "Move to trash" }).dblclick({ delay: 60 });
+    await pageActions(page).click();
+    await page.getByRole("menuitem", { name: "Move to trash" }).dblclick({ delay: 60 });
     await expect(title(page)).toHaveValue("One");
     await expect(pageLinks(page)).toHaveText(["One"]);
     const undo = page.getByRole("button", { name: "Undo" });
@@ -94,11 +102,11 @@ test.describe("negative", () => {
     const { page } = await signIn(browser, newWorkspace().invite, "Ada");
     await titledPage(page, "Plan");
     await page.getByRole("button", { name: "Share", exact: true }).click();
-    const trash = (await page.getByRole("button", { name: "Move to trash" }).boundingBox())!;
-    await page.mouse.click(trash.x + trash.width / 2, trash.y + trash.height / 2);
+    const star = (await page.getByRole("button", { name: "Favorite" }).boundingBox())!;
+    await page.mouse.click(star.x + star.width / 2, star.y + star.height / 2);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     await expect(title(page)).toHaveValue("Plan");
-    await expect(page.getByText(/^Moved “/)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Favorite" })).toHaveAttribute("aria-pressed", "false");
   });
 });
 
@@ -107,12 +115,15 @@ test.describe("edge cases", () => {
     const { page } = await signIn(browser, newWorkspace().invite, "Ada");
     await titledPage(page, "A name long enough to want the whole line for itself");
     if (!phone()) await page.setViewportSize({ width: 760, height: 800 });
-    const field = await title(page).evaluate((el: HTMLInputElement) => el.getBoundingClientRect().right);
+    const named = (await title(page).boundingBox())!;
     const share = (await page.getByRole("button", { name: "Share", exact: true }).boundingBox())!;
-    // Under the title, which has the whole line.
-    expect(share.y).toBeGreaterThan((await title(page).boundingBox())!.y + 10);
-    expect(field).toBeGreaterThan(share.x + share.width);
-    for (const name of ["Share", "Move to trash"]) await expect(page.getByRole("button", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    // Over the title, which has the whole line (decision 0128).
+    expect(share.y + share.height).toBeLessThanOrEqual(named.y + 1);
+    expect(named.x + named.width).toBeGreaterThanOrEqual(share.x + share.width);
+    for (const button of [page.getByRole("button", { name: "Share", exact: true }), pageActions(page)]) await expect(button).toBeInViewport({ ratio: 1 });
+    await pageActions(page).click();
+    for (const name of ["History", "Move", "Move to trash"]) await expect(page.getByRole("menuitem", { name, exact: true })).toBeInViewport({ ratio: 1 });
+    await page.keyboard.press("Escape");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0);
   });
 

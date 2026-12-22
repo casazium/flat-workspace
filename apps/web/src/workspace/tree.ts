@@ -34,4 +34,15 @@ function isAncestor(node: PageNode, candidate: PageNode, nodes: Map<string, Page
   return false;
 }
 
+/**
+ * The pages a page is in, outermost first, from its parent's id. Only those in the list: it starts after a parent that
+ * isn't there, as for a guest whose page's own parent isn't shared with them, and stops at a loop in bad data.
+ */
+export function pagesAbove(pages: readonly Page[], parentId: string | null): Page[] {
+  const byId = new Map(pages.map((p) => [p.id, p]));
+  const above: Page[] = [];
+  for (let at = parentId === null ? undefined : byId.get(parentId); at !== undefined && !above.includes(at); at = at.parentId === null ? undefined : byId.get(at.parentId)) above.unshift(at);
+  return above;
+}
+
 export const pageTitle = (page: Pick<Page, "title">): string => (page.title.trim() === "" ? "Untitled" : page.title);

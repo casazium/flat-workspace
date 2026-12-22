@@ -22,8 +22,12 @@ export type Rows = RowReads &
   synced: () => boolean;
   /** Called after any synced table changes. Returns the unsubscribe. */
   onChange: (listener: () => void) => () => void;
-  /** Called each time a full sync completes. Returns the unsubscribe. */
-  onSynced: (listener: () => void) => () => void;
+  /**
+   * Called each time a full sync completes. `now`: whether it completed since the rows were opened. PowerSync reads when
+   * an earlier visit's did only after opening, which is told of too, since `synced` is true from then. Returns the
+   * unsubscribe.
+   */
+  onSynced: (listener: (now: boolean) => void) => () => void;
   /** Creates, renames, trashes and restores pages on the device; each change is queued for the server. */
   writes: PageWrites;
   /** Changes roles and removes people; each change is queued for the server (M2 PR 11a). */
@@ -139,10 +143,13 @@ export function rowsConnector(origin: string, token: TokenSource, onSignedOut: (
 /** Wraps a PowerSync database: reads, change and sync notices, and how it is put away. Connects at once. */
 export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
   const changed = new Set<() => void>();
-  const synced = new Set<() => void>();
+  const synced = new Set<(now: boolean) => void>();
   let lastSync = db.currentStatus.lastSyncedAt?.getTime() ?? null;
   const notify = (set: Set<() => void>) => {
     for (const listener of [...set]) listener();
+  };
+  const notifySynced = (now: boolean) => {
+    for (const listener of [...synced]) listener(now);
   };
   const stopChanges = db.onChangeWithCallback({ onChange: () => notify(changed) }, { tables: [...WATCHED_TABLES], throttleMs: 30 });
   const stopStatus = db.registerListener({
@@ -151,14 +158,15 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
       const at = status.lastSyncedAt?.getTime() ?? null;
       if (at !== null && at !== lastSync && status.hasSynced === true && status.dataFlowStatus.downloading !== true) {
         lastSync = at;
-        notify(synced);
+        // What an earlier visit left is read before connecting; a new sync needs the connection.
+        notifySynced(status.connected === true);
       }
     },
   });
   void db.connect(connector, { crudUploadThrottleMs: 0, retryDelayMs: 1_000 }).catch(() => {
     // Connecting retries by itself; a failure here leaves the device's rows readable.
   });
-  const subscribe = (set: Set<() => void>) => (listener: () => void) => {
+  const subscribe = <L>(set: Set<L>) => (listener: L) => {
     set.add(listener);
     return () => void set.delete(listener);
   };

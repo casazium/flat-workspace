@@ -3,9 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import type { mountEditor } from "@workspace/editor/tiptap";
 import { Profiler } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { settingsLink, settingsListed } from "../ui/testing.ts";
 import { ApiError, type Account, type AiSettings, type AiStatus } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { AI_PATH, sameStatus, Workspace } from "./Workspace.tsx";
+import { AI_PATH, SETTINGS_PATH } from "./settings.ts";
+import { sameStatus, Workspace } from "./Workspace.tsx";
 
 /** AI in the workspace (M6 PR 1): the AI screen for owners and admins, and inline assist on pages people can edit. */
 afterEach(() => {
@@ -61,7 +63,7 @@ function setup(account: Account, path: string, status: AiStatus | Error = ON, ed
   return { api, connector, visited, asked: () => asked, commits: () => commits, unmount: () => rendered.unmount(), go: (at: string) => rendered.rerender(view(at)), answer: (next: AiStatus | Error) => (current = next) };
 }
 const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
-const aiLink = () => within(sidebar()).queryByRole("link", { name: "AI" });
+const aiLink = () => settingsLink("AI");
 /** Opens the page's editor, and selects its first word with the page focused. */
 async function editorReady(connector: ReturnType<typeof fakeConnector>) {
   await waitFor(() => expect(connector.made).toHaveLength(1));
@@ -77,8 +79,8 @@ async function editorReady(connector: ReturnType<typeof fakeConnector>) {
 }
 
 describe("positive", () => {
-  it("shows owners and admins an AI link that opens the AI screen", async () => {
-    const { visited, go } = setup(as("admin"), "/");
+  it("lists AI in Settings for owners and admins, and opens it", async () => {
+    const { visited, go } = setup(as("admin"), SETTINGS_PATH);
     await waitFor(() => expect(aiLink()).not.toBeNull());
     fireEvent.click(aiLink()!);
     expect(visited).toEqual([AI_PATH]);
@@ -104,7 +106,7 @@ describe("negative", () => {
   it("has no AI link or screen for members, and never asks for a guest's status", async () => {
     setup(as("member"), AI_PATH);
     await screen.findByText("Only the workspace's owners and admins manage its AI.");
-    expect(aiLink()).toBeNull();
+    expect(settingsListed()).toEqual(["General", "Import", "Export", "Connected AI tools"]);
     cleanup();
     const guest = setup(as("guest"), "/p/p_a", ON, new Set(["p_a"]));
     await editorReady(guest.connector);
@@ -127,7 +129,7 @@ describe("negative", () => {
 describe("edge cases", () => {
   it("going offline or online draws nothing of the workspace again; back online, it asks about AI again", async () => {
     const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-    const { asked, commits, answer, unmount } = setup(as("owner"), "/");
+    const { asked, commits, answer, unmount } = setup(as("owner"), SETTINGS_PATH);
     await waitFor(() => expect(aiLink()).not.toBeNull());
     await act(async () => await new Promise((done) => setTimeout(done, 0)));
     const drawn = commits();

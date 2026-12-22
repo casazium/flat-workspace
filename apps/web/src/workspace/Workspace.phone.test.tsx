@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { menuOf, offeredBeside, pickNow, signOut } from "../ui/testing.ts";
 import { ApiError, type Page, type PageVersion, type VersionBody } from "./api.ts";
 import { fakeConnector, fakeWorld, page } from "./testing.ts";
 import { Workspace } from "./Workspace.tsx";
@@ -145,7 +146,7 @@ describe("positive", () => {
   it("shows the history as a sheet, the version chosen in the page's place, and the list again from All versions", async () => {
     setup({ path: "/p/p_a" });
     await screen.findByLabelText("Page title");
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    pickNow("History");
     const sheet = document.getElementById("page-sheet")!;
     expect(sheet.hidden).toBe(false);
     expect(sheet.getAttribute("aria-label")).toBe("History");
@@ -159,7 +160,7 @@ describe("positive", () => {
     expect(screen.queryByRole("region", { name: "Old version" })).toBeNull();
     fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
     expect(sheet.hidden).toBe(true);
-    expect(screen.getByRole("button", { name: "History" }).getAttribute("aria-expanded")).toBe("false");
+    expect(offeredBeside("History")).toContain("History");
   });
 });
 
@@ -187,7 +188,7 @@ describe("negative", () => {
     fireEvent.keyDown(within(screen.getByRole("dialog", { name: "Search" })).getByRole("combobox"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Search" })).toBeNull());
     expect(isOpen()).toBe(true);
-    fireEvent.click(within(list()).getByRole("button", { name: "+ From a template" }));
+    pickNow("From a template");
     expect(isOpen()).toBe(false);
     expect(screen.getByRole("dialog", { name: "Start a page" })).toBeTruthy();
   });
@@ -204,7 +205,7 @@ describe("negative", () => {
     await loaded();
     // Something done from the drawer that fails: a sign-out the server refuses.
     s.api.signOut = () => Promise.reject(new ApiError(503, "The server is busy"));
-    fireEvent.click(within(list()).getByRole("button", { name: "Sign out" }));
+    signOut();
     const alert = await within(list()).findByRole("alert");
     expect(alert.textContent).toMatch(/busy/);
     fireEvent.click(within(list()).getByRole("button", { name: "Close the page list" }));
@@ -243,7 +244,7 @@ describe("edge cases", () => {
     await waitFor(() => expect((screen.getByLabelText("Page title") as HTMLInputElement).value).toBe("Beta"));
     expect(isOpen()).toBe(false);
     // Closed by hand at the start, it stays closed until the reader moves.
-    fireEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+    pickNow("Move to trash");
     await waitFor(() => expect(isOpen()).toBe(true));
     fireEvent.keyDown(list(), { key: "Escape" });
     expect(isOpen()).toBe(false);
@@ -264,18 +265,18 @@ describe("edge cases", () => {
     fireEvent.click(screen.getByRole("button", { name: "Comments" }));
     fireEvent.keyDown(sheet, { key: "Escape" });
     expect(sheet.hidden).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    pickNow("History");
     expect(sheet.getAttribute("aria-label")).toBe("History");
     fireEvent.keyDown(sheet, { key: "Escape" });
     expect(sheet.hidden).toBe(true);
-    expect(screen.getByRole("button", { name: "History" }).getAttribute("aria-expanded")).toBe("false");
+    expect(offeredBeside("History")).toContain("History");
     expect(within(sheet).queryByRole("complementary", { name: "Page history", hidden: true })).toBeNull();
   });
 
   it("goes from an old version to the comments with the Comments button, leaving history", async () => {
     setup({ path: "/p/p_a" });
     await screen.findByLabelText("Page title");
-    fireEvent.click(screen.getByRole("button", { name: "History" }));
+    pickNow("History");
     const sheet = document.getElementById("page-sheet")!;
     fireEvent.click(await within(sheet).findByRole("button", { name: /2026/ }));
     await screen.findByRole("region", { name: "Old version" });
@@ -283,7 +284,10 @@ describe("edge cases", () => {
     expect(screen.queryByRole("region", { name: "Old version" })).toBeNull();
     expect(sheet.hidden).toBe(false);
     expect(sheet.getAttribute("aria-label")).toBe("Comments");
-    expect(screen.getByRole("button", { name: "History" }).getAttribute("aria-expanded")).toBe("false");
+    // Out of reach behind the sheet, the page's menu won't open.
+    expect(offeredBeside("History")).toEqual([]);
+    fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
+    expect(offeredBeside("History")).toContain("History");
   });
 
   it("closes a notification's sheet with the first Close, once its thread has been chosen", async () => {
@@ -335,25 +339,25 @@ describe("edge cases", () => {
     expect(behind()).toEqual([true, true, true]);
     fireEvent.click(within(sheet()).getByRole("button", { name: "Close" }));
     expect(behind()).toEqual([false, false, false]);
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    pickNow("Move");
     await screen.findByRole("dialog", { name: /^Move/ });
     expect(behind()).toEqual([true, true, true]);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(behind()).toEqual([false, false, false]);
   });
 
-  it("gives the keyboard back: to History when history closes, to All versions when a version is shown", async () => {
+  it("gives the keyboard back: to the page's actions when history closes, to All versions when a version is shown", async () => {
     setup({ path: "/p/p_a" });
     await screen.findByLabelText("Page title");
-    const historyButton = screen.getByRole("button", { name: "History" });
-    fireEvent.click(historyButton);
+    const actions = menuOf("History")!;
+    pickNow("History");
     fireEvent.click(await within(sheet()).findByRole("button", { name: /2026/ }));
     await screen.findByRole("region", { name: "Old version" });
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "All versions" }));
     fireEvent.click(screen.getByRole("button", { name: "All versions" }));
     expect(document.activeElement).toBe(sheet());
     fireEvent.click(within(sheet()).getByRole("button", { name: "Close" }));
-    expect(document.activeElement).toBe(historyButton);
+    expect(document.activeElement).toBe(actions);
   });
 
   it("gives the keyboard to the Pages button when a link followed in the drawer closes it", async () => {
@@ -402,7 +406,7 @@ describe("edge cases", () => {
     const s = setup({ path: "/p/p_a" });
     await screen.findByLabelText("Page title");
     s.rows.latest().subtree = async () => Promise.reject(new Error("disk"));
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    pickNow("Move");
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Can't read the pages inside this one. Reload the page to try again."));
     expect(screen.queryByRole("dialog", { name: /^Move/ })).toBeNull();
     expect(document.querySelector(".page-view header")!.hasAttribute("inert")).toBe(false);

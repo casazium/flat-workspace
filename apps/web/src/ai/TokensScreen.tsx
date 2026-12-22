@@ -124,7 +124,7 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, activity, co
 
   const heading = (
     <h1 id="tokens-heading" ref={headingRef} tabIndex={-1}>
-      Tokens
+      Connected AI tools
     </h1>
   );
   const status = (

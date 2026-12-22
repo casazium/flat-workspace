@@ -194,7 +194,7 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
             ? "You aren't a member of a workspace that can connect apps. Guests can't."
             : account.workspaces.every((w) => !w.mcpEnabled)
               ? "MCP is off in your workspaces. An owner or admin turns it on, on the AI screen."
-              : "You have as many tokens and connected apps as a workspace allows. Revoke one on the Tokens screen first."}
+              : "You have as many tokens and connected apps as a workspace allows. Revoke one first, in Settings under Connected AI tools."}
         </p>
       ) : null}
       <form onSubmit={(e) => void answer(true, e)} aria-label={`Connect ${app.name}`}>

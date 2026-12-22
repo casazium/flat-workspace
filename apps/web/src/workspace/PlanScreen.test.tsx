@@ -220,7 +220,7 @@ describe("positive, billing (M7 PR 2)", () => {
 
   it("tells of a failed payment and a comp's end in the inbox", () => {
     expect(planNoticeText("past_due:team")).toMatch(/^A payment for the workspace's plan didn't go through/);
-    expect(planNoticeText("comp_end:2028-02-02:team")).toBe("The free Team plan ends after February 2, 2028, and the workspace moves to Free's limits, with nothing deleted. An owner can buy a plan under Billing to keep it.");
+    expect(planNoticeText("comp_end:2028-02-02:team")).toBe("The free Team plan ends after February 2, 2028, and the workspace moves to Free's limits, with nothing deleted. An owner can buy a plan in Settings, under Billing, to keep it.");
   });
 });
 

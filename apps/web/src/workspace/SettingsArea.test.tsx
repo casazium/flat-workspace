@@ -1,0 +1,131 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { Role } from "./api.ts";
+import { AI_PATH, DEVICE_PATH, isSettings, MEMBERS_PATH, SETTINGS, SETTINGS_PATH, settingsFor, TOKENS_PATH } from "./settings.ts";
+import { General, SettingsArea } from "./SettingsArea.tsx";
+
+/** Settings: its screens, who sees them, and the list beside them (decision 0128). */
+afterEach(cleanup);
+
+const names = (role: Role, device = true) => settingsFor(role, device).map((s) => s.name);
+const list = () => screen.queryByRole("navigation", { name: "Settings" });
+const back = () => screen.queryByRole("link", { name: "Settings" });
+function setup(path: string, narrow = false, role: Role = "owner") {
+  const visited: string[] = [];
+  const view = (at: string) => (
+    <SettingsArea screens={settingsFor(role, true)} path={at} narrow={narrow} navigate={(p) => visited.push(p)}>
+      <p>The screen at {at}</p>
+    </SettingsArea>
+  );
+  const { rerender } = render(view(path));
+  return { visited, go: (at: string) => rerender(view(at)) };
+}
+
+describe("positive", () => {
+  it("has each screen for those who can use it, in one order", () => {
+    const all = ["General", "Members", "Billing", "AI", "Shared links", "Import", "Export", "This device", "Connected AI tools"];
+    expect(names("owner")).toEqual(all);
+    expect(names("admin")).toEqual(all);
+    expect(names("member")).toEqual(["General", "Import", "Export", "This device", "Connected AI tools"]);
+    expect(names("guest")).toEqual(["General", "This device"]);
+  });
+
+  it("keeps the addresses that emails, Stripe, Slack and the consent page link to", () => {
+    expect(SETTINGS.map((s) => s.path)).toEqual(["/settings", "/members", "/plan", "/ai", "/links", "/import", "/export", "/device", "/tokens"]);
+    expect(SETTINGS.every((s) => isSettings(s.path))).toBe(true);
+  });
+
+  it("lists the screens beside the one open, marked, with the advanced ones apart", () => {
+    const { visited } = setup(MEMBERS_PATH);
+    const links = within(list()!).getAllByRole("link");
+    expect(links.map((a) => a.textContent).at(-1)).toBe("Connected AI tools");
+    expect(links.filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent)).toEqual(["Members"]);
+    expect(within(list()!).getByRole("heading", { name: "Advanced" })).toBeTruthy();
+    expect(screen.getByText("The screen at /members")).toBeTruthy();
+    expect(back()).toBeNull();
+    fireEvent.click(within(list()!).getByRole("link", { name: "AI" }));
+    expect(visited).toEqual([AI_PATH]);
+  });
+
+  it("on a phone shows the list over General, and a way back to it over the others", () => {
+    const { visited, go } = setup(SETTINGS_PATH, true);
+    expect(list()).not.toBeNull();
+    go(MEMBERS_PATH);
+    expect(list()).toBeNull();
+    fireEvent.click(back()!);
+    expect(visited).toEqual([SETTINGS_PATH]);
+  });
+
+  it("says what the workspace is called and what the reader is in it", () => {
+    for (const [role, said] of [
+      ["owner", /You're an owner/],
+      ["admin", /You're an admin/],
+      ["member", /You're a member/],
+      ["guest", /You're a guest/],
+    ] as const) {
+      render(<General workspaceName="Studio" role={role} />);
+      expect(screen.getByText("Studio")).toBeTruthy();
+      expect(screen.getByText(said)).toBeTruthy();
+      cleanup();
+    }
+  });
+});
+
+describe("negative", () => {
+  it("counts nothing else as Settings", () => {
+    for (const path of ["/", "/inbox", "/p/p_a", "/settings/", "/member", "", "/Settings"]) expect(isSettings(path)).toBe(false);
+  });
+
+  it("has no Advanced heading with nothing under it", () => {
+    setup(SETTINGS_PATH, false, "guest");
+    expect(within(list()!).getAllByRole("link").map((a) => a.textContent)).toEqual(["General", "This device"]);
+    expect(screen.queryByRole("heading", { name: "Advanced" })).toBeNull();
+  });
+
+  it("leaves a click for a new tab to the browser", () => {
+    const { visited } = setup(MEMBERS_PATH);
+    for (const held of ["ctrlKey", "metaKey", "shiftKey", "altKey"]) expect(fireEvent.click(within(list()!).getByRole("link", { name: "AI" }), { [held]: true })).toBe(true);
+    expect(visited).toEqual([]);
+  });
+});
+
+describe("edge cases", () => {
+  it("lists no This device where the app knows of none", () => {
+    expect(settingsFor("guest", false).map((s) => s.path)).toEqual([SETTINGS_PATH]);
+    expect(settingsFor("owner", false).some((s) => s.path === DEVICE_PATH)).toBe(false);
+  });
+
+  it("keeps the keyboard on the link followed, beside the list", () => {
+    const { go } = setup(SETTINGS_PATH);
+    const link = within(list()!).getByRole("link", { name: "Members" });
+    link.focus();
+    fireEvent.click(link);
+    go(MEMBERS_PATH);
+    expect(document.activeElement).toBe(link);
+  });
+
+  it("on a phone moves the keyboard to the way back, and then to the link it came from", () => {
+    const { go } = setup(SETTINGS_PATH, true);
+    within(list()!).getByRole("link", { name: "Connected AI tools" }).focus();
+    go(TOKENS_PATH);
+    expect(document.activeElement).toBe(back());
+    go(SETTINGS_PATH);
+    expect(document.activeElement).toBe(within(list()!).getByRole("link", { name: "Connected AI tools" }));
+  });
+
+  it("takes the keyboard from nothing: not on arriving, nor from a field that has it", () => {
+    const { go } = setup(MEMBERS_PATH, true);
+    expect(document.activeElement).toBe(document.body);
+    const field = document.body.appendChild(document.createElement("input"));
+    field.focus();
+    go(SETTINGS_PATH);
+    expect(document.activeElement).toBe(field);
+    field.remove();
+  });
+
+  it("shows a workspace's very long name whole", () => {
+    render(<General workspaceName={"Ünïcode ".repeat(40).trim()} role="member" />);
+    expect(screen.getByText("Ünïcode ".repeat(40).trim())).toBeTruthy();
+  });
+});

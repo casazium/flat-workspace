@@ -1,4 +1,4 @@
-import { openSidebar, madePage } from "./helpers.ts";
+import { madePage, startNew } from "./helpers.ts";
 import { expect, type Page } from "@playwright/test";
 import pg from "pg";
 import { E2E_DATABASE_URL } from "./stack.ts";
@@ -25,7 +25,7 @@ export const cellsOf = async (rowId: string) => (await one<{ cells: Record<strin
 
 /** Makes a database with one row and a select named Status, and returns its id and the row's. */
 export async function tableWithStatus(page: Page): Promise<{ databaseId: string; rowId: string }> {
-  await (await openSidebar(page)).getByRole("button", { name: "+ New database" }).click();
+  await startNew(page, "New database");
   await madePage(page);
   const databaseId = pageIdOf(page);
   await grid(page).waitFor();
@@ -53,7 +53,7 @@ export async function waitForRow(databaseId: string): Promise<{ id: string }> {
 
 /** Makes a database with rows named `titles`, and returns its id; in Private with `private`. */
 export async function newDatabase(page: Page, titles: string[], where: "workspace" | "private" = "workspace"): Promise<string> {
-  await (await openSidebar(page)).getByRole("button", { name: where === "private" ? "New private database" : "+ New database" }).click();
+  await startNew(page, where === "private" ? "New private database" : "New database");
   await madePage(page);
   const id = pageIdOf(page);
   await grid(page).waitFor();

@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { settingsLink, settingsListed } from "../ui/testing.ts";
 import type { Account, AiSettings, AiStatus, Tokens } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { AI_PATH, TOKENS_PATH, Workspace } from "./Workspace.tsx";
+import { AI_PATH, SETTINGS_PATH, TOKENS_PATH } from "./settings.ts";
+import { Workspace } from "./Workspace.tsx";
 
 /**
  * The Tokens screen in the workspace (M6 PR 3a): reached from the sidebar by members and up while MCP is on, or while
@@ -45,26 +47,31 @@ function setup(account: Account, path: string, mcp: boolean, tokens: Tokens = { 
   };
   return { visited, statuses: () => statuses, drawn, go: (at: string) => rendered.rerender(view(at)) };
 }
-const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
-const tokensLink = () => within(sidebar()).queryByRole("link", { name: "Tokens" });
+const tokensLink = () => settingsLink("Connected AI tools");
 
 describe("positive", () => {
-  it("shows members a Tokens link while MCP is on, which opens the Tokens screen", async () => {
-    const { visited, go } = setup(as("member"), "/", true);
+  it("lists the screen for members in Settings, and opens it", async () => {
+    const { visited, go } = setup(as("member"), SETTINGS_PATH, true);
     await waitFor(() => expect(tokensLink()).not.toBeNull());
     fireEvent.click(tokensLink()!);
     expect(visited).toEqual([TOKENS_PATH]);
     go(TOKENS_PATH);
-    await screen.findByRole("heading", { level: 1, name: "Tokens" });
+    await screen.findByRole("heading", { level: 1, name: "Connected AI tools" });
     expect(screen.getByRole("heading", { level: 2, name: "Your tokens" })).toBeTruthy();
     await screen.findByRole("form", { name: "Make a token" });
     expect(tokensLink()!.getAttribute("aria-current")).toBe("page");
   });
 
-  it("shows it while AI is on and MCP off, for what chat did", async () => {
-    const { drawn } = setup(as("member"), "/", false, undefined, true);
-    await drawn();
-    expect(tokensLink()).not.toBeNull();
+  it("lists it whatever is on, so tokens made earlier can be revoked", async () => {
+    for (const [mcp, ai] of [
+      [false, true],
+      [false, false],
+    ] as const) {
+      const { drawn } = setup(as("member"), SETTINGS_PATH, mcp, undefined, ai);
+      await drawn();
+      expect(tokensLink()).not.toBeNull();
+      cleanup();
+    }
   });
 
   it("opened while AI is on and MCP off, the screen says tokens can't be made and lists the activity", async () => {
@@ -77,7 +84,7 @@ describe("positive", () => {
 
   it("owners and admins see it too", async () => {
     for (const role of ["owner", "admin"] as const) {
-      setup(as(role), "/", true);
+      setup(as(role), SETTINGS_PATH, true);
       await waitFor(() => expect(tokensLink()).not.toBeNull());
       cleanup();
     }
@@ -85,22 +92,17 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
-  it("shows no Tokens link while MCP and AI are both off", async () => {
-    const { drawn } = setup(as("member"), "/", false);
-    await drawn();
-    expect(tokensLink()).toBeNull();
-  });
-
   it("a guest gets no link and no screen, even at its address", async () => {
     setup(as("guest"), TOKENS_PATH, true);
-    await screen.findByText("Guests don't have tokens.");
+    await screen.findByText("Guests can't connect AI tools.");
+    expect(settingsListed()).toEqual(["General"]);
     expect(tokensLink()).toBeNull();
     expect(screen.queryByRole("form", { name: "Make a token" })).toBeNull();
   });
 });
 
 describe("edge cases", () => {
-  it("an owner who turns MCP on on the AI screen gets the Tokens link at once, without leaving the screen", async () => {
+  it("an owner who turns MCP on on the AI screen can make a token at once", async () => {
     const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })], as("owner"));
     let mcp = false;
     const settings = (): AiSettings => ({
@@ -131,12 +133,16 @@ describe("edge cases", () => {
       return settings();
     };
     const connector = fakeConnector();
-    render(<Workspace api={api} connect={connector.connect} rows={rows} path={AI_PATH} navigate={() => undefined} />);
+    const view = (path: string) => <Workspace api={api} connect={connector.connect} rows={rows} path={path} navigate={() => undefined} />;
+    const { rerender } = render(view(AI_PATH));
     fireEvent.click(await screen.findByRole("checkbox", { name: "MCP for Studio" }));
-    await waitFor(() => expect(tokensLink()).not.toBeNull());
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "MCP for Studio" }) as HTMLInputElement).checked).toBe(true));
+    api.tokens = async () => ({ mcpEnabled: mcp, mine: [], everyone: null });
+    rerender(view(TOKENS_PATH));
+    await screen.findByRole("form", { name: "Make a token" });
   });
 
-  it("opened at its address while MCP is off, the screen says so and the link stays while it's shown", async () => {
+  it("opened at its address while MCP is off, the screen says so and is marked in the list", async () => {
     setup(as("member"), TOKENS_PATH, false);
     await screen.findByText(/MCP isn't on in Studio/);
     expect(tokensLink()!.getAttribute("aria-current")).toBe("page");

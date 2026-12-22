@@ -63,7 +63,7 @@ Each acceptance item from [the M1b plan](m1b-workspace.md), with the tests that 
   The desktop projects skip `phone.spec.ts`'s 8 tests, which run only at 375 px; WebKit's other skips are those listed under "Phones". `webkit-phone`'s one failure in the first full run (favorites' keyboard order, where a tap leaves no button focused, as on iOS) was fixed in the test and passes in all four projects since. CI runs the same in its `e2e` and `e2e-phone` jobs.
 - **Old and new together:** `apps/web/e2e/installed.spec.ts:93` a tab open over a new version keeps its files, says so, and loses nothing on Reload (Chromium; WebKit runs no service worker in Playwright).
 - **Migrations on what the version before wrote:** `packages/db/src/search.test.ts:108` 0027 on a database of pages makes each due for a catch-up; `packages/db/src/templates.test.ts:53` 0029 leaves such a database as it was. 0026 and 0028 only add tables; all four ran on the demo data below.
-- **A server without favorites:** `apps/web/src/workspace/Workspace.favorites.test.tsx:87` no star is offered, and nothing breaks.
+- **A server without favorites:** `apps/web/src/workspace/Workspace.favorites.test.tsx:88` no star is offered, and nothing breaks.
 - **The stored document format** didn't change in M1b.
 
 ### The upgrade check

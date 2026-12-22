@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, networkSwitch, newPage, newWorkspace, signIn, openSidebar, madePage } from "./helpers.ts";
+import { closeContexts, madePage, networkSwitch, newPage, newWorkspace, openScreen, openSidebar, pageAction, signIn } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -55,7 +55,7 @@ async function subpage(page: Page, parent: string, text: string): Promise<string
 }
 /** Opens the move dialog and chooses `section:parent id`, or `section:` for the top. */
 async function moveTo(page: Page, place: string) {
-  await page.getByRole("button", { name: "Move", exact: true }).click();
+  await pageAction(page, "Move");
   const dialog = page.getByRole("dialog", { name: /^Move / });
   await dialog.getByLabel("Move to").selectOption(place);
   return dialog;
@@ -64,7 +64,7 @@ async function moveTo(page: Page, place: string) {
 async function ownerAndMember(browser: Parameters<typeof signIn>[0]) {
   const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
   const owner = await signIn(browser, invite, "Olu");
-  await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
+  await openScreen(owner.page, "Members");
   await owner.page.getByRole("button", { name: "Make an invite link" }).click();
   const url = new URL(await owner.page.getByLabel("Invite link").inputValue());
   const grace = await signIn(browser, url.pathname + url.hash, "Grace");
@@ -131,7 +131,7 @@ test.describe("negative", () => {
     await titledPage(owner.page, "Plan");
     await titledPage(grace.page, "Grace's page");
     await (await openSidebar(owner.page)).getByRole("link", { name: "Grace's page" }).click({ timeout: 30_000 });
-    await owner.page.getByRole("button", { name: "Move", exact: true }).click();
+    await pageAction(owner.page, "Move");
     const dialog = owner.page.getByRole("dialog", { name: "Move “Grace's page”" });
     await expect(dialog.getByText("It can't go into Private: only pages you made, with no pages others made inside them, can go there.")).toBeVisible();
     await expect(dialog.locator("option", { hasText: "Top of Private" })).toBeDisabled();
@@ -142,7 +142,7 @@ test.describe("edge cases", () => {
   test("moving a shared page into Private stops its shares in the same step", async ({ browser }) => {
     const { owner } = await ownerAndMember(browser);
     const plan = await titledPage(owner.page, "Plan");
-    await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
+    await openScreen(owner.page, "Members");
     await owner.page.getByLabel("Invite as").selectOption("guest");
     await owner.page.getByRole("button", { name: "Make an invite link" }).click();
     const url = new URL(await owner.page.getByLabel("Invite link").inputValue());

@@ -46,8 +46,8 @@ export type FakeRows = Rows & {
   remove: (table: keyof typeof TABLES, id: string) => void;
   /** Applies several changes, then tells listeners once, as a checkpoint does. */
   batch: (work: () => void) => void;
-  /** A full sync completes: `synced()` turns true and sync listeners hear of it. */
-  finishSync: () => void;
+  /** A full sync completes: `synced()` turns true and sync listeners hear of it; `now` false: an earlier visit's did. */
+  finishSync: (now?: boolean) => void;
   /** The changes made on the device and not yet uploaded, oldest first. */
   queue: Queued[];
   /** The server takes every queued change. */
@@ -66,7 +66,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   // No upload queue here: `creating` and `unsent` read `queue`, below, rather than PowerSync's ps_crud.
   db.exec("CREATE TABLE ps_crud (id INTEGER PRIMARY KEY, data TEXT)");
   const changed = new Set<() => void>();
-  const syncs = new Set<() => void>();
+  const syncs = new Set<(now: boolean) => void>();
   const state = { cleared: false, closed: false, synced, quiet: 0 };
   const notify = (set: Set<() => void>) => {
     for (const listener of [...set]) listener();
@@ -74,7 +74,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
   const emit = () => {
     if (state.quiet === 0) notify(changed);
   };
-  const subscribe = (set: Set<() => void>) => (listener: () => void) => {
+  const subscribe = <L>(set: Set<L>) => (listener: L) => {
     set.add(listener);
     return () => void set.delete(listener);
   };
@@ -338,9 +338,9 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
       }
       emit();
     },
-    finishSync: () => {
+    finishSync: (now = true) => {
       state.synced = true;
-      notify(syncs);
+      for (const listener of [...syncs]) listener(now);
     },
     clear: async () => {
       state.cleared = true;

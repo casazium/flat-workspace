@@ -12,7 +12,7 @@ As in the [M2 demo](m2-sync.md#set-up). Ada's workspace has a page **Plan** with
 2. **A page fills the screen.** Tap **Plan**: the list slides away and the page has the whole width. The title takes its own line, and the buttons under it are big enough to tap.
 3. **The drawer.** Tap **☰ Pages** at the top: the list comes back over the page. Tap the dimmed page beside it to close it; open it again and press Escape on a keyboard, or tap **×**.
 4. **Comments.** Select a few words of the line, then tap **Comments**: the comments fill the screen. Tap **Comment**, write something, and send it. Tap **Close**: the words are highlighted in the page. Tap them: the page stays, to edit them, and the thread is chosen. Tap **Comments**: they open at that thread. The **☰ Pages** button shows a dot when the closed list holds something unread or something that couldn't be saved.
-5. **History.** Tap **History**: the versions fill the screen. Choose one: it shows in the page's place, with **← All versions** above it. Tap **Close** in the versions to leave history.
+5. **History.** Tap **⋯** over the title, then **History**: the versions fill the screen. Choose one: it shows in the page's place, with **← All versions** above it. Tap **Close** in the versions to leave history.
 6. **Share, Move, Search.** Each fills the screen, and closes with **Done**, **Cancel** or Escape.
 7. **A wide table.** Open the database: the table scrolls sideways inside itself, the row names staying put, and the page itself never moves sideways.
 8. **The "/" list.** On a real phone, start a new line near the bottom of a page and type "/": the list opens above the line, not under the keyboard.

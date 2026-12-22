@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { closeContexts, newWorkspace, signIn, openSidebar, madePage } from "./helpers.ts";
+import { closeContexts, expectPageActions, madePage, newWorkspace, openSidebar, signIn, startNew } from "./helpers.ts";
 import { ownerAndGuest, query, sharesOf, shareWithGus, sidebar, visit } from "./sharing.ts";
 
 /**
@@ -30,9 +30,9 @@ test.describe("negative", () => {
   test("a Private page has no Share button", async ({ browser }) => {
     const { invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");
-    await (await openSidebar(owner.page)).getByRole("button", { name: "New private page" }).click();
+    await startNew(owner.page, "New private page");
     await expect(owner.page.getByText("Private: only you can see this page.")).toBeVisible();
-    await expect(owner.page.getByRole("button", { name: "Move to trash" })).toBeVisible();
+    await expectPageActions(owner.page, ["History", "Move", "Move to trash"]);
     await expect(owner.page.getByRole("button", { name: "Share" })).toHaveCount(0);
   });
 

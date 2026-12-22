@@ -55,9 +55,9 @@ export function planNoticeText(excerpt: string): string {
     case "ai":
       return "The workspace's plan has no managed AI, so AI has stopped: set the workspace's own key or endpoint, or change the plan.";
     case "past_due":
-      return "A payment for the workspace's plan didn't go through. The plan carries on while Stripe tries again; an owner can update the card under Billing, Manage billing.";
+      return "A payment for the workspace's plan didn't go through. The plan carries on while Stripe tries again; an owner can update the card in Settings, under Billing, Manage billing.";
     case "comp_end":
-      return `The free ${PLAN_NAMES[b]} plan ends after ${dayText(`${a}T00:00:00Z`)}, and the workspace moves to Free's limits, with nothing deleted. An owner can buy a plan under Billing to keep it.`;
+      return `The free ${PLAN_NAMES[b]} plan ends after ${dayText(`${a}T00:00:00Z`)}, and the workspace moves to Free's limits, with nothing deleted. An owner can buy a plan in Settings, under Billing, to keep it.`;
     default:
       return "Something about the workspace's plan needs a look.";
   }

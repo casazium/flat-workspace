@@ -9,7 +9,7 @@ An owner exports the whole workspace as ordinary files, reads them without us, a
 
 ## Script
 
-1. **Export it.** As Olive, choose **Export** in the sidebar and **Export workspace**. Close the tab while it works and open **Export** again: it carried on, and is ready to download for a day.
+1. **Export it.** As Olive, choose **Settings → Export** and **Export workspace**. Close the tab while it works and open **Export** again: it carried on, and is ready to download for a day.
 2. **Read it without us.** Unzip it. Each page is a Markdown file, the folders are the sidebar, and each database is a folder with a CSV that opens in any spreadsheet, formula results included. `workspace.yaml` says what was left out. Olive's Private page is there. Ada's isn't, and `grep -r` for its title finds nothing.
 3. **Bring it back.** Make a second workspace (`pnpm --filter @workspace/server admin invite w_second Second --role owner`), sign in, and **Import** the ZIP. The preview knows it for an export of ours. Start it: pages, the image, the database with its relations, formulas and views, and the comments, each starting with its author's name.
 4. **What a member gets.** As Ada, choose **Export**: the button is **Export my Private pages**, and the ZIP holds only hers.

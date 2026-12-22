@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { one, pageLinks } from "./databases.ts";
-import { closeContexts, newWorkspace, openSidebar, phone, signIn } from "./helpers.ts";
+import { closeContexts, newWorkspace, openScreen, openSidebar, phone, signIn } from "./helpers.ts";
 
 /** What a link opens is in view, however long the page list and wherever it and the page are scrolled (decision 0123). */
 test.afterEach(closeContexts);
@@ -32,13 +32,17 @@ const press = async (link: Locator) => {
 test.describe("positive", () => {
   test("a screen linked from the end of a long page list opens in view", async ({ browser }) => {
     const page = await longList(browser);
-    for (const name of ["Export", "Import", "Members"]) {
-      const nav = await openSidebar(page);
-      const link = nav.getByRole("link", { name, exact: true });
-      // Off the screen before the list is scrolled, or this would show nothing.
-      await nav.evaluate((el) => el.scrollTo(0, 0));
-      await expect(link).not.toBeInViewport();
-      await press(link);
+    const nav = await openSidebar(page);
+    const link = nav.getByRole("link", { name: "Settings", exact: true });
+    // Off the screen before the list is scrolled, or this would show nothing.
+    await nav.evaluate((el) => el.scrollTo(0, 0));
+    await expect(link).not.toBeInViewport();
+    await press(link);
+    await expect(page.getByRole("heading", { name: "General", level: 1 })).toBeInViewport();
+    expect(await scrolledTo(page)).toBe(0);
+    for (const name of ["Export", "Import", "Members"] as const) {
+      await scrollPageDown(page);
+      await openScreen(page, name);
       await expect(page.getByRole("heading", { name: new RegExp(`^${name}`), level: 1 })).toBeInViewport();
       expect(await scrolledTo(page)).toBe(0);
     }
@@ -64,13 +68,13 @@ test.describe("negative", () => {
     test.skip(phone(), "the list is a drawer over the page there (phone.spec.ts)");
     const page = await longList(browser);
     const nav = await openSidebar(page);
-    await press(nav.getByRole("link", { name: "Export", exact: true }));
-    await expect(page.getByRole("heading", { name: "Export", exact: true })).toBeVisible();
+    await press(nav.getByRole("link", { name: "Settings", exact: true }));
+    await expect(page.getByRole("heading", { name: "General", exact: true })).toBeVisible();
     const list = await nav.evaluate((el) => el.scrollTop);
     expect(list).toBeGreaterThan(0);
     await scrollPageDown(page);
     // Still beside the page, the same links showing.
-    await expect(nav.getByRole("link", { name: "Export", exact: true })).toBeInViewport();
+    await expect(nav.getByRole("link", { name: "Settings", exact: true })).toBeInViewport();
     expect(await nav.evaluate((el) => [el.scrollTop, Math.round(el.getBoundingClientRect().top)])).toEqual([list, 0]);
     await nav.evaluate((el) => el.scrollTo(0, 0));
     expect(await scrolledTo(page)).toBe(1200);
@@ -102,6 +106,6 @@ test.describe("edge cases", () => {
     const [height, over] = await nav.evaluate((el) => [el.getBoundingClientRect().height, el.scrollHeight - el.clientHeight]);
     expect(height).toBe(page.viewportSize()!.height);
     expect(over).toBe(0);
-    await expect(nav.getByRole("button", { name: "Sign out" })).toBeInViewport();
+    await expect(nav.getByRole("link", { name: "Settings", exact: true })).toBeInViewport();
   });
 });

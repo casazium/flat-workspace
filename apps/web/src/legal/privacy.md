@@ -91,7 +91,7 @@ This notice describes how Decklepad handles personal data today: what it collect
 
 ## Your choices and requests
 
-- **See, correct or delete** your account details: change them in the app, or write to support@decklepad.com. You can delete your own account under **This device**.
+- **See, correct or delete** your account details: change them in the app, or write to support@decklepad.com. You can delete your own account in **Settings**, under **This device**.
 - **Workspace content** is controlled by the workspace's owner. Requests about it go to them. If you write to us, we'll pass the request on and help them answer it.
 - **Export:** owners and admins can export the whole workspace, and members their own Private pages, as ordinary files from **Export** in the app.
 - We aim to answer requests within 30 days, or sooner where a law that applies requires it.
