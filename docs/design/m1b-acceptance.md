@@ -27,7 +27,7 @@ Each acceptance item from [the M1b plan](m1b-workspace.md), with the tests that 
 - **Names that change between check and connection:** `apps/server/src/previews/fetch.test.ts:202` it connects to the address it checked, never a second answer; `:219` over IPv6 too.
 - **Redirects inward, endless and compressed bodies, slow lookups:** `fetch.test.ts:145` a redirect inward, or past the limit, is refused; `:255` an endless page is read to its limit; `:274` the limit counts after decompression; `:234` a lookup that never answers; `:241` a silent server or a byte-at-a-time body.
 - **Answers alike, and limits:** `apps/server/src/previews/route.test.ts:111` every failure answers "no title" once its time is up; `:160` a refusal and a timeout answer at the same moment; `:147` 30 an hour each; `:198` of two at once, only one takes the hour's last; `:127` someone who can't edit is refused before any fetch.
-- **`LINK_PREVIEWS=off`:** `route.test.ts:119` the route isn't there; `apps/server/src/config.test.ts:89` on unless told off.
+- **`LINK_PREVIEWS=off`:** `route.test.ts:119` the route isn't there; `apps/server/src/config.test.ts:90` on unless told off.
 
 ## Ten starter templates
 
