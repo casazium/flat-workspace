@@ -154,7 +154,7 @@ describe("positive", () => {
     fireEvent.click(await within(sheet).findByRole("button", { name: /2026/ }));
     await screen.findByRole("region", { name: "Old version" });
     expect(sheet.hidden).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "← All versions" }));
+    fireEvent.click(screen.getByRole("button", { name: "All versions" }));
     expect(sheet.hidden).toBe(false);
     expect(screen.queryByRole("region", { name: "Old version" })).toBeNull();
     fireEvent.click(within(sheet).getByRole("button", { name: "Close" }));
@@ -349,8 +349,8 @@ describe("edge cases", () => {
     fireEvent.click(historyButton);
     fireEvent.click(await within(sheet()).findByRole("button", { name: /2026/ }));
     await screen.findByRole("region", { name: "Old version" });
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "← All versions" }));
-    fireEvent.click(screen.getByRole("button", { name: "← All versions" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "All versions" }));
+    fireEvent.click(screen.getByRole("button", { name: "All versions" }));
     expect(document.activeElement).toBe(sheet());
     fireEvent.click(within(sheet()).getByRole("button", { name: "Close" }));
     expect(document.activeElement).toBe(historyButton);

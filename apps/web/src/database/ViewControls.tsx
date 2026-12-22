@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { DatabaseContent } from "../rows/databases.ts";
 import type { Person } from "./cells.ts";
 import { needsValue, newFilter, OPERATORS, type Filter, type FilterNote, type Sort } from "./views.ts";
+import { Icon } from "../ui/Icon.tsx";
 
 /**
  * Changing a view (M3 PR 4): its filters, sorts, name, grouping and hidden properties. Every change is a new view
@@ -91,7 +92,7 @@ export function ViewFilters({ filters, properties, people, notes, editable, onCh
               )}
               {editable ? (
                 <button type="button" className="link" aria-label={`Remove filter ${n}`} onClick={() => onChange(filters.filter((_, j) => j !== i))}>
-                  ×
+                  <Icon name="close" />
                 </button>
               ) : null}
             </li>
@@ -242,7 +243,7 @@ export function ViewSorts({ sorts, properties, editable, onChange }: SortsProps)
               </select>
               {editable ? (
                 <button type="button" className="link" aria-label={`Remove sort ${n}`} onClick={() => onChange(sorts.filter((_, j) => j !== i))}>
-                  ×
+                  <Icon name="close" />
                 </button>
               ) : null}
             </li>

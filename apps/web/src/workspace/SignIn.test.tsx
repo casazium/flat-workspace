@@ -142,3 +142,29 @@ describe("edge cases", () => {
     expect(calls).toEqual([`code ${address}`]);
   });
 });
+
+/** The filled buttons on screen: one main step at a time (decision 0126). */
+const mains = () => [...document.querySelectorAll("button.primary")].map((b) => b.textContent);
+
+describe("positive, the look", () => {
+  it("names the product once on both steps, with one main button on each", async () => {
+    setup();
+    expect(screen.getAllByText("Decklepad")).toHaveLength(1);
+    expect(mains()).toEqual(["Send code"]);
+    email("ada@example.test");
+    await screen.findByLabelText("Sign-in code");
+    expect(screen.getAllByText("Decklepad")).toHaveLength(1);
+    expect(mains()).toEqual(["Sign in"]);
+  });
+});
+
+describe("edge cases, the look", () => {
+  it("Google is the main button only where it's the one way in", async () => {
+    setup({ signInMethods: async () => ({ code: true, google: true }) });
+    await screen.findByRole("button", { name: /Google/ });
+    expect(mains()).toEqual(["Send code"]);
+    cleanup();
+    setup({ signInMethods: async () => ({ code: false, google: true }) });
+    await waitFor(() => expect(mains()).toEqual([screen.getByRole("button", { name: /Google/ }).textContent]));
+  });
+});

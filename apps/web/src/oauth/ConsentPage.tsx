@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState, type FormEvent } from "react"
 import { LEVEL_NAMES } from "../ai/TokensScreen.tsx";
 import { ApiError, SIGN_OUT_PENDING_CODE, type Api, type OAuthCheck, type TokenLevel } from "../workspace/api.ts";
 import { SignIn } from "../workspace/SignIn.tsx";
+import { Brand } from "../ui/Brand.tsx";
 
 /**
  * The OAuth consent screen at /oauth/authorize (M6 PR 4a; docs/design/m6-ai-mcp.md, "The MCP server"; decision 0085):
@@ -94,6 +95,7 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
   if (params === null) {
     return (
       <main className="page narrow consent">
+        <Brand />
         <h1 ref={heading} tabIndex={-1}>
           Can't connect this app
         </h1>
@@ -104,6 +106,7 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
   if (check.state === "loading") {
     return (
       <main className="page narrow consent" aria-busy="true">
+        <Brand />
         <h1 ref={heading} tabIndex={-1}>
           Connect an app
         </h1>
@@ -114,6 +117,7 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
   if (check.state === "untrusted" || check.state === "failed" || check.state === "back") {
     return (
       <main className="page narrow consent">
+        <Brand />
         <h1 ref={heading} tabIndex={-1}>
           Can't connect this app
         </h1>
@@ -161,6 +165,7 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
 
   return (
     <main className="page narrow consent">
+      <Brand />
       <h1 ref={heading} tabIndex={-1}>
         {/* A name is the app's own word; the host its details came from is what can be checked. */}
         Connect “{app.name}”{app.from.kind === "metadata" ? ` from ${app.from.host}` : ""}?
@@ -232,7 +237,7 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
           </p>
         )}
         <p className="consent-buttons">
-          <button type="submit" disabled={busy || usable.length === 0}>
+          <button type="submit" className="primary" disabled={busy || usable.length === 0}>
             Connect
           </button>{" "}
           <button type="button" className="link" disabled={busy} onClick={() => void answer(false)}>

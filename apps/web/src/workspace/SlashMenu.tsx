@@ -94,7 +94,7 @@ function LinkForm({ editor, item, style }: { editor: Editor; item: SlashItemId; 
         </label>
       ) : null}
       <div className="actions">
-        <button type="submit">{image ? "Add image" : "Add link card"}</button>
+        <button type="submit" className="primary">{image ? "Add image" : "Add link card"}</button>
         <button type="button" className="link" onClick={() => cancel(editor)}>
           Cancel
         </button>

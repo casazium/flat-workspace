@@ -1,20 +1,14 @@
 import { crc32, deflateSync } from "node:zlib";
+import { PRODUCT_MARK, type Box } from "./names.ts";
 
 /**
  * The app's icons, drawn when it is built (M1b PR 1; decision 0072): white blocks on the app's green. A neutral mark of
  * our own until the product's name is cleared. Drawn in code so there is no image file to keep in step, and changing the
- * mark is changing the numbers below.
+ * mark is changing `PRODUCT_MARK`, which the sign-in page draws too.
  */
 const GREEN = [31, 122, 92] as const;
 const WHITE = [255, 255, 255] as const;
 
-type Box = { x: number; y: number; w: number; h: number; r: number };
-/** A heading, and two blocks beside each other under it, in parts of the icon's width. */
-const MARK: readonly Box[] = [
-  { x: 0.25, y: 0.27, w: 0.5, h: 0.13, r: 0.035 },
-  { x: 0.25, y: 0.47, w: 0.2, h: 0.26, r: 0.035 },
-  { x: 0.52, y: 0.47, w: 0.23, h: 0.26, r: 0.035 },
-];
 const inside = (b: Box, x: number, y: number): boolean => {
   const dx = Math.max(b.x + b.r - x, x - (b.x + b.w - b.r), 0);
   const dy = Math.max(b.y + b.r - y, y - (b.y + b.h - b.r), 0);
@@ -38,7 +32,7 @@ export function icon(size: number, full = false): Buffer {
       const sample = (s: number) => {
         const x = (px + ((s % SAMPLES) + 0.5) / SAMPLES) / size;
         const y = (py + (Math.floor(s / SAMPLES) + 0.5) / SAMPLES) / size;
-        return !inside(card, x, y) ? 0 : MARK.some((b) => inside(b, x, y)) ? 2 : 1;
+        return !inside(card, x, y) ? 0 : PRODUCT_MARK.some((b) => inside(b, x, y)) ? 2 : 1;
       };
       // Most pixels are one color: where the corners agree, the rest needn't be looked at.
       const corner = sample(0);

@@ -67,7 +67,7 @@ test.describe("negative", () => {
     await grid(gus.page).getByRole("rowheader").hover();
     await grid(gus.page).getByRole("button", { name: "Open First" }).click();
     await expect(gus.page.getByLabel("Page title")).toHaveValue("First");
-    await expect(gus.page.getByRole("link", { name: "← Tasks" })).toBeVisible();
+    await expect(gus.page.getByRole("link", { name: "Back to Tasks" })).toBeVisible();
     await expect(gus.page.getByRole("button", { name: "Status: change" })).toHaveCount(0);
   });
 });

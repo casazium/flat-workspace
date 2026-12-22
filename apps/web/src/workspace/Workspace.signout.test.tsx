@@ -336,6 +336,7 @@ describe("edge cases", () => {
     const world = open(local, { account: { ...ACCOUNT, termsAccepted: false } });
     fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     expect((await screen.findByRole("alertdialog")).textContent).toContain("Changes on this device haven't reached the server yet. Signing out deletes them.");
+    expect([...document.querySelectorAll("[role=alertdialog] button")].map((b) => `${b.textContent}: ${b.className}`)).toEqual(["Stay signed in: ", "Sign out anyway: danger"]);
     fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect([world.api.calls, noted(local)]).toEqual([[], ["u_1", "u_2"]]);

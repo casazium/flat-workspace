@@ -197,7 +197,7 @@ export function FormulaEditor({ data, property, people, writes, onClose, onError
         </section>
       )}
       <div className="actions">
-        <button type="button" disabled={check.source === null} onClick={save}>
+        <button type="button" className="primary" disabled={check.source === null} onClick={save}>
           Save formula
         </button>
         <button type="button" className="link" onClick={onClose}>

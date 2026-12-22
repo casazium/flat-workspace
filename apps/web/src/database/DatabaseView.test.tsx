@@ -114,14 +114,14 @@ describe("positive", () => {
     const { rows, storage } = setup();
     await waitFor(() => expect(shown()).toHaveLength(4));
     open("\\+ Add a view");
-    fireEvent.click(screen.getByRole("button", { name: "▥ Board" }));
+    fireEvent.click(screen.getByRole("button", { name: "Board" }));
     await waitFor(() => expect(tab("Board").getAttribute("aria-selected")).toBe("true"));
     expect(screen.getByRole("region", { name: "Board" })).toBeTruthy();
     const board = rows.queue.at(-1)!;
     expect(storedView(rows, board.id)).toMatchObject({ type: "board", groupByPropertyId: PROPS.select.id, name: "Board" });
     expect(storage.items.get(viewKey("d_1"))).toBe(board.id);
     open("\\+ Add a view");
-    fireEvent.click(screen.getByRole("button", { name: "▦ Table" }));
+    fireEvent.click(screen.getByRole("button", { name: "Table" }));
     await waitFor(() => expect(tab("Table").getAttribute("aria-selected")).toBe("true"));
     open("View settings");
     const name = within(screen.getByRole("region", { name: "View settings" })).getByLabelText("View name");
@@ -130,7 +130,7 @@ describe("positive", () => {
     await screen.findByRole("tab", { name: /Open work/ });
     fireEvent.click(within(screen.getByRole("region", { name: "View settings" })).getByRole("button", { name: "Delete this view" }));
     await waitFor(() => expect(screen.queryByRole("tab", { name: /Open work/ })).toBeNull());
-    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["▦ All", "▥ Board"]);
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual([" All", " Board"]);
     expect(rows.queue.map((q) => [q.op, q.table])).toEqual([
       ["PUT", "database_view"],
       ["PUT", "database_view"],
@@ -202,7 +202,7 @@ describe("negative", () => {
     render(<Views rows={rows} storage={null} />);
     expect(await screen.findByText(/This board's grouping property was deleted or is no longer a select/)).toBeTruthy();
     open("\\+ Add a view");
-    expect((screen.getByRole("button", { name: "▥ Board" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Board" }) as HTMLButtonElement).disabled).toBe(true);
     expect(screen.getByText("A board groups rows by a select property. Add one to make a board.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Choose another" }));
     const settings = screen.getByRole("region", { name: "View settings" });
@@ -233,7 +233,7 @@ describe("edge cases", () => {
     // With no view there is no manual order to follow on screen, so nothing to drag.
     expect(screen.queryAllByRole("img", { name: /to reorder/ })).toEqual([]);
     open("\\+ Add a view");
-    fireEvent.click(screen.getByRole("button", { name: "▦ Table" }));
+    fireEvent.click(screen.getByRole("button", { name: "Table" }));
     await screen.findByRole("tab", { name: /Table/ });
     expect(rows.queue.map((q) => q.table)).toEqual(["database_view"]);
   });

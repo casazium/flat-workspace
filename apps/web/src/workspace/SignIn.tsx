@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { LegalLinks } from "../legal/LegalPage.tsx";
 import { ApiError, CODE_DIGITS, type Api, type GoogleNext, type SignInMethods } from "./api.ts";
+import { Brand } from "../ui/Brand.tsx";
 
 /**
  * Sign-in by emailed code (M2 PR 5b; decision 0018): an address, then the code mailed to it. The server answers a code
@@ -135,11 +136,12 @@ export function SignIn({ api, title, intro, onSignedIn, next, returned = null, g
   if (step === "email") {
     return (
       <main className="page narrow">
+        <Brand />
         <h1>{title}</h1>
         {intro}
         {methods.google ? (
           <p>
-            <button type="button" onClick={withGoogle} disabled={busy}>
+            <button type="button" className={methods.code ? "google secondary" : "google primary"} onClick={withGoogle} disabled={busy}>
               Continue with Google
             </button>
           </p>
@@ -151,7 +153,7 @@ export function SignIn({ api, title, intro, onSignedIn, next, returned = null, g
             Email
             <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} maxLength={320} autoFocus autoComplete="email" />
           </label>
-          <button type="submit" disabled={busy}>
+          <button type="submit" className="primary" disabled={busy}>
             {busy ? "Sending…" : "Send code"}
           </button>
           {problem}
@@ -163,6 +165,7 @@ export function SignIn({ api, title, intro, onSignedIn, next, returned = null, g
   }
   return (
     <main className="page narrow">
+      <Brand />
       <h1>{title}</h1>
       <p>
         If <strong>{email}</strong> can sign in here, a code of {CODE_DIGITS} digits is on its way to it. It works once, for a few minutes.
@@ -172,7 +175,7 @@ export function SignIn({ api, title, intro, onSignedIn, next, returned = null, g
           Sign-in code
           <input value={code} onChange={(e) => setCode(e.target.value)} maxLength={20} inputMode="numeric" autoFocus autoComplete="one-time-code" />
         </label>
-        <button type="submit" disabled={busy}>
+        <button type="submit" className="primary" disabled={busy}>
           {busy ? "Signing in…" : "Sign in"}
         </button>
         {problem}

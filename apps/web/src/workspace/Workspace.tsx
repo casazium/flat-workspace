@@ -54,6 +54,7 @@ import { hashOf, targetOf, type Target } from "./target.ts";
 import { pageTitle, pageTree, type PageNode } from "./tree.ts";
 import { useNarrow } from "./narrow.ts";
 import { describeUnsaved, unsavedReason, unsavedText } from "./unsaved.ts";
+import { Icon } from "../ui/Icon.tsx";
 
 /**
  * The workspace (M1 plan, PR 5): a sidebar of pages and the open page. Paths are "/" and "/p/<page id>". Page rows,
@@ -202,7 +203,7 @@ function SignOutQuestion({ unsent, stay, signOut }: { unsent: Unsent; stay: () =
       <button type="button" onClick={stay}>
         Stay signed in
       </button>
-      <button type="button" className="link" onClick={signOut}>
+      <button type="button" className="danger" onClick={signOut}>
         Sign out anyway
       </button>
     </div>
@@ -1277,7 +1278,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       >
         {narrow ? (
           <button type="button" className="drawer-close" aria-label="Close the page list" onClick={() => setDrawer(false)}>
-            ×
+            <Icon name="close" />
           </button>
         ) : null}
         <header>
@@ -1376,10 +1377,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             <h2>
               Private
               <button type="button" className="add" aria-label="New private page" onClick={newPage(null, "private")}>
-                +
+                <Icon name="plus" />
               </button>
               <button type="button" className="add" aria-label="New private database" onClick={newDatabase(null, "private")}>
-                ▦
+                <Icon name="table" />
               </button>
             </h2>
             {privatePages.length === 0 ? <p className="hint">Pages here are yours alone: nobody else in the workspace sees them.</p> : null}
@@ -1559,7 +1560,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               onClick={() => setDrawer(true)}
             >
               <span className="menu-icon" aria-hidden="true">
-                ☰{drawerNews.length === 0 ? null : <span className="news" />}
+                <Icon name="menu" />{drawerNews.length === 0 ? null : <span className="news" />}
               </span>{" "}
               Pages
             </button>
@@ -1774,7 +1775,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                             navigate(pagePath(openRow.parentId));
                           }}
                         >
-                          ← {openRow.databaseTitle.trim() === "" ? "Untitled" : openRow.databaseTitle}
+                          <Icon name="back" /> <span className="visually-hidden">Back to </span>
+                          {openRow.databaseTitle.trim() === "" ? "Untitled" : openRow.databaseTitle}
                         </a>
                       </p>
                       {database === null || database.id !== openRow.parentId ? null : (
@@ -1955,7 +1957,7 @@ function PageList({
               {page.icon === null ? (
                 page.kind === "database" ? (
                   <span className="icon" aria-hidden="true">
-                    ▦
+                    <Icon name="table" />
                   </span>
                 ) : null
               ) : (
@@ -1965,7 +1967,7 @@ function PageList({
             </a>
             {onAdd === undefined || !canAdd(page.id) ? null : (
               <button type="button" className="add" aria-label={`New page inside ${pageTitle(page)}`} onClick={onAdd(page.id)}>
-                +
+                <Icon name="plus" />
               </button>
             )}
           </span>
@@ -2163,7 +2165,7 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
         <input ref={titleField} className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} readOnly={!writer} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
         {favorite === undefined ? null : (
           <button type="button" className="link star" aria-pressed={favorite.on} aria-label="Favorite" title={favorite.on ? "Remove from Favorites" : "Add to Favorites"} onClick={() => favorite.set(!favorite.on)}>
-            {favorite.on ? "★" : "☆"}
+            <Icon name="star" filled={favorite.on} />
           </button>
         )}
         {!narrow || comments === undefined || body !== undefined || arriving !== null ? null : (
@@ -2301,7 +2303,7 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
             )}
             {browsing && version !== null && narrow ? (
               <button ref={versionsBack} type="button" className="link versions-back" onClick={() => show(null)}>
-                ← All versions
+                <Icon name="back" /> All versions
               </button>
             ) : null}
             {browsing && version !== null ? (

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Favorite } from "../rows/favorites.ts";
 import { pageTitle } from "./tree.ts";
+import { Icon } from "../ui/Icon.tsx";
 
 /**
  * The reader's favorites, at the top of the sidebar (M1b PR 1). They open with a click, like every page; Edit shows the
@@ -89,7 +90,7 @@ export function Favorites({ favorites, selected, hrefOf, onOpen, onRemove, onMov
                 {f.icon === null ? (
                   f.kind === "database" ? (
                     <span className="icon" aria-hidden="true">
-                      ▦
+                      <Icon name="table" />
                     </span>
                   ) : null
                 ) : (
@@ -100,10 +101,10 @@ export function Favorites({ favorites, selected, hrefOf, onOpen, onRemove, onMov
               {editing ? (
                 <span className="edit">
                   <button type="button" className="up" aria-label={`Move ${pageTitle(f)} up`} disabled={i === 0} onClick={() => press(i, "up")}>
-                    ↑
+                    <Icon name="up" />
                   </button>
                   <button type="button" className="down" aria-label={`Move ${pageTitle(f)} down`} disabled={i === favorites.length - 1} onClick={() => press(i, "down")}>
-                    ↓
+                    <Icon name="down" />
                   </button>
                   <button
                     type="button"
@@ -111,7 +112,7 @@ export function Favorites({ favorites, selected, hrefOf, onOpen, onRemove, onMov
                     aria-label={`Remove ${pageTitle(f)} from Favorites`}
                     onClick={() => press(i, "off")}
                   >
-                    ✕
+                    <Icon name="close" />
                   </button>
                 </span>
               ) : null}

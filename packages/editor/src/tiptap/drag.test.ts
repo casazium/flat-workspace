@@ -90,6 +90,7 @@ describe("edge cases", () => {
     const { editor } = mountBlocks([p("one", "b_1")]);
     const handle = document.querySelector<HTMLElement>(".drag-handle")!;
     expect(handle.hidden).toBe(true);
+    expect([handle.querySelectorAll("svg circle").length, handle.textContent, handle.getAttribute("aria-hidden")]).toEqual([6, "", "true"]);
     handleOf(editor.view)!.show(0);
     expect(handle.hidden).toBe(false);
     handleOf(editor.view)!.show(null);

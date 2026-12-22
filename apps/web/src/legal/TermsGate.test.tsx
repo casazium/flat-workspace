@@ -81,3 +81,11 @@ describe("edge cases", () => {
     expect(again).toEqual([]);
   });
 });
+
+describe("the look (decision 0126)", () => {
+  it("names the product, and Continue is the one main button", () => {
+    gate();
+    expect(screen.getAllByText("Decklepad", { exact: true })).toHaveLength(1);
+    expect([...document.querySelectorAll("button.primary")].map((b) => b.textContent)).toEqual(["Continue"]);
+  });
+});

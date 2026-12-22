@@ -333,6 +333,7 @@ export function InlineAssist({ editor, pageId, title, status, online: given, pri
           <div className="actions">
             <button
               type="button"
+              className="primary"
               disabled={allowing}
               onClick={() => {
                 setAllowing(true);
@@ -374,7 +375,9 @@ export function InlineAssist({ editor, pageId, title, status, online: given, pri
                 )}
               </label>
               <div className="actions">
-                <button type="submit">Ask</button>
+                <button type="submit" className="primary">
+                  Ask
+                </button>
                 <button type="button" className="link" onClick={() => setChoice(null)}>
                   Back
                 </button>
@@ -420,7 +423,7 @@ export function InlineAssist({ editor, pageId, title, status, online: given, pri
             <>
               {/* A failed answer is cut short where it failed, and a refusal isn't an answer: neither goes in. */}
               {text.trim() !== "" && phase.kind === "done" && phase.stop !== "refusal" ? (
-                <button type="button" onClick={() => accept(text)}>
+                <button type="button" className="primary" onClick={() => accept(text)}>
                   {below ? "Add below" : "Accept"}
                 </button>
               ) : null}

@@ -62,6 +62,23 @@ export function moveBlock(editor: Editor, direction: 1 | -1): boolean {
   return true;
 }
 
+/** Six dots, as the app's own "grip" icon (apps/web, ui/Icon.tsx): this package has no part in the app's components. */
+function grip(): SVGSVGElement {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "glyph");
+  svg.setAttribute("viewBox", "0 0 16 16");
+  svg.setAttribute("fill", "currentColor");
+  for (const cy of ["3.5", "8", "12.5"])
+    for (const cx of ["6", "10"]) {
+      const dot = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+      dot.setAttribute("cx", cx);
+      dot.setAttribute("cy", cy);
+      dot.setAttribute("r", "1.2");
+      svg.append(dot);
+    }
+  return svg;
+}
+
 class HandleView {
   private readonly handle: HTMLDivElement;
   private block: number | null = null;
@@ -76,7 +93,7 @@ class HandleView {
     this.handle.draggable = true;
     this.handle.contentEditable = "false";
     this.handle.setAttribute("aria-hidden", "true");
-    this.handle.textContent = "⠿";
+    this.handle.append(grip());
     this.handle.hidden = true;
     this.host.append(this.handle);
     view.dom.addEventListener("mousemove", this.onMove);

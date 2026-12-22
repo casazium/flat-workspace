@@ -132,6 +132,8 @@ describe("positive", () => {
     await screen.findByText(/Requests go to/);
     expect(container.textContent).toContain("Requests go to https://llm.example.com/v1.");
     fireEvent.click(radio(/Managed by us/));
+    // It forgets the key, which is never shown again.
+    expect(screen.getByRole("button", { name: "Use managed AI" }).className).toBe("danger");
     fireEvent.click(screen.getByRole("button", { name: "Use managed AI" }));
     await screen.findByText("Back to managed AI.");
     expect(calls.slice(-1)).toEqual(["forget"]);
@@ -283,5 +285,31 @@ describe("edge cases", () => {
     await screen.findByText(/This month/);
     expect(container.querySelector("table")).toBeNull();
     expect(container.textContent).toContain("$0.01 of $10.00 in 1 request, $0.02 of it held for answers still being written.");
+  });
+});
+
+describe("the look (decision 0126)", () => {
+  const mains = () => [...document.querySelectorAll("button.primary")].map((b) => b.textContent);
+
+  it("has a first-level title, also when the settings can't be read", async () => {
+    setup();
+    await screen.findByText(/Where AI runs/);
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("AI");
+    cleanup();
+    setup(new ApiError(500, "internal error"));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("AI");
+  });
+
+  it("the main button of an own key is Check, then Save once there's a model to save", async () => {
+    setup();
+    await screen.findByText(/Where AI runs/);
+    expect(mains()).toEqual([]);
+    fireEvent.click(radio(/Your own OpenAI key/));
+    expect(mains()).toEqual(["Check"]);
+    fireEvent.change(screen.getByLabelText("Key"), { target: { value: "sk-own-1234" } });
+    fireEvent.click(screen.getByRole("button", { name: "Check" }));
+    await screen.findByRole("button", { name: "Save" });
+    expect(mains()).toEqual(["Save"]);
   });
 });

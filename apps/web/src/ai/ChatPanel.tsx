@@ -378,7 +378,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
               Stop
             </button>
           ) : (
-            <button type="submit" disabled={!available || draft.trim() === ""}>
+            <button type="submit" className="primary" disabled={!available || draft.trim() === ""}>
               Send
             </button>
           )}

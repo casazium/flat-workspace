@@ -99,7 +99,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
   if (now === null) {
     return (
       <section className="members ai" aria-labelledby="ai-heading">
-        <h2 id="ai-heading">AI</h2>
+        <h1 id="ai-heading">AI</h1>
         {problem === null ? <p className="hint">Loading…</p> : <p className="problem" role="alert">{problem}</p>}
       </section>
     );
@@ -150,7 +150,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
   const month = now.month;
   return (
     <section className="members ai" aria-labelledby="ai-heading">
-      <h2 id="ai-heading">AI</h2>
+      <h1 id="ai-heading">AI</h1>
       <label className="switch">
         <input type="checkbox" aria-describedby="ai-switch-hint" checked={now.aiEnabled} disabled={busy} onChange={(e) => void act("Switching AI", async () => shown(await save({ aiEnabled: e.target.checked })))} />
         AI for {workspaceName}
@@ -208,7 +208,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
       {forgetting ? (
         <div className="confirm" role="alertdialog" aria-label="Go back to managed AI">
           <p>The saved {now.mode === "endpoint" ? "endpoint" : "key"} is forgotten, and requests go through managed AI, which the workspace pays for.</p>
-          <button type="button" disabled={busy} onClick={() => void act("Going back to managed AI", async () => (shown(await forgetKey()), setForgetting(false)), "Back to managed AI.")}>
+          <button type="button" className="danger" disabled={busy} onClick={() => void act("Going back to managed AI", async () => (shown(await forgetKey()), setForgetting(false)), "Back to managed AI.")}>
             Use managed AI
           </button>
           <button type="button" className="link" onClick={() => setForgetting(false)}>
@@ -236,7 +236,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
             <p className="hint">This server can't keep a key: whoever runs it hasn't set AI_KEY_KEY. Only an endpoint that needs no key works here until they do.</p>
           )}
           <div className="actions">
-            <button type="submit" disabled={busy}>
+            <button type="submit" className={own.models === null ? "primary" : "secondary"} disabled={busy}>
               Check
             </button>
             <button type="button" className="link" onClick={() => setOwn(null)}>
@@ -259,7 +259,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
                   ))}
                 </select>
               </label>
-              <button type="button" disabled={busy || own.model === ""} onClick={saveOwn}>
+              <button type="button" className="primary" disabled={busy || own.model === ""} onClick={saveOwn}>
                 Save
               </button>
             </div>
@@ -303,7 +303,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
           </p>
         ) : null}
         {now.mode === "openai-key" || now.mode === "endpoint" ? <p className="hint">Costs aren't known for this provider, so these limits count nothing until they are.</p> : null}
-        <button type="submit" disabled={busy}>
+        <button type="submit" className="secondary" disabled={busy}>
           Save limits
         </button>
       </form>

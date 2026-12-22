@@ -41,7 +41,10 @@ describe("positive", () => {
     expect(link.getAttribute("href")).toBe("/api/exports/x_1/download");
     expect(link.hasAttribute("download")).toBe(true);
     expect(screen.getByText(/Only you can download it/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Make a new export" })).toBeTruthy();
+    // Downloading is the main step now; deleting asks nothing more, so it is red.
+    expect(screen.getByRole("button", { name: "Make a new export" }).className).toBe("secondary");
+    expect(screen.getByRole("link", { name: /^Download/ }).className).toBe("button");
+    expect(screen.getByRole("button", { name: "Delete it now" }).className).toBe("danger");
     expect(calls).toContain("ask");
     // It stops asking once there's nothing to wait for.
     const after = calls.length;

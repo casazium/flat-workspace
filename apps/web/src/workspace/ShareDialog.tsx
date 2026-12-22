@@ -118,7 +118,7 @@ export function ShareDialog({ pageTitle, workspaceName, shares, members, manager
               ))}
             </select>
           </label>
-          <button type="button" onClick={() => onSet(adding.userId, level)}>
+          <button type="button" className="primary" onClick={() => onSet(adding.userId, level)}>
             Share
           </button>
         </div>

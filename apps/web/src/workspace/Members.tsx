@@ -183,7 +183,7 @@ export function Members({ workspaceName, members, me, onSetRole, onRemove, creat
             ))}
           </select>
         </label>
-        <button type="button" onClick={() => void makeInvite()} disabled={inviting}>
+        <button type="button" className="primary" onClick={() => void makeInvite()} disabled={inviting}>
           Make an invite link
         </button>
       </div>
@@ -246,7 +246,7 @@ function Confirm({ workspaceName, member, role, links, keep, onToggle, onConfirm
           ))}
         </fieldset>
       )}
-      <button type="button" onClick={onConfirm}>
+      <button type="button" className="danger" onClick={onConfirm}>
         {role === null ? "Remove" : "Make guest"}
       </button>
       <button type="button" className="link" onClick={onCancel}>

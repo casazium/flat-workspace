@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { TermsCheckbox } from "./TermsCheckbox.tsx";
+import { Brand } from "../ui/Brand.tsx";
 
 export type TermsGateProps = {
   email: string;
@@ -35,13 +36,14 @@ export function TermsGate({ email, accept, accepted, signOut, children }: TermsG
   }
   return (
     <main className="page narrow">
+      <Brand />
       <h1>Before you continue</h1>
       <p>
         Decklepad's private beta has terms and a privacy notice. Please read them and agree to keep using your workspace as <strong>{email}</strong>.
       </p>
       <form onSubmit={submit}>
         <TermsCheckbox checked={agreed} onChange={setAgreed} />
-        <button type="submit" disabled={busy}>
+        <button type="submit" className="primary" disabled={busy}>
           {busy ? "Saving…" : "Continue"}
         </button>
         {error === null ? null : (

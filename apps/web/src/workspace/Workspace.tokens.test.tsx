@@ -55,7 +55,8 @@ describe("positive", () => {
     fireEvent.click(tokensLink()!);
     expect(visited).toEqual([TOKENS_PATH]);
     go(TOKENS_PATH);
-    await screen.findByRole("heading", { name: "Tokens" });
+    await screen.findByRole("heading", { level: 1, name: "Tokens" });
+    expect(screen.getByRole("heading", { level: 2, name: "Your tokens" })).toBeTruthy();
     await screen.findByRole("form", { name: "Make a token" });
     expect(tokensLink()!.getAttribute("aria-current")).toBe("page");
   });

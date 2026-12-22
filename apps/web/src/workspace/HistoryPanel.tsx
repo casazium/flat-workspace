@@ -111,7 +111,7 @@ export function VersionView({ version, title, editor, refs, openPage, attachment
           The page as it was on <time dateTime={version.takenAt}>{when(version.takenAt)}</time>.{" "}
           {diff === null ? "This version can't be shown." : (summary ?? (renamed ? "Its text is the same now." : "It's the same now."))}
         </p>
-        <button type="button" onClick={onRestore} disabled={restoring || diff === null || (summary === null && !renamed)}>
+        <button type="button" className="primary" onClick={onRestore} disabled={restoring || diff === null || (summary === null && !renamed)}>
           {restoring ? "Restoring…" : "Restore this version"}
         </button>
       </div>
