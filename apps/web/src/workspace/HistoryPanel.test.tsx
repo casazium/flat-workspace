@@ -125,8 +125,12 @@ describe("positive", () => {
     expect(offeredBeside("History")).toContain("Close history");
     expect(screen.queryByRole("complementary", { name: "Comments" })).toBeNull();
     await waitFor(() => expect(rows()).toHaveLength(2));
+    const saved = document.querySelector("header .save-state")!;
+    expect(saved.textContent).toBe("Saved");
     fireEvent.click(rows()[1]!);
     await waitFor(() => expect(marks()).toEqual(["changed old text"]));
+    // How the page is saved would seem to be about the old version.
+    expect(saved.textContent).toBe("");
     // The page stays open underneath, out of sight.
     const pane = document.querySelector(".editor-pane")!;
     expect(pane.closest("[hidden]")).not.toBeNull();
@@ -134,9 +138,13 @@ describe("positive", () => {
     fireEvent.click(restoreButton());
     await waitFor(() => expect(screen.queryByRole("region", { name: "Old version" })).toBeNull());
     expect(pane.closest("[hidden]")).toBeNull();
+    expect(saved.textContent).toBe("Saved");
     // Read again: what the page was before is a version now.
     await waitFor(() => expect(history.calls).toEqual(["list ", "read v", "restore v", "list "]));
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    const close = screen.getByRole("button", { name: "Close" });
+    // As a press does in a browser.
+    close.focus();
+    fireEvent.click(close);
     expect(screen.queryByRole("complementary", { name: "Page history" })).toBeNull();
     expect(document.activeElement).toBe(menuOf("History"));
   });

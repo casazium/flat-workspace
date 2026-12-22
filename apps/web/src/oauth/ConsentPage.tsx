@@ -193,7 +193,7 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
           {account.workspaces.length === 0
             ? "You aren't a member of a workspace that can connect apps. Guests can't."
             : account.workspaces.every((w) => !w.mcpEnabled)
-              ? "MCP is off in your workspaces. An owner or admin turns it on, on the AI screen."
+              ? "MCP is off in your workspaces. An owner or admin turns it on in Settings, under AI."
               : "You have as many tokens and connected apps as a workspace allows. Revoke one first, in Settings under Connected AI tools."}
         </p>
       ) : null}

@@ -24,7 +24,7 @@ A button that opens a short list of actions, used by the four menus below. It fo
 - Choosing an item closes the menu and gives the keyboard back to the button **before** the action runs, so a dialog the action opens returns it there.
 - It stays inside the window: it opens upward or leftward where there's no room, and scrolls if it's still too tall.
 - An item can be a link (a real `href`, so it opens in a new tab), a choice (`menuitemradio`) or an action. Items can form a named group.
-- It is drawn over the phone's drawer, and under sheets, search and the notice of a new version.
+- It is drawn over the phone's drawer, and under sheets, search and, on a phone, the notice of a new version.
 
 ### Sidebar, from the top
 

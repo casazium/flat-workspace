@@ -567,7 +567,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       setUnsaved(refused);
       refs.setMembers(people);
       if (gone !== null) setTrash(gone);
-      setSynced(done);
+      // Nor is a workspace just joined empty: its pages come with it.
+      setSynced(done && (heard || inWorkspace));
       // An absent workspace only means it hasn't arrived yet until a full sync has ended since the rows were opened: one
       // from an earlier visit knows nothing of a workspace just joined.
       setMember(!heard || inWorkspace);
@@ -1143,6 +1144,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         <button type="button" className="link" onClick={signOut}>
           Sign out
         </button>
+        {unsent === null ? null : <SignOutQuestion over unsent={unsent} stay={() => setUnsent(null)} signOut={signOutAnyway} />}
         {/* Often their only workspace was just deleted, so they may want the account gone too (M7 PR 4). */}
         {deleteAccount}
       </main>
@@ -1187,12 +1189,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     }
     return false;
   };
-  /** The pages it's in, outermost first; a row's last one is its database, known even where the list doesn't have it. */
-  const stepsTo = (page: Page): PathStep[] => {
-    const known = [...pages, ...privatePages];
-    if (page !== openRow || openRow === null || openRow === undefined) return pagesAbove(known, page.parentId);
-    return [...pagesAbove(known, known.find((p) => p.id === openRow.parentId)?.parentId ?? null), { id: openRow.parentId, title: openRow.databaseTitle }];
-  };
+  /** The pages it's in, outermost first; a row's last one is its database. */
+  const stepsTo = (page: Page): PathStep[] => pagesAbove([...pages, ...privatePages], page.parentId);
   const waiting = selected !== null && open === undefined && (!synced || selected === arriving || (!inSidebar && openRow === undefined));
   // Where a new page can go: the workspace, Private, or inside the open page when the person can add to it.
   const templatePlaces: Place[] = [

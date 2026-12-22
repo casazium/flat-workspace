@@ -240,7 +240,15 @@ export function Menu({ items, label, className, align = "start", buttonRef, chil
         aria-haspopup="menu"
         aria-expanded={shown}
         aria-controls={shown ? id : undefined}
-        onClick={(e) => (shown ? close() : setOpen(e.detail === 0 ? "first" : "none"))}
+        // Nor does its second press take the keyboard from the menu.
+        onMouseDown={(e) => {
+          if (shown && e.detail >= 2) e.preventDefault();
+        }}
+        onClick={(e) => {
+          if (!shown) return setOpen(e.detail === 0 ? "first" : "none");
+          // A double-click opens it: its second click doesn't close it again.
+          if (e.detail < 2) close();
+        }}
         onKeyDown={(e) => {
           if (shown || (e.key !== "ArrowDown" && e.key !== "ArrowUp")) return;
           e.preventDefault();

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { menuOf, offeredBeside, pathLink, pickNow, settingsListed, signOut } from "../ui/testing.ts";
+import { menuOf, offeredBeside, pathLink, pickNow, settingsListed } from "../ui/testing.ts";
 import type { Account, Page, Role } from "./api.ts";
 import { EXPORT_PATH, MEMBERS_PATH, PLAN_PATH, SETTINGS_PATH } from "./settings.ts";
 import { fakeConnector, fakeWorld, page, typeInto } from "./testing.ts";
@@ -117,12 +117,13 @@ describe("positive", () => {
     expect(screen.getByRole("navigation", { name: "Where this page is" }).textContent).toBe("PagesAlpha");
   });
 
-  it("signs out from This device too", async () => {
-    const { api } = setup({ path: "/p/p_a" });
-    await loaded();
-    signOut();
-    await screen.findByRole("heading", { name: "Sign in" });
-    expect(api.calls).toContain("signOut");
+  it("says a Private page is in Private, not among the workspace's pages", async () => {
+    const { rows, go } = setup({ path: "/p/p_a" });
+    await title("Alpha");
+    act(() => rows.latest().put("page", { id: "p_mine", workspace_id: "w_1", parent_id: null, scope: "private", title: "Mine", icon: null, sort_key: "a5", trashed_at: null, created_by: "u_1" }));
+    go("/p/p_mine");
+    await title("Mine");
+    expect(screen.getByRole("navigation", { name: "Where this page is" }).textContent).toBe("Private");
   });
 });
 
@@ -155,6 +156,25 @@ describe("negative", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(document.activeElement).toBe(menuOf("Settings"));
     expect(api.calls).not.toContain("signOut");
+  });
+
+  it("puts the page out of reach on a phone while it asks about unsent changes, and back after", async () => {
+    narrow = true;
+    const { made, visited } = setup({ path: "/p/p_a" });
+    await waitFor(() => expect(made).toHaveLength(1));
+    act(() => made[0]!.set("open", true));
+    const openList = () => fireEvent.click(screen.getByRole("button", { name: /^Pages/ }));
+    openList();
+    pickNow("New page");
+    await waitFor(() => expect(visited).toHaveLength(1));
+    openList();
+    pickNow("Sign out");
+    const ask = await screen.findByRole("alertdialog", { name: "Sign out with unsaved changes" });
+    const header = () => document.querySelector(".page-view > header")!.hasAttribute("inert");
+    expect(header()).toBe(true);
+    expect(ask.closest("[inert]")).toBeNull();
+    fireEvent.keyDown(ask, { key: "Escape" });
+    expect(header()).toBe(false);
   });
 
   it("shows no template picker over Settings in a workspace without pages", async () => {

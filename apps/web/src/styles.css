@@ -200,14 +200,16 @@ form input, form select, form textarea { font-weight: 400; }
 .page-view { max-width: 760px; margin: 0 auto; }
 /* The page's line, then its title (decision 0128); the actions never go off the edge. */
 .page-view > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
-.page-view > header .actions { display: flex; align-items: center; gap: 4px 12px; }
+.page-view > header .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
 .page-view > header .more, .page-view > header .star { display: grid; place-items: center; min-width: 32px; min-height: 32px; }
 /* Where the page is: it gives way first, each name shortening rather than pushing the actions off. */
-.path { flex: 1 1 0; min-width: 0; font-size: 14px; color: var(--muted); }
+.path { flex: 1 1 120px; min-width: 0; overflow: hidden; font-size: 14px; color: var(--muted); }
 .path ol { display: flex; align-items: center; list-style: none; margin: 0; padding: 0; }
 .path li { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
 .path li:first-child, .path .between { flex: none; }
 .path a { min-width: 0; padding: 4px; overflow: hidden; text-overflow: ellipsis; color: inherit; text-decoration: none; }
+/* Inside, as what is past the path's edge is cut off. */
+.path :focus-visible { outline-offset: -2px; }
 .path a:hover { color: var(--ink); text-decoration: underline; }
 .path .between button { display: grid; place-items: center; min-width: 32px; min-height: 32px; }
 .page-view > header button { white-space: nowrap; }
@@ -335,7 +337,7 @@ form input, form select, form textarea { font-weight: 400; }
   .settings > nav { position: static; }
 }
 
-/* A menu (ui/Menu.tsx): over a phone's page list, and under sheets, dialogs, search and a new version's notice. */
+/* A menu (ui/Menu.tsx): over a phone's page list, and under sheets, dialogs, search and a phone's notice of a new version. */
 .menu { position: fixed; z-index: 35; box-sizing: border-box; min-width: 200px; max-width: min(320px, calc(100vw - 16px)); padding: 4px; overflow-y: auto; overscroll-behavior: contain; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--raised); font-size: 14px; }
 .menu:focus { outline: none; }
 .menu [data-item] { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 8px; background: none; border: 0; border-radius: 6px; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
@@ -718,6 +720,8 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   .template-picker select, .inbox button, .view-tabs [role="tab"], .database .add-row, .version-bar button, .versions-back,
   .update-notice button, .trashed-notice button, .install-steps button, .search-dialog [role="option"] { min-height: 44px; }
   .sidebar a, .path a { display: flex; align-items: center; }
+  /* Named as closely as where each is made 32 px, or that would win. */
+  .sidebar .nav-row, .page-view > header .more, .page-view > header .star, .path .between button { min-height: 44px; }
   .page-view > header .more, .page-view > header .star, .path .between button { min-width: 44px; }
   .sidebar .add, .database .title-cell .link { visibility: visible; min-width: 44px; }
 }
@@ -793,6 +797,8 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   .workspace.with-chat { grid-template-columns: minmax(200px, 260px) minmax(0, 1fr) minmax(280px, 320px); }
   /* Beside chat, the page keeps its width for text rather than for margins. */
   .workspace.with-chat .main { padding-left: 20px; padding-right: 20px; }
+  .with-chat .path.deep { flex-basis: 100%; }
+  .with-chat .path.deep ~ .actions { margin-left: auto; }
 }
 
 /* The beta terms and privacy notice (decision 0107). */

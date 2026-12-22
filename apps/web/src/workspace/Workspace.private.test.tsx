@@ -197,7 +197,8 @@ describe("negative", () => {
     api.account = async () => ({ ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_new", name: "Just joined", role: "member" }] });
     const local = memoryLocal();
     local.rememberWorkspace(null, "w_new");
-    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} local={local} />);
+    const visited: string[] = [];
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={(p) => visited.push(p)} local={local} />);
     const name = await within(await screen.findByRole("navigation", { name: "Pages" })).findByText("Just joined");
     await act(async () => await new Promise((r) => setTimeout(r, 20)));
     act(() => rows.latest().finishSync(false));
@@ -205,9 +206,45 @@ describe("negative", () => {
     expect(rows.latest().synced()).toBe(true);
     expect(name.isConnected).toBe(true);
     expect(screen.queryByRole("heading", { name: /No longer in/ })).toBeNull();
-    // A sync that ends now without it is news.
+    // Nor one without pages, to start from a template.
+    expect(screen.queryByRole("heading", { name: "Start a page" })).toBeNull();
+    // It comes with its pages, and one of them opens.
+    act(() =>
+      rows.latest().batch(() => {
+        rows.latest().put("workspace", { id: "w_new", name: "Just joined" });
+        rows.latest().put("workspace_member", { id: "m_w_new_u_1", workspace_id: "w_new", user_id: "u_1", role: "member" });
+        rows.latest().put("page", { id: "p_new", workspace_id: "w_new", parent_id: null, scope: "workspace", title: "Welcome", icon: null, sort_key: "a1", trashed_at: null, created_by: "u_2" });
+      }),
+    );
+    await waitFor(() => expect(visited).toEqual(["/p/p_new"]));
+    expect(screen.queryByRole("heading", { name: "Start a page" })).toBeNull();
+  });
+
+  it("says so when a sync that ends now still has nothing of the workspace", async () => {
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    api.account = async () => ({ ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_new", name: "Just joined", role: "member" }] });
+    const local = memoryLocal();
+    local.rememberWorkspace(null, "w_new");
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} local={local} />);
+    await within(await screen.findByRole("navigation", { name: "Pages" })).findByText("Just joined");
     act(() => rows.latest().finishSync());
     expect(await screen.findByRole("heading", { name: "No longer in Just joined" })).toBeTruthy();
+  });
+
+  it("asks about unsent changes when signing out of a workspace no longer theirs", async () => {
+    const { api, rows } = setup();
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Alpha"]));
+    act(() => rows.latest().remove("workspace_member", "m_w_1_u_1"));
+    act(() => rows.latest().finishSync());
+    await screen.findByRole("heading", { name: "No longer in Studio" });
+    rows.made[0]!.rows.unsent = async () => 2;
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Sign out with unsaved changes" });
+    expect(ask.textContent).toContain("2 changes on this device haven't reached the server yet.");
+    expect(api.calls).not.toContain("signOut");
+    fireEvent.click(within(ask).getByRole("button", { name: "Sign out anyway" }));
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(api.calls).toContain("signOut");
   });
 
   it("offers no other workspace when removed from the only one", async () => {

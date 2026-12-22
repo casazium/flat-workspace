@@ -37,7 +37,7 @@ test.describe("positive", () => {
     const settings = await openSettings(page);
     await expect(settings.getByRole("link")).toHaveText(["General", ...SCREENS.slice(0, -1).map(([name]) => name)]);
     for (const [name, heading] of SCREENS) {
-      if (phone() && !(await settings.isVisible())) await page.getByRole("link", { name: "Settings", exact: true }).click();
+      if (phone() && !(await settings.isVisible())) await page.getByRole("main").getByRole("link", { name: "Settings", exact: true }).click();
       await settings.getByRole("link", { name, exact: true }).click();
       await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
       expect(await sideways(page), name).toBe(0);
@@ -102,6 +102,50 @@ test.describe("negative", () => {
 });
 
 test.describe("edge cases", () => {
+  test("in every width of window, and beside chat, the line over a page keeps its parts apart and inside the page", async ({ browser }) => {
+    test.skip(phone(), "the widths are set here");
+    const { page } = await signIn(browser, newWorkspace(false, "E2E Studio", "owner").invite, "Olu");
+    await titledPage(page, "A handbook with a rather long name of its own");
+    const apart = async (widths: number[]) => {
+      for (const width of widths) {
+        await page.setViewportSize({ width, height: 800 });
+        const at = await page.evaluate(() => {
+          const box = (e: Element) => (({ left, right, top, bottom }) => ({ left, right, top, bottom }))(e.getBoundingClientRect());
+          const main = document.querySelector(".main")!;
+          return {
+            main: box(main).right,
+            // The names themselves too, which could be drawn past the path's own box.
+            parts: [...document.querySelectorAll(".page-view > header .path, .page-view > header .path li, .page-view > header .save-state, .page-view > header .actions > *")].map((e) => ({ what: e.className || e.tagName, path: e.closest(".path") !== null, ...box(e) })),
+          };
+        });
+        for (const p of at.parts) expect(p.right, `${width}: ${p.what}`).toBeLessThanOrEqual(at.main);
+        const others = at.parts.filter((p) => !p.path);
+        expect(others.length).toBeGreaterThan(3);
+        for (const p of at.parts) for (const o of others) if (p !== o) expect(p.right <= o.left || o.right <= p.left || p.bottom <= o.top || o.bottom <= p.top, `${width}: ${p.what} and ${o.what}`).toBe(true);
+      }
+    };
+    const beside = [1280, 1001, 1000, 900, 721];
+    await saved(page);
+    await apart([...beside, 720, 375, 360, 320]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await pageInside(page, "A handbook with a rather long name of its own", "Another long name for the page inside it");
+    await pageInside(page, "Another long name for the page inside it", "Trains");
+    await saved(page);
+    await apart([...beside, 720, 375, 360, 320]);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.getByRole("button", { name: "Chat" }).click();
+    await expect(page.getByRole("complementary", { name: "Chat" })).toBeVisible();
+    await apart(beside);
+  });
+
+  test("a double-click on a menu's button leaves it open", async ({ browser }) => {
+    const { page } = await signIn(browser, newWorkspace().invite, "Ada");
+    await (await openSidebar(page)).locator(".workspace-menu").dblclick({ delay: 40 });
+    await expect(page.getByRole("menuitem", { name: "Sign out" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  });
+
   test("Settings opened at any address by itself shows that screen, on a phone without the page list over it", async ({ browser }) => {
     const { page } = await signIn(browser, newWorkspace(false, "E2E Studio", "owner").invite, "Olu");
     for (const [at, heading] of [
@@ -123,7 +167,7 @@ test.describe("edge cases", () => {
     await titledPage(page, "Plan");
     const settings = await openSettings(page);
     await settings.getByRole("link", { name: "Export" }).press("Enter");
-    const back = page.getByRole("link", { name: "Settings", exact: true });
+    const back = page.getByRole("main").getByRole("link", { name: "Settings", exact: true });
     await expect(back).toBeFocused();
     await back.press("Enter");
     await expect(settings.getByRole("link", { name: "Export" })).toBeFocused();

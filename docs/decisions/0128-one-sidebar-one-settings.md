@@ -11,7 +11,7 @@ The sidebar ended in up to nine links, in no order, under however many pages the
 
 ## Decision
 
-- **One menu, ours** (`ui/Menu.tsx`): a button whose items work with the arrows, letters, Home, End, Escape and Tab. It closes before its choice runs, with the keyboard back on its button, so a dialog the choice opens has somewhere to give the keyboard back to. The second click of a double-click on an item does nothing. No dependency: it's about 200 lines, and the libraries that do this bring a system for everything else too.
+- **One menu, ours** (`ui/Menu.tsx`): a button whose items work with the arrows, letters, Home, End, Escape and Tab. It closes before its choice runs, with the keyboard back on its button, so a dialog the choice opens has somewhere to give the keyboard back to. The second click of a double-click on an item does nothing. No dependency: it's about 270 lines, and the libraries that do this bring a system for everything else too.
 - **The workspace's name opens its menu:** Settings, Invite people (owners and admins), the account's workspaces when there is more than one, Sign out.
 - **The question about unsent changes is a dialog.** It was at the end of the list, and its button is now at the top.
 - **Pages and Private each have one menu for new things,** instead of five buttons.

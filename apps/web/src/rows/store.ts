@@ -140,8 +140,11 @@ export function rowsConnector(origin: string, token: TokenSource, onSignedOut: (
   };
 }
 
-/** Wraps a PowerSync database: reads, change and sync notices, and how it is put away. Connects at once. */
-export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
+/**
+ * Wraps a PowerSync database: reads, change and sync notices, and how it is put away. Connects at once. `opened`: when
+ * that was, in whole seconds, as PowerSync keeps the time of a sync.
+ */
+export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector, opened = Math.floor(Date.now() / 1000) * 1000): Rows {
   const changed = new Set<() => void>();
   const synced = new Set<(now: boolean) => void>();
   let lastSync = db.currentStatus.lastSyncedAt?.getTime() ?? null;
@@ -158,8 +161,8 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
       const at = status.lastSyncedAt?.getTime() ?? null;
       if (at !== null && at !== lastSync && status.hasSynced === true && status.dataFlowStatus.downloading !== true) {
         lastSync = at;
-        // What an earlier visit left is read before connecting; a new sync needs the connection.
-        notifySynced(status.connected === true);
+        // Not by being connected: another tab's sync is told of here too, as its connection is shared.
+        notifySynced(at >= opened);
       }
     },
   });

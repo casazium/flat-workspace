@@ -175,6 +175,18 @@ describe("negative", () => {
     expect(under).toHaveBeenCalledTimes(1);
   });
 
+  it("stays open for a double-click on its button, and closes for a click after it", () => {
+    setup();
+    expect(fireEvent.mouseDown(button(), { detail: 1 })).toBe(true);
+    fireEvent.click(button(), { detail: 1 });
+    // Prevented, the press leaves the keyboard in the menu.
+    expect(fireEvent.mouseDown(button(), { detail: 2 })).toBe(false);
+    fireEvent.click(button(), { detail: 2 });
+    expect(items().length).toBeGreaterThan(0);
+    fireEvent.click(button(), { detail: 1 });
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
   it("swallows no click that isn't a double-click's, and none long after", () => {
     vi.useFakeTimers();
     try {

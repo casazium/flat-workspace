@@ -10,7 +10,7 @@ Put the workspace on Team, as there. Make a page **Plan** with a few lines and a
 
 ## Script
 
-1. **Open chat.** As Mel, open **Plan** and choose **Chat** below the page list. The panel opens beside the page and says the answers come from Claude, through the workspace's managed AI.
+1. **Open chat.** As Mel, open **Plan** and choose **Chat** at the top of the sidebar. The panel opens beside the page and says the answers come from Claude, through the workspace's managed AI.
 2. **Ask about the page.** Ask "What does this page say?" (with `[[read]]` on the stand-in). The panel shows that it is reading a page, then the answer, with **Read: Plan** under it. The link opens the page.
 3. **A proposal.** Ask for a line at the end (`[[append]]`). A card shows **Add to “Plan”** and the line. As Olu, with Plan open, nothing has changed.
 4. **Apply.** As Mel, choose **Apply**: the card says **Applied**, and the line appears for both. Plan's **History** shows a version made through chat, as Mel.

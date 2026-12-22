@@ -40,7 +40,7 @@ Each acceptance item from [the M1b plan](m1b-workspace.md), with the tests that 
 
 - `apps/web/e2e/installed.spec.ts:76` the workspace's page is installable, with a manifest and icons that load; `:151` a read-only link's page isn't; `:188` an iPhone is shown how to add it to the Home Screen, once.
 - `apps/web/src/install/device.test.ts:45` Install where the browser offers it; `:73` an iPhone's steps until dismissed for good; `:102` durable storage asked for and reported. `apps/web/src/install/updates.test.ts:60` a new version is told of; `:68` looked for at the front and hourly; `:102` a first visit is no news. `apps/web/src/offline/sw.test.ts:112` a new worker takes over without deleting the version before; `:127` files go only once no tab runs them.
-- **This device:** `apps/web/src/workspace/Workspace.device.test.tsx:61` says a new version is ready and reloads only when asked; `:101` lists what is waiting and how much is kept.
+- **This device:** `apps/web/src/workspace/Workspace.device.test.tsx:91` says a new version is ready and reloads only when asked; `:131` lists what is waiting and how much is kept.
 - **By hand on a real iPhone,** still to do: [the list](../demos/m1b-app-and-favorites.md#on-a-real-iphone), with the 8-day storage test.
 
 ## Phones

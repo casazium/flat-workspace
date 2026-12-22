@@ -238,15 +238,17 @@ describe("edge cases", () => {
 
   it("tells a sync that ends now from an earlier visit's, whose time PowerSync reads only after opening", () => {
     const f = fakeDb();
-    const rows = rowsOf(f.db, connector);
+    const rows = rowsOf(f.db, connector, at(3).getTime());
     const heard: boolean[] = [];
     rows.onSynced((now) => void heard.push(now));
     f.fireStatus({ connected: false, hasSynced: true, lastSyncedAt: at(1), dataFlowStatus: {} });
-    expect(heard).toEqual([false]);
-    // Connected, but nothing new has come yet; then it has.
-    f.fireStatus({ connected: true, hasSynced: true, lastSyncedAt: at(1), dataFlowStatus: {} });
+    // Another tab's, on the connection they share, from before this one opened.
+    f.fireStatus({ connected: true, hasSynced: true, lastSyncedAt: at(2), dataFlowStatus: {} });
+    expect(heard).toEqual([false, false]);
+    // In the second it was opened, then later.
+    f.fireStatus({ connected: true, hasSynced: true, lastSyncedAt: at(3), dataFlowStatus: {} });
     f.fireStatus({ connected: true, hasSynced: true, lastSyncedAt: at(4), dataFlowStatus: {} });
-    expect(heard).toEqual([false, true]);
+    expect(heard).toEqual([false, false, true, true]);
   });
 
   it("lets a listener unsubscribe while being told, without skipping the others", () => {
