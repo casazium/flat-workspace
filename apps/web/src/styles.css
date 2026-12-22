@@ -63,7 +63,8 @@ button.danger:not(.link) { background: var(--warn); border-color: var(--warn); c
 a.button { display: inline-flex; align-items: center; box-sizing: border-box; min-height: 32px; padding: 4px 12px; border-radius: 6px; background: var(--accent); color: var(--paper); font-size: 14px; font-weight: 600; text-decoration: none; }
 button.primary:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 88%, var(--ink)); }
 button.danger:not(.link):hover:not(:disabled) { background: color-mix(in srgb, var(--warn) 88%, var(--ink)); }
-:where(button, input, select, textarea):where(:disabled) { opacity: 0.5; cursor: default; }
+/* A browser dims its own checkboxes and radios. */
+:where(button, input:not([type="checkbox"], [type="radio"]), select, textarea):where(:disabled) { opacity: 0.5; cursor: default; }
 :where(input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea) {
   box-sizing: border-box; min-height: 32px; padding: 4px 8px; border: 1px solid var(--control); border-radius: 6px;
   background: var(--paper); color: var(--ink); font: inherit;

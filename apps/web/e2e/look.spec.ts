@@ -71,9 +71,11 @@ test.describe("negative", () => {
     const email = page.getByLabel("Email");
     await expect(email).toBeVisible();
     // Beside the page's own field, as the page for connecting an app has them.
-    await email.evaluate((e) => e.closest("form")!.insertAdjacentHTML("beforeend", '<input type="radio" id="r"><select id="s" disabled><option>A</option></select>'));
+    await email.evaluate((e) => e.closest("form")!.insertAdjacentHTML("beforeend", '<input type="radio" id="r" disabled><select id="s" disabled><option>A</option></select>'));
     expect((await page.locator("#r").boundingBox())!.width).toBeLessThan(30);
     expect(await style(page.locator("#s"), "opacity")).toBe("0.5");
+    // The browser dims these itself; twice would leave next to nothing.
+    expect(await style(page.locator("#r"), "opacity")).toBe("1");
     expect(await style(email, "opacity")).toBe("1");
   });
 
