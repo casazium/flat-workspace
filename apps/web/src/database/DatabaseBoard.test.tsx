@@ -43,15 +43,74 @@ function aimAtDone(): () => void {
   return () => void (document.elementFromPoint = elementFromPoint);
 }
 
+describe("positive, options (decision 0130)", () => {
+  it("opens the options after the last column, where a new one becomes a column and a renamed one renames it", async () => {
+    setup();
+    const button = await screen.findByRole("button", { name: "Edit options" });
+    fireEvent.click(button);
+    const panel = screen.getByRole("dialog", { name: "Options of Status" });
+    const adding = within(panel).getByLabelText("New option");
+    expect(document.activeElement).toBe(adding);
+    fireEvent.change(adding, { target: { value: "Blocked" } });
+    fireEvent.click(within(panel).getByRole("button", { name: "Add option" }));
+    await screen.findByRole("group", { name: "Blocked, 0 cards" });
+    const done = within(panel).getByLabelText("Name of option Done");
+    fireEvent.change(done, { target: { value: "Shipped" } });
+    fireEvent.keyDown(done, { key: "Enter" });
+    await screen.findByRole("group", { name: "Shipped, 1 card" });
+    fireEvent.click(within(panel).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("negative, options (decision 0130)", () => {
+  it("offers a viewer no options to edit, and stays open on a name that can't be used", async () => {
+    setup({ editable: false });
+    await screen.findByRole("region", { name: "Board" });
+    expect(screen.queryByRole("button", { name: "Edit options" })).toBeNull();
+    cleanup();
+    const { rows } = setup();
+    fireEvent.click(await screen.findByRole("button", { name: "Edit options" }));
+    const done = screen.getByLabelText("Name of option Done");
+    act(() => done.focus());
+    fireEvent.change(done, { target: { value: "To do" } });
+    fireEvent.pointerDown(document.body);
+    expect(screen.getByRole("alert").textContent).toBe("Another option has this name.");
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(rows.queue).toEqual([]);
+  });
+});
+
+describe("edge cases, cards (decision 0130)", () => {
+  it("shows a worked-out value on a card, and none still empty", async () => {
+    const formula = { id: "p_formula000000000000000", name: "Total", version: 0, deletedAt: null, type: "formula" } as Property;
+    const relation = { id: "p_rel0000000000000000000", name: "Project", version: 0, deletedAt: null, type: "relation", targetDatabaseId: "d_9" } as Property;
+    setup({ properties: [PROPS.select, formula, relation] });
+    await screen.findByRole("region", { name: "Board" });
+    expect(within(card("Row 1")).getAllByRole("term").map((t) => t.textContent)).toEqual(["Total"]);
+    expect(within(card("Row 1")).getByRole("definition").textContent).toBe("Calculating…");
+  });
+});
+
 describe("positive", () => {
   it("shows a column per option, No value first, with each card's values", async () => {
     setup({ cells: (i) => [{}, { [PROPS.select.id]: "o_todo", [PROPS.number.id]: 12 }, { [PROPS.select.id]: "o_done" }][i]! });
     await screen.findByRole("region", { name: "Board" });
     expect(screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual(["No value, 1 card", "To do, 1 card", "Done, 1 card"]);
     expect(cards("No value")).toEqual(["Row 1"]);
-    expect(within(card("Row 2")).getByTitle("Cost").textContent).toBe("12");
+    expect(within(card("Row 2")).getAllByRole("term").map((t) => t.textContent)).toEqual(["Cost"]);
+    expect(within(card("Row 2")).getByRole("definition").textContent).toBe("12");
+    expect(document.getElementById(card("Row 2").getAttribute("aria-describedby")!)?.textContent).toBe("Cost12");
+    expect(card("Row 1").getAttribute("aria-describedby")).toBeNull();
     // The value the board groups by isn't repeated on the card.
-    expect(within(card("Row 2")).queryByTitle("Status")).toBeNull();
+    expect(within(card("Row 2")).queryByText("Status")).toBeNull();
+    // A column is headed by its option in its colour.
+    expect(within(screen.getByRole("heading", { name: /^Done/ })).getByText("Done").getAttribute("data-tint")).toBe("blue");
   });
 
   it("moves a card to the next column with Alt and the arrows, setting its value and its place, and keeps it focused", async () => {
@@ -273,7 +332,7 @@ describe("edge cases", () => {
     setup({ cells: () => ({ [PROPS.select.id]: "o_removed" }), properties: [{ ...PROPS.select, options: [] } as Property] });
     await screen.findByRole("region", { name: "Board" });
     expect(screen.getAllByRole("group").map((g) => g.getAttribute("aria-label"))).toEqual(["No value, 3 cards"]);
-    expect(screen.getByText("This select has no options yet. Add some in its property menu.")).toBeTruthy();
+    expect(screen.getByText("This select has no options yet. Each one you add becomes a column.")).toBeTruthy();
   });
 
   it("stays put at the edges, and leaves a new card untitled on Escape", async () => {

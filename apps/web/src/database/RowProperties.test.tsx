@@ -39,6 +39,61 @@ describe("positive", () => {
   });
 });
 
+describe("positive, lists (decision 0130)", () => {
+  it("chooses an option and a person from a list, giving the keyboard back to the value", async () => {
+    const { rows } = setup();
+    fireEvent.click(await screen.findByRole("button", { name: "Status: change" }), { detail: 1 });
+    fireEvent.click(screen.getByRole("option", { name: "Done" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Status: change" })));
+    fireEvent.click(screen.getByRole("button", { name: "Owner: change" }));
+    const field = screen.getByLabelText("Edit Owner");
+    fireEvent.change(field, { target: { value: "lin" } });
+    fireEvent.keyDown(field, { key: "Enter" });
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.select.id]: "o_done", [PROPS.person.id]: "u_lin" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Owner: change" }));
+  });
+});
+
+describe("negative, lists (decision 0130)", () => {
+  it("writes nothing for a value opened and left, or for the second click of a double-click", async () => {
+    const { rows } = setup();
+    const shipped = await screen.findByRole("button", { name: "Shipped: change" });
+    fireEvent.click(shipped, { detail: 2 });
+    fireEvent.click(screen.getByRole("button", { name: "Notes: change" }));
+    fireEvent.keyDown(screen.getByLabelText("Edit Notes"), { key: "Enter" });
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Notes: change" }));
+    fireEvent.click(screen.getByRole("button", { name: "Status: change" }));
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // A press elsewhere keeps the keyboard where it went.
+    expect(document.activeElement).not.toBe(screen.getByRole("button", { name: "Status: change" }));
+    expect(rows.queue).toEqual([]);
+  });
+
+  it("keeps a value that can't be saved open when another property is clicked", async () => {
+    const { rows } = setup();
+    fireEvent.click(await screen.findByRole("button", { name: "Cost: change" }));
+    fireEvent.change(screen.getByLabelText("Edit Cost"), { target: { value: "twelve" } });
+    fireEvent.blur(screen.getByLabelText("Edit Cost"));
+    fireEvent.click(screen.getByRole("button", { name: "Notes: change" }));
+    fireEvent.click(screen.getByRole("button", { name: "Shipped: change" }));
+    expect((screen.getByLabelText("Edit Cost") as HTMLInputElement).value).toBe("twelve");
+    expect(document.activeElement).toBe(screen.getByLabelText("Edit Cost"));
+    expect(screen.queryByLabelText("Edit Notes")).toBeNull();
+    expect(rows.queue).toEqual([]);
+  });
+
+  it("takes back a choice that couldn't be written", async () => {
+    const { rows, errors } = setup();
+    fireEvent.click(await screen.findByRole("button", { name: "Tags: change" }));
+    rows.failNextWrite();
+    fireEvent.click(screen.getByRole("option", { name: "Red" }));
+    expect(screen.getByRole("option", { name: "Red" }).getAttribute("aria-selected")).toBe("true");
+    await waitFor(() => expect(errors).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("option", { name: "Red" }).getAttribute("aria-selected")).toBe("false"));
+  });
+});
+
 describe("negative", () => {
   it("shows a viewer the values, with nothing to change", async () => {
     setup({ cells: () => ({ [PROPS.text.id]: "Read me" }) }, false);

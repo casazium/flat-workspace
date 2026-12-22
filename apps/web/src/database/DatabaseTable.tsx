@@ -1,15 +1,22 @@
 import type { Property } from "@workspace/schema";
 import { isWritable } from "@workspace/schema/cells";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { DatabaseChoice, DatabaseData, DatabaseRow, DatabaseWrites } from "../rows/databases.ts";
-import { CellEditor, CellValue, commitCell } from "./Cell.tsx";
+import { CellEditor, CellValue, commitCell, isChosen } from "./Cell.tsx";
+import { CellPicker } from "./CellPicker.tsx";
 import type { Person } from "./cells.ts";
-import { COLUMN_WIDTH, DEFAULT_VIEWPORT, HEADER_HEIGHT, moved, PHONE_TITLE_WIDTH, ROW_HEIGHT, scrollTo, TITLE_WIDTH, windowOf, type Cell } from "./grid.ts";
+import { COLUMN_WIDTH, DEFAULT_VIEWPORT, HEADER_HEIGHT, inOrder, moved, PHONE_TITLE_WIDTH, ROW_HEIGHT, scrollTo, TITLE_WIDTH, windowOf, type Cell } from "./grid.ts";
 import { useNarrow } from "../workspace/narrow.ts";
 import { NewProperty } from "./NewProperty.tsx";
-import { PropertyMenu } from "./PropertyMenu.tsx";
-import { RelationPicker } from "./RelationPicker.tsx";
+import { keptOnName, PropertyMenu } from "./PropertyMenu.tsx";
+import { swallowSecondClick } from "../ui/Menu.tsx";
+import type { Closing } from "../ui/Popover.tsx";
 import { Icon } from "../ui/Icon.tsx";
+
+/** A cell by what it is, not where: its row and property, null for the name. Rows move as values change. */
+type Place = { rowId: string; propertyId: string | null };
+/** How long after a press ends its click may still come. */
+const CLICK_MS = 100;
 
 /** The width of the column holding the "add a property" button. */
 const ADD_WIDTH = 48;
@@ -31,6 +38,8 @@ export type DatabaseTableProps = {
   hidden?: readonly string[];
   /** Moves a row to `index` among the rows shown; given only when the view follows the manual order. */
   onReorder?: (rowId: string, index: number) => void;
+  /** What the rows' order comes from: the view, its filters and its sorts. A change to it is always shown at once. */
+  order?: string;
   /** Hides a property in this view. */
   onHide?: (propertyId: string) => void;
   /** Opens a formula's editor (M3 PR 5b), from its settings or once it is made. */
@@ -43,24 +52,26 @@ const rowTitle = (row: DatabaseRow) => (row.title.trim() === "" ? "Untitled" : r
 
 /**
  * A database as a table (M3 PR 3; docs/design/m3-databases.md, "The client"). Only the rows and columns on screen are
- * drawn ("grid.ts"), with the title column frozen. The arrow keys, Page Up and Down, Home and End move between cells;
- * Enter or typing edits one, Escape cancels, and Delete clears it. Every change is written on the device and queued for
+ * drawn ("grid.ts"), with the title column frozen. A click opens a cell for editing (decision 0130). The arrow keys, Page
+ * Up and Down, Home and End move between cells; Enter or typing edits one, Escape cancels, and Delete clears it. Every change is written on the device and queued for
  * the server, so the table works offline; what the server refuses goes to "couldn't save".
  */
 export function DatabaseTable(props: DatabaseTableProps) {
-  const { data, people, editable, writes, renameRow, trashRow, openRow, onError, rows: shown, hidden = [], onReorder, onHide } = props;
+  const { data, people, editable, writes, renameRow, trashRow, openRow, onError, rows: shown, order = "", hidden = [], onReorder, onHide } = props;
   const loadDatabases = props.loadDatabases ?? (async () => [{ id: data.id, title: data.title, propertyNames: [] }]);
   const grid = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
   const [viewport, setViewport] = useState(DEFAULT_VIEWPORT);
-  const [active, setActive] = useState<Cell | null>(null);
-  // How the last press began. A finger has no double click, so a tap opens the cell for typing at once.
-  const pointer = useRef<string>("mouse");
-  const [editing, setEditing] = useState<(Cell & { typed?: string }) | null>(null);
+  /** The selected cell, and where it was, for the arrows to go on from if its row goes. */
+  const [selected, setSelected] = useState<(Place & { cell: Cell }) | null>(null);
+  /** The cell open for typing. */
+  const [opened, setOpened] = useState<(Place & { typed?: string }) | null>(null);
+  /** A press on the table is under way: what it was on stays under it until its click has come. */
+  const [pressing, setPressing] = useState(false);
   const [menu, setMenu] = useState<string | null>(null);
   /** The "New property" panel is open. */
   const [adding, setAdding] = useState(false);
-  /** A relation cell whose links are being chosen, with what was typed to open it. */
+  /** A cell whose value is being chosen from a list, with what was typed to open it. */
   const [picking, setPicking] = useState<{ rowId: string; propertyId: string; typed?: string } | null>(null);
   const [deleted, setDeleted] = useState<Property | null>(null);
   /** A row just added, to make active once it arrives, wherever the view puts it. */
@@ -75,8 +86,70 @@ export function DatabaseTable(props: DatabaseTableProps) {
   const all = data.properties.filter((p) => p.property.deletedAt === null).map((p) => p.property);
   const live = all.filter((p) => !hidden.includes(p.id));
   const gone = data.properties.filter((p) => p.property.deletedAt !== null).map((p) => p.property);
-  const rows = shown ?? data.rows;
+  const source = shown ?? data.rows;
+  const drawn = useRef<{ rows: readonly DatabaseRow[]; order: string }>({ rows: source, order });
+  const holding = opened !== null || picking !== null || pressing;
+  const rows = useMemo(() => (holding && drawn.current.order === order ? inOrder(drawn.current.rows, data.rows) : source), [holding, order, source, data.rows]);
+  useLayoutEffect(() => {
+    if (!holding || drawn.current.order !== order) drawn.current = { rows, order };
+  }, [holding, order, rows]);
   const columns = live.length + 1;
+  const find = (at: Place | null): Cell | null => {
+    if (at === null) return null;
+    const row = rows.findIndex((r) => r.id === at.rowId);
+    const column = at.propertyId === null ? 0 : live.findIndex((p) => p.id === at.propertyId) + 1;
+    return row === -1 || (column === 0 && at.propertyId !== null) ? null : { row, column };
+  };
+  const active = find(selected);
+  const editing = find(opened);
+  const placeOf = (cell: Cell): Place | null => {
+    const row = rows[cell.row];
+    return row === undefined ? null : { rowId: row.id, propertyId: propertyAt(cell.column)?.id ?? null };
+  };
+  const propertyAt = (column: number): Property | undefined => (column === 0 ? undefined : live[column - 1]);
+  const setActive = (cell: Cell | null) => {
+    const at = cell === null ? null : placeOf(cell);
+    setSelected(at === null ? null : { ...at, cell: cell! });
+  };
+  // What was open has gone: its row was deleted, or its property hidden.
+  const lost = opened !== null && editing === null;
+  useEffect(() => {
+    if (lost) setOpened(null);
+  }, [lost]);
+  const pickedGone = picking !== null && (!rows.some((r) => r.id === picking.rowId) || !live.some((p) => p.id === picking.propertyId));
+  useEffect(() => {
+    if (pickedGone) setPicking(null);
+  }, [pickedGone]);
+  // Heard at the window, before a list hears it on the document and closes: that would let the rows go too soon.
+  useEffect(() => {
+    const press = (e: Event) => {
+      if (e.target instanceof Element && grid.current?.contains(e.target) === true && e.target.closest(".handle") === null) setPressing(true);
+    };
+    window.addEventListener("pointerdown", press, true);
+    return () => window.removeEventListener("pointerdown", press, true);
+  }, []);
+  useEffect(() => {
+    if (!pressing) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const release = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setPressing(false), CLICK_MS);
+    };
+    // Its click, by way of a timer, so that what the click opens holds the rows next.
+    const clicked = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => setPressing(false), 0);
+    };
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    window.addEventListener("click", clicked);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+      window.removeEventListener("click", clicked);
+    };
+  }, [pressing]);
 
   useLayoutEffect(() => {
     const measure = () => {
@@ -90,7 +163,12 @@ export function DatabaseTable(props: DatabaseTableProps) {
   }, []);
 
   const shownRows = windowOf(scroll.top, viewport.height - HEADER_HEIGHT, ROW_HEIGHT, rows.length);
-  const shownCols = windowOf(scroll.left, viewport.width - titleWidth, COLUMN_WIDTH, live.length);
+  const inView = windowOf(scroll.left, viewport.width - titleWidth, COLUMN_WIDTH, live.length);
+  // The open cell is drawn wherever the table has been scrolled to: undrawn, it would lose what is typed in it.
+  const openColumn = editing === null || editing.column === 0 ? null : editing.column - 1;
+  const shownCols = openColumn === null ? inView : { start: Math.min(inView.start, openColumn), end: Math.max(inView.end, openColumn + 1) };
+  const drawnRows = rows.slice(shownRows.start, shownRows.end).map((row, i) => ({ row, r: shownRows.start + i }));
+  if (editing !== null && (editing.row < shownRows.start || editing.row >= shownRows.end)) drawnRows.push({ row: rows[editing.row]!, r: editing.row });
   const width = titleWidth + live.length * COLUMN_WIDTH + (editable ? ADD_WIDTH : 0);
 
   const run = (work: () => Promise<unknown>) => void work().catch(onError);
@@ -108,41 +186,56 @@ export function DatabaseTable(props: DatabaseTableProps) {
     setActive(cell);
     show(cell);
   };
-  const propertyAt = (column: number): Property | undefined => (column === 0 ? undefined : live[column - 1]);
   const startEditing = (cell: Cell, typed?: string) => {
     const row = rows[cell.row];
     if (!editable || row === undefined) return;
     const property = propertyAt(cell.column);
-    if (property === undefined) return setEditing({ ...cell, ...(typed === undefined ? {} : { typed }) });
-    if (property.type === "relation") return setPicking({ rowId: row.id, propertyId: property.id, ...(typed === undefined ? {} : { typed }) });
+    const seed = typed === undefined ? {} : { typed };
+    if (property === undefined) return setOpened({ rowId: row.id, propertyId: null, ...seed });
+    if (isChosen(property)) return setPicking({ rowId: row.id, propertyId: property.id, ...seed });
     if (!isWritable(property)) return;
     if (property.type === "checkbox") return run(() => writes.setCells(row.id, { [property.id]: row.cells[property.id] !== true }));
-    setEditing({ ...cell, ...(typed === undefined ? {} : { typed }) });
+    setOpened({ rowId: row.id, propertyId: property.id, ...seed });
   };
   /**
-   * A click on a cell selects it; a tap with a finger or a pen also opens it, unless it was on a control inside the
-   * cell, an open cell's editor included.
+   * A click on a cell selects it and opens it, unless it was on a control inside the cell (an open cell's field
+   * included), or ended choosing some of its text. The second click of a double-click does nothing
+   * more: a checkbox would go back, and anything else is open already.
    */
-  const pick = (cell: Cell, target: EventTarget) => {
+  const pick = (cell: Cell, e: ReactMouseEvent) => {
+    // A value that can't be saved keeps its cell open, and the keyboard.
+    const refused = grid.current?.querySelector<HTMLElement>('.cell-editor [aria-invalid="true"]');
+    if (refused != null && !refused.contains(e.target as Node)) return refused.focus();
     setActive(cell);
-    if (pointer.current !== "touch" && pointer.current !== "pen") return;
-    const control = target instanceof Element && target.closest("button, a, input, select, textarea, label, [role=img]") !== null;
-    if (!control) startEditing(cell);
+    const checkbox = propertyAt(cell.column)?.type === "checkbox";
+    if (checkbox ? e.detail > 1 : (e.target as Element).closest("button, a, input, [role=img]") !== null) return;
+    const text = window.getSelection();
+    if (text !== null && !text.isCollapsed && e.currentTarget.contains(text.anchorNode)) return;
+    const property = propertyAt(cell.column);
+    // The list may open over the cell: the second click of a double-click mustn't choose from it.
+    if (editable && property !== undefined && isChosen(property) && e.detail === 1) swallowSecondClick();
+    startEditing(cell);
   };
   const clear = (cell: Cell) => {
     const row = rows[cell.row];
     const property = propertyAt(cell.column);
-    if (!editable || row === undefined || property === undefined || !isWritable(property) || row.cells[property.id] === undefined) return;
+    if (!editable || row === undefined || property === undefined || !isWritable(property) || (row.cells[property.id] === undefined && row.unconverted[property.id] === undefined)) return;
     run(() => writes.setCells(row.id, { [property.id]: null }));
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (editing !== null) return;
+    if (editing !== null) {
+      // The table has the keyboard, though a cell is open: a press on its empty part took it.
+      const field = e.target === grid.current ? grid.current?.querySelector<HTMLElement>(".cell input") : undefined;
+      if (e.key === "Escape") setOpened(null);
+      else field?.focus();
+      return;
+    }
     if (early.current !== null && active === null && keepEarly(early.current, e)) return;
     if (e.altKey && active !== null && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
       return reorder(active.row, active.row + (e.key === "ArrowUp" ? -1 : 1));
     }
-    const at = active ?? { row: 0, column: 0 };
+    const at = active ?? selected?.cell ?? { row: 0, column: 0 };
     const next = moved(at, e.key, rows.length, columns, Math.max(1, Math.floor((viewport.height - HEADER_HEIGHT) / ROW_HEIGHT) - 1));
     if (next !== undefined) {
       e.preventDefault();
@@ -182,7 +275,10 @@ export function DatabaseTable(props: DatabaseTableProps) {
     const row = rows[from];
     if (onReorder === undefined || !editable || row === undefined || to < 0 || to >= rows.length || to === from) return;
     onReorder(row.id, to);
-    activate({ row: to, column: active?.column ?? 0 });
+    // The row that moved stays selected, wherever it is drawn next.
+    const cell = { row: to, column: active?.column ?? 0 };
+    setSelected({ rowId: row.id, propertyId: propertyAt(cell.column)?.id ?? null, cell });
+    show(cell);
   };
   /** Drags a row by its handle: the row goes where the pointer is let go, between the rows there. */
   const startDrag = (e: ReactPointerEvent<HTMLElement>, id: string, from: number) => {
@@ -203,10 +299,16 @@ export function DatabaseTable(props: DatabaseTableProps) {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
-  const stopEditing = () => {
-    setEditing(null);
-    focusGrid();
+  /** Ended by a key, the table gets the keyboard back; by a press elsewhere, it stays where that put it. */
+  const stopEditing = (byKey: boolean) => {
+    setOpened(null);
+    if (byKey) focusGrid();
   };
+  const closed = (how: Closing) => {
+    if (how !== "outside") focusGrid();
+  };
+  const cellAt = (rowId: string, propertyId: string) => grid.current?.querySelector(`[data-cell="${CSS.escape(`${rowId} ${propertyId}`)}"]`) ?? null;
+  const heading = (propertyId: string) => grid.current?.querySelector(`[data-heading="${CSS.escape(propertyId)}"]`) ?? null;
   const addRow = () => {
     // Keys go to the table at once, so typing names the new row rather than pressing the button again.
     focusGrid();
@@ -222,19 +324,30 @@ export function DatabaseTable(props: DatabaseTableProps) {
   };
   const deleteProperty = (property: Property) =>
     run(async () => {
-      await writes.setProperty({ ...property, deletedAt: new Date().toISOString(), version: property.version + 1 });
+      await writes.editProperty(property.id, (p) => ({ ...p, deletedAt: new Date().toISOString() }));
       setMenu(null);
       setDeleted(property);
     });
   const restore = (property: Property) =>
     run(async () => {
-      await writes.setProperty({ ...property, deletedAt: null, version: property.version + 1 });
+      await writes.editProperty(property.id, (p) => ({ ...p, deletedAt: null }));
       setDeleted((d) => (d?.id === property.id ? null : d));
     });
   const open = menu === null ? undefined : live.find((p) => p.id === menu);
   const openIndex = open === undefined ? -1 : live.indexOf(open);
+  // One just added may be far to the right: brought into view, for its menu to open under it.
+  const openId = open?.id;
+  useLayoutEffect(() => {
+    const el = grid.current;
+    if (openId === undefined || el === null) return;
+    const left = scrollTo(openIndex, el.scrollLeft, viewport.width, COLUMN_WIDTH, titleWidth);
+    if (left === el.scrollLeft) return;
+    el.scrollLeft = left;
+    setScroll((s) => ({ ...s, left }));
+    // As it opens only: scrolling away from it afterwards is allowed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openId]);
   const pickedProperty = picking === null ? undefined : all.find((p) => p.id === picking.propertyId);
-  const picked = pickedProperty?.type === "relation" ? pickedProperty : undefined;
   const pickedRow = picking === null ? undefined : data.rows.find((r) => r.id === picking.rowId);
 
   return (
@@ -249,9 +362,6 @@ export function DatabaseTable(props: DatabaseTableProps) {
         aria-readonly={!editable}
         tabIndex={0}
         onKeyDown={onKey}
-        onPointerDown={(e) => {
-          pointer.current = e.pointerType;
-        }}
         onScroll={(e) => setScroll({ top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })}
       >
         <div className="grid-inner" style={{ height: HEADER_HEIGHT + rows.length * ROW_HEIGHT, width }}>
@@ -261,8 +371,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
             </div>
             <div className="spacer" style={{ width: shownCols.start * COLUMN_WIDTH }} />
             {live.slice(shownCols.start, shownCols.end).map((p, i) => (
-              <div key={p.id} className="cell" role="columnheader" aria-colindex={shownCols.start + i + 2} style={{ width: COLUMN_WIDTH }}>
-                <button type="button" className="column-name" aria-haspopup="dialog" aria-expanded={menu === p.id} disabled={!editable} onClick={() => setMenu(menu === p.id ? null : p.id)}>
+              <div key={p.id} className="cell" data-heading={p.id} role="columnheader" aria-colindex={shownCols.start + i + 2} style={{ width: COLUMN_WIDTH }}>
+                <button type="button" className="column-name" aria-haspopup="dialog" aria-expanded={menu === p.id} disabled={!editable} onClick={(e) => e.detail <= 1 && !keptOnName() && setMenu(menu === p.id ? null : p.id)}>
                   {p.name}
                 </button>
               </div>
@@ -276,8 +386,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
               </div>
             ) : null}
           </div>
-          {rows.slice(shownRows.start, shownRows.end).map((row, i) => {
-            const r = shownRows.start + i;
+          {drawnRows.map(({ row, r }) => {
             const here = (column: number) => active !== null && active.row === r && active.column === column;
             const editingHere = (column: number) => editing !== null && editing.row === r && editing.column === column;
             return (
@@ -294,15 +403,15 @@ export function DatabaseTable(props: DatabaseTableProps) {
                   aria-colindex={1}
                   aria-selected={here(0)}
                   style={{ width: titleWidth }}
-                  onClick={(e) => pick({ row: r, column: 0 }, e.target)}
-                  onDoubleClick={() => startEditing({ row: r, column: 0 })}
+                  onClick={(e) => pick({ row: r, column: 0 }, e)}
                 >
                   {editingHere(0) ? (
                     <TitleEditor
-                      title={editing?.typed ?? row.title}
-                      onDone={(title) => {
-                        stopEditing();
-                        if (title !== null && title !== row.title) run(() => renameRow(row.id, title));
+                      title={row.title}
+                      typed={opened?.typed}
+                      onDone={(title, byKey) => {
+                        stopEditing(byKey);
+                        if (title !== null) run(() => renameRow(row.id, title));
                       }}
                     />
                   ) : (
@@ -313,18 +422,22 @@ export function DatabaseTable(props: DatabaseTableProps) {
                         </span>
                       ) : null}
                       <span className={row.title.trim() === "" ? "row-title hint" : "row-title"}>{rowTitle(row)}</span>
-                      <button type="button" className="link open" aria-label={`Open ${rowTitle(row)}`} onClick={() => openRow(row.id)}>
-                        Open
-                      </button>
-                      {/* On a phone the names' column is narrow, and Open and × at a finger's 44 px each would leave the name
-                          a letter: × goes, and the row's own page, behind Open, has Move to trash. */}
-                      {editable && !narrow ? (
-                        <button type="button" className="link" aria-label={`Move ${rowTitle(row)} to the trash`} onClick={() => run(() => trashRow(row.id))}>
-                          <Icon name="close" />
-                        </button>
-                      ) : null}
                     </>
                   )}
+                  {/* The same button while the name is being typed, or the press that ends the typing would lose it. */}
+                  {editingHere(0) && narrow ? null : (
+                    <button key="open" type="button" className="link open" aria-label={`Open ${rowTitle(row)}`} onClick={() => openRow(row.id)}>
+                      Open
+                    </button>
+                  )}
+                  {/* On a phone the names' column is narrow, and Open and × at a finger's 44 px each would leave the name
+                      a letter: × goes, and the row's own page, behind Open, has Move to trash. */}
+                  {editable && !narrow ? (
+                    // Out of sight while the name is typed, but in its place: Open mustn't move under a press.
+                    <button key="trash" type="button" className="link" style={editingHere(0) ? { visibility: "hidden" } : undefined} aria-label={`Move ${rowTitle(row)} to the trash`} onClick={() => run(() => trashRow(row.id))}>
+                      <Icon name="close" />
+                    </button>
+                  ) : null}
                 </div>
                 <div className="spacer" style={{ width: shownCols.start * COLUMN_WIDTH }} />
                 {live.slice(shownCols.start, shownCols.end).map((p, j) => {
@@ -338,24 +451,18 @@ export function DatabaseTable(props: DatabaseTableProps) {
                       aria-selected={here(column)}
                       aria-label={`${p.name}, ${rowTitle(row)}`}
                       style={{ width: COLUMN_WIDTH }}
-                      onClick={(e) => {
-                        // A checkbox toggles with any click; anything else opens with a tap (pick).
-                        if (p.type !== "checkbox") return pick({ row: r, column }, e.target);
-                        setActive({ row: r, column });
-                        startEditing({ row: r, column });
-                      }}
-                      onDoubleClick={() => startEditing({ row: r, column })}
+                      data-cell={`${row.id} ${p.id}`}
+                      onClick={(e) => pick({ row: r, column }, e)}
                     >
                       {editingHere(column) ? (
                         <CellEditor
                           property={p}
                           value={row.cells[p.id] ?? null}
                           people={people}
-                          typed={editing?.typed}
-                          onCancel={stopEditing}
-                          onCommit={(parsed) => {
-                            stopEditing();
-                            run(() => commitCell(writes, row.id, p, parsed));
+                          typed={opened?.typed}
+                          onDone={(parsed, byKey) => {
+                            stopEditing(byKey);
+                            if (parsed !== null) run(() => commitCell(writes, row.id, p, parsed));
                           }}
                         />
                       ) : (
@@ -387,14 +494,15 @@ export function DatabaseTable(props: DatabaseTableProps) {
           data={data}
           writes={writes}
           loadDatabases={loadDatabases}
+          anchor={() => grid.current?.querySelector(".add-column") ?? grid.current}
           onAdded={(id, formula) => {
             setAdding(false);
             if (formula && props.onEditFormula !== undefined) return props.onEditFormula(id);
             setMenu(id);
           }}
-          onClose={() => {
+          onClose={(how) => {
             setAdding(false);
-            focusGrid();
+            closed(how);
           }}
           onError={(e) => {
             setAdding(false);
@@ -402,18 +510,19 @@ export function DatabaseTable(props: DatabaseTableProps) {
           }}
         />
       ) : null}
-      {picked === undefined || pickedRow === undefined ? null : (
-        <RelationPicker
-          key={`${pickedRow.id} ${picked.id}`}
-          rowId={pickedRow.id}
-          rowTitle={pickedRow.title}
-          property={picked}
+      {pickedProperty === undefined || pickedRow === undefined ? null : (
+        <CellPicker
+          key={`${pickedRow.id} ${pickedProperty.id}`}
+          row={pickedRow}
+          property={pickedProperty}
+          people={people}
           writes={writes}
           typed={picking?.typed}
+          anchor={() => cellAt(pickedRow.id, pickedProperty.id)}
           onError={onError}
-          onClose={() => {
+          onClose={(how) => {
             setPicking(null);
-            focusGrid();
+            closed(how);
           }}
         />
       )}
@@ -424,7 +533,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
           others={all.filter((p) => p.id !== open.id).map((p) => p.name)}
           canMoveLeft={openIndex > 0}
           canMoveRight={openIndex < live.length - 1}
-          onChange={(p) => run(() => writes.setProperty(p))}
+          onEdit={(change) => run(() => writes.editProperty(open.id, change))}
+          anchor={() => heading(open.id)}
           onMove={(d) => run(() => writes.swap(open.id, live[openIndex + d]!.id))}
           onDelete={() => deleteProperty(open)}
           {...(props.onEditFormula === undefined
@@ -444,9 +554,9 @@ export function DatabaseTable(props: DatabaseTableProps) {
                   focusGrid();
                 },
               })}
-          onClose={() => {
+          onClose={(how) => {
             setMenu(null);
-            focusGrid();
+            closed(how);
           }}
         />
       )}
@@ -489,9 +599,11 @@ function keepEarly(early: { typed: string; entered: boolean }, e: KeyboardEvent)
   return true;
 }
 
-/** Edits a row's title in place: Enter or leaving saves, Escape cancels (null). */
-function TitleEditor({ title, onDone }: { title: string; onDone: (title: string | null) => void }) {
-  const [text, setText] = useState(title);
+/** Edits a row's title in place: Enter or leaving saves, Escape cancels. Gives null when there is nothing to write. */
+function TitleEditor({ title, typed, onDone }: { title: string; typed: string | undefined; onDone: (title: string | null, byKey: boolean) => void }) {
+  // As it was when opened: one renamed elsewhere since isn't named back by leaving this.
+  const [before] = useState(title);
+  const [text, setText] = useState(typed ?? title);
   const done = useRef(false);
   const field = useRef<HTMLInputElement>(null);
   useLayoutEffect(() => {
@@ -499,10 +611,10 @@ function TitleEditor({ title, onDone }: { title: string; onDone: (title: string 
     el?.focus();
     el?.setSelectionRange(el.value.length, el.value.length);
   }, []);
-  const finish = (value: string | null) => {
+  const finish = (value: string | null, byKey: boolean) => {
     if (done.current) return;
     done.current = true;
-    onDone(value);
+    onDone(value === before ? null : value, byKey);
   };
   return (
     <input
@@ -513,10 +625,11 @@ function TitleEditor({ title, onDone }: { title: string; onDone: (title: string 
       onChange={(e) => setText(e.target.value)}
       onKeyDown={(e) => {
         e.stopPropagation();
-        if (e.key === "Enter") finish(text);
-        if (e.key === "Escape") finish(null);
+        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+        if (e.key === "Enter") finish(text, true);
+        if (e.key === "Escape") finish(null, true);
       }}
-      onBlur={() => finish(text)}
+      onBlur={() => finish(text, false)}
     />
   );
 }

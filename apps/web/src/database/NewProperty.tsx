@@ -3,6 +3,7 @@ import { TITLE_NAME, titlePropertyId } from "@workspace/schema/title";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { freeName, nameProblem, PICKABLE_TYPES, type DatabaseChoice, type DatabaseData, type DatabaseWrites, type PickableType } from "../rows/databases.ts";
 import { TYPE_NAMES } from "./cells.ts";
+import { Popover, type Closing } from "../ui/Popover.tsx";
 
 type Aggregate = Extract<Property, { type: "rollup" }>["aggregate"];
 /** How a rollup reads, in the order offered. */
@@ -25,7 +26,9 @@ type Props = {
   loadDatabases: () => Promise<DatabaseChoice[]>;
   /** The new property's id, and whether it is a formula, whose editor opens next. */
   onAdded: (id: string, formula: boolean) => void;
-  onClose: () => void;
+  /** What it opens beside. */
+  anchor: () => Element | null;
+  onClose: (how: Closing) => void;
   onError: (error: unknown) => void;
 };
 
@@ -45,7 +48,7 @@ export function rollupTargets(data: Pick<DatabaseData, "id" | "properties" | "re
  * property that mirrors it there; a rollup names a relation, what to read on the related rows, and how to sum it up.
  * Relations and rollups can't be made by changing another property's type: links and results don't convert.
  */
-export function NewProperty({ data, writes, loadDatabases, onAdded, onClose, onError }: Props) {
+export function NewProperty({ data, writes, loadDatabases, onAdded, anchor, onClose, onError }: Props) {
   const taken = liveNames(data.properties);
   const relations = data.properties.map((p) => p.property).filter((p): p is Extract<Property, { type: "relation" }> => p.type === "relation" && p.deletedAt === null);
   const [name, setName] = useState(freeName(taken));
@@ -106,15 +109,8 @@ export function NewProperty({ data, writes, loadDatabases, onAdded, onClose, onE
   };
 
   return (
-    <form
-      className="property-menu"
-      role="dialog"
-      aria-label="New property"
-      onSubmit={submit}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") onClose();
-      }}
-    >
+    <Popover className="property-menu" label="New property" anchor={anchor} align="end" onClose={onClose}>
+    <form className="fields" onSubmit={submit}>
       <label>
         Name
         <input
@@ -218,10 +214,11 @@ export function NewProperty({ data, writes, loadDatabases, onAdded, onClose, onE
         <button type="submit" className="primary" disabled={type === "rollup" && relations.length === 0}>
           Add property
         </button>
-        <button type="button" className="link" onClick={onClose}>
+        <button type="button" className="link" onClick={() => onClose("done")}>
           Cancel
         </button>
       </div>
     </form>
+    </Popover>
   );
 }

@@ -28,7 +28,7 @@ describe("positive", () => {
   it("has readable colours for each in the stylesheet, light and dark", () => {
     const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
     for (const tint of TINTS) {
-      const rule = new RegExp(`\\.chip\\[data-tint="${tint}"\\] \\{ background: light-dark\\((#\\w{6}), (#\\w{6})\\); color: light-dark\\((#\\w{6}), (#\\w{6})\\); \\}`).exec(css);
+      const rule = new RegExp(`:is\\(\\.chip, \\.dot\\)\\[data-tint="${tint}"\\] \\{ background: light-dark\\((#\\w{6}), (#\\w{6})\\); color: light-dark\\((#\\w{6}), (#\\w{6})\\); \\}`).exec(css);
       expect(rule, tint).not.toBeNull();
       expect(contrast(rule![1]!, rule![3]!), `${tint} light`).toBeGreaterThanOrEqual(7);
       expect(contrast(rule![2]!, rule![4]!), `${tint} dark`).toBeGreaterThanOrEqual(7);

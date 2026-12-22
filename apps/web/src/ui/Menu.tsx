@@ -9,6 +9,8 @@ export type MenuItem = {
   href?: string;
   /** For one of several to choose from: whether it's the one in use. */
   checked?: boolean;
+  /** An option's colour, drawn as a dot (database/tints.ts). */
+  tint?: string;
   /** It takes something away. */
   risky?: boolean;
   /** Starts a new part of the menu, with a line above it. */
@@ -60,7 +62,7 @@ function runs(items: readonly MenuItem[]): Array<[string | undefined, number, Me
 /**
  * The second click of a double-click on an item lands on whatever the closed menu was over: it does nothing there.
  */
-function swallowSecondClick(): void {
+export function swallowSecondClick(): void {
   const stop = (e: MouseEvent) => {
     if (e.type === "click") done();
     if (e.detail < 2) return;
@@ -206,6 +208,7 @@ export function Menu({ items, label, className, align = "start", buttonRef, chil
         <span className="mark" aria-hidden="true">
           {item.checked === true ? <Icon name="check" /> : item.icon === undefined ? null : <Icon name={item.icon} />}
         </span>
+        {item.tint === undefined ? null : <span className="dot" data-tint={item.tint} aria-hidden="true" />}
         <span className="words">{item.label}</span>
       </>
     );

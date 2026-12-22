@@ -37,6 +37,16 @@ export function scrollTo(index: number, offset: number, viewport: number, size: 
   return offset;
 }
 
+/**
+ * The rows in the order last drawn, with what they hold now: kept while a cell is open or a press is under way, or a
+ * change just saved could sort another row under the pointer. A row deleted meanwhile goes; one that no longer matches
+ * the view stays until the order is let go.
+ */
+export function inOrder<R extends { id: string }>(drawn: readonly R[], now: readonly R[]): R[] {
+  const byId = new Map(now.map((r) => [r.id, r]));
+  return drawn.flatMap((r) => byId.get(r.id) ?? []);
+}
+
 /** A cell in the table: `row` among the rows shown, `column` 0 for the title and 1.. for the properties. */
 export type Cell = { row: number; column: number };
 

@@ -55,7 +55,7 @@ describe("positive", () => {
     expect(cell("Total", "Row 1").textContent).toBe("30");
     expect(cell("Total", "Row 2").textContent).toBe("20");
     expect(cell("Total", "Row 3").textContent).toBe("0");
-    fireEvent.doubleClick(cell("Project", "Row 3"));
+    fireEvent.click(cell("Project", "Row 3"));
     const picker = await screen.findByRole("dialog", { name: "Project of Row 3" });
     expect(within(picker).getByText("No rows linked.")).toBeTruthy();
     fireEvent.click(within(picker).getByLabelText("Gemini"));
@@ -145,7 +145,7 @@ describe("negative", () => {
   it("shows a viewer links and results, but no picker", async () => {
     setup({ editable: false });
     await waitFor(() => expect(cell("Project", "Row 1").textContent).toBe("ApolloGemini"));
-    fireEvent.doubleClick(cell("Project", "Row 1"));
+    fireEvent.click(cell("Project", "Row 1"));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.queryByRole("button", { name: "Add a property" })).toBeNull();
   });
@@ -153,7 +153,7 @@ describe("negative", () => {
   it("reports a link the device couldn't write, and leaves the cell as it was", async () => {
     const { rows, errors } = setup();
     await waitFor(() => expect(cell("Project", "Row 3").textContent).toBe(""));
-    fireEvent.doubleClick(cell("Project", "Row 3"));
+    fireEvent.click(cell("Project", "Row 3"));
     const picker = await screen.findByRole("dialog", { name: "Project of Row 3" });
     rows.failNextWrite();
     fireEvent.click(within(picker).getByLabelText("Apollo"));
@@ -223,7 +223,7 @@ describe("edge cases", () => {
   it("searches the picker ignoring case and accents, lists linked rows first, and says when nothing matches", async () => {
     setup({ names: ["Zeta", "Éclair", "eclipse", "Apollo"], links: [["r_00001", "p_4"]] });
     await waitFor(() => expect(cell("Project", "Row 1").textContent).toBe("Apollo"));
-    fireEvent.doubleClick(cell("Project", "Row 1"));
+    fireEvent.click(cell("Project", "Row 1"));
     const picker = await screen.findByRole("dialog", { name: "Project of Row 1" });
     const listed = () => within(picker).queryAllByRole("checkbox").map((c) => c.parentElement!.textContent);
     expect(listed()).toEqual(["Apollo", "Zeta", "Éclair", "eclipse"]);
@@ -239,6 +239,7 @@ describe("edge cases", () => {
     setup({ names, links: [] });
     await screen.findByRole("gridcell", { name: "Project, Row 1" });
     fireEvent.click(cell("Project", "Row 2"));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     fireEvent.keyDown(screen.getByRole("grid"), { key: "P" });
     const picker = await screen.findByRole("dialog", { name: "Project of Row 2" });
     expect((within(picker).getByLabelText("Find a row") as HTMLInputElement).value).toBe("P");
@@ -252,7 +253,7 @@ describe("edge cases", () => {
     setup({ names: [], links: [] });
     await screen.findByRole("gridcell", { name: "Project, Row 1" });
     expect(cell("Total", "Row 1").textContent).toBe("0");
-    fireEvent.doubleClick(cell("Project", "Row 1"));
+    fireEvent.click(cell("Project", "Row 1"));
     const picker = await screen.findByRole("dialog", { name: "Project of Row 1" });
     expect(within(picker).getByText("The other database has no rows yet.")).toBeTruthy();
   });

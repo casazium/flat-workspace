@@ -5,7 +5,9 @@ import {
   cellMetadata,
   databaseWrites,
   freeName,
+  MAX_OPTION_NAME,
   nameProblem,
+  optionNameProblem,
   newProperty,
   objectOf,
   PICKABLE_TYPES,
@@ -153,9 +155,9 @@ describe("positive", () => {
   it("adds, renames, retypes, deletes, restores and swaps properties", async () => {
     const { text, status } = await serverDatabase();
     const id = await writes().addProperty("d_1", "Due", "date");
-    await writes().setProperty({ ...newProperty(id, "Due date", "date"), version: 1 });
-    await writes().setProperty(retyped(text, "number"));
-    await writes().setProperty({ ...status, deletedAt: "2026-12-10T00:00:00.000Z" });
+    await writes().editProperty(id, (p) => ({ ...p, name: "Due date" }));
+    await writes().editProperty(text.id, (p) => retyped(p, "number"));
+    await writes().editProperty(status.id, (p) => ({ ...p, deletedAt: "2026-12-10T00:00:00.000Z" }));
     await writes().swap(text.id, id);
     const entries = await queued();
     expect(entries.map((e) => [e.op, e.table, e.id])).toEqual([
@@ -194,6 +196,94 @@ describe("positive", () => {
     const row = await writes().addRow("d_g");
     const [page] = await queued();
     expect(page).toMatchObject({ op: "PUT", table: "page", id: row, data: { kind: "row", parent_id: "d_g", scope: "workspace", workspace_id: "w_1" } });
+  });
+});
+
+/** A database whose row holds `held` in a multi-select with options a, b and c. */
+async function withTags(held: unknown) {
+  await serverPage("d_1", { kind: "database" });
+  const tags = { ...newProperty("p_tags00000000000000000000", "Tags", "multiSelect"), options: ["a", "b", "c"].map((n) => ({ id: `o_${n}`, name: n })) } as Property;
+  await db.execute("INSERT INTO database_property (id, database_id, workspace_id, position, property) VALUES (?, 'd_1', 'w_1', 'a0', ?)", [tags.id, JSON.stringify(tags)]);
+  const row = await writes().addRow("d_1");
+  await db.execute("UPDATE row_values SET cells = ? WHERE id = ?", [JSON.stringify(held === undefined ? {} : { [tags.id]: held }), row]);
+  await q.drain();
+  const cell = async () => (await reads().database("d_1"))!.rows[0]!.cells[tags.id];
+  return { tags, row, cell };
+}
+
+describe("positive, options (decision 0130)", () => {
+  it("adds and takes away one option of several, building on quick changes", async () => {
+    const { tags, row, cell } = await withTags(["o_a"]);
+    await Promise.all([writes().toggleOption(row, tags.id, { id: "o_b" }, true), writes().toggleOption(row, tags.id, { id: "o_c" }, true)]);
+    expect(await cell()).toEqual(["o_a", "o_b", "o_c"]);
+    await writes().toggleOption(row, tags.id, { id: "o_b" }, false);
+    expect(await cell()).toEqual(["o_a", "o_c"]);
+    expect((await queued()).map((e) => [e.table, e.metadata?.["props"]])).toEqual(Array(3).fill(["row_values", [tags.id]]));
+  });
+
+  it("makes an option given by a new name, and uses the one that has the name", async () => {
+    const { tags, row, cell } = await withTags(undefined);
+    await writes().toggleOption(row, tags.id, { name: "b" }, true);
+    expect(await cell()).toEqual(["o_b"]);
+    await writes().toggleOption(row, tags.id, { name: "new" }, true);
+    const made = (await reads().database("d_1"))!.properties[0]!.property as Property & { options: Array<{ id: string; name: string }> };
+    expect(made.options.map((o) => o.name)).toEqual(["a", "b", "c", "new"]);
+    expect(await cell()).toEqual(["o_b", made.options[3]!.id]);
+  });
+
+  it("changes a property from what the device holds, so quick changes all stay", async () => {
+    const { status } = await serverDatabase();
+    await Promise.all([
+      writes().editProperty(status.id, (p) => ({ ...p, name: "Stage" })),
+      writes().editProperty(status.id, (p) => ("options" in p ? { ...p, options: [...p.options, { id: "o_x", name: "X", color: "rose" }] } : p)),
+    ]);
+    expect((await reads().database("d_1"))!.properties[1]!.property).toMatchObject({ name: "Stage", version: 2, options: [{ name: "To do" }, { name: "X", color: "rose" }] });
+  });
+});
+
+describe("negative, options (decision 0130)", () => {
+  it("refuses a change the schema doesn't take, writing nothing, and several options where one goes", async () => {
+    const { text, status } = await serverDatabase();
+    const row = await writes().addRow("d_1");
+    await queued();
+    await expect(writes().editProperty(status.id, (p) => ({ ...p, options: [{ id: "o_todo", name: "" }] }) as Property)).rejects.toThrow("This change doesn't fit the property.");
+    await expect(writes().editProperty("p_none", (p) => p)).rejects.toThrow();
+    await expect(writes().toggleOption(row, text.id, { id: "o" }, true)).rejects.toThrow("Only a multi-select");
+    expect(await queued()).toEqual([]);
+    expect((await reads().database("d_1"))!.properties[1]!.property).toEqual(status);
+  });
+
+  it("says why an option's name can't be used", () => {
+    expect(optionNameProblem("  ", [])).toBe("An option needs a name.");
+    expect(optionNameProblem(" Done ", ["Done"])).toBe("Another option has this name.");
+    expect(optionNameProblem("é".repeat(MAX_OPTION_NAME + 1), [])).toBe("An option's name can be at most 200 characters.");
+    expect(optionNameProblem(` ${"é".repeat(MAX_OPTION_NAME)} `, ["done"])).toBeNull();
+    expect(optionNameProblem("done", ["Done"])).toBeNull();
+  });
+});
+
+describe("edge cases, options (decision 0130)", () => {
+  it("writes nothing when the change changes nothing, and keeps the id and version its own", async () => {
+    const { status } = await serverDatabase();
+    await writes().editProperty(status.id, (p) => p);
+    expect(await queued()).toEqual([]);
+    await writes().editProperty(status.id, (p) => ({ ...p, id: "p_other0000000000000000000", version: 99 }));
+    expect((await queued()).map((e) => e.id)).toEqual([status.id]);
+    expect((await reads().database("d_1"))!.properties[1]!.property).toMatchObject({ id: status.id, version: 1 });
+  });
+
+  it("drops options since removed, empties the cell with the last one, and reads a cell that isn't a list as empty", async () => {
+    const { tags, row, cell } = await withTags(["o_gone", "o_a"]);
+    await writes().toggleOption(row, tags.id, { id: "o_b" }, true);
+    expect(await cell()).toEqual(["o_a", "o_b"]);
+    await writes().toggleOption(row, tags.id, { id: "o_b" }, true);
+    expect(await cell()).toEqual(["o_a", "o_b"]);
+    await writes().toggleOption(row, tags.id, { id: "o_a" }, false);
+    await writes().toggleOption(row, tags.id, { id: "o_b" }, false);
+    expect(await cell()).toBeUndefined();
+    await db.execute("UPDATE row_values SET cells = ? WHERE id = ?", [JSON.stringify({ [tags.id]: "text" }), row]);
+    await writes().toggleOption(row, tags.id, { id: "o_c" }, true);
+    expect(await cell()).toEqual(["o_c"]);
   });
 });
 
