@@ -81,7 +81,7 @@ function Rename({ workspaceName, rename }: { workspaceName: string; rename: (nam
   // The name saved and not yet back from the device's rows: once it is, the field follows them again.
   const sent = useRef<string | null>(null);
   useEffect(() => {
-    if (sent.current === null) return setSaved((s) => (s === workspaceName ? s : null));
+    if (sent.current === null) return;
     sent.current = null;
     setTyped(null);
   }, [workspaceName]);

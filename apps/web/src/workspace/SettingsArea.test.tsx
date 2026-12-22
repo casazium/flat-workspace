@@ -75,7 +75,8 @@ describe("positive", () => {
 describe("negative", () => {
   it("won't save a name that's empty or the one it has, and says when this device couldn't write it", async () => {
     const asked: string[] = [];
-    render(<General workspaceName="Studio" role="owner" rename={(name) => (asked.push(name), Promise.reject(new Error("full")))} />);
+    const view = (name: string) => <General workspaceName={name} role="owner" rename={(to) => (asked.push(to), Promise.reject(new Error("full")))} />;
+    const { rerender } = render(view("Studio"));
     const field = screen.getByLabelText("Workspace name");
     const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
     for (const value of ["", "  ", "Studio", " Studio "]) {
@@ -90,6 +91,9 @@ describe("negative", () => {
     expect(asked).toEqual(["Lab"]);
     expect(screen.queryByText("Saved")).toBeNull();
     expect(save.disabled).toBe(false);
+    // What they typed is still theirs to save, though another name comes meanwhile.
+    rerender(view("Theirs"));
+    expect((field as HTMLInputElement).value).toBe("Lab");
   });
 
   it("counts nothing else as Settings", () => {

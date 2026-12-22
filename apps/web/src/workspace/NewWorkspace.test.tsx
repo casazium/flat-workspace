@@ -237,10 +237,9 @@ describe("edge cases", () => {
     const { api } = app();
     await screen.findByRole("link", { name: "Alpha" });
     let answer = () => {};
-    const real = api.makeWorkspace;
     api.makeWorkspace = async (input) => {
       await new Promise<void>((done) => (answer = done));
-      return real(input);
+      return joined(input);
     };
     await pick("New workspace…");
     type("Lab");
@@ -252,6 +251,12 @@ describe("edge cases", () => {
     expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(dialog()).toBeNull();
     expect(document.querySelector(".workspace-menu")).toBeNull();
+    fireEvent.change(screen.getByLabelText(/email/i), { target: { value: "ada@example.test" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    fireEvent.change(await screen.findByLabelText("Sign-in code"), { target: { value: "12345678" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sign in" }));
+    await screen.findByRole("link", { name: "Alpha" });
+    expect(dialog()).toBeNull();
   });
 
   it("is online again in the one just made, when the app was opened offline", async () => {
@@ -286,7 +291,7 @@ describe("edge cases", () => {
   });
 
   it("opens the one made, though the account is in another by then", async () => {
-    const { api } = app({ user: { id: "u_1", email: "ada@example.test", name: "Ada" }, workspaces: [], features: FEATURES }, "/", memoryLocal());
+    const { api, go } = app({ user: { id: "u_1", email: "ada@example.test", name: "Ada" }, workspaces: [], features: FEATURES }, "/", memoryLocal());
     await screen.findByRole("heading", { name: "No workspace yet" });
     const real = api.makeWorkspace;
     api.makeWorkspace = async (input) => {
@@ -295,6 +300,7 @@ describe("edge cases", () => {
       api.account = async () => ({ ...now, workspaces: [{ id: "w_other", name: "Other", role: "member" }, ...now.workspaces] });
       return made;
     };
+    go("/");
     type("Mine");
     fireEvent.click(submit());
     await waitFor(() => expect(document.querySelector(".workspace-menu")?.textContent).toContain("Mine"));
