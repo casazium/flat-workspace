@@ -431,8 +431,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   reloadNow.current = reloadApp;
   // Bumped to load again, after signing in.
   const [attempt, setAttempt] = useState(0);
-  // The rows a full sync has ended for since they were opened.
-  const heardFrom = useRef<unknown>(null);
+  // The workspaces this device's rows have held since the app opened.
+  const held = useRef(new Set<string>());
   useEffect(() => {
     let live = true;
     let opened: Rows | null = null;
@@ -529,7 +529,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       // Asked before the rows are read. A first sync that ends while they are being read would otherwise make rows from
       // before it look like the whole answer, and a workspace that hadn't arrived yet look like one they were removed from.
       const done = rows.synced();
-      const heard = heardFrom.current === rows;
       const [list, mine, people, gone, all, made, back, refused, everyone, mayEdit, mayComment, told, toldElsewhere, starred] = await Promise.all([
         rows.pages(workspaceId),
         rows.privatePages(workspaceId),
@@ -569,9 +568,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       if (gone !== null) setTrash(gone);
       // Nor is a workspace just joined empty: its pages come with it.
       setSynced(done && inWorkspace);
-      // An absent workspace only means it hasn't arrived yet until a full sync has ended since the rows were opened: one
-      // from an earlier visit knows nothing of a workspace just joined.
-      setMember(!heard || inWorkspace);
+      if (inWorkspace) held.current.add(workspaceId);
+      // Before the first full sync an absent workspace only means it hasn't arrived yet.
+      if (!done || inWorkspace) return setMember(true);
+      if (held.current.has(workspaceId)) return setMember(false);
+      // Never here: one just joined, which a sync can end without, or one they were removed from while away. The server
+      // knows which; when it can't say, what the device has stands. A later read asks again.
+      const inIt = await api.account().then((a) => a.workspaces.some((w) => w.id === workspaceId), () => false);
+      if (live && order === shown) setMember(inIt);
     };
     const reread = () =>
       void read().catch(() => {
@@ -579,8 +583,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       });
     reread();
     const offChange = rows.onChange(reread);
-    const offSynced = rows.onSynced((now) => {
-      if (now) heardFrom.current = rows;
+    const offSynced = rows.onSynced(() => {
       reread();
       void reconcile(rows, local, userId).catch(() => {});
     });

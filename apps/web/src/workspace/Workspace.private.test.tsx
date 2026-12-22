@@ -201,7 +201,8 @@ describe("negative", () => {
     render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={(p) => visited.push(p)} local={local} />);
     const name = await within(await screen.findByRole("navigation", { name: "Pages" })).findByText("Just joined");
     await act(async () => await new Promise((r) => setTimeout(r, 20)));
-    act(() => rows.latest().finishSync(false));
+    // A sync can end before the new membership has reached the sync service.
+    act(() => rows.latest().finishSync());
     await act(async () => await new Promise((r) => setTimeout(r, 20)));
     expect(rows.latest().synced()).toBe(true);
     expect(name.isConnected).toBe(true);
@@ -220,15 +221,46 @@ describe("negative", () => {
     expect(screen.queryByRole("heading", { name: "Start a page" })).toBeNull();
   });
 
-  it("says so when a sync that ends now still has nothing of the workspace", async () => {
+  it.each(["says they aren't in it", "can't be reached"])("says so of a workspace this device never had once the server %s", async (answer) => {
     const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
-    api.account = async () => ({ ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_new", name: "Just joined", role: "member" }] });
+    const both = { ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_new", name: "Just joined", role: "member" as const }] };
+    api.account = async () => both;
+    const local = memoryLocal();
+    local.rememberWorkspace(null, "w_new");
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} local={local} />);
+    const name = await within(await screen.findByRole("navigation", { name: "Pages" })).findByText("Just joined");
+    await act(async () => await new Promise((r) => setTimeout(r, 20)));
+    expect(name.isConnected).toBe(true);
+    api.account = async () => {
+      if (answer === "can't be reached") throw new Error("offline");
+      return ACCOUNT;
+    };
+    act(() => rows.latest().finishSync());
+    expect(await screen.findByRole("heading", { name: "No longer in Just joined" })).toBeTruthy();
+  });
+
+  it("doesn't let a late answer from the server take back a workspace that has arrived since", async () => {
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    const both = { ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_new", name: "Just joined", role: "member" as const }] };
+    let answer: ((a: Account) => void) | null = null;
+    let asked = 0;
+    api.account = () => (asked++ === 0 ? Promise.resolve(both) : new Promise((r) => (answer = r)));
     const local = memoryLocal();
     local.rememberWorkspace(null, "w_new");
     render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} local={local} />);
     await within(await screen.findByRole("navigation", { name: "Pages" })).findByText("Just joined");
-    act(() => rows.latest().finishSync());
-    expect(await screen.findByRole("heading", { name: "No longer in Just joined" })).toBeTruthy();
+    await waitFor(() => expect(answer).not.toBeNull());
+    act(() =>
+      rows.latest().batch(() => {
+        rows.latest().put("workspace", { id: "w_new", name: "Just joined" });
+        rows.latest().put("workspace_member", { id: "m_w_new_u_1", workspace_id: "w_new", user_id: "u_1", role: "member" });
+        rows.latest().put("page", { id: "p_new", workspace_id: "w_new", parent_id: null, scope: "workspace", title: "Welcome", icon: null, sort_key: "a1", trashed_at: null, created_by: "u_2" });
+      }),
+    );
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Welcome"]));
+    await act(async () => answer!(ACCOUNT));
+    expect(screen.queryByRole("heading", { name: /No longer in/ })).toBeNull();
+    expect(workspaceLinks()).toEqual(["Welcome"]);
   });
 
   it("asks about unsent changes when signing out of a workspace no longer theirs", async () => {

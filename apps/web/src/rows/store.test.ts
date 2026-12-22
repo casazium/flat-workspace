@@ -4,7 +4,7 @@ import { ApiError } from "../workspace/api.ts";
 import { SYNCED_TABLES } from "./schema.ts";
 import { rowsConnector, rowsDatabaseName, rowsOf, rowsOwner, ROWS_PREFIX, type RowDb } from "./store.ts";
 
-type Status = { connected?: boolean; hasSynced?: boolean; lastSyncedAt?: Date; dataFlowStatus: { downloading?: boolean } };
+type Status = { hasSynced?: boolean; lastSyncedAt?: Date; dataFlowStatus: { downloading?: boolean } };
 
 /** A PowerSync database a test drives: it records calls and lets the test fire changes and status updates. */
 function fakeDb({ hasSynced = false, lastSyncedAt }: { hasSynced?: boolean; lastSyncedAt?: Date } = {}) {
@@ -234,21 +234,6 @@ describe("edge cases", () => {
     f.fireStatus({ hasSynced: true, lastSyncedAt: at(3), dataFlowStatus: {} });
     f.fireStatus({ hasSynced: true, lastSyncedAt: at(3), dataFlowStatus: {} });
     expect(syncs).toBe(1);
-  });
-
-  it("tells a sync that ends now from an earlier visit's, whose time PowerSync reads only after opening", () => {
-    const f = fakeDb();
-    const rows = rowsOf(f.db, connector, at(3).getTime());
-    const heard: boolean[] = [];
-    rows.onSynced((now) => void heard.push(now));
-    f.fireStatus({ connected: false, hasSynced: true, lastSyncedAt: at(1), dataFlowStatus: {} });
-    // Another tab's, on the connection they share, from before this one opened.
-    f.fireStatus({ connected: true, hasSynced: true, lastSyncedAt: at(2), dataFlowStatus: {} });
-    expect(heard).toEqual([false, false]);
-    // In the second it was opened, then later.
-    f.fireStatus({ connected: true, hasSynced: true, lastSyncedAt: at(3), dataFlowStatus: {} });
-    f.fireStatus({ connected: true, hasSynced: true, lastSyncedAt: at(4), dataFlowStatus: {} });
-    expect(heard).toEqual([false, false, true, true]);
   });
 
   it("lets a listener unsubscribe while being told, without skipping the others", () => {

@@ -20,6 +20,7 @@ The sidebar ended in up to nine links, in no order, under however many pages the
 - **"Tokens" is called "Connected AI tools",** and is always listed for members. It was hidden while AI and MCP were off, which also hid tokens a person might want to revoke.
 - **One line over a page's title:** where the page is, how it's saved, Comments on a phone, the star, Share, and a menu with History, Move and Move to trash. The title has its own line at every width. A state the reader has to act on ("You're offline…") takes the page's width under the title instead. It's one live region either way, so it's read out once.
 - **A row's database is in that line** like any page above it, in place of "← Tasks".
+- **A workspace this device has never held is asked about.** The app said "No longer in…" of one just joined, since a sync can end before the new membership reaches the sync service. Now the server is asked whether the person is in it; when it can't be reached, what the device has stands, as before.
 
 ## Options considered
 
