@@ -1,6 +1,6 @@
 # UI polish: review and plan
 
-**Status:** agreed, 21 December 2026. Step 1 is built ([decision 0124](../decisions/0124-everyday-steps-that-seemed-broken.md)), step 2 ([decision 0125](../decisions/0125-writing-formatting-links-empty-page.md)) and step 3 ([decision 0126](../decisions/0126-visual-foundation.md)); the others aren't yet.
+**Status:** agreed, 21 December 2026. Step 1 is built ([decision 0124](../decisions/0124-everyday-steps-that-seemed-broken.md)), step 2 ([decision 0125](../decisions/0125-writing-formatting-links-empty-page.md)), step 3 ([decision 0126](../decisions/0126-visual-foundation.md)), step 4 ([0128](../decisions/0128-one-sidebar-one-settings.md) and [0129](../decisions/0129-people-make-workspaces.md)) and step 5 ([0130](../decisions/0130-tables-edited-by-clicking.md)); step 6 isn't yet.
 
 Three reviews of the whole app were done separately: two by independent AI reviewers (Opus and Fable) and one by the session that built much of it. None saw another's findings until all three were written. They used the running app with a made-up studio's workspace, on a computer and at phone size, in light and dark.
 

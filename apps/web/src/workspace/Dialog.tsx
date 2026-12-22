@@ -1,6 +1,5 @@
+import { STOPS } from "../ui/Popover.tsx";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-
-const STOPS = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]';
 
 /** What holds the open dialog against a stray press. */
 const Held = createContext<Set<object> | null>(null);

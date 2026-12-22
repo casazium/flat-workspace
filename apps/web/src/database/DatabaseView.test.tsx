@@ -143,6 +143,7 @@ describe("positive", () => {
     const { rows } = setup();
     await waitFor(() => expect(shown()).toHaveLength(4));
     fireEvent.click(screen.getAllByRole("rowheader")[0]!);
+    fireEvent.keyDown(screen.getByLabelText("Row title"), { key: "Escape" });
     const grid = screen.getByRole("grid", { name: "Rows" });
     fireEvent.keyDown(grid, { key: "ArrowDown", altKey: true });
     await waitFor(() => expect(shown()).toEqual(["Row 2", "Row 1", "Row 3", "Row 4"]));
@@ -153,6 +154,28 @@ describe("positive", () => {
       { op: "PATCH", id: "r_00001", table: "page" },
       { op: "PATCH", id: "r_00001", table: "page" },
     ]);
+  });
+});
+
+describe("edge cases, an open cell (decision 0130)", () => {
+  const byCost = (id: string, name: string, direction: "asc" | "desc") => view(id, { name, sorts: [{ propertyId: PROPS.number.id, direction }] });
+
+  it("keeps the rows' order while a cell is open, and lets it go for another view even if the cell can't close", async () => {
+    const { rows } = setup({ views: [byCost("v_up", "Up", "asc"), byCost("v_down", "Down", "desc")] });
+    await waitFor(() => expect(shown()).toHaveLength(4));
+    const before = ["Row 2", "Row 3", "Row 1", "Row 4"];
+    expect(shown()).toEqual(before);
+    const first = "Row 2";
+    fireEvent.click(screen.getByRole("gridcell", { name: `Cost, ${first}` }));
+    await act(async () => rows.databaseWrites.setCells(`r_0000${first.slice(-1)}`, { [PROPS.number.id]: 9999 }));
+    expect(shown()).toEqual(before);
+    const field = screen.getByLabelText("Edit Cost");
+    fireEvent.change(field, { target: { value: "lots" } });
+    fireEvent.blur(field);
+    fireEvent.click(screen.getByRole("tab", { name: /Down/ }));
+    await waitFor(() => expect(shown()).toEqual(["Row 2", "Row 1", "Row 3", "Row 4"]));
+    expect((screen.getByLabelText("Edit Cost") as HTMLInputElement).value).toBe("lots");
+    fireEvent.keyDown(screen.getByLabelText("Edit Cost"), { key: "Escape" });
   });
 });
 

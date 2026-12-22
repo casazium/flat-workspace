@@ -50,6 +50,14 @@ describe("positive", () => {
     expect(had).toBe(button());
   });
 
+  it("shows an option's colour beside its name", () => {
+    const { list, show } = setup();
+    show([{ ...list[0]!, tint: "rose" }, list[1]!]);
+    fireEvent.click(button());
+    expect(items().map((i) => i.querySelector(".dot")?.getAttribute("data-tint"))).toEqual(["rose", undefined]);
+    expect(items()[0]!.textContent).toBe("History");
+  });
+
   it("names a group of items, which the arrows go straight through", () => {
     const { list, show } = setup();
     show([list[0]!, { ...list[1]!, group: "Workspaces" }, { ...list[2]!, group: "Workspaces" }, { label: "Sign out", onSelect: () => {} }]);

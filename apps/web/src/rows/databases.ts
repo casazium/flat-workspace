@@ -272,6 +272,16 @@ export function retyped(property: Property, type: PickableType): Property {
   return { ...fresh, version: version + 1, deletedAt, ...("options" in fresh ? { options } : {}) } as Property;
 }
 
+/** An option's name can be this long. */
+export const MAX_OPTION_NAME = 200;
+/** Why `name`, trimmed, can't be an option's name, or null if it can. */
+export function optionNameProblem(name: string, others: readonly string[]): string | null {
+  if (name.trim() === "") return "An option needs a name.";
+  if (name.trim().length > MAX_OPTION_NAME) return `An option's name can be at most ${MAX_OPTION_NAME} characters.`;
+  if (others.includes(name.trim())) return "Another option has this name.";
+  return null;
+}
+
 /** The first of "Property", "Property 2", … that no property of the database has. */
 export function freeName(taken: readonly string[], base = "Property"): string {
   const names = new Set(taken);
@@ -326,8 +336,18 @@ export type DatabaseWrites = {
   link: (rowId: string, relationPropertyId: string, toRowId: string) => Promise<void>;
   /** Removes a link; the server removes its mirror. */
   unlink: (edgeId: string) => Promise<void>;
-  /** Replaces a property's definition: renaming, changing its type or options, deleting it (`deletedAt`) or restoring it. */
-  setProperty: (property: Property) => Promise<void>;
+  /**
+   * Adds an option to a multi-select's cell, or takes it out, leaving the cell's others as the device holds them: two
+   * choices made quickly both count. An option given by name is made first. Ids of options since removed are left out:
+   * the server refuses a cell with one.
+   */
+  toggleOption: (rowId: string, propertyId: string, option: { id: string } | { name: string }, on: boolean) => Promise<void>;
+  /**
+   * Changes a property's definition: its name, type or options, deleting it (`deletedAt`) or restoring it. `change` is
+   * given the property as the device holds it now, so quick changes build on each other; returning the same one writes
+   * nothing. One the schema refuses is refused here: written, it would make the property unreadable.
+   */
+  editProperty: (propertyId: string, change: (property: Property) => Property) => Promise<void>;
   /** Swaps two properties' places. */
   swap: (a: string, b: string) => Promise<void>;
   /** A new view, last. Returns its id. */
@@ -572,7 +592,26 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
         ]);
       }),
     unlink: (edgeId) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE relation_edge SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), edgeId]))),
-    setProperty: (property) => db.writeTransaction(async (tx) => void (await writeProperty(tx, property))),
+    toggleOption: (rowId, propertyId, option, on) =>
+      db.writeTransaction(async (tx) => {
+        const property = await propertyOf(tx, propertyId);
+        if (property.type !== "multiSelect") throw new Error("Only a multi-select holds several options.");
+        const [row] = await tx.getAll<{ cells: string | null }>("SELECT cells FROM row_values WHERE id = ?", [rowId]);
+        const held = objectOf<Record<string, unknown>>(row?.cells, {})[propertyId];
+        const present = (Array.isArray(held) ? held : []).filter((id) => property.options.some((o) => o.id === id));
+        const wanted = "id" in option ? option.id : (property.options.find((o) => o.name === option.name)?.id ?? option.name);
+        const next = [...present.filter((id) => id !== wanted), ...(on ? [wanted] : [])];
+        await writeCells(tx, rowId, { [propertyId]: next.length === 0 ? null : next }, on && "name" in option ? { [propertyId]: [option.name] } : {});
+      }),
+    editProperty: (propertyId, change) =>
+      db.writeTransaction(async (tx) => {
+        const property = await propertyOf(tx, propertyId);
+        const changed = change(property);
+        if (changed === property) return;
+        const checked = Property.safeParse({ ...changed, id: property.id, version: property.version + 1 });
+        if (!checked.success) throw new Error("This change doesn't fit the property.");
+        await writeProperty(tx, checked.data);
+      }),
     swap: (a, b) =>
       db.writeTransaction(async (tx) => {
         const rows = await tx.getAll<{ id: string; position: string }>("SELECT id, position FROM database_property WHERE id IN (?, ?)", [a, b]);

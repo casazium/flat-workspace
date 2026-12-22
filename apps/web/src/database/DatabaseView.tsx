@@ -1,11 +1,12 @@
 import type { Property, View } from "@workspace/schema";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { freeName, type DatabaseData } from "../rows/databases.ts";
 import { DatabaseBoard } from "./DatabaseBoard.tsx";
 import { DatabaseTable, type DatabaseTableProps } from "./DatabaseTable.tsx";
 import { ViewFilters, ViewSettings, ViewSorts } from "./ViewControls.tsx";
 import { ComputedContext, computeDatabase } from "./computed.ts";
 import { FormulaEditor } from "./FormulaEditor.tsx";
+import { keptOnName, OptionsPanel } from "./PropertyMenu.tsx";
 import { applyView, boardColumns, placement, UTC, viewProperties } from "./views.ts";
 import { Icon } from "../ui/Icon.tsx";
 
@@ -42,6 +43,10 @@ export function DatabaseView(props: DatabaseViewProps) {
     }
   });
   const [panel, setPanel] = useState<Panel>(null);
+  /** The options of the property a board groups by are open. */
+  const [options, setOptions] = useState(false);
+  const whole = useRef<HTMLDivElement>(null);
+  const editOptions = () => whole.current?.querySelector<HTMLElement>(".edit-options") ?? null;
   /** The formula whose editor is open (M3 PR 5b). */
   const [formula, setFormula] = useState<string | null>(null);
   /**
@@ -73,6 +78,7 @@ export function DatabaseView(props: DatabaseViewProps) {
   const choose = (id: string) => {
     setChosen(id);
     setPanel(null);
+    setOptions(false);
     try {
       storage?.setItem(viewKey(data.id), id);
     } catch {
@@ -127,7 +133,7 @@ export function DatabaseView(props: DatabaseViewProps) {
   const toggle = (p: Exclude<Panel, null>) => setPanel(panel === p ? null : p);
   return (
     <ComputedContext.Provider value={computed}>
-      <div className="database-view">
+      <div className="database-view" ref={whole}>
         <ConflictNotice data={data} editable={editable} onReview={setFormula} />
         <div className="view-bar">
           <div className="view-tabs" role="tablist" aria-label="Views">
@@ -215,6 +221,7 @@ export function DatabaseView(props: DatabaseViewProps) {
               renameRow={renameRow}
               openRow={openRow}
               onError={onError}
+              {...(editable ? { onEditOptions: () => keptOnName() || setOptions(!options) } : {})}
             />
           )
         ) : (
@@ -222,9 +229,21 @@ export function DatabaseView(props: DatabaseViewProps) {
             {...props}
             {...(editable ? { onEditFormula: setFormula } : {})}
             rows={result.rows}
+            order={JSON.stringify([view?.id, shape.filters, shape.sorts])}
             hidden={shape.hiddenPropertyIds}
             {...(canReorder ? { onReorder: reorder } : {})}
             {...(view === undefined || !editable ? {} : { onHide: (id: string) => change({ ...view, hiddenPropertyIds: [...view.hiddenPropertyIds, id] }) })}
+          />
+        )}
+        {group === undefined || !options || !editable ? null : (
+          <OptionsPanel
+            property={group}
+            onEdit={(change) => run(() => writes.editProperty(group.id, change))}
+            anchor={editOptions}
+            onClose={(how) => {
+              setOptions(false);
+              if (how !== "outside") editOptions()?.focus();
+            }}
           />
         )}
         {editing === undefined ? null : (

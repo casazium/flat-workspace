@@ -39,6 +39,13 @@ function press(target: Element, pointerType: "touch" | "pen" | "mouse") {
   fireEvent.pointerDown(target, { pointerType });
   fireEvent.click(target);
 }
+/** Selects a cell without leaving it open: a click opens it, and Escape goes back to the selected cell. */
+function select(target: Element) {
+  fireEvent.click(target);
+  key("Escape", document.activeElement!);
+}
+/** Leaves the open field for somewhere else, as a press there does before its click. */
+const leave = (field: Element = document.activeElement!) => fireEvent.blur(field);
 const selected = () => grid().querySelector(".cell.active")?.getAttribute("aria-label") ?? grid().querySelector(".title-cell.active .row-title")?.textContent;
 
 describe("positive", () => {
@@ -67,7 +74,7 @@ describe("positive", () => {
   it("edits each type from the keyboard, and queues one cell edit naming its property", async () => {
     const { rows } = setup({ count: 1 });
     await screen.findByRole("gridcell", { name: "Notes, Row 1" });
-    fireEvent.click(cell("Notes", "Row 1"));
+    select(cell("Notes", "Row 1"));
     // Typing starts an edit with what was typed.
     key("C");
     expect(editor("Notes").value).toBe("C");
@@ -81,6 +88,8 @@ describe("positive", () => {
     key("ArrowRight");
     key("Enter");
     enter("Tags", "Red");
+    // Several can be chosen, so the list stays until Enter on nothing.
+    key("Enter", editor("Tags"));
     key("ArrowRight");
     key("Enter");
     enter("Due", "2026-12-24");
@@ -88,7 +97,7 @@ describe("positive", () => {
     key(" ");
     key("ArrowRight");
     key("Enter");
-    fireEvent.change(editor("Owner"), { target: { value: "Lin" } });
+    enter("Owner", "Lin");
     key("ArrowRight");
     key("Enter");
     enter("Link", "example.com");
@@ -114,7 +123,7 @@ describe("positive", () => {
 
   it("adds a select's new option with the cell, in one change", async () => {
     const { rows } = setup({ count: 1 });
-    fireEvent.doubleClick(await screen.findByRole("gridcell", { name: "Status, Row 1" }));
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Status, Row 1" }));
     enter("Status", "Blocked");
     await waitFor(() => expect(cell("Status", "Row 1").textContent).toBe("Blocked"));
     expect(rows.queue.map((q) => q.table)).toEqual(["database_property", "row_values"]);
@@ -157,7 +166,7 @@ describe("positive", () => {
     fireEvent.click(within(adding).getByRole("button", { name: "Add property" }));
     const menu = await screen.findByRole("dialog", { name: "Property Property" });
     fireEvent.change(within(menu).getByLabelText("Name"), { target: { value: "Stage" } });
-    fireEvent.click(within(menu).getByRole("button", { name: "Save name" }));
+    key("Enter", within(menu).getByLabelText("Name"));
     await screen.findByRole("button", { name: "Stage" });
     fireEvent.click(screen.getByRole("button", { name: "Stage" }));
     const stage = await screen.findByRole("dialog", { name: "Property Stage" });
@@ -166,16 +175,16 @@ describe("positive", () => {
     fireEvent.change(within(options).getByLabelText("New option"), { target: { value: "Draft" } });
     fireEvent.click(within(options).getByRole("button", { name: "Add option" }));
     // Each option in the colour of its place (decision 0124).
-    expect((await within(options).findByText("Draft")).getAttribute("data-tint")).toBe("grey");
+    expect(await within(options).findByRole("button", { name: "Colour of Draft: Grey" })).toBeTruthy();
     fireEvent.change(within(options).getByLabelText("New option"), { target: { value: "Final" } });
     fireEvent.click(within(options).getByRole("button", { name: "Add option" }));
-    await within(options).findByText("Final");
+    await within(options).findByLabelText("Name of option Final");
     fireEvent.click(within(options).getByRole("button", { name: "Remove option Draft" }));
-    await waitFor(() => expect(within(options).queryByText("Draft")).toBeNull());
+    await waitFor(() => expect(within(options).queryByLabelText("Name of option Draft")).toBeNull());
     fireEvent.click(within(screen.getByRole("dialog", { name: "Property Stage" })).getByRole("button", { name: "Move left" }));
     await waitFor(() => expect(within(grid()).getAllByRole("columnheader").map((h) => h.textContent)).toEqual(["Name", "Notes", "Stage", "Cost"]));
     const stored = JSON.parse((rows.db.prepare("SELECT property FROM database_property WHERE json_extract(property, '$.name') = 'Stage'").get() as { property: string }).property) as Property;
-    expect(stored).toMatchObject({ type: "select", options: [{ name: "Final" }] });
+    expect(stored).toMatchObject({ type: "select", options: [{ name: "Final", color: "blue" }] });
     expect(stored.version).toBe(5);
   });
 
@@ -213,12 +222,9 @@ describe("positive, tapping", () => {
 });
 
 describe("negative, tapping", () => {
-  it("only selects with a mouse click, and a tap on Open opens the row and nothing for typing", async () => {
+  it("opens the row and nothing for typing with a tap on Open", async () => {
     const { opened } = setup({ count: 2 });
     await screen.findByText("Row 1");
-    press(cell("Notes", "Row 1"), "mouse");
-    expect(selected()).toBe("Notes, Row 1");
-    expect(screen.queryByRole("textbox")).toBeNull();
     press(screen.getByRole("button", { name: "Open Row 1" }), "touch");
     expect(opened).toHaveLength(1);
     expect(screen.queryByLabelText("Row title")).toBeNull();
@@ -266,7 +272,7 @@ describe("negative, on a phone", () => {
 describe("negative", () => {
   it("refuses a value the type can't hold, keeps the editor open with the reason, and writes nothing", async () => {
     const { rows } = setup({ count: 1 });
-    fireEvent.doubleClick(await screen.findByRole("gridcell", { name: "Cost, Row 1" }));
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Cost, Row 1" }));
     enter("Cost", "twelve");
     expect(screen.getByRole("alert").textContent).toBe("Enter a number.");
     expect(editor("Cost").getAttribute("aria-invalid")).toBe("true");
@@ -276,8 +282,8 @@ describe("negative", () => {
     // Escape gives up, and the value is as it was.
     key("Escape", editor("Cost"));
     expect(screen.queryByLabelText("Edit Cost")).toBeNull();
-    fireEvent.doubleClick(cell("Owner", "Row 1"));
-    expect((editor("Owner") as unknown as HTMLSelectElement).value).toBe("");
+    fireEvent.click(cell("Owner", "Row 1"));
+    expect(editor("Owner").value).toBe("");
     key("Escape", editor("Owner"));
     expect(rows.queue).toEqual([]);
     expect(cellsOf(rows, "r_00001")).toEqual({});
@@ -292,7 +298,7 @@ describe("negative", () => {
     expect(screen.queryByRole("button", { name: /to the trash/ })).toBeNull();
     expect((screen.getByRole("button", { name: "Notes" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(cell("Shipped", "Row 1"));
-    fireEvent.doubleClick(cell("Notes", "Row 1"));
+    fireEvent.click(cell("Notes", "Row 1"));
     key("Enter");
     key("x");
     key("Delete");
@@ -313,7 +319,7 @@ describe("negative", () => {
       ["", "A property needs a name."],
     ]) {
       fireEvent.change(name, { target: { value: typed } });
-      fireEvent.click(within(menu).getByRole("button", { name: "Save name" }));
+      key("Enter", name);
       expect(within(menu).getByRole("alert").textContent).toBe(problem);
       expect(name.getAttribute("aria-invalid")).toBe("true");
     }
@@ -323,13 +329,253 @@ describe("negative", () => {
 
   it("reports a write that fails on the device, and keeps the table as it was", async () => {
     const { rows, errors } = setup({ count: 1 });
-    fireEvent.doubleClick(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
     rows.failNextWrite();
     enter("Notes", "lost");
     await waitFor(() => expect(errors).toHaveLength(1));
     expect((errors[0] as Error).message).toBe("the database is closed");
     expect(cellsOf(rows, "r_00001")).toEqual({});
     expect(cell("Notes", "Row 1").textContent).toBe("");
+  });
+});
+
+describe("positive, one click", () => {
+  it("opens a cell, a name and a list with one click, and saves on going to the next", async () => {
+    const { rows } = setup({ count: 2 });
+    await screen.findByText("Row 1");
+    press(cell("Notes", "Row 1"), "mouse");
+    fireEvent.change(editor("Notes"), { target: { value: "Call" } });
+    leave();
+    press(cell("Cost", "Row 2"), "mouse");
+    expect(document.activeElement).toBe(editor("Cost"));
+    fireEvent.change(editor("Cost"), { target: { value: "7" } });
+    leave();
+    press(screen.getByText("Row 2").closest("[role=rowheader]")!, "mouse");
+    const title = screen.getByLabelText("Row title");
+    fireEvent.change(title, { target: { value: "Second" } });
+    // Open stays beside a name being typed.
+    expect(screen.getByRole("button", { name: "Open Row 2" })).toBeTruthy();
+    leave(title);
+    press(cell("Status", "Row 1"), "mouse");
+    const list = screen.getByRole("dialog", { name: "Status of Row 1" });
+    fireEvent.click(within(list).getByRole("option", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(grid());
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.text.id]: "Call", [PROPS.select.id]: "o_done" }));
+    expect(cellsOf(rows, "r_00002")).toEqual({ [PROPS.number.id]: 7 });
+    await waitFor(() => expect(shownRows()).toEqual(["Row 1", "Second"]));
+  });
+
+  it("chooses several options at once, each shown as it's made, and takes one away", async () => {
+    const { rows } = setup({ count: 1, properties: [{ ...PROPS.multi, options: [{ id: "o_red", name: "Red" }, { id: "o_big", name: "Big, heavy" }] } as Property], cells: () => ({ [PROPS.multi.id]: ["o_gone"] }) });
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Tags, Row 1" }));
+    const list = screen.getByRole("listbox");
+    const on = () => within(list).getAllByRole("option").filter((o) => o.getAttribute("aria-selected") === "true").map((o) => o.textContent);
+    fireEvent.click(within(list).getByRole("option", { name: "Big, heavy" }));
+    fireEvent.click(within(list).getByRole("option", { name: "Red" }));
+    expect(on()).toEqual(["Red", "Big, heavy"]);
+    // An id whose option is gone goes too: the server refuses a cell with one.
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.multi.id]: ["o_big", "o_red"] }));
+    fireEvent.click(within(list).getByRole("option", { name: "Big, heavy" }));
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.multi.id]: ["o_red"] }));
+    fireEvent.click(within(list).getByRole("option", { name: "Red" }));
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({}));
+    enter("Tags", "New one");
+    await waitFor(() => expect(within(list).getByRole("option", { name: "New one" }).getAttribute("aria-selected")).toBe("true"));
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("negative, one click", () => {
+  it("writes nothing for cells opened and left as they were, whatever they hold", async () => {
+    const { rows } = setup({ count: 1, cells: () => ({ [PROPS.date.id]: "2026-12-24T09:30:00.000Z", [PROPS.number.id]: "12 apples", [PROPS.url.id]: "https://a.test/", [PROPS.person.id]: "u_gone" }) });
+    await screen.findByText("Row 1");
+    for (const name of ["Notes", "Cost", "Due", "Link"]) {
+      fireEvent.click(cell(name, "Row 1"));
+      expect(editor(name)).toBeTruthy();
+      leave(editor(name));
+      expect(screen.queryByLabelText(`Edit ${name}`)).toBeNull();
+      fireEvent.click(cell(name, "Row 1"));
+      key("Enter", editor(name));
+    }
+    for (const name of ["Status", "Tags", "Owner"]) {
+      fireEvent.click(cell(name, "Row 1"));
+      fireEvent.change(editor(name), { target: { value: "D" } });
+      fireEvent.pointerDown(document.body);
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+    expect(rows.queue).toEqual([]);
+  });
+
+  it("doesn't put back what someone else changed while a cell or a name was open, untouched", async () => {
+    const { rows } = setup({ count: 1, cells: () => ({ [PROPS.text.id]: "old" }) });
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
+    await act(async () => rows.databaseWrites.setCells("r_00001", { [PROPS.text.id]: "theirs" }));
+    leave(editor("Notes"));
+    await waitFor(() => expect(cell("Notes", "Row 1").textContent).toBe("theirs"));
+    fireEvent.click(screen.getByRole("rowheader"));
+    await act(async () => rows.writes.rename("r_00001", "Their name"));
+    leave(screen.getByLabelText("Row title"));
+    await waitFor(() => expect(shownRows()).toEqual(["Their name"]));
+    expect(rows.queue).toHaveLength(2);
+  });
+
+  it("leaves the keyboard where a press elsewhere puts it", async () => {
+    setup({ count: 1 });
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
+    act(() => screen.getByRole("button", { name: "+ New row" }).focus());
+    expect(screen.queryByLabelText("Edit Notes")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "+ New row" }));
+    fireEvent.click(cell("Status", "Row 1"));
+    fireEvent.pointerDown(document.body);
+    expect(document.activeElement).not.toBe(grid());
+  });
+
+  it("keeps a value that can't be saved open when another cell is clicked, or the table's empty part", async () => {
+    const { rows } = setup({ count: 1 });
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Cost, Row 1" }));
+    fireEvent.change(editor("Cost"), { target: { value: "twelve" } });
+    leave();
+    act(() => grid().focus());
+    press(cell("Notes", "Row 1"), "mouse");
+    expect(screen.queryByLabelText("Edit Notes")).toBeNull();
+    expect(editor("Cost").value).toBe("twelve");
+    expect(document.activeElement).toBe(editor("Cost"));
+    act(() => grid().focus());
+    key("x");
+    expect(document.activeElement).toBe(editor("Cost"));
+    act(() => grid().focus());
+    key("Escape");
+    expect(screen.queryByLabelText("Edit Cost")).toBeNull();
+    expect(rows.queue).toEqual([]);
+  });
+
+  it("doesn't take a date typed halfway for no date", async () => {
+    const { rows } = setup({ count: 1, cells: () => ({ [PROPS.date.id]: "2026-12-24" }) });
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Due, Row 1" }));
+    const field = editor("Due");
+    fireEvent.change(field, { target: { value: "" } });
+    Object.defineProperty(field, "validity", { configurable: true, value: { badInput: true } });
+    leave(field);
+    expect(screen.getByRole("alert").textContent).toBe("Finish the date, or clear it.");
+    expect(rows.queue).toEqual([]);
+    Object.defineProperty(field, "validity", { configurable: true, value: { badInput: false } });
+    key("Enter", field);
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({}));
+  });
+
+  it("opens nothing for a press that ends choosing text, or on a link", async () => {
+    setup({ count: 1, cells: () => ({ [PROPS.text.id]: "Some words", [PROPS.url.id]: "https://a.test/" }) });
+    const notes = await screen.findByRole("gridcell", { name: "Notes, Row 1" });
+    const chosen = vi.spyOn(window, "getSelection").mockReturnValue({ isCollapsed: false, anchorNode: notes.firstChild } as unknown as Selection);
+    fireEvent.click(notes);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    chosen.mockRestore();
+    fireEvent.click(within(cell("Link", "Row 1")).getByRole("link"));
+    expect(screen.queryByRole("textbox")).toBeNull();
+  });
+
+  it("won't rename an option to nothing, or to another's name, and drops a name on Escape", async () => {
+    const { rows } = setup({ properties: [PROPS.select], count: 0 });
+    fireEvent.click(await screen.findByRole("button", { name: "Status" }));
+    const menu = screen.getByRole("dialog", { name: "Property Status" });
+    const name = within(menu).getByLabelText("Name of option To do");
+    for (const [typed, problem] of [["  ", "An option needs a name."], ["Done ", "Another option has this name."], ["x".repeat(201), "An option's name can be at most 200 characters."]]) {
+      fireEvent.change(name, { target: { value: typed } });
+      leave(name);
+      expect(within(menu).getByRole("alert").textContent).toBe(problem);
+      // A press outside leaves it open, still saying why.
+      fireEvent.pointerDown(document.body);
+      expect(within(menu).getByRole("alert")).toBeTruthy();
+      // Nor does its own heading close it.
+      fireEvent.click(screen.getByRole("button", { name: "Status" }));
+      expect(document.activeElement).toBe(name);
+    }
+    fireEvent.change(name, { target: { value: "Later" } });
+    key("Escape", name);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await act(async () => {});
+    expect(rows.queue).toEqual([]);
+  });
+});
+
+describe("edge cases, one click", () => {
+  const stored = (rows: ReturnType<typeof sqliteRows>, id: string) => JSON.parse((rows.db.prepare("SELECT property FROM database_property WHERE id = ?").get(id) as { property: string }).property) as { name: string; version: number; options: Array<{ name: string; color?: string }> };
+
+  it("keeps a renamed option, a chosen colour and a removal made in quick succession", async () => {
+    const { rows } = setup({ properties: [{ ...PROPS.select, options: [{ id: "a", name: "A" }, { id: "b", name: "B" }, { id: "c", name: "C" }] } as Property], count: 0 });
+    fireEvent.click(await screen.findByRole("button", { name: "Status" }));
+    const menu = screen.getByRole("dialog", { name: "Property Status" });
+    const property = within(menu).getByLabelText("Name");
+    fireEvent.change(property, { target: { value: "Stage" } });
+    leave(property);
+    const c = within(menu).getByLabelText("Name of option C");
+    fireEvent.change(c, { target: { value: " Closed " } });
+    leave(c);
+    fireEvent.click(within(menu).getByRole("button", { name: "Colour of B: Blue" }));
+    fireEvent.click(screen.getByRole("menuitemradio", { name: "Rose" }));
+    // The colours' menu is part of it: neither a press in it nor its Escape closes the property's.
+    fireEvent.click(within(menu).getByRole("button", { name: /Colour of A/ }));
+    fireEvent.pointerDown(screen.getByRole("menuitemradio", { name: "Violet" }));
+    key("Escape", screen.getByRole("menuitemradio", { name: "Violet" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    fireEvent.click(within(menu).getByRole("button", { name: "Remove option A" }));
+    // The others keep the colours they had: C's came from being third.
+    await waitFor(() => expect(stored(rows, PROPS.select.id)).toMatchObject({ name: "Stage", version: 4, options: [{ name: "B", color: "rose" }, { name: "Closed", color: "green" }] }));
+    expect(screen.getByRole("dialog", { name: "Property Stage" })).toBeTruthy();
+  });
+
+  it("saves a name on a press outside, which reaches what it was on", async () => {
+    setup({ properties: [PROPS.text, PROPS.number], count: 1 });
+    fireEvent.click(await screen.findByRole("button", { name: "Notes" }));
+    const name = screen.getByLabelText("Name");
+    fireEvent.change(name, { target: { value: "Remarks" } });
+    press(cell("Cost", "Row 1"), "mouse");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(editor("Cost")).toBeTruthy();
+    await screen.findByRole("button", { name: "Remarks" });
+  });
+
+  it("draws the open cell however far the table is scrolled, with what was typed", async () => {
+    const more = Array.from({ length: 30 }, (_, n) => newProperty(`p_${String(n).padStart(22, "0")}`, `C${n}`, "text"));
+    setup({ count: 500, properties: [PROPS.text, ...more] });
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
+    fireEvent.change(editor("Notes"), { target: { value: "half" } });
+    fireEvent.scroll(grid(), { target: { scrollTop: 300 * ROW_HEIGHT, scrollLeft: 25 * COLUMN_WIDTH } });
+    await waitFor(() => expect(shownRows()).toContain("Row 301"));
+    expect(editor("Notes").value).toBe("half");
+    key("Escape", editor("Notes"));
+    expect(shownRows()).not.toContain("Row 1");
+  });
+
+  it("clears a value set aside by a type change with Delete, and with No value in a list", async () => {
+    const rows = sqliteRows();
+    seedDatabase(rows, { count: 1 });
+    const aside = { property: PROPS.text, value: "about ten" };
+    rows.db.prepare("UPDATE row_values SET unconverted = ? WHERE id = 'r_00001'").run(JSON.stringify({ [PROPS.number.id]: aside, [PROPS.select.id]: aside }));
+    render(<Table rows={rows} />);
+    await waitFor(() => expect(cell("Cost", "Row 1").querySelector(".kept")).toBeTruthy());
+    select(cell("Cost", "Row 1"));
+    expect(rows.queue).toEqual([]);
+    key("Delete");
+    await waitFor(() => expect(cell("Cost", "Row 1").querySelector(".kept")).toBeNull());
+    fireEvent.click(cell("Status", "Row 1"));
+    fireEvent.click(screen.getByRole("option", { name: "No value" }));
+    await waitFor(() => expect(cell("Status", "Row 1").querySelector(".kept")).toBeNull());
+  });
+
+  it("closes an open cell and a list when their row goes, and goes on with the arrows from there", async () => {
+    const { rows } = setup({ count: 3 });
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Notes, Row 2" }));
+    await act(async () => rows.writes.trash("r_00002"));
+    await waitFor(() => expect(shownRows()).toEqual(["Row 1", "Row 3"]));
+    expect(screen.queryByRole("textbox")).toBeNull();
+    key("ArrowUp");
+    expect(selected()).toBe("Notes, Row 1");
+    fireEvent.click(cell("Status", "Row 3"));
+    await act(async () => rows.writes.trash("r_00003"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 });
 
@@ -343,17 +589,17 @@ describe("edge cases", () => {
     expect(opened).toHaveLength(1);
   });
 
-  it("goes by how each press began: a mouse after a finger only selects, and a tapped checkbox toggles once", async () => {
+  it("toggles a checkbox once, however it's pressed", async () => {
     const { rows } = setup({ count: 1, cells: () => ({ [PROPS.checkbox.id]: false }) });
     await screen.findByText("Row 1");
-    press(cell("Notes", "Row 1"), "touch");
-    expect(editor("Notes")).toBeTruthy();
-    key("Escape", editor("Notes"));
-    press(cell("Cost", "Row 1"), "mouse");
-    expect(screen.queryByRole("textbox")).toBeNull();
     press(cell("Shipped", "Row 1"), "touch");
     await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.checkbox.id]: true }));
-    expect(rows.queue.filter((q) => q.table === "row_values")).toHaveLength(1);
+    // A double-click is one change, not two.
+    fireEvent.click(cell("Shipped", "Row 1"), { detail: 1 });
+    fireEvent.click(cell("Shipped", "Row 1"), { detail: 2 });
+    fireEvent.doubleClick(cell("Shipped", "Row 1"));
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.checkbox.id]: false }));
+    expect(rows.queue.filter((q) => q.table === "row_values")).toHaveLength(2);
   });
 
   it("opens a cell for a pen as for a finger, and a second tap inside an open cell leaves its editor as it is", async () => {
@@ -438,7 +684,7 @@ describe("edge cases", () => {
     await screen.findByText("Row 1");
     addRow();
     spell("Build");
-    fireEvent.click(cell("Notes", "Row 1"));
+    select(cell("Notes", "Row 1"));
     await release();
     await waitFor(() => expect(shownRows()).toEqual(["Row 1", "Build"]));
     expect(selected()).toBe("Notes, Row 1");
@@ -487,7 +733,7 @@ describe("edge cases", () => {
     const kept = await waitFor(() => cell("Cost", "Row 1").querySelector(".kept")!);
     expect(kept.textContent).toBe("about ten");
     expect(kept.getAttribute("title")).toMatch(/Kept from when this was a text property/);
-    fireEvent.doubleClick(cell("Cost", "Row 1"));
+    fireEvent.click(cell("Cost", "Row 1"));
     enter("Cost", "10");
     await waitFor(() => expect(cell("Cost", "Row 1").textContent).toBe("10"));
     expect(cell("Cost", "Row 1").querySelector(".kept")).toBeNull();
@@ -495,7 +741,7 @@ describe("edge cases", () => {
 
   it("clears a cell with Delete, toggles a checkbox with a click and Space, and leaves an empty cell alone", async () => {
     const { rows } = setup({ count: 1, cells: () => ({ [PROPS.text.id]: "x" }) });
-    fireEvent.click(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
+    select(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
     key("Delete");
     await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({}));
     key("Backspace");
@@ -537,7 +783,7 @@ describe("edge cases", () => {
     const { rows } = setup({ properties: [formula], count: 1, cells: () => ({ [formula.id]: 3 }) });
     await screen.findByText("Row 1");
     expect(cell("Total", "Row 1").textContent).toBe("—");
-    fireEvent.doubleClick(cell("Total", "Row 1"));
+    fireEvent.click(cell("Total", "Row 1"));
     expect(screen.queryByLabelText("Edit Total")).toBeNull();
     fireEvent.click(cell("Total", "Row 1"));
     key("Delete");
@@ -557,7 +803,7 @@ describe("edge cases", () => {
     const header = await screen.findByRole("button", { name: "Notes" });
     fireEvent.click(header);
     expect(header.getAttribute("aria-expanded")).toBe("true");
-    fireEvent.click(within(screen.getByRole("dialog", { name: "Property Notes" })).getByRole("button", { name: "Save name" }));
+    key("Enter", within(screen.getByRole("dialog", { name: "Property Notes" })).getByLabelText("Name"));
     expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(header);
     fireEvent.click(header);
@@ -587,16 +833,16 @@ describe("edge cases", () => {
     const long = "€".repeat(10_000);
     const extra = newProperty("p_more000000000000000000", "More", "text");
     const { rows } = setup({ properties: [PROPS.text, extra], count: 1 });
-    fireEvent.doubleClick(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Notes, Row 1" }));
     enter("Notes", long);
-    fireEvent.doubleClick(screen.getByRole("rowheader"));
+    fireEvent.click(screen.getByRole("rowheader"));
     const title = screen.getByLabelText("Row title");
     fireEvent.change(title, { target: { value: "Été 🌞" } });
     fireEvent.blur(title);
     await waitFor(() => expect(shownRows()).toEqual(["Été 🌞"]));
     expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.text.id]: long });
     // Escape in the title leaves it.
-    fireEvent.doubleClick(screen.getByRole("rowheader"));
+    fireEvent.click(screen.getByRole("rowheader"));
     fireEvent.change(screen.getByLabelText("Row title"), { target: { value: "Nope" } });
     key("Escape", screen.getByLabelText("Row title"));
     await act(async () => {});

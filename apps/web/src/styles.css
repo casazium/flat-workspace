@@ -413,10 +413,10 @@ form input, form select, form textarea { font-weight: 400; }
 .database .column-name { all: unset; cursor: pointer; overflow: hidden; text-overflow: ellipsis; }
 .database .column-name:disabled { cursor: default; }
 .database .cell-editor { display: flex; flex-direction: column; width: 100%; }
-/* A cell keeps the browser's own dropdown: the row sets its height. */
-.database .cell-editor select { appearance: auto; -webkit-appearance: menulist; }
-.database .cell-editor input, .database .cell-editor select, .database .title-cell input { width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; outline: none; }
-.cell-editor .problem { font-size: 12px; white-space: normal; }
+/* Beside a link, somewhere to click to change it. */
+.database .cell > a { max-width: calc(100% - 32px); overflow: hidden; text-overflow: ellipsis; }
+.database .cell-editor input, .database .title-cell input { width: 100%; min-height: 0; padding: 0; border: 0; border-radius: 0; background: transparent; outline: none; }
+.cell-editor .problem { position: fixed; z-index: 11; max-width: 260px; padding: 6px 10px; background: var(--paper); border: 1px solid var(--warn); border-radius: 6px; box-shadow: var(--raised); font-size: 12px; white-space: normal; }
 .database .add-row { margin-top: 8px; }
 .kept { color: var(--muted); font-style: italic; }
 .chips { display: inline-flex; gap: 4px; overflow: hidden; }
@@ -428,19 +428,37 @@ form input, form select, form textarea { font-weight: 400; }
 .check-row { flex-direction: row !important; align-items: center; gap: 8px; color: inherit !important; font-size: 14px !important; }
 .relation-picker .picker-rows { max-height: 320px; overflow-y: auto; }
 /* An option's colours, each pair at least 7:1 in light and dark. */
-.chip[data-tint="grey"] { background: light-dark(#e9ecf0, #2b323b); color: light-dark(#3f4853, #c5ccd6); }
-.chip[data-tint="blue"] { background: light-dark(#e1ecfa, #1d3350); color: light-dark(#1d4b86, #a3c8f5); }
-.chip[data-tint="green"] { background: light-dark(#dff1ea, #1c3a30); color: light-dark(#17573f, #8fdcc0); }
-.chip[data-tint="amber"] { background: light-dark(#faecd0, #42321a); color: light-dark(#6e4300, #efc67c); }
-.chip[data-tint="violet"] { background: light-dark(#ece7fa, #32294f); color: light-dark(#523a96, #c7b8f3); }
-.chip[data-tint="rose"] { background: light-dark(#fbe4e6, #472329); color: light-dark(#8a2331, #f5aab3); }
+:is(.chip, .dot)[data-tint="grey"] { background: light-dark(#e9ecf0, #2b323b); color: light-dark(#3f4853, #c5ccd6); }
+:is(.chip, .dot)[data-tint="blue"] { background: light-dark(#e1ecfa, #1d3350); color: light-dark(#1d4b86, #a3c8f5); }
+:is(.chip, .dot)[data-tint="green"] { background: light-dark(#dff1ea, #1c3a30); color: light-dark(#17573f, #8fdcc0); }
+:is(.chip, .dot)[data-tint="amber"] { background: light-dark(#faecd0, #42321a); color: light-dark(#6e4300, #efc67c); }
+:is(.chip, .dot)[data-tint="violet"] { background: light-dark(#ece7fa, #32294f); color: light-dark(#523a96, #c7b8f3); }
+:is(.chip, .dot)[data-tint="rose"] { background: light-dark(#fbe4e6, #472329); color: light-dark(#8a2331, #f5aab3); }
 .check { position: relative; display: inline-block; width: 14px; height: 14px; border: 1.5px solid var(--control); border-radius: 3px; }
 .check.on { background: var(--accent); border-color: var(--accent); }
 .check.on::after { content: ""; position: absolute; left: 4px; top: 0; width: 4px; height: 9px; border: solid var(--paper); border-width: 0 2px 2px 0; transform: rotate(45deg); }
-.property-menu { position: fixed; top: 96px; right: 48px; z-index: 10; width: 300px; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--raised); }
+.property-menu { position: fixed; z-index: 10; box-sizing: border-box; width: 300px; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 10px; padding: 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--raised); }
+.property-menu > * { flex: none; }
+.popover-title { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.property-menu .fields { display: flex; flex-direction: column; gap: 10px; }
 .property-menu label { display: flex; flex-direction: column; gap: 4px; font-size: 14px; color: var(--muted); }
 .property-menu .options { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .property-menu .options li { display: flex; align-items: center; gap: 8px; }
+.property-menu .options .name-field { flex: 1; min-width: 0; }
+.property-menu .name-field input, .property-menu .options + form input { box-sizing: border-box; width: 100%; min-width: 0; }
+.property-menu .options + form { display: flex; gap: 8px; margin-top: 8px; }
+.property-menu .options + form button { flex: none; }
+.property-menu .name-field .problem { margin: 4px 0 0; font-size: 12px; }
+.property-menu .tint { display: grid; place-items: center; flex: none; width: 32px; min-height: 32px; padding: 0; background: none; border: 0; border-radius: 6px; cursor: pointer; }
+.property-menu .tint:hover { background: var(--hover); }
+.dot { box-sizing: border-box; display: inline-block; flex: none; width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid currentColor; }
+/* A list to choose a cell's value from (OptionPicker.tsx). */
+.option-picker [role="listbox"] { list-style: none; margin: 0 -8px; padding: 0; outline: none; }
+.option-picker [role="option"] { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 8px; border-radius: 6px; font-size: 14px; cursor: pointer; }
+.option-picker [role="option"]:hover, .option-picker [role="option"].active { background: var(--hover); }
+.option-picker .mark { flex: none; width: 16px; color: var(--muted); line-height: 1; }
+.option-picker .words, .option-picker .chip { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.option-picker .hint { margin: 0; }
 .property-menu .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 button.link.danger, button.link.danger:hover { color: var(--warn); }
 .undo, .deleted-properties { font-size: 14px; color: var(--muted); }
@@ -480,12 +498,17 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .card:focus-visible { outline: 2px solid var(--accent); }
 .card.dragging { opacity: 0.5; }
 .card-title { font-weight: 500; }
-.card-value { font-size: 12px; color: var(--muted); }
+.card-values { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: 4px 8px; margin: 0; font-size: 12px; }
+.card-value { display: contents; }
+.card-value dt { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-value dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.card-value .chips { flex-wrap: wrap; }
 .card-title-editor { font: inherit; width: 100%; padding: 8px 10px; border: 1px solid var(--accent); border-radius: 6px; background: transparent; color: inherit; }
 .add-card { align-self: flex-start; }
+.edit-options { flex: none; padding: 8px; }
 @media (max-width: 640px) { .board-column { flex-basis: 78vw; } }
 /* The formula editor (M3 PR 5b): a wider panel, the source in a monospace box, problems and lost edits listed. */
-.formula-editor { width: 440px; max-height: calc(100vh - 120px); overflow-y: auto; }
+.formula-editor { top: 96px; right: 48px; width: 440px; max-height: calc(100vh - 120px); overflow-y: auto; }
 .formula-source { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; padding: 6px; resize: vertical; }
 .formula-problems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
 .formula-problems .error { color: var(--warn); }
@@ -693,6 +716,10 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
     overflow-y: auto; overscroll-behavior: contain; background: var(--paper); color: var(--ink);
     padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
   }
+  /* Under menus (35): an option's colours open from one. */
+  .property-menu { z-index: 34; }
+  .option-picker [role="option"] { min-height: 44px; }
+  .property-menu .tint { width: 44px; min-height: 44px; }
   .property-menu, .formula-editor { width: auto; max-height: none; box-shadow: none; }
   .sheet:focus { outline: none; }
   .sheet[hidden] { display: none; }

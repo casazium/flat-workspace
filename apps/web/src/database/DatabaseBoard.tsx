@@ -1,7 +1,10 @@
 import type { Property } from "@workspace/schema";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { DatabaseRow } from "../rows/databases.ts";
+import { isWritable } from "@workspace/schema/cells";
 import { CellValue } from "./Cell.tsx";
+import { useComputed } from "./computed.ts";
+import { optionTint } from "./tints.ts";
 import type { Person } from "./cells.ts";
 import type { BoardColumn } from "./views.ts";
 
@@ -32,6 +35,8 @@ export type DatabaseBoardProps = {
   renameRow: (id: string, title: string) => Promise<void>;
   openRow: (id: string) => void;
   onError: (error: unknown) => void;
+  /** Opens the options of the select it groups by, for those who may change them. */
+  onEditOptions?: () => void;
 };
 
 const rowTitle = (row: DatabaseRow) => (row.title.trim() === "" ? "Untitled" : row.title);
@@ -43,7 +48,17 @@ const columnKey = (optionId: string | null) => optionId ?? "";
  * the view has no sorts. The keyboard does the same: arrows move between cards, Alt with an arrow moves the card, Enter
  * opens it.
  */
-export function DatabaseBoard({ columns, property, shown, people, editable, canReorder, onMove, onAdd, renameRow, openRow, onError }: DatabaseBoardProps) {
+export function DatabaseBoard({ columns, property, shown, people, editable, canReorder, onMove, onAdd, renameRow, openRow, onError, onEditOptions }: DatabaseBoardProps) {
+  const computed = useComputed();
+  const id = useId();
+  /** The properties a card shows: those it has a value for, worked-out ones included. */
+  const valuesOf = (row: DatabaseRow) =>
+    shown.filter((p) => {
+      if (p.id === property.id) return false;
+      if (isWritable(p)) return row.cells[p.id] !== undefined;
+      if (computed === null) return false;
+      return p.type === "relation" ? computed.links(row.id, p.id).length > 0 : computed.text(row.id, p) !== "";
+    });
   const board = useRef<HTMLDivElement>(null);
   const [limits, setLimits] = useState<Record<string, number>>({});
   /** A card to focus once it is drawn in this column: one that moved, or the next one the arrows go to. */
@@ -190,10 +205,19 @@ export function DatabaseBoard({ columns, property, shown, people, editable, canR
           return (
             <div key={columnKey(column.optionId)} className={target ? "board-column drop-target" : "board-column"} role="group" aria-label={`${column.name}, ${column.rows.length} ${column.rows.length === 1 ? "card" : "cards"}`} data-column={columnKey(column.optionId)}>
               <h3 className={column.optionId === null ? "hint" : undefined}>
-                {column.name} <span className="count">{column.rows.length}</span>
+                {column.optionId === null ? (
+                  column.name
+                ) : (
+                  <span className="chip" data-tint={"options" in property ? optionTint(property.options, column.optionId) : undefined}>
+                    {column.name}
+                  </span>
+                )}{" "}
+                <span className="count">{column.rows.length}</span>
               </h3>
               <ul className="cards">
-                {rows.map((row, r) => (
+                {rows.map((row, r) => {
+                  const values = valuesOf(row);
+                  return (
                   <li key={row.id} className={target && drag.index === r ? "drop-before" : undefined}>
                     {naming === row.id ? (
                       <CardTitle
@@ -210,22 +234,29 @@ export function DatabaseBoard({ columns, property, shown, people, editable, canR
                         tabIndex={0}
                         data-row={row.id}
                         aria-label={rowTitle(row)}
+                        aria-describedby={values.length === 0 ? undefined : `${id}-${row.id}`}
                         aria-roledescription="card"
                         onKeyDown={(e) => onCardKey(e, row)}
                         onPointerDown={(e) => onPointerDown(e, row)}
                       >
                         <span className={row.title.trim() === "" ? "card-title hint" : "card-title"}>{rowTitle(row)}</span>
-                        {shown
-                          .filter((p) => p.id !== property.id && row.cells[p.id] !== undefined)
-                          .map((p) => (
-                            <span key={p.id} className="card-value" title={p.name}>
-                              <CellValue property={p} value={row.cells[p.id]} kept={row.unconverted[p.id]} people={people} />
-                            </span>
-                          ))}
+                        {values.length === 0 ? null : (
+                          <dl className="card-values" id={`${id}-${row.id}`}>
+                            {values.map((p) => (
+                              <div key={p.id} className="card-value">
+                                <dt>{p.name}</dt>
+                                <dd>
+                                  <CellValue property={p} value={row.cells[p.id]} kept={row.unconverted[p.id]} people={people} rowId={row.id} />
+                                </dd>
+                              </div>
+                            ))}
+                          </dl>
+                        )}
                       </div>
                     )}
                   </li>
-                ))}
+                  );
+                })}
                 {target && drag.index >= rows.length ? <li className="drop-before" aria-hidden="true" /> : null}
               </ul>
               {column.rows.length > rows.length ? (
@@ -248,10 +279,15 @@ export function DatabaseBoard({ columns, property, shown, people, editable, canR
                   + New
                 </button>
               ) : null}
-              {c === 0 && columns.length === 1 ? <p className="hint">This select has no options yet. Add some in its property menu.</p> : null}
+              {c === 0 && columns.length === 1 ? <p className="hint">This select has no options yet. Each one you add becomes a column.</p> : null}
             </div>
           );
         })}
+        {onEditOptions === undefined ? null : (
+          <button type="button" className="link edit-options" aria-haspopup="dialog" onClick={(e) => e.detail <= 1 && onEditOptions()}>
+            Edit options
+          </button>
+        )}
       </div>
       <div className="visually-hidden" aria-live="polite">
         {said}
