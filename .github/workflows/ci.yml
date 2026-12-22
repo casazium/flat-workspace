@@ -277,12 +277,26 @@ jobs:
       - if: steps.scope.outputs.run == 'true'
         run: pnpm --filter @workspace/formula test
 
-  e2e:
+  # The end-to-end tests, a job for each of Playwright's projects (apps/web/playwright.config.ts), side by side: together
+  # they outgrew a 40-minute job when a runner was slow (decision 0127). The "-phone" projects are the same tests at a
+  # phone's size, 375 px by touch, where the page list is a drawer (M1b PR 5). Chromium's tests take about half as long
+  # as WebKit's, so desktop Chromium's job also runs the extras: the benchmarks, the parity test and the import check.
+  # `e2e` and `e2e-phone`, below, are the checks main's branch protection requires.
+  e2e-browsers:
+    name: e2e (${{ matrix.project }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    # The web suite alone took about 16 of the old 20 minutes, before the editor benchmarks or a retry.
+    # The slowest takes about 20 minutes, or 25 on a slow runner.
     timeout-minutes: 40
+    strategy:
+      # One browser's failure doesn't hide what the others would say.
+      fail-fast: false
+      matrix:
+        project: [chromium, webkit, chromium-phone, webkit-phone]
+        include:
+          - project: chromium
+            extras: true
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -296,13 +310,15 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.sha }}
+          EXTRAS: ${{ matrix.extras }}
         run: |
+          echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
+          if [ "$EXTRAS" != true ]; then echo "browsers=chromium webkit" >> "$GITHUB_OUTPUT"; exit 0; fi
           bench=$(tools/ci/changed.sh '^(spikes/editor-bench/|packages/(editor|schema)/|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)')
           echo "bench=$bench" >> "$GITHUB_OUTPUT"
           parity=$(tools/ci/changed.sh '^(packages/(import|editor|schema)/|apps/web/(parity/|vite\.import\.ts$|playwright\.parity\.config\.ts$)|fixtures/open-formats/|pnpm-lock\.yaml$|\.github/workflows/ci\.yml$)')
           echo "parity=$parity" >> "$GITHUB_OUTPUT"
           if [ "$bench" = true ] || [ "$parity" = true ]; then echo "browsers=chromium webkit firefox" >> "$GITHUB_OUTPUT"; else echo "browsers=chromium webkit" >> "$GITHUB_OUTPUT"; fi
-          echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
           if [ "$bench" = false ]; then echo "The editor and its spike didn't change; skipping the spike's benchmarks." >> "$GITHUB_STEP_SUMMARY"; fi
           if [ "$parity" = false ]; then echo "The importer and its browser build didn't change; skipping the parity test." >> "$GITHUB_STEP_SUMMARY"; fi
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -330,8 +346,9 @@ jobs:
       - name: Install the browsers' system libraries
         timeout-minutes: 12
         run: tools/ci/browser-deps.sh ${{ steps.scope.outputs.browsers }}
+      # One job saves them, so the four don't race to save the same key.
       - name: Keep the browsers' system packages
-        if: steps.apt-cache.outputs.cache-hit != 'true'
+        if: matrix.extras && steps.apt-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-archives
@@ -344,62 +361,46 @@ jobs:
         run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres
       - if: steps.scope.outputs.bench == 'true'
         run: pnpm --filter @spikes/editor-bench e2e
-      - run: pnpm --filter @workspace/web e2e
+      - run: pnpm --filter @workspace/web exec playwright test --project ${{ matrix.project }}
       - if: steps.scope.outputs.parity == 'true'
         run: pnpm --filter @workspace/web parity
       # The import check page: its own build, its policy and no requests, in Chromium and WebKit. Quick, and needs no stack.
-      - run: pnpm --filter @workspace/web e2e:check
+      - if: matrix.extras
+        run: pnpm --filter @workspace/web e2e:check
       # A failed run keeps its Playwright traces for a few days, so a failure on CI can be read rather than guessed.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-traces
+          name: e2e-traces-${{ matrix.project }}
           path: apps/web/test-results/
           retention-days: 5
           if-no-files-found: ignore
 
-  # The same end-to-end tests at a phone's size, 375 px by touch, where the page list is a drawer (M1b PR 5; the
-  # "-phone" projects in apps/web/playwright.config.ts). A job of its own, beside the desktop's, so CI takes no longer.
-  e2e-phone:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
+  # The required checks for the jobs above, under the names branch protection knows. Each passes only if all four did.
+  # `always()`, not `!cancelled()`: a skipped check counts as passed, so a cancelled run must fail here, not skip. They
+  # skip only when only docs changed, as the jobs above do.
+  e2e:
+    needs: [changes, e2e-browsers]
+    if: ${{ always() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Name the runner's image, for the system packages' cache
-        id: scope
-        run: echo "image=${ImageOS:-unknown}-${ImageVersion:-unknown}" >> "$GITHUB_OUTPUT"
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - name: Restore Playwright's browsers
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-chromium webkit
-          restore-keys: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}-
-      - name: Restore the browsers' system packages
-        id: apt-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/apt-archives
-          key: apt-${{ steps.scope.outputs.image }}-${{ hashFiles('pnpm-lock.yaml') }}-chromium webkit
-          restore-keys: apt-
-      - name: Install the browsers' system libraries
-        timeout-minutes: 12
-        run: tools/ci/browser-deps.sh chromium webkit
-      - run: pnpm --filter @workspace/web exec playwright install chromium webkit
-      - name: Start Postgres
-        run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres
-      - run: pnpm --filter @workspace/web e2e:phone
-      - if: failure()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: e2e-phone-traces
-          path: apps/web/test-results/
-          retention-days: 5
-          if-no-files-found: ignore
+      - name: Every browser's tests passed
+        env:
+          RESULT: ${{ needs.e2e-browsers.result }}
+        run: |
+          echo "The end-to-end jobs' result: $RESULT"
+          [ "$RESULT" = success ]
+
+  e2e-phone:
+    needs: [changes, e2e-browsers]
+    if: ${{ always() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every browser's tests passed
+        env:
+          RESULT: ${{ needs.e2e-browsers.result }}
+        run: |
+          echo "The end-to-end jobs' result: $RESULT"
+          [ "$RESULT" = success ]

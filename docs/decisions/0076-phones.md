@@ -39,7 +39,7 @@ The plan asks that below 720 px the page list becomes a drawer opened by a butto
 
 ## Decision: the whole suite at 375 px
 
-- **Two more Playwright projects,** `chromium-phone` and `webkit-phone`: 375 × 812, by touch, `isMobile`. They run every spec, not a chosen few, as their own CI job (`e2e-phone`) beside the desktop's, so CI takes no longer. `pnpm --filter @workspace/web e2e` runs the desktop's two projects and `e2e:phone` the phone's.
+- **Two more Playwright projects,** `chromium-phone` and `webkit-phone`: 375 × 812, by touch, `isMobile`. They run every spec, not a chosen few, as their own CI job (`e2e-phone`) beside the desktop's, so CI takes no longer. `pnpm --filter @workspace/web e2e` runs the desktop's two projects and `e2e:phone` the phone's. (Since [decision 0127](0127-a-ci-job-for-each-browser.md) each project has a CI job of its own, and `e2e-phone` is a check that all of them passed.)
 - **Specs open the drawer to use it.** `openSidebar(page)` opens it on a phone when it's closed and returns the list, closing first a sheet or a Share dialog left open over it, as a person would; following a link or making a page closes it again, as it does for a person. Specs that only look at the list don't open it: closed, it's still there. In the same way `openComments` and `closeComments` open and close the comment sheet on a phone; text assertions read the panel whether or not it's shown. `phone.spec.ts` holds what only a phone has, and runs only there.
 - **Which tests don't run at 375 px, and why,** is in [the acceptance list](../design/m1b-acceptance.md#phones).
 

@@ -16,7 +16,7 @@
 - **main's branch protection,** applied to admins too:
   - changes reach main only through a pull request (no approval required: one person can't review their own work);
   - no force-pushes, and main can't be deleted;
-  - once this change is merged, every CI job that runs on a pull request is a required check: `changes`, `check`, `secrets`, `dependencies`, `images`, `backups`, `scanner`, `formula`, `e2e` and `e2e-phone`. `zap` runs weekly and by hand, so it isn't required.
+  - once this change is merged, every CI job that runs on a pull request is a required check: `changes`, `check`, `secrets`, `dependencies`, `images`, `backups`, `scanner`, `formula`, `e2e` and `e2e-phone`. `zap` runs weekly and by hand, so it isn't required. (Since [decision 0127](0127-a-ci-job-for-each-browser.md), `e2e` and `e2e-phone` stand for the four browser jobs, which aren't required by name.)
 - **CI runs on every pull request.** A first job, `changes`, says whether anything besides docs changed (Markdown outside `fixtures/`, and `docs/`). The jobs that test code need it and are skipped when only docs changed; GitHub counts a skipped job as passed, so docs-only pull requests can still merge. The jobs skip only on `changes` saying "false": if `changes` fails, they run anyway, so a broken decision can't let a change merge untested. `changes` is required too.
 - **Renames count on both sides** (`git diff --no-renames`): code moved into `docs/` or renamed to `.md` still runs the tests. A bad `EXCLUDE` pattern fails the run rather than excluding everything.
 - **The secrets scan runs on docs-only pull requests too:** a secret pasted into a document is as public as one in code.

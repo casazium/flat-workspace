@@ -16,7 +16,7 @@ The import check reads a team's export in their own browser and sends nothing an
 - **Hashing through a conditional import.** `#hash` resolves to `hash.ts` (Node's crypto) by default and to `hash.browser.ts` under the `browser` condition. The browser file uses `@noble/hashes` 2.5.0 (MIT, already in the lockfile through Better Auth; no new license). Strings are hashed as UTF-8 with lone surrogates as U+FFFD, as Node does, which the hash tests check.
 - **Build settings in one place.** `apps/web/vite.import.ts` refuses any `node:` import in a browser build, and points `decode-named-character-reference` at its table build rather than the DOM build, which a worker can't use and which would tie entity decoding to the engine.
 - **A parity test.** `pnpm --filter @workspace/web parity` builds a small harness with those settings, serves it with `vite preview` and, in Chromium, WebKit and Firefox, compares the browser's bundle with Node's as JSON: every golden workspace, refused and approximate files, and cases written for where engines could differ (NFC and NFD names, ignorable characters, entities, deep nesting).
-- **CI runs it** in the e2e job when the importer, the editor schema, the fixtures, the harness or the lockfile changed, and weekly. Firefox is installed for those runs.
+- **CI runs it** in the e2e job (since [decision 0127](0127-a-ci-job-for-each-browser.md), desktop Chromium's) when the importer, the editor schema, the fixtures, the harness or the lockfile changed, and weekly. Firefox is installed for those runs.
 
 ## Options considered
 
