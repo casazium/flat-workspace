@@ -49,7 +49,12 @@ async function catchCallback(page: Page, callback: string): Promise<() => Promis
     reached(new URL(route.request().url()));
     return route.fulfill({ status: 200, contentType: "text/html", body: "<title>Back in the app</title><p>You can close this tab.</p>" });
   });
-  return () => caught;
+  return async () => {
+    const url = await caught;
+    // Until the browser is there too, going anywhere else is interrupted by it.
+    await page.waitForURL(`${callback}**`);
+    return url;
+  };
 }
 
 async function turnMcpOn(page: Page) {

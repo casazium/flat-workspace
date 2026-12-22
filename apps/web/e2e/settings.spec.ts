@@ -102,6 +102,22 @@ test.describe("negative", () => {
 });
 
 test.describe("edge cases", () => {
+  test("every screen fits a phone whose letters are wider", async ({ browser }) => {
+    test.skip(!phone(), "a phone's width");
+    const { page } = await signIn(browser, newWorkspace(false, "E2E Studio", "owner").invite, "Olu");
+    await titledPage(page, "Plan");
+    // Buttons and dropdowns don't take spacing from the page, so it's set on everything.
+    await page.addStyleTag({ content: "main * { letter-spacing: 1.5px !important }" });
+    const settings = await openSettings(page);
+    for (const [name, heading] of SCREENS) {
+      if (!(await settings.isVisible())) await page.getByRole("main").getByRole("link", { name: "Settings", exact: true }).click();
+      await settings.getByRole("link", { name, exact: true }).click();
+      await expect(page.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+      if (name === "AI") await expect(page.getByLabel("Model").first()).toBeVisible();
+      expect(await sideways(page), name).toBe(0);
+    }
+  });
+
   test("in every width of window, and beside chat, the line over a page keeps its parts apart and inside the page", async ({ browser }) => {
     test.skip(phone(), "the widths are set here");
     const { page } = await signIn(browser, newWorkspace(false, "E2E Studio", "owner").invite, "Olu");
