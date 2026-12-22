@@ -26,7 +26,7 @@ import { SlackConnection, type SlackOutcome } from "./SlackConnection.tsx";
 import { EarlyText } from "./EarlyText.tsx";
 import { landingPage, without } from "./landing.ts";
 import { MoveDialog } from "./MoveDialog.tsx";
-import { NewWorkspace, NewWorkspaceDialog, type PendingWorkspace } from "./NewWorkspace.tsx";
+import { NewWorkspace, NewWorkspaceDialog } from "./NewWorkspace.tsx";
 import { PagePath, type PathStep } from "./PagePath.tsx";
 import { AI_PATH, DEVICE_PATH, EXPORT_PATH, IMPORT_PATH, isSettings, LINKS_PATH, MEMBERS_PATH, PLAN_PATH, SETTINGS_PATH, settingsFor, TOKENS_PATH } from "./settings.ts";
 import { General, SettingsArea } from "./SettingsArea.tsx";
@@ -236,7 +236,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // The new workspace's dialog (decision 0129), a request for one that got no answer, and those made since the app
   // opened: theirs before the device has their rows.
   const [making, setMaking] = useState(false);
-  const workspacePending = useRef<PendingWorkspace | null>(null);
+  const workspacePending = useRef<string | null>(null);
+  const makingBusy = useRef(false);
   const madeHere = useRef(new Set<string>());
   // The page whose share dialog is open, and its shares (M2 PR 11b).
   const [sharing, setSharing] = useState<string | null>(null);
@@ -392,6 +393,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         }
         void clearAttachmentCache().catch(() => {});
       }
+      // Whoever signs in next starts with nothing of theirs.
+      setMaking(false);
+      workspacePending.current = null;
       setLoad({ state: "signed-out" });
     },
     [local, sweep],
@@ -866,8 +870,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     const to = workspaces.find((w) => w.id === id);
     if (to !== undefined) openWorkspace(to);
   };
-  // One just made isn't in the device's rows yet: "Loading pages…" until it is.
-  const openWorkspace = (to: { id: string; name: string; role: Role }) => {
+  // One just made isn't in the device's rows yet: "Loading pages…" until it is. The server made it, so an app opened
+  // offline is `online` again.
+  const openWorkspace = (to: { id: string; name: string; role: Role }, online = false) => {
     if (load.state !== "ready" || to.id === load.me.workspace.id) return;
     setError(null);
     // Nothing of the last workspace shows while this one's rows are read.
@@ -882,10 +887,21 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setSynced(false);
     api.useWorkspace(to.id, userId);
     local?.rememberWorkspace(load.me.user.id, to.id);
-    setLoad({ ...load, me: { ...load.me, workspace: { id: to.id, name: to.name } }, role: to.role });
+    const { offline, ...rest } = load;
+    setLoad({ ...rest, ...(offline === true && !online ? { offline } : {}), me: { ...load.me, workspace: { id: to.id, name: to.name } }, role: to.role });
     navigate("/");
   };
   const canMake = features.includes("workspaces");
+  const startMaking = () => {
+    // One asked for without an answer turned out to have been made: this is another.
+    if (workspaces.some((w) => w.id === workspacePending.current)) workspacePending.current = null;
+    makingBusy.current = false;
+    setMaking(true);
+  };
+  // Another page opened behind it closes it, as it does the other dialogs, unless it's waiting for its answer.
+  useEffect(() => {
+    if (!makingBusy.current) setMaking(false);
+  }, [path]);
   const again = () => {
     setLoad({ state: "loading" });
     setAttempt((n) => n + 1);
@@ -897,12 +913,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       made={({ workspace, role: mine }) => {
         madeHere.current.add(workspace.id);
         setMaking(false);
-        openWorkspace({ ...workspace, role: mine });
+        openWorkspace({ ...workspace, role: mine }, true);
       }}
       terms={() => {
         setMaking(false);
         again();
       }}
+      onBusy={(on) => void (makingBusy.current = on)}
       onClose={() => setMaking(false)}
     />
   ) : null;
@@ -963,7 +980,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       else drawerButton.current?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(frame);
-  }, [narrow, drawer, path, searchShown, picking, sharing, moving]);
+  }, [narrow, drawer, path, searchShown, picking, sharing, moving, making]);
   const openSearch = useCallback(() => {
     if (workspaceId === null) return;
     // Search opens over the page, which an open drawer would leave out of reach.
@@ -1187,7 +1204,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         )}
         {canMake ? (
           <p>
-            <button type="button" onClick={() => setMaking(true)}>
+            <button type="button" onClick={startMaking}>
               New workspace…
             </button>
           </p>
@@ -1321,7 +1338,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     { label: "Settings", icon: "settings", href: SETTINGS_PATH, onSelect: () => navigate(SETTINGS_PATH) },
     ...(manager ? [{ label: "Invite people", icon: "person", href: MEMBERS_PATH, onSelect: () => navigate(MEMBERS_PATH) } satisfies MenuItem] : []),
     ...(switcher ? workspaces.map((w) => ({ label: workspaceName(w), checked: w.id === load.me.workspace.id, group: "Workspaces", onSelect: () => switchTo(w.id) })) : []),
-    ...(canMake ? [{ label: "New workspace…", icon: "plus", onSelect: () => setMaking(true) } satisfies MenuItem] : []),
+    ...(canMake ? [{ label: "New workspace…", icon: "plus", onSelect: startMaking } satisfies MenuItem] : []),
     { label: "Sign out", icon: "leave", apart: true, onSelect: signOut },
   ];
   // Shown where the reader is looking: in the drawer while it's open over the page.
@@ -1680,7 +1697,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             ) : showingGeneral ? (
               <General
                 key={`general:${load.me.workspace.id}`}
-                workspaceName={workspaceName(load.me.workspace)}
+                workspaceName={load.me.workspace.name}
                 role={load.role}
                 // Only once the device holds its row: until then a new name would change nothing, and say nothing.
                 rename={manager && here && rows !== null && features.includes("rename") ? (name) => rows.workspaceWrites.rename(load.me.workspace.id, name) : undefined}

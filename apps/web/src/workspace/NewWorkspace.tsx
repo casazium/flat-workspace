@@ -1,10 +1,7 @@
 import { MAX_WORKSPACE_NAME, workspaceNameOf } from "@workspace/schema/workspace-name";
-import { useId, useState, type RefObject } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { Dialog } from "./Dialog.tsx";
-import { ApiError, type Api, type Joined } from "./api.ts";
-
-/** A request that got no answer: asked again with the same id, it can't make a second workspace. */
-export type PendingWorkspace = { id: string; name: string };
+import { ApiError, unreachable, type Api, type Joined } from "./api.ts";
 
 /** An id for a new workspace: 128 random bits, as the server asks. */
 export function workspaceId(random: (bytes: Uint8Array) => Uint8Array = (b) => crypto.getRandomValues(b)): string {
@@ -13,8 +10,11 @@ export function workspaceId(random: (bytes: Uint8Array) => Uint8Array = (b) => c
 
 export type NewWorkspaceProps = {
   make: Api["makeWorkspace"];
-  /** Kept outside, so closing the form and opening it again asks for the same workspace. */
-  pending: RefObject<PendingWorkspace | null>;
+  /**
+   * The id of a workspace asked for with no answer. Asking again with it can't make a second one, whatever name is
+   * typed by then: the first may have been made. Kept outside, so it outlives the form.
+   */
+  pending: RefObject<string | null>;
   /** They have never chosen the name others see: it's asked for too. */
   nameless?: boolean;
   made: (workspace: Joined) => void;
@@ -31,6 +31,13 @@ export function NewWorkspace({ make, pending, nameless = false, made, terms, onB
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const hint = useId();
+  const field = useRef<HTMLInputElement>(null);
+  // An answer that comes once the form has gone (signed out meanwhile) opens nothing; `pending` still holds its id.
+  const live = useRef(true);
+  useEffect(() => {
+    live.current = true;
+    return () => void (live.current = false);
+  }, []);
   const name = workspaceNameOf(typed);
   const ready = name !== null && (!nameless || person.trim() !== "");
   const during = (on: boolean) => {
@@ -41,19 +48,22 @@ export function NewWorkspace({ make, pending, nameless = false, made, terms, onB
     if (name === null || !ready || busy) return;
     during(true);
     setProblem(null);
-    if (pending.current?.name !== name) pending.current = { id: workspaceId(), name };
+    const id = (pending.current ??= workspaceId());
     try {
-      const joined = await make({ id: pending.current.id, name, ...(nameless ? { displayName: person.trim() } : {}) });
+      const joined = await make({ id, name, ...(nameless ? { displayName: person.trim() } : {}) });
+      if (!live.current) return;
       pending.current = null;
       during(false);
       made(joined);
     } catch (error) {
+      if (!live.current) return;
       during(false);
       const status = error instanceof ApiError ? error.status : 0;
       if (status === 428) return terms();
-      // Refused, nothing was made. Without an answer, or with a failure's, it may have been.
-      if (status >= 400 && status < 500) pending.current = null;
-      setProblem(status === 0 ? "Making a workspace needs a connection. Try again once you're online." : `That didn't work: ${(error as Error).message}`);
+      // Only this says that none was made with the id, or that it's of no more use.
+      if (status === 409) pending.current = null;
+      setProblem(unreachable(error) ? "Making a workspace needs a connection. Try again once you're online." : `That didn't work: ${(error as Error).message}`);
+      field.current?.focus();
     }
   };
   return (
@@ -69,12 +79,12 @@ export function NewWorkspace({ make, pending, nameless = false, made, terms, onB
       </p>
       <label>
         <span>Workspace name</span>
-        <input value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={MAX_WORKSPACE_NAME} autoComplete="off" aria-describedby={hint} disabled={busy} autoFocus={onClose !== undefined} />
+        <input ref={field} value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={MAX_WORKSPACE_NAME} autoComplete="off" aria-describedby={hint} readOnly={busy} autoFocus={onClose !== undefined} />
       </label>
       {nameless ? (
         <label>
           <span>Your name, as others will see it</span>
-          <input value={person} onChange={(e) => setPerson(e.target.value)} maxLength={100} autoComplete="name" disabled={busy} />
+          <input value={person} onChange={(e) => setPerson(e.target.value)} maxLength={100} autoComplete="name" readOnly={busy} />
         </label>
       ) : null}
       {problem === null ? null : (
@@ -97,12 +107,18 @@ export function NewWorkspace({ make, pending, nameless = false, made, terms, onB
 }
 
 /** The same, over the page. */
-export function NewWorkspaceDialog(props: Omit<NewWorkspaceProps, "onBusy" | "onClose"> & { onClose: () => void }) {
+export function NewWorkspaceDialog(props: Omit<NewWorkspaceProps, "onClose"> & { onClose: () => void }) {
   const [busy, setBusy] = useState(false);
   return (
     <Dialog className="move-dialog" labelledBy="new-workspace-heading" busy={busy} onClose={props.onClose}>
       <h2 id="new-workspace-heading">New workspace</h2>
-      <NewWorkspace {...props} onBusy={setBusy} />
+      <NewWorkspace
+        {...props}
+        onBusy={(on) => {
+          setBusy(on);
+          props.onBusy?.(on);
+        }}
+      />
     </Dialog>
   );
 }

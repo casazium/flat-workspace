@@ -3,7 +3,7 @@ import { MAX_WORKSPACE_NAME, sameWorkspaceName, workspaceNameOf } from "./worksp
 
 describe("positive", () => {
   it("keeps a name as it is, in any script, emoji included", () => {
-    for (const name of ["Fernway Studio", "東京デザイン", "عمل", "Q3 – plans & notes", "🌱", "👩‍💻 Dev", "7"]) expect(workspaceNameOf(name)).toBe(name);
+    for (const name of ["Fernway Studio", "東京デザイン", "عمل", "Q3 – plans & notes", "🌱", "👩‍💻 Dev", "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f} team", "می\u200cخواهم", "7"]) expect(workspaceNameOf(name)).toBe(name);
   });
 
   it("knows the name someone typed, whatever spaces or accents either was made with", () => {
@@ -14,7 +14,7 @@ describe("positive", () => {
 
 describe("negative", () => {
   it("refuses what isn't text, or has nothing to see in it", () => {
-    for (const value of [undefined, null, 5, {}, "", "   ", "\n\t", "\u200b\u200d", "\u00a0", "\u0301"]) expect(workspaceNameOf(value), JSON.stringify(value)).toBeNull();
+    for (const value of [undefined, null, 5, {}, "", "   ", "\n\t", "\u200b\u200d", "\u00a0", "\u0301", "\u2800", "\u3164", "\u115f\u1160", "\uffa0"]) expect(workspaceNameOf(value), JSON.stringify(value)).toBeNull();
   });
 
   it("refuses what the database can't store and what reorders the text around it", () => {
@@ -35,6 +35,16 @@ describe("edge cases", () => {
     expect(workspaceNameOf(`  ${longest}\n`)).toBe(longest);
     expect(workspaceNameOf(`${longest}x`)).toBeNull();
     expect(workspaceNameOf(`a${" ".repeat(500)}b`)).toBe("a b");
+  });
+
+  it("leaves out what nobody sees, so the name can be typed to confirm deleting it", () => {
+    for (const unseen of ["\u200b", "\u200e", "\u200f", "\u061c", "\u00ad", "\u2060", "\ufeff"]) {
+      expect(workspaceNameOf(`La${unseen}b${unseen}`), JSON.stringify(unseen)).toBe("Lab");
+      expect(sameWorkspaceName("Lab", `La${unseen}b`), JSON.stringify(unseen)).toBe(true);
+    }
+    expect(workspaceNameOf("a \u200b b")).toBe("a b");
+    expect(sameWorkspaceName("Lab", "Lab\u200d")).toBe(true);
+    expect(workspaceNameOf(`${"x".repeat(MAX_WORKSPACE_NAME)}\u200b`)).toHaveLength(MAX_WORKSPACE_NAME);
   });
 
   it("composes accents and makes line breaks, tabs and wide spaces one space", () => {

@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { menuOf, offeredBeside, pickNow, signOut } from "../ui/testing.ts";
+import { menuOf, offeredBeside, pick, pickNow, signOut } from "../ui/testing.ts";
 import { ApiError, type Page, type PageVersion, type VersionBody } from "./api.ts";
-import { fakeConnector, fakeWorld, page } from "./testing.ts";
+import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { Workspace } from "./Workspace.tsx";
 
 /**
@@ -44,7 +44,7 @@ const VERSION: PageVersion = { id: "v_1", takenAt: "2026-12-01T10:00:00.000Z", k
 const BODY: VersionBody = { ...VERSION, doc: { type: "doc", content: [{ type: "paragraph", attrs: { id: "b_1" }, content: [{ type: "text", text: "Once" }] }] } };
 
 function setup({ path = "/", hash = "", pages = PAGES(), synced = true }: { path?: string; hash?: string; pages?: Page[]; synced?: boolean } = {}) {
-  const { api, rows } = fakeWorld(pages, undefined, { synced });
+  const { api, rows } = fakeWorld(pages, { ...ACCOUNT, features: ["workspaces"] }, { synced });
   Object.assign(api, { versions: async () => ({ versions: [VERSION], more: false }), version: async () => BODY });
   const visited: string[] = [];
   let rendered: ReturnType<typeof render>;
@@ -341,6 +341,12 @@ describe("edge cases", () => {
     expect(behind()).toEqual([false, false, false]);
     pickNow("Move");
     await screen.findByRole("dialog", { name: /^Move/ });
+    expect(behind()).toEqual([true, true, true]);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(behind()).toEqual([false, false, false]);
+    fireEvent.click(screen.getByRole("button", { name: "Pages" }));
+    await pick("New workspace…");
+    await screen.findByRole("dialog", { name: "New workspace" });
     expect(behind()).toEqual([true, true, true]);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(behind()).toEqual([false, false, false]);

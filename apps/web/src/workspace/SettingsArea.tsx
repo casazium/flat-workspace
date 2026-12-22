@@ -70,16 +70,20 @@ const ROLE_TEXT: Record<Role, string> = {
   guest: "You're a guest: you see the pages shared with you.",
 };
 
+const UNTITLED = "Untitled workspace";
+
 /** Its name, for those who may change it. Written on the device, so it works offline and syncs like any change. */
 function Rename({ workspaceName, rename }: { workspaceName: string; rename: (name: string) => Promise<void> }) {
   // Null until they type: a name changed elsewhere shows as it comes, but never over one being typed.
   const [typed, setTyped] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
+  const [saved, setSaved] = useState<string | null>(null);
   const [problem, setProblem] = useState(false);
+  // The name saved and not yet back from the device's rows: once it is, the field follows them again.
   const sent = useRef<string | null>(null);
   useEffect(() => {
-    // Theirs has arrived, or the server put the old one back.
-    if (sent.current !== null) setTyped((t) => (t === sent.current ? null : t));
+    if (sent.current === null) return setSaved((s) => (s === workspaceName ? s : null));
+    sent.current = null;
+    setTyped(null);
   }, [workspaceName]);
   const name = workspaceNameOf(typed ?? workspaceName);
   const can = typed !== null && name !== null && name !== workspaceName;
@@ -92,22 +96,30 @@ function Rename({ workspaceName, rename }: { workspaceName: string; rename: (nam
         setTyped(name);
         setProblem(false);
         rename(name).then(
-          () => setSaved(true),
-          () => setProblem(true),
+          () => setSaved(name),
+          () => {
+            sent.current = null;
+            setProblem(true);
+          },
         );
       }}
     >
       <input
         aria-label="Workspace name"
         value={typed ?? workspaceName}
-        onChange={(e) => (setTyped(e.target.value), setSaved(false))}
+        placeholder={UNTITLED}
+        onChange={(e) => {
+          sent.current = null;
+          setSaved(null);
+          setTyped(e.target.value);
+        }}
         maxLength={MAX_WORKSPACE_NAME}
         autoComplete="off"
       />
       <button type="submit" disabled={!can}>
         Save
       </button>
-      <span role="status">{saved && !can ? "Saved" : ""}</span>
+      <span role="status">{saved === workspaceName ? "Saved" : ""}</span>
       {problem ? (
         <p className="problem" role="alert">
           The name couldn't be saved on this device. Try again.
@@ -125,7 +137,7 @@ export function General({ workspaceName, role, rename, children }: { workspaceNa
         <h1 id="general-heading">General</h1>
         <dl>
           <dt>Workspace</dt>
-          <dd>{rename === undefined ? workspaceName : <Rename workspaceName={workspaceName} rename={rename} />}</dd>
+          <dd>{rename === undefined ? workspaceName.trim() || UNTITLED : <Rename workspaceName={workspaceName} rename={rename} />}</dd>
           <dt>Your part in it</dt>
           <dd>{ROLE_TEXT[role]}</dd>
         </dl>

@@ -1,4 +1,5 @@
 import { MAX_WORKSPACES_PER_USER } from "@workspace/access";
+import { ACCESS_CHANNEL, parseNotice } from "@workspace/db";
 import { testDatabase } from "@workspace/db/testing";
 import { afterAll, describe, expect, it } from "vitest";
 import { AccountError, memberSession } from "../accounts.ts";
@@ -66,6 +67,25 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("tells the services about its maker once it's made, and nothing when it's refused", async () => {
+    const [ada, none] = [await person(), await person(null)];
+    const heard: unknown[] = [];
+    const listener = await pool.connect();
+    try {
+      listener.on("notification", (n) => heard.push(parseNotice(n.payload ?? "")));
+      await listener.query(`LISTEN ${ACCESS_CHANNEL}`);
+      await expect(make(none)).rejects.toThrow();
+      await listener.query("SELECT 1");
+      expect(heard).toEqual([]);
+      await make(ada);
+      await listener.query("SELECT 1");
+      expect(JSON.stringify(heard)).toContain(ada);
+    } finally {
+      await listener.query("UNLISTEN *");
+      listener.release();
+    }
+  });
+
   it("says why not, with how many they have and what to do", async () => {
     const ada = await person();
     await make(ada);

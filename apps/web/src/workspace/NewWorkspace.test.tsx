@@ -2,9 +2,10 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { act, createRef } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { offered, pick, pickNow, workspaceInUse } from "../ui/testing.ts";
+import { offered, pick, pickNow, signOut, workspaceInUse, workspacesListed } from "../ui/testing.ts";
 import { ApiError, type Account, type Joined } from "./api.ts";
-import { NewWorkspace, workspaceId, type NewWorkspaceProps, type PendingWorkspace } from "./NewWorkspace.tsx";
+import { NewWorkspace, workspaceId, type NewWorkspaceProps } from "./NewWorkspace.tsx";
+import { memoryLocal } from "../offline/testing.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { SETTINGS_PATH } from "./settings.ts";
 import { Workspace } from "./Workspace.tsx";
@@ -22,7 +23,7 @@ function form(answers: Array<(asked: Asked) => Promise<Joined>> = [], more: Part
   const asked: Asked[] = [];
   const made: Joined[] = [];
   let terms = 0;
-  const pending = more.pending ?? (createRef() as { current: PendingWorkspace | null });
+  const pending = more.pending ?? (createRef() as { current: string | null });
   render(
     <NewWorkspace
       make={(input) => {
@@ -41,11 +42,12 @@ const fail = (status: number, message = "no") => () => Promise.reject(new ApiErr
 
 const FEATURES = ["favorites", "rename", "workspaces"];
 const as = (role: "owner" | "admin" | "member" | "guest", features: readonly string[] = FEATURES): Account => ({ ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role }], features });
-function app(account: Account = as("member"), path = "/") {
+function app(account: Account = as("member"), path = "/", local?: ReturnType<typeof memoryLocal>) {
   const world = fakeWorld([page({ id: "p_a", title: "Alpha" })], account);
   const visited: string[] = [];
-  render(<Workspace api={world.api} connect={fakeConnector().connect} rows={world.rows} path={path} navigate={(p) => visited.push(p)} />);
-  return { ...world, visited };
+  const view = (at: string) => <Workspace api={world.api} connect={fakeConnector().connect} rows={world.rows} path={at} navigate={(p) => visited.push(p)} {...(local === undefined ? {} : { local })} />;
+  const { rerender } = render(view(path));
+  return { ...world, visited, go: (to: string) => rerender(view(to)) };
 }
 const dialog = () => screen.queryByRole("dialog", { name: "New workspace" });
 
@@ -184,22 +186,118 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
-  it("asks for the same workspace again after no answer, though the form was closed between, and for another under another name", async () => {
-    const pending = createRef() as { current: PendingWorkspace | null };
+  it("asks for the same workspace again after no answer, though the form was closed between, the name changed, or the server failed", async () => {
+    const pending = createRef() as { current: string | null };
     const first = form([fail(0)], { pending });
     type("Lab");
     fireEvent.click(submit());
     expect((await screen.findByRole("alert")).textContent).toContain("needs a connection");
+    expect(document.activeElement).toBe(nameField());
     cleanup();
-    const second = form([fail(502), fail(0)], { pending });
-    type("Lab ");
+    const second = form([fail(502), fail(401, "sign in first"), async (a) => ({ ...joined(a), workspace: { id: a.id, name: "Lab" } })], { pending });
+    type("Labs");
+    fireEvent.click(submit());
+    expect((await screen.findByRole("alert")).textContent).toContain("needs a connection");
+    fireEvent.click(submit());
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("sign in first"));
+    fireEvent.click(submit());
+    await waitFor(() => expect(second.made).toHaveLength(1));
+    expect(new Set([...first.asked, ...second.asked].map((a) => a.id)).size).toBe(1);
+    expect(pending.current).toBeNull();
+  });
+
+  it("asks for another once one that got no answer has turned up on the device", async () => {
+    const { api, rows } = app();
+    await screen.findByRole("link", { name: "Alpha" });
+    const ids: string[] = [];
+    api.makeWorkspace = async ({ id }) => {
+      ids.push(id);
+      throw new ApiError(0, "offline");
+    };
+    await pick("New workspace…");
+    type("Lab");
     fireEvent.click(submit());
     await screen.findByRole("alert");
+    fireEvent.click(within(dialog()!).getByRole("button", { name: "Cancel" }));
+    await act(async () =>
+      rows.latest().batch(() => {
+        rows.latest().put("workspace", { id: ids[0]!, name: "Lab", links_enabled: 1 });
+        rows.latest().put("workspace_member", { id: `u_1:${ids[0]}`, workspace_id: ids[0]!, user_id: "u_1", role: "owner" });
+      }),
+    );
+    await waitFor(() => expect(workspacesListed()).toHaveLength(2));
+    pickNow("New workspace…");
     type("Other");
     fireEvent.click(submit());
-    await waitFor(() => expect(second.asked).toHaveLength(2));
-    expect(second.asked[0]!.id).toBe(first.asked[0]!.id);
-    expect(second.asked[1]!.id).not.toBe(first.asked[0]!.id);
+    await waitFor(() => expect(ids).toHaveLength(2));
+    expect(ids[1]).not.toBe(ids[0]);
+  });
+
+  it("opens nothing, and leaves nothing open, when the session ends before the answer", async () => {
+    const { api } = app();
+    await screen.findByRole("link", { name: "Alpha" });
+    let answer = () => {};
+    const real = api.makeWorkspace;
+    api.makeWorkspace = async (input) => {
+      await new Promise<void>((done) => (answer = done));
+      return real(input);
+    };
+    await pick("New workspace…");
+    type("Lab");
+    fireEvent.click(submit());
+    await waitFor(() => expect(submit().textContent).toBe("Making it…"));
+    signOut();
+    await screen.findByRole("heading", { name: "Sign in" });
+    await act(async () => answer());
+    expect(screen.getByRole("heading", { name: "Sign in" })).toBeTruthy();
+    expect(dialog()).toBeNull();
+    expect(document.querySelector(".workspace-menu")).toBeNull();
+  });
+
+  it("is online again in the one just made, when the app was opened offline", async () => {
+    const local = memoryLocal();
+    local.remember({ user: { id: "u_1", name: "Ada" }, features: FEATURES });
+    const world = fakeWorld([page({ id: "p_a", title: "Alpha" })], as("member"));
+    const account = world.api.account;
+    world.api.account = () => Promise.reject(new ApiError(0, "offline"));
+    render(<Workspace api={world.api} connect={fakeConnector().connect} rows={world.rows} path="/" navigate={() => {}} local={local} />);
+    await screen.findByText("Offline: showing the pages saved on this device.");
+    world.api.account = account;
+    await pick("New workspace…");
+    type("Lab");
+    fireEvent.click(submit());
+    await screen.findByText("Loading pages…");
+    expect(screen.queryByText(/^Offline:/)).toBeNull();
+  });
+
+  it("closes when another page opens behind it, but not while it waits", async () => {
+    const { api, go } = app();
+    await screen.findByRole("link", { name: "Alpha" });
+    await pick("New workspace…");
+    go("/p/p_a");
+    await waitFor(() => expect(dialog()).toBeNull());
+    api.makeWorkspace = () => new Promise(() => {});
+    await pick("New workspace…");
+    type("Lab");
+    fireEvent.click(submit());
+    await waitFor(() => expect(submit().textContent).toBe("Making it…"));
+    go("/");
+    expect(dialog()).not.toBeNull();
+  });
+
+  it("opens the one made, though the account is in another by then", async () => {
+    const { api } = app({ user: { id: "u_1", email: "ada@example.test", name: "Ada" }, workspaces: [], features: FEATURES }, "/", memoryLocal());
+    await screen.findByRole("heading", { name: "No workspace yet" });
+    const real = api.makeWorkspace;
+    api.makeWorkspace = async (input) => {
+      const made = await real(input);
+      const now = api.signedIn()!;
+      api.account = async () => ({ ...now, workspaces: [{ id: "w_other", name: "Other", role: "member" }, ...now.workspaces] });
+      return made;
+    };
+    type("Mine");
+    fireEvent.click(submit());
+    await waitFor(() => expect(document.querySelector(".workspace-menu")?.textContent).toContain("Mine"));
   });
 
   it("asks once however often it's pressed, and can't be closed until it's answered", async () => {

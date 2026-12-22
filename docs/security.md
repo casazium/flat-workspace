@@ -232,6 +232,7 @@ A malformed request is a 400. A well-formed one is a 200 with one result per ope
 | Google start | `provider` google; `next` workspace/invite/oauth | [app.ts](../apps/server/src/app.ts) | 400 |
 | Invite link, read-only link | 1–100 characters, then a 43-character secret | [app.ts](../apps/server/src/app.ts), [app.ts](../apps/server/src/app.ts), [secrets.ts](../apps/server/src/secrets.ts) | 400 / 403 / 404 |
 | Display name | Schema ≤ 200 characters; then trimmed, 1–100 units, well-formed, no control characters | [app.ts](../apps/server/src/app.ts), [tokens/index.ts](../packages/tokens/src/index.ts) | 400 |
+| New workspace | Id `w_` and 22–64 of A–Z, a–z, 0–9, `-`, `_`; name 1–200 visible characters; display name as above. On Free, 2 a person at once and 5 made in 30 days, deleted ones counted; none with `NEW_WORKSPACES=off` | [workspaces/make.ts](../apps/server/src/workspaces/make.ts), [app.ts](../apps/server/src/app.ts) | 400; 409 at a limit or for an id in use; 403 when off |
 | New invite | Role from the list; `days` 1–365; `uses` 1–10,000 | [app.ts](../apps/server/src/app.ts) | 400 |
 | Sessions | Session id 1–100; end-all `keepThis` boolean | [sessions.ts](../apps/server/src/sessions.ts), [sessions.ts](../apps/server/src/sessions.ts) | 400 |
 | Account deletion | Workspace name 1–400 to confirm; the delete itself takes `{}` | [deletion/route.ts](../apps/server/src/deletion/route.ts), [deletion/route.ts](../apps/server/src/deletion/route.ts) | 400 |
