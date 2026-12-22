@@ -140,6 +140,7 @@ const app = buildApp({
   storageHealth: () => storageJobs?.latest() ?? null,
   onRowsWritten: (rows) => storageJobs?.rowsWritten(rows),
   files,
+  newWorkspaces: config.newWorkspaces,
   attachmentLimits: { maxBytes: MAX_ATTACHMENT_BYTES, quotaBytes: config.storageQuotaBytes },
   imports: { raw, runner },
   exports: { files: exportFiles, runner: exportRunner },

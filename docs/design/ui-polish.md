@@ -104,4 +104,4 @@ Each step is one pull request with tests, and the same set of screenshots is tak
 
 Step 4 is two pull requests ([its plan](ui-step-4.md)): 4a, the sidebar, Settings and the page header ([decision 0128](../decisions/0128-one-sidebar-one-settings.md)); 4b, rename and "New workspace".
 
-**To decide before 4b:** how many workspaces one person can make. The proposal is two free ones.
+**Decided for 4b:** one person can make two free workspaces (22 December 2026).

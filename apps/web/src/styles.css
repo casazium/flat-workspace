@@ -330,6 +330,9 @@ form input, form select, form textarea { font-weight: 400; }
 .general dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 24px; margin: 0; }
 .general dt { color: var(--muted); }
 .general dd { margin: 0; overflow-wrap: anywhere; }
+.general form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.general form input { flex: 0 1 320px; min-width: 0; }
+.general form .problem { flex-basis: 100%; margin: 0; }
 .sign-out { margin-top: 32px; }
 @media (max-width: 1000px) { .settings { grid-template-columns: 150px minmax(0, 1fr); gap: 24px; } }
 @media (max-width: 720px) {
@@ -373,7 +376,9 @@ form input, form select, form textarea { font-weight: 400; }
 .move-dialog .hint, .move-dialog .empty { font-size: 14px; color: var(--muted); }
 .move-dialog .warn { font-size: 14px; border-left: 3px solid var(--warn); padding-left: 8px; }
 .move-dialog select { font: inherit; max-width: 100%; }
-.move-dialog .actions { display: flex; gap: 10px; margin-top: 10px; }
+.move-dialog .actions, .new-workspace .actions { display: flex; gap: 10px; margin-top: 10px; }
+.new-workspace label { display: flex; flex-direction: column; gap: 4px; margin: 12px 0; }
+.new-workspace input { box-sizing: border-box; width: 100%; max-width: 400px; }
 
 /* Read-only links (M2 PR 12c): the dialog's section, the URL shown once, and the public page. */
 .share-dialog .link-section { margin-top: 14px; }

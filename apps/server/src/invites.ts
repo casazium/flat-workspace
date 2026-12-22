@@ -1,10 +1,11 @@
 import type { Role } from "@workspace/access";
+import { workspaceNameOf } from "@workspace/schema/workspace-name";
 import type pg from "pg";
 import { hashSecret, newId, newSecret } from "./secrets.ts";
 
 /**
  * Workspaces and their invite links, made by the operator's `admin invite` and by owners and admins
- * (`POST /api/invites`). An invite carries the role it gives; a signed-in account redeems it (`accounts.ts`). Only
+ * (`POST /api/invites`); people make workspaces of their own in workspaces/make.ts. An invite carries the role it gives; a signed-in account redeems it (`accounts.ts`). Only
  * hashes of the secrets are stored. M1's invite sign-in, which made members without accounts, is gone (M2 PR 13a).
  */
 export const INVITE_DAYS = 14;
@@ -24,9 +25,9 @@ export const WORKSPACE_ID = /^[!-~]{1,200}$/;
 /** Creates the workspace if it doesn't exist yet, and returns its name as stored. */
 export async function ensureWorkspace(pool: pg.Pool, id: string, name: string): Promise<string> {
   if (!WORKSPACE_ID.test(id)) throw new RangeError("a workspace id is 1 to 200 printable ASCII characters, with no spaces");
-  const trimmed = name.trim();
-  if (trimmed === "" || trimmed.length > 200) throw new RangeError("a workspace name is 1 to 200 characters");
-  await pool.query("INSERT INTO app.workspace (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", [id, trimmed]);
+  const clean = workspaceNameOf(name);
+  if (clean === null) throw new RangeError("a workspace name is 1 to 200 visible characters");
+  await pool.query("INSERT INTO app.workspace (id, name) VALUES ($1, $2) ON CONFLICT (id) DO NOTHING", [id, clean]);
   return (await pool.query<{ name: string }>("SELECT name FROM app.workspace WHERE id = $1", [id])).rows[0]!.name;
 }
 

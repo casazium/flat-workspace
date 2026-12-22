@@ -122,6 +122,10 @@ export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | un
     const page = known === undefined ? "a page" : quoted(known);
     return u.op === "PUT" ? `Adding ${page} to Favorites` : u.op === "DELETE" ? `Removing ${page} from Favorites` : `Moving ${page} in Favorites`;
   }
+  if (u.table === "workspace") {
+    if (typeof u.data["name"] === "string") return `Renaming the workspace to ${quoted(u.data["name"])}`;
+    return "links_enabled" in u.data ? `Turning links to the workspace's pages ${Number(u.data["links_enabled"]) === 0 ? "off" : "on"}` : "A change to the workspace";
+  }
   if (u.table === "comment") return u.op === "PUT" ? "Adding a comment" : u.op === "DELETE" ? "Deleting a comment" : "Editing a comment";
   const who = u.table === "workspace_member" || u.table === "page_share" ? nameOf(personOf(u.rowId)) : undefined;
   const person = who === undefined || who.trim() === "" ? "someone" : who;
@@ -179,6 +183,13 @@ const MEMBER_REASONS: Record<string, string> = {
   "skipped:dependency": "An earlier change to the same person wasn't saved.",
 };
 
+/** A change to the workspace itself: its name, or whether its pages can be linked. */
+const WORKSPACE_REASONS: Record<string, string> = {
+  "rejected:not_found": "You aren't in the workspace any more.",
+  "rejected:forbidden": "Only the workspace's owners and admins can change this.",
+  "skipped:dependency": "An earlier change to the workspace wasn't saved.",
+};
+
 /** Where a change to a share needs other words (M2 PR 11b): the server refuses sharing a Private page, or with someone outside the workspace, as invalid. */
 const SHARE_REASONS: Record<string, string> = {
   "rejected:invalid": "The page is Private, or they aren't in the workspace any more.",
@@ -200,6 +211,7 @@ export function unsavedReason(u: Unsaved): string {
   if (u.table === "workspace_member" && Object.hasOwn(MEMBER_REASONS, u.status)) return MEMBER_REASONS[u.status]!;
   // A plan's member cap (M7 PR 1): only the server's words say which plan, how many it allows and what to do.
   if (u.table === "workspace_member" && u.status === "rejected:too_large" && u.reason !== null && u.reason.trim() !== "") return sentence(u.reason);
+  if (u.table === "workspace" && Object.hasOwn(WORKSPACE_REASONS, u.status)) return WORKSPACE_REASONS[u.status]!;
   if (u.table === "favorite" && Object.hasOwn(FAVORITE_REASONS, u.status)) return FAVORITE_REASONS[u.status]!;
   if (u.table === "page_share" && Object.hasOwn(SHARE_REASONS, u.status)) return SHARE_REASONS[u.status]!;
   // A refused move has many possible reasons, and the server's own words say which (M2 PR 11c).

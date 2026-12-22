@@ -142,6 +142,14 @@ describe("positive", () => {
     expect(apply("owner", { kind: "setLinks", workspaceId: "w1", enabled: true }, off).linksOff).toEqual(new Set());
   });
 
+  it("lets owners and admins rename the workspace, and touches nobody's access", () => {
+    const once = apply("admin", { kind: "renameWorkspace", workspaceId: "w1", name: "New" });
+    expect(once).toEqual({ ...world, renamed: new Map([["w1", "New"]]) });
+    expect(apply("owner", { kind: "renameWorkspace", workspaceId: "w1", name: "Newer" }, once).renamed).toEqual(new Map([["w1", "Newer"]]));
+    expect(world.renamed.size).toBe(0);
+    expect(affectedPages(view, { kind: "renameWorkspace", workspaceId: "w1", name: "New" })).toEqual([]);
+  });
+
   it("names the pages whose guest rows a change can touch", () => {
     expect(affectedPages(view, create("n", "c"))).toEqual(["n"]);
     expect(affectedPages(view, { kind: "updatePage", id: "b", title: "x" })).toEqual(["b"]);
@@ -168,6 +176,7 @@ describe("negative", () => {
     expect(code("g1", { kind: "updatePage", id: "b", title: "x" })).toBe("forbidden");
     expect(code("g1", { kind: "setRole", workspaceId: "w1", userId: "g2", role: null })).toBe("forbidden");
     expect(code("g1", { kind: "setLinks", workspaceId: "w1", enabled: false })).toBe("forbidden");
+    expect(code("g1", { kind: "renameWorkspace", workspaceId: "w1", name: "x" })).toBe("forbidden");
   });
 
   it("treats what a guest can't see as not found, so a refusal never confirms it exists", () => {
@@ -198,6 +207,7 @@ describe("negative", () => {
       expect(code(actor, { kind: "updatePage", id: "a", title: "x" })).toBe("not_found");
       expect(code(actor, { kind: "setRole", workspaceId: "w1", userId: "g1", role: null })).toBe("not_found");
       expect(code(actor, { kind: "setLinks", workspaceId: "w1", enabled: false })).toBe("not_found");
+      expect(code(actor, { kind: "renameWorkspace", workspaceId: "w1", name: "x" })).toBe("not_found");
     }
   });
 
@@ -205,6 +215,7 @@ describe("negative", () => {
     const t = viewOf(applyChange(world, "member", { kind: "trashPage", id: "d" }, "t"));
     expect(code("member", { kind: "deletePage", id: "d" }, t)).toBe("forbidden");
     expect(code("member", { kind: "setLinks", workspaceId: "w1", enabled: false })).toBe("forbidden");
+    expect(code("member", { kind: "renameWorkspace", workspaceId: "w1", name: "x" })).toBe("forbidden");
     expect(code("member", { kind: "setRole", workspaceId: "w1", userId: "g1", role: "member" })).toBe("forbidden");
     expect(code("owner", create("n", "z"))).toBe("not_found");
     expect(code("owner", { kind: "movePage", id: "a", parentId: "z" })).toBe("not_found");

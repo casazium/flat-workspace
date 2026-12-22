@@ -9,7 +9,7 @@ Two pull requests, because they fail in different ways:
 | **4a** | The sidebar, one Settings area and the page header | the web app only |
 | **4b** | Renaming a workspace, and "New workspace" with its limit | server, rows and web app |
 
-4b waits for one decision: how many workspaces one person can make. The proposal is two free ones.
+One person can make two free workspaces (decided 22 December 2026).
 
 ## 4a
 
@@ -83,7 +83,33 @@ Rename and New workspace (4b); the trash's own screen, the comments column and t
 - **Browsers:** the existing specs through helpers for the menus, in all four setups, and one new spec for finding things: from a page to Settings, each screen, and back, by keyboard and by touch.
 - The same 29 screens photographed before and after, light, dark and phone.
 
-## 4b, once the limit is decided
+## 4b
 
-- **Rename:** owners and admins, in General; a row change through the upload queue like the links switch, so it works offline; refused when blank or too long.
-- **New workspace:** a name, then an empty workspace with its maker as owner on the Free plan. Made on the server only, in one transaction with the count, so two presses can't pass the limit. Also offered on the "No workspace yet" screen.
+### The limit
+
+- Two free workspaces per person, counted as the workspaces **they made** that are live and on the Free plan now. One that is paid for or comped doesn't count, nor one the operator made, one they joined, or one that is deleted.
+- Made, not owned: someone made an owner of another team's workspace loses nothing, and giving a workspace away doesn't earn another.
+- When a paid workspace falls back to Free, nothing is taken away; they only can't make another while they have two.
+- Making and deleting over and over is stopped by a second limit: five free ones made in 30 days, deleted ones included, since a deleted workspace is kept that long.
+- Anyone in a workspace can now make one and invite people to it, so sign-up is by invite but no longer the operator's alone. `NEW_WORKSPACES=off` on the server turns making them off.
+- The existing cap on how many workspaces an account is in applies too.
+
+### Server
+
+- **Migration 0048:** `app.workspace.created_by`, the account that made it, null for the operator's (so for every one there is now) and once that account is deleted. It isn't synced.
+- **`POST /api/workspaces {id, name, displayName?}`** for a signed-in account that has accepted the terms in force. In one transaction, under the account's lock that joining takes: the limits, the workspace, its maker as owner. Returns the same shape as joining. The app chooses the id and keeps it when it tries again, so an answer that got lost doesn't make a second workspace. An account that never chose a name others see must send one, as joining asks. No plan row: that is Free. Refusals are 409 with words the app shows as they are.
+- **Renaming** goes through the upload queue as a change to the workspace's row, like the switch for links: owners and admins, decided in `packages/access`. It travels as a map of new names in the access world, written with the rest. Names are normalized (NFC), with runs of spaces made one, 1 to 200 characters, with something visible in them and no control characters; the same check for both, in `packages/schema`. The question before deleting a workspace compares names the same way, and says the current name when it's refused.
+- **`features`** gains `rename`, and `workspaces` unless it's turned off, so an app newer than its server offers neither.
+- Stripe keeps the name a customer had when it was made.
+
+### Web app
+
+- **Rename:** in General, for owners and admins: a field with the name, and Save. It works offline, and a refusal shows under "Couldn't save" with the name it was to have. The new name shows everywhere at once, and on everyone's devices as it syncs.
+- **New workspace:** in the workspace's menu, for everyone, guests included, and on the "No workspace yet" and "No longer in…" screens. A dialog asks for a name, and says that it starts on the Free plan. It asks for the person's own name too if they never chose one. Made, it opens at once, before the device has its rows, and its pages screen offers the templates once the device has it.
+- Offline it says it needs a connection. What was typed stays after any refusal.
+
+### Tests
+
+- **Server:** the limits at one below, at and over; two requests at the same moment; the same request twice; paid, comped, comp ended, deleted, restored, operator-made and joined workspaces; terms not accepted; names blank, too long, invisible; renaming by each role, outsiders, and in a deleted workspace; the account deleted.
+- **Web:** each role; offline; refused; a double press; switching and opening while rows haven't arrived; the name changing under an open field; an older server.
+- **Browsers:** make a workspace, write a page in it and go back; the third refused; a rename reaching a second person; the limit after deleting one.

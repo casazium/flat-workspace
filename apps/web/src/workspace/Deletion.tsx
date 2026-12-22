@@ -1,3 +1,4 @@
+import { sameWorkspaceName } from "@workspace/schema/workspace-name";
 import { useEffect, useRef, useState } from "react";
 import { ApiError, type AccountDeletion } from "./api.ts";
 
@@ -24,7 +25,7 @@ export function DeleteWorkspace({ workspaceName, remove }: DeleteWorkspaceProps)
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState(false);
-  const matches = typed.trim() === workspaceName;
+  const matches = sameWorkspaceName(typed, workspaceName);
 
   if (done) {
     return (

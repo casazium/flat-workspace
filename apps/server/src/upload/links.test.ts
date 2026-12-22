@@ -295,14 +295,14 @@ describe("negative", () => {
     expect((await linkOf(M))!.page_id).toBe(q);
   });
 
-  it("refuses a workspace change other than the switch, and switch values that aren't true or false", async () => {
+  it("refuses a workspace change other than the switch and the name, and switch values that aren't true or false", async () => {
     const ws = await workspace();
     const owner = await person(ws, "owner");
     for (const op of [
       { op: "PUT", table: "workspace", id: ws, data: { name: "x", links_enabled: 1 } },
       { op: "DELETE", table: "workspace", id: ws },
-      { op: "PATCH", table: "workspace", id: ws, data: { name: "Renamed" } },
-      { op: "PATCH", table: "workspace", id: ws, data: { name: "Renamed", links_enabled: false } },
+      { op: "PATCH", table: "workspace", id: ws, data: { slack_team: "Theirs" } },
+      { op: "PATCH", table: "workspace", id: ws, data: { created_by: owner, links_enabled: false } },
       { op: "PATCH", table: "workspace", id: ws, data: {} },
       setLinks(ws, 2),
       setLinks(ws, "false"),

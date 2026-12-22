@@ -86,7 +86,7 @@ test.describe("negative", () => {
     await expect((await openSettings(page)).getByRole("link")).toHaveText(["General", "Import", "Export", "This device", "Connected AI tools"]);
     await expect(page.getByText("You're a member")).toBeVisible();
     await expect(page.getByRole("button", { name: /^Delete/ })).toHaveCount(0);
-    await expect((await openWorkspaceMenu(page)).getByRole("menuitem")).toHaveText(["Settings", "Sign out"]);
+    await expect((await openWorkspaceMenu(page)).getByRole("menuitem")).toHaveText(["Settings", "New workspace…", "Sign out"]);
   });
 
   test("the second click of a double-click on a menu's item presses nothing under it", async ({ browser }) => {

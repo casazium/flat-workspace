@@ -1,4 +1,5 @@
 import { LEVELS, ROLES, type Change, type Code, type Level, type Page, type PageKind, type Role } from "@workspace/access";
+import { workspaceNameOf } from "@workspace/schema/workspace-name";
 import type { Op } from "./parse.ts";
 
 /**
@@ -249,16 +250,27 @@ export function linkChanges(actor: string, op: Op, known: boolean, { pageWorkspa
 }
 
 /**
- * The workspace row (M2 PR 12a): only its switch for read-only links is written here. Workspaces are made by
- * invite and the admin command, so there is no PUT or DELETE. `known` says whether the writer is in the workspace.
+ * The workspace row: its switch for read-only links (M2 PR 12a) and its name (decision 0129) are written here.
+ * Workspaces are made by the operator and by `POST /api/workspaces`, and deleted by a route of their own, so there is
+ * no PUT or DELETE. `known` says whether the writer is in the workspace.
  */
-export function workspaceChange(op: Op, known: boolean): Change {
+export function workspaceChanges(op: Op, known: boolean): Change[] {
   if (op.keepLinks !== undefined) throw invalid("only a removal or a change of role keeps links");
-  if (!known) return { kind: "setLinks", workspaceId: op.id, enabled: true };
+  if (!known) return [{ kind: "setLinks", workspaceId: op.id, enabled: true }];
   if (op.op !== "PATCH") throw invalid("a workspace is only changed here");
-  for (const column of Object.keys(op.data)) if (column !== "links_enabled") throw invalid(`column ${column} can't be written`);
-  const value = op.data["links_enabled"];
-  // The device's SQLite holds a boolean as 0 or 1.
-  if (value !== true && value !== false && value !== 0 && value !== 1) throw invalid(op.data["links_enabled"] === undefined ? "nothing to change" : "links_enabled is true or false");
-  return { kind: "setLinks", workspaceId: op.id, enabled: value === true || value === 1 };
+  for (const column of Object.keys(op.data)) if (column !== "links_enabled" && column !== "name") throw invalid(`column ${column} can't be written`);
+  const changes: Change[] = [];
+  if ("links_enabled" in op.data) {
+    const value = op.data["links_enabled"];
+    // The device's SQLite holds a boolean as 0 or 1.
+    if (value !== true && value !== false && value !== 0 && value !== 1) throw invalid("links_enabled is true or false");
+    changes.push({ kind: "setLinks", workspaceId: op.id, enabled: value === true || value === 1 });
+  }
+  if ("name" in op.data) {
+    const name = workspaceNameOf(op.data["name"]);
+    if (name === null) throw invalid("a workspace name is 1 to 200 visible characters");
+    changes.push({ kind: "renameWorkspace", workspaceId: op.id, name });
+  }
+  if (changes.length === 0) throw invalid("nothing to change");
+  return changes;
 }

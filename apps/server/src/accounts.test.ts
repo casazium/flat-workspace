@@ -167,7 +167,7 @@ describe("positive", () => {
       user: { email, name: "Ada Lovelace" },
       workspaces: [{ id: "w_one", name: "One", role: "owner" }],
       // The app shows a star only where this is said (M1b PR 1).
-      features: ["favorites"],
+      features: ["favorites", "rename", "workspaces"],
     });
   });
 
@@ -721,5 +721,31 @@ describe("edge cases", () => {
     await expect(redeem(pool, browser.jar.get(INVITE_COOKIE), id)).rejects.toThrow("choose the name");
     expect((await pool.query("SELECT uses FROM app.invite WHERE id = $1", [invite.id])).rows[0].uses).toBe(0);
     expect((await browser.call("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: "Ada" })).statusCode).toBe(200);
+  });
+
+  it("makes a workspace for someone who signed in but never joined one, after the terms and a name, and only where that's on", async () => {
+    const { secret } = await inviteSecret("w_one");
+    const ada = new Browser();
+    expect((await ada.call("POST", "/api/invites/start", { invite: secret })).statusCode).toBe(200);
+    await signIn(ada, nextEmail());
+    const id = `w_${"n".repeat(22)}`;
+    const ask = (more: object = {}, browser = ada) => browser.call("POST", "/api/workspaces", { id, name: "Fresh", ...more });
+    expect((await ask({}, new Browser())).statusCode).toBe(401);
+    expect((await ask()).statusCode).toBe(428);
+    expect((await ada.call("POST", "/api/terms/accept", { version: TERMS_VERSION })).statusCode).toBe(200);
+    const nameless = await ask();
+    expect([nameless.statusCode, nameless.json().error]).toEqual([400, "choose the name others will see"]);
+    for (const bad of [{ name: 5 }, { id: "w_demo" }, { role: "owner" }]) expect((await ask({ displayName: "Ada", ...bad })).statusCode).toBe(400);
+    const made = await ask({ displayName: "Ada" });
+    expect([made.statusCode, made.json()]).toEqual([201, { workspace: { id, name: "Fresh" }, role: "owner" }]);
+    expect((await ada.call("GET", "/api/account")).json()).toMatchObject({ user: { name: "Ada" }, workspaces: [{ id, name: "Fresh", role: "owner" }] });
+    expect((await ada.call("POST", "/api/powersync/token", {})).statusCode).toBe(200);
+
+    const off = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, newWorkspaces: false });
+    const there = new Browser(off);
+    for (const [name, value] of ada.jar) there.jar.set(name, value);
+    expect((await there.call("POST", "/api/workspaces", { id: `w_${"m".repeat(22)}`, name: "No" })).statusCode).toBe(403);
+    expect((await there.call("GET", "/api/account")).json().features).toEqual(["favorites", "rename"]);
+    await off.close();
   });
 });

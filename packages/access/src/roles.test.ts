@@ -9,7 +9,7 @@ const ids = (ms: readonly Member[]) => ms.map((m) => m.userId).sort();
 describe("positive", () => {
   it("gives owners everything, admins all but owners and deleting the workspace, members page work, guests nothing", () => {
     const all = [...ROLE_TABLE.owner];
-    expect(all).toHaveLength(15);
+    expect(all).toHaveLength(16);
     expect(all.filter((c) => !may("admin", c))).toEqual(["manageOwners", "deleteWorkspace"]);
     expect(all.filter((c) => may("member", c))).toEqual(["editWorkspacePages", "createTopLevel", "privateSection", "share", "createLink", "useAi", "makeTokens"]);
     // AI is used by members and up, and managed by owners and admins (M6).

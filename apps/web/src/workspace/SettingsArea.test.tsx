@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Role } from "./api.ts";
 import { AI_PATH, DEVICE_PATH, isSettings, MEMBERS_PATH, SETTINGS, SETTINGS_PATH, settingsFor, TOKENS_PATH } from "./settings.ts";
@@ -73,6 +73,29 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("won't save a name that's empty or the one it has, and says when this device couldn't write it", async () => {
+    const asked: string[] = [];
+    const view = (name: string) => <General workspaceName={name} role="owner" rename={(to) => (asked.push(to), Promise.reject(new Error("full")))} />;
+    const { rerender } = render(view("Studio"));
+    const field = screen.getByLabelText("Workspace name");
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    for (const value of ["", "  ", "Studio", " Studio "]) {
+      fireEvent.change(field, { target: { value } });
+      expect(save.disabled).toBe(true);
+      fireEvent.submit(field.closest("form")!);
+    }
+    expect(asked).toEqual([]);
+    fireEvent.change(field, { target: { value: "Lab" } });
+    fireEvent.click(save);
+    expect((await screen.findByRole("alert")).textContent).toContain("couldn't be saved");
+    expect(asked).toEqual(["Lab"]);
+    expect(screen.queryByText("Saved")).toBeNull();
+    expect(save.disabled).toBe(false);
+    // What they typed is still theirs to save, though another name comes meanwhile.
+    rerender(view("Theirs"));
+    expect((field as HTMLInputElement).value).toBe("Lab");
+  });
+
   it("counts nothing else as Settings", () => {
     for (const path of ["/", "/inbox", "/p/p_a", "/settings/", "/member", "", "/Settings"]) expect(isSettings(path)).toBe(false);
   });
@@ -91,6 +114,41 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("says Saved only while the workspace has the name saved, and never puts back one typed since", async () => {
+    const view = (name: string) => <General workspaceName={name} role="owner" rename={async () => {}} />;
+    const { rerender } = render(view("Studio"));
+    const field = () => screen.getByLabelText("Workspace name") as HTMLInputElement;
+    const save = async (name: string) => {
+      fireEvent.change(field(), { target: { value: name } });
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Save" })));
+    };
+    await save("Lab");
+    expect(screen.queryByText("Saved")).toBeNull();
+    rerender(view("Lab"));
+    expect(screen.getByText("Saved")).toBeTruthy();
+    // Refused: the server's name comes back.
+    rerender(view("Studio"));
+    expect(field().value).toBe("Studio");
+    expect(screen.queryByText("Saved")).toBeNull();
+    // The same name typed again, and one from elsewhere before it's saved.
+    fireEvent.change(field(), { target: { value: "Lab" } });
+    rerender(view("Theirs"));
+    expect(field().value).toBe("Lab");
+    // Typed on after saving, before the saved name is back.
+    await save("Next");
+    fireEvent.change(field(), { target: { value: "Next one" } });
+    rerender(view("Next"));
+    expect(field().value).toBe("Next one");
+  });
+
+  it("shows a workspace with a blank name as untitled, in the field only as a hint", () => {
+    const { rerender } = render(<General workspaceName=" " role="member" />);
+    expect(screen.getByText("Untitled workspace")).toBeTruthy();
+    rerender(<General workspaceName="" role="owner" rename={async () => {}} />);
+    const field = screen.getByLabelText("Workspace name") as HTMLInputElement;
+    expect([field.value, field.placeholder]).toEqual(["", "Untitled workspace"]);
+  });
+
   it("lists no This device where the app knows of none", () => {
     expect(settingsFor("guest", false).map((s) => s.path)).toEqual([SETTINGS_PATH]);
     expect(settingsFor("owner", false).some((s) => s.path === DEVICE_PATH)).toBe(false);

@@ -143,7 +143,7 @@ async function restoreGuestRows(client: pg.PoolClient, workspaceId: string, user
   await refreshGuestRows(client, workspaceId, pages.rows.map((r) => r.id));
 }
 
-async function setProfile(client: pg.PoolClient, userId: string, name: string): Promise<void> {
+export async function setProfile(client: pg.PoolClient, userId: string, name: string): Promise<void> {
   await client.query("INSERT INTO app.profile (user_id, name) VALUES ($1, $2) ON CONFLICT (user_id) DO UPDATE SET name = excluded.name", [userId, name]);
 }
 
@@ -151,7 +151,7 @@ async function setProfile(client: pg.PoolClient, userId: string, name: string): 
  * What this server can do that an earlier one couldn't, for an app that may be newer than it: an upload naming a table the
  * server doesn't know is refused whole, so the app offers only what's listed.
  */
-export const FEATURES = ["favorites"] as const;
+export const FEATURES = ["favorites", "rename"] as const;
 export type Account = { user: { id: string; email: string; name: string | null }; workspaces: Array<{ id: string; name: string; role: Role }>; features: readonly string[] };
 
 /** A signed-in account: who they are and the workspaces they are a current member of, by name. */

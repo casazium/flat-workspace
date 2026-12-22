@@ -129,6 +129,12 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
       return `https://accounts.google.com/o/oauth2/v2/auth?next=${next}`;
     },
     redeemInvite: async () => ({ workspace: { id: "w_1", name: "Studio" }, role: "member" as const }),
+    makeWorkspace: async ({ id, name, displayName }: { id: string; name: string; displayName?: string }) => {
+      if (current === null) return refuse(401, "sign in first");
+      calls.push(`make workspace ${name}${displayName === undefined ? "" : ` as ${displayName}`}`);
+      current = { ...current, user: { ...current.user, name: displayName ?? current.user.name }, workspaces: [...current.workspaces, { id, name, role: "owner" }] };
+      return { workspace: { id, name }, role: "owner" as const };
+    },
     acceptTerms: async (version: string) => {
       calls.push(`accept terms ${version}`);
       if (current !== null) current = { ...current, termsAccepted: true };

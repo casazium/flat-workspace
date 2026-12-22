@@ -147,6 +147,7 @@ exports[`edge cases > sorts every table and column of the database into what is 
     ],
     "app.workspace": [
       "created_at",
+      "created_by",
       "deleted_by",
       "links_enabled",
       "slack_team",
