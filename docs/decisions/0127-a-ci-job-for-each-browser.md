@@ -16,7 +16,7 @@ The end-to-end tests ran in two jobs, desktop and phone, each in Chromium and th
 | of which WebKit, about | 17 min | 22 min |
 | The whole desktop job | 33 min | cancelled at 40 min, every desktop test passed |
 
-The phone's tests took 36 minutes in the first of those runs. So a slow runner alone could fail a pull request. The share of each browser is estimated from the times of the progress lines, since CI prints dots.
+The phone's tests took 36 minutes in the first of those runs, with one failure (a real fault, fixed in that pull request). So a slow runner alone could fail a pull request. The share of each browser is estimated from the times of the progress lines, since CI prints dots.
 
 ## Decision
 
@@ -29,13 +29,13 @@ The phone's tests took 36 minutes in the first of those runs. So a slow runner a
 ## Options considered
 
 - **A higher limit.** One line, but the wait for CI stays at 33 to 40 minutes and grows with every spec.
-- **More workers in one job.** The tests share one stack on one runner, and WebKit is already limited by the processor there.
+- **More workers in one job.** The tests share one stack on one runner, so more of them at once would slow each other. Not measured.
 - **Playwright's shards.** An even split by count rather than by browser, so a failure is named by a number instead of a browser. Worth adding to WebKit's jobs when they pass about 30 minutes.
-- **A gate for each size.** That takes two matrix jobs with the same steps written twice, as before. The phone's copy had already drifted from the desktop's.
+- **A gate for each size.** That takes two matrix jobs with the same steps written twice, as before.
 
 ## Consequences
 
 - The slowest job should take about 20 minutes, or 25 on a slow runner, of its 40.
-- A pull request uses two more runners. Each repeats about a minute and a half of setup. Minutes are free while the repository is public; decision 0019's reasons would apply again if it became private.
+- A pull request runs four browser jobs instead of two, and two short gates. Each browser job repeats about a minute and a half of setup. Minutes are free while the repository is public; decision 0019's reasons would apply again if it became private.
 - After a failure, "Re-run failed jobs" repeats one browser instead of two, and the gates.
 - A failed job's traces are in `e2e-traces-<project>`.

@@ -135,7 +135,7 @@ Still open:
 
 - **The stored document format** didn't change in M6: `packages/editor`'s schema is as it was. Agent writes are ordinary edits through the page service and its update gate, as the person: `apps/server/src/agent/tools.test.ts:140` runs them against a real page service, and `:370` a refusal from the page service is the tool's refusal.
 - **Migrations, each with its test:** `packages/db/src/ai.test.ts:54` 0030 on a database from before it leaves its pages and turns AI off for existing workspaces; `packages/db/src/agent-edits.test.ts:71` 0031 on a database from before it keeps its versions; `packages/db/src/chat.test.ts:42` 0032 keeps mentions and replies as before, on a fresh database; `packages/db/src/api-tokens.test.ts:42` 0033's tokens; `packages/db/src/oauth.test.ts:62` 0034's connections. 0032 to 0034 only add tables and kinds; their tests run on a fresh database, and [the upgrade check](#the-upgrade-check) runs all five on old data.
-- **Every end-to-end test runs in four projects,** `chromium`, `webkit`, `chromium-phone` and `webkit-phone`, in CI's `e2e` and `e2e-phone` jobs. M6's one skip is the Caddy test, outside Chromium.
+- **Every end-to-end test runs in four projects,** `chromium`, `webkit`, `chromium-phone` and `webkit-phone`, in CI's `e2e` and `e2e-phone` jobs (since [decision 0127](../decisions/0127-a-ci-job-for-each-browser.md), a job for each project). M6's one skip is the Caddy test, outside Chromium.
 
 ### The upgrade check
 

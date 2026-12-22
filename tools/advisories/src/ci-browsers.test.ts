@@ -32,10 +32,12 @@ const matrix = /^ {8}project: \[(.+)\]$/m.exec(browsers)?.[1]?.split(", ") ?? []
 
 describe("positive", () => {
   it("runs every Playwright project the web app has, each once", () => {
-    const projects = [...read("apps/web/playwright.config.ts").matchAll(/\{ name: "([\w-]+)"/g)].map((m) => m[1]!);
+    const projects = [...read("apps/web/playwright.config.ts").split("  projects: [")[1]!.matchAll(/\bname:\s*["'`]([^"'`]+)["'`]/g)].map((m) => m[1]!);
     expect(projects.length).toBeGreaterThanOrEqual(4);
     expect([...matrix].sort()).toEqual([...projects].sort());
-    expect(browsers).toMatch(/run: pnpm --filter @workspace\/web exec playwright test --project \$\{\{ matrix\.project \}\}$/m);
+    expect(browsers).not.toMatch(/^\s*exclude:/m);
+    // A step of its own line: one with an `if` could leave a browser's job green with nothing run.
+    expect(browsers).toMatch(/^ {6}- run: pnpm --filter @workspace\/web exec playwright test --project \$\{\{ matrix\.project \}\}$/m);
   });
 
   it.each(GATES)("%s passes when every browser's job passed", (name) => {
@@ -57,6 +59,11 @@ describe("positive", () => {
 describe("negative", () => {
   it.each(GATES.flatMap((name) => ["failure", "cancelled", "skipped"].map((result) => [name, result] as const)))("%s fails when the browsers' jobs ended in %s", (name, result) => {
     expect(gate(name, result)).toBe(1);
+  });
+
+  it.each(GATES)("%s has one step, and no condition that could skip it", (name) => {
+    expect(job(name).match(/^ {6}- /gm)).toHaveLength(1);
+    expect(job(name)).not.toMatch(/^ {6,}(?:- )?if:/m);
   });
 
   it("lets no step of a browser's job fail quietly", () => {
