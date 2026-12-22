@@ -26,6 +26,7 @@ import { SlackConnection, type SlackOutcome } from "./SlackConnection.tsx";
 import { EarlyText } from "./EarlyText.tsx";
 import { landingPage, without } from "./landing.ts";
 import { MoveDialog } from "./MoveDialog.tsx";
+import { NewWorkspace, NewWorkspaceDialog, type PendingWorkspace } from "./NewWorkspace.tsx";
 import { PagePath, type PathStep } from "./PagePath.tsx";
 import { AI_PATH, DEVICE_PATH, EXPORT_PATH, IMPORT_PATH, isSettings, LINKS_PATH, MEMBERS_PATH, PLAN_PATH, SETTINGS_PATH, settingsFor, TOKENS_PATH } from "./settings.ts";
 import { General, SettingsArea } from "./SettingsArea.tsx";
@@ -121,7 +122,7 @@ export const SCHEMA = schemaFingerprint();
 type Load =
   | { state: "loading" }
   | { state: "signed-out" }
-  | { state: "no-workspace"; email: string }
+  | { state: "no-workspace"; email: string; userId: string; name: string | null }
   | { state: "terms"; email: string; userId: string }
   | { state: "failed"; message: string }
   | { state: "ready"; me: Me; role: Role; offline?: boolean };
@@ -232,6 +233,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [favorites, setFavorites] = useState<Favorite[]>([]);
   const [features, setFeatures] = useState<readonly string[]>([]);
   const [trash, setTrash] = useState<TrashedPage[] | null>(null);
+  // The new workspace's dialog (decision 0129), a request for one that got no answer, and those made since the app
+  // opened: theirs before the device has their rows.
+  const [making, setMaking] = useState(false);
+  const workspacePending = useRef<PendingWorkspace | null>(null);
+  const madeHere = useRef(new Set<string>());
   // The page whose share dialog is open, and its shares (M2 PR 11b).
   const [sharing, setSharing] = useState<string | null>(null);
   const [shares, setShares] = useState<ShareRow[]>([]);
@@ -472,6 +478,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       const account = await api.account();
       const chosen = choose(account.user.id, account.workspaces);
       if (!live) return;
+      setFeatures(account.features ?? []);
       // Nothing opens until the beta terms in force are accepted (decision 0107); an earlier server doesn't say.
       if (account.termsAccepted === false) return setLoad({ state: "terms", email: account.user.email, userId: account.user.id });
       // Other people's page copies are deleted, M1's included, except those holding edits not yet saved (M2 PR 13d).
@@ -483,13 +490,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         local?.markRowsUnsent(account.user.id, false);
         sweep(null);
         if (local !== undefined) void purgeCopies(local, ofUser(account.user.id)).catch(() => {});
-        return setLoad({ state: "no-workspace", email: account.user.email });
+        return setLoad({ state: "no-workspace", email: account.user.email, userId: account.user.id, name: account.user.name });
       }
       const me = { user: { id: account.user.id, name: account.user.name ?? account.user.email }, workspace: { id: chosen.id, name: chosen.name } };
       api.useWorkspace(chosen.id, me.user.id);
       local?.rememberWorkspace(me.user.id, chosen.id);
       local?.remember({ user: me.user, ...(account.features === undefined ? {} : { features: account.features }) });
-      setFeatures(account.features ?? []);
       open(me.user.id);
       setLoad({ state: "ready", me, role: chosen.role });
     })().catch(async (e: unknown) => {
@@ -550,8 +556,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       shown = order;
       const current = all.find((w) => w.id === workspaceId);
       const inWorkspace = current !== undefined;
-      // A role changed elsewhere (or by this person, refused or not) reaches the device as their membership row.
-      if (current !== undefined) setLoad((l) => (l.state === "ready" && l.me.workspace.id === workspaceId && l.role !== current.role ? { ...l, role: current.role } : l));
+      // A role or a name changed elsewhere (or by this person, refused or not) reaches the device as their rows.
+      if (current !== undefined) {
+        const { name, role: now } = current;
+        setLoad((l) => (l.state === "ready" && l.me.workspace.id === workspaceId && (l.role !== now || l.me.workspace.name !== name) ? { ...l, role: now, me: { ...l.me, workspace: { id: workspaceId, name } } } : l));
+      }
       setMembers(everyone);
       setNotifications(told);
       setElsewhere(toldElsewhere);
@@ -574,7 +583,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       if (held.current.has(workspaceId)) return setMember(false);
       // Never here: one just joined, which a sync can end without, or one they were removed from while away. The server
       // knows which; when it can't say, what the device has stands. A later read asks again.
-      const inIt = await api.account().then((a) => a.workspaces.some((w) => w.id === workspaceId), () => false);
+      const inIt = await api.account().then((a) => a.workspaces.some((w) => w.id === workspaceId), () => madeHere.current.has(workspaceId));
       if (live && order === shown) setMember(inIt);
     };
     const reread = () =>
@@ -854,9 +863,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   };
   // Opens another of this account's workspaces, from the device's rows; the next load opens it again.
   const switchTo = (id: string) => {
-    if (load.state !== "ready" || id === load.me.workspace.id) return;
     const to = workspaces.find((w) => w.id === id);
-    if (to === undefined) return;
+    if (to !== undefined) openWorkspace(to);
+  };
+  // One just made isn't in the device's rows yet: "Loading pages…" until it is.
+  const openWorkspace = (to: { id: string; name: string; role: Role }) => {
+    if (load.state !== "ready" || to.id === load.me.workspace.id) return;
     setError(null);
     // Nothing of the last workspace shows while this one's rows are read.
     setPages([]);
@@ -867,11 +879,33 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setFavorites([]);
     setTrash(null);
     setMember(true);
+    setSynced(false);
     api.useWorkspace(to.id, userId);
     local?.rememberWorkspace(load.me.user.id, to.id);
     setLoad({ ...load, me: { ...load.me, workspace: { id: to.id, name: to.name } }, role: to.role });
     navigate("/");
   };
+  const canMake = features.includes("workspaces");
+  const again = () => {
+    setLoad({ state: "loading" });
+    setAttempt((n) => n + 1);
+  };
+  const makeDialog = making ? (
+    <NewWorkspaceDialog
+      make={api.makeWorkspace}
+      pending={workspacePending}
+      made={({ workspace, role: mine }) => {
+        madeHere.current.add(workspace.id);
+        setMaking(false);
+        openWorkspace({ ...workspace, role: mine });
+      }}
+      terms={() => {
+        setMaking(false);
+        again();
+      }}
+      onClose={() => setMaking(false)}
+    />
+  ) : null;
   // Brought into view as it opens and again once its pages are read, but not as they change later.
   const trashList = useRef<HTMLUListElement>(null);
   const trashShows = trash === null ? "nothing" : trash === UNREAD ? "reading" : "pages";
@@ -1082,10 +1116,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             <p>Enter your email address, and we'll send you a code to sign in with. New here? Open the invite link you were sent.</p>
           </>
         }
-        onSignedIn={() => {
-          setLoad({ state: "loading" });
-          setAttempt((n) => n + 1);
-        }}
+        onSignedIn={again}
       />
     );
   }
@@ -1094,10 +1125,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       <TermsGate
         email={load.email}
         accept={(version) => api.acceptTerms(version)}
-        accepted={() => {
-          setLoad({ state: "loading" });
-          setAttempt((n) => n + 1);
-        }}
+        accepted={again}
         signOut={signOut}
       >
         {unsent === null ? null : <SignOutQuestion unsent={unsent} stay={() => setUnsent(null)} signOut={signOutAnyway} />}
@@ -1111,8 +1139,21 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       <main className="page narrow">
         <h1>No workspace yet</h1>
         <p>
-          You're signed in as <strong>{load.email}</strong>, but you aren't in a workspace. Open an invite link to join one.
+          You're signed in as <strong>{load.email}</strong>, but you aren't in a workspace. Open an invite link to join one{canMake ? ", or make your own" : ""}.
         </p>
+        {canMake ? (
+          <NewWorkspace
+            make={api.makeWorkspace}
+            pending={workspacePending}
+            nameless={load.name === null}
+            made={({ workspace }) => {
+              madeHere.current.add(workspace.id);
+              local?.rememberWorkspace(load.userId, workspace.id);
+              again();
+            }}
+            terms={again}
+          />
+        ) : null}
         <button type="button" className="link" onClick={signOut}>
           Sign out
         </button>
@@ -1144,6 +1185,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             ))}
           </ul>
         )}
+        {canMake ? (
+          <p>
+            <button type="button" onClick={() => setMaking(true)}>
+              New workspace…
+            </button>
+          </p>
+        ) : null}
+        {makeDialog}
         <button type="button" className="link" onClick={signOut}>
           Sign out
         </button>
@@ -1245,7 +1294,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // Shown exactly when they're drawn below: a Move whose page tree failed to load leaves nothing over the page.
   const moveShown = open !== undefined && moving === open.id && subtree !== null && canEdit(open.id);
   const shareShown = open !== undefined && sharing === open.id && open !== openPrivate && writer;
-  const dialogUp = narrow && ((picking && writer) || moveShown || shareShown || unsent !== null);
+  const dialogUp = narrow && ((picking && writer) || moveShown || shareShown || making || unsent !== null);
   // What the closed drawer holds that the reader should know of on a page: said on its button.
   const drawerNews = [unread === 0 ? null : `${unread > 99 ? "99+" : unread} unread`, unsaved.length === 0 ? null : "couldn't save"].filter((n) => n !== null);
   const mark = (ids: string[], read: boolean) => act(async () => void (await rows?.notificationWrites.mark(ids, read)))();
@@ -1266,11 +1315,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     return titled;
   };
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
-  const switcher = workspaces.length > 1 && workspaces.some((w) => w.id === load.me.workspace.id);
+  const here = workspaces.some((w) => w.id === load.me.workspace.id);
+  const switcher = workspaces.length > 1 && here;
   const workspaceMenu: MenuItem[] = [
     { label: "Settings", icon: "settings", href: SETTINGS_PATH, onSelect: () => navigate(SETTINGS_PATH) },
     ...(manager ? [{ label: "Invite people", icon: "person", href: MEMBERS_PATH, onSelect: () => navigate(MEMBERS_PATH) } satisfies MenuItem] : []),
     ...(switcher ? workspaces.map((w) => ({ label: workspaceName(w), checked: w.id === load.me.workspace.id, group: "Workspaces", onSelect: () => switchTo(w.id) })) : []),
+    ...(canMake ? [{ label: "New workspace…", icon: "plus", onSelect: () => setMaking(true) } satisfies MenuItem] : []),
     { label: "Sign out", icon: "leave", apart: true, onSelect: signOut },
   ];
   // Shown where the reader is looking: in the drawer while it's open over the page.
@@ -1627,7 +1678,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                 <p className="empty">{guest ? "Only the workspace's members can export." : "Exporting needs a connection to the server."}</p>
               )
             ) : showingGeneral ? (
-              <General workspaceName={workspaceName(load.me.workspace)} role={load.role}>
+              <General
+                key={`general:${load.me.workspace.id}`}
+                workspaceName={workspaceName(load.me.workspace)}
+                role={load.role}
+                // Only once the device holds its row: until then a new name would change nothing, and say nothing.
+                rename={manager && here && rows !== null && features.includes("rename") ? (name) => rows.workspaceWrites.rename(load.me.workspace.id, name) : undefined}
+              >
                 {load.role === "owner" ? <DeleteWorkspace key={`delete:${load.me.workspace.id}`} workspaceName={load.me.workspace.name} remove={api.deleteWorkspace} /> : null}
               </General>
             ) : null}
@@ -1809,6 +1866,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           />
         ) : null}
       </main>
+      {makeDialog}
       {/* Always here: a screen reader reads out what is put in it, not a part of the page that arrives with its words. */}
       <div className="trashed-status" aria-live="polite">
         {trashed === null ? null : <TrashedNotice key={trashed.id} title={trashed.title} onUndo={undoTrash} onClose={() => setTrashed(null)} />}

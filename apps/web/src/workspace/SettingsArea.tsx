@@ -1,4 +1,5 @@
-import { useLayoutEffect, useRef, type MouseEvent, type ReactNode } from "react";
+import { MAX_WORKSPACE_NAME, workspaceNameOf } from "@workspace/schema/workspace-name";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import type { Role } from "./api.ts";
 import { SETTINGS_PATH, type SettingsScreen } from "./settings.ts";
 import { Icon } from "../ui/Icon.tsx";
@@ -69,15 +70,62 @@ const ROLE_TEXT: Record<Role, string> = {
   guest: "You're a guest: you see the pages shared with you.",
 };
 
-/** The workspace itself: what it's called, and what the reader is in it. */
-export function General({ workspaceName, role, children }: { workspaceName: string; role: Role; children?: ReactNode }) {
+/** Its name, for those who may change it. Written on the device, so it works offline and syncs like any change. */
+function Rename({ workspaceName, rename }: { workspaceName: string; rename: (name: string) => Promise<void> }) {
+  // Null until they type: a name changed elsewhere shows as it comes, but never over one being typed.
+  const [typed, setTyped] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [problem, setProblem] = useState(false);
+  const sent = useRef<string | null>(null);
+  useEffect(() => {
+    // Theirs has arrived, or the server put the old one back.
+    if (sent.current !== null) setTyped((t) => (t === sent.current ? null : t));
+  }, [workspaceName]);
+  const name = workspaceNameOf(typed ?? workspaceName);
+  const can = typed !== null && name !== null && name !== workspaceName;
+  return (
+    <form
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!can) return;
+        sent.current = name;
+        setTyped(name);
+        setProblem(false);
+        rename(name).then(
+          () => setSaved(true),
+          () => setProblem(true),
+        );
+      }}
+    >
+      <input
+        aria-label="Workspace name"
+        value={typed ?? workspaceName}
+        onChange={(e) => (setTyped(e.target.value), setSaved(false))}
+        maxLength={MAX_WORKSPACE_NAME}
+        autoComplete="off"
+      />
+      <button type="submit" disabled={!can}>
+        Save
+      </button>
+      <span role="status">{saved && !can ? "Saved" : ""}</span>
+      {problem ? (
+        <p className="problem" role="alert">
+          The name couldn't be saved on this device. Try again.
+        </p>
+      ) : null}
+    </form>
+  );
+}
+
+/** The workspace itself: what it's called, and what the reader is in it. `rename` is given to those who may. */
+export function General({ workspaceName, role, rename, children }: { workspaceName: string; role: Role; rename?: ((name: string) => Promise<void>) | undefined; children?: ReactNode }) {
   return (
     <>
       <section className="members general" aria-labelledby="general-heading">
         <h1 id="general-heading">General</h1>
         <dl>
           <dt>Workspace</dt>
-          <dd>{workspaceName}</dd>
+          <dd>{rename === undefined ? workspaceName : <Rename workspaceName={workspaceName} rename={rename} />}</dd>
           <dt>Your part in it</dt>
           <dd>{ROLE_TEXT[role]}</dd>
         </dl>

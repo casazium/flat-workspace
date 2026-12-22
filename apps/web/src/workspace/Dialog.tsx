@@ -43,7 +43,8 @@ export function Dialog({ className, labelledBy, onClose, busy = false, role = "d
   // keyboard from what opened this.
   const [before] = useState(() => document.activeElement);
   useEffect(() => {
-    box.current?.focus();
+    // Unless a field in it has it already.
+    if (box.current?.contains(document.activeElement) !== true) box.current?.focus();
     // On the document, not the dialog: a button that goes when pressed (Stop sharing) leaves the keyboard on nothing.
     const onKey = (e: KeyboardEvent) => {
       const inside = box.current;

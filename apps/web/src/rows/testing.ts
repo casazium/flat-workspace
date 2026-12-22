@@ -265,6 +265,12 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
         if (before !== undefined && before !== (enabled ? 1 : 0)) queue.push({ op: "PATCH", id: workspaceId });
         emit();
       },
+      rename: async (workspaceId, name) => {
+        const before = (db.prepare("SELECT name AS v FROM workspace WHERE id = ?").get(workspaceId) as { v: string | null } | undefined)?.v;
+        await spaces.rename(workspaceId, name);
+        if (before !== undefined && before !== name) queue.push({ op: "PATCH", id: workspaceId });
+        emit();
+      },
     },
     shareWrites: {
       set: async (pageId, userId, level) => {

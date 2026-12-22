@@ -73,6 +73,25 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("won't save a name that's empty or the one it has, and says when this device couldn't write it", async () => {
+    const asked: string[] = [];
+    render(<General workspaceName="Studio" role="owner" rename={(name) => (asked.push(name), Promise.reject(new Error("full")))} />);
+    const field = screen.getByLabelText("Workspace name");
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    for (const value of ["", "  ", "Studio", " Studio "]) {
+      fireEvent.change(field, { target: { value } });
+      expect(save.disabled).toBe(true);
+      fireEvent.submit(field.closest("form")!);
+    }
+    expect(asked).toEqual([]);
+    fireEvent.change(field, { target: { value: "Lab" } });
+    fireEvent.click(save);
+    expect((await screen.findByRole("alert")).textContent).toContain("couldn't be saved");
+    expect(asked).toEqual(["Lab"]);
+    expect(screen.queryByText("Saved")).toBeNull();
+    expect(save.disabled).toBe(false);
+  });
+
   it("counts nothing else as Settings", () => {
     for (const path of ["/", "/inbox", "/p/p_a", "/settings/", "/member", "", "/Settings"]) expect(isSettings(path)).toBe(false);
   });

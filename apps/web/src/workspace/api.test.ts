@@ -20,6 +20,17 @@ describe("positive", () => {
     expect(seen[0]!.init).toMatchObject({ method: "POST", credentials: "same-origin", body: '{"invite":"SECRET"}', headers: { "content-type": "application/json" } });
   });
 
+  it("asks for a new workspace, with the name others see only when given one", async () => {
+    const seen: Seen[] = [];
+    const api = server(201, { workspace: { id: "w_1", name: "Lab" }, role: "owner" }, seen);
+    expect(await api.makeWorkspace({ id: "w_1", name: "Lab" })).toEqual({ workspace: { id: "w_1", name: "Lab" }, role: "owner" });
+    await api.makeWorkspace({ id: "w_1", name: "Lab", displayName: "Ada" });
+    expect(seen.map((s) => `${s.init.method} ${s.url} ${String(s.init.body)}`)).toEqual([
+      'POST https://app.test/api/workspaces {"id":"w_1","name":"Lab"}',
+      'POST https://app.test/api/workspaces {"id":"w_1","name":"Lab","displayName":"Ada"}',
+    ]);
+  });
+
   it("asks for a page's versions, one of them, and to put one back", async () => {
     const seen: Seen[] = [];
     const api = server(200, { versions: [], more: false, outcome: "restored" }, seen);

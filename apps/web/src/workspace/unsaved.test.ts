@@ -17,6 +17,19 @@ describe("positive", () => {
     expect(describeUnsaved(u({ op: "DELETE" }), titleOf)).toBe("Deleting “Alpha”");
   });
 
+  it("says what a change to the workspace itself was, and why it was refused", () => {
+    const w = (over: Partial<Unsaved>) => u({ table: "workspace", rowId: "w_1", ...over });
+    expect(["name", "links_enabled"].map((k) => describeUnsaved(w({ data: { [k]: k === "name" ? "Lab" : 0 } }), titleOf))).toEqual(["Renaming the workspace to “Lab”", "Turning links to the workspace's pages off"]);
+    expect(describeUnsaved(w({ data: { links_enabled: 1 } }), titleOf)).toBe("Turning links to the workspace's pages on");
+    expect(describeUnsaved(w({ data: {} }), titleOf)).toBe("A change to the workspace");
+    expect(["rejected:forbidden", "rejected:not_found", "skipped:dependency", "expired"].map((status) => unsavedReason(w({ status })))).toEqual([
+      "Only the workspace's owners and admins can change this.",
+      "You aren't in the workspace any more.",
+      "An earlier change to the workspace wasn't saved.",
+      "It was made more than 30 days ago.",
+    ]);
+  });
+
   it("keeps what a refused comment said, new or edited, naming who it mentions", () => {
     const body = JSON.stringify({ type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Ask " }, { type: "mention", attrs: { kind: "user", targetId: "u_b" } }] }, { type: "paragraph", content: [{ type: "text", text: "today" }] }] });
     const said = (op: string, nameOf?: (id: string) => string | undefined) => unsavedText(u({ table: "comment", rowId: "c_1", op, data: { thread_id: "t_1", body } }), nameOf);

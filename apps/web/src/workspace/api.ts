@@ -436,6 +436,8 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     pendingInvite: () => call<Joined>("GET", "/api/invites/pending"),
     startInvite: (invite: string) => call<Joined>("POST", "/api/invites/start", { invite }),
     redeemInvite: (name?: string, terms?: string) => call<Joined>("POST", "/api/invites/redeem", { ...(terms === undefined ? {} : { terms }), ...(name === undefined ? {} : { name }) }),
+    /** Makes a workspace on Free, with the person as its owner (decision 0129). The same `id` again answers with the one it made. */
+    makeWorkspace: (input: { id: string; name: string; displayName?: string }) => call<Joined>("POST", "/api/workspaces", input),
     acceptTerms: (version: string) => call<{ accepted: string }>("POST", "/api/terms/accept", { version }),
     syncToken: async () => {
       const { token } = await scoped<{ token: string; expiresAt: string }>("POST", "/api/session/token");

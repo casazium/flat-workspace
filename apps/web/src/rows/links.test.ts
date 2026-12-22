@@ -147,6 +147,15 @@ describe("positive", () => {
     ]);
   });
 
+  it("renames a workspace as a PATCH of its name, and queues nothing for one it doesn't change or hold", async () => {
+    await server("workspace", { id: "w_1", name: "Studio", links_enabled: 1 });
+    const w = workspaceWrites(db, options);
+    await w.rename("w_1", "Fernway");
+    await w.rename("w_1", "Fernway");
+    await w.rename("w_none", "Nowhere");
+    expect((await queued()).map((c) => [c.op, c.table, c.id, c.data, c.metadata])).toEqual([["PATCH", "workspace", "w_1", { name: "Fernway" }, { opId: expect.stringMatching(/^o_/), createdAt: NOW }]]);
+  });
+
   it("hashes a token as the server does", async () => {
     expect(await linkTokenHash("abc")).toBe(sha("abc"));
   });

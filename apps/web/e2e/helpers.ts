@@ -330,7 +330,7 @@ export async function expectPageActions(page: Page, names: string[]): Promise<vo
     expect(offered).toEqual(names);
   }).toPass({ timeout: 30_000 });
 }
-/** The workspace's menu, open: Settings, Invite people, the account's workspaces, Sign out. */
+/** The workspace's menu, open: Settings, Invite people, the account's workspaces, New workspace…, Sign out. */
 export async function openWorkspaceMenu(page: Page) {
   await (await openSidebar(page)).locator(".workspace-menu").click();
   return page.getByRole("menu");

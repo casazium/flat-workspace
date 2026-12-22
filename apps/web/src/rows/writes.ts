@@ -200,8 +200,8 @@ export function memberWrites(db: WriteDb, { now = Date.now, newId = randomId }: 
   };
 }
 
-/** The workspace's own settings (M2 PR 12d): whether its pages can be linked. Only owners and admins may, the server says. */
-export type WorkspaceWrites = { setLinks: (workspaceId: string, enabled: boolean) => Promise<void> };
+/** The workspace's own settings: whether its pages can be linked (M2 PR 12d), and its name (decision 0129). Only owners and admins may, the server says. */
+export type WorkspaceWrites = { setLinks: (workspaceId: string, enabled: boolean) => Promise<void>; rename: (workspaceId: string, name: string) => Promise<void> };
 
 export function workspaceWrites(db: WriteDb, { now = Date.now, newId = randomId }: WriteOptions = {}): WorkspaceWrites {
   return {
@@ -209,6 +209,8 @@ export function workspaceWrites(db: WriteDb, { now = Date.now, newId = randomId 
       db.writeTransaction(
         async (tx) => void (await tx.execute("UPDATE workspace SET links_enabled = ?, _metadata = ? WHERE id = ?", [enabled ? 1 : 0, metadata(newId("o"), now()), workspaceId])),
       ),
+    rename: (workspaceId, name) =>
+      db.writeTransaction(async (tx) => void (await tx.execute("UPDATE workspace SET name = ?, _metadata = ? WHERE id = ?", [name, metadata(newId("o"), now()), workspaceId]))),
   };
 }
 
