@@ -427,6 +427,9 @@ describe("negative, one click", () => {
     act(() => screen.getByRole("button", { name: "+ New row" }).focus());
     expect(screen.queryByLabelText("Edit Notes")).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "+ New row" }));
+    fireEvent.click(cell("Notes", "Row 1"));
+    leave();
+    expect(document.activeElement).not.toBe(grid());
     fireEvent.click(cell("Status", "Row 1"));
     fireEvent.pointerDown(document.body);
     expect(document.activeElement).not.toBe(grid());
@@ -472,6 +475,8 @@ describe("negative, one click", () => {
     fireEvent.click(notes);
     expect(screen.queryByRole("textbox")).toBeNull();
     chosen.mockRestore();
+    // Nor does the test leave for the address.
+    document.addEventListener("click", (e) => e.preventDefault(), { once: true });
     fireEvent.click(within(cell("Link", "Row 1")).getByRole("link"));
     expect(screen.queryByRole("textbox")).toBeNull();
   });
@@ -565,6 +570,71 @@ describe("edge cases, one click", () => {
     await waitFor(() => expect(cell("Status", "Row 1").querySelector(".kept")).toBeNull());
   });
 
+  it("opens a cell again though the browser takes the click for a double-click's second", async () => {
+    setup({ count: 1 });
+    await screen.findByText("Row 1");
+    for (const name of ["Notes", "Status"]) {
+      fireEvent.click(cell(name, "Row 1"), { detail: 1 });
+      key("Escape", editor(name));
+      expect(screen.queryByLabelText(`Edit ${name}`)).toBeNull();
+      fireEvent.pointerDown(document.body);
+      // Another click between them, as on an option, ends the wait for a second one.
+      fireEvent.click(document.body, { detail: 1 });
+      fireEvent.click(cell(name, "Row 1"), { detail: 2 });
+      expect(editor(name)).toBeTruthy();
+      key("Escape", editor(name));
+    }
+  });
+
+  it("doesn't open them again when the row comes back", async () => {
+    const { rows } = setup({ count: 2 });
+    const goAndReturn = async () => {
+      await act(async () => rows.writes.trash("r_00002"));
+      await waitFor(() => expect(shownRows()).toEqual(["Row 1"]));
+      await act(async () => rows.writes.restore("r_00002"));
+      await waitFor(() => expect(shownRows()).toEqual(["Row 1", "Row 2"]));
+    };
+    fireEvent.click(await screen.findByRole("gridcell", { name: "Notes, Row 2" }));
+    await goAndReturn();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(cell("Status", "Row 2"));
+    await goAndReturn();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens a date as it is, whatever was typed to open it, and leaves Enter to a word being composed", async () => {
+    setup({ count: 1, cells: () => ({ [PROPS.date.id]: "2026-12-24" }) });
+    select(await screen.findByRole("gridcell", { name: "Due, Row 1" }));
+    key("5");
+    expect(editor("Due").value).toBe("2026-12-24");
+    key("Escape", editor("Due"));
+    fireEvent.click(cell("Notes", "Row 1"));
+    fireEvent.change(editor("Notes"), { target: { value: "に" } });
+    fireEvent.keyDown(editor("Notes"), { key: "Enter", isComposing: true });
+    fireEvent.keyDown(editor("Notes"), { key: "Enter", keyCode: 229 });
+    expect(editor("Notes").value).toBe("に");
+  });
+
+  it("shows a property renamed elsewhere, unless its name is being changed here, and forgets a removed option's bad name", async () => {
+    const { rows } = setup({ properties: [PROPS.select], count: 0 });
+    fireEvent.click(await screen.findByRole("button", { name: "Status" }));
+    const name = () => within(screen.getByRole("dialog")).getByLabelText("Name") as HTMLInputElement;
+    const rename = (to: string) => act(async () => rows.databaseWrites.editProperty(PROPS.select.id, (p) => ({ ...p, name: to })));
+    await rename("Stage");
+    await waitFor(() => expect(name().value).toBe("Stage"));
+    fireEvent.change(name(), { target: { value: "Mine" } });
+    await rename("Theirs");
+    await screen.findByRole("dialog", { name: "Property Theirs" });
+    expect(name().value).toBe("Mine");
+    const option = screen.getByLabelText("Name of option To do");
+    fireEvent.change(option, { target: { value: "" } });
+    leave(option);
+    fireEvent.click(screen.getByRole("button", { name: "Remove option To do" }));
+    await waitFor(() => expect(screen.queryByLabelText("Name of option To do")).toBeNull());
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("closes an open cell and a list when their row goes, and goes on with the arrows from there", async () => {
     const { rows } = setup({ count: 3 });
     fireEvent.click(await screen.findByRole("gridcell", { name: "Notes, Row 2" }));
@@ -596,9 +666,12 @@ describe("edge cases", () => {
     await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.checkbox.id]: true }));
     // A double-click is one change, not two.
     fireEvent.click(cell("Shipped", "Row 1"), { detail: 1 });
+    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.checkbox.id]: false }));
+    await waitFor(() => expect(within(cell("Shipped", "Row 1")).queryByRole("img", { name: "Checked" })).toBeNull());
     fireEvent.click(cell("Shipped", "Row 1"), { detail: 2 });
     fireEvent.doubleClick(cell("Shipped", "Row 1"));
-    await waitFor(() => expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.checkbox.id]: false }));
+    await act(async () => {});
+    expect(cellsOf(rows, "r_00001")).toEqual({ [PROPS.checkbox.id]: false });
     expect(rows.queue.filter((q) => q.table === "row_values")).toHaveLength(2);
   });
 

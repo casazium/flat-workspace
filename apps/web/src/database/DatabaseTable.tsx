@@ -199,7 +199,8 @@ export function DatabaseTable(props: DatabaseTableProps) {
   };
   /**
    * A click on a cell selects it and opens it, unless it was on a control inside the cell (an open cell's field
-   * included), or ended choosing some of its text. The second click of a double-click does nothing more.
+   * included), or ended choosing some of its text. The second click of a double-click does nothing
+   * more: a checkbox would go back, and anything else is open already.
    */
   const pick = (cell: Cell, e: ReactMouseEvent) => {
     // A value that can't be saved keeps its cell open, and the keyboard.
@@ -207,7 +208,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
     if (refused != null && !refused.contains(e.target as Node)) return refused.focus();
     setActive(cell);
     const checkbox = propertyAt(cell.column)?.type === "checkbox";
-    if (e.detail > 1 || (!checkbox && (e.target as Element).closest("button, a, input, [role=img]") !== null)) return;
+    if (checkbox ? e.detail > 1 : (e.target as Element).closest("button, a, input, [role=img]") !== null) return;
     const text = window.getSelection();
     if (text !== null && !text.isCollapsed && e.currentTarget.contains(text.anchorNode)) return;
     const property = propertyAt(cell.column);

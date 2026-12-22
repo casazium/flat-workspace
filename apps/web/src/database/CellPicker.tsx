@@ -46,7 +46,7 @@ export function CellPicker({ row, property, people, writes, typed, anchor, onClo
       anchor={anchor}
       onChoose={(id) => {
         if (id === null) return set(null);
-        if (!several) return id === value ? undefined : set(id);
+        if (!several) return set(id);
         const on = !chosen.has(id);
         setQuick((q) => new Map(q).set(id, on));
         run(() =>

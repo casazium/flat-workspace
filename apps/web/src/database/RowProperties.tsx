@@ -72,8 +72,7 @@ export function RowProperties({ rowId, data, people, editable, writes, onError }
                     // A value that can't be saved keeps its field open, and the keyboard.
                     const refused = list.current?.querySelector<HTMLElement>('.cell-editor [aria-invalid="true"]');
                     if (refused != null) return refused.focus();
-                    if (e.detail > 1) return;
-                    if (p.type === "checkbox") return run(() => writes.setCells(row.id, { [p.id]: value !== true }));
+                    if (p.type === "checkbox") return e.detail > 1 ? undefined : run(() => writes.setCells(row.id, { [p.id]: value !== true }));
                     if (isChosen(p) && e.detail === 1) swallowSecondClick();
                     setEditing(p.id);
                   }}
