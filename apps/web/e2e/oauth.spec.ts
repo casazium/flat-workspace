@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, newContext, newWorkspace, openSidebar, signIn, signInWithCode } from "./helpers.ts";
+import { closeContexts, newContext, newWorkspace, openScreen, signIn, signInWithCode } from "./helpers.ts";
 import { inviteFrom } from "./sharing.ts";
 
 /**
@@ -49,11 +49,16 @@ async function catchCallback(page: Page, callback: string): Promise<() => Promis
     reached(new URL(route.request().url()));
     return route.fulfill({ status: 200, contentType: "text/html", body: "<title>Back in the app</title><p>You can close this tab.</p>" });
   });
-  return () => caught;
+  return async () => {
+    const url = await caught;
+    // Until the browser is there too, going anywhere else is interrupted by it.
+    await page.waitForURL(`${callback}**`);
+    return url;
+  };
 }
 
 async function turnMcpOn(page: Page) {
-  await (await openSidebar(page)).getByRole("link", { name: "AI", exact: true }).click();
+  await openScreen(page, "AI");
   const mcp = page.getByRole("checkbox", { name: /^MCP for / });
   await expect(mcp).not.toBeChecked({ timeout: 30_000 });
   await mcp.click();
@@ -108,7 +113,7 @@ test.describe("positive", () => {
     expect(await whoami(baseURL!, tokens.access_token)).toMatchObject({ level: "read", role: "member", workspace: { name: "E2E Studio" } });
     // It's on Mel's Tokens screen as a connected app.
     await mel.page.goto(baseURL!);
-    await (await openSidebar(mel.page)).getByRole("link", { name: "Tokens" }).click({ timeout: 30_000 });
+    await openScreen(mel.page, "Connected AI tools");
     await expect(mel.page.getByRole("listitem", { name: /E2E Agent/ }).getByText(/Connected app, registered itself/)).toBeVisible({ timeout: 30_000 });
   });
 });
@@ -129,9 +134,9 @@ test.describe("negative", () => {
     await expect(owner.page.getByRole("heading", { name: "Can't connect this app" })).toBeVisible({ timeout: 30_000 });
     await expect(owner.page.getByRole("main").getByRole("link")).toHaveCount(0);
     await owner.page.goto(baseURL!);
-    await (await openSidebar(owner.page)).getByRole("link", { name: "Tokens" }).click({ timeout: 30_000 });
+    await openScreen(owner.page, "Connected AI tools");
     // Once the screen has loaded, so the count can't pass before the list is there.
-    await expect(owner.page.getByRole("region", { name: "Tokens" }).getByLabel("Name")).toBeVisible({ timeout: 30_000 });
+    await expect(owner.page.getByRole("region", { name: "Connected AI tools" }).getByLabel("Name")).toBeVisible({ timeout: 30_000 });
     await expect(owner.page.getByText("E2E Agent")).toHaveCount(0);
   });
 });

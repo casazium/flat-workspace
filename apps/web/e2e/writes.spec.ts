@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, editor, needsAnotherLoad, networkSwitch, newPage, newWorkspace, saved, signIn, signInWithCode, openSidebar, madePage } from "./helpers.ts";
+import { closeContexts, editor, madePage, needsAnotherLoad, networkSwitch, newPage, newWorkspace, openSidebar, saved, signIn, signInWithCode, signOut, startNew } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -39,7 +39,7 @@ test.describe("positive", () => {
     // An empty workspace starts with the templates (M1b PR 4); New page still makes a blank one, offline too.
     await expect(a.page.getByText("No pages yet.", { exact: true })).toBeVisible();
     await network.off();
-    await (await openSidebar(a.page)).getByRole("button", { name: "+ New page" }).click();
+    await startNew(a.page, "New page");
     await madePage(a.page);
     // On the device at once, but apps/sync can't open a page the server doesn't have yet.
     await expect(a.page.getByRole("status").filter({ hasText: "Saving the new page" })).toBeVisible();
@@ -106,7 +106,7 @@ test.describe("edge cases", () => {
     await signInWithCode(ada.page, grace.email);
     await expect(sidebar(ada.page).getByRole("link", { name: "Untitled" })).toBeVisible({ timeout: 30_000 });
     expect(await title()).not.toBe("Written before the session ended");
-    await (await openSidebar(ada.page)).getByRole("button", { name: "Sign out" }).click();
+    await signOut(ada.page);
     await expect(ada.page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     await signInWithCode(ada.page, ada.email);
     await expect.poll(title, { timeout: 30_000 }).toBe("Written before the session ended");
@@ -122,7 +122,7 @@ test.describe("edge cases", () => {
     await newPage(a.page);
     await network.off();
     await rename(a.page, "Not yet sent");
-    await (await openSidebar(a.page)).getByRole("button", { name: "Sign out" }).click();
+    await signOut(a.page);
     const ask = a.page.getByRole("alertdialog", { name: "Sign out with unsaved changes" });
     await expect(ask).toContainText("1 change on this device hasn't reached the server yet.");
     await ask.getByRole("button", { name: "Stay signed in" }).click();
@@ -130,7 +130,7 @@ test.describe("edge cases", () => {
     await network.on();
     const b = await signIn(browser, invite, "Grace");
     await expect(sidebar(b.page).getByRole("link", { name: "Not yet sent" })).toBeVisible({ timeout: 30_000 });
-    await (await openSidebar(a.page)).getByRole("button", { name: "Sign out" }).click();
+    await signOut(a.page);
     await expect(a.page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     await expect(a.page.getByRole("alertdialog")).toHaveCount(0);
   });

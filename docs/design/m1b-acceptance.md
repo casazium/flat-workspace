@@ -40,7 +40,7 @@ Each acceptance item from [the M1b plan](m1b-workspace.md), with the tests that 
 
 - `apps/web/e2e/installed.spec.ts:76` the workspace's page is installable, with a manifest and icons that load; `:151` a read-only link's page isn't; `:188` an iPhone is shown how to add it to the Home Screen, once.
 - `apps/web/src/install/device.test.ts:45` Install where the browser offers it; `:73` an iPhone's steps until dismissed for good; `:102` durable storage asked for and reported. `apps/web/src/install/updates.test.ts:60` a new version is told of; `:68` looked for at the front and hourly; `:102` a first visit is no news. `apps/web/src/offline/sw.test.ts:112` a new worker takes over without deleting the version before; `:127` files go only once no tab runs them.
-- **This device:** `apps/web/src/workspace/Workspace.device.test.tsx:61` says a new version is ready and reloads only when asked; `:101` lists what is waiting and how much is kept.
+- **This device:** `apps/web/src/workspace/Workspace.device.test.tsx:91` says a new version is ready and reloads only when asked; `:131` lists what is waiting and how much is kept.
 - **By hand on a real iPhone,** still to do: [the list](../demos/m1b-app-and-favorites.md#on-a-real-iphone), with the 8-day storage test.
 
 ## Phones
@@ -63,7 +63,7 @@ Each acceptance item from [the M1b plan](m1b-workspace.md), with the tests that 
   The desktop projects skip `phone.spec.ts`'s 8 tests, which run only at 375 px; WebKit's other skips are those listed under "Phones". `webkit-phone`'s one failure in the first full run (favorites' keyboard order, where a tap leaves no button focused, as on iOS) was fixed in the test and passes in all four projects since. CI runs the same in its `e2e` and `e2e-phone` jobs.
 - **Old and new together:** `apps/web/e2e/installed.spec.ts:93` a tab open over a new version keeps its files, says so, and loses nothing on Reload (Chromium; WebKit runs no service worker in Playwright).
 - **Migrations on what the version before wrote:** `packages/db/src/search.test.ts:108` 0027 on a database of pages makes each due for a catch-up; `packages/db/src/templates.test.ts:53` 0029 leaves such a database as it was. 0026 and 0028 only add tables; all four ran on the demo data below.
-- **A server without favorites:** `apps/web/src/workspace/Workspace.favorites.test.tsx:87` no star is offered, and nothing breaks.
+- **A server without favorites:** `apps/web/src/workspace/Workspace.favorites.test.tsx:88` no star is offered, and nothing breaks.
 - **The stored document format** didn't change in M1b.
 
 ### The upgrade check

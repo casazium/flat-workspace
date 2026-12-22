@@ -174,7 +174,7 @@ describe("edge cases, paid AI", () => {
   it("shows the limit in force when a payment is failing, below what the admins set", async () => {
     setup({ ...BASE, billed: true, paymentFailing: true, monthlyCapMicros: 200_000_000, serverCapMicros: 50_000_000 });
     expect((await screen.findByText(/last payment failed/)).textContent).toBe(
-      "The workspace's last payment failed, so managed AI is held to $50.00 a month until it is paid, whatever the limit above says. Owners can update the card under Billing.",
+      "The workspace's last payment failed, so managed AI is held to $50.00 a month until it is paid, whatever the limit above says. Owners can update the card in Settings, under Billing.",
     );
     expect(screen.queryByText(/billed to this workspace/)).toBeNull();
   });

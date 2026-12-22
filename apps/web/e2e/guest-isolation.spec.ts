@@ -1,7 +1,7 @@
 import { HocuspocusProvider, HocuspocusProviderWebsocket } from "@hocuspocus/provider";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import * as Y from "yjs";
-import { closeContexts, editor, needsAnotherLoad, presenceFrames, saved, signIn, type, openSidebar } from "./helpers.ts";
+import { closeContexts, editor, needsAnotherLoad, openSidebar, presenceFrames, saved, signIn, type } from "./helpers.ts";
 import { inviteFrom, ownerAndGuest, query, shareWith, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -155,13 +155,13 @@ test.describe("negative", () => {
     expect(gusSees).not.toContain("Gina");
     const ginaSees = await powerSyncDownload(gina.context);
     expect(ginaSees).not.toContain(planId);
-    // No page at all: only the inbox, with nothing in it (M5 PR 2), and what her own device keeps (M1b PR 1).
-    await expect(sidebar(gina.page).getByRole("link")).toHaveText(["Inbox", "This device"]);
+    // No page at all: only the inbox, with nothing in it (M5 PR 2), and Settings, for her own device (M1b PR 1).
+    await expect(sidebar(gina.page).getByRole("link")).toHaveText(["Inbox", "Settings"]);
   });
 
   test("a guest can't make a top-level page, in the app or through the API", async ({ browser }) => {
     const { workspaceId, gus } = await workspace(browser, "edit");
-    await expect(sidebar(gus.page).getByRole("button", { name: "+ New page" })).toHaveCount(0);
+    await expect(sidebar(gus.page).getByRole("button", { name: "New", exact: true })).toHaveCount(0);
     const id = `p_probe_${Date.now()}`;
     const made = await upload(gus.context, { op: "PUT", id, data: { workspace_id: workspaceId, sort_key: "a", title: "Mine" } });
     expect(made.status).toBe(200);

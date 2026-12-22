@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { offered, offeredBeside, pick, pickNow, workspaceInUse, workspacesListed } from "../ui/testing.ts";
 import * as Y from "yjs";
 import { memoryLocal } from "../offline/testing.ts";
 import type { FakeRows } from "../rows/testing.ts";
@@ -41,7 +42,6 @@ const workspaceLinks = () =>
     .queryAllByRole("link")
     .filter((a) => a.getAttribute("href")?.startsWith("/p/") === true && !privateSection().contains(a))
     .map((a) => a.textContent);
-const switcher = () => screen.queryByRole("combobox", { name: "Workspace" }) as HTMLSelectElement | null;
 
 describe("positive", () => {
   it("shows the member's Private pages in their own section, apart from the workspace's, with a note on each one opened", async () => {
@@ -63,7 +63,7 @@ describe("positive", () => {
 
   it("makes a new Private page, and a page inside a Private page, in the Private section", async () => {
     const { rows, visited } = setup();
-    fireEvent.click(await screen.findByRole("button", { name: "New private page" }));
+    await pick("New private page");
     await waitFor(() => expect(visited).toHaveLength(1));
     const top = decodeURIComponent(visited[0]!.slice(3));
     await waitFor(() => expect(privateLinks()).toEqual(["Untitled"]));
@@ -81,23 +81,18 @@ describe("positive", () => {
   it("switches to another of the account's workspaces, its pages and Private section, and opens it next time", async () => {
     const local = memoryLocal();
     const { api, rows, visited } = setup(undefined, { account: TWO, local });
-    await waitFor(() => expect(switcher()).not.toBeNull());
-    expect([...switcher()!.options].map((o) => [o.value, o.textContent])).toEqual([
-      ["w_2", "Lab"],
-      ["w_1", "Studio"],
-    ]);
-    expect(switcher()!.value).toBe("w_1");
+    await waitFor(() => expect(workspacesListed()).toEqual(["Lab", "Studio *"]));
     put(rows.latest(), "p_lab", { workspace_id: "w_2", title: "Lab notes" });
     put(rows.latest(), "p_lab_mine", { workspace_id: "w_2", scope: "private", title: "Lab draft" });
     put(rows.latest(), "p_studio_mine", { scope: "private", title: "Studio draft" });
     await waitFor(() => expect(privateLinks()).toEqual(["Studio draft"]));
-    fireEvent.change(switcher()!, { target: { value: "w_2" } });
+    pickNow("Lab");
     // Nothing of Studio shows while Lab's rows are read.
     expect(workspaceLinks()).toEqual([]);
     expect(privateLinks()).toEqual([]);
     await waitFor(() => expect(workspaceLinks()).toEqual(["Lab notes"]));
     expect(privateLinks()).toEqual(["Lab draft"]);
-    expect(switcher()!.value).toBe("w_2");
+    expect(workspaceInUse()).toBe("Lab");
     expect(api.workspace()).toBe("w_2");
     expect(local.lastWorkspace("u_1")).toBe("w_2");
     // Studio's first page as it opened (decision 0124), then the switch.
@@ -148,12 +143,12 @@ describe("positive, names", () => {
 });
 
 describe("negative", () => {
-  it("gives a guest no Private section, and a one-workspace account no switcher", async () => {
+  it("gives a guest no Private section, and a one-workspace account no list of workspaces", async () => {
     setup([page({ id: "p_s", title: "Shared" })], { account: { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role: "guest" }] } });
-    await waitFor(() => expect(within(sidebar()).getAllByRole("link").map((a) => a.textContent)).toEqual(["Inbox", "Shared"]));
+    await waitFor(() => expect(within(sidebar()).getAllByRole("link").map((a) => a.textContent)).toEqual(["Inbox", "Shared", "Settings"]));
     expect(within(sidebar()).queryByRole("region", { name: "Private" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "New private page" })).toBeNull();
-    expect(switcher()).toBeNull();
+    expect(offered("New private page")).toBe(false);
+    expect(offeredBeside("Settings")).toEqual(["Settings", "Sign out"]);
     expect(within(sidebar()).getByText("Studio").tagName).toBe("STRONG");
   });
 
@@ -170,14 +165,14 @@ describe("negative", () => {
     const local = memoryLocal();
     local.rememberWorkspace("u_1", "w_gone");
     const { api, rows } = setup(undefined, { account: TWO, local });
-    await waitFor(() => expect(switcher()?.value).toBe("w_1"));
+    await waitFor(() => expect(workspaceInUse()).toBe("Studio"));
     expect(api.workspace()).toBe("w_1");
     // Made a guest in Lab since the account was read: the rows say so, and a guest has no Private section there.
     await act(async () => rows.latest().put("workspace_member", { id: "m_w_2_u_1", workspace_id: "w_2", user_id: "u_1", role: "guest" }));
-    fireEvent.change(switcher()!, { target: { value: "w_2" } });
-    await waitFor(() => expect(switcher()!.value).toBe("w_2"));
+    pickNow("Lab");
+    await waitFor(() => expect(workspaceInUse()).toBe("Lab"));
     expect(within(sidebar()).queryByRole("region", { name: "Private" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "+ New page" })).toBeNull();
+    expect(offered("New page")).toBe(false);
   });
 
   it("offers the account's other workspaces once removed from this one, and opens one when asked", async () => {
@@ -196,18 +191,92 @@ describe("negative", () => {
     expect(visited).toEqual(["/p/p_a", "/"]);
   });
 
-  it("ignores a choice that isn't one of the account's workspaces", async () => {
+  it("doesn't call a workspace just joined one the account was removed from, though this device synced before", async () => {
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    // The server has the new one; the rows on this device, from an earlier visit, don't yet.
+    api.account = async () => ({ ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_new", name: "Just joined", role: "member" }] });
     const local = memoryLocal();
-    const { api, visited } = setup(undefined, { account: TWO, local });
-    await waitFor(() => expect(switcher()?.value).toBe("w_1"));
-    const option = document.createElement("option");
-    option.value = "w_other";
-    switcher()!.append(option);
-    fireEvent.change(switcher()!, { target: { value: "w_other" } });
-    expect(api.workspace()).toBe("w_1");
-    expect(local.lastWorkspace("u_1")).toBe("w_1");
-    expect(visited).toEqual(["/p/p_a"]);
-    expect(workspaceLinks()).toEqual(["Alpha"]);
+    local.rememberWorkspace(null, "w_new");
+    const visited: string[] = [];
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={(p) => visited.push(p)} local={local} />);
+    const name = await within(await screen.findByRole("navigation", { name: "Pages" })).findByText("Just joined");
+    await act(async () => await new Promise((r) => setTimeout(r, 20)));
+    // A sync can end before the new membership has reached the sync service.
+    act(() => rows.latest().finishSync());
+    await act(async () => await new Promise((r) => setTimeout(r, 20)));
+    expect(rows.latest().synced()).toBe(true);
+    expect(name.isConnected).toBe(true);
+    expect(screen.queryByRole("heading", { name: /No longer in/ })).toBeNull();
+    // Nor one without pages, to start from a template.
+    expect(screen.queryByRole("heading", { name: "Start a page" })).toBeNull();
+    // It comes with its pages, and one of them opens.
+    act(() =>
+      rows.latest().batch(() => {
+        rows.latest().put("workspace", { id: "w_new", name: "Just joined" });
+        rows.latest().put("workspace_member", { id: "m_w_new_u_1", workspace_id: "w_new", user_id: "u_1", role: "member" });
+        rows.latest().put("page", { id: "p_new", workspace_id: "w_new", parent_id: null, scope: "workspace", title: "Welcome", icon: null, sort_key: "a1", trashed_at: null, created_by: "u_2" });
+      }),
+    );
+    await waitFor(() => expect(visited).toEqual(["/p/p_new"]));
+    expect(screen.queryByRole("heading", { name: "Start a page" })).toBeNull();
+  });
+
+  it.each(["says they aren't in it", "can't be reached"])("says so of a workspace this device never had once the server %s", async (answer) => {
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    const both = { ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_new", name: "Just joined", role: "member" as const }] };
+    api.account = async () => both;
+    const local = memoryLocal();
+    local.rememberWorkspace(null, "w_new");
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} local={local} />);
+    const name = await within(await screen.findByRole("navigation", { name: "Pages" })).findByText("Just joined");
+    await act(async () => await new Promise((r) => setTimeout(r, 20)));
+    expect(name.isConnected).toBe(true);
+    api.account = async () => {
+      if (answer === "can't be reached") throw new Error("offline");
+      return ACCOUNT;
+    };
+    act(() => rows.latest().finishSync());
+    expect(await screen.findByRole("heading", { name: "No longer in Just joined" })).toBeTruthy();
+  });
+
+  it("doesn't let a late answer from the server take back a workspace that has arrived since", async () => {
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
+    const both = { ...ACCOUNT, workspaces: [...ACCOUNT.workspaces, { id: "w_new", name: "Just joined", role: "member" as const }] };
+    let answer: ((a: Account) => void) | null = null;
+    let asked = 0;
+    api.account = () => (asked++ === 0 ? Promise.resolve(both) : new Promise((r) => (answer = r)));
+    const local = memoryLocal();
+    local.rememberWorkspace(null, "w_new");
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} local={local} />);
+    await within(await screen.findByRole("navigation", { name: "Pages" })).findByText("Just joined");
+    await waitFor(() => expect(answer).not.toBeNull());
+    act(() =>
+      rows.latest().batch(() => {
+        rows.latest().put("workspace", { id: "w_new", name: "Just joined" });
+        rows.latest().put("workspace_member", { id: "m_w_new_u_1", workspace_id: "w_new", user_id: "u_1", role: "member" });
+        rows.latest().put("page", { id: "p_new", workspace_id: "w_new", parent_id: null, scope: "workspace", title: "Welcome", icon: null, sort_key: "a1", trashed_at: null, created_by: "u_2" });
+      }),
+    );
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Welcome"]));
+    await act(async () => answer!(ACCOUNT));
+    expect(screen.queryByRole("heading", { name: /No longer in/ })).toBeNull();
+    expect(workspaceLinks()).toEqual(["Welcome"]);
+  });
+
+  it("asks about unsent changes when signing out of a workspace no longer theirs", async () => {
+    const { api, rows } = setup();
+    await waitFor(() => expect(workspaceLinks()).toEqual(["Alpha"]));
+    act(() => rows.latest().remove("workspace_member", "m_w_1_u_1"));
+    act(() => rows.latest().finishSync());
+    await screen.findByRole("heading", { name: "No longer in Studio" });
+    rows.made[0]!.rows.unsent = async () => 2;
+    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    const ask = await screen.findByRole("alertdialog", { name: "Sign out with unsaved changes" });
+    expect(ask.textContent).toContain("2 changes on this device haven't reached the server yet.");
+    expect(api.calls).not.toContain("signOut");
+    fireEvent.click(within(ask).getByRole("button", { name: "Sign out anyway" }));
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(api.calls).toContain("signOut");
   });
 
   it("offers no other workspace when removed from the only one", async () => {
@@ -228,29 +297,28 @@ describe("edge cases", () => {
     fireEvent.click(screen.getByRole("button", { name: "Trash" }));
     await screen.findByRole("list", { name: "Trash" });
     rows.latest().failNextWrite();
-    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    pickNow("New page");
     await screen.findByRole("alert");
-    fireEvent.change(switcher()!, { target: { value: "w_1" } });
+    pickNow("Studio");
     expect(visited).toEqual([]);
     expect(screen.getByRole("alert")).toBeTruthy();
-    fireEvent.change(switcher()!, { target: { value: "w_2" } });
+    pickNow("Lab");
     await waitFor(() => expect(screen.queryByRole("list", { name: "Trash" })).toBeNull());
     expect(screen.queryByRole("alert")).toBeNull();
     expect(visited).toEqual(["/"]);
   });
 
-  it("shows the switcher once a second workspace arrives, and names a workspace without a name", async () => {
+  it("lists the workspaces once a second workspace arrives, and names a workspace without a name", async () => {
     const { rows } = setup();
     await waitFor(() => expect(workspaceLinks()).toEqual(["Alpha"]));
-    expect(switcher()).toBeNull();
+    expect(workspacesListed()).toEqual([]);
     act(() =>
       rows.latest().batch(() => {
         rows.latest().put("workspace", { id: "w_3", name: "  ", links_enabled: 1 });
         rows.latest().put("workspace_member", { id: "m_w_3_u_1", workspace_id: "w_3", user_id: "u_1", role: "member" });
       }),
     );
-    await waitFor(() => expect(switcher()).not.toBeNull());
-    expect([...switcher()!.options].map((o) => o.textContent)).toEqual(["Untitled workspace", "Studio"]);
+    await waitFor(() => expect(workspacesListed()).toEqual(["Untitled workspace", "Studio *"]));
   });
 
   it("switches offline, from the device's rows alone", async () => {
@@ -260,9 +328,9 @@ describe("edge cases", () => {
     api.account = async () => Promise.reject(new ApiError(0, "can't reach the server"));
     render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} local={local} />);
     // Offline, with nothing remembered, the first of the device's workspaces by name opens: Lab.
-    await waitFor(() => expect(switcher()?.value).toBe("w_2"));
+    await waitFor(() => expect(workspaceInUse()).toBe("Lab"));
     expect(workspaceLinks()).toEqual([]);
-    fireEvent.change(switcher()!, { target: { value: "w_1" } });
+    pickNow("Studio");
     await waitFor(() => expect(workspaceLinks()).toEqual(["Alpha"]));
     expect(screen.getByText("Offline: showing the pages saved on this device.")).toBeTruthy();
     expect(api.workspace()).toBe("w_1");
@@ -271,7 +339,7 @@ describe("edge cases", () => {
 
   it("shows a Private page made offline as saving, with its Private note, until the server has it", async () => {
     const { rows, go, visited, made } = setup();
-    fireEvent.click(await screen.findByRole("button", { name: "New private page" }));
+    await pick("New private page");
     await waitFor(() => expect(visited).toHaveLength(1));
     go(visited[0]!);
     expect((await screen.findByRole("status")).textContent).toContain("Saving the new page.");

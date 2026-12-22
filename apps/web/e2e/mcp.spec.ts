@@ -4,7 +4,7 @@ import { createServer, type AddressInfo } from "node:net";
 import { platform, tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, closeSidebar, newWorkspace, openSidebar, signIn } from "./helpers.ts";
+import { closeContexts, closeSidebar, newWorkspace, openScreen, openSidebar, pageAction, signIn } from "./helpers.ts";
 import { inviteFrom, query } from "./sharing.ts";
 
 /**
@@ -13,17 +13,17 @@ import { inviteFrom, query } from "./sharing.ts";
  * any client sends it, makes a page at /mcp that shows in the member's own sidebar. Once more through the staging
  * Caddyfile itself, run by Caddy, so the deployed route is what's tested.
  */
-const tokens = (page: Page) => page.getByRole("region", { name: "Tokens" });
+const tokens = (page: Page) => page.getByRole("region", { name: "Connected AI tools" });
 
 async function turnMcpOn(page: Page) {
-  await (await openSidebar(page)).getByRole("link", { name: "AI", exact: true }).click();
+  await openScreen(page, "AI");
   const mcp = page.getByRole("checkbox", { name: /^MCP for / });
   await expect(mcp).not.toBeChecked({ timeout: 30_000 });
   await mcp.click();
   await expect(mcp).toBeChecked();
 }
 async function makeToken(page: Page, name: string, level: RegExp) {
-  await (await openSidebar(page)).getByRole("link", { name: "Tokens" }).click({ timeout: 30_000 });
+  await openScreen(page, "Connected AI tools");
   await tokens(page).getByLabel("Name").fill(name);
   await tokens(page).getByRole("radio", { name: level }).check();
   await tokens(page).getByRole("button", { name: "Make token" }).click();
@@ -78,14 +78,14 @@ test.describe("positive", () => {
     await expect(mine).toHaveCount(1, { timeout: 30_000 });
     await expect(mine).toContainText("Made a page “Written by an agent”");
     await expect(mine).toContainText("Claude Code");
-    await (await openSidebar(owner.page)).getByRole("link", { name: "Tokens" }).click({ timeout: 30_000 });
+    await openScreen(owner.page, "Connected AI tools");
     await owner.page.getByRole("radio", { name: "Everyone's" }).check();
     await expect(owner.page.getByRole("list", { name: "What everyone's agents did" }).getByRole("listitem")).toContainText("Mel", { timeout: 30_000 });
     // A change to the page's text is the token's in its history (making the page is its first state, not a change).
     await callTool(`${baseURL}/mcp`, token, "append_to_page", { pageId: made["pageId"], markdown: "And a second line" });
     await (await openSidebar(mel.page)).getByRole("link", { name: "Written by an agent" }).click();
     await expect(mel.page.getByRole("textbox").filter({ hasText: "And a second line" })).toBeVisible({ timeout: 30_000 });
-    await mel.page.getByRole("button", { name: "History" }).click();
+    await pageAction(mel.page, "History");
     await expect(mel.page.getByRole("complementary", { name: "Page history" })).toContainText("Changed by an AI tool (Claude Code)", { timeout: 30_000 });
   });
 });
@@ -97,7 +97,7 @@ test.describe("negative", () => {
     await turnMcpOn(owner.page);
     const token = await makeToken(owner.page, "Mine", /^read$/i);
     expect(await callTool(`${baseURL}/mcp`, token, "whoami", {})).toMatchObject({ level: "read" });
-    await (await openSidebar(owner.page)).getByRole("link", { name: "AI", exact: true }).click();
+    await openScreen(owner.page, "AI");
     await owner.page.getByRole("checkbox", { name: /^MCP for / }).click();
     await expect(owner.page.getByRole("checkbox", { name: /^MCP for / })).not.toBeChecked();
     const res = await fetch(`${baseURL}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}" });

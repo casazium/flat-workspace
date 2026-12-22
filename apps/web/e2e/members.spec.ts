@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, networkSwitch, newContext, newEmail, newWorkspace, signIn, signInWithCode, openSidebar, join } from "./helpers.ts";
+import { closeContexts, join, networkSwitch, newContext, newEmail, newWorkspace, openScreen, openSettings, signIn, signInWithCode } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -31,7 +31,7 @@ const membersList = (page: Page) => page.getByRole("list", { name: "Members" });
 
 /** The owner opens the members screen and makes an invite link for `role`; returns its path. */
 async function inviteFrom(owner: Page, role: string): Promise<string> {
-  await (await openSidebar(owner)).getByRole("link", { name: "Members" }).click();
+  await openScreen(owner, "Members");
   await owner.getByLabel("Invite as").selectOption(role);
   await owner.getByRole("button", { name: "Make an invite link" }).click();
   const link = new URL(await owner.getByLabel("Invite link").inputValue());
@@ -46,12 +46,14 @@ test.describe("positive", () => {
     const owner = await signIn(browser, invite, "Olu");
     const link = await inviteFrom(owner.page, "member");
     const grace = await signIn(browser, link, "Grace");
-    await expect(sidebar(grace.page).getByRole("link", { name: "Members" })).toHaveCount(0);
+    const settings = await openSettings(grace.page);
+    await expect(settings.getByRole("link", { name: "Import" })).toBeVisible();
+    await expect(settings.getByRole("link", { name: "Members" })).toHaveCount(0);
     await expect(membersList(owner.page)).toContainText("Grace", { timeout: 30_000 });
     await owner.page.getByLabel("Role of Grace").selectOption("admin");
     await expect.poll(() => roleOf(workspaceId, grace.email), { timeout: 30_000 }).toEqual({ role: "admin", removed: false });
     // Grace's app follows her new role as her membership row arrives.
-    await expect(sidebar(grace.page).getByRole("link", { name: "Members" })).toBeVisible({ timeout: 30_000 });
+    await expect(settings.getByRole("link", { name: "Members" })).toBeVisible({ timeout: 30_000 });
   });
 });
 
@@ -61,7 +63,7 @@ test.describe("negative", () => {
     const owner = await signIn(browser, invite, "Olu");
     const link = await inviteFrom(owner.page, "member");
     const grace = await signIn(browser, link, "Grace");
-    await expect(sidebar(grace.page).getByRole("link", { name: "Members" })).toHaveCount(0);
+    await expect((await openSettings(grace.page)).getByRole("link", { name: "Members" })).toHaveCount(0);
     await grace.page.evaluate(() => {
       history.pushState(null, "", "/members");
       dispatchEvent(new PopStateEvent("popstate"));
@@ -113,7 +115,7 @@ test.describe("edge cases", () => {
     await signIn(browser, await inviteFrom(owner.page, "guest"), "Gus");
     await expect(membersList(owner.page)).toContainText("Gus", { timeout: 30_000 });
     await expect(membersList(owner.page)).not.toContainText("Ivy");
-    await (await openSidebar(owner.page)).getByRole("link", { name: "Billing" }).click();
+    await openScreen(owner.page, "Billing");
     await expect(owner.page.getByText("E2E Studio is on Free.")).toBeVisible();
     await expect(owner.page.getByRole("definition").first()).toHaveText("3 of 3 (no seats left)");
   });

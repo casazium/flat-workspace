@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeZip } from "@workspace/import/testing/zip";
 import { grid, one, sidebar } from "./databases.ts";
-import { closeContexts, editor, newWorkspace, signIn, openSidebar } from "./helpers.ts";
+import { closeContexts, editor, newWorkspace, openScreen, openSidebar, signIn } from "./helpers.ts";
 
 /**
  * The import screen on the whole stack (M4 PR 3; decision 0062): a ZIP uploaded, read and previewed, a column read the
@@ -26,7 +26,7 @@ const EXPORT = Buffer.from(
 );
 
 const openImport = async (page: Page) => {
-  await (await openSidebar(page)).getByRole("link", { name: "Import" }).click();
+  await openScreen(page, "Import");
   await page.getByRole("heading", { name: "Import" }).waitFor();
 };
 const progress = (page: Page) => page.getByTestId("import-progress");

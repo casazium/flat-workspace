@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, newContext, newWorkspace, signIn, signInWithCode, openSidebar, phone as atPhoneSize, webkit } from "./helpers.ts";
+import { closeContexts, newContext, newWorkspace, openScreen, openSidebar, phone as atPhoneSize, signIn, signInWithCode, webkit } from "./helpers.ts";
 import { ownerAndGuest, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -90,7 +90,7 @@ test.describe("edge cases", () => {
     await expect(page.getByRole("note")).toHaveText("Offline: showing the pages saved on this device.");
     await star(page).click();
     await inList(page, "Alpha");
-    await (await openSidebar(page)).getByRole("link", { name: "This device" }).click();
+    await openScreen(page, "This device");
     await expect(page.getByRole("region", { name: "This device" }).getByRole("listitem")).toHaveText(["Adding “Alpha” to Favorites"]);
     expect(await stored(workspaceId)).toEqual([]);
     await context.setOffline(false);

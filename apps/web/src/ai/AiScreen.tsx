@@ -161,7 +161,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
         MCP for {workspaceName}
       </label>
       <p className="hint" id="mcp-switch-hint">
-        Members can make tokens, on the Tokens screen, that let an AI tool of their own that speaks MCP, such as Claude Code or Cursor, read and change {workspaceName} as them,
+        Members can make tokens, in Settings under Connected AI tools, that let an AI tool of their own that speaks MCP, such as Claude Code or Cursor, read and change {workspaceName} as them,
         with no more access than they have. Turning MCP off stops every token here at once; turned on again, they work again. It doesn't depend on AI being on: the tool
         pays for its own model.
       </p>
@@ -294,7 +294,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
         {now.mode === "managed" && !now.billed ? <p className="hint">This server allows managed AI at most {dollars(now.serverCapMicros)} a month for a workspace.</p> : null}
         {now.mode === "managed" && now.billed && now.paymentFailing ? (
           <p className="hint">
-            The workspace's last payment failed, so managed AI is held to {dollars(now.serverCapMicros)} a month until it is paid, whatever the limit above says. Owners can update the card under Billing.
+            The workspace's last payment failed, so managed AI is held to {dollars(now.serverCapMicros)} a month until it is paid, whatever the limit above says. Owners can update the card in Settings, under Billing.
           </p>
         ) : null}
         {now.mode === "managed" && now.billed && !now.paymentFailing ? (

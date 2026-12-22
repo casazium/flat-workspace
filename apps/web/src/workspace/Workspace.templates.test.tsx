@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { offered, pickNow } from "../ui/testing.ts";
 import type { LocalServices } from "../offline/local.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import { ApiError, type Account, type Page } from "./api.ts";
@@ -42,16 +43,14 @@ function setup({ path = "/", pages = PAGES(), account = ACCOUNT, offline = false
   rendered = render(view(path));
   return { api, rows, visited };
 }
-const fromTemplate = () => screen.findByRole("button", { name: "+ From a template" });
 const picker = () => within(screen.getByRole("dialog", { name: "Start a page" }));
 /**
  * Opens the picker from the sidebar. The button can show a moment before the workspace's first effects run, and one
  * of them closes the picker as a new workspace opens, so a click in that moment is clicked again (a person is slower).
  */
 async function openPicker() {
-  const button = await fromTemplate();
   await waitFor(() => {
-    if (screen.queryByRole("dialog", { name: "Start a page" }) === null) fireEvent.click(button);
+    if (screen.queryByRole("dialog", { name: "Start a page" }) === null) pickNow("From a template");
     expect(screen.getByRole("dialog", { name: "Start a page" })).toBeTruthy();
   });
 }
@@ -113,7 +112,7 @@ describe("negative", () => {
   it("offers guests no templates, in the sidebar or in an empty workspace", async () => {
     setup({ account: GUEST, pages: [] });
     expect((await screen.findAllByText(/Nothing in this workspace is shared with you yet/)).length).toBeGreaterThan(0);
-    expect(screen.queryByRole("button", { name: "+ From a template" })).toBeNull();
+    expect(offered("From a template")).toBe(false);
     expect(screen.queryByRole("region", { name: "Start a page" })).toBeNull();
   });
 
@@ -152,7 +151,6 @@ describe("edge cases", () => {
   it("closes the picker when another page is opened, and with Cancel", async () => {
     setup();
     await openPicker();
-    expect((await fromTemplate()).getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(picker().getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog", { name: "Start a page" })).toBeNull();
     await openPicker();

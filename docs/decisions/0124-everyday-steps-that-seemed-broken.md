@@ -17,7 +17,7 @@ Three reviews of the whole app found steps that seemed to do nothing, or did the
 - **Trashing a page or row says so, with Undo, for 10 seconds.** The notice waits while the pointer or the keyboard is on it. The trash still has the page afterwards. Trashing an open row goes to its database. A page brought back opens its text once the server has the restore, as a new page does: opened sooner, the server refuses it and the device drops its copy. A second press on Move to trash within 0.7 seconds does nothing, or a double-click would also take the page that opens next.
 - **An option shows its colour:** the stored one, where it's a name we know, or one by its place among the options. Nothing is stored yet, so removing an option can change the colour of those after it. Choosing colours comes in step 5 and will store them.
 - **Also drawn now:** a callout's icon, the tick in a database's box, and a readable background for your own chat messages in dark mode.
-- **A page's actions go under its title** in a narrow window.
+- **A page's actions go under its title** in a narrow window. (Now over it, at every width: [0128](0128-one-sidebar-one-settings.md).)
 
 ## Consequences
 

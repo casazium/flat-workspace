@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, newWorkspace, openSidebar, signIn } from "./helpers.ts";
+import { closeContexts, newWorkspace, openScreen, signIn } from "./helpers.ts";
 import { inviteFrom, query } from "./sharing.ts";
 
 /**
@@ -12,11 +12,11 @@ const mcp = (workspaceId: string, on: boolean) =>
   query("INSERT INTO app.ai_setting (workspace_id, mcp_enabled) VALUES ($1, $2) ON CONFLICT (workspace_id) DO UPDATE SET mcp_enabled = $2", [workspaceId, on]);
 const stored = (workspaceId: string) =>
   query<{ name: string; hash: Buffer; revoked: boolean }>("SELECT name, hash, revoked_at IS NOT NULL AS revoked FROM app.api_token WHERE workspace_id = $1 ORDER BY created_at", [workspaceId]);
-const screen = (page: Page) => page.getByRole("region", { name: "Tokens" });
+const screen = (page: Page) => page.getByRole("region", { name: "Connected AI tools" });
 
 async function openTokens(page: Page) {
-  await (await openSidebar(page)).getByRole("link", { name: "Tokens" }).click({ timeout: 30_000 });
-  await expect(screen(page).getByRole("heading", { name: "Tokens", exact: true })).toBeVisible();
+  await openScreen(page, "Connected AI tools");
+  await expect(screen(page).getByRole("heading", { name: "Connected AI tools", exact: true })).toBeVisible();
 }
 async function makeToken(page: Page, name: string) {
   await screen(page).getByLabel("Name").fill(name);
@@ -68,24 +68,23 @@ test.describe("positive", () => {
 });
 
 test.describe("negative", () => {
-  test("with MCP off, members can't make tokens, and with AI off too, have no Tokens link", async ({ browser }) => {
+  test("with MCP off, members can't make tokens, and with AI off too, can still see those they have", async ({ browser }) => {
     const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
     await mcp(workspaceId, false);
     const owner = await signIn(browser, invite, "Olu");
     const mel = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");
-    // AI is on in a new workspace: the link is there for what chat did (M6 PR 4b), but no token can be made.
+    // AI is on in a new workspace: the screen shows what chat did (M6 PR 4b), but no token can be made.
     await openTokens(mel.page);
     await expect(screen(mel.page).getByText(/MCP isn't on in E2E Studio/)).toBeVisible();
     await expect(screen(mel.page).getByRole("form", { name: "Make a token" })).toHaveCount(0);
     await expect(screen(mel.page).getByRole("heading", { name: "What agents did" })).toBeVisible();
-    // With AI off as well, opening the app again: once the answer saying so has come, there's no link.
+    // With AI off as well, the screen is still there: a token made earlier has to be somewhere to be revoked.
     await query("UPDATE app.ai_setting SET ai_enabled = false WHERE workspace_id = $1", [workspaceId]);
     const answered = mel.page.waitForResponse((r) => new URL(r.url()).pathname === "/api/ai" && r.ok());
     await mel.page.goto("/");
     await answered;
-    const sidebar = await openSidebar(mel.page);
-    await expect(sidebar.getByRole("link", { name: /^Inbox/ })).toBeVisible();
-    await expect(sidebar.getByRole("link", { name: "Tokens" })).toHaveCount(0);
+    await openTokens(mel.page);
+    await expect(screen(mel.page).getByText(/MCP isn't on in E2E Studio/)).toBeVisible();
   });
 });
 

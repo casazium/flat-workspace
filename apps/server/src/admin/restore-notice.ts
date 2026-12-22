@@ -61,7 +61,7 @@ export function restoreNotice(recipient: Recipient, restoredTo: Date): Message {
     "- API tokens and connected apps;",
     "- read-only links to pages.",
     "",
-    "You can also end your other sessions under This device, then Where you're signed in.",
+    "You can also end your other sessions in Settings, under This device, then Where you're signed in.",
     "",
     `This email has no links and needs no reply. ${PRODUCT_NAME} never asks for a sign-in code or a password by email.`,
   ].join("\n");

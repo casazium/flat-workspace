@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { writeZip } from "@workspace/import/testing/zip";
 import { grid, one } from "./databases.ts";
-import { closeContexts, editor, newWorkspace, openSidebar, signIn } from "./helpers.ts";
+import { closeContexts, editor, newWorkspace, openScreen, openSidebar, signIn } from "./helpers.ts";
 
 /**
  * The whole-workspace export on the whole stack (docs/design/workspace-export.md; decision 0120): a workspace with
@@ -21,7 +21,7 @@ const START = Buffer.from(
 );
 
 const open = async (page: Page, name: "Import" | "Export") => {
-  await (await openSidebar(page)).getByRole("link", { name, exact: true }).click();
+  await openScreen(page, name);
   await page.getByRole("heading", { name, exact: true }).waitFor();
 };
 async function importZip(page: Page, zip: Buffer): Promise<void> {

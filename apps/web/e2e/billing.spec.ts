@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import pg from "pg";
-import { closeContexts, newWorkspace, openSidebar, signIn } from "./helpers.ts";
+import { closeContexts, newWorkspace, openScreen, signIn } from "./helpers.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
 /**
@@ -17,7 +17,7 @@ async function planRow(workspaceId: string): Promise<{ plan: string; source: str
     await client.end();
   }
 }
-const toBilling = async (page: Page) => (await openSidebar(page)).getByRole("link", { name: "Billing" }).click();
+const toBilling = (page: Page) => openScreen(page, "Billing");
 const plan = (page: Page) => page.getByRole("region", { name: /^Billing for/ });
 
 test.afterEach(closeContexts);
@@ -49,7 +49,7 @@ test.describe("negative", () => {
   test("an admin sees the plan but can't buy", async ({ browser }) => {
     const { invite } = newWorkspace(false, "E2E Billing", "owner", "free");
     const owner = await signIn(browser, invite, "Ola");
-    await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
+    await openScreen(owner.page, "Members");
     await owner.page.getByLabel("Invite as").selectOption("admin");
     await owner.page.getByRole("button", { name: "Make an invite link" }).click();
     const link = new URL(await owner.page.getByLabel("Invite link").inputValue());

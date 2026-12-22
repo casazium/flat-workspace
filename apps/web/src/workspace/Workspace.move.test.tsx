@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { offered, pick, pickNow } from "../ui/testing.ts";
 import type { FakeRows } from "../rows/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
 import type { Account } from "./api.ts";
@@ -42,7 +43,7 @@ const outline = (root: HTMLElement) =>
 const workspaceOutline = () => outline(sidebar()).filter((l) => !outline(privateSection()).includes(l));
 const moveDialog = () => screen.queryByRole("dialog", { name: /^Move / });
 async function openMove() {
-  fireEvent.click(await screen.findByRole("button", { name: "Move" }));
+  await pick("Move");
   return within((await screen.findByRole("dialog", { name: /^Move / })) as HTMLElement);
 }
 const put = (rows: FakeRows, table: Parameters<FakeRows["put"]>[0], row: Parameters<FakeRows["put"]>[1]) => act(() => rows.put(table, row));
@@ -107,7 +108,7 @@ describe("negative", () => {
   it("gives a guest no Move button", async () => {
     const { rows } = setup(as("guest"));
     await opened(rows);
-    expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
+    expect(offered("Move")).toBe(false);
   });
 
   it("closes Private, saying why, for a page with one under it someone else made, and still moves it in the workspace", async () => {
@@ -153,7 +154,7 @@ describe("negative", () => {
     expect(moveDialog()).not.toBeNull();
     fireEvent.click(d.getByRole("button", { name: "Cancel" }));
     r.subtree = async () => Promise.reject(new Error("disk"));
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    pickNow("Move");
     await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Can't read the pages inside this one. Reload the page to try again."));
     expect(moveDialog()).toBeNull();
   });
@@ -163,7 +164,7 @@ describe("edge cases", () => {
   it("lets a page made on this device, which the server hasn't sent back, go into Private", async () => {
     const { rows, go, visited } = setup();
     const r = await opened(rows);
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "+ New page" }));
+    pickNow("New page");
     await waitFor(() => expect(visited).toHaveLength(1));
     go(visited[0]!);
     const d = await openMove();
@@ -190,7 +191,7 @@ describe("edge cases", () => {
     await screen.findByDisplayValue("Alpha");
     expect(moveDialog()).toBeNull();
     await openMove();
-    fireEvent.change(screen.getByRole("combobox", { name: "Workspace" }), { target: { value: "w_2" } });
+    pickNow("Lab");
     await waitFor(() => expect(moveDialog()).toBeNull());
   });
 
@@ -214,7 +215,7 @@ describe("edge cases", () => {
       if (id === "p_a") await new Promise<void>((done) => (release = done));
       return found;
     };
-    fireEvent.click(screen.getByRole("button", { name: "Move" }));
+    pickNow("Move");
     go("/p/p_b");
     await screen.findByDisplayValue("Beta");
     const d = await openMove();

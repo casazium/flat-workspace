@@ -1,10 +1,12 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { findSettingsLink, settingsLink, settingsListed } from "../ui/testing.ts";
 import type { Imports, JobView } from "../imports/client.ts";
 import type { Account } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { IMPORT_PATH, Workspace } from "./Workspace.tsx";
+import { IMPORT_PATH, SETTINGS_PATH } from "./settings.ts";
+import { Workspace } from "./Workspace.tsx";
 
 /** The import screen in the workspace (M4 PR 3): its sidebar link and route, for members only, with the places to import under. */
 afterEach(cleanup);
@@ -25,9 +27,9 @@ function setup(role: Account["workspaces"][number]["role"] = "member", path = IM
 }
 
 describe("positive", () => {
-  it("opens the import screen from the sidebar's Import link", async () => {
-    const { visited } = setup("member", "/");
-    const link = await within(await screen.findByRole("navigation", { name: "Pages" })).findByRole("link", { name: "Import" });
+  it("opens the import screen from the list of Settings", async () => {
+    const { visited } = setup("member", SETTINGS_PATH);
+    const link = await findSettingsLink("Import");
     expect(link.getAttribute("aria-current")).toBeNull();
     fireEvent.click(link);
     expect(visited).toEqual([IMPORT_PATH]);
@@ -36,7 +38,7 @@ describe("positive", () => {
   it("shows the screen at its path, offering pages to import under but not databases or the trash", async () => {
     const { calls } = setup("member");
     await screen.findByRole("heading", { name: "Import" });
-    expect(within(screen.getByRole("navigation", { name: "Pages" })).getByRole("link", { name: "Import" }).getAttribute("aria-current")).toBe("page");
+    expect(settingsLink("Import")!.getAttribute("aria-current")).toBe("page");
     expect(calls).toEqual(["list"]);
     fireEvent.click(screen.getByLabelText(/Under a page/));
     const options = within(screen.getByLabelText("Page to import under")).getAllByRole("option").map((o) => o.textContent);
@@ -69,7 +71,8 @@ describe("negative", () => {
   it("has no Import link or screen for a guest", async () => {
     const { calls } = setup("guest");
     await screen.findByText("Only the workspace's members can import.");
-    expect(within(screen.getByRole("navigation", { name: "Pages" })).queryByRole("link", { name: "Import" })).toBeNull();
+    expect(settingsListed()).toContain("General");
+    expect(settingsLink("Import")).toBeNull();
     expect(calls).toEqual([]);
   });
 });

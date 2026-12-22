@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newWorkspace, openSidebar, phone, saved, signIn, type } from "./helpers.ts";
+import { closeContexts, editor, newWorkspace, openScreen, openSidebar, phone, saved, signIn, type } from "./helpers.ts";
 import { inviteFrom, query, titledPage } from "./sharing.ts";
 
 /**
@@ -74,7 +74,7 @@ test.describe("negative", () => {
     const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");
     await planWith(owner.page, "nothing to ask");
-    await (await openSidebar(owner.page)).getByRole("link", { name: "AI", exact: true }).click();
+    await openScreen(owner.page, "AI");
     await owner.page.getByRole("checkbox", { name: "AI for E2E Studio" }).click();
     await expect(owner.page.getByRole("checkbox", { name: "AI for E2E Studio" })).not.toBeChecked();
     const mel = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");

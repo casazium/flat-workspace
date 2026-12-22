@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, networkSwitch, saved, type, openSidebar, madePage } from "./helpers.ts";
+import { closeContexts, editor, expectPageActions, madePage, networkSwitch, openSidebar, pageAction, saved, type } from "./helpers.ts";
 import { ownerAndGuest, pageIdOf, query, shareWithGus, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -36,7 +36,7 @@ test.describe("positive", () => {
     await expect(gus.page.getByLabel("Page title")).toHaveValue("Plan");
     // Only what is shared: no top level, no Private section.
     await expect(sidebar(gus.page).getByRole("region", { name: "Shared with you" })).toBeVisible();
-    await expect(sidebar(gus.page).getByRole("button", { name: "+ New page" })).toHaveCount(0);
+    await expect(sidebar(gus.page).getByRole("button", { name: "New", exact: true })).toHaveCount(0);
     await expect(sidebar(gus.page).getByRole("region", { name: "Private" })).toHaveCount(0);
 
     const notesId = await pageInside(gus.page, "Plan", "Notes");
@@ -65,7 +65,7 @@ test.describe("positive", () => {
     const bId = await pageInside(gus.page, "Plan", "Step B");
     await expect.poll(async () => (await pageRow(bId)).length, { timeout: 30_000 }).toBe(1);
 
-    await gus.page.getByRole("button", { name: "Move", exact: true }).click();
+    await pageAction(gus.page, "Move");
     const dialog = gus.page.getByRole("dialog", { name: "Move “Step B”" });
     // Only inside pages Gus can edit: no top of the workspace, no Private.
     await expect(dialog.getByLabel("Move to").locator("option")).toHaveCount(2);
@@ -73,7 +73,7 @@ test.describe("positive", () => {
     await dialog.getByRole("button", { name: "Move" }).click();
     await expect.poll(async () => (await pageRow(bId))[0]?.parent, { timeout: 30_000 }).toBe(aId);
 
-    await gus.page.getByRole("button", { name: "Move to trash" }).click();
+    await pageAction(gus.page, "Move to trash");
     await expect.poll(async () => (await pageRow(bId))[0]?.trashed, { timeout: 30_000 }).toBe(true);
     await (await openSidebar(gus.page)).getByRole("button", { name: "Trash" }).click();
     await gus.page.getByRole("list", { name: "Trash" }).getByRole("button", { name: "Restore" }).click();
@@ -91,8 +91,7 @@ test.describe("negative", () => {
     await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).click({ timeout: 30_000 });
     await expect(gus.page.getByLabel("Page title")).toHaveValue("Plan");
     await expect(gus.page.getByLabel("Page title")).toHaveAttribute("readonly", "");
-    await expect(gus.page.getByRole("button", { name: "Move", exact: true })).toHaveCount(0);
-    await expect(gus.page.getByRole("button", { name: "Move to trash" })).toHaveCount(0);
+    await expectPageActions(gus.page, []);
     await (await openSidebar(gus.page)).getByRole("link", { name: "Plan" }).hover();
     await expect(sidebar(gus.page).getByRole("button", { name: "New page inside Plan" })).toHaveCount(0);
     await expect(sidebar(gus.page).getByRole("link", { name: "Secret" })).toHaveCount(0);

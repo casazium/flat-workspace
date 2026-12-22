@@ -52,12 +52,19 @@ async function setup({ path = "/", device = fakeDevice(), local, offline = false
   const visited: string[] = [];
   const view = render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path={path} navigate={(p) => visited.push(p)} device={device.device} {...(local === undefined ? {} : { local })} />);
   await screen.findByRole("link", { name: "Alpha" });
-  return { ...device, rows: rows.latest(), visited, unmount: view.unmount };
+  return { ...device, api, rows: rows.latest(), visited, unmount: view.unmount };
 }
 const panel = () => within(screen.getByRole("region", { name: "This device" }));
 const notice = () => screen.queryByText("A new version is ready.")?.parentElement?.textContent?.replace(/Reload$/, "") ?? null;
 
 describe("positive", () => {
+  it("signs out from its own section of This device", async () => {
+    const { api } = await setup({ path: "/device" });
+    fireEvent.click(within(await screen.findByRole("region", { name: "Signing out" })).getByRole("button", { name: "Sign out" }));
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(api.calls).toContain("signOut");
+  });
+
   it("deletes the account from the device screen, then clears the device and signs out (M7 PR 4)", async () => {
     const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })]);
     render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/device" navigate={() => {}} device={fakeDevice().device} />);

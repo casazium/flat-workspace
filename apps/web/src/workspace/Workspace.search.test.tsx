@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { signOut } from "../ui/testing.ts";
 import { MAX_RECENT, recentKey, storageSnapshots, type LocalServices } from "../offline/local.ts";
 import type { FakeRows } from "../rows/testing.ts";
 import { ApiError, type SearchAnswer } from "./api.ts";
@@ -127,7 +128,7 @@ describe("negative", () => {
     const s = setup({ path: "/p/p_a", local });
     await opened(s);
     await waitFor(() => expect(kept.get(recentKey("u_1", "w_1"))).toBe('["p_a"]'));
-    fireEvent.click(screen.getAllByRole("button", { name: "Sign out" })[0]!);
+    signOut();
     await waitFor(() => expect(kept.has(recentKey("u_1", "w_1"))).toBe(false));
   });
 });

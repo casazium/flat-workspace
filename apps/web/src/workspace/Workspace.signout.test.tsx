@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { pickNow, signOut, signOutOnceShown } from "../ui/testing.ts";
 import * as Y from "yjs";
 import { ApiError, SIGN_OUT_PENDING_CODE, SIGN_OUT_PENDING_KEY, type Account } from "./api.ts";
 import { ATTACHMENT_CACHE } from "../attachments/cache.ts";
@@ -70,7 +71,7 @@ describe("positive", () => {
     const world = open(local);
     await screen.findByText("Alpha");
     offline(world);
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(screen.getByRole("status").textContent).toBe(SIGN_OUT_PENDING_TEXT);
     expect(world.api.calls).toEqual(["signOut"]);
@@ -85,7 +86,7 @@ describe("positive", () => {
     const world = open(memoryLocal());
     await screen.findByText("Alpha");
     offline(world);
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     await screen.findByText(SIGN_OUT_PENDING_TEXT);
     world.state.reachable = true;
     await act(async () => void dispatchEvent(new Event("online")));
@@ -101,7 +102,7 @@ describe("positive", () => {
     offline(world);
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     try {
-      fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+      signOut();
       await screen.findByText(SIGN_OUT_PENDING_TEXT);
       expect(heard).toHaveLength(1);
       // The server was down, not the device: no "online" event comes, and the timer tries again.
@@ -123,7 +124,7 @@ describe("positive", () => {
     world.api.onSignOutSent = (listener) => (heard.push(listener), () => void heard.splice(heard.indexOf(listener), 1));
     await screen.findByText("Alpha");
     offline(world);
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     await screen.findByText(SIGN_OUT_PENDING_TEXT);
     world.state.pending = false;
     await act(async () => heard[0]!());
@@ -159,7 +160,7 @@ describe("positive", () => {
     const world = open(local);
     await screen.findByText("Alpha");
     expect(noted(local)).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    pickNow("New page");
     await waitFor(() => expect(noted(local)).toEqual(["u_1"]));
     await act(async () => world.rows.latest().deliver());
     await waitFor(() => expect(noted(local)).toEqual([]));
@@ -172,7 +173,7 @@ describe("negative", () => {
     const world = open(local);
     await screen.findByText("Alpha");
     world.api.signOut = async () => Promise.reject(new ApiError(500, "the server failed"));
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     expect((await screen.findByRole("alert")).textContent).toBe("the server failed");
     expect(screen.queryByRole("heading", { name: "Sign in" })).toBeNull();
     expect(world.rows.latest().state.cleared).toBe(false);
@@ -184,7 +185,7 @@ describe("negative", () => {
     const world = open(local);
     await screen.findByText("Alpha");
     world.api.signOut = async () => Promise.reject(new ApiError(0, "can't reach the server, and this device can't keep a note to tell it later"));
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     expect((await screen.findByRole("alert")).textContent).toContain("can't keep a note");
     expect(world.rows.latest().state.cleared).toBe(false);
     expect(world.state.pending).toBe(false);
@@ -194,7 +195,7 @@ describe("negative", () => {
     const world = open(memoryLocal());
     await screen.findByText("Alpha");
     offline(world);
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     await screen.findByText(SIGN_OUT_PENDING_TEXT);
     await act(async () => void dispatchEvent(new Event("online")));
     await new Promise((r) => setTimeout(r, 20));
@@ -275,11 +276,11 @@ describe("edge cases", () => {
     local.markUnsent(theirs("u_2", "p_c"), true);
     const world = open(local);
     await screen.findByText("Alpha");
-    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    pickNow("New page");
     await waitFor(() => expect(noted(local)).toEqual(["u_1"]));
     // The server ends the session, and the app is gone before the device is cleared.
     world.rows.latest().clear = () => new Promise(() => {});
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     fireEvent.click(await screen.findByRole("button", { name: "Sign out anyway" }));
     await waitFor(() => expect(local.discards()).toEqual(["u_1"]));
     cleanup();
@@ -308,7 +309,7 @@ describe("edge cases", () => {
     await screen.findByText("Alpha");
     const during: string[][] = [];
     world.api.signOut = async () => (during.push(local.discards()), Promise.reject(new ApiError(500, "the server failed")));
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     await screen.findByRole("alert");
     expect([during, local.discards()]).toEqual([[["u_1"]], []]);
   });
@@ -334,13 +335,13 @@ describe("edge cases", () => {
     const local = memoryLocal();
     for (const u of ["u_1", "u_2"]) local.markRowsUnsent(u, true);
     const world = open(local, { account: { ...ACCOUNT, termsAccepted: false } });
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signOutOnceShown();
     expect((await screen.findByRole("alertdialog")).textContent).toContain("Changes on this device haven't reached the server yet. Signing out deletes them.");
     expect([...document.querySelectorAll("[role=alertdialog] button")].map((b) => `${b.textContent}: ${b.className}`)).toEqual(["Stay signed in: ", "Sign out anyway: danger"]);
     fireEvent.click(screen.getByRole("button", { name: "Stay signed in" }));
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect([world.api.calls, noted(local)]).toEqual([[], ["u_1", "u_2"]]);
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     fireEvent.click(await screen.findByRole("button", { name: "Sign out anyway" }));
     await screen.findByRole("heading", { name: "Sign in" });
     expect([noted(local), world.rows.spared.at(-1), local.discards()]).toEqual([["u_2"], ["u_2"], []]);
@@ -413,10 +414,10 @@ describe("edge cases", () => {
   it("asks about changes not yet uploaded before an offline sign-out, as before", async () => {
     const world = open(memoryLocal());
     await screen.findByText("Alpha");
-    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    pickNow("New page");
     await waitFor(() => expect(world.rows.latest().queue).toHaveLength(1));
     offline(world);
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     expect((await screen.findByRole("alertdialog")).textContent).toMatch(UNSENT_TEXT);
     expect(world.api.calls).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Sign out anyway" }));
@@ -428,10 +429,10 @@ describe("edge cases", () => {
     const local = memoryLocal();
     const world = open(local);
     await screen.findByText("Alpha");
-    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    pickNow("New page");
     await waitFor(() => expect(noted(local)).toEqual(["u_1"]));
     offline(world);
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     fireEvent.click(await screen.findByRole("button", { name: "Sign out anyway" }));
     await screen.findByText(SIGN_OUT_PENDING_TEXT);
     expect(noted(local)).toEqual([]);
@@ -442,7 +443,7 @@ describe("edge cases", () => {
     const local = memoryLocal();
     const world = open(local);
     await screen.findByText("Alpha");
-    fireEvent.click(screen.getByRole("button", { name: "+ New page" }));
+    pickNow("New page");
     await waitFor(() => expect(world.rows.latest().queue).toHaveLength(1));
     world.state.pending = true;
     await act(async () => world.rows.made[0]!.signOut());

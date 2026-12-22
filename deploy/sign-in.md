@@ -93,7 +93,7 @@ Members can ask AI to rewrite, shorten, fix, summarize, translate or continue te
 The server refuses to start with `ANTHROPIC_CUSTOM_HEADERS` or `OPENAI_CUSTOM_HEADERS` set, since the SDKs would add those headers to every workspace's requests. Workspaces made before AI arrived start with it off; new ones start with managed AI on, but a workspace on Free is refused managed AI until it has a paid plan or a comp (`admin plan <workspace> team`; [decision 0088](../docs/decisions/0088-plans-and-limits.md)). Its own key or endpoint still works.
 
 **Check it by hand.** The tests answer with a stand-in, so this is the only check of the real providers:
-1. As an owner, open **AI** below the page list and switch AI on. Select a sentence on a page, choose **Ask AI**, then **Improve writing**. The answer should stream in a few words at a time, not all at once; if it arrives in one piece, something between the browser and the server buffers or compresses `/api/ai/inline`. Choose **Accept**, then undo it in one step.
+1. As an owner, open **Settings → AI** and switch AI on. Select a sentence on a page, choose **Ask AI**, then **Improve writing**. The answer should stream in a few words at a time, not all at once; if it arrives in one piece, something between the browser and the server buffers or compresses `/api/ai/inline`. Choose **Accept**, then undo it in one step.
 2. Choose **Stop** while an answer is being written. **AI** should count one request for the month.
 3. Choose **Your own Anthropic key**, paste a key and choose **Check**: its models should be listed. Save it, ask again, then go back to **Managed by us**, which should forget the key.
 4. In Postgres, `SELECT encode(sealed_key, 'escape') FROM app.ai_setting` should show no `sk-`.
@@ -110,8 +110,8 @@ For each, on the consent screen:
 - It should show your email address, the tool's name as what it "says it is", and either the host of its details document or "the app itself, which registered here: not verified".
 - It should say where approving sends you: the tool's own host, or an app on this computer.
 - Choose **Read and write** and **Connect**. The tool should say it's connected. Ask it who you are in the workspace: `whoami` should name you, with the level you chose.
-- **Tokens** should list it as a connected app. Ask it to add a line to a page: **History** should show it by the tool's name, marked "(connected app)".
-- Revoke it on **Tokens**. Its next call should be refused, and so should its next refresh, so it has to ask you again.
+- **Settings → Connected AI tools** should list it as a connected app. Ask it to add a line to a page: **History** should show it by the tool's name, marked "(connected app)".
+- Revoke it there. Its next call should be refused, and so should its next refresh, so it has to ask you again.
 
 **Record, for each tool**, in the PR or the acceptance list:
 - Whether it named itself by a details document or registered itself: `SELECT client_id, client_kind FROM app.api_token WHERE client_kind IS NOT NULL` gives `metadata` with the document's address, or `registered` with a `cli_…` id.
@@ -144,7 +144,7 @@ Owners buy Starter and Team on the plan screen through Stripe's hosted Checkout,
 
 ## Deleting workspaces and accounts
 
-Owners delete a workspace at the bottom of Billing, after typing its name, and anyone deletes their account on This device (or from the screen shown when they're in no workspace), after a fresh sign-in (M7 PR 4; [decision 0092](../docs/decisions/0092-deleting-workspaces-and-accounts.md)). A deleted workspace is gone for everyone at once, its subscription is cancelled without a refund, and it is kept 30 days before the nightly purge deletes it.
+Owners delete a workspace in Settings, under General, after typing its name, and anyone deletes their account on This device (or from the screen shown when they're in no workspace), after a fresh sign-in (M7 PR 4; [decision 0092](../docs/decisions/0092-deleting-workspaces-and-accounts.md)). A deleted workspace is gone for everyone at once, its subscription is cancelled without a refund, and it is kept 30 days before the nightly purge deletes it.
 
 - **Undo** within the 30 days: `node apps/server/src/admin/bin.ts restore-workspace <workspace>`. The people the deletion removed come back. Invites stay revoked and the plan is Free: an owner buys again. `admin plan <workspace>` says when a workspace was deleted. If everyone in it has deleted their account since, the undo is refused; `restore-workspace <workspace> --force` brings it back empty, then `admin invite <workspace> <name> --role owner`.
 - **A workspace with no owner** (one from M1): `admin delete-workspace <workspace>`.

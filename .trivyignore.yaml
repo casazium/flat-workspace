@@ -175,6 +175,10 @@ vulnerabilities:
   - id: CVE-2026-150442
     expired_at: 2027-03-17
     statement: "PowerSync's MongoDB and SQL Server drivers: our PowerSync reads and stores in Postgres only (powersync/service.yaml), so neither is loaded; still there in PowerSync 1.31.1"
+  - id: CVE-2026-139877
+    paths: ["app/node_modules/.pnpm/mysql2@3.24.5_@types+node@25.5.0/node_modules/mysql2/package.json"]
+    expired_at: 2027-03-17
+    statement: "PowerSync's MySQL driver: PowerSync imports a database's module only for a connection of its kind, and ours are Postgres only (powersync/service.yaml), so it's never loaded"
   - id: CVE-2026-107494
     expired_at: 2027-01-31
     statement: "Alpine's busybox and OpenSSL in the images built on Alpine: fixed upstream, not yet in the Alpine branch the images use (`apk upgrade` runs in each build). Lapses early so they're looked at again"

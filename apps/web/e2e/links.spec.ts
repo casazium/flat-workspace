@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, messageType, newContext, newWorkspace, saved, signIn, type, openSidebar } from "./helpers.ts";
+import { closeContexts, editor, messageType, newContext, newWorkspace, openScreen, saved, signIn, type } from "./helpers.ts";
 import { query, sidebar, titledPage, visit } from "./sharing.ts";
 
 /**
@@ -96,7 +96,7 @@ test.describe("negative", () => {
     const { owner, planId, link, dialog } = await ownerWithLink(browser);
     // A second member opens the page too, so presence is flowing on it.
     await dialog.getByRole("button", { name: "Done" }).click();
-    await (await openSidebar(owner.page)).getByRole("link", { name: "Members" }).click();
+    await openScreen(owner.page, "Members");
     await owner.page.getByLabel("Invite as").selectOption("member");
     await owner.page.getByRole("button", { name: "Make an invite link" }).click();
     const url = new URL(await owner.page.getByLabel("Invite link").inputValue());
@@ -132,7 +132,7 @@ test.describe("edge cases", () => {
     const page = await viewer(browser, link);
     await expect(editor(page)).toHaveText("Ship in week 14.", { timeout: 30_000 });
     await dialog.getByRole("button", { name: "Done" }).click();
-    await (await openSidebar(owner.page)).getByRole("link", { name: "Links" }).click();
+    await openScreen(owner.page, "Shared links");
     const allow = owner.page.getByLabel("Let members share pages by link");
     // The switch follows the workspace's row, which changes once the write comes back through sync.
     await allow.click();

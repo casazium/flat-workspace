@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { pickNow } from "../ui/testing.ts";
 import { storageSnapshots, type LocalServices } from "../offline/local.ts";
 import type { FakeRows } from "../rows/testing.ts";
 import { ApiError, type Account } from "./api.ts";
@@ -226,7 +227,7 @@ describe("edge cases", () => {
     );
     star(device, "p_a");
     await waitFor(() => expect(names()).toEqual(["Alpha"]));
-    fireEvent.change(screen.getByLabelText("Workspace"), { target: { value: "w_2" } });
+    pickNow("Other");
     expect(screen.queryByRole("region", { name: "Favorites" })).toBeNull();
     await waitFor(() => expect(names()).toEqual(["Elsewhere"]));
   });

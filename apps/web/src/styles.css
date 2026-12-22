@@ -127,8 +127,21 @@ form input, form select, form textarea { font-weight: 400; }
 @media (min-width: 721px) {
   .sidebar { position: sticky; top: 0; box-sizing: border-box; height: 100vh; height: 100dvh; overflow-y: auto; overscroll-behavior: contain; }
 }
-.sidebar header { display: grid; }
-.sidebar .who { color: var(--muted); font-size: 12px; }
+.sidebar header { display: grid; justify-items: start; }
+/* The workspace's name, which opens its menu. */
+.workspace-menu { display: flex; align-items: center; gap: 4px; box-sizing: border-box; max-width: 100%; min-height: 32px; padding: 4px 6px; background: none; border: 0; border-radius: 6px; font-size: 14px; text-align: left; cursor: pointer; }
+.workspace-menu strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-menu:hover, .workspace-menu[aria-expanded="true"] { background: var(--hover); }
+/* Its places and tools: rows alike, whether links or buttons. */
+.sidebar .nav-row { display: flex; align-items: center; gap: 8px; box-sizing: border-box; flex: none; width: 100%; min-height: 32px; padding: 4px 6px; background: none; border: 0; border-radius: 6px; color: inherit; font-size: 14px; text-align: left; text-decoration: none; cursor: pointer; }
+/* Closer together than the sidebar's parts. */
+.sidebar > .nav-row + .nav-row { margin-top: -10px; }
+.sidebar .nav-row:hover, .sidebar .nav-row[aria-current="page"], .sidebar .nav-row[aria-expanded="true"] { background: var(--hover); }
+.sidebar .nav-row .glyph { color: var(--muted); }
+.sidebar .nav-row .words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sidebar .pages-heading { display: flex; align-items: center; justify-content: space-between; }
+.sidebar .pages-heading h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0; }
+.sidebar .who { color: var(--muted); font-size: 12px; padding: 0 6px; }
 .sidebar ul { list-style: none; margin: 0; padding: 0 0 0 12px; }
 .sidebar > ul { padding: 0; }
 .sidebar .row { display: flex; align-items: center; gap: 4px; }
@@ -137,11 +150,11 @@ form input, form select, form textarea { font-weight: 400; }
 .sidebar .icon { margin-right: 6px; }
 .sidebar .add { visibility: hidden; background: none; border: 0; color: var(--muted); cursor: pointer; }
 .sidebar .row:hover .add, .sidebar .add:focus-visible { visibility: visible; }
-.sidebar footer { margin-top: auto; display: flex; gap: 12px; }
+.sidebar footer { margin-top: auto; display: grid; padding-top: 8px; border-top: 1px solid var(--line); }
 .sidebar .trash li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
 /* M2 PR 10b: the sign-out question, and changes the server refused. */
-.sidebar .confirm { margin-top: 10px; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; font-size: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-.sidebar .confirm p { margin: 0; flex-basis: 100%; }
+.sign-out-dialog { display: flex; flex-wrap: wrap; gap: 12px; align-content: flex-start; }
+.sign-out-dialog h2, .sign-out-dialog p { margin: 0; flex-basis: 100%; }
 .sidebar .unsaved { margin-top: 12px; font-size: 14px; }
 .sidebar .unsaved h2 { font-size: 14px; margin: 0 0 4px; color: var(--warn); }
 .sidebar .unsaved ul { list-style: none; padding: 0; margin: 0; }
@@ -150,7 +163,6 @@ form input, form select, form textarea { font-weight: 400; }
 .sidebar .unsaved button { grid-column: 2; grid-row: 1; }
 .sidebar .unsaved blockquote { grid-column: 1 / -1; margin: 4px 0; padding-left: 8px; border-left: 2px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; }
 .sidebar .unsaved button.copy { grid-column: 1; grid-row: auto; justify-self: start; }
-.sidebar .switcher { font-weight: 600; }
 .sidebar .private h2 { display: flex; align-items: center; justify-content: space-between; font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 0 0 4px; }
 .sidebar .private h2 .add { visibility: visible; }
 .sidebar .private > ul { padding: 0; }
@@ -186,14 +198,27 @@ form input, form select, form textarea { font-weight: 400; }
 .main { padding: 32px 48px 96px; min-width: 0; }
 .empty { color: var(--muted); }
 .page-view { max-width: 760px; margin: 0 auto; }
-/* The actions go under the title where the page is too narrow for both, never off its edge. */
-.page-view > header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+/* The page's line, then its title (decision 0128); the actions never go off the edge. */
+.page-view > header { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.page-view > header .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.page-view > header .more, .page-view > header .star { display: grid; place-items: center; min-width: 32px; min-height: 32px; }
+/* Where the page is: it gives way first, each name shortening rather than pushing the actions off. */
+.path { flex: 1 1 120px; min-width: 0; overflow: hidden; font-size: 14px; color: var(--muted); }
+.path ol { display: flex; align-items: center; list-style: none; margin: 0; padding: 0; }
+.path li { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
+.path li:first-child, .path .between { flex: none; }
+.path a { min-width: 0; padding: 4px; overflow: hidden; text-overflow: ellipsis; color: inherit; text-decoration: none; }
+/* Inside, as what is past the path's edge is cut off. */
+.path :focus-visible { outline-offset: -2px; }
+.path a:hover { color: var(--ink); text-decoration: underline; }
+.path .between button { display: grid; place-items: center; min-width: 32px; min-height: 32px; }
 .page-view > header button { white-space: nowrap; }
-.page-view .title { flex: 1 1 280px; min-width: 0; font: inherit; font-size: 32px; font-weight: 700; border: 0; background: transparent; color: inherit; padding: 0; outline: none; }
-/* A narrow page gives the title a line of its own. */
-@media (max-width: 1000px) { .page-view > header .title { flex-basis: 100%; } }
-@media (max-width: 1400px) { .with-chat .page-view > header .title { flex-basis: 100%; } }
+.page-view .title { flex: 1 0 100%; min-width: 0; font: inherit; font-size: 32px; font-weight: 700; border: 0; background: transparent; color: inherit; padding: 0; outline: none; }
 .save-state { color: var(--muted); font-size: 12px; margin: 4px 0 16px; min-height: 1.5em; }
+.page-view > header .save-state { flex: none; margin: 0; }
+/* Something to read, not a word: under the title, at the page's width. */
+.page-view > header .save-state.long { order: 1; flex: 1 0 100%; margin-bottom: 8px; }
+.page-view > header + * { margin-top: 12px; }
 .editor .ProseMirror { outline: none; line-height: 1.6; min-height: 40vh; }
 .editor blockquote { border-left: 3px solid var(--line); margin-left: 0; padding-left: 14px; }
 .editor pre { background: var(--hover); padding: 12px; border-radius: 6px; overflow-x: auto; }
@@ -291,10 +316,40 @@ form input, form select, form textarea { font-weight: 400; }
 .tokens .token-facts { margin: 4px 0 0; font-size: 12px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .members .confirm { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; font-size: 14px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .members .confirm p { margin: 0; flex-basis: 100%; }
-.sidebar footer a.link { flex: initial; padding: 0; color: var(--muted); }
-/* Five links since the import screen (M4 PR 3): they wrap rather than cut their names short. */
-.sidebar footer { flex-wrap: wrap; row-gap: 6px; }
-.sidebar footer > * { white-space: nowrap; overflow: visible; text-overflow: clip; }
+/* Settings (decision 0128): the list of its screens beside the one open; over it on a phone. */
+.settings { display: grid; grid-template-columns: 180px minmax(0, 640px); gap: 48px; align-items: start; max-width: 868px; margin: 0 auto; }
+.settings > nav { position: sticky; top: 32px; font-size: 14px; }
+.settings > nav h2 { margin: 0 0 12px; }
+.settings > nav h3 { margin: 16px 0 4px; padding: 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.settings > nav ul { list-style: none; margin: 0; padding: 0; }
+.settings > nav a { display: flex; align-items: center; box-sizing: border-box; min-height: 32px; padding: 4px 8px; border-radius: 6px; color: inherit; text-decoration: none; }
+.settings > nav a:hover, .settings > nav a[aria-current="page"] { background: var(--hover); }
+.settings > nav a[aria-current="page"] { font-weight: 600; }
+.settings-back { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: var(--muted); font-size: 14px; text-decoration: none; }
+.settings-screen { min-width: 0; }
+.general dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 24px; margin: 0; }
+.general dt { color: var(--muted); }
+.general dd { margin: 0; overflow-wrap: anywhere; }
+.sign-out { margin-top: 32px; }
+@media (max-width: 1000px) { .settings { grid-template-columns: 150px minmax(0, 1fr); gap: 24px; } }
+@media (max-width: 720px) {
+  .settings { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .settings > nav { position: static; }
+}
+
+/* A menu (ui/Menu.tsx): over a phone's page list, and under sheets, dialogs, search and a phone's notice of a new version. */
+.menu { position: fixed; z-index: 35; box-sizing: border-box; min-width: 200px; max-width: min(320px, calc(100vw - 16px)); padding: 4px; overflow-y: auto; overscroll-behavior: contain; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--raised); font-size: 14px; }
+.menu:focus { outline: none; }
+.menu [data-item] { display: flex; align-items: center; gap: 8px; box-sizing: border-box; width: 100%; min-height: 32px; padding: 4px 8px; background: none; border: 0; border-radius: 6px; color: inherit; font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.menu [data-item]:hover, .menu [data-item]:focus { background: var(--hover); }
+.menu [data-item]:focus-visible { outline-offset: -2px; }
+.menu [data-item].risky { color: var(--warn); }
+.menu .mark { flex: none; width: 16px; color: var(--muted); line-height: 1; }
+.menu .risky .mark { color: inherit; }
+.menu .words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menu [role="group"], .menu [data-item].apart { margin-top: 5px; border-top: 1px solid var(--line); }
+.menu [data-item].apart { border-radius: 0 0 6px 6px; }
+.menu [role="group"] p { margin: 0; padding: 8px 8px 4px; font-size: 12px; color: var(--muted); }
 
 /* The share dialog (M2 PR 11b). */
 /* A dialog (Dialog.tsx): over the middle of the window, the page dimmed behind it. A phone's is a sheet, below. */
@@ -336,8 +391,6 @@ form input, form select, form textarea { font-weight: 400; }
 
 /* Databases (M3 PR 3): a page holding a table, wider than a page of text. */
 .page-view:has(.database) { max-width: none; }
-.new-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
-.new-buttons button { padding: 4px 8px; }
 .database { margin-top: 16px; }
 .database .grid { position: relative; overflow: auto; max-height: 70vh; border: 1px solid var(--line); border-radius: 6px; outline: none; }
 .database .grid:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
@@ -386,8 +439,6 @@ form input, form select, form textarea { font-weight: 400; }
 .property-menu .actions { display: flex; flex-wrap: wrap; gap: 8px; }
 button.link.danger, button.link.danger:hover { color: var(--warn); }
 .undo, .deleted-properties { font-size: 14px; color: var(--muted); }
-.crumb { margin: 0 0 8px; font-size: 14px; }
-.crumb a { color: var(--muted); text-decoration: none; }
 .row-properties { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 12px 0 20px; }
 .row-properties .row-property { display: contents; }
 .row-properties dt { color: var(--muted); font-size: 14px; padding: 4px 0; }
@@ -503,7 +554,6 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .editor .comment-block { box-shadow: inset 3px 0 0 var(--mark); padding-left: 8px; }
 /* The inbox, mentions in comments, and the warning about people a page doesn't reach (M5 PR 2). */
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.sidebar .inbox-link { display: flex; align-items: center; justify-content: space-between; flex: none; }
 .sidebar .inbox-link .count { background: var(--accent); color: var(--paper); border-radius: 999px; padding: 0 7px; font-size: 12px; line-height: 18px; }
 .inbox { max-width: 720px; }
 .inbox > header { display: flex; align-items: baseline; justify-content: space-between; }
@@ -557,7 +607,7 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .slack .actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 
 /* Search (M1b PR 2): a button at the top of the sidebar, and a dialog over the page; a full-height sheet on a phone. */
-.sidebar .search-button { display: flex; align-items: center; justify-content: space-between; width: 100%; flex: none; text-align: left; color: var(--muted); }
+.sidebar .search-button { border: 1px solid var(--control); background: var(--paper); color: var(--muted); }
 .sidebar .search-button kbd { font: inherit; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; }
 .search-backdrop { position: fixed; inset: 0; z-index: 50; display: flex; justify-content: center; align-items: flex-start; padding: 10vh 16px 16px; background: var(--scrim); }
 .search-dialog { display: flex; flex-direction: column; width: min(640px, 100%); max-height: 75vh; background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--lifted); overflow: hidden; }
@@ -626,11 +676,14 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   /* Room on the left for the blocks' drag handles, which sit just outside the text. */
   .page-view .editor { margin-left: 22px; }
   .early-text { width: calc(100% - 22px); margin-left: 22px; }
-  .page-view > header { align-items: center; gap: 0 12px; }
+  .page-view > header { gap: 0 8px; }
+  /* The names of the pages it's in need the width: over the rest, whose own end stays at the right. */
+  .path.deep { flex-basis: 100%; }
+  .path.deep ~ .actions { margin-left: auto; }
   /* min-width 0: an input is otherwise as wide as 20 of its characters, which in a wide font is wider than a phone. */
   .page-view > header .title { flex: 1 0 100%; min-width: 0; width: 100%; font-size: 26px; }
   /* Sheets: the page's comments and history, and the dialogs, over the whole screen. */
-  .sheet, .share-dialog, .move-dialog, .template-picker.dialog, .property-menu {
+  .sheet, .share-dialog, .move-dialog, .sign-out-dialog, .template-picker.dialog, .property-menu {
     position: fixed; inset: 0; z-index: 40; box-sizing: border-box; max-width: none; margin: 0; border: 0; border-radius: 0;
     overflow-y: auto; overscroll-behavior: contain; background: var(--paper); color: var(--ink);
     padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
@@ -662,19 +715,23 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   :where(button:not([class]), button.secondary, button.primary, button.risky, button.danger:not(.link), button.copy, button.link-offer, input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea) { min-height: 44px; }
   :where(input:not([type="checkbox"], [type="radio"], [type="file"]), select, textarea) { font-size: 16px; }
   a.button { min-height: 44px; }
-  .sidebar a, .sidebar button, .sidebar select, .drawer-button, .page-view header button, .sheet button, .comments button,
+  .sidebar a, .sidebar button, .menu [data-item], .settings nav a, .path a, .drawer-button, .page-view header button, .sheet button, .comments button,
   .history button, .share-dialog button, .move-dialog button, .share-dialog select, .move-dialog select, .template-picker button,
   .template-picker select, .inbox button, .view-tabs [role="tab"], .database .add-row, .version-bar button, .versions-back,
   .update-notice button, .trashed-notice button, .install-steps button, .search-dialog [role="option"] { min-height: 44px; }
-  .sidebar a, .sidebar .inbox-link { display: flex; align-items: center; }
+  .sidebar a, .path a { display: flex; align-items: center; }
+  /* Named as closely as where each is made 32 px, or that would win. */
+  .sidebar .nav-row, .page-view > header .more, .page-view > header .star, .path .between button { min-height: 44px; }
+  .page-view > header .more, .page-view > header .star, .path .between button { min-width: 44px; }
   .sidebar .add, .database .title-cell .link { visibility: visible; min-width: 44px; }
 }
 
 /* AI (M6 PR 1): the screen beside Members, the selection toolbar and the inline panel. */
-.members.ai label { display: grid; gap: 4px; margin: 8px 0; }
+/* The column may be narrower than a dropdown's longest choice, which is wider than a phone in some fonts. */
+.members.ai label { display: grid; grid-template-columns: minmax(0, auto); min-width: 0; gap: 4px; margin: 8px 0; }
 .members.ai label.switch, .members.ai .ai-modes label { display: flex; gap: 8px; align-items: center; }
 .members.ai fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; }
-.members.ai input:not([type="checkbox"]):not([type="radio"]), .members.ai select { max-width: 420px; }
+.members.ai input:not([type="checkbox"]):not([type="radio"]), .members.ai select { max-width: min(420px, 100%); }
 .members.ai .actions, .members.ai .ai-pick { display: flex; gap: 12px; align-items: end; margin: 8px 0; }
 .members.ai .hint { color: var(--muted); font-size: 14px; }
 .members.ai .confirm { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -708,7 +765,6 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 
 /* Chat (M6 PR 2c): a column beside the page on a wide screen, a sheet over everything on a phone. */
 .workspace.with-chat { grid-template-columns: minmax(200px, 260px) minmax(0, 1fr) minmax(300px, 380px); }
-.sidebar .chat-button { flex: none; text-align: left; background: none; border: 0; padding: 4px 0; font: inherit; color: inherit; cursor: pointer; }
 .sidebar .chat-button[aria-expanded="true"] { font-weight: 600; }
 .chat-panel { position: sticky; top: 0; height: 100vh; display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto auto auto; gap: 8px; padding: 12px; border-left: 1px solid var(--line); background: var(--paper); font-size: 14px; box-sizing: border-box; }
 .chat-panel.sheet { position: fixed; inset: 0; z-index: 30; height: auto; border-left: 0; padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom)); }
@@ -742,6 +798,8 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   .workspace.with-chat { grid-template-columns: minmax(200px, 260px) minmax(0, 1fr) minmax(280px, 320px); }
   /* Beside chat, the page keeps its width for text rather than for margins. */
   .workspace.with-chat .main { padding-left: 20px; padding-right: 20px; }
+  .with-chat .path.deep { flex-basis: 100%; }
+  .with-chat .path.deep ~ .actions { margin-left: auto; }
 }
 
 /* The beta terms and privacy notice (decision 0107). */

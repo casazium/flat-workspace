@@ -22,7 +22,7 @@ A development database made before migrations existed already has a `page_bodies
 ## Script
 
 1. Open the invite link and enter any email address. Copy the 8-digit code from the mail file, then enter a name and choose **Join**. The workspace opens, and the link's secret is removed from the tab's history. **Sign out** and sign back in with a new code: the same workspace opens.
-2. Choose **+ New page**, then type a title.
+2. Choose **New** beside Pages, then **New page**, then type a title.
 3. In the body, type `# ` and a heading, press Enter, then `- ` and a list item. Try `1. `, `[] `, `> `, ```` ``` ```` and `---`.
 4. Watch the status under the title go from **Saving…** to **Saved**.
 5. Reload the page. The text is still there, read back from Postgres.

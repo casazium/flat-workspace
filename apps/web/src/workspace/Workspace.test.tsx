@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { offered, pick, pickNow, signOut, signOutOnceShown } from "../ui/testing.ts";
 import * as Y from "yjs";
 import { ApiError, type Account, type Page } from "./api.ts";
 import { memoryLocal } from "../offline/testing.ts";
@@ -57,7 +58,7 @@ describe("positive", () => {
 
   it("creates a page, and a page inside another, on the device, queues each for the server, and lists them at once", async () => {
     const { api, rows, visited } = setup();
-    fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
+    await pick("New page");
     await waitFor(() => expect(visited).toHaveLength(1));
     fireEvent.click(await screen.findByRole("button", { name: "New page inside Alpha" }));
     await waitFor(() => expect(visited).toHaveLength(2));
@@ -82,7 +83,7 @@ describe("positive", () => {
     fireEvent.keyDown(title, { key: "Enter" });
     fireEvent.blur(title);
     await waitFor(() => expect(within(sidebar()).queryByRole("link", { name: "Alpha plan" })).not.toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+    pickNow("Move to trash");
     await waitFor(() => expect(visited).toContain("/"));
     go("/");
     await waitFor(() => expect(within(sidebar()).queryByRole("link", { name: "Alpha plan" })).toBeNull());
@@ -119,9 +120,9 @@ describe("positive", () => {
     const title = (await screen.findByLabelText("Page title")) as HTMLInputElement;
     expect(title.readOnly).toBe(true);
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
-    expect(screen.queryByRole("button", { name: "+ New page" })).toBeNull();
+    expect(offered("New page")).toBe(false);
     expect(screen.queryByRole("button", { name: /New page inside/ })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Move to trash" })).toBeNull();
+    expect(offered("Move to trash")).toBe(false);
     expect(screen.getByRole("region", { name: "Shared with you" })).toBeTruthy();
     expect(screen.queryByRole("region", { name: "Private" })).toBeNull();
     expect(made.map((c) => c.pageId)).toEqual(["p_a"]);
@@ -169,7 +170,7 @@ describe("positive, local copies", () => {
     await waitFor(() => expect(local.stored.has("fw1:u_1:oldschema:p_a")).toBe(false));
     await waitFor(() => expect(local.log.some((l) => /^open fw1:u_1:[0-9a-z]+:p_a$/.test(l))).toBe(true));
     local.stored.set(`fw1:u_2:${SCHEMA}:p_a`, EMPTY);
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     await screen.findByRole("heading", { name: "Sign in" });
     expect([...local.stored.keys()]).toEqual([`fw1:u_2:${SCHEMA}:p_a`]);
     expect(rows.latest().state.cleared).toBe(true);
@@ -312,7 +313,7 @@ describe("negative", () => {
     await waitFor(() => expect([...local.stored.keys()]).toEqual([]));
     expect(rows.made).toHaveLength(0);
     expect(rows.swept).toEqual([null]);
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    signOut();
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(api.calls).toEqual(["signOut"]);
   });
@@ -333,7 +334,7 @@ describe("negative", () => {
     const local = memoryLocal();
     local.stored.set(`fw1:u_1:${SCHEMA}:p_kept_from_before`, EMPTY);
     const { api, rows } = setup([], { account: { ...ACCOUNT, termsAccepted: false }, local });
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signOutOnceShown();
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(api.calls).toEqual(["signOut"]);
     await waitFor(() => expect([...local.stored.keys()]).toEqual([]));
@@ -365,7 +366,7 @@ describe("negative", () => {
       return r;
     });
     render(<Workspace api={api} connect={fakeConnector().connect} rows={failing} path="/" navigate={() => {}} local={{ ...memoryLocal(), purge: async () => Promise.reject(new Error("blocked")) }} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signOutOnceShown();
     expect((await screen.findByRole("alert")).textContent).toBe("can't reach the server");
     expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("No workspace yet");
   });
@@ -390,7 +391,7 @@ describe("negative", () => {
     render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={(p) => visited.push(p)} />);
     await waitFor(() => expect(links()).toEqual(["Alpha", "Beta"]));
     rows.latest().failNextWrite();
-    fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
+    await pick("New page");
     expect((await screen.findByRole("alert")).textContent).toBe("the database is closed");
     // Nothing half-made: no page, nothing queued, nowhere to go.
     expect(rows.latest().queue).toEqual([]);
@@ -403,12 +404,12 @@ describe("negative", () => {
     // The server already ended the session: signing out still clears the device.
     api.signOut = async () => Promise.reject(new ApiError(401, "sign in first"));
     render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} />);
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signOutOnceShown();
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(rows.latest().state.cleared).toBe(true);
     cleanup();
     const { api: other } = setup();
-    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
+    await signOutOnceShown();
     expect(await screen.findByRole("heading", { name: "Sign in" })).toBeTruthy();
     expect(other.calls).toEqual(["signOut"]);
     cleanup();
@@ -533,7 +534,7 @@ describe("edge cases", () => {
 
   it("shows a page just created at once, with its title editable, and opens its text only once the server has it", async () => {
     const { rows, made, visited, go } = setup();
-    fireEvent.click(await screen.findByRole("button", { name: "+ New page" }));
+    await pick("New page");
     await waitFor(() => expect(visited).toHaveLength(1));
     go(visited[0]!);
     const title = (await screen.findByLabelText("Page title")) as HTMLInputElement;

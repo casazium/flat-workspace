@@ -26,6 +26,10 @@ import { SlackConnection, type SlackOutcome } from "./SlackConnection.tsx";
 import { EarlyText } from "./EarlyText.tsx";
 import { landingPage, without } from "./landing.ts";
 import { MoveDialog } from "./MoveDialog.tsx";
+import { PagePath, type PathStep } from "./PagePath.tsx";
+import { AI_PATH, DEVICE_PATH, EXPORT_PATH, IMPORT_PATH, isSettings, LINKS_PATH, MEMBERS_PATH, PLAN_PATH, SETTINGS_PATH, settingsFor, TOKENS_PATH } from "./settings.ts";
+import { General, SettingsArea } from "./SettingsArea.tsx";
+import { Dialog } from "./Dialog.tsx";
 import { ShareDialog } from "./ShareDialog.tsx";
 import { LinkSection } from "../links/LinkSection.tsx";
 import { linkUrl } from "../links/token.ts";
@@ -36,7 +40,7 @@ import { createExports, type Exports } from "../exports/client.ts";
 import { ExportScreen } from "../exports/ExportScreen.tsx";
 import { createImports, type Imports } from "../imports/client.ts";
 import { ImportScreen } from "../imports/ImportScreen.tsx";
-import { PageEditor, type LocalOption } from "./PageEditor.tsx";
+import { PageEditor, type EditorState, type LocalOption, SHORT_STATES, STATE_LABEL, stateClass } from "./PageEditor.tsx";
 import type { Device } from "../install/device.ts";
 import { DevicePanel, InstallSteps, UpdateNotice, type Waiting } from "./DevicePanel.tsx";
 import { Favorites } from "./Favorites.tsx";
@@ -51,10 +55,11 @@ import { CantSee, useShares, type Audience, type Mentioned, type ShareSource } f
 import type { Person } from "./commentDraft.ts";
 import { Inbox, placeOf } from "./Inbox.tsx";
 import { hashOf, targetOf, type Target } from "./target.ts";
-import { pageTitle, pageTree, type PageNode } from "./tree.ts";
+import { pagesAbove, pageTitle, pageTree, type PageNode } from "./tree.ts";
 import { useNarrow } from "./narrow.ts";
 import { describeUnsaved, unsavedReason, unsavedText } from "./unsaved.ts";
 import { Icon } from "../ui/Icon.tsx";
+import { Menu, type MenuItem } from "../ui/Menu.tsx";
 
 /**
  * The workspace (M1 plan, PR 5): a sidebar of pages and the open page. Paths are "/" and "/p/<page id>". Page rows,
@@ -63,8 +68,8 @@ import { Icon } from "../ui/Icon.tsx";
  * offline; what the server refuses is listed under "Couldn't save". Bodies come from apps/sync through `connect`.
  *
  * Members also have a Private section, pages only they can see (10c), and an account in more than one workspace
- * switches between them from the sidebar. Every workspace's rows are in the one database of the signed-in person, so a
- * switch changes only which workspace is read, and works offline. Owners and admins manage members at "/members" (11a),
+ * switches between them from the menu on its name. Every workspace's rows are in the one database of the signed-in person, so a
+ * switch changes only which workspace is read, and works offline. Settings holds the screens about the workspace and the account (settings.ts); owners and admins manage members there (11a),
  * and the app follows the person's own role as their membership row changes. Members and above share workspace pages
  * with guests from the page's share dialog (11b), and move pages, in and out of their Private section too (11c).
  *
@@ -104,7 +109,7 @@ export type WorkspaceProps = {
 export const SIGN_OUT_RETRY_MS = 30_000;
 /** What the sign-in screen says while a sign-out made offline waits for the server (M7 PR 6d; decision 0098). */
 export const SIGN_OUT_PENDING_TEXT =
-  "You're signed out on this device, and what you had on it has been deleted. It couldn't reach the server, so it will tell it the next time it's online. To end the session sooner, sign in on another device and end this one under This device → Where you're signed in.";
+  "You're signed out on this device, and what you had on it has been deleted. It couldn't reach the server, so it will tell it the next time it's online. To end the session sooner, sign in on another device and end this one under Settings → This device → Where you're signed in.";
 
 /** Local copies are keyed by this, so a copy made under an older schema is never mounted. */
 export const SCHEMA = schemaFingerprint();
@@ -122,17 +127,6 @@ type Load =
   | { state: "ready"; me: Me; role: Role; offline?: boolean };
 
 export const pagePath = (id: string) => `/p/${encodeURIComponent(id)}`;
-/** The members screen, for owners and admins (M2 PR 11a). */
-export const MEMBERS_PATH = "/members";
-/** The workspace's links and their switch, for owners and admins (M2 PR 12d). */
-export const LINKS_PATH = "/links";
-/** The AI screen, for owners and admins (M6 PR 1). */
-export const AI_PATH = "/ai";
-/**
- * The plan screen, for owners and admins (M7 PR 1), linked as "Billing": a page may well be called "Plan", and the
- * sidebar lists both. Buying comes to it with Stripe (M7 PR 2).
- */
-export const PLAN_PATH = "/plan";
 /** Whether the person has just come back from Stripe's Checkout, which returns to `/plan?checkout=done` (M7 PR 2). */
 export const backFromCheckout = (search: string = window.location.search): boolean => new URLSearchParams(search).get("checkout") === "done";
 
@@ -142,15 +136,8 @@ export function sameStatus(a: AiStatus | null, b: AiStatus | null): boolean {
   const keys = new Set([...Object.keys(a), ...Object.keys(b)]) as Set<keyof AiStatus>;
   return [...keys].every((key) => Object.is(a[key], b[key]));
 }
-/** A person's API tokens, and everyone's for owners and admins, while MCP is on (M6 PR 3a). */
-export const TOKENS_PATH = "/tokens";
-/** The import screen, for members (M4 PR 3). */
-export const IMPORT_PATH = "/import";
-export const EXPORT_PATH = "/export";
 /** What others said to the reader (M5 PR 2). */
 export const INBOX_PATH = "/inbox";
-/** What this device keeps, and what it hasn't sent (M1b PR 1). */
-export const DEVICE_PATH = "/device";
 /** How often the text waiting to be sent is looked at again; unlike rows, nothing tells when it changes. */
 const WAITING_MS = 3_000;
 /** How long Reload waits for a write it may have caused. */
@@ -192,10 +179,11 @@ const intoView = (el: Element | null): void => {
   el?.scrollIntoView?.({ block: "nearest" });
 };
 
-function SignOutQuestion({ unsent, stay, signOut }: { unsent: Unsent; stay: () => void; signOut: () => void }) {
+/** `over`: asked in a dialog over the workspace; the terms' screen has it in its place. */
+function SignOutQuestion({ unsent, stay, signOut, over = false }: { unsent: Unsent; stay: () => void; signOut: () => void; over?: boolean }) {
   const count = unsent.changes === null ? null : unsent.changes + unsent.pages.length;
-  return (
-    <div className="confirm" role="alertdialog" aria-label="Sign out with unsaved changes" ref={intoView}>
+  const question = (
+    <>
       <p>
         {count === null ? "Changes on this device haven't" : count === 1 ? "1 change on this device hasn't" : `${count} changes on this device haven't`} reached the server yet. Signing out deletes {count === 1 ? "it" : "them"}.
       </p>
@@ -206,6 +194,19 @@ function SignOutQuestion({ unsent, stay, signOut }: { unsent: Unsent; stay: () =
       <button type="button" className="danger" onClick={signOut}>
         Sign out anyway
       </button>
+    </>
+  );
+  if (over) {
+    return (
+      <Dialog className="sign-out-dialog" role="alertdialog" labelledBy="sign-out-heading" onClose={stay}>
+        <h2 id="sign-out-heading">Sign out with unsaved changes</h2>
+        {question}
+      </Dialog>
+    );
+  }
+  return (
+    <div className="confirm" role="alertdialog" aria-label="Sign out with unsaved changes" ref={intoView}>
+      {question}
     </div>
   );
 }
@@ -430,6 +431,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   reloadNow.current = reloadApp;
   // Bumped to load again, after signing in.
   const [attempt, setAttempt] = useState(0);
+  // The workspaces this device's rows have held since the app opened.
+  const held = useRef(new Set<string>());
   useEffect(() => {
     let live = true;
     let opened: Rows | null = null;
@@ -563,9 +566,16 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       setUnsaved(refused);
       refs.setMembers(people);
       if (gone !== null) setTrash(gone);
-      setSynced(done);
+      // Nor is a workspace just joined empty: its pages come with it.
+      setSynced(done && inWorkspace);
+      if (inWorkspace) held.current.add(workspaceId);
       // Before the first full sync an absent workspace only means it hasn't arrived yet.
-      setMember(!done || inWorkspace);
+      if (!done || inWorkspace) return setMember(true);
+      if (held.current.has(workspaceId)) return setMember(false);
+      // Never here: one just joined, which a sync can end without, or one they were removed from while away. The server
+      // knows which; when it can't say, what the device has stands. A later read asks again.
+      const inIt = await api.account().then((a) => a.workspaces.some((w) => w.id === workspaceId), () => false);
+      if (live && order === shown) setMember(inIt);
     };
     const reread = () =>
       void read().catch(() => {
@@ -1137,6 +1147,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         <button type="button" className="link" onClick={signOut}>
           Sign out
         </button>
+        {unsent === null ? null : <SignOutQuestion over unsent={unsent} stay={() => setUnsent(null)} signOut={signOutAnyway} />}
         {/* Often their only workspace was just deleted, so they may want the account gone too (M7 PR 4). */}
         {deleteAccount}
       </main>
@@ -1181,6 +1192,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     }
     return false;
   };
+  /** The pages it's in, outermost first; a row's last one is its database. */
+  const stepsTo = (page: Page): PathStep[] => pagesAbove([...pages, ...privatePages], page.parentId);
   const waiting = selected !== null && open === undefined && (!synced || selected === arriving || (!inSidebar && openRow === undefined));
   // Where a new page can go: the workspace, Private, or inside the open page when the person can add to it.
   const templatePlaces: Place[] = [
@@ -1218,11 +1231,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const showingImport = path === IMPORT_PATH;
   const showingExport = path === EXPORT_PATH;
   const showingInbox = path === INBOX_PATH;
+  const showingGeneral = path === SETTINGS_PATH;
   const showingDevice = path === DEVICE_PATH && device !== undefined;
   const unread = notifications.filter((n) => !n.read).length;
   // An empty workspace's members start with the templates in the page's place (M1b PR 4).
   const startHere = selected === null && writer && !picking && (starting || (synced && pages.length === 0 && privatePages.length === 0));
-  const elsewhereShown = showingMembers || showingAi || showingTokens || showingLinks || showingImport || showingExport || showingInbox || showingDevice;
+  const inSettings = isSettings(path) && (path !== DEVICE_PATH || showingDevice);
+  const elsewhereShown = inSettings || showingInbox;
   // Left closed until the first sync says whether the workspace has pages: opened before, it would close again under
   // the reader's finger once an empty workspace's templates take the page's place.
   const drawerOpen = narrow && (drawer ?? (synced && selected === null && !elsewhereShown && !startHere && !picking && searching === null));
@@ -1230,7 +1245,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // Shown exactly when they're drawn below: a Move whose page tree failed to load leaves nothing over the page.
   const moveShown = open !== undefined && moving === open.id && subtree !== null && canEdit(open.id);
   const shareShown = open !== undefined && sharing === open.id && open !== openPrivate && writer;
-  const dialogUp = narrow && ((picking && writer) || moveShown || shareShown);
+  const dialogUp = narrow && ((picking && writer) || moveShown || shareShown || unsent !== null);
   // What the closed drawer holds that the reader should know of on a page: said on its button.
   const drawerNews = [unread === 0 ? null : `${unread > 99 ? "99+" : unread} unread`, unsaved.length === 0 ? null : "couldn't save"].filter((n) => n !== null);
   const mark = (ids: string[], read: boolean) => act(async () => void (await rows?.notificationWrites.mark(ids, read)))();
@@ -1252,6 +1267,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   };
   // A switcher only when there is somewhere to switch to, and the current workspace is among the rows to show it.
   const switcher = workspaces.length > 1 && workspaces.some((w) => w.id === load.me.workspace.id);
+  const workspaceMenu: MenuItem[] = [
+    { label: "Settings", icon: "settings", href: SETTINGS_PATH, onSelect: () => navigate(SETTINGS_PATH) },
+    ...(manager ? [{ label: "Invite people", icon: "person", href: MEMBERS_PATH, onSelect: () => navigate(MEMBERS_PATH) } satisfies MenuItem] : []),
+    ...(switcher ? workspaces.map((w) => ({ label: workspaceName(w), checked: w.id === load.me.workspace.id, group: "Workspaces", onSelect: () => switchTo(w.id) })) : []),
+    { label: "Sign out", icon: "leave", apart: true, onSelect: signOut },
+  ];
   // Shown where the reader is looking: in the drawer while it's open over the page.
   const problem =
     error === null ? null : (
@@ -1282,17 +1303,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           </button>
         ) : null}
         <header>
-          {switcher ? (
-            <select className="switcher" aria-label="Workspace" value={load.me.workspace.id} onChange={(e) => switchTo(e.target.value)}>
-              {workspaces.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {workspaceName(w)}
-                </option>
-              ))}
-            </select>
-          ) : (
-            <strong>{load.me.workspace.name}</strong>
-          )}
+          <Menu className="workspace-menu" items={workspaceMenu}>
+            <strong>{workspaceName(load.me.workspace)}</strong>
+            <Icon name="chevron" />
+          </Menu>
           <span className="who">{load.me.user.name}</span>
           {load.offline === true ? (
             <span className="offline-note" role="note">
@@ -1301,20 +1315,22 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           ) : null}
         </header>
         {drawerOpen ? problem : null}
-        <button type="button" className="search-button" onClick={openSearch} aria-keyshortcuts="Control+K Meta+K">
-          Search
+        <button type="button" className="search-button nav-row" onClick={openSearch} aria-keyshortcuts="Control+K Meta+K">
+          <Icon name="search" />
+          <span className="words">Search</span>
           <kbd aria-hidden="true">{/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K"}</kbd>
         </button>
         <a
           href={INBOX_PATH}
-          className="inbox-link"
+          className="inbox-link nav-row"
           aria-current={showingInbox ? "page" : undefined}
           onClick={(e) => {
             e.preventDefault();
             navigate(INBOX_PATH);
           }}
         >
-          Inbox
+          <Icon name="inbox" />
+          <span className="words">Inbox</span>
           {unread === 0 ? null : (
             <span className="count">
               {unread > 99 ? "99+" : unread}
@@ -1325,7 +1341,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         {guest || aiStatus?.available !== true ? null : (
           <button
             type="button"
-            className="chat-button"
+            className="chat-button nav-row"
             ref={chatButton}
             aria-expanded={chatOpen}
             onClick={() => {
@@ -1333,7 +1349,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               if (narrow) setDrawer(false);
             }}
           >
-            Chat
+            <Icon name="chat" />
+            <span className="words">Chat</span>
           </button>
         )}
         <Favorites
@@ -1344,44 +1361,49 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           onRemove={(id) => act(async () => void (await rows?.favoriteWrites.remove(load.me.user.id, id)))()}
           onMove={(id, by) => act(async () => void (await rows?.favoriteWrites.move(load.me.user.id, load.me.workspace.id, id, by)))()}
         />
-        {writer ? (
-          <div className="new-buttons">
-            <button type="button" onClick={newPage(null)}>
-              + New page
-            </button>
-            <button type="button" onClick={newDatabase(null)}>
-              + New database
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setDrawer(null);
-                setPicking(true);
-              }}
-              aria-haspopup="dialog"
-              aria-expanded={picking}
-            >
-              + From a template
-            </button>
-          </div>
-        ) : null}
         {guest ? (
           <section className="shared" aria-label="Shared with you">
             <h2>Shared with you</h2>
             {pages.length === 0 && (synced || load.offline === true) ? <p className="hint">Nothing in this workspace is shared with you yet.</p> : null}
           </section>
-        ) : null}
+        ) : (
+          <div className="pages-heading">
+            <h2>Pages</h2>
+            <Menu
+              align="end"
+              items={[
+                { label: "New page", icon: "page", onSelect: newPage(null) },
+                { label: "New database", icon: "table", onSelect: newDatabase(null) },
+                {
+                  label: "From a template",
+                  icon: "pages",
+                  onSelect: () => {
+                    setDrawer(null);
+                    setPicking(true);
+                  },
+                },
+              ]}
+            >
+              <Icon name="plus" /> New
+            </Menu>
+          </div>
+        )}
         <PageList nodes={pageTree(pages)} selected={selected} navigate={navigate} onAdd={(id: string) => newPage(id)} canAdd={canEdit} />
         {writer ? (
           <section className="private" aria-label="Private">
             <h2>
               Private
-              <button type="button" className="add" aria-label="New private page" onClick={newPage(null, "private")}>
+              <Menu
+                className="add"
+                label="New in Private"
+                align="end"
+                items={[
+                  { label: "New private page", icon: "page", onSelect: newPage(null, "private") },
+                  { label: "New private database", icon: "table", onSelect: newDatabase(null, "private") },
+                ]}
+              >
                 <Icon name="plus" />
-              </button>
-              <button type="button" className="add" aria-label="New private database" onClick={newDatabase(null, "private")}>
-                <Icon name="table" />
-              </button>
+              </Menu>
             </h2>
             {privatePages.length === 0 ? <p className="hint">Pages here are yours alone: nobody else in the workspace sees them.</p> : null}
             <PageList nodes={pageTree(privatePages)} selected={selected} navigate={navigate} onAdd={(id) => newPage(id)} />
@@ -1389,125 +1411,29 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         ) : null}
         {deviceState?.install === "steps" && !showingDevice ? <InstallSteps onDismiss={() => device?.dismissSteps()} /> : null}
         <footer>
-          <button type="button" className="link" onClick={showTrash} aria-expanded={trash !== null}>
-            Trash
+          <button type="button" className="nav-row" onClick={showTrash} aria-expanded={trash !== null}>
+            <Icon name="trash" />
+            <span className="words">Trash</span>
           </button>
-          {manager ? (
-            <a
-              href={MEMBERS_PATH}
-              className="link"
-              aria-current={showingMembers ? "page" : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(MEMBERS_PATH);
-              }}
-            >
-              Members
-            </a>
-          ) : null}
-          {manager ? (
-            <a
-              href={AI_PATH}
-              className="link"
-              aria-current={showingAi ? "page" : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(AI_PATH);
-              }}
-            >
-              AI
-            </a>
-          ) : null}
-          {manager ? (
-            <a
-              href={PLAN_PATH}
-              className="link"
-              aria-current={showingPlan ? "page" : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(PLAN_PATH);
-              }}
-            >
-              Billing
-            </a>
-          ) : null}
-          {writer && (aiStatus?.mcpEnabled === true || aiStatus?.available === true || showingTokens) ? (
-            <a
-              href={TOKENS_PATH}
-              className="link"
-              aria-current={showingTokens ? "page" : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(TOKENS_PATH);
-              }}
-            >
-              Tokens
-            </a>
-          ) : null}
-          {writer ? (
-            <a
-              href={IMPORT_PATH}
-              className="link"
-              aria-current={showingImport ? "page" : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(IMPORT_PATH);
-              }}
-            >
-              Import
-            </a>
-          ) : null}
-          {writer ? (
-            <a
-              href={EXPORT_PATH}
-              className="link"
-              aria-current={showingExport ? "page" : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(EXPORT_PATH);
-              }}
-            >
-              Export
-            </a>
-          ) : null}
-          {manager ? (
-            <a
-              href={LINKS_PATH}
-              className="link"
-              aria-current={showingLinks ? "page" : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(LINKS_PATH);
-              }}
-            >
-              Links
-            </a>
-          ) : null}
           {deviceState?.install === "button" ? (
-            <button type="button" className="link" onClick={act(async () => void (await device?.install()))}>
-              Install
+            <button type="button" className="nav-row" onClick={act(async () => void (await device?.install()))}>
+              <Icon name="download" />
+              <span className="words">Install</span>
             </button>
           ) : null}
-          {device === undefined ? null : (
-            <a
-              href={DEVICE_PATH}
-              className="link"
-              aria-current={showingDevice ? "page" : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                navigate(DEVICE_PATH);
-              }}
-            >
-              This device
-            </a>
-          )}
-          <button type="button" className="link" onClick={signOut}>
-            Sign out
-          </button>
+          <a
+            href={SETTINGS_PATH}
+            className="nav-row"
+            aria-current={inSettings ? "page" : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              navigate(SETTINGS_PATH);
+            }}
+          >
+            <Icon name="settings" />
+            <span className="words">Settings</span>
+          </a>
         </footer>
-        {unsent === null ? null : (
-          <SignOutQuestion unsent={unsent} stay={() => setUnsent(null)} signOut={signOutAnyway} />
-        )}
         {unsaved.length === 0 ? null : (
           <section className="unsaved" aria-label="Couldn't save">
             <h2>Couldn't save</h2>
@@ -1545,6 +1471,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         )}
       </nav>
       {drawerOpen ? <div className="scrim" aria-hidden="true" onClick={() => setDrawer(false)} /> : null}
+      {unsent === null ? null : <SignOutQuestion over unsent={unsent} stay={() => setUnsent(null)} signOut={signOutAnyway} />}
       {/* Outside the page, which an open drawer takes out of reach. */}
       {device === undefined ? null : <UpdateNotice ready={updated} waiting={waitingNow} onReload={reload} />}
       <main className="main" inert={drawerOpen || (narrow && chatOpen)}>
@@ -1582,12 +1509,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         )}
         {drawerOpen ? null : problem}
         {picking && writer ? picker(() => setPicking(false)) : null}
-        {showingDevice && deviceState !== null ? (
-          <>
-            <DevicePanel device={device} state={deviceState} waiting={waitingNow} offline={load.offline === true} />
-            {deleteAccount}
-          </>
-        ) : showingInbox ? (
+        {showingInbox ? (
           <Inbox
             notifications={notifications}
             nameOf={nameOf}
@@ -1599,97 +1521,117 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               navigate(n.pageId === null ? (n.kind === "plan" ? PLAN_PATH : AI_PATH) : `${pagePath(n.pageId)}${hashOf(placeOf(n))}`);
             }}
           />
-        ) : showingMembers ? (
-          manager ? (
-            <>
-              <Members
-                workspaceName={load.me.workspace.name}
-                members={members}
-                me={{ id: load.me.user.id, role: load.role }}
-                onSetRole={(id, role, keep) => act(async () => void (await rows?.memberWrites.setRole(id, role, keep)))()}
-                onRemove={(id, keep) => act(async () => void (await rows?.memberWrites.remove(id, keep)))()}
-                links={workspaceLinks ?? []}
-                createInvite={(role) => api.createInvite(role)}
-                {...(seatsInfo === null ? {} : { seats: seatsInfo })}
-                {...(typeof navigator !== "undefined" && navigator.clipboard !== undefined ? { copy: (text: string) => navigator.clipboard.writeText(text) } : {})}
-              />
-              <SlackConnection
-                key={load.me.workspace.id}
-                workspaceName={load.me.workspace.name}
-                status={api.slack}
-                connectUrl={api.connectSlack}
-                disconnect={api.disconnectSlack}
-                outcome={slackOutcome}
-              />
-            </>
-          ) : (
-            <p className="empty">Only the workspace's owners and admins manage its members.</p>
-          )
-        ) : showingAi ? (
-          manager ? (
-            <AiScreen
-              key={load.me.workspace.id}
-              workspaceName={load.me.workspace.name}
-              settings={api.aiSettings}
-              save={api.saveAiSettings}
-              check={api.checkAi}
-              saveKey={api.saveAiKey}
-              forgetKey={api.forgetAiKey}
-              csv={api.aiUsageCsv}
-              changed={askAiStatus}
-            />
-          ) : (
-            <p className="empty">Only the workspace's owners and admins manage its AI.</p>
-          )
-        ) : showingPlan ? (
-          manager ? (
-            <>
-              <PlanScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} plan={api.plan} checkout={api.checkout} portal={api.billingPortal} paid={backFromCheckout()} />
-              {load.role === "owner" ? <DeleteWorkspace key={`delete:${load.me.workspace.id}`} workspaceName={load.me.workspace.name} remove={api.deleteWorkspace} /> : null}
-            </>
-          ) : (
-            <p className="empty">Only the workspace's owners and admins see its plan.</p>
-          )
-        ) : showingTokens ? (
-          writer ? (
-            <TokensScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} tokens={api.tokens} make={api.makeToken} revoke={api.revokeToken} activity={api.activity} />
-          ) : (
-            <p className="empty">Guests don't have tokens.</p>
-          )
-        ) : showingLinks ? (
-          !manager ? (
-            <p className="empty">Only the workspace's owners and admins manage its links. A page's own links are in its Share dialog.</p>
-          ) : workspaceLinks === null ? (
-            <p className="empty">Loading links…</p>
-          ) : (
-            <WorkspaceLinks
-              workspaceName={load.me.workspace.name}
-              links={workspaceLinks}
-              enabled={workspaceLinksOn}
-              onSwitch={(enabled) => act(async () => void (await rows?.workspaceWrites.setLinks(load.me.workspace.id, enabled)))()}
-              onRevoke={(id) => act(async () => void (await rows?.linkWrites.revoke(id)))()}
-              openPage={(id) => navigate(pagePath(id))}
-            />
-          )
-        ) : showingImport ? (
-          writer && load.offline !== true ? (
-            <ImportScreen
-              imports={imports}
-              manager={manager}
-              places={[...pages.map((p) => ({ p, private: false })), ...privatePages.map((p) => ({ p, private: true }))]
-                .filter(({ p }) => p.kind === undefined && p.trashedAt === null)
-                .map(({ p, private: inPrivate }) => ({ id: p.id, title: pageTitle(p), private: inPrivate }))}
-              openPage={(id) => navigate(pagePath(id))}
-            />
-          ) : (
-            <p className="empty">{guest ? "Only the workspace's members can import." : "Importing needs a connection to the server."}</p>
-          )
-        ) : showingExport ? (
-          writer && load.offline !== true ? (
-            <ExportScreen key={load.me.workspace.id} exports={exports} workspaceName={load.me.workspace.name} />
-          ) : (
-            <p className="empty">{guest ? "Only the workspace's members can export." : "Exporting needs a connection to the server."}</p>
-          )
+        ) : inSettings ? (
+          <SettingsArea screens={settingsFor(load.role, device !== undefined)} path={path} narrow={narrow} navigate={navigate}>
+            {showingDevice && deviceState !== null ? (
+              <>
+                <DevicePanel device={device} state={deviceState} waiting={waitingNow} offline={load.offline === true} />
+                <section className="members sign-out" aria-labelledby="sign-out-here">
+                  <h2 id="sign-out-here">Signing out</h2>
+                  <p>What this device keeps for you is deleted from it. Everything already sent stays in the workspace.</p>
+                  <button type="button" onClick={signOut}>
+                    Sign out
+                  </button>
+                </section>
+                {deleteAccount}
+              </>
+            ) : showingMembers ? (
+              manager ? (
+                <>
+                  <Members
+                    workspaceName={load.me.workspace.name}
+                    members={members}
+                    me={{ id: load.me.user.id, role: load.role }}
+                    onSetRole={(id, role, keep) => act(async () => void (await rows?.memberWrites.setRole(id, role, keep)))()}
+                    onRemove={(id, keep) => act(async () => void (await rows?.memberWrites.remove(id, keep)))()}
+                    links={workspaceLinks ?? []}
+                    createInvite={(role) => api.createInvite(role)}
+                    {...(seatsInfo === null ? {} : { seats: seatsInfo })}
+                    {...(typeof navigator !== "undefined" && navigator.clipboard !== undefined ? { copy: (text: string) => navigator.clipboard.writeText(text) } : {})}
+                  />
+                  <SlackConnection
+                    key={load.me.workspace.id}
+                    workspaceName={load.me.workspace.name}
+                    status={api.slack}
+                    connectUrl={api.connectSlack}
+                    disconnect={api.disconnectSlack}
+                    outcome={slackOutcome}
+                  />
+                </>
+              ) : (
+                <p className="empty">Only the workspace's owners and admins manage its members.</p>
+              )
+            ) : showingAi ? (
+              manager ? (
+                <AiScreen
+                  key={load.me.workspace.id}
+                  workspaceName={load.me.workspace.name}
+                  settings={api.aiSettings}
+                  save={api.saveAiSettings}
+                  check={api.checkAi}
+                  saveKey={api.saveAiKey}
+                  forgetKey={api.forgetAiKey}
+                  csv={api.aiUsageCsv}
+                  changed={askAiStatus}
+                />
+              ) : (
+                <p className="empty">Only the workspace's owners and admins manage its AI.</p>
+              )
+            ) : showingPlan ? (
+              manager ? (
+                <>
+                  <PlanScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} plan={api.plan} checkout={api.checkout} portal={api.billingPortal} paid={backFromCheckout()} />
+                  {load.role === "owner" ? <p className="hint">To delete the workspace, open General in Settings.</p> : null}
+                </>
+              ) : (
+                <p className="empty">Only the workspace's owners and admins see its plan.</p>
+              )
+            ) : showingTokens ? (
+              writer ? (
+                <TokensScreen key={load.me.workspace.id} workspaceName={load.me.workspace.name} tokens={api.tokens} make={api.makeToken} revoke={api.revokeToken} activity={api.activity} />
+              ) : (
+                <p className="empty">Guests can't connect AI tools.</p>
+              )
+            ) : showingLinks ? (
+              !manager ? (
+                <p className="empty">Only the workspace's owners and admins manage its links. A page's own links are in its Share dialog.</p>
+              ) : workspaceLinks === null ? (
+                <p className="empty">Loading links…</p>
+              ) : (
+                <WorkspaceLinks
+                  workspaceName={load.me.workspace.name}
+                  links={workspaceLinks}
+                  enabled={workspaceLinksOn}
+                  onSwitch={(enabled) => act(async () => void (await rows?.workspaceWrites.setLinks(load.me.workspace.id, enabled)))()}
+                  onRevoke={(id) => act(async () => void (await rows?.linkWrites.revoke(id)))()}
+                  openPage={(id) => navigate(pagePath(id))}
+                />
+              )
+            ) : showingImport ? (
+              writer && load.offline !== true ? (
+                <ImportScreen
+                  imports={imports}
+                  manager={manager}
+                  places={[...pages.map((p) => ({ p, private: false })), ...privatePages.map((p) => ({ p, private: true }))]
+                    .filter(({ p }) => p.kind === undefined && p.trashedAt === null)
+                    .map(({ p, private: inPrivate }) => ({ id: p.id, title: pageTitle(p), private: inPrivate }))}
+                  openPage={(id) => navigate(pagePath(id))}
+                />
+              ) : (
+                <p className="empty">{guest ? "Only the workspace's members can import." : "Importing needs a connection to the server."}</p>
+              )
+            ) : showingExport ? (
+              writer && load.offline !== true ? (
+                <ExportScreen key={load.me.workspace.id} exports={exports} workspaceName={load.me.workspace.name} />
+              ) : (
+                <p className="empty">{guest ? "Only the workspace's members can export." : "Exporting needs a connection to the server."}</p>
+              )
+            ) : showingGeneral ? (
+              <General workspaceName={workspaceName(load.me.workspace)} role={load.role}>
+                {load.role === "owner" ? <DeleteWorkspace key={`delete:${load.me.workspace.id}`} workspaceName={load.me.workspace.name} remove={api.deleteWorkspace} /> : null}
+              </General>
+            ) : null}
+          </SettingsArea>
         ) : startHere ? (
           // An empty workspace starts with the templates, a blank page first (M1b plan, "Templates").
           <>
@@ -1725,6 +1667,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             made={justMade}
             earlyTexts={earlyTexts.current}
             private={open === openPrivate}
+            section={open === openPrivate ? "Private" : guest ? "Shared with you" : "Pages"}
+            steps={stepsTo(open)}
             target={targetOf(hash)}
             openPage={(id) => navigate(pagePath(id))}
             onNoAccess={() => {
@@ -1767,18 +1711,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               ? {
                   above: (
                     <>
-                      <p className="crumb">
-                        <a
-                          href={pagePath(openRow.parentId)}
-                          onClick={(e) => {
-                            e.preventDefault();
-                            navigate(pagePath(openRow.parentId));
-                          }}
-                        >
-                          <Icon name="back" /> <span className="visually-hidden">Back to </span>
-                          {openRow.databaseTitle.trim() === "" ? "Untitled" : openRow.databaseTitle}
-                        </a>
-                      </p>
                       {database === null || database.id !== openRow.parentId ? null : (
                         <RowProperties rowId={open.id} data={database} people={people} editable={canEdit(open.id)} writes={rows!.databaseWrites} onError={fail} />
                       )}
@@ -1994,6 +1926,9 @@ type PageViewProps = {
   earlyTexts: Map<string, string>;
   /** In the reader's Private section. */
   private: boolean;
+  /** Where it is: its part of the sidebar, and the pages it's in. */
+  section: string;
+  steps: readonly PathStep[];
   openPage: (id: string) => void;
   onNoAccess: () => void;
   local?: LocalOption;
@@ -2038,7 +1973,7 @@ type PageAi = {
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
 type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
-function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, private: mine, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet, ai }: PageViewProps) {
+function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, private: mine, section, steps, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet, ai }: PageViewProps) {
   // The history panel, and the version shown in the page's place.
   const [inHistory, setInHistory] = useState(false);
   const [version, setVersion] = useState<VersionBody | null>(null);
@@ -2057,7 +1992,9 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
   // Presses of the selection toolbar's Comment, each starting a thread (M6 PR 1).
   const [commentAsked, setCommentAsked] = useState(0);
   const commentsButton = useRef<HTMLButtonElement>(null);
-  const historyButton = useRef<HTMLButtonElement>(null);
+  const actionsButton = useRef<HTMLButtonElement>(null);
+  // How the page's text is saved, as the editor tells. One live region says it, here in the header.
+  const [saveState, setSaveState] = useState<EditorState>("connecting");
   const versionsBack = useRef<HTMLButtonElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   // Where the keyboard goes once the sheet closes: the button that opened it.
@@ -2065,7 +2002,9 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
   const sheetShown = narrow && (browsing ? version === null : commentsOpen);
   const closeSheet = () => {
     if (browsing) {
-      returnTo.current = historyButton.current;
+      // Beside the page nothing is in the way of the button; under a phone's sheet it's inert until that has gone.
+      if (narrow) returnTo.current = actionsButton.current;
+      else actionsButton.current?.focus();
       setInHistory(false);
       show(null);
       return;
@@ -2159,10 +2098,34 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
     }
     if (e.key === "Escape") setTitle(page.title);
   };
+  const actions: MenuItem[] = [
+    ...(history === undefined || comments === undefined || arriving !== null
+      ? []
+      : [
+          {
+            label: browsing ? "Close history" : "History",
+            icon: "clock",
+            onSelect: () => {
+              if (browsing) return closeSheet();
+              setInHistory(true);
+              show(null);
+            },
+          } satisfies MenuItem,
+        ]),
+    ...(onMove === undefined ? [] : [{ label: "Move", icon: "move", onSelect: onMove } satisfies MenuItem]),
+    ...(writer ? [{ label: "Move to trash", icon: "trash", risky: true, apart: true, onSelect: onTrash } satisfies MenuItem] : []),
+  ];
   return (
     <article className="page-view">
       <header inert={behind}>
-        <input ref={titleField} className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} readOnly={!writer} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
+        <PagePath section={section} steps={steps} hrefOf={pagePath} onOpen={openPage} />
+        {body !== undefined || arriving !== null ? null : (
+          // Nothing while an old version is shown: it would seem to be about that.
+          <p className={`${stateClass(saveState)}${SHORT_STATES.has(saveState) ? "" : " long"}`} role="status" aria-live="polite" data-state={saveState}>
+            {browsing && version !== null ? "" : STATE_LABEL[saveState]}
+          </p>
+        )}
+        <div className="actions">
         {favorite === undefined ? null : (
           <button type="button" className="link star" aria-pressed={favorite.on} aria-label="Favorite" title={favorite.on ? "Remove from Favorites" : "Add to Favorites"} onClick={() => favorite.set(!favorite.on)}>
             <Icon name="star" filled={favorite.on} />
@@ -2173,7 +2136,7 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
           <button
             ref={commentsButton}
             type="button"
-            className="link"
+            className="link more"
             aria-expanded={commentsOpen && !browsing}
             aria-controls="page-sheet"
             onMouseDown={(e) => e.preventDefault()}
@@ -2184,39 +2147,23 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
               }
               setCommentsOpen(true);
             }}
+            aria-label="Comments"
           >
-            Comments
-          </button>
-        )}
-        {history === undefined || comments === undefined || arriving !== null ? null : (
-          <button
-            ref={historyButton}
-            type="button"
-            className="link"
-            aria-expanded={inHistory}
-            onClick={() => {
-              setInHistory(!inHistory);
-              show(null);
-            }}
-          >
-            History
-          </button>
-        )}
-        {onMove === undefined ? null : (
-          <button type="button" className="link" onClick={onMove}>
-            Move
+            <Icon name="chat" />
           </button>
         )}
         {onShare === undefined ? null : (
-          <button type="button" className="link" onClick={onShare}>
+          <button type="button" className="secondary" onClick={onShare}>
             Share
           </button>
         )}
-        {writer ? (
-          <button type="button" className="link" onClick={onTrash}>
-            Move to trash
-          </button>
-        ) : null}
+        {actions.length === 0 ? null : (
+          <Menu className="link more" label="Page actions" align="end" items={actions} buttonRef={actionsButton}>
+            <Icon name="more" />
+          </Menu>
+        )}
+        </div>
+        <input ref={titleField} className="title" aria-label="Page title" placeholder="Untitled" value={title} maxLength={2000} readOnly={!writer} onChange={(e) => setTitle(e.target.value)} onBlur={commit} onKeyDown={onKey} />
       </header>
       {mine ? (
         <p className="private-note" role="note">
@@ -2273,6 +2220,7 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
                 openPage={openPage}
                 onNoAccess={onNoAccess}
                 attachments={attachments}
+                onState={setSaveState}
                 {...(local === undefined ? {} : { local })}
                 {...(linkTitle === undefined ? {} : { linkTitle: (url: string) => linkTitle(page.id, url) })}
                 // Told of the editor even without comments (rows not open yet), since inline assist needs it too.

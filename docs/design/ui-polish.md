@@ -102,4 +102,6 @@ Each step is one pull request with tests, and the same set of screenshots is tak
 | 5 | **Databases:** editing on click (9), property menu, board cards, choosing option colours | Large | If they live in task lists |
 | 6 | **Finish:** comments, trash screen, wording, tab titles | Medium | No |
 
-**To decide in step 4:** how many workspaces one person can make. The proposal is two free ones.
+Step 4 is two pull requests ([its plan](ui-step-4.md)): 4a, the sidebar, Settings and the page header ([decision 0128](../decisions/0128-one-sidebar-one-settings.md)); 4b, rename and "New workspace".
+
+**To decide before 4b:** how many workspaces one person can make. The proposal is two free ones.

@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { findSettingsLink, settingsLink, settingsListed } from "../ui/testing.ts";
 import type { Account } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { LINKS_PATH, MEMBERS_PATH, Workspace } from "./Workspace.tsx";
+import { LINKS_PATH, MEMBERS_PATH, SETTINGS_PATH } from "./settings.ts";
+import { Workspace } from "./Workspace.tsx";
 
 /**
  * The workspace's links in the workspace (M2 PR 12d): the Links screen for owners and admins on synced rows, its
@@ -40,9 +42,9 @@ const items = (name: string) =>
     .map((li) => li.querySelector(".name")!.textContent);
 
 describe("positive", () => {
-  it("lists the workspace's links from the sidebar's Links link, and revokes one for the queue", async () => {
-    const { visited } = setup("owner", "/");
-    const link = await within(await screen.findByRole("navigation", { name: "Pages" })).findByRole("link", { name: "Links" });
+  it("lists the workspace's links from the list of Settings, and revokes one for the queue", async () => {
+    const { visited } = setup("owner", SETTINGS_PATH);
+    const link = await findSettingsLink("Shared links");
     fireEvent.click(link);
     expect(visited).toEqual([LINKS_PATH]);
     cleanup();
@@ -85,9 +87,10 @@ describe("positive", () => {
 
 describe("negative", () => {
   it("gives a member no Links link, and only a sentence at its address", async () => {
-    setup("member", "/");
+    setup("member", SETTINGS_PATH);
     await screen.findByRole("link", { name: "Alpha" });
-    expect(within(screen.getByRole("navigation", { name: "Pages" })).queryByRole("link", { name: "Links" })).toBeNull();
+    expect(settingsListed()).toContain("General");
+    expect(settingsLink("Shared links")).toBeNull();
     cleanup();
     setup("member");
     expect(await screen.findByText(/Only the workspace's owners and admins manage its links/)).toBeTruthy();

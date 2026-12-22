@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { pickNow } from "../ui/testing.ts";
 import type { FakeRows } from "../rows/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
 import type { Account } from "./api.ts";
@@ -154,9 +155,9 @@ describe("edge cases", () => {
     const { rows } = setup(as("member", [{ id: "w_2", name: "Lab", role: "owner" }]));
     await guests(rows);
     await openDialog();
-    fireEvent.change(screen.getByRole("combobox", { name: "Workspace" }), { target: { value: "w_2" } });
+    pickNow("Lab");
     await waitFor(() => expect(dialog()).toBeNull());
-    fireEvent.change(screen.getByRole("combobox", { name: "Workspace" }), { target: { value: "w_1" } });
+    pickNow("Studio");
     await screen.findByDisplayValue("Alpha");
     expect(dialog()).toBeNull();
   });

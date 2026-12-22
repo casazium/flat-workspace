@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { offered, pathLink, pickNow } from "../ui/testing.ts";
 import { PROPS, seedDatabase } from "../database/testing.tsx";
 import type { Unsaved } from "../rows/writes.ts";
 import type { Account } from "./api.ts";
@@ -52,7 +53,7 @@ describe("positive", () => {
     const { visited, seeded } = setup("/p/r_00001");
     await seeded;
     await screen.findByLabelText("Properties");
-    fireEvent.click(screen.getByRole("button", { name: "Move to trash" }));
+    pickNow("Move to trash");
     await waitFor(() => expect(visited).toEqual(["/p/d_1"]));
     fireEvent.click(await screen.findByRole("button", { name: "Undo" }));
     await waitFor(() => expect(visited).toEqual(["/p/d_1", "/p/r_00001"]));
@@ -72,7 +73,7 @@ describe("positive", () => {
     go("/p/r_00001");
     const properties = await screen.findByLabelText("Properties");
     expect(within(properties).getByRole("button", { name: "Cost: change" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Back to Tasks" })).toBeTruthy();
+    expect((await pathLink("Tasks")).getAttribute("href")).toBe("/p/d_1");
     // The open row's database grants edit to the row alone: the page shared to view stays read-only.
     expect(screen.getByRole("button", { name: "New page inside Tasks" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "New page inside Alpha" })).toBeNull();
@@ -81,7 +82,7 @@ describe("positive", () => {
   it("makes a database from the sidebar: its page and table view, then opens it", async () => {
     const { rows, visited, go } = setup();
     await waitFor(() => expect(links()).toContain("Alpha"));
-    fireEvent.click(screen.getByRole("button", { name: "+ New database" }));
+    pickNow("New database");
     await waitFor(() => expect(visited).toHaveLength(1));
     const latest = rows.latest();
     expect(latest.queue.map((q) => [q.op, q.table ?? "page"])).toEqual([
@@ -111,22 +112,22 @@ describe("positive", () => {
     const { seeded, visited, made } = setup("/p/r_00002", { seed: { cells: (i) => ({ [PROPS.select.id]: i === 1 ? "o_done" : "o_todo" }) } });
     await seeded;
     expect(((await screen.findByLabelText("Page title")) as HTMLInputElement).value).toBe("Row 2");
-    const back = screen.getByRole("link", { name: "Back to Tasks" });
+    const back = await pathLink("Tasks");
     fireEvent.click(back);
     expect(visited).toEqual(["/p/d_1"]);
     const properties = await screen.findByRole("button", { name: "Status: change" });
     expect(properties.textContent).toBe("Done");
     // A row stays in its database: it isn't moved or shared on its own.
-    expect(screen.queryByRole("button", { name: "Move" })).toBeNull();
+    expect(offered("Move")).toBe(false);
     expect(screen.queryByRole("button", { name: "Share" })).toBeNull();
-    expect(screen.getByRole("button", { name: "Move to trash" })).toBeTruthy();
+    expect(offered("Move to trash")).toBe(true);
     await waitFor(() => expect(made.map((c) => c.pageId)).toContain("r_00002"));
   });
 
   it("makes a Private database, and says it is Private", async () => {
     const { rows, visited, go } = setup();
     await waitFor(() => expect(links()).toContain("Alpha"));
-    fireEvent.click(screen.getByRole("button", { name: "New private database" }));
+    pickNow("New private database");
     await waitFor(() => expect(visited).toHaveLength(1));
     const id = rows.latest().queue[0]!.id;
     expect(rows.latest().db.prepare("SELECT scope FROM page WHERE id = ?").get(id)).toEqual({ scope: "private" });
@@ -143,10 +144,10 @@ describe("negative", () => {
     // The page list, edit rights included, has been read once the guest's own row shows in the sidebar.
     await waitFor(() => expect(links()).toContain("Tasks"));
     expect(screen.queryByRole("button", { name: "+ New row" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "+ New database" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "New private database" })).toBeNull();
+    expect(offered("New database")).toBe(false);
+    expect(offered("New private database")).toBe(false);
     go("/p/r_00001");
-    await screen.findByRole("link", { name: "Back to Tasks" });
+    await pathLink("Tasks");
     expect(screen.queryByRole("button", { name: "Cost: change" })).toBeNull();
     expect(rows.queue).toEqual([]);
   });
@@ -226,6 +227,6 @@ describe("edge cases", () => {
       rows.db.prepare("UPDATE page SET title = '' WHERE id = 'd_1'").run();
       rows.put("profile", { id: "u_1", name: "Ada" });
     });
-    expect(await screen.findByRole("link", { name: "Back to Untitled" })).toBeTruthy();
+    expect(await pathLink("Untitled")).toBeTruthy();
   });
 });

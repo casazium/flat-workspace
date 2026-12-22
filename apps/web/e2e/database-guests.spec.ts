@@ -38,7 +38,7 @@ test.describe("positive", () => {
     const { databaseId, rowId } = await sharedTasks(owner.page, "edit");
     await openTasks(gus.page);
     // A table, not a page: the guest has no text editor for a database.
-    await expect(gus.page.getByRole("button", { name: "+ New database" })).toHaveCount(0);
+    await expect(gus.page.getByRole("button", { name: "New", exact: true })).toHaveCount(0);
 
     await gus.page.getByRole("button", { name: "+ New row" }).click();
     await expect(grid(gus.page).getByRole("rowheader")).toHaveCount(2);
@@ -67,7 +67,7 @@ test.describe("negative", () => {
     await grid(gus.page).getByRole("rowheader").hover();
     await grid(gus.page).getByRole("button", { name: "Open First" }).click();
     await expect(gus.page.getByLabel("Page title")).toHaveValue("First");
-    await expect(gus.page.getByRole("link", { name: "Back to Tasks" })).toBeVisible();
+    await expect(gus.page.getByRole("navigation", { name: "Where this page is" }).getByRole("link", { name: "Tasks" })).toBeVisible();
     await expect(gus.page.getByRole("button", { name: "Status: change" })).toHaveCount(0);
   });
 });

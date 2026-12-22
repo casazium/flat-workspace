@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { closeContexts, codeFor, codesSent, needsAnotherLoad, newContext, newEmail, newPage, newWorkspace, signIn, signInWithCode, openSidebar, join } from "./helpers.ts";
+import { closeContexts, codeFor, codesSent, join, needsAnotherLoad, newContext, newEmail, newPage, newWorkspace, signIn, signInWithCode, signOut } from "./helpers.ts";
 
 /**
  * Accounts in real browsers (M2 PR 5b): joining by invite with an emailed code, signing out and back in, a wrong code,
@@ -14,7 +14,7 @@ test.describe("positive", () => {
     const { invite } = newWorkspace();
     const { page, email } = await signIn(browser, invite, "Ada");
     const path = await newPage(page);
-    await (await openSidebar(page)).getByRole("button", { name: "Sign out" }).click();
+    await signOut(page);
     await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
     await signInWithCode(page, email);
     await expect(page.getByRole("navigation", { name: "Pages" })).toContainText("E2E Studio");
