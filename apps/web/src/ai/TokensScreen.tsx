@@ -123,9 +123,9 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, activity, co
   };
 
   const heading = (
-    <h2 id="tokens-heading" ref={headingRef} tabIndex={-1}>
+    <h1 id="tokens-heading" ref={headingRef} tabIndex={-1}>
       Tokens
-    </h2>
+    </h1>
   );
   const status = (
     <p className="visually-hidden" role="status">
@@ -324,7 +324,7 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, activity, co
                 ))}
               </select>
             </label>
-            <button type="submit" disabled={busy}>
+            <button type="submit" className="primary" disabled={busy}>
               Make token
             </button>
           </form>

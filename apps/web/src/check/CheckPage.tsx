@@ -224,7 +224,7 @@ function Report({ state, services, onAgain }: { state: Extract<State, { kind: "d
       <h2>Keep the report</h2>
       <p>The report lists what we found and what changes, as Markdown. The first download includes your file, table and column names and short excerpts; the second leaves them all out.</p>
       <p>
-        <button type="button" onClick={() => services.save(names.withNames, toMarkdown(report, { date, details: true }))}>
+        <button type="button" className="primary" onClick={() => services.save(names.withNames, toMarkdown(report, { date, details: true }))}>
           Download the report
         </button>{" "}
         <button type="button" onClick={() => services.save(names.withoutNames, toMarkdown(report, { date, namesHint: NAMES_HINT }))}>

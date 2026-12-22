@@ -9,6 +9,7 @@ import { useNarrow } from "../workspace/narrow.ts";
 import { NewProperty } from "./NewProperty.tsx";
 import { PropertyMenu } from "./PropertyMenu.tsx";
 import { RelationPicker } from "./RelationPicker.tsx";
+import { Icon } from "../ui/Icon.tsx";
 
 /** The width of the column holding the "add a property" button. */
 const ADD_WIDTH = 48;
@@ -270,7 +271,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
             {editable ? (
               <div className="cell add-column" style={{ width: ADD_WIDTH }}>
                 <button type="button" className="add" aria-label="Add a property" onClick={addProperty}>
-                  +
+                  <Icon name="plus" />
                 </button>
               </div>
             ) : null}
@@ -308,7 +309,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
                     <>
                       {onReorder !== undefined && editable ? (
                         <span className="handle" role="img" aria-label={`Drag ${rowTitle(row)} to reorder`} onPointerDown={(e) => startDrag(e, row.id, r)}>
-                          ⠿
+                          <Icon name="grip" />
                         </span>
                       ) : null}
                       <span className={row.title.trim() === "" ? "row-title hint" : "row-title"}>{rowTitle(row)}</span>
@@ -319,7 +320,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
                           a letter: × goes, and the row's own page, behind Open, has Move to trash. */}
                       {editable && !narrow ? (
                         <button type="button" className="link" aria-label={`Move ${rowTitle(row)} to the trash`} onClick={() => run(() => trashRow(row.id))}>
-                          ×
+                          <Icon name="close" />
                         </button>
                       ) : null}
                     </>

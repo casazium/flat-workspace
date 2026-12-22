@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Icon } from "../ui/Icon.tsx";
 
 /** How long the notice stays when nobody is at it. The trash has the page after that. */
 export const NOTICE_MS = 10_000;
@@ -20,7 +21,7 @@ export function TrashedNotice({ title, onUndo, onClose }: { title: string; onUnd
         Undo
       </button>
       <button type="button" className="link" aria-label="Dismiss" onClick={onClose}>
-        ×
+        <Icon name="close" />
       </button>
     </div>
   );

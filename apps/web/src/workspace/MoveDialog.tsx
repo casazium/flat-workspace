@@ -109,7 +109,7 @@ export function MoveDialog({ page, section, pages, privatePages, below, notPriva
       {to !== null && to.section === "workspace" && section === "private" ? <p className="hint">In the workspace, everyone in it except guests will see it.</p> : null}
       <div className="actions">
         {to === null ? null : (
-          <button type="button" onClick={() => onMove(to.parentId, to.section)}>
+          <button type="button" className="primary" onClick={() => onMove(to.parentId, to.section)}>
             {unsharing ? "Stop sharing and move" : "Move"}
           </button>
         )}

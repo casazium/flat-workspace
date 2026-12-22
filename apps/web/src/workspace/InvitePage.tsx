@@ -3,6 +3,7 @@ import { ApiError, type Account, type Api, type Joined } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { TermsCheckbox } from "../legal/TermsCheckbox.tsx";
+import { Brand } from "../ui/Brand.tsx";
 
 /**
  * Joining by invite link: /invite#<secret> (M2 PR 5b; docs/design/m2-sync.md, "Accounts and tokens"). The secret stays
@@ -113,15 +114,22 @@ export function InvitePage({ api, secret, onJoined, resume = false, returned = n
   if (secret === "" && !resume) {
     return (
       <main className="page narrow">
+        <Brand />
         <h1>Invite link incomplete</h1>
         <p>This link is missing its code. Open the full link from your invitation.</p>
       </main>
     );
   }
-  if (step.kind === "starting") return <main className="page narrow">Checking the invite…</main>;
+  if (step.kind === "starting") return (
+      <main className="page narrow">
+        <Brand />
+        <p role="status">Checking the invite…</p>
+      </main>
+    );
   if (step.kind === "refused") {
     return (
       <main className="page narrow">
+        <Brand />
         <h1>Can't use this invite</h1>
         <p className="problem" role="alert">
           {step.message}
@@ -181,6 +189,7 @@ export function InvitePage({ api, secret, onJoined, resume = false, returned = n
 
   return (
     <main className="page narrow">
+      <Brand />
       <h1>Join {invite.workspace.name}</h1>
       <p>
         Joining as <strong>{account.user.email}</strong>.
@@ -193,7 +202,7 @@ export function InvitePage({ api, secret, onJoined, resume = false, returned = n
           </label>
         ) : null}
         {needsTerms ? <TermsCheckbox checked={agreed} onChange={setAgreed} /> : null}
-        <button type="submit" disabled={busy}>
+        <button type="submit" className="primary" disabled={busy}>
           {busy ? "Joining…" : "Join"}
         </button>
         {error === null ? null : (

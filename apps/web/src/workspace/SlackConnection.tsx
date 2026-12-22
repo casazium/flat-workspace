@@ -110,7 +110,7 @@ export function SlackConnection({ workspaceName, status, connectUrl, disconnect,
       {asking ? (
         <div className="confirm" role="alertdialog" aria-label="Disconnect Slack">
           <p>Nobody in {workspaceName} gets messages in Slack from then on. Messages already sent stay in Slack.</p>
-          <button type="button" disabled={busy} onClick={() => void stop()}>
+          <button type="button" className="danger" disabled={busy} onClick={() => void stop()}>
             Disconnect
           </button>
           <button type="button" className="link" onClick={() => setAsking(false)}>

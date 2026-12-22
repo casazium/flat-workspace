@@ -38,7 +38,7 @@ export function DeleteWorkspace({ workspaceName, remove }: DeleteWorkspaceProps)
     <section className="members deletion" aria-labelledby="delete-workspace-heading">
       <h2 id="delete-workspace-heading">Delete this workspace</h2>
       {!open ? (
-        <button type="button" onClick={() => setOpen(true)}>
+        <button type="button" className="risky" onClick={() => setOpen(true)}>
           Delete {workspaceName}…
         </button>
       ) : (
@@ -170,7 +170,7 @@ export function DeleteAccount({ plan, remove, email, requestCode, signIn, done, 
     <section className="members deletion" aria-labelledby="delete-account-heading">
       <h2 id="delete-account-heading">Delete your account</h2>
       {step.at === "closed" ? (
-        <button type="button" onClick={() => setStep({ at: "confirm" })}>
+        <button type="button" className="risky" onClick={() => setStep({ at: "confirm" })}>
           Delete your account…
         </button>
       ) : step.at === "code" ? (

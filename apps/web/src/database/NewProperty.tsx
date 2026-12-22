@@ -215,7 +215,7 @@ export function NewProperty({ data, writes, loadDatabases, onAdded, onClose, onE
         </p>
       )}
       <div className="actions">
-        <button type="submit" disabled={type === "rollup" && relations.length === 0}>
+        <button type="submit" className="primary" disabled={type === "rollup" && relations.length === 0}>
           Add property
         </button>
         <button type="button" className="link" onClick={onClose}>

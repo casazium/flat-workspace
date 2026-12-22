@@ -51,7 +51,7 @@ describe("positive", () => {
   it("lists favorites in order, opens one, and marks the open one", async () => {
     const s = setup({ path: "/p/p_b" });
     star(await opened(s), "p_d", "p_b", "p_c");
-    await waitFor(() => expect(names()).toEqual(["▦Data", "🐝Beta", "Untitled"]));
+    await waitFor(() => expect(names()).toEqual(["Data", "🐝Beta", "Untitled"]));
     expect(list().getAllByRole("link").map((a) => [a.getAttribute("href"), a.getAttribute("aria-current")])).toEqual([["/p/p_d", null], ["/p/p_b", "page"], ["/p/p_c", null]]);
     fireEvent.click(list().getByRole("link", { name: /Data/ }));
     expect(s.visited).toEqual(["/p/p_d"]);
@@ -66,17 +66,17 @@ describe("positive", () => {
     const ends = ["Move Alpha up", "Move Beta up", "Move Beta down", "Move Data down"].map((name) => (list().getByRole("button", { name }) as HTMLButtonElement).disabled);
     expect(ends).toEqual([true, false, false, true]);
     press("Move Alpha down");
-    await waitFor(() => expect(names()).toEqual(["🐝Beta", "Alpha", "▦Data"]));
+    await waitFor(() => expect(names()).toEqual(["🐝Beta", "Alpha", "Data"]));
     await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Move Alpha down"));
     expect(list().getByRole("status").textContent).toBe("Alpha: 2 of 3");
     press("Move Alpha down");
-    await waitFor(() => expect(names()).toEqual(["🐝Beta", "▦Data", "Alpha"]));
+    await waitFor(() => expect(names()).toEqual(["🐝Beta", "Data", "Alpha"]));
     // It's last now, so the button it was on can't be used: the keyboard goes to the other one.
     await waitFor(() => expect(document.activeElement?.getAttribute("aria-label")).toBe("Move Alpha up"));
     press("Move Alpha up");
-    await waitFor(() => expect(names()).toEqual(["🐝Beta", "Alpha", "▦Data"]));
+    await waitFor(() => expect(names()).toEqual(["🐝Beta", "Alpha", "Data"]));
     press("Remove Alpha from Favorites");
-    await waitFor(() => expect(names()).toEqual(["🐝Beta", "▦Data"]));
+    await waitFor(() => expect(names()).toEqual(["🐝Beta", "Data"]));
     expect(document.activeElement?.getAttribute("aria-label")).toBe("Remove Data from Favorites");
     press("Done editing favorites");
     expect(list().queryByRole("button", { name: /Remove/ })).toBeNull();

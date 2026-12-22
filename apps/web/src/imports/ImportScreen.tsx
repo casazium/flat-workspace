@@ -306,7 +306,7 @@ function NewImport({ places, onStart }: { places: readonly Place[]; onStart: (to
           </p>
           <p>
             <button
-              type="button"
+              type="button" className="primary"
               disabled={!ready || busy}
               onClick={() => {
                 setBusy(true);
@@ -455,7 +455,7 @@ function Preview({ job, onStart }: { job: JobView; onStart: (choices: StartBody,
       )}
       <p>
         <button
-          type="button"
+          type="button" className="primary"
           disabled={busy}
           onClick={() => {
             setBusy(true);

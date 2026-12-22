@@ -7,6 +7,7 @@ import { ViewFilters, ViewSettings, ViewSorts } from "./ViewControls.tsx";
 import { ComputedContext, computeDatabase } from "./computed.ts";
 import { FormulaEditor } from "./FormulaEditor.tsx";
 import { applyView, boardColumns, placement, UTC, viewProperties } from "./views.ts";
+import { Icon } from "../ui/Icon.tsx";
 
 /** Where the view last open in each database is kept, so a database opens to it again on this device. */
 export const viewKey = (databaseId: string) => `fw1:view:${databaseId}`;
@@ -132,8 +133,7 @@ export function DatabaseView(props: DatabaseViewProps) {
           <div className="view-tabs" role="tablist" aria-label="Views">
             {views.map((v) => (
               <button key={v.id} type="button" role="tab" aria-selected={v.id === view?.id} onClick={() => choose(v.id)}>
-                {v.type === "board" ? "▥ " : "▦ "}
-                {v.name}
+                <Icon name={v.type === "board" ? "board" : "table"} /> {v.name}
               </button>
             ))}
             {editable ? (
@@ -161,10 +161,10 @@ export function DatabaseView(props: DatabaseViewProps) {
         {panel === "add" ? (
           <div className="view-panel" role="region" aria-label="Add a view">
             <button type="button" className="link" onClick={() => addView("table")}>
-              ▦ Table
+              <Icon name="table" /> Table
             </button>
             <button type="button" className="link" disabled={selects.length === 0} onClick={() => addView("board")}>
-              ▥ Board
+              <Icon name="board" /> Board
             </button>
             {selects.length === 0 ? <p className="hint">A board groups rows by a select property. Add one to make a board.</p> : null}
           </div>

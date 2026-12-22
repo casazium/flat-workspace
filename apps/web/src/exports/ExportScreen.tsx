@@ -92,7 +92,7 @@ export function ExportScreen({ exports, workspaceName, pollMs = POLL_MS }: Expor
               <p>
                 Made {when(ready.createdAt)}. It's deleted {when(ready.expiresAt!)}, or once a newer one is ready. Only you can download it.
               </p>
-              <button type="button" disabled={busy} onClick={act(() => exports.remove(ready.id))}>
+              <button type="button" className="risky" disabled={busy} onClick={act(() => exports.remove(ready.id))}>
                 Delete it now
               </button>
             </div>
@@ -100,7 +100,7 @@ export function ExportScreen({ exports, workspaceName, pollMs = POLL_MS }: Expor
           {current !== null && !open && current.problem !== null ? <p data-testid="export-ended">{current.problem}</p> : null}
           {open ? null : (
             <p>
-              <button type="button" disabled={busy || list.left === 0} onClick={act(() => exports.ask())}>
+              <button type="button" className="primary" disabled={busy || list.left === 0} onClick={act(() => exports.ask())}>
                 {ready !== null ? "Make a new export" : list.scope === "workspace" ? "Export workspace" : "Export my Private pages"}
               </button>{" "}
               {leftLine(list.left)}

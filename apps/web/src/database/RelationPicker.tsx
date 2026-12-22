@@ -76,7 +76,7 @@ export function RelationPicker({ rowId, rowTitle, property, writes, typed, onClo
       )}
       {ordered.length > shown.length ? <p className="hint">{ordered.length - shown.length} more: search to find them.</p> : null}
       <div className="actions">
-        <button type="button" onClick={onClose}>
+        <button type="button" className="primary" onClick={onClose}>
           Done
         </button>
       </div>

@@ -35,7 +35,7 @@ async function twoRows(page: Page): Promise<{ databaseId: string; rowId: string 
 }
 async function addBoard(page: Page): Promise<void> {
   await page.getByRole("button", { name: "+ Add a view" }).click();
-  await page.getByRole("button", { name: "▥ Board" }).click();
+  await page.getByRole("button", { name: "Board" }).click();
   await expect(page.getByRole("tab", { name: /Board/ })).toHaveAttribute("aria-selected", "true");
   await board(page).waitFor();
 }

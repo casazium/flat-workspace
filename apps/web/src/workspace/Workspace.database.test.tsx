@@ -72,7 +72,7 @@ describe("positive", () => {
     go("/p/r_00001");
     const properties = await screen.findByLabelText("Properties");
     expect(within(properties).getByRole("button", { name: "Cost: change" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "← Tasks" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to Tasks" })).toBeTruthy();
     // The open row's database grants edit to the row alone: the page shared to view stays read-only.
     expect(screen.getByRole("button", { name: "New page inside Tasks" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "New page inside Alpha" })).toBeNull();
@@ -101,7 +101,7 @@ describe("positive", () => {
   it("lists a database in the sidebar but not its rows, and opens a row from the table", async () => {
     const { seeded, visited } = setup("/p/d_1");
     await seeded;
-    await waitFor(() => expect(links()).toEqual(["▦Tasks", "Alpha"]));
+    await waitFor(() => expect(links()).toEqual(["Tasks", "Alpha"]));
     await screen.findByText("Row 3");
     fireEvent.click(screen.getByRole("button", { name: "Open Row 2" }));
     expect(visited).toEqual(["/p/r_00002"]);
@@ -111,7 +111,7 @@ describe("positive", () => {
     const { seeded, visited, made } = setup("/p/r_00002", { seed: { cells: (i) => ({ [PROPS.select.id]: i === 1 ? "o_done" : "o_todo" }) } });
     await seeded;
     expect(((await screen.findByLabelText("Page title")) as HTMLInputElement).value).toBe("Row 2");
-    const back = screen.getByRole("link", { name: "← Tasks" });
+    const back = screen.getByRole("link", { name: "Back to Tasks" });
     fireEvent.click(back);
     expect(visited).toEqual(["/p/d_1"]);
     const properties = await screen.findByRole("button", { name: "Status: change" });
@@ -141,12 +141,12 @@ describe("negative", () => {
     expect(await screen.findByRole("grid", { name: "Rows" })).toBeTruthy();
     await screen.findByText("Row 1");
     // The page list, edit rights included, has been read once the guest's own row shows in the sidebar.
-    await waitFor(() => expect(links()).toContain("▦Tasks"));
+    await waitFor(() => expect(links()).toContain("Tasks"));
     expect(screen.queryByRole("button", { name: "+ New row" })).toBeNull();
     expect(screen.queryByRole("button", { name: "+ New database" })).toBeNull();
     expect(screen.queryByRole("button", { name: "New private database" })).toBeNull();
     go("/p/r_00001");
-    await screen.findByRole("link", { name: "← Tasks" });
+    await screen.findByRole("link", { name: "Back to Tasks" });
     expect(screen.queryByRole("button", { name: "Cost: change" })).toBeNull();
     expect(rows.queue).toEqual([]);
   });
@@ -226,6 +226,6 @@ describe("edge cases", () => {
       rows.db.prepare("UPDATE page SET title = '' WHERE id = 'd_1'").run();
       rows.put("profile", { id: "u_1", name: "Ada" });
     });
-    expect(await screen.findByRole("link", { name: "← Untitled" })).toBeTruthy();
+    expect(await screen.findByRole("link", { name: "Back to Untitled" })).toBeTruthy();
   });
 });

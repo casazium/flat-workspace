@@ -1,12 +1,12 @@
 import { icon } from "./icons.ts";
-import { VERSION_META } from "./names.ts";
+import { PRODUCT_NAME, VERSION_META } from "./names.ts";
 
 /**
  * What makes the app installable (M1b PR 1; decision 0072): its web app manifest, its icons, and the tags that name them.
  * The build puts the tags in the workspace's page only. A read-only link's page is a copy without them, so a browser
  * never offers a visitor the app, and nobody installs a link.
  */
-export const APP_NAME = "Decklepad";
+export const APP_NAME = PRODUCT_NAME;
 const LIGHT = "#ffffff";
 const DARK = "#14181d";
 
