@@ -39,6 +39,7 @@ import { registerAi, type AiRouteDeps } from "./ai/route.ts";
 import { registerTokens } from "./tokens/route.ts";
 import { registerPlan } from "./plans/route.ts";
 import { registerDeletion } from "./deletion/route.ts";
+import { makeWorkspace, type NewWorkspace } from "./workspaces/make.ts";
 import { endSession, registerSessions, type Current } from "./sessions.ts";
 import { clampCode, clientKey, codeLimits, type Held, type Refusal } from "./codes.ts";
 import type { StripeApi } from "./stripe/api.ts";
@@ -89,6 +90,8 @@ export type AppOptions = {
   onRowsWritten?: (rows: number) => void;
   /** Where attachments' bytes are kept (M4 PR 1); null answers attachment routes with 503. */
   files?: FileStore | null;
+  /** Whether people make workspaces themselves (decision 0129); on unless it says not. */
+  newWorkspaces?: boolean;
   /** Checking files for malware (M7 PR 6c); off when not given. */
   scanning?: Scanning;
   /** The largest file one upload may be, and what one workspace may store. */
@@ -181,6 +184,7 @@ export function buildApp({
   linkLimiter = new LinkLimiter(),
   onRowsWritten = () => {},
   files = null,
+  newWorkspaces = true,
   attachmentLimits = { maxBytes: MAX_ATTACHMENT_BYTES, quotaBytes: DEFAULT_QUOTA_BYTES },
   imports = null,
   exports = null,
@@ -400,8 +404,26 @@ export function buildApp({
 
   app.get("/api/account", async (request) => {
     const me = await accountOf(request);
-    return { ...(await account(pool, me.id, me.email)), termsAccepted: await hasAcceptedTerms(pool, me.id) };
+    const found = await account(pool, me.id, me.email);
+    return { ...found, features: newWorkspaces ? [...found.features, "workspaces"] : found.features, termsAccepted: await hasAcceptedTerms(pool, me.id) };
   });
+
+  /**
+   * A workspace of the account's own, on Free, with it as the owner (decision 0129). `id` is the app's, kept when it
+   * asks again; `displayName` is what others see, for an account that never chose one.
+   */
+  app.post<{ Body: NewWorkspace }>(
+    "/api/workspaces",
+    { schema: { body: { type: "object", additionalProperties: false, required: ["id", "name"], properties: { id: text(66, 1), name: text(1000, 1), displayName: text(200, 1) } } } },
+    async (request, reply) => {
+      const me = await accountOf(request);
+      if (!newWorkspaces) throw new HttpError(403, "this server doesn't let people make workspaces: ask whoever runs it");
+      await requireTerms(pool, me.id, undefined);
+      const made = await makeWorkspace(pool, me.id, request.body);
+      reply.status(201);
+      return made;
+    },
+  );
 
   /** The signed-in account accepts the beta terms in force, by their version (decision 0107). */
   app.post<{ Body: { version: string } }>(

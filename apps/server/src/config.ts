@@ -94,6 +94,8 @@ export type Config = {
   syncUrl: string;
   /** What one workspace may store in attachments, in bytes. */
   storageQuotaBytes: number;
+  /** Whether people make workspaces of their own (NEW_WORKSPACES; decision 0129). */
+  newWorkspaces: boolean;
   /** Whether link cards may ask this server for a page's title (M1b PR 3); LINK_PREVIEWS=off turns it off. */
   linkPreviews: boolean;
   /** Watching the backups (M7 PR 5; decision 0093): without BACKUP_ALERT_EMAIL, nobody is emailed and nothing watches. */
@@ -183,7 +185,10 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   if (!/^[0-9]{1,4}$/.test(everyText) || Number(everyText) < 1 || Number(everyText) > 3600) throw new RangeError(`NOTIFICATION_MAIL_EVERY_S must be 1 to 3600 seconds, not ${JSON.stringify(everyText)}`);
   const previews = (env["LINK_PREVIEWS"] || "on").toLowerCase();
   if (previews !== "on" && previews !== "off") throw new RangeError(`LINK_PREVIEWS must be on or off, not ${JSON.stringify(env["LINK_PREVIEWS"])}`);
+  const makes = (env["NEW_WORKSPACES"] || "on").toLowerCase();
+  if (makes !== "on" && makes !== "off") throw new RangeError(`NEW_WORKSPACES must be on or off, not ${JSON.stringify(env["NEW_WORKSPACES"])}`);
   return {
+    newWorkspaces: makes === "on",
     backups: readBackups(env),
     clamd: readClamd(env, production),
     linkPreviews: previews === "on",

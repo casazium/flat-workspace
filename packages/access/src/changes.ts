@@ -40,7 +40,9 @@ export type Change =
   | { readonly kind: "setRole"; readonly workspaceId: string; readonly userId: string; readonly role: Role | null; readonly keepLinks?: readonly string[] }
   | { readonly kind: "createLink"; readonly id: string; readonly pageId: string }
   | { readonly kind: "revokeLink"; readonly id: string }
-  | { readonly kind: "setLinks"; readonly workspaceId: string; readonly enabled: boolean };
+  | { readonly kind: "setLinks"; readonly workspaceId: string; readonly enabled: boolean }
+  /** `name` as it is to be stored: the caller has checked it. */
+  | { readonly kind: "renameWorkspace"; readonly workspaceId: string; readonly name: string };
 
 const NOT_FOUND = (id: string): Verdict => reject("not_found", `page ${id} not found`);
 
@@ -210,6 +212,11 @@ export function authorize(view: AccessView, actor: string, change: Change): Verd
       if (role === undefined) return reject("not_found", "workspace not found");
       return may(role, "switchLinks") ? OK : reject("forbidden", "only owners and admins switch links");
     }
+    case "renameWorkspace": {
+      const role = roleOf(view, change.workspaceId, actor);
+      if (role === undefined) return reject("not_found", "workspace not found");
+      return may(role, "renameWorkspace") ? OK : reject("forbidden", "only owners and admins rename a workspace");
+    }
   }
 }
 
@@ -226,6 +233,7 @@ export function applyChange(world: World, actor: string, change: Change, now: st
   let members: readonly Member[] = world.members;
   const links = new Map(world.links);
   const linksOff = new Set(world.linksOff);
+  let renamed = world.renamed;
   const edit = (id: string, patch: Partial<Page>): void => void edits.set(id, { ...pageOf(id)!, ...patch });
 
   switch (change.kind) {
@@ -313,8 +321,11 @@ export function applyChange(world: World, actor: string, change: Change, now: st
       if (change.enabled) linksOff.delete(change.workspaceId);
       else linksOff.add(change.workspaceId);
       break;
+    case "renameWorkspace":
+      renamed = new Map(renamed).set(change.workspaceId, change.name);
+      break;
   }
-  return { pages: PageMap.of(world.pages, edits), shares, members, links, linksOff };
+  return { pages: PageMap.of(world.pages, edits), shares, members, links, linksOff, renamed };
 }
 
 /**
@@ -339,6 +350,7 @@ export function affectedPages(view: AccessView, change: Change): string[] {
     case "createLink":
     case "revokeLink":
     case "setLinks":
+    case "renameWorkspace":
       return [];
   }
 }

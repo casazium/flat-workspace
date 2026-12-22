@@ -277,6 +277,13 @@ export async function flush(db: pg.ClientBase, f: Flush): Promise<{ statements: 
     );
   }
 
+  const names = [...f.after.renamed].filter(([id, name]) => f.before.renamed.get(id) !== name);
+  if (names.length > 0) {
+    await run("UPDATE app.workspace w SET name = r.name FROM jsonb_to_recordset($1) AS r(id text, name text) WHERE w.id = r.id", [
+      JSON.stringify(names.map(([id, name]) => ({ id, name }))),
+    ]);
+  }
+
   const gone: string[] = [];
   const put: GuestRow[] = [];
   for (const [key, row] of f.guestBefore) if (!f.guestAfter.has(key) && !cascaded.has(row.pageId)) gone.push(key);

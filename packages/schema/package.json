@@ -8,7 +8,8 @@
     "./cells": "./src/cells.ts",
     "./title": "./src/title.ts",
     "./plans": "./src/plans.ts",
-    "./terms": "./src/terms.ts"
+    "./terms": "./src/terms.ts",
+    "./workspace-name": "./src/workspace-name.ts"
   },
   "scripts": {
     "test": "vitest run --coverage",

@@ -22,7 +22,7 @@ import {
 import { countsAsMember } from "@workspace/schema/plans";
 import type pg from "pg";
 import { planOf, seatRefusal, type WorkspacePlan } from "../plans/plans.ts";
-import { linkChanges, memberChange, namedLink, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, target, toChanges, workspaceChange } from "./changes.ts";
+import { linkChanges, memberChange, namedLink, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, target, toChanges, workspaceChanges } from "./changes.ts";
 import { refreshGraphStatus } from "../graph-status.ts";
 import { applyCommentOp, commentNames } from "./comments.ts";
 import { applyDatabaseOp, databaseNames, MAX_ROWS, refuseRelationsAcross } from "./databases.ts";
@@ -289,7 +289,7 @@ function changesOf(w: Working, actor: string, op: PageOp): Change[] {
       return write.changes;
     }
     case "workspace":
-      return [workspaceChange(op, roleOf(w.view, op.id, actor) !== undefined)];
+      return workspaceChanges(op, roleOf(w.view, op.id, actor) !== undefined);
   }
 }
 

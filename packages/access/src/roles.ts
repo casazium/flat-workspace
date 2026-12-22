@@ -24,6 +24,8 @@ export type Capability =
   | "deleteFromTrash"
   /** Turn read-only links off or on for the workspace, and revoke anyone's link. */
   | "switchLinks"
+  /** Change the workspace's name. */
+  | "renameWorkspace"
   /** Connect the workspace to a Slack team, or disconnect it. */
   | "connectSlack"
   /** Use AI in the workspace: not guests, in M6 (docs/design/m6-ai-mcp.md, question 13). */
@@ -37,7 +39,7 @@ export type Capability =
   | "deleteWorkspace";
 
 const MEMBER: readonly Capability[] = ["editWorkspacePages", "createTopLevel", "privateSection", "share", "createLink", "useAi", "makeTokens"];
-const ADMIN: readonly Capability[] = [...MEMBER, "manageMembers", "deleteFromTrash", "switchLinks", "connectSlack", "manageAi", "manageTokens"];
+const ADMIN: readonly Capability[] = [...MEMBER, "manageMembers", "deleteFromTrash", "switchLinks", "renameWorkspace", "connectSlack", "manageAi", "manageTokens"];
 const OWNER: readonly Capability[] = [...ADMIN, "manageOwners", "deleteWorkspace"];
 
 export const ROLE_TABLE: Readonly<Record<Role, ReadonlySet<Capability>>> = {

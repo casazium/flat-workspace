@@ -69,7 +69,7 @@ The table above says who sees what. These two say which columns of each table re
 | `page_share` | `level` | Members who can edit the page, outside Private; not a row alone |
 | `workspace_member` | `role` (and removal) | Owners and admins; only owners change owners, and a workspace keeps one ([the role rules](../packages/access/src/roles.ts)). Anyone may leave. People join only by invite |
 | `page_link` | `page_id`, `workspace_id`, `token_hash`, `created_by`, `created_at`, `revoked_at` (afterwards only the revocation) | Members who can edit the page, while links are on; owners and admins revoke any |
-| `workspace` | `links_enabled` | Owners and admins |
+| `workspace` | `links_enabled`, `name` | Owners and admins |
 | `database_property` | `database_id`, `position`, `property` | Anyone who can edit the database |
 | `formula_definition` | `database_id`, `language_version`, `source`, `rev` | Anyone who can edit the database |
 | `database_view` | `database_id`, `position`, `view` | Anyone who can edit the database |
@@ -172,7 +172,7 @@ A malformed request is a 400. A well-formed one is a 200 with one result per ope
 | Kind, scope | `page`/`database`/`row`, fixed at creation; `workspace`/`private` (guests: workspace only) | [changes.ts](../apps/server/src/upload/changes.ts), [changes.ts](../apps/server/src/upload/changes.ts) | `rejected:invalid` / `forbidden` |
 | Share level, role | `view`/`comment`/`edit`; owner/admin/member/guest | [changes.ts](../apps/server/src/upload/changes.ts), [changes.ts](../apps/server/src/upload/changes.ts) | `rejected:invalid` |
 | Read-only link | New: `token_hash` 64 lowercase hex; later only `revoked_at` | [changes.ts](../apps/server/src/upload/changes.ts), [changes.ts](../apps/server/src/upload/changes.ts) | `rejected:invalid` |
-| Workspace | `links_enabled` true/false/0/1 only | [changes.ts](../apps/server/src/upload/changes.ts) | `rejected:invalid` |
+| Workspace | `links_enabled` true/false/0/1; `name` 1 to 200 visible characters; nothing else | [changes.ts](../apps/server/src/upload/changes.ts) | `rejected:invalid` |
 | Caps | ≤ 500 workspaces a person; guest table ≤ 20,000 rows a change, 10,000 pages and 200 databases a guest | [access/roles.ts](../packages/access/src/roles.ts), [access/guest.ts](../packages/access/src/guest.ts) | `rejected:too_large` |
 
 **Databases** ([upload/databases.ts](../apps/server/src/upload/databases.ts),

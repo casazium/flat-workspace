@@ -1,6 +1,6 @@
 import type { Page } from "@workspace/access";
 import { describe, expect, it } from "vitest";
-import { linkChanges, MAX_TITLE, memberChange, namedLink, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, toChanges, workspaceChange } from "./changes.ts";
+import { linkChanges, MAX_TITLE, memberChange, namedLink, namedPage, namedWorkspace, Refusal, shareChanges, splitRowId, toChanges, workspaceChanges } from "./changes.ts";
 import type { Op } from "./parse.ts";
 
 /** What an uploaded row change means in packages/access's terms, without a database (M2 PRs 8a, 8b and 12a). */
@@ -65,8 +65,12 @@ describe("positive", () => {
   });
 
   it("makes a workspace's PATCH of links_enabled the switch, from booleans or SQLite's 0 and 1", () => {
-    const sw = (value: unknown) => workspaceChange(op({ op: "PATCH", table: "workspace", id: "w1", data: { links_enabled: value } }), true);
-    expect([sw(true), sw(1), sw(false), sw(0)].map((c) => c.kind === "setLinks" && c.enabled)).toEqual([true, true, false, false]);
+    const sw = (value: unknown) => workspaceChanges(op({ op: "PATCH", table: "workspace", id: "w1", data: { links_enabled: value } }), true);
+    expect([sw(true), sw(1), sw(false), sw(0)].flat().map((c) => c.kind === "setLinks" && c.enabled)).toEqual([true, true, false, false]);
+    expect(workspaceChanges(op({ op: "PATCH", table: "workspace", id: "w1", data: { name: " New  name ", links_enabled: 0 } }), true)).toEqual([
+      { kind: "setLinks", workspaceId: "w1", enabled: false },
+      { kind: "renameWorkspace", workspaceId: "w1", name: "New name" },
+    ]);
   });
 
   it("names the page a new link is on, the link a revocation is about, and the workspace a switch is in", () => {
@@ -121,12 +125,12 @@ describe("negative", () => {
     expect([put({ token_hash: "A".repeat(64) }), put({ token_hash: 7 }), put({ revoked_at: "t" }), put({ created_by: "u2" }), put({ workspace_id: "w2" }), put({ extra: 1 })]).toEqual(Array(6).fill("invalid"));
   });
 
-  it("refuses workspace writes other than the switch", () => {
-    const ws = (o: Partial<Op> & Pick<Op, "op">) => code(() => workspaceChange(op({ table: "workspace", id: "w1", ...o }), true));
+  it("refuses workspace writes other than the switch and the name", () => {
+    const ws = (o: Partial<Op> & Pick<Op, "op">) => code(() => workspaceChanges(op({ table: "workspace", id: "w1", ...o }), true));
     expect([
       ws({ op: "PUT", data: { links_enabled: 1 } }),
       ws({ op: "DELETE" }),
-      ws({ op: "PATCH", data: { name: "x" } }),
+      ws({ op: "PATCH", data: { slack_team: "x" } }),
       ws({ op: "PATCH", data: {} }),
       ws({ op: "PATCH", data: { links_enabled: "1" } }),
       ws({ op: "PATCH", data: { links_enabled: 1 }, keepLinks: [] }),
@@ -178,7 +182,7 @@ describe("edge cases", () => {
     expect(linkChanges("u1", op({ op: "PUT", table: "page_link", id: "l1", data: bad }), false)).toEqual({ changes: [{ kind: "createLink", id: "l1", pageId: "p1" }] });
     expect(linkChanges("u1", op({ op: "PUT", table: "page_link", id: "l1", data: { page_id: 5 } }), false)).toEqual({ changes: [{ kind: "createLink", id: "l1", pageId: "" }] });
     expect(linkChanges("u1", op({ op: "DELETE", table: "page_link", id: "l1" }), false)).toEqual({ changes: [{ kind: "revokeLink", id: "l1" }] });
-    expect(workspaceChange(op({ op: "DELETE", table: "workspace", id: "w1" }), false)).toEqual({ kind: "setLinks", workspaceId: "w1", enabled: true });
+    expect(workspaceChanges(op({ op: "DELETE", table: "workspace", id: "w1" }), false)).toEqual([{ kind: "setLinks", workspaceId: "w1", enabled: true }]);
   });
 
   it("makes clearing revoked_at on a live link no change, and revoking a revoked one a change authorize still checks", () => {

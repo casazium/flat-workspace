@@ -1,4 +1,5 @@
 import { notifyAccess } from "@workspace/db";
+import { sameWorkspaceName } from "@workspace/schema/workspace-name";
 import type pg from "pg";
 import { isLive } from "../plans/plans.ts";
 import { refreshGuestRows } from "../upload/guests.ts";
@@ -73,7 +74,7 @@ async function markDeleted(client: Client, workspaceId: string, by: string | nul
 }
 
 /**
- * An owner deletes the workspace, after typing its name (`confirm`, compared after trimming, case and all). `by` must
+ * An owner deletes the workspace, after typing its name (`confirm`, compared as names are stored, case and all). `by` must
  * be one of its owners, checked again under the lock. Returns who was in it.
  */
 export async function deleteWorkspace(pool: pg.Pool, workspaceId: string, by: string, confirm: string): Promise<string[]> {
@@ -89,7 +90,7 @@ export async function deleteWorkspace(pool: pg.Pool, workspaceId: string, by: st
     // The same answer for a workspace that doesn't exist, one already deleted and one you aren't in.
     if (found === undefined || found.role === null) throw new DeletionRefusal(404, "no such workspace");
     if (found.role !== "owner") throw new DeletionRefusal(403, "only owners delete a workspace");
-    if (confirm.trim() !== found.name) throw new DeletionRefusal(400, "type the workspace's name exactly to delete it");
+    if (!sameWorkspaceName(confirm, found.name)) throw new DeletionRefusal(400, `type the workspace's name exactly to delete it: it's called "${found.name}"`);
     return markDeleted(client, workspaceId, by);
   });
 }

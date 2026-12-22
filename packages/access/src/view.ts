@@ -33,6 +33,8 @@ export type World = {
   readonly links: ReadonlyMap<string, Link>;
   /** Workspaces whose owners or admins turned read-only links off. */
   readonly linksOff: ReadonlySet<string>;
+  /** New names given to workspaces since the rows were loaded: nothing about access depends on one. */
+  readonly renamed: ReadonlyMap<string, string>;
 };
 
 export function makeWorld(parts: { pages?: readonly Page[]; shares?: readonly Share[]; members?: readonly Member[]; links?: readonly Link[]; linksOff?: readonly string[] } = {}): World {
@@ -42,6 +44,7 @@ export function makeWorld(parts: { pages?: readonly Page[]; shares?: readonly Sh
     members: parts.members ?? [],
     links: new Map((parts.links ?? []).map((l) => [l.id, l])),
     linksOff: new Set(parts.linksOff ?? []),
+    renamed: new Map(),
   };
 }
 

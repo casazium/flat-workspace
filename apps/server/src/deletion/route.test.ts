@@ -161,7 +161,7 @@ describe("negative", () => {
     const app = appFor({ userId: w.owner, workspaceId: w.ws, role: "owner", signedInMinutesAgo: 0 });
     const wrong = await app.inject(deleteBody(w.name.toUpperCase()));
     expect(wrong.statusCode).toBe(400);
-    expect(wrong.json().message).toBe("type the workspace's name exactly to delete it");
+    expect(wrong.json().message).toBe(`type the workspace's name exactly to delete it: it's called "${w.name}"`);
     expect((await app.inject(deleteBody(""))).statusCode).toBe(400);
     expect((await app.inject(deleteBody(42))).statusCode).toBe(400);
     expect((await app.inject(deleteBody("x".repeat(401)))).statusCode).toBe(400);

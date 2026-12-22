@@ -11,7 +11,7 @@ export type OpKind = "PUT" | "PATCH" | "DELETE";
 /**
  * Members write `page` rows; guests, whose devices hold no page rows, write their own `guest_page` rows (apply.ts).
  * Shares and memberships (M2 PR 8b) are rows too, named `user_id:page_id` and `user_id:workspace_id`. So are
- * read-only links (`page_link`) and the workspace's switch for them (`workspace.links_enabled`), from M2 PR 12a.
+ * read-only links (`page_link`) the workspace's switch for them (`workspace.links_enabled`), from M2 PR 12a, and its name.
  */
 /**
  * A database's tables (M3 PR 2, databases.ts): its properties, formula sources, views, rows' values and the edges
