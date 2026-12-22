@@ -1,6 +1,6 @@
 # UI polish: review and plan
 
-**Status:** agreed, 21 December 2026. Step 1 is built ([decision 0124](../decisions/0124-everyday-steps-that-seemed-broken.md)); the others aren't yet.
+**Status:** agreed, 21 December 2026. Step 1 is built ([decision 0124](../decisions/0124-everyday-steps-that-seemed-broken.md)), and step 2 ([decision 0125](../decisions/0125-writing-formatting-links-empty-page.md)); the others aren't yet.
 
 Three reviews of the whole app were done separately: two by independent AI reviewers (Opus and Fable) and one by the session that built much of it. None saw another's findings until all three were written. They used the running app with a made-up studio's workspace, on a computer and at phone size, in light and dark.
 

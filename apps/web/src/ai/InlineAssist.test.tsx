@@ -164,7 +164,9 @@ describe("negative", () => {
     const editor = editorOf("Some text.");
     const view = setup(editor, { status: { ...ON, available: false, reason: "off" } });
     select(editor, "Some");
-    expect(screen.queryByRole("toolbar")).toBeNull();
+    // Formatting still, but no Ask AI.
+    expect(screen.getByRole("button", { name: "Bold" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Ask AI" })).toBeNull();
     view.rerender(<InlineAssist editor={editor} pageId="p_1" title="Doc" status={ON} online={false} privatePage={false} ask={answering([{ type: "done", stop: "refusal" }]).ask} allowPrivate={async () => {}} />);
     expect((button("Ask AI") as HTMLButtonElement).disabled).toBe(true);
     view.rerender(<InlineAssist editor={editor} pageId="p_1" title="Doc" status={ON} online={true} privatePage={false} ask={answering([{ type: "done", stop: "refusal" }]).ask} allowPrivate={async () => {}} />);
@@ -303,7 +305,8 @@ describe("edge cases", () => {
       setup(editor);
       select(editor, "Some");
       const toolbar = screen.getByRole("toolbar", { name: "Selected text" }) as HTMLElement;
-      expect([toolbar.style.left, toolbar.style.right, toolbar.style.top]).toEqual(["8px", "8px", `${seen - 52}px`]);
+      // 8px above the keyboard, measured from the bottom so a second line grows upwards.
+      expect([toolbar.style.left, toolbar.style.right, toolbar.style.top, toolbar.style.bottom]).toEqual(["8px", "8px", "", "308px"]);
       fireEvent.click(button("Ask AI"));
       const panel = screen.getByRole("region", { name: "Ask AI" });
       expect(panel.className).toBe("ai-panel ai-sheet");

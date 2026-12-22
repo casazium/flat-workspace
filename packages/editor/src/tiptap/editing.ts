@@ -2,6 +2,7 @@ import type { AnyExtension } from "@tiptap/core";
 import { Attachments, fileView, imageView, NO_SOURCE, type AttachmentSource } from "./attachments.ts";
 import { BlockIds } from "./block-ids.ts";
 import { DragHandle } from "./drag.ts";
+import { Writing } from "./format.ts";
 import { EditingKeymap } from "./keymap.ts";
 import { LinkPreviews, type LinkTitle } from "./link-previews.ts";
 import { Mentions, type MentionItem } from "./mentions.ts";
@@ -65,6 +66,7 @@ export function editingExtensions({ refs = new RefStore(), openPage = () => {}, 
     Mentions.configure({ refs, now, onInsert: onMention }),
     EditingKeymap,
     DragHandle,
+    Writing,
     MarkdownShortcuts,
     ...(partial === false ? [BlockViews, WorkspaceRefs.configure(refOptions)] : []),
     BlockIds,
