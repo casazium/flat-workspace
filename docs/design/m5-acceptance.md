@@ -12,15 +12,15 @@ Each acceptance item from [the M5 plan](m5-comments.md), with the tests that sho
 
 ## An inbox
 
-- `apps/web/e2e/inbox.spec.ts:26` a mention in a page reaches its person, opens at its block, and reads as read on their other device; `:63` a comment's mention and a reply open their thread.
+- `apps/web/e2e/inbox.spec.ts:29` a mention in a page reaches its person, opens at its block, and reads as read on their other device; `:66` a comment's mention and a reply open their thread.
 - **Who is told:** `packages/notify/src/index.test.ts:60` for any event: each person once, never the actor, only people who can read the page.
-- **Mentions are derived by the server, not taken from a claim:** `apps/sync/src/mentions.test.ts:106` the page service finds them in the page; `:207` and names who sent them, whatever the client says.
-- **Losing access takes notifications away:** `apps/web/e2e/inbox.spec.ts:170` a share stopped; `packages/db/src/notifications.test.ts:158` agrees with `packages/access` about every person and page.
-- **Mentioning someone who can't see the page:** `inbox.spec.ts:150` they aren't told, the author is, and can share it.
+- **Mentions are derived by the server, not taken from a claim:** `apps/sync/src/mentions.test.ts:138` the page service finds them in the page; `:299` and names who sent them, whatever the client says.
+- **Losing access takes notifications away:** `apps/web/e2e/inbox.spec.ts:174` a share stopped; `packages/db/src/notifications.test.ts:158` agrees with `packages/access` about every person and page.
+- **Mentioning someone who can't see the page:** `inbox.spec.ts:154` they aren't told, the author is, and can share it.
 
 ## Email for mentions and replies
 
-- `apps/web/e2e/inbox.spec.ts:101` what goes unread is emailed once; its link opens the thread; unsubscribing stops the next.
+- `apps/web/e2e/inbox.spec.ts:105` what goes unread is emailed once; its link opens the thread; unsubscribing stops the next.
 - `apps/server/src/notification-mail.test.ts:155` nothing for what was read first; `:166` nor about a page lost before sending; `:289` one email when two servers look at once; `:222` a failed one is tried again and sent once.
 - **Text people wrote stays text:** `packages/notify/src/email.test.ts:47` markup is shown, never used; `:55` and adds no header or link.
 - **Unsubscribing:** `apps/server/src/unsubscribe.test.ts:31` one click from a mail app; `:53` opening the link alone changes nothing; `:58` a forged link is refused.

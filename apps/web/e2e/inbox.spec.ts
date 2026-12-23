@@ -187,4 +187,28 @@ test.describe("edge cases", () => {
     await expect(inboxLink(gus.page)).toHaveText("Inbox");
     expect(await notified(planId)).toEqual([]);
   });
+
+  test("a mention's text in the inbox keeps up with the sentence as it's finished, and moves with it to a new line", async ({ browser }) => {
+    const { owner, gus, planId } = await ownerAndGuest(browser);
+    const dialog = await shareWithGus(owner.page, "view");
+    await dialog.getByRole("button", { name: "Done" }).click();
+    await editor(owner.page).click();
+    await mention(owner.page, "Over to you", "Gus");
+    await openInbox(gus.page);
+    const item = inbox(gus.page).getByRole("listitem");
+    await expect(item).toContainText("Over to you @Gus", { timeout: 30_000 });
+    // Told already, with the sentence half written.
+    await type(owner.page, "please");
+    await expect(item).toContainText("Over to you @Gus please", { timeout: 30_000 });
+    // To the start of the line, the page's only one: WebKit on a Mac doesn't go there with Home.
+    for (let i = 0; i < 30; i++) await owner.page.keyboard.press("ArrowLeft");
+    await owner.page.keyboard.press("Enter");
+    await type(owner.page, "Well then: ");
+    await expect(item).toContainText("Well then: Over to you @Gus please", { timeout: 30_000 });
+    await expect(inboxLink(gus.page)).toHaveText("Inbox1 unread");
+    expect(await notified(planId)).toHaveLength(1);
+    await item.getByText("Well then").click();
+    await expect(editor(gus.page).locator("p", { hasText: "Well then" })).toBeInViewport({ timeout: 30_000 });
+    await expect(inboxLink(gus.page)).toHaveText("Inbox");
+  });
 });
