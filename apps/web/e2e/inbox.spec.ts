@@ -200,7 +200,8 @@ test.describe("edge cases", () => {
     // Told already, with the sentence half written.
     await type(owner.page, "please");
     await expect(item).toContainText("Over to you @Gus please", { timeout: 30_000 });
-    await owner.page.keyboard.press("Home");
+    // To the start of the line, the page's only one: WebKit on a Mac doesn't go there with Home.
+    for (let i = 0; i < 30; i++) await owner.page.keyboard.press("ArrowLeft");
     await owner.page.keyboard.press("Enter");
     await type(owner.page, "Well then: ");
     await expect(item).toContainText("Well then: Over to you @Gus please", { timeout: 30_000 });

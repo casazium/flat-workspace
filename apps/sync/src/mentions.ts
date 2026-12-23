@@ -279,8 +279,9 @@ async function follow(db: pg.PoolClient, pageId: string, { seen, before, gone, a
     const strayed: Unread[] = [];
     for (const n of read) {
       const same = standing(n);
-      if (same === undefined) strayed.push(n);
-      else stands(same);
+      if (same !== undefined) stands(same);
+      // Its line may only have been edited since it was read, and then the same words elsewhere are someone's new ones.
+      else if ((at.get(spotOfRow(n))?.length ?? 0) < was.get(spotOfRow(n))!.length) strayed.push(n);
     }
     const saying = new Map<string, Mention[]>();
     for (const id of new Set([...lost, ...strayed].map((n) => n.user_id))) {

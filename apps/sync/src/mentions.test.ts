@@ -1001,6 +1001,22 @@ describe("edge cases", () => {
     expect(await waiting(page)).toEqual(["ben b_1: @Ben one"]);
   });
 
+  it("tells of a new mention that opens with the words of one already read, whose line has since been finished", async () => {
+    const { page, ann, ben, gus } = await place();
+    const epoch = await acquire(pool, page);
+    const doc = new Y.Doc();
+    put(doc, block("b_1", user(ben)));
+    await look(page, epoch, doc, ann);
+    await readAll(page);
+    write(doc, 0, " please check the budget");
+    await look(page, epoch, doc, ann);
+    put(doc, block("b_2", user(ben)));
+    expect(await look(page, epoch, doc, gus)).toEqual({ told: 1 });
+    write(doc, 1, " the client called");
+    await look(page, epoch, doc, gus);
+    expect(await from(page)).toEqual(["gus b_2: @Ben the client called"]);
+  });
+
   it("tells of one more mention when items have moved along and none has gone", async () => {
     const { page, ann, ben } = await place();
     const epoch = await acquire(pool, page);
