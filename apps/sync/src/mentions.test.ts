@@ -8,7 +8,7 @@ import * as Y from "yjs";
 import { memberAccess } from "./access.ts";
 import { PageSocket } from "./client.ts";
 import { memberRow, pageRow, sleep, token, until } from "./harness.ts";
-import { mentionsIn, recordMentions, type Mention } from "./mentions.ts";
+import { LOCK_WAIT_MS, mentionsIn, recordMentions, type Mention } from "./mentions.ts";
 import { startPageServer, type PageServer, type ServerOptions } from "./server.ts";
 import { acquire, append, createBody, Fenced, load } from "./store.ts";
 
@@ -91,6 +91,9 @@ function editing(doc: Y.Doc) {
     updateYFragment(doc, body, schema.node("doc", null, nodes) as PMNode, meta);
   };
 }
+/** Looks at a document several people wrote, each under a Yjs client of their own. */
+const lookBy = (page: string, epoch: number, doc: Y.Doc, by: Record<number, string>) => recordMentions(pool, page, epoch, inDoc(doc), (client) => by[client] ?? null);
+const from = async (page: string) => (await notes(page)).filter((x) => !x.read).map((x) => `${x.actor_id?.split("_")[0]} ${x.block_id}: ${x.excerpt}`).sort();
 /** Runs `task` while someone else holds a workspace's access lock, which every look that takes a lock waits for. */
 async function whileLocked<T>(ws: string, task: () => Promise<T>): Promise<T> {
   const client = await pool.connect();
@@ -422,6 +425,35 @@ describe("negative", () => {
     expect(await notes(page)).toEqual([]);
   });
 
+  it("never points one person's notification at another's mention", async () => {
+    const { page, ann, ben, gus } = await place();
+    await share(page, gus);
+    const epoch = await acquire(pool, page);
+    const doc = new Y.Doc();
+    put(doc, block("b_1", "one ", user(ben)), block("b_2", "two ", user(gus)), block("b_3", "three ", user(ben)));
+    await look(page, epoch, doc, ann);
+    await pool.query("UPDATE app.notification SET read_at = now() WHERE page_id = $1 AND user_id = $2", [page, gus]);
+    // Ben's first goes while Gus's is only moved.
+    doc.transact(() => {
+      doc.getXmlFragment(BODY).delete(0, 2);
+      put(doc, block("c_2", "two ", user(gus)));
+    });
+    expect(await look(page, epoch, doc, ann)).toEqual({ told: 0 });
+    expect((await waiting(page)).sort()).toEqual(["ben b_1: ", "ben b_3: three @Ben"]);
+  });
+
+  it("no longer names someone who has left the workspace, once the page is next looked at", async () => {
+    const { page, ann, ben, gus } = await place();
+    const epoch = await acquire(pool, page);
+    const doc = new Y.Doc();
+    put(doc, block("b_1", user(gus), " ", user(ben)));
+    await look(page, epoch, doc, ann);
+    expect(await waiting(page)).toEqual(["ben b_1: @Gus @Ben"]);
+    await pool.query("UPDATE app.workspace_member SET removed_at = now() WHERE user_id = $1", [gus]);
+    await look(page, epoch, doc, ann);
+    expect(await waiting(page)).toEqual(["ben b_1: @someone @Ben"]);
+  });
+
   it("leaves a comment's notification on the same page alone", async () => {
     const { page, ann, ben } = await place();
     const epoch = await acquire(pool, page);
@@ -465,7 +497,7 @@ describe("edge cases", () => {
     expect(await recorded(page)).toHaveLength(2);
   });
 
-  it("takes back an unread notification when its mention goes, though another mention stays, but not a read one", async () => {
+  it("quotes nothing once a mention goes while another stays, and takes back unread ones with the last, but not a read one", async () => {
     const { page, ann, ben } = await place();
     const epoch = await acquire(pool, page);
     const doc = new Y.Doc();
@@ -474,8 +506,8 @@ describe("edge cases", () => {
     await look(page, epoch, doc, ann);
     body.delete(0, 1);
     await look(page, epoch, doc, ann);
-    expect(await waiting(page)).toEqual(["ben b_2: @Ben"]);
-    await readAll(page);
+    expect(await waiting(page)).toEqual(["ben b_1: ", "ben b_2: @Ben"]);
+    await pool.query("UPDATE app.notification SET read_at = now() WHERE page_id = $1 AND block_id = 'b_2'", [page]);
     body.delete(0, 1);
     await look(page, epoch, doc, ann);
     expect((await notes(page)).map((x) => [x.block_id, x.read])).toEqual([["b_2", true]]);
@@ -634,24 +666,181 @@ describe("edge cases", () => {
     expect(await whileLocked(ws, () => look(page, epoch, doc, ann))).toEqual({ told: 0 });
   });
 
-  it("passes over one being marked read as it looks", async () => {
-    const { page, ann, ben, gus } = await place();
-    await share(page, gus);
+  it("gives way to someone holding a notification, storing nothing, and brings it up to date at the next look", async () => {
+    const { page, ann, ben } = await place();
     const epoch = await acquire(pool, page);
     const doc = new Y.Doc();
-    put(doc, block("b_1", "a ", user(ben), user(gus)));
+    put(doc, block("b_1", "secret ", user(ben)), block("b_2", "b ", user(ben)));
     await look(page, epoch, doc, ann);
-    write(doc, 0, " more");
+    doc.getXmlFragment(BODY).delete(0, 1);
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      await client.query("UPDATE app.notification SET read_at = now() WHERE page_id = $1 AND user_id = $2", [page, ben]);
-      await look(page, epoch, doc, ann);
+      await client.query("UPDATE app.notification SET created_at = created_at WHERE page_id = $1", [page]);
+      const at = performance.now();
+      await expect(look(page, epoch, doc, ann)).rejects.toThrow("lock timeout");
+      // Before Postgres would look for a deadlock, a second in, and might choose the other to fail.
+      expect(performance.now() - at).toBeLessThan(1_000);
+      expect(LOCK_WAIT_MS).toBeLessThan(1_000);
+      expect(await recorded(page)).toHaveLength(2);
       await client.query("COMMIT");
     } finally {
       client.release();
     }
-    expect((await notes(page)).map((x) => [x.user_id, x.excerpt, x.read]).sort()).toEqual([[ben, "a @Ben@Gus", true], [gus, "a @Ben@Gus more", false]]);
+    await look(page, epoch, doc, ann);
+    expect((await waiting(page)).sort()).toEqual(["ben b_1: ", "ben b_2: b @Ben"]);
+  });
+
+  it("keeps each person's words theirs when lines by two people are written again together, in either order", async () => {
+    const { page, ann, ben, gus } = await place();
+    const epoch = await acquire(pool, page);
+    const doc = new Y.Doc();
+    const by = { 1: ann, 2: gus };
+    doc.clientID = 1;
+    put(doc, block("b_2", "ann's ", user(ben)));
+    await lookBy(page, epoch, doc, by);
+    doc.clientID = 2;
+    doc.getXmlFragment(BODY).insert(0, [block("b_1", "gus's ", user(ben))]);
+    await lookBy(page, epoch, doc, by);
+    expect(await from(page)).toEqual(["ann b_2: ann's @Ben", "gus b_1: gus's @Ben"]);
+    // Gus copies both elsewhere, and someone new is mentioned above them in the same look.
+    doc.transact(() => {
+      doc.getXmlFragment(BODY).delete(0, 2);
+      put(doc, block("c_0", "new ", user(ben)), block("c_1", "gus's ", user(ben)), block("c_2", "ann's ", user(ben)));
+    });
+    expect(await lookBy(page, epoch, doc, by)).toEqual({ told: 1 });
+    expect(await from(page)).toEqual(["ann c_2: ann's @Ben", "gus c_0: new @Ben", "gus c_1: gus's @Ben"]);
+  });
+
+  it("doesn't jump to a mention already read when its own goes, however the editor reuses the blocks", async () => {
+    for (const after of ["dragged", "edited"] as const) {
+      const { page, ann, ben } = await place();
+      const epoch = await acquire(pool, page);
+      const doc = new Y.Doc();
+      const say = editing(doc);
+      say(["b_1", "one ", user(ben)], ["b_2", "two ", user(ben)], ["b_3", "three"]);
+      await look(page, epoch, doc, ann);
+      await pool.query("UPDATE app.notification SET read_at = now() WHERE page_id = $1 AND block_id = 'b_2'", [page]);
+      if (after === "dragged") say(["b_3", "three"], ["b_2", "two ", user(ben)]);
+      else say(["b_2", "two! ", user(ben)], ["b_3", "three!"]);
+      expect(await look(page, epoch, doc, ann)).toEqual({ told: 0 });
+      expect(await waiting(page)).toEqual(["ben b_1: "]);
+    }
+  });
+
+  it("goes with its own mention when its paragraph is split and someone else mentions them where it was", async () => {
+    const { page, ann, ben, gus } = await place();
+    const epoch = await acquire(pool, page);
+    const doc = new Y.Doc();
+    const by = { 1: ann, 2: gus };
+    const say = editing(doc);
+    doc.clientID = 1;
+    say(["b_1", "Hi team ", user(ben), " please review"]);
+    await lookBy(page, epoch, doc, by);
+    say(["b_1", "Hi team "], ["b_2", user(ben), " please review"]);
+    doc.clientID = 2;
+    say(["b_1", "Hi team cc ", user(ben)], ["b_2", user(ben), " please review"]);
+    expect(await lookBy(page, epoch, doc, by)).toEqual({ told: 1 });
+    expect(await from(page)).toEqual(["ann b_2: @Ben please review", "gus b_1: Hi team cc @Ben"]);
+  });
+
+  it("goes with its own item, not with another mention written again above it", async () => {
+    const { page, ann, ben } = await place();
+    const epoch = await acquire(pool, page);
+    const doc = new Y.Doc();
+    put(doc, block("b_1", "one ", user(ben)), block("b_2", "two ", user(ben)));
+    await look(page, epoch, doc, ann);
+    await pool.query("UPDATE app.notification SET read_at = now() WHERE page_id = $1 AND block_id = 'b_2'", [page]);
+    doc.transact(() => {
+      const body = doc.getXmlFragment(BODY);
+      body.delete(1, 1);
+      body.insert(0, [block("c_2", "two ", user(ben))]);
+      (body.get(1) as Y.XmlElement).setAttribute("id", "c_1");
+    });
+    expect(await look(page, epoch, doc, ann)).toEqual({ told: 0 });
+    expect(await waiting(page)).toEqual(["ben c_1: one @Ben"]);
+  });
+
+  it("tells nobody twice of a line that goes and comes back, whoever brings it back, and quotes nothing between", async () => {
+    for (const who of ["ann", "ben", null] as const) {
+      const p = await place();
+      const { page, ws, ann } = p;
+      const epoch = await acquire(pool, page);
+      const doc = new Y.Doc();
+      put(doc, block("b_1", "one ", user(p.ben)), block("b_2", "two ", user(p.ben)));
+      await look(page, epoch, doc, ann);
+      const made = async () => (await pool.query("SELECT id, told_at FROM app.notification WHERE page_id = $1 ORDER BY id", [page])).rows;
+      const before = await made();
+      doc.getXmlFragment(BODY).delete(0, 1);
+      await look(page, epoch, doc, ann);
+      expect((await waiting(page)).sort()).toEqual(["ben b_1: ", "ben b_2: two @Ben"]);
+      expect(await whileLocked(ws, () => look(page, epoch, doc, ann))).toEqual({ told: 0 });
+      put(doc, block("b_1", "one ", user(p.ben)));
+      expect(await look(page, epoch, doc, who === null ? null : p[who])).toEqual({ told: 0 });
+      expect((await waiting(page)).sort()).toEqual(["ben b_1: one @Ben", "ben b_2: two @Ben"]);
+      expect(await made()).toEqual(before);
+    }
+  });
+
+  it("makes way for someone else's mention in the block its own went from", async () => {
+    const { page, ann, ben, gus } = await place();
+    const epoch = await acquire(pool, page);
+    const doc = new Y.Doc();
+    put(doc, block("b_1", "one ", user(ben)), block("b_2", "two ", user(ben)));
+    await look(page, epoch, doc, ann);
+    doc.getXmlFragment(BODY).delete(0, 1);
+    await look(page, epoch, doc, ann);
+    put(doc, block("b_1", "gus's ", user(ben)));
+    expect(await look(page, epoch, doc, gus)).toEqual({ told: 1 });
+    expect(await from(page)).toEqual(["ann b_2: two @Ben", "gus b_1: gus's @Ben"]);
+  });
+
+  it("says what the page said when it was read, though the line goes while it waits", async () => {
+    const { page, ws, ann, ben } = await place();
+    const epoch = await acquire(pool, page);
+    const doc = new Y.Doc();
+    put(doc, block("b_1", "hello ", user(ben)));
+    await look(page, epoch, doc, ann);
+    write(doc, 0, " there");
+    let looking: Promise<unknown> = Promise.resolve();
+    await whileLocked(ws, async () => {
+      looking = look(page, epoch, doc, ann);
+      await sleep(50);
+      doc.getXmlFragment(BODY).delete(0, 1);
+    });
+    await looking;
+    expect(await waiting(page)).toEqual(["ben b_1: hello @Ben there"]);
+  });
+
+  it("credits a mention switched off and on again to whoever switched it", async () => {
+    const { page, ann, ben, gus } = await place();
+    const epoch = await acquire(pool, page);
+    const doc = new Y.Doc();
+    const by = { 1: ann, 2: gus };
+    doc.clientID = 1;
+    put(doc, block("b_1", "one ", user(ben)));
+    await lookBy(page, epoch, doc, by);
+    const m = (doc.getXmlFragment(BODY).get(0) as Y.XmlElement).get(1) as Y.XmlElement;
+    doc.clientID = 2;
+    m.setAttribute("kind", "page");
+    await lookBy(page, epoch, doc, by);
+    expect(await notes(page)).toEqual([]);
+    m.setAttribute("kind", "user");
+    await lookBy(page, epoch, doc, by);
+    expect(await from(page)).toEqual(["gus b_1: one @Ben"]);
+  });
+
+  it("looks quickly at one paragraph that mentions someone 5,000 times", async () => {
+    const { page, ws, ann, ben } = await place();
+    const epoch = await acquire(pool, page);
+    const doc = new Y.Doc();
+    put(doc, block("b_1", ...Array.from({ length: 5_000 }, () => user(ben))));
+    await look(page, epoch, doc, ann);
+    const at = performance.now();
+    expect(await whileLocked(ws, () => look(page, epoch, doc, ann))).toEqual({ told: 0 });
+    const took = performance.now() - at;
+    console.log(`5,000 mentions in one paragraph: ${took.toFixed(1)} ms unchanged`);
+    expect(took).toBeLessThan(500);
   });
 
   it("tells of a new mention in the same look that brings an older one's text up to date", async () => {
