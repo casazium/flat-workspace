@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { AiError } from "./errors.ts";
-import { inlineTurn, SYSTEM_PROMPT } from "./prompts.ts";
+import { chatTurn, inlineTurn, SYSTEM_PROMPT, WRITTEN_CALL_TURN } from "./prompts.ts";
 import { chunks, scriptedProvider, standinProvider } from "./standin.ts";
 import type { StreamEvent, StreamRequest } from "./types.ts";
 
@@ -33,6 +33,18 @@ describe("positive", () => {
     expect(text(events)).toBe("HELLO WORLD");
     expect(events.filter((e) => e.type === "text").length).toBeGreaterThan(1);
     expect(events.at(-1)).toMatchObject({ type: "done", stop: "end", usage: [{ model: "claude-opus-5-5" }] });
+  });
+
+  it("chat's markers for a new title: proposed, written as text until told, or written every time", async () => {
+    const chat = (words: string, ...after: StreamRequest["turns"]) =>
+      run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn("Earlier", null), { role: "assistant", text: "EARLIER" }, chatTurn(words, "p_1"), ...after] }));
+    const proposed = { type: "tools", calls: [{ id: "call_0_rename_page", name: "rename_page", input: { pageId: "p_1", title: "Named by the stand-in" } }], turn: expect.anything() };
+    const last = (r: { events: StreamEvent[] }) => r.events.at(-1);
+    expect((await chat("[[rename]]")).events[0]).toEqual(proposed);
+    expect(last(await chat("[[written]]"))).toMatchObject({ type: "done", stop: "written" });
+    const told = [{ role: "assistant", text: "x" }, WRITTEN_CALL_TURN] as const;
+    expect((await chat("[[written]]", ...told)).events[0]).toEqual(proposed);
+    expect(last(await chat("[[stubborn]]", ...told))).toMatchObject({ type: "done", stop: "written" });
   });
 
   it("a script runs as written", async () => {

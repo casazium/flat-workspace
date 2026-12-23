@@ -5,7 +5,7 @@ import { inviteFrom, query, titledPage } from "./sharing.ts";
 /**
  * Chat (M6 PR 2c; docs/design/m6-ai-mcp.md, "Chat"), against the stand-in provider (AI_STANDIN=on in stack.ts). The
  * person's message decides what the stand-in does: [[read]] reads the open page, [[append]] and [[replace]] propose a
- * change to it, [[busy]] is rate limited. Proposals change nothing until Apply, which writes as the person, and syncs.
+ * change to it, [[rename]] a new title, [[written]] and [[stubborn]] write a call as text, [[busy]] is rate limited. Proposals change nothing until Apply, which writes as the person, and syncs.
  */
 /** The panel: beside the page, or on a phone a sheet over it (a dialog). */
 const chat = (page: Page) => page.getByRole(phone() ? "dialog" : "complementary", { name: "Chat" });
@@ -67,9 +67,36 @@ test.describe("positive", () => {
     await expect(editor(owner.page)).toContainText("Added by the stand-in.", { timeout: 30_000 });
     await expect(editor(mel.page)).toContainText("Added by the stand-in.", { timeout: 30_000 });
   });
+
+  test("a new title is proposed, changes nothing before Apply, and then is the page's, though the model first wrote its call as text", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    await say(owner.page, "Change the title [[written]]");
+    const proposal = chat(owner.page).getByRole("region", { name: "Proposed: Rename “Plan” to “Named by the stand-in”" });
+    await expect(proposal).toBeVisible({ timeout: 30_000 });
+    await expect(chat(owner.page)).not.toContainText("rename_page");
+    await expect(owner.page.getByLabel("Page title")).toHaveValue("Plan");
+    await proposal.getByRole("button", { name: "Apply" }).click();
+    await expect(proposal).toContainText("Applied.");
+    await expect(owner.page.getByLabel("Page title")).toHaveValue("Named by the stand-in", { timeout: 30_000 });
+  });
 });
 
 test.describe("negative", () => {
+  test("a model that keeps writing its calls as text ends the answer, saying nothing was changed", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    await say(owner.page, "Change the title [[stubborn]]");
+    await expect(chat(owner.page).getByRole("alert")).toContainText("so nothing was changed", { timeout: 30_000 });
+    await expect(chat(owner.page)).not.toContainText("rename_page");
+    // An answer in words says so too.
+    await say(owner.page, "go ahead");
+    await expect(chat(owner.page)).toContainText("This answer didn't propose or make any changes.", { timeout: 30_000 });
+    await expect(owner.page.getByLabel("Page title")).toHaveValue("Plan");
+  });
+
   test("with AI switched off, members have no Chat", async ({ browser }) => {
     const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");

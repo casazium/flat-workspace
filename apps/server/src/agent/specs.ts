@@ -3,7 +3,7 @@ import type { ToolSpec } from "@workspace/ai";
 /**
  * The tools as a model reads them (docs/design/m6-ai-mcp.md, "One layer of tools, two front doors"; decision 0082):
  * fixed text and schemas, the same bytes on every request, so the prompt cache holds and the model's thinking stays
- * its own between rounds. Chat offers the readers and five writers; each writer's call becomes a proposal the person
+ * its own between rounds. Chat offers the readers and six writers; each writer's call becomes a proposal the person
  * applies or not (apps/server/src/ai/chat.ts). Moving and trashing are not offered in chat (question 6).
  */
 
@@ -56,6 +56,11 @@ export const WRITE_TOOLS: readonly ToolSpec[] = [
       "title",
       "markdown",
     ]),
+  },
+  {
+    name: "rename_page",
+    description: "Proposes a new title for a page or a database. The title is not part of the page's text. For a database's row use update_row.",
+    schema: object({ pageId: id("The page or database."), title: { ...title, minLength: 1 } }, ["pageId", "title"]),
   },
   {
     name: "append_to_page",

@@ -51,24 +51,60 @@ export function messagesOf(turn: Turn): OpenAI.Chat.Completions.ChatCompletionMe
   ];
 }
 
+/** Where a call written as text may begin: a brace, a code fence or a call's marker. */
+const MAY_CALL = /\{|```|<\|?tool_call|\[TOOL_CALLS\]|<function=|<\|python_tag/i;
+
+/** The most of an answer's end that could be the start of a marker still arriving. */
+const heldTail = (text: string): number => /(?:`{1,2}|\[[A-Z_]{0,10}|<[|a-z_]{0,11})$/i.exec(text)?.[0].length ?? 0;
+
+/** The keys a call's input goes under, in the forms models write. */
+const INPUT_KEYS = ["arguments", "parameters", "input"];
+
 /**
- * Whether an answer is a tool call written out as text, which some models behind compatible servers do when the
- * server doesn't handle tools. Such calls are refused, never run (docs/design/m6-ai-mcp.md, "Where the model runs").
+ * Whether the text holds a JSON object with an offered tool's name and an input, its keys in any order, whole or cut
+ * short. One pass, a character at a time: an answer can be megabytes of anything, and a pattern that looks back over it
+ * could hold up the server.
+ */
+function holdsCall(text: string, names: ReadonlySet<string>): boolean {
+  const open: Array<{ key: string; named: boolean; input: boolean }> = [];
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "{") open.push({ key: "", named: false, input: false });
+    else if (c === "}") open.pop();
+    const at = open.at(-1);
+    if (c !== '"' || at === undefined) continue;
+    // A string, to its closing quote; JSON's never cross a line, so a stray quote in prose ends there.
+    const from = ++i;
+    while (i < text.length && text[i] !== '"' && text[i] !== "\n") i += text[i] === "\\" ? 2 : 1;
+    const value = text.slice(from, i);
+    if (i >= text.length) return at.named && value !== "" && INPUT_KEYS.some((k) => k.startsWith(value));
+    let next = i + 1;
+    while (next < text.length && /\s/.test(text[next]!)) next++;
+    if (text[next] === ":") {
+      at.key = value;
+      at.input ||= INPUT_KEYS.includes(value);
+      i = next;
+    } else {
+      at.named ||= at.key === "name" && names.has(value);
+      i = next - 1;
+    }
+    if (at.named && at.input) return true;
+  }
+  return false;
+}
+
+/**
+ * Whether an answer holds a tool call written out as text, which some models behind compatible servers do. Such calls
+ * are refused, never run (docs/design/m6-ai-mcp.md, "Where the model runs"; decision 0132).
  */
 export function looksLikeCall(text: string, names: readonly string[]): boolean {
-  // A call's markers open the answer; an answer that only mentions them (about prompt formats, say) is an answer.
+  // A call's marker opening the answer; one that is only mentioned (about prompt formats, say) is part of an answer.
   if (/^\s*(?:<\|?tool_call\|?>|\[TOOL_CALLS\]|<function=|<\|python_tag\|>)/i.test(text)) return true;
-  const trimmed = text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/, "$1");
-  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return false;
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    // Only a call of a tool that was offered: JSON naming anything else (a schema someone asked for) is an answer.
-    const one = (v: unknown) =>
-      typeof v === "object" && v !== null && names.includes((v as { name?: unknown }).name as string) && ("arguments" in v || "parameters" in v);
-    return Array.isArray(parsed) ? parsed.length > 0 && parsed.every(one) : one(parsed);
-  } catch {
-    return false;
-  }
+  // Further on, only a marker with an offered tool's name right after it, or JSON calling one: JSON naming anything
+  // else (a schema someone asked for) is an answer.
+  const offered = new Set(names);
+  for (const m of text.matchAll(/(?:<\|?tool_call\|?>|\[TOOL_CALLS\]|<function=|<\|python_tag\|>)\s{0,20}([\w-]{1,100})/gi)) if (offered.has(m[1]!)) return true;
+  return holdsCall(text, offered);
 }
 
 type Partial = { id: string; name: string; arguments: string };
@@ -112,6 +148,12 @@ export function openAiProvider(options: OpenAiOptions): Provider {
       const partial: Partial[] = [];
       let argued = 0;
       let text = "";
+      // How much of the text has been passed on. With tools offered, what may be a call written as text is held until the
+      // turn ends (`held`; null when no tools are, and nothing waits).
+      let shown = 0;
+      let held = tools.length === 0 ? null : false;
+      // What was held, when the stream breaks off: words the person paid for, unless they are a call.
+      const rest = (): StreamEvent[] => (shown < text.length && !looksLikeCall(text, tools.map((t) => t.name)) ? [{ type: "text", text: text.slice(shown) }] : []);
       const until = deadline(request.signal, options.timeoutMs);
       try {
         const stream = await client.chat.completions.create(
@@ -146,20 +188,43 @@ export function openAiProvider(options: OpenAiOptions): Provider {
           const piece = choice.delta.content;
           if (typeof piece === "string" && piece !== "") {
             text += piece;
-            yield { type: "text", text: piece };
+            const rest = held === true ? "" : text.slice(shown);
+            const from = held === false ? rest.search(MAY_CALL) : -1;
+            if (from !== -1) held = true;
+            const passed = from !== -1 ? rest.slice(0, from) : held === false ? rest.slice(0, rest.length - heldTail(rest)) : rest;
+            if (passed !== "") {
+              shown += passed.length;
+              yield { type: "text", text: passed };
+            }
           }
           if (choice.finish_reason) finish = choice.finish_reason;
         }
       } catch (error) {
+        yield* rest();
         throw fail(error, request.signal);
       }
       // The SDK ends a stream quietly when its signal fires, so a stop or the deadline is told here, not as a break.
-      if (request.signal.aborted) throw new AiError("cancelled", "cancelled");
-      if (until.aborted) throw new AiError("unavailable", `${name} took too long`);
+      if (request.signal.aborted) {
+        // Chat's own time limit comes this way too, and the person is still there to read what was held.
+        yield* rest();
+        throw new AiError("cancelled", "cancelled");
+      }
+      if (until.aborted) {
+        yield* rest();
+        throw new AiError("unavailable", `${name} took too long`);
+      }
       // A stream that ended without saying why didn't finish: the connection went before the end.
-      if (finish === null) throw new AiError("unavailable", `${name} stopped before the end of the answer`);
-      if (tools.length > 0 && looksLikeCall(text, tools.map((t) => t.name))) throw new AiError("invalid", `${name} wrote a tool call as text, which isn't run`);
+      if (finish === null) {
+        yield* rest();
+        throw new AiError("unavailable", `${name} stopped before the end of the answer`);
+      }
       let stop = finishOf(finish);
+      // A call written as text is never run, nor shown. Beside real calls it is only a model telling what it does: they
+      // run, and it is dropped. Alone, it ends the turn, whose usage is known, rather than failing it.
+      const written = tools.length > 0 && looksLikeCall(text, tools.map((t) => t.name));
+      if (written && partial.length === 0 && stop !== "refusal") return yield { type: "done", stop: "written", usage: usage === null ? null : [usage] };
+      if (written) text = text.slice(0, shown);
+      yield* rest();
       // A turn cut off at the reply limit, or declined, may hold a call cut short: none is run.
       const finished = stop === "end" || stop === "tools";
       // Array.from, so a call missing from the middle (index 2 without 1) is seen, not skipped as a hole.

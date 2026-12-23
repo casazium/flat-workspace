@@ -115,7 +115,8 @@ export function withLinks(text: string, pageHref: (pageId: string) => string, op
 /** What a proposal does, in a line. */
 export function proposalTitle(p: ChatProposal): string {
   const v = p.preview;
-  if (p.tool === "edit_page" && "page" in v) return v.removed === null ? `Add to “${v.page.title || "Untitled"}”` : `Change “${v.page.title || "Untitled"}”`;
+  if (p.tool === "edit_page" && "removed" in v) return v.removed === null ? `Add to “${v.page.title || "Untitled"}”` : `Change “${v.page.title || "Untitled"}”`;
+  if (p.tool === "rename_page" && "page" in v && "title" in v) return `Rename “${v.page.title || "Untitled"}” to “${v.title}”`;
   if (p.tool === "create_page" && "parent" in v) {
     const where = v.parent !== null ? ` in “${v.parent.title || "Untitled"}”` : v.private ? " in your Private pages" : " at the top of the workspace";
     return `New page “${v.title || "Untitled"}”${where}`;
@@ -323,6 +324,8 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
               {entry.proposals.map((p) => (
                 <ProposalCard key={p.proposal.id} p={p} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onAgain={() => void send("The page changed before I could apply your change. Read it again and propose the change again.")} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
               ))}
+              {/* Read from what the server sent, not from the model's words, which may claim a change it never proposed. */}
+              {i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 ? <p className="hint">This answer didn't propose or make any changes.</p> : null}
               {entry.problem === null ? null : (
                 <p className="problem" role="alert">
                   {entry.problem}

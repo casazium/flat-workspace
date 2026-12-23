@@ -61,10 +61,11 @@ export type StreamRequest = {
 export type ModelUsage = { readonly model: string; readonly input: number; readonly output: number; readonly cacheRead: number; readonly cacheWrite: number };
 
 /**
- * Why the reply ended: it was finished, it reached the reply limit, every model that ran declined it, or the model
- * called tools and waits for what they came to.
+ * Why the reply ended: it was finished, it reached the reply limit, every model that ran declined it, the model
+ * called tools and waits for what they came to, or it wrote a call of a tool out as text, which is never run
+ * (decision 0132).
  */
-export type StopReason = "end" | "limit" | "refusal" | "tools";
+export type StopReason = "end" | "limit" | "refusal" | "tools" | "written";
 
 export type StreamEvent =
   | { readonly type: "text"; readonly text: string }

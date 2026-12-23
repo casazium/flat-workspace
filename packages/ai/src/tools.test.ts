@@ -192,10 +192,23 @@ describe("negative", () => {
     for (const written of ['{"name": "get_page", "arguments": {"pageId": "p"}}', '<tool_call>{"name":"x"}</tool_call>', "[TOOL_CALLS] get_page", '```json\n[{"name":"get_page","parameters":{}}]\n```', "<function=get_page>{}</function>"]) {
       expect(looksLikeCall(written, ["get_page", "search"])).toBe(true);
       const { fetch } = fakeFetch([sse([chunk({ content: written }, "stop"), done])]);
-      const error = await failure(endpoint(fetch).stream(request({ model: "local" })));
-      expect(error).toMatchObject({ code: "invalid" });
-      expect(error.message).toContain("tool call as text");
+      // Ended as written, with its usage as far as it is known; none of it is passed on, and nothing is run.
+      expect(await collect(endpoint(fetch).stream(request({ model: "local" })))).toEqual([{ type: "done", stop: "written", usage: null }]);
     }
+  });
+
+  it("finds a written call after a sentence, in a wrapper, cut short, and drops one beside a real call, which runs", async () => {
+    const call = '{"name": "get_page", "parameters": {"pageId": "p"}}';
+    for (const written of [`I'll read it. ${call}`, `Sure.\n\n\`\`\`json\n${call}\n\`\`\`\nDone!`, `{"type": "function", "function": ${call}}`, 'On it: {"name":"get_page","arguments":{"pageId":', `{ "name" : "Ada" } then {\n  "name" : "get_page",\n  "arguments" : {} }`, 'I will. {"arguments":{},"name":"get_page"}', 'I will. {"name":"get_page","id":"c1","parameters":{}}', "Sure. <tool_call><function=get_page><parameter=pageId>p", "Sure. <function=get_page>{}", "Sure. [TOOL_CALLS]get_page{}", "Sure. <tool_call>[TOOL_CALLS] get_page", "Sure. <tool_call>get_page\n<arg_key>pageId</arg_key>", 'Sure. <|python_tag|>get_page.call(pageId="p")', 'Sure. {"name":"get_page","arg', 'ok {"name":"get_page","input":{}}', 'Use { "hi\n{"name":"get_page","arguments":{}}', 'Use { "hi\n{"a \\" b": 1, "name":"get_page","arguments":{}}']) {
+      expect(looksLikeCall(written, ["get_page"]), written).toBe(true);
+    }
+    const usage = { prompt_tokens: 10, completion_tokens: 5, prompt_tokens_details: null };
+    const { fetch } = fakeFetch([sse([chunk({ content: "I'll read it. " }), chunk({ content: call, tool_calls: [{ index: 0, id: "c", function: { name: "get_page", arguments: "{}" } }] }, "tool_calls"), [null, { id: "x", object: "chat.completion.chunk", created: 1, model: "local", choices: [], usage }], done])]);
+    expect(await collect(endpoint(fetch).stream(request({ model: "local" })))).toEqual([
+      { type: "text", text: "I'll read it. " },
+      { type: "tools", calls: [{ id: "c", name: "get_page", input: {} }], turn: { role: "assistant", text: "I'll read it. ", calls: [{ id: "c", name: "get_page", input: {} }] } },
+      { type: "done", stop: "tools", usage: [{ model: "local", input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }] },
+    ]);
   });
 
   it("refuses calls whose input isn't JSON, without a name, past the number allowed, or offered no tools", async () => {
@@ -340,10 +353,104 @@ describe("edge cases", () => {
     ]);
   });
 
+  it("holds back what may be a written call, however it is cut, and passes on all of an ordinary answer", async () => {
+    const streamed = async (pieces: string[], over: Partial<StreamRequest> = {}) => {
+      const { fetch } = fakeFetch([sse([...pieces.map((content) => chunk({ content })), chunk({}, "stop"), done])]);
+      const events = await collect(endpoint(fetch).stream(request({ model: "local", ...over })));
+      return { texts: events.flatMap((e) => (e.type === "text" ? [e.text] : [])), stop: (events.at(-1) as { stop: string }).stop };
+    };
+    // One character at a time, no part of the call, its fence or its marker is ever passed on.
+    for (const written of ['```json\n{"name":"get_page","arguments":{}}\n```', '{"name":"get_page","arguments":{}}', '<tool_call>{"name":"get_page","arguments":{}}</tool_call>', '<|python_tag|>{"name":"get_page","parameters":{}}', '[TOOL_CALLS] {"name":"get_page","arguments":{}}']) {
+      const { texts, stop } = await streamed([...`Yes. ${written}`]);
+      expect([texts.join(""), stop], written).toEqual(["Yes. ", "written"]);
+    }
+    // Ordinary answers arrive whole: links as they come, and from a brace on, with the end.
+    expect(await streamed(["See [", "Plan](fw-page:p) ", "a < b and `x`"])).toEqual({ texts: ["See ", "[Plan](fw-page:p) ", "a < b and `x", "`"], stop: "end" });
+    expect(await streamed(["Use {", "x} ", "here"])).toEqual({ texts: ["Use ", "{x} here"], stop: "end" });
+    // With no tools offered, nothing waits.
+    expect(await streamed(["{", "a}"], { tools: [] })).toEqual({ texts: ["{", "a}"], stop: "end" });
+  });
+
+  it("passes on what was held when the stream breaks off, unless it is a call", async () => {
+    for (const [content, passed] of [["Take {a", ["Take ", "{a"]], ['Yes {"name":"get_page","arguments":{', ["Yes "]]] as const) {
+      const { fetch } = fakeFetch([sse([chunk({ content })])]);
+      const events: StreamEvent[] = [];
+      await expect(async () => {
+        for await (const e of endpoint(fetch).stream(request({ model: "local" }))) events.push(e);
+      }).rejects.toMatchObject({ code: "unavailable" });
+      expect(events).toEqual(passed.map((text) => ({ type: "text", text })));
+    }
+  });
+
+  it("passes on what was held when time runs out, the provider's own or the caller's", async () => {
+    for (const own of [true, false]) {
+      const encoder = new TextEncoder();
+      const stalled = (async (_url: unknown, init: RequestInit) =>
+        new Response(
+          new ReadableStream({
+            start(controller) {
+              for (const content of ["Use ", "{x} and more"]) controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk({ content })[1])}\n\n`));
+              init.signal!.addEventListener("abort", () => controller.error(init.signal!.reason));
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        )) as typeof fetch;
+      const provider = openAiProvider({ apiKey: "k", kind: "endpoint", baseURL: "http://localhost:1/v1", fetch: stalled, ...(own ? { timeoutMs: 100 } : {}) });
+      const texts: string[] = [];
+      await expect(async () => {
+        for await (const e of provider.stream(request({ model: "local", ...(own ? {} : { signal: AbortSignal.timeout(100) }) }))) if (e.type === "text") texts.push(e.text);
+      }).rejects.toMatchObject({ code: own ? "unavailable" : "cancelled" });
+      expect(texts).toEqual(["Use ", "{x} and more"]);
+    }
+  });
+
+  it("passes on what was held when the connection drops", async () => {
+    const encoder = new TextEncoder();
+    let sent = false;
+    const dropped = (async () =>
+      new Response(
+        new ReadableStream({
+          pull(controller) {
+            if (sent) return controller.error(new TypeError("terminated"));
+            sent = true;
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify(chunk({ content: "Use {x}" })[1])}\n\n`));
+          },
+        }),
+        { headers: { "content-type": "text/event-stream" } },
+      )) as unknown as typeof fetch;
+    const texts: string[] = [];
+    await expect(async () => {
+      for await (const e of endpoint(dropped).stream(request({ model: "local" }))) if (e.type === "text") texts.push(e.text);
+    }).rejects.toMatchObject({ code: "unavailable" });
+    expect(texts).toEqual(["Use ", "{x}"]);
+  });
+
+  it("reads megabytes of anything without holding up the server", () => {
+    const long = 1_000_000;
+    const began = performance.now();
+    for (const text of [" ".repeat(long), "\n".repeat(long), "{".repeat(long), `{${'"'.repeat(long)}`, `{"${'\\"'.repeat(long)}`, `{${'"name" '.repeat(long / 5)}`, `{"name"${" ".repeat(long)}`, "[TOOL_CALLS] ".repeat(long / 10), "<tool_call>".repeat(long / 10)]) {
+      looksLikeCall(`a${text}b`, ["get_page"]);
+    }
+    // Under a second here; a pattern that looks back takes minutes.
+    expect(performance.now() - began).toBeLessThan(10_000);
+  });
+
+  it("a declined answer is a refusal, though it held a call", async () => {
+    const { fetch } = fakeFetch([sse([chunk({ content: 'No. {"name":"get_page","arguments":{}}' }, "content_filter"), done])]);
+    expect(await collect(endpoint(fetch).stream(request({ model: "local" })))).toEqual([{ type: "text", text: "No. " }, { type: "done", stop: "refusal", usage: null }]);
+  });
+
+  it("says why an answer cut off at its limit or declined ended, and passes on what was held", async () => {
+    for (const [reason, stop] of [["length", "limit"], ["content_filter", "refusal"]] as const) {
+      const { fetch } = fakeFetch([sse([chunk({ content: "Take {a" }, reason), done])]);
+      expect(await collect(endpoint(fetch).stream(request({ model: "local" })))).toEqual([{ type: "text", text: "Take " }, { type: "text", text: "{a" }, { type: "done", stop, usage: null }]);
+    }
+  });
+
   it("calls an ordinary answer an answer: JSON of another shape, or text that only mentions a call", async () => {
     for (const written of ['{"name": "Ada"}', "[]", "[1, 2]", "{not json", "Use get_page to read it.", '"name"']) expect(looksLikeCall(written, ["get_page"])).toBe(false);
     // A schema someone asked for names no tool offered, and an answer about prompt formats only mentions the markers.
-    for (const written of ['{"name":"add_row","parameters":{"type":"object"}}', '```json\n{"name":"add_row","parameters":{}}\n```', "Hermes models wrap calls in <tool_call> tags.", "Mistral uses [TOOL_CALLS] before them."]) {
+    for (const written of ['{"name":"add_row","parameters":{"type":"object"}}', '```json\n{"name":"add_row","parameters":{}}\n```', "Hermes models wrap calls in <tool_call> tags.", "Mistral uses [TOOL_CALLS] before them.", "They write <function=add_row> or [TOOL_CALLS]add_row.", 'The tool {"name":"get_page"} reads a page.', 'Two endpoints:\n{"name":"get_page","method":"GET"}\n{"name":"add_user","parameters":["email"]}', '{"name":"get_page","', '"name":"get_page","arguments":{}', '{"title":"get_page","arguments":{}}']) {
       expect(looksLikeCall(written, ["get_page"])).toBe(false);
     }
     const { fetch } = fakeFetch([sse([chunk({ content: '{"name": "Ada"}' }, "tool_calls"), done])]);

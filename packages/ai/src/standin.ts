@@ -1,4 +1,5 @@
 import { AiError } from "./errors.ts";
+import { WRITTEN_CALL_TURN } from "./prompts.ts";
 import type { ModelUsage, Provider, StopReason, StreamEvent, StreamRequest, ToolCall } from "./types.ts";
 
 /**
@@ -100,10 +101,16 @@ function lastResult(request: StreamRequest): unknown {
  * Chat in the end-to-end suite. The person's message decides: `[[read]]` reads the open page and names it,
  * `[[append]]` reads it and proposes a line at its end, `[[replace]]` reads it and proposes new text for its first
  * block, `[[row]]` proposes a row in the open database, `[[loop]]` searches until the server stops it, and `[[busy]]`,
- * `[[refuse]]`, `[[slow]]` and `[[fail]]` do as they do for inline assist. Anything else is answered in capitals.
+ * `[[refuse]]`, `[[slow]]` and `[[fail]]` do as they do for inline assist. `[[rename]]` proposes a new title for the
+ * open page, `[[written]]` writes that call as text until told to use the tools, and `[[stubborn]]` goes on writing it.
+ * Anything else is answered in capitals.
  */
 function chatScript(request: StreamRequest): Step[] {
-  const { text, rounds } = lastWords(request);
+  const said = lastWords(request);
+  const { rounds } = said;
+  // Told it wrote a call as text: the person's message is the one before.
+  const told = said.text === WRITTEN_CALL_TURN.text;
+  const text = told ? (request.turns.filter((t) => t.role === "user").at(-2)?.text ?? "") : said.text;
   const open = /\(The page I have open: (\S+)\)/.exec(text)?.[1] ?? null;
   const words = text.replace(/\n\n\(The page I have open: \S+\)$/, "").replace(/\[\[\w+\]\]/g, "").trim();
   const usage = (answer: string): ModelUsage[] => [{ model: request.model, input: 300 + Math.ceil(text.length / 4) + rounds * 200, output: Math.ceil(answer.length / 4) + 20, cacheRead: 0, cacheWrite: 0 }];
@@ -121,6 +128,9 @@ function chatScript(request: StreamRequest): Step[] {
   const first = page?.blocks?.[0];
   if (text.includes("[[replace]]") && rounds === 1 && first?.id) return [call("update_page", { pageId: open, from: first.id, to: first.id, hashes: [first.hash], markdown: "Replaced by the stand-in." })];
   if (text.includes("[[row]]") && open !== null && rounds === 0) return [call("create_row", { databaseId: open, title: "Row from the stand-in" })];
+  const rename = { pageId: open, title: "Named by the stand-in" };
+  if (text.includes("[[stubborn]]") || (text.includes("[[written]]") && !told)) return [{ text: `I'll rename it. ${JSON.stringify({ name: "rename_page", parameters: rename })}` }, { stop: "written", usage: usage("") }];
+  if ((text.includes("[[rename]]") || text.includes("[[written]]")) && rounds === 0) return [call("rename_page", rename)];
   if (rounds > 0) return say("I proposed a change: apply it if it looks right.");
   return say(words.toUpperCase(), text.includes("[[slow]]") ? 400 : 20);
 }

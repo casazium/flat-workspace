@@ -18,6 +18,8 @@ import {
   MAX_LIST,
   movePage,
   placeOf,
+  previewRename,
+  renamePage,
   search,
   ToolError,
   trashPage,
@@ -190,6 +192,23 @@ describe("positive", () => {
     expect((await actions(w.ws)).map((a) => a.action)).toEqual(["create_row", "update_row", "trash_row"]);
   });
 
+  it("renames a page and a database, as the person, leaving the text alone, and records it", async () => {
+    const w = await world();
+    const pageId = await made(w, "# Title One", { title: "" });
+    const { dbId } = await database(w);
+    const ben = await w.caller(w.ben);
+    expect(await previewRename(deps, ben, { pageId, title: " Bob's Page " })).toEqual({ page: { id: pageId, title: "" }, title: "Bob's Page" });
+    expect((await getPage(deps, ben, { pageId })).page.title).toBe("");
+    expect(await renamePage(deps, ben, { pageId, title: " Bob's Page ", was: "", idempotencyKey: key() })).toEqual({ pageId });
+    await renamePage(deps, ben, { pageId: dbId, title: "Jobs", idempotencyKey: key() });
+    expect(await getPage(deps, ben, { pageId })).toMatchObject({ page: { title: "Bob's Page" }, markdown: "# Title One" });
+    expect((await getDatabase(deps, ben, { databaseId: dbId })).database.title).toBe("Jobs");
+    expect((await actions(w.ws)).filter((a) => a.action === "rename_page").map((a) => [a.user_id, a.page_id])).toEqual([
+      [w.ben, pageId],
+      [w.ben, dbId],
+    ]);
+  });
+
   it("moves a page under another and trashes one, as the person", async () => {
     const w = await world();
     const [a, b] = [await made(w, "a", { title: "A" }), await made(w, "b", { title: "B" })];
@@ -346,6 +365,32 @@ describe("negative", () => {
     const pageId = await made(w);
     await refused(movePage(deps, ann, { pageId, parentId: rowId, idempotencyKey: key() }), "invalid", /under pages/);
     await refused(trashRow(deps, ann, { rowId: pageId, idempotencyKey: key() }), "not_found", /row/);
+  });
+
+  it("refuses a rename without access or level, of a row, to nothing or the same title, and from a title it no longer has", async () => {
+    const w = await world();
+    const [pageId, theirs] = [await made(w), await made(w, "x", { private: true, title: "Mine" })];
+    const { dbId } = await database(w);
+    const ann = await w.caller(w.ann);
+    const ben = await w.caller(w.ben);
+    const { rowId } = await createRow(deps, ann, { databaseId: dbId, title: "Row", idempotencyKey: key() });
+    await share(w, pageId, w.gus, "view");
+    const both = async (caller: Caller, input: { pageId?: unknown; title?: unknown }, code: ToolError["code"], message?: RegExp) => {
+      await refused(renamePage(deps, caller, { ...input, idempotencyKey: key() }), code, message);
+      await refused(previewRename(deps, caller, input), code, message);
+    };
+    await both(ben, { pageId: theirs, title: "x" }, "not_found", /can't be changed/);
+    await both(await w.caller(w.gus), { pageId, title: "x" }, "not_found", /can't be changed/);
+    await both(await w.caller(w.ann, { privateAllowed: false }), { pageId: theirs, title: "x" }, "not_found");
+    await both(await w.caller(w.ben, { level: "read" }), { pageId, title: "x" }, "level", /only read/);
+    await both(ben, { pageId: rowId, title: "x" }, "invalid", /update_row/);
+    for (const title of ["", "  \t".slice(0, 2), undefined, 7, "a\nb", "x".repeat(1_001)]) await both(ben, { pageId, title }, "invalid", /title/);
+    await refused(previewRename(deps, ben, { pageId, title: "Plan" }), "invalid", /already has that title/);
+    await refused(renamePage(deps, ben, { pageId, title: "x", was: "Older", idempotencyKey: key() }), "changed", /read it again/);
+    await refused(renamePage(deps, ben, { pageId, title: "x" }), "invalid", /key/);
+    expect((await getPage(deps, ann, { pageId })).page.title).toBe("Plan");
+    expect((await getPage(deps, ann, { pageId: theirs })).page.title).toBe("Mine");
+    expect((await actions(w.ws)).filter((a) => a.action === "rename_page")).toEqual([]);
   });
 
   it("an idempotency key used for another change is refused, and nothing is written", async () => {
@@ -509,6 +554,33 @@ describe("edge cases", () => {
     const k3 = key();
     await trashPage(deps, gus, { pageId: shared, idempotencyKey: k3 });
     expect(await trashPage(deps, gus, { pageId: shared, idempotencyKey: k3 })).toEqual({ pageId: shared });
+  });
+
+  it("a rename retried with the same key is answered as the first and not made again, for a guest too; another under it is refused", async () => {
+    const w = await world();
+    const [pageId, shared] = [await made(w), await made(w)];
+    await share(w, shared, w.gus, "edit");
+    for (const [who, id] of [[w.ben, pageId], [w.gus, shared]] as const) {
+      const caller = await w.caller(who);
+      const k = key();
+      const change = { pageId: id, title: "Ünïcødé 😀", was: "Plan", idempotencyKey: k };
+      await renamePage(deps, caller, change);
+      expect(await renamePage(deps, caller, change)).toEqual({ pageId: id });
+      // Someone renames it since: the retry says done, and doesn't put the old change back.
+      await renamePage(deps, await w.caller(w.ann), { pageId: id, title: "Since", idempotencyKey: key() });
+      expect(await renamePage(deps, caller, change)).toEqual({ pageId: id });
+      expect((await getPage(deps, caller, { pageId: id })).page.title).toBe("Since");
+      await refused(renamePage(deps, caller, { ...change, title: "Other", was: "Since" }), "invalid", /another change/);
+    }
+    expect((await actions(w.ws)).filter((a) => a.action === "rename_page")).toHaveLength(4);
+  });
+
+  it("a title of exactly the most a title holds is taken", async () => {
+    const w = await world();
+    const ann = await w.caller(w.ann);
+    const pageId = await made(w);
+    await renamePage(deps, ann, { pageId, title: "x".repeat(1_000), idempotencyKey: key() });
+    expect((await getPage(deps, ann, { pageId })).page.title).toHaveLength(1_000);
   });
 
   it("a page made with a key, then other text under the same key, is refused as another change", async () => {

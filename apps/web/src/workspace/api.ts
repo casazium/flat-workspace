@@ -90,7 +90,7 @@ export type ActivityAction = {
   at: string;
   via: "chat" | "mcp";
   tokenName: string | null;
-  action: "create_page" | "move_page" | "trash_page" | "create_row" | "update_row" | "trash_row";
+  action: "create_page" | "rename_page" | "move_page" | "trash_page" | "create_row" | "update_row" | "trash_row";
   person: { id: string; name: string | null } | null;
   /** Null when the person looking can't see it, or it was deleted for good: `pageMissing` says which. */
   page: { id: string; title: string; trashed: boolean } | null;
@@ -190,10 +190,12 @@ export type InlineLine =
 export type ChatMessage = { role: "user" | "assistant"; text: string };
 export type ChatRequest = { chatId: string; pageId: string | null; messages: ChatMessage[] };
 /** A change chat proposes: the input Apply takes, and what it would do. */
-export type ChatProposal = { id: string; tool: "edit_page" | "create_page" | "create_row" | "update_row"; input: Record<string, unknown>; preview: ProposalPreview };
+export type ChatProposal = { id: string; tool: "edit_page" | "create_page" | "rename_page" | "create_row" | "update_row"; input: Record<string, unknown>; preview: ProposalPreview };
 export type ProposalPreview =
   | { page: { id: string; title: string }; markdown: string; removed: string | null }
   | { parent: { id: string; title: string } | null; private: boolean; title: string; markdown: string }
+  /** A new title for a page; `page.title` is the one it has. */
+  | { page: { id: string; title: string }; title: string }
   | { database: { id: string; title: string }; row: { id: string; title: string } | null; title: string | null; cells: Array<{ propertyId: string; name: string; type: string; value: unknown; shown: string }> };
 export type ChatLine =
   | { type: "text"; text: string }
