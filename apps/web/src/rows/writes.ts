@@ -6,8 +6,10 @@ import { linkTokenHash, newLinkToken } from "../links/token.ts";
  * table with `_metadata` set to `{ opId, createdAt }`, and PowerSync queues it for `POST /api/sync/upload` (upload.ts).
  * The server checks and applies it, then sends the page back; until then the device shows its own change.
  *
- * The server decides who created a page and when it was trashed, so a new page leaves `created_by` empty and a trash
- * stamp is only a marker. A PUT carries only the columns that aren't null, so an empty parent isn't sent.
+ * The server decides who created a page and when it was trashed, so a trash stamp is only a marker, and a new page's
+ * `created_by` is the device's own note, not sent (upload.ts): without it a page that has uploaded, but not come back,
+ * would look like someone else's (decision 0134). A PUT carries only the columns that aren't null, so an empty parent
+ * isn't sent.
  */
 export type WriteTx = {
   execute: (sql: string, params?: unknown[]) => Promise<unknown>;
@@ -21,6 +23,8 @@ export type WriteOptions = {
   /** A new random id with this prefix: `p` for pages, `o` for operations. */
   newId?: (prefix: string) => string;
 };
+/** For writes that make pages: whose they are. */
+export type MakerOptions = WriteOptions & { userId: string };
 
 /** A random id, `prefix_` and 16 base64url characters, the shape apps/server's own ids have. */
 export function randomId(prefix: string, random: (bytes: Uint8Array) => Uint8Array = (b) => crypto.getRandomValues(b)): string {
@@ -102,7 +106,7 @@ async function held(tx: WriteTx, id: string): Promise<Held | undefined> {
   return guest === undefined ? undefined : { table: "guest_page", ...guest };
 }
 
-export function pageWrites(db: WriteDb, { now = Date.now, newId = randomId }: WriteOptions = {}): PageWrites {
+export function pageWrites(db: WriteDb, { userId, now = Date.now, newId = randomId }: MakerOptions): PageWrites {
   const stamp = () => metadata(newId("o"), now());
   // A change to a page the device doesn't hold updates nothing, so nothing is queued.
   const update = (id: string, set: string, values: unknown[]) =>
@@ -132,12 +136,13 @@ export function pageWrites(db: WriteDb, { now = Date.now, newId = randomId }: Wr
         // Trashed siblings keep their keys, as on the server, so a restored page doesn't share one. Top-level pages of
         // both sections share one order, so a page moved between them later keeps a key no other page has.
         const scope: Section = (parentId === null ? undefined : await sectionOf(tx, parentId)) ?? section;
-        await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, title, sort_key, _metadata) VALUES (?, ?, ?, ?, '', ?, ?)", [
+        await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, title, sort_key, created_by, _metadata) VALUES (?, ?, ?, ?, '', ?, ?, ?)", [
           id,
           workspaceId,
           parentId,
           scope,
           await lastKey(tx, "page", workspaceId, parentId),
+          userId,
           stamp(),
         ]);
         return id;

@@ -148,6 +148,8 @@ export const TRASH_PATH = "/trash";
 const WAITING_MS = 3_000;
 /** How long Reload waits for a write it may have caused. */
 export const RELOAD_MS = 3_000;
+/** How long Move waits for the device's rows before saying so. */
+export const MOVE_SLOW_MS = 4_000;
 /** How long a template's copy may take to reach the device before opening it says it isn't there (M1b PR 4). */
 export const ARRIVAL_MS = 30_000;
 const noChanges = () => () => {};
@@ -804,8 +806,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   }, [rows, databaseId]);
 
   // What the open move dialog depends on, read again whenever PowerSync changes the rows.
+  const [subtreeFailed, setSubtreeFailed] = useState(false);
   useEffect(() => {
     setSubtree(null);
+    setSubtreeFailed(false);
     if (rows === null || moving === null) return;
     let live = true;
     const read = () =>
@@ -814,7 +818,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           if (live) setSubtree(found);
         },
         () => {
-          if (live) setError("Can't read the pages inside this one. Reload the page to try again.");
+          if (!live) return;
+          setSubtreeFailed(true);
+          setError("Can't read the pages inside this one. Reload the page to try again.");
         },
       );
     read();
@@ -824,6 +830,16 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       off();
     };
   }, [rows, moving]);
+
+  // The dialog waits for that read. One that doesn't answer mustn't look like a Move that does nothing (decision 0134).
+  const waitingToMove = moving !== null && subtree === null && !subtreeFailed;
+  const [moveSlow, setMoveSlow] = useState(false);
+  useEffect(() => {
+    setMoveSlow(false);
+    if (!waitingToMove) return;
+    const timer = setTimeout(() => setMoveSlow(true), MOVE_SLOW_MS);
+    return () => clearTimeout(timer);
+  }, [waitingToMove, moving]);
 
   const act = (work: () => Promise<void>) => () => {
     setError(null);
@@ -1373,10 +1389,11 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     { label: "Sign out", icon: "leave", apart: true, onSelect: signOut },
   ];
   // Shown where the reader is looking: in the drawer while it's open over the page.
+  const trouble = error ?? (moveSlow ? "Move is still waiting for this device's copy of the workspace. If it doesn't open soon, reload the page." : null);
   const problem =
-    error === null ? null : (
+    trouble === null ? null : (
       <p className="problem" role="alert">
-        {error}
+        {trouble}
       </p>
     );
   return (

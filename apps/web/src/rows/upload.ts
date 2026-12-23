@@ -75,6 +75,12 @@ export function coversAll(opIds: readonly string[], results: unknown): results i
 /** Whether a result means the change is on the server. Anything else, a status this app doesn't know included, is a refusal. */
 export const saved = (r: UploadResult): boolean => r.status === "applied" || (r.status === "duplicate" && r.originalStatus === "applied");
 
+/** What a change sends: all of it but who made a page, which the device notes for itself and the server takes from the session. */
+function sent(c: CrudEntry): Record<string, unknown> {
+  const { created_by: maker, ...rest } = c.opData ?? {};
+  return c.table !== "page" || maker === undefined ? (c.opData ?? {}) : rest;
+}
+
 export function uploader({ origin, installId, userId, fetcher = gatedFetch, signedIn, onSignedOut, record, maxBadAttempts = 3, now = Date.now }: UploaderOptions) {
   // Bad answers for the transaction at the head of the queue; a new head starts again from none.
   let bad = { tx: undefined as number | undefined, tries: 0 };
@@ -101,7 +107,7 @@ export function uploader({ origin, installId, userId, fetcher = gatedFetch, sign
       await record(lost);
       return tx.complete();
     }
-    const body = JSON.stringify({ installId, ops: sendable.map(({ entry: c }) => ({ op: c.op, table: c.table, id: c.id, data: c.opData ?? {}, metadata: c.metadata })) });
+    const body = JSON.stringify({ installId, ops: sendable.map(({ entry: c }) => ({ op: c.op, table: c.table, id: c.id, data: sent(c), metadata: c.metadata })) });
     let response: Response;
     try {
       response = await fetcher(`${origin}/api/sync/upload`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json", [CHANGES_BY]: encodeURIComponent(userId) }, body });

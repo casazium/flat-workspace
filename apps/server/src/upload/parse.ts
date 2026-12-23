@@ -84,10 +84,20 @@ export function canonical(value: unknown): string {
 type Hashed = { op: string; table: string; id: string; data: unknown; keepLinks?: readonly string[]; props?: readonly string[]; baseRev?: number; afterOpId?: string };
 const EXTRA = ["keepLinks", "props", "baseRev", "afterOpId"] as const;
 
+/**
+ * What an operation says, for its hash. A new page's maker is left out: one version of the app sends it and another
+ * doesn't, and the same change may be sent by either (decision 0134).
+ */
+function said(op: Hashed): unknown {
+  if (op.table !== "page" || op.op !== "PUT") return op.data;
+  const { created_by: _maker, ...rest } = op.data as Record<string, unknown>;
+  return rest;
+}
+
 /** Metadata that changes an operation's meaning counts in its hash, and only when present, so M2's hashes are unchanged. */
 export const hashOp = (op: Hashed): string =>
   createHash("sha256")
-    .update(canonical({ op: op.op, table: op.table, id: op.id, data: op.data, ...Object.fromEntries(EXTRA.flatMap((k) => (op[k] === undefined ? [] : [[k, op[k]]]))) }))
+    .update(canonical({ op: op.op, table: op.table, id: op.id, data: said(op), ...Object.fromEntries(EXTRA.flatMap((k) => (op[k] === undefined ? [] : [[k, op[k]]]))) }))
     .digest("hex");
 
 /** At most this many links kept in one removal: more than a person would choose one by one. */

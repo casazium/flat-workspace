@@ -3,7 +3,7 @@ import type { GraphStatus } from "@workspace/formula";
 import type { Unconverted } from "@workspace/schema/cells";
 import { keyAfter } from "@workspace/schema/order";
 import type { GetAll } from "./queries.ts";
-import { lastKey, randomId, sectionOf, type Section, type WriteDb, type WriteOptions, type WriteTx } from "./writes.ts";
+import { lastKey, randomId, sectionOf, type MakerOptions, type Section, type WriteDb, type WriteTx } from "./writes.ts";
 
 /**
  * Databases on the device (M3 PR 3; docs/design/m3-databases.md, "The client"). A database is a page of kind
@@ -369,7 +369,7 @@ export function withOptions(value: unknown, made: ReadonlyMap<string, string>): 
   return value;
 }
 
-export type DatabaseWriteOptions = WriteOptions & {
+export type DatabaseWriteOptions = MakerOptions & {
   /** A new property id: `p_` and at least 22 random characters, the shape the schema requires. */
   newPropertyId?: () => string;
 };
@@ -380,7 +380,7 @@ export const randomPropertyId = (random: (bytes: Uint8Array) => Uint8Array = (b)
 /** The metadata of a cell edit: the properties it changed ride in it, since PowerSync's PATCH carries the whole object. */
 export const cellMetadata = (opId: string, createdAt: number, props: readonly string[]): string => JSON.stringify({ opId, createdAt, props: [...props] });
 
-export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, newPropertyId = randomPropertyId }: DatabaseWriteOptions = {}): DatabaseWrites {
+export function databaseWrites(db: WriteDb, { userId, now = Date.now, newId = randomId, newPropertyId = randomPropertyId }: DatabaseWriteOptions): DatabaseWrites {
   const stamp = () => JSON.stringify({ opId: newId("o"), createdAt: now() });
   const databaseOf = async (tx: WriteTx, id: string) => {
     const [d] = await tx.getAll<{ workspaceId: string; scope: string | null }>(`SELECT workspace_id AS workspaceId, scope FROM ${DATABASE_PAGES} WHERE id = ?`, [id]);
@@ -463,12 +463,13 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
       db.writeTransaction(async (tx) => {
         const id = newId("p");
         const scope: Section = (parentId === null ? undefined : await sectionOf(tx, parentId)) ?? section;
-        await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, kind, title, sort_key, _metadata) VALUES (?, ?, ?, ?, 'database', '', ?, ?)", [
+        await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, kind, title, sort_key, created_by, _metadata) VALUES (?, ?, ?, ?, 'database', '', ?, ?, ?)", [
           id,
           workspaceId,
           parentId,
           scope,
           await lastKey(tx, "page", workspaceId, parentId),
+          userId,
           stamp(),
         ]);
         // After the page, in the same transaction: the upload sends them in this order, and the server writes the page first.
@@ -488,12 +489,13 @@ export function databaseWrites(db: WriteDb, { now = Date.now, newId = randomId, 
       db.writeTransaction(async (tx) => {
         const database = await databaseOf(tx, databaseId);
         const id = newId("p");
-        await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, kind, title, sort_key, _metadata) VALUES (?, ?, ?, ?, 'row', '', ?, ?)", [
+        await tx.execute("INSERT INTO page (id, workspace_id, parent_id, scope, kind, title, sort_key, created_by, _metadata) VALUES (?, ?, ?, ?, 'row', '', ?, ?, ?)", [
           id,
           database.workspaceId,
           databaseId,
           database.scope === "private" ? "private" : "workspace",
           await lastKey(tx, "page", database.workspaceId, databaseId),
+          userId,
           stamp(),
         ]);
         await tx.execute("INSERT INTO row_values (id, database_id, workspace_id, cells, _metadata) VALUES (?, ?, ?, ?, ?)", [id, databaseId, database.workspaceId, JSON.stringify(cells), stamp()]);

@@ -94,6 +94,8 @@ export function target(actor: string, op: Op): { pageId: string; data: Record<st
   const data: Record<string, unknown> = {};
   for (const [column, value] of Object.entries(op.data)) {
     if (op.table === "guest_page" && DERIVED.has(column)) continue;
+    // A new page's own maker, as a device notes it: checked, and otherwise ignored, since the session says who made it.
+    if (op.table === "page" && op.op === "PUT" && column === "created_by" && value === actor) continue;
     if (!PAGE_COLUMNS.has(column)) throw invalid(`column ${column} can't be written`);
     data[column] = value;
   }

@@ -109,7 +109,7 @@ export function browserRows({ origin, token, storage, idb = globalThis.indexedDB
         record: (entries) => recordUnsaved((sql, params) => db.execute(sql, params), entries),
         ...(fetcher === undefined ? {} : { fetcher }),
       });
-      const rows = rowsOf(db, rowsConnector(origin, ownTokens(userId, token, () => onSignedOut(true)), onSignedOut, upload));
+      const rows = rowsOf(db, rowsConnector(origin, ownTokens(userId, token, () => onSignedOut(true)), onSignedOut, upload), userId);
       return {
         ...rows,
         // Clearing empties the tables at once; deleting the file follows when nothing holds it open.

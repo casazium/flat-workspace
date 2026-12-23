@@ -164,8 +164,8 @@ export const SHARES_SQL = `WITH RECURSIVE up(id, parent_id, title, depth) AS (
   ORDER BY near.depth, pr.name IS NULL, pr.name, s.user_id`;
 
 /**
- * A page and every page under it (M2 PR 11c), with who made each (null for M1's pages, and for one made on this device
- * that the server hasn't sent back) and how many shares each has: what moving it into Private depends on. A guest's
+ * A page and every page under it (M2 PR 11c), with who made each (null for M1's pages, and for ones whose maker
+ * deleted their account) and how many shares each has: what moving it into Private depends on. A guest's
  * pages are their own rows (11d), with no creator or shares on the device; where to move them depends only on which
  * pages are under them.
  */

@@ -86,6 +86,30 @@ describe("positive", () => {
   });
 });
 
+describe("positive, a new page's maker (decision 0134)", () => {
+  it("takes a new page that names its own maker, and leaves the maker to the session", () => {
+    const data = { workspace_id: "w1", title: "T", sort_key: "a" };
+    const plain = toChanges("u1", op({ op: "PUT", id: "p9", data }), undefined);
+    expect(plain.map((c) => c.kind)).toEqual(["createPage"]);
+    expect(toChanges("u1", op({ op: "PUT", id: "p9", data: { ...data, created_by: "u1" } }), undefined)).toEqual(plain);
+  });
+});
+
+describe("negative, a new page's maker", () => {
+  it.each(["u2", "", null, 1, ["u1"]])("refuses a new page that says %j made it", (created_by) => {
+    expect(code(() => toChanges("u1", op({ op: "PUT", id: "p9", data: { workspace_id: "w1", sort_key: "a", created_by } }), undefined))).toBe("invalid");
+  });
+});
+
+describe("edge cases, a new page's maker", () => {
+  it("refuses a maker on a change to a page, and on a guest's row, even the writer's own", () => {
+    expect(code(() => toChanges("u1", op({ op: "PATCH", data: { created_by: "u1" } }), page))).toBe("invalid");
+    const guests = (extra: Record<string, unknown>) => () => toChanges("g1", op({ op: "PUT", table: "guest_page", id: "g1:p9", data: { workspace_id: "w1", sort_key: "a", ...extra } }), undefined);
+    expect(guests({})().map((c) => c.kind)).toEqual(["createPage"]);
+    expect(code(guests({ created_by: "g1" }))).toBe("invalid");
+  });
+});
+
 describe("negative", () => {
   it.each([
     ["a column the client may not set", { created_by: "u2" }],
