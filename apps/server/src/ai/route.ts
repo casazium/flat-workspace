@@ -287,7 +287,7 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
   async function check(body: KeyBody): Promise<string[]> {
     if (body.mode !== "endpoint" && body.key === undefined) throw new AiRefusal(400, "input", "enter the key");
     if (body.mode === "endpoint") {
-      if (body.endpointUrl === undefined) throw new AiRefusal(400, "input", "enter the endpoint's address");
+      if (body.endpointUrl === undefined) throw new AiRefusal(400, "input", "enter the service's address");
       try {
         checkEndpoint(body.endpointUrl, endpointRules(config, deps.ownHost));
       } catch (error) {
@@ -295,7 +295,7 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
         throw error;
       }
     }
-    if (body.mode !== "endpoint" && config.keyKey === null && !config.standin) throw new AiRefusal(503, "not-set-up", "this server can't keep workspaces' own keys: AI_KEY_KEY isn't set");
+    if (body.mode !== "endpoint" && config.keyKey === null && !config.standin) throw new AiRefusal(503, "not-set-up", "keys can't be saved here: whoever runs this server hasn't set that up");
     const provider = makeProvider(providerDeps, body.mode, body.key ?? null, body.endpointUrl ?? null);
     try {
       const models = await provider.listModels(AbortSignal.timeout(CHECK_MS));
@@ -303,10 +303,10 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
     } catch (error) {
       const why = error instanceof AiError ? error.code : "unavailable";
       if (why === "key" && body.mode === "endpoint" && body.key === undefined) {
-        throw new AiRefusal(400, "input", config.keyKey === null ? "the endpoint asks for a key, and this server can't keep one: AI_KEY_KEY isn't set" : "the endpoint asks for a key");
+        throw new AiRefusal(400, "input", config.keyKey === null ? "the service asks for a key, and keys can't be saved here: whoever runs this server hasn't set that up" : "the service asks for a key");
       }
       if (why === "key") throw new AiRefusal(400, "input", "the provider refused that key");
-      throw new AiRefusal(400, "input", body.mode === "endpoint" ? (error instanceof Error && error.cause instanceof EndpointRefused ? error.cause.message : "the endpoint didn't answer with its models") : "the provider couldn't be reached to check the key");
+      throw new AiRefusal(400, "input", body.mode === "endpoint" ? (error instanceof Error && error.cause instanceof EndpointRefused ? error.cause.message : "the service didn't answer with its models") : "the provider couldn't be reached to check the key");
     }
   }
 
@@ -322,7 +322,7 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
     const models = await check(body);
     if (!models.includes(body.model!)) throw new AiRefusal(400, "input", models.length === 0 ? "the key can't use any model we support" : "choose one of the models the check found");
     const sealed = body.key === undefined ? null : config.keyKey === null ? null : sealKey(config.keyKey, s.workspaceId, body.key);
-    if (body.key !== undefined && sealed === null) throw new AiRefusal(503, "not-set-up", "this server can't keep workspaces' own keys: AI_KEY_KEY isn't set");
+    if (body.key !== undefined && sealed === null) throw new AiRefusal(503, "not-set-up", "keys can't be saved here: whoever runs this server hasn't set that up");
     await update(s.workspaceId, s.userId, (current) => ({
       ...current,
       mode: body.mode,
@@ -556,10 +556,10 @@ export function refusalFor(reason: "off" | "plan" | "not-set-up" | "key-broken")
     reason === "off"
       ? "AI is off in this workspace"
       : reason === "plan"
-        ? "the Free plan has no managed AI: an admin can set the workspace's own key or endpoint, or change the plan"
+        ? "the Free plan has no managed AI: an admin can set the workspace's own key or AI service, or change the plan"
         : reason === "key-broken"
           ? "the workspace's AI key stopped working: an admin must save a new one"
-          : "AI isn't set up on this server";
+          : "AI isn't available here";
   return new AiRefusal(reason === "not-set-up" ? 503 : 403, reason, words);
 }
 

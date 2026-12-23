@@ -100,6 +100,17 @@ describe("positive", () => {
     go("/p/p_a");
     await waitFor(() => expect(asked()).toBeGreaterThanOrEqual(before + 2));
   });
+
+  it("opens the comments beside the page for the toolbar's Comment, with the box on the chosen words (decision 0131)", async () => {
+    const { connector } = setup(as("member"), "/p/p_a");
+    await editorReady(connector);
+    const toolbar = await screen.findByRole("toolbar", { name: "Selected text" });
+    const beside = document.getElementById("page-sheet")!;
+    expect(beside.hidden).toBe(true);
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Comment" }));
+    expect(await within(beside).findByLabelText("New comment on “Hello”")).toBeTruthy();
+    expect(beside.hidden).toBe(false);
+  });
 });
 
 describe("negative", () => {

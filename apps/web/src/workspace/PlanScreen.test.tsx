@@ -61,10 +61,10 @@ describe("positive", () => {
     expect(within(over).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "5 members is more than Free's 3. Nobody is removed, but nobody else can join as a member until there are fewer, or the plan changes. Guests can still join.",
       "The workspace stores 3 GB, more than Free's 2 GB. Nothing is deleted, but uploads and imports are refused until files are removed or the plan changes.",
-      "Free has no managed AI, so AI has stopped. An admin can set the workspace's own key or endpoint in Settings, under AI, or the plan can change.",
+      "Free has no managed AI, so AI has stopped. An admin can set the workspace's own key or AI service in Settings, under AI, or the plan can change.",
     ]);
     expect(screen.getByText(/is on/).textContent).toBe("Studio is on Free.");
-    expect(await details()).toMatchObject({ Members: "5 of 3 (no seats left)", "Page history": "7 days (365 days kept for now, since the plan changed)", "Managed AI": "Not on this plan: the workspace's own key or endpoint only" });
+    expect(await details()).toMatchObject({ Members: "5 of 3 (no seats left)", "Page history": "7 days (365 days kept for now, since the plan changed)", "Managed AI": "Not on this plan: the workspace's own key or AI service only" });
   });
 
   it("words each plan notice in the inbox from its excerpt", () => {

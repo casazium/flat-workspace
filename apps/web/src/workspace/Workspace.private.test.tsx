@@ -7,7 +7,7 @@ import { memoryLocal } from "../offline/testing.ts";
 import type { FakeRows } from "../rows/testing.ts";
 import { ApiError, type Account, type Page } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { Workspace } from "./Workspace.tsx";
+import { TRASH_PATH, Workspace } from "./Workspace.tsx";
 
 /**
  * The Private section and switching workspaces (M2 PR 10c). Private pages reach the device only for their owner
@@ -103,22 +103,15 @@ describe("positive", () => {
   });
 
   it("lists a trashed Private page as Private, and puts it back in the Private section on restore", async () => {
-    const { rows } = setup();
-    // As newer browsers do, it returns a promise, which mustn't become an effect's cleanup.
-    const shown = vi.spyOn(Element.prototype, "scrollIntoView").mockImplementation((() => Promise.resolve()) as unknown as () => void);
-    fireEvent.click(await screen.findByRole("button", { name: "Trash" }));
+    const { rows, visited, go } = setup();
+    fireEvent.click(await screen.findByRole("link", { name: "Trash" }));
+    expect(visited).toEqual([TRASH_PATH]);
+    go(TRASH_PATH);
+    expect(screen.getByRole("link", { name: "Trash" }).getAttribute("aria-current")).toBe("page");
     put(rows.latest(), "p_draft", { scope: "private", title: "Draft", trashed_at: "2026-12-08T00:00:00Z" });
-    await waitFor(() => expect(within(screen.getByRole("list", { name: "Trash" })).getByRole("listitem").textContent).toBe("DraftPrivateRestore"));
-    const trash = screen.getByRole("list", { name: "Trash" });
-    // It opens below its button, at the end of the page list: brought into view as it opens and once its pages are read
-    // (decision 0123), and not again as they change.
-    expect(shown.mock.contexts).toHaveLength(2);
-    expect(shown.mock.contexts[1]).toBe(trash);
-    put(rows.latest(), "p_draft2", { scope: "private", title: "Second", trashed_at: "2026-12-08T00:00:01Z" });
-    await waitFor(() => expect(within(trash).getAllByRole("listitem")).toHaveLength(2));
-    expect(shown).toHaveBeenCalledTimes(2);
-    shown.mockRestore();
-    fireEvent.click(within(within(trash).getByText("Draft").closest("li")!).getByRole("button", { name: "Restore" }));
+    const trash = await screen.findByRole("list", { name: "Pages in the trash" });
+    expect(within(trash).getByRole("listitem").textContent).toMatch(/^DraftPrivateMoved here .+Restore$/);
+    fireEvent.click(within(within(trash).getByText("Draft").closest("li")!).getByRole("button", { name: "Restore Draft" }));
     await waitFor(() => expect(privateLinks()).toEqual(["Draft"]));
   });
 });
@@ -145,7 +138,7 @@ describe("positive, names", () => {
 describe("negative", () => {
   it("gives a guest no Private section, and a one-workspace account no list of workspaces", async () => {
     setup([page({ id: "p_s", title: "Shared" })], { account: { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role: "guest" }] } });
-    await waitFor(() => expect(within(sidebar()).getAllByRole("link").map((a) => a.textContent)).toEqual(["Inbox", "Shared", "Settings"]));
+    await waitFor(() => expect(within(sidebar()).getAllByRole("link").map((a) => a.textContent)).toEqual(["Inbox", "Shared", "Trash", "Settings"]));
     expect(within(sidebar()).queryByRole("region", { name: "Private" })).toBeNull();
     expect(offered("New private page")).toBe(false);
     expect(offeredBeside("Settings")).toEqual(["Settings", "Sign out"]);
@@ -292,10 +285,12 @@ describe("negative", () => {
 
 describe("edge cases", () => {
   it("closes the trash, clears an error and leaves the open page when switching, and choosing the open workspace again does nothing", async () => {
-    const { rows, visited } = setup(undefined, { account: TWO, path: "/p/p_a" });
+    const { rows, visited, go } = setup(undefined, { account: TWO, path: "/p/p_a" });
     await screen.findByLabelText("Page title");
-    fireEvent.click(screen.getByRole("button", { name: "Trash" }));
-    await screen.findByRole("list", { name: "Trash" });
+    fireEvent.click(screen.getByRole("link", { name: "Trash" }));
+    go(TRASH_PATH);
+    await screen.findByRole("heading", { name: "Trash" });
+    visited.length = 0;
     rows.latest().failNextWrite();
     pickNow("New page");
     await screen.findByRole("alert");
@@ -303,9 +298,8 @@ describe("edge cases", () => {
     expect(visited).toEqual([]);
     expect(screen.getByRole("alert")).toBeTruthy();
     pickNow("Lab");
-    await waitFor(() => expect(screen.queryByRole("list", { name: "Trash" })).toBeNull());
+    await waitFor(() => expect(visited).toEqual(["/"]));
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(visited).toEqual(["/"]);
   });
 
   it("lists the workspaces once a second workspace arrives, and names a workspace without a name", async () => {

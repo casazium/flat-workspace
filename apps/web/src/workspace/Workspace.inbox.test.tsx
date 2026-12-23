@@ -128,9 +128,10 @@ describe("positive", () => {
     const { device, connector } = await setup("/p/p_a");
     thread(device);
     await bodyArrives(connector);
-    fireEvent.click(screen.getByRole("button", { name: "Comments" }));
+    fireEvent.click(screen.getByRole("button", { name: "Comments, 1 open" }));
     const sheet = document.getElementById("page-sheet")!;
-    const box = (await within(sheet).findByLabelText("Reply")) as HTMLTextAreaElement;
+    fireEvent.click(await within(sheet).findByRole("button", { name: "Reply" }));
+    const box = within(sheet).getByLabelText("Reply") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "@gu", selectionStart: 3, selectionEnd: 3 } });
     fireEvent.click(await screen.findByRole("option", { name: "Gus" }));
     fireEvent.submit(box.closest("form")!);
@@ -148,7 +149,9 @@ describe("positive", () => {
     const { device, connector } = await setup("/p/p_a");
     thread(device);
     await bodyArrives(connector);
-    const box = (await screen.findByLabelText("Reply")) as HTMLTextAreaElement;
+    // The page opened with an open thread, so its comments are beside it.
+    fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    const box = screen.getByLabelText("Reply") as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "@gu", selectionStart: 3, selectionEnd: 3 } });
     fireEvent.click(await screen.findByRole("option", { name: "Gus" }));
     expect(screen.queryByText(/can't see this page/)).toBeNull();
@@ -266,7 +269,7 @@ describe("negative", () => {
   it("opens the page as usual when the thread or block is gone", async () => {
     const { connector, go } = await setup("/p/p_a#thread=gone");
     await bodyArrives(connector);
-    expect(await screen.findByText("No comments yet.")).toBeTruthy();
+    expect(await screen.findByText(/^No comments yet/)).toBeTruthy();
     go("/p/p_a#block=gone");
     await waitFor(() => expect(document.querySelector(".editor")!.textContent).toContain("Second"));
   });

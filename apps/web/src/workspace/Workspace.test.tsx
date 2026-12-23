@@ -7,7 +7,7 @@ import { ApiError, type Account, type Page } from "./api.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import { fakeOpenRows, mirror, sqliteRows } from "../rows/testing.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page, typeInto } from "./testing.ts";
-import { pageIdOf, pagePath, reconcile, SCHEMA, Workspace } from "./Workspace.tsx";
+import { pageIdOf, pagePath, reconcile, SCHEMA, TRASH_PATH, Workspace } from "./Workspace.tsx";
 
 afterEach(cleanup);
 
@@ -87,9 +87,10 @@ describe("positive", () => {
     await waitFor(() => expect(visited).toContain("/"));
     go("/");
     await waitFor(() => expect(within(sidebar()).queryByRole("link", { name: "Alpha plan" })).toBeNull());
-    fireEvent.click(screen.getByRole("button", { name: "Trash" }));
-    const trash = await screen.findByRole("list", { name: "Trash" });
-    fireEvent.click(await within(trash).findByRole("button", { name: "Restore" }));
+    fireEvent.click(screen.getByRole("link", { name: "Trash" }));
+    go(TRASH_PATH);
+    const trash = await screen.findByRole("list", { name: "Pages in the trash" });
+    fireEvent.click(within(trash).getByRole("button", { name: "Restore Alpha plan" }));
     await waitFor(() => expect(within(sidebar()).queryByRole("link", { name: "Alpha plan" })).not.toBeNull());
     expect(rows.latest().queue).toEqual([
       { op: "PATCH", id: "p_a" },
@@ -436,6 +437,7 @@ describe("negative", () => {
     typeInto(made[0]!.doc, "Some text");
     act(() => made[0]!.set("open", true));
     rows.latest().commentWrites.start = async () => Promise.reject(new Error("the database is closed"));
+    fireEvent.click(screen.getByRole("button", { name: "Comments" }));
     fireEvent.click(await screen.findByRole("button", { name: "Comment" }));
     const box = await screen.findByLabelText(/^New comment/);
     fireEvent.change(box, { target: { value: "Why?" } });
@@ -469,14 +471,17 @@ describe("negative", () => {
 
 describe("edge cases", () => {
   it("shows an empty workspace and an empty trash", async () => {
-    setup([]);
+    const { go } = setup([]);
     // A member's empty workspace starts with the templates (M1b PR 4), a blank page first.
     expect(await screen.findByText("No pages yet.")).toBeTruthy();
     expect(screen.getByRole("region", { name: "Start a page" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Trash" }));
-    expect((await screen.findByRole("list", { name: "Trash" })).textContent).toContain("The trash is empty.");
-    fireEvent.click(screen.getByRole("button", { name: "Trash" }));
-    await waitFor(() => expect(screen.queryByRole("list", { name: "Trash" })).toBeNull());
+    fireEvent.click(screen.getByRole("link", { name: "Trash" }));
+    go(TRASH_PATH);
+    expect(await screen.findByText("The trash is empty.")).toBeTruthy();
+    // In the trash's place, not under it.
+    expect(screen.queryByRole("region", { name: "Start a page" })).toBeNull();
+    go("/");
+    expect(await screen.findByRole("region", { name: "Start a page" })).toBeTruthy();
   });
 
   it("before the first full sync: says it's loading, waits on a page's path, keeps every copy, and doesn't call an absent workspace a removal", async () => {

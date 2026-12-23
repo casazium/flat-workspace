@@ -30,7 +30,7 @@ const MODES: ReadonlyArray<{ mode: AiMode; label: string }> = [
   { mode: "managed", label: "Managed by us" },
   { mode: "anthropic-key", label: "Your own Anthropic key" },
   { mode: "openai-key", label: "Your own OpenAI key" },
-  { mode: "endpoint", label: "Your own endpoint (OpenAI-compatible)" },
+  { mode: "endpoint", label: "Another AI service (OpenAI-compatible)" },
 ];
 
 /** Millionths of a dollar as dollars and cents, rounded up so a cost never reads lower than it is. */
@@ -157,13 +157,13 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
       </label>
       <p className="hint" id="ai-switch-hint">Members can ask AI to improve, shorten, fix, summarize, translate or continue text they select. Only that text, the page's title and a little text around it are sent. Guests never see AI.</p>
       <label className="switch">
-        <input type="checkbox" aria-describedby="mcp-switch-hint" checked={now.mcpEnabled} disabled={busy} onChange={(e) => void act("Switching MCP", async () => shown(await save({ mcpEnabled: e.target.checked })))} />
-        MCP for {workspaceName}
+        <input type="checkbox" aria-describedby="mcp-switch-hint" checked={now.mcpEnabled} disabled={busy} onChange={(e) => void act("Changing that", async () => shown(await save({ mcpEnabled: e.target.checked })))} />
+        Let members connect their own AI tools
       </label>
       <p className="hint" id="mcp-switch-hint">
-        Members can make tokens, in Settings under Connected AI tools, that let an AI tool of their own that speaks MCP, such as Claude Code or Cursor, read and change {workspaceName} as them,
-        with no more access than they have. Turning MCP off stops every token here at once; turned on again, they work again. It doesn't depend on AI being on: the tool
-        pays for its own model.
+        A tool such as Claude Code or Cursor can then read and change {workspaceName} as the member who connected it, with no more access than they have. Members do it in Settings, under
+        Connected AI tools, with any tool that can add an “MCP server”. Turned off, every key and connected app here stops at once; turned on again, they work again. It doesn't depend on AI
+        being on: the tool pays for its own model.
       </p>
       {now.keyBroken ? (
         <p className="problem" role="alert">
@@ -173,7 +173,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
 
       {!now.managedOnPlan && now.mode === "managed" && own === null ? (
         <p className="problem" role="alert">
-          The workspace's plan has no managed AI, so AI is off until the workspace's own key or endpoint is set below, or the plan changes.
+          The workspace's plan has no managed AI, so AI is off until the workspace's own key or AI service is set below, or the plan changes.
         </p>
       ) : null}
 
@@ -186,7 +186,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
             <label key={mode}>
               <input type="radio" name="ai-mode" checked={(own?.mode ?? (forgetting ? "managed" : now.mode)) === mode} disabled={unavailable} onChange={() => choose(mode)} />
               {label}
-              {offPlan ? <span className="hint"> (not on the workspace's plan)</span> : unavailable ? <span className="hint"> (not set up on this server)</span> : null}
+              {offPlan ? <span className="hint"> (not on the workspace's plan)</span> : unavailable ? <span className="hint"> (not available here)</span> : null}
             </label>
           );
         })}
@@ -207,7 +207,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
       ) : null}
       {forgetting ? (
         <div className="confirm" role="alertdialog" aria-label="Go back to managed AI">
-          <p>The saved {now.mode === "endpoint" ? "endpoint" : "key"} is forgotten, and requests go through managed AI, which the workspace pays for.</p>
+          <p>The saved {now.mode === "endpoint" ? "service" : "key"} is forgotten, and requests go through managed AI, which the workspace pays for.</p>
           <button type="button" className="danger" disabled={busy} onClick={() => void act("Going back to managed AI", async () => (shown(await forgetKey()), setForgetting(false)), "Back to managed AI.")}>
             Use managed AI
           </button>
@@ -220,20 +220,20 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
         <form className="ai-own" onSubmit={runCheck}>
           {own.mode === "endpoint" ? (
             <label>
-              Endpoint address
+              The service's address
               <input type="url" required placeholder="https://llm.example.com/v1" value={own.endpointUrl} onChange={(e) => setOwn({ ...own, endpointUrl: e.target.value, models: null })} />
             </label>
           ) : null}
           {own.mode !== "endpoint" || now.ownKeysAvailable ? (
             <label>
-              {own.mode === "endpoint" ? "Key (if the endpoint needs one)" : "Key"}
+              {own.mode === "endpoint" ? "Key (if the service needs one)" : "Key"}
               <input type="password" autoComplete="off" spellCheck={false} required={own.mode !== "endpoint"} value={own.key} onChange={(e) => setOwn({ ...own, key: e.target.value, models: null })} />
             </label>
           ) : null}
           {own.mode !== "endpoint" || now.ownKeysAvailable ? (
             <p className="hint">It's checked by listing its models, kept sealed on the server and never shown again but for its last four characters.</p>
           ) : (
-            <p className="hint">This server can't keep a key: whoever runs it hasn't set AI_KEY_KEY. Only an endpoint that needs no key works here until they do.</p>
+            <p className="hint">Keys can't be saved here: whoever runs this server hasn't set that up. Only a service that needs no key works until they do.</p>
           )}
           <div className="actions">
             <button type="submit" className={own.models === null ? "primary" : "secondary"} disabled={busy}>
@@ -279,7 +279,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
           </select>
         </label>
       ) : null}
-      {!claude && own === null ? <p className="hint">Model: {now.model}. To use another, set the key or endpoint up again.</p> : null}
+      {!claude && own === null ? <p className="hint">Model: {now.model}. To use another, set the key or service up again.</p> : null}
 
       <h2>Limits</h2>
       <form className="ai-caps" onSubmit={saveCaps}>

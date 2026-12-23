@@ -11,7 +11,7 @@ For Slack, the server needs a Slack app: see [sign-in.md](../../deploy/sign-in.m
 ## Script
 
 1. **Comment on text.** As Olive, make a page **Plan** with a few paragraphs. Select a sentence, choose **Comment**, and write "Is this still right?". The sentence is highlighted for Max too. Max replies. As Max, edit the paragraph around it: the highlight stays on its words. Olive chooses **Resolve**.
-2. **A guest who comments.** As Olive, share Plan with Gil at *comment*. Gil can reply and start threads, and can't change the page. Change Gil to *view*: the threads stay, and the reply box goes. Change it back to *comment*.
+2. **A guest who comments.** As Olive, share Plan with Gil at *comment*. Gil can reply and start threads, and can't change the page. Change Gil to *view*: the threads stay, and **Reply** goes. Change it back to *comment*.
 3. **Mention someone.** As Olive, type `@`, choose Max and go on writing. About two seconds after Olive stops, Max's **Inbox** counts 1. Opening it goes to that block. Mention Max in a comment too: that opens its thread.
 4. **Someone who can't see the page.** As Olive, make a page **Budget** and mention Gil. Gil isn't told. Olive sees that Gil can't see this page, with **Share** beside it.
 5. **Email.** Mention Max, and leave it unread for 10 minutes. One email has everything unread, with links. Its unsubscribe link works without signing in, and the checkbox in Max's inbox turns off.

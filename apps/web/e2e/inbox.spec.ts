@@ -84,8 +84,9 @@ test.describe("positive", () => {
     await inbox(gus.page).getByText("Is it, @Gus").click();
     const thread = panel(gus.page).getByRole("listitem", { name: "Thread on “Budget is final”" });
     await expect(thread).toHaveClass(/active/, { timeout: 30_000 });
-    await thread.getByLabel("Reply").fill("Yes.");
     await thread.getByRole("button", { name: "Reply" }).click();
+    await thread.getByLabel("Reply").fill("Yes.");
+    await thread.getByRole("button", { name: "Send" }).click();
 
     await expect(inboxLink(owner.page)).toHaveText("Inbox1 unread", { timeout: 30_000 });
     await openInbox(owner.page);

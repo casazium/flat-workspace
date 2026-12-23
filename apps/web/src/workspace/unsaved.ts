@@ -199,6 +199,9 @@ const SHARE_REASONS: Record<string, string> = {
 /** A page change that moved it (M2 PR 11c): PowerSync sends only the columns a move changed. */
 const isMove = (u: Unsaved): boolean => u.table === "page" && u.op === "PATCH" && ("parent_id" in u.data || "scope" in u.data || "sort_key" in u.data);
 
+/** Taking a page out of the trash. The server refuses it as invalid while a page it's in is there too (decision 0131). */
+const isRestore = (u: Unsaved): boolean => u.table === "page" && u.op === "PATCH" && u.data["trashed_at"] === null;
+
 /** Why the server refused it, in words; a status this app doesn't know says so. */
 export function unsavedReason(u: Unsaved): string {
   if (u.table === "guest_page") return unsavedReason(asPage(u));
@@ -216,6 +219,7 @@ export function unsavedReason(u: Unsaved): string {
   if (u.table === "page_share" && Object.hasOwn(SHARE_REASONS, u.status)) return SHARE_REASONS[u.status]!;
   // A refused move has many possible reasons, and the server's own words say which (M2 PR 11c).
   if (isMove(u) && u.status.startsWith("rejected:") && u.reason !== null && u.reason.trim() !== "") return sentence(u.reason);
+  if (isRestore(u) && u.status === "rejected:invalid") return "The page it's in is in the trash. That one has to be restored first, by someone who can edit it.";
   if (u.status === "rejected:request") return u.reason === null || u.reason.trim() === "" ? "The server refused the request." : sentence(u.reason);
   return Object.hasOwn(REASONS, u.status) ? REASONS[u.status]! : `The server refused it (${u.status}).`;
 }

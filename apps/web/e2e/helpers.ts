@@ -172,17 +172,19 @@ export async function closeSidebar(page: Page): Promise<void> {
 }
 
 /**
- * Brings the page's comments into reach. On a phone they're a sheet over the page (M1b PR 5), opened by the header's
- * Comments button, which keeps the page's selection for the sheet's Comment to read; at a desktop's size they're beside
- * the page already.
+ * Brings the page's comments into reach with the header's Comments button, which keeps the page's selection for the
+ * panel's Comment to read. On a phone they're a sheet over the page (M1b PR 5); on a computer they're beside the text,
+ * and may be there already (decision 0131).
  */
 export async function openComments(page: Page) {
   const sheet = page.locator("#page-sheet");
-  if (phone() && !(await sheet.isVisible())) {
-    await page.getByRole("button", { name: "Comments", exact: true }).click();
-    await expect(sheet).toBeVisible();
-  }
-  return page.getByRole("complementary", { name: "Comments" });
+  const panel = page.getByRole("complementary", { name: "Comments" });
+  await expect(async () => {
+    // Looked at again each time: it opens by itself on a page with open threads, and a press then would close it.
+    if (!(await sheet.isVisible())) await page.getByRole("button", { name: /^Comments/ }).click({ timeout: 2_000 });
+    await expect(panel).toBeVisible({ timeout: 2_000 });
+  }).toPass({ timeout: 30_000 });
+  return panel;
 }
 
 /** Closes the phone's comments or history sheet if it's open, as Escape on it does, to reach the page under it. */

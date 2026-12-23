@@ -147,8 +147,8 @@ export async function approve(pool: pg.Pool, checked: Checked, issuer: string, u
   if (choices.refreshes !== undefined && choices.refreshes !== checked.client.refresh) throw new ConsentRefusal(409, "this app has changed what it asks for: look again before you connect it");
   const workspace = (await consentWorkspaces(pool, userId, now)).find((w) => w.id === choices.workspaceId);
   if (workspace === undefined) throw new ConsentRefusal(403, "only members of a workspace connect apps to it");
-  if (!workspace.mcpEnabled) throw new ConsentRefusal(403, "MCP is off in that workspace");
-  if (workspace.full) throw new ConsentRefusal(409, `you have ${MAX_TOKENS} tokens and connected apps there: revoke one first`);
+  if (!workspace.mcpEnabled) throw new ConsentRefusal(403, "that workspace doesn't let members connect their own AI tools");
+  if (workspace.full) throw new ConsentRefusal(409, `you have ${MAX_TOKENS} access keys and connected apps there: revoke one first`);
   const code = `fwc_${randomBytes(32).toString("base64url")}`;
   await pool.query(
     `INSERT INTO app.oauth_code (hash, client_kind, client_id, client_name, redirect_uri, redirect_sent, challenge, workspace_id, user_id, level, expires_in_days, created_at, expires_at, refresh)

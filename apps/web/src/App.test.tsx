@@ -53,6 +53,19 @@ describe("positive", () => {
     expect(screen.queryByText("Studio")).toBeNull();
   });
 
+  it.each([
+    ["/pricing", "Pricing"],
+    ["/terms", "Beta terms"],
+    ["/privacy", "Privacy notice"],
+    ["/invite", "Invite"],
+    ["/oauth/authorize", "Connect an app"],
+    ["/trash", "Trash"],
+    ["/nowhere", "Page not found"],
+  ])("names %s in the browser's tab (decision 0131)", async (path, name) => {
+    render(<App path={path} search="" services={services()} />);
+    await waitFor(() => expect(document.title).toBe(`${name} · Decklepad`));
+  });
+
   it("opens the workspace an email's link names (M5 PR 3)", async () => {
     const two = { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role: "member" as const }, { id: "w_2", name: "Lab", role: "member" as const }] };
     const { api, rows } = fakeWorld([page({ id: "p_1", title: "One" })], two);

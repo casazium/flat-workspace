@@ -72,7 +72,7 @@ export function overText(over: PlanOver, view: Pick<PlanView, "name" | "limits" 
     case "storage":
       return `The workspace stores ${bytesText(view.usage.storageBytes)}, more than ${view.name}'s ${bytesText(view.limits.storageBytes)}. Nothing is deleted, but uploads and imports are refused until files are removed or the plan changes.`;
     case "ai":
-      return `${view.name} has no managed AI, so AI has stopped. An admin can set the workspace's own key or endpoint in Settings, under AI, or the plan can change.`;
+      return `${view.name} has no managed AI, so AI has stopped. An admin can set the workspace's own key or AI service in Settings, under AI, or the plan can change.`;
   }
 }
 
@@ -173,7 +173,7 @@ export function PlanScreen({ workspaceName, plan, checkout, portal, go = (url) =
           {view.historyKeptDays > limits.historyDays ? <span className="hint"> ({view.historyKeptDays} days kept for now, since the plan changed)</span> : null}
         </dd>
         <dt>Managed AI</dt>
-        <dd>{limits.managedAi ? "Included, at the provider's cost plus 10%" : "Not on this plan: the workspace's own key or endpoint only"}</dd>
+        <dd>{limits.managedAi ? "Included, at the provider's cost plus 10%" : "Not on this plan: the workspace's own key or AI service only"}</dd>
       </dl>
       {problem === null ? null : (
         <p className="problem" role="alert">

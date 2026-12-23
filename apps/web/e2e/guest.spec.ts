@@ -75,8 +75,8 @@ test.describe("positive", () => {
 
     await pageAction(gus.page, "Move to trash");
     await expect.poll(async () => (await pageRow(bId))[0]?.trashed, { timeout: 30_000 }).toBe(true);
-    await (await openSidebar(gus.page)).getByRole("button", { name: "Trash" }).click();
-    await gus.page.getByRole("list", { name: "Trash" }).getByRole("button", { name: "Restore" }).click();
+    await (await openSidebar(gus.page)).getByRole("link", { name: "Trash" }).click();
+    await gus.page.getByRole("list", { name: "Pages in the trash" }).getByRole("button", { name: /^Restore/ }).click();
     await expect.poll(async () => (await pageRow(bId))[0]?.trashed, { timeout: 30_000 }).toBe(false);
     await expect(sidebar(owner.page).getByRole("link", { name: "Step B" })).toBeVisible({ timeout: 30_000 });
   });

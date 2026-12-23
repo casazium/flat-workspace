@@ -73,6 +73,8 @@ export function DatabaseView(props: DatabaseViewProps) {
   // Relations, rollups and formulas, evaluated once per read of the database: cells, filters and sorts all use them.
   const computed = useMemo(() => computeDatabase(data, people), [data, people]);
   const result = useMemo(() => applyView(data, shape, people, UTC, computed), [data, shape, people, computed]);
+  // One still without a value is being made, which its own panel says.
+  const failing = result.notes.filter((n) => n.reason !== "incomplete").length;
   const run = (work: () => Promise<unknown>) => void work().catch(onError);
 
   const choose = (id: string) => {
@@ -190,9 +192,9 @@ export function DatabaseView(props: DatabaseViewProps) {
         {view !== undefined && panel === "settings" && editable ? (
           <ViewSettings key={view.id} view={view} properties={live} canDelete={views.length > 1} onChange={change} onDelete={() => deleteView(view.id)} />
         ) : null}
-        {panel !== "filters" && result.notes.length > 0 ? (
+        {panel !== "filters" && failing > 0 ? (
           <p className="hint warning">
-            {result.notes.length === 1 ? "A filter isn't working as set." : `${result.notes.length} filters aren't working as set.`}{" "}
+            {failing === 1 ? "A filter isn't working as set." : `${failing} filters aren't working as set.`}{" "}
             <button type="button" className="link" onClick={() => setPanel("filters")}>
               See filters
             </button>

@@ -60,8 +60,9 @@ test.describe("positive", () => {
     await expect(editor(owner.page).locator(".comment-anchor")).toHaveText("Launch on Monday");
 
     await openComments(mel.page);
-    await thread(mel.page, "Launch on Monday").getByLabel("Reply").fill("Monday.");
     await thread(mel.page, "Launch on Monday").getByRole("button", { name: "Reply" }).click();
+    await thread(mel.page, "Launch on Monday").getByLabel("Reply").fill("Monday.");
+    await thread(mel.page, "Launch on Monday").getByRole("button", { name: "Send" }).click();
     await expect(thread(owner.page, "Launch on Monday")).toContainText("Monday.", { timeout: 30_000 });
     await expect.poll(() => commentsOn(planId), { timeout: 30_000 }).toEqual([
       { author: owner.email, text: "Monday or Tuesday?" },
@@ -111,7 +112,7 @@ test.describe("negative", () => {
     // Shown, so the checks below look at what Gus could use, on a phone too.
     await openComments(gus.page);
     await expect(panel(gus.page).getByRole("button", { name: "Comment", exact: true })).toHaveCount(0);
-    await expect(thread(gus.page, "Ship it").getByLabel("Reply")).toHaveCount(0);
+    await expect(thread(gus.page, "Ship it").getByRole("button", { name: "Reply" })).toHaveCount(0);
     await expect(thread(gus.page, "Ship it").getByRole("button", { name: "Resolve" })).toHaveCount(0);
 
     await dialog.getByRole("button", { name: "Stop sharing with Gus" }).click();

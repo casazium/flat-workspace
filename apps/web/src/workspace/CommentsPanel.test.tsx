@@ -44,7 +44,7 @@ function select(editor: Editor, text: string) {
 
 function Harness(props: Omit<CommentsPanelProps, "threads"> & { rows: FakeRows }) {
   const threads = useThreads(props.rows, props.pageId);
-  return <CommentsPanel {...props} threads={threads} />;
+  return <CommentsPanel {...props} threads={threads ?? []} />;
 }
 
 function setup(over: Partial<CommentsPanelProps> = {}, rows: FakeRows = sqliteRows()) {
@@ -91,6 +91,7 @@ describe("positive", () => {
     const { rows } = setup();
     const id = await rows.commentWrites.start("p_1", "w_1", { blockId: "b_2", start: null, end: null, quote: "jumps over the dog" }, body("First"), "u_me");
     const thread = await waitFor(() => threadNamed("jumps over the dog"));
+    fireEvent.click(within(thread).getByRole("button", { name: "Reply" }));
     const reply = within(thread).getByLabelText("Reply");
     fireEvent.change(reply, { target: { value: "Second" } });
     fireEvent.submit(reply.closest("form")!);
@@ -100,7 +101,7 @@ describe("positive", () => {
     fireEvent.click(screen.getByLabelText("Show resolved (1)"));
     const resolved = threadNamed("jumps over the dog");
     expect(within(resolved).getByText("Resolved")).toBeTruthy();
-    expect(within(resolved).queryByLabelText("Reply")).toBeNull();
+    expect(within(resolved).queryByRole("button", { name: "Reply" })).toBeNull();
     fireEvent.click(within(resolved).getByRole("button", { name: "Reopen" }));
     await waitFor(async () => expect((await rows.threads("p_1")).find((t) => t.id === id)!.resolvedAt).toBeNull());
   });
@@ -162,7 +163,8 @@ describe("mentions in comments", () => {
     await rows.commentWrites.start("p_1", "w_1", { blockId: "b_1", start: null, end: null, quote: "quick" }, body("First"), "u_me");
     const told: string[][] = [];
     setup({ people: PEOPLE, onMentioned: (ids) => told.push(ids) }, rows);
-    const box = (await screen.findByLabelText("Reply")) as HTMLTextAreaElement;
+    fireEvent.click(await screen.findByRole("button", { name: "Reply" }));
+    const box = screen.getByLabelText("Reply") as HTMLTextAreaElement;
     return { rows, told, box, sent: async () => (await rows.threads("p_1"))[0]!.comments.map((c) => c.body as { content: Array<{ content: unknown[] }> }) };
   }
 
@@ -221,7 +223,7 @@ describe("negative", () => {
     setup({ mayComment: false }, rows);
     const item = await waitFor(() => threadNamed("q"));
     expect(screen.queryByRole("button", { name: "Comment" })).toBeNull();
-    expect(within(item).queryByLabelText("Reply")).toBeNull();
+    expect(within(item).queryByRole("button", { name: "Reply" })).toBeNull();
     expect(within(item).queryByRole("button", { name: "Resolve" })).toBeNull();
   });
 
@@ -294,7 +296,7 @@ describe("edge cases", () => {
 
   it("says there are no comments, and cancels a new one with Escape", () => {
     const { editor } = setup();
-    expect(screen.getByText("No comments yet.")).toBeTruthy();
+    expect(screen.getByText("No comments yet. Select some text, then choose Comment.")).toBeTruthy();
     select(editor, "fox");
     fireEvent.click(screen.getByRole("button", { name: "Comment" }));
     fireEvent.keyDown(screen.getByLabelText("New comment on “fox”"), { key: "Escape" });

@@ -34,7 +34,7 @@ Our importer reads open formats: **Markdown** (with front matter), **CSV** and *
 
 - **Slack:** in **Settings**, under **Members**, **Connect Slack**. From then on, unread mentions and replies also come as a Slack message, to everyone whose address is in that Slack, guests included; each person can turn it off in their inbox. **Disconnect** ends it. Ask us first whether Slack is on for the server yet.
 - **AI:** in **Settings**, under **AI**, owners and admins turn AI on or off and choose where it runs: our managed AI, billed at cost plus 10% on the invoice once they pay (free up to our limit while comped), their own Anthropic or OpenAI key, or a server of their own. Members are always told which. Caps per workspace and per person are set there too.
-- **AI tools (MCP):** off until an owner or admin turns MCP on, in **Settings** under **AI**. Then members can use **Connected AI tools**, also in Settings, to connect AI tools that support MCP, or connect by signing in from the tool. A tool acts as its person, with their access. Turning MCP off stops every tool at once.
+- **AI tools (MCP):** off until an owner or admin ticks **Let members connect their own AI tools**, in **Settings** under **AI**. Then members can use **Connected AI tools**, also in Settings, to connect AI tools that support MCP, or connect by signing in from the tool. A tool acts as its person, with their access. Unticking it stops every tool at once.
 
 ## 5. What's comped, and after
 

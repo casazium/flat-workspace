@@ -51,22 +51,22 @@ export function checkEndpoint(text: string, rules: EndpointRules): Target {
   try {
     url = new URL(text);
   } catch {
-    throw new EndpointRefused("the endpoint must be a web address, such as https://llm.example.com/v1");
+    throw new EndpointRefused("the service must be a web address, such as https://llm.example.com/v1");
   }
-  if (url.protocol !== "https:" && !(url.protocol === "http:" && rules.privateAllowed)) throw new EndpointRefused(rules.privateAllowed ? "the endpoint must be an http or https address" : "the endpoint must be an https address");
-  if (url.username !== "" || url.password !== "") throw new EndpointRefused("put the endpoint's key in the key field, not in its address");
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && rules.privateAllowed)) throw new EndpointRefused(rules.privateAllowed ? "the service must be an http or https address" : "the service must be an https address");
+  if (url.username !== "" || url.password !== "") throw new EndpointRefused("put the service's key in the key field, not in its address");
   const port = url.port === "" ? (url.protocol === "https:" ? 443 : 80) : Number(url.port);
   const allowed = new Set([443, ...rules.ports, ...(rules.privateAllowed ? [80] : [])]);
-  if (!allowed.has(port)) throw new EndpointRefused(`port ${port} isn't one this server allows for endpoints (${[...allowed].sort((a, b) => a - b).join(", ")})`);
+  if (!allowed.has(port)) throw new EndpointRefused(`port ${port} isn't one this server allows for AI services (${[...allowed].sort((a, b) => a - b).join(", ")})`);
   const host = hostOf(url);
-  if (host === "" || host.split(".").includes("")) throw new EndpointRefused("the endpoint's address has no host name");
+  if (host === "" || host.split(".").includes("")) throw new EndpointRefused("the service's address has no host name");
   const isAllowed = rules.isAllowed ?? isPublicAddress;
   if (isIP(host) !== 0) {
-    if (!rules.privateAllowed && !isAllowed(host)) throw new EndpointRefused("the endpoint must be on a public address");
+    if (!rules.privateAllowed && !isAllowed(host)) throw new EndpointRefused("the service must be on a public address");
     return { url, host, port, literal: true };
   }
-  if (rules.ownHost !== null && (host === rules.ownHost || host.endsWith(`.${rules.ownHost}`))) throw new EndpointRefused("the endpoint can't be this site");
-  if (!rules.privateAllowed && (!host.includes(".") || host === "localhost" || LOCAL_SUFFIXES.some((s) => host.endsWith(s)))) throw new EndpointRefused("the endpoint must be on a public address");
+  if (rules.ownHost !== null && (host === rules.ownHost || host.endsWith(`.${rules.ownHost}`))) throw new EndpointRefused("the service can't be this site");
+  if (!rules.privateAllowed && (!host.includes(".") || host === "localhost" || LOCAL_SUFFIXES.some((s) => host.endsWith(s)))) throw new EndpointRefused("the service must be on a public address");
   return { url, host, port, literal: false };
 }
 
@@ -78,7 +78,7 @@ async function lookUpPrivate(host: string): Promise<string[]> {
 /** `promise`, or a rejection once `signal` aborts: a lookup that never answers can't hold the request. */
 function within<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise((resolve, reject) => {
-    const stop = () => reject(new EndpointRefused("the endpoint took too long"));
+    const stop = () => reject(new EndpointRefused("the service took too long"));
     if (signal.aborted) return stop();
     signal.addEventListener("abort", stop, { once: true });
     promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
@@ -89,10 +89,10 @@ async function addressOf(target: Target, rules: EndpointRules, signal: AbortSign
   if (target.literal) return target.host;
   const lookup = rules.lookup ?? (rules.privateAllowed ? lookUpPrivate : lookUp);
   const answers = await within(lookup(target.host, signal, timeoutMs), signal);
-  if (answers.length === 0) throw new EndpointRefused("the endpoint's name has no address");
+  if (answers.length === 0) throw new EndpointRefused("the service's name has no address");
   const isAllowed = rules.isAllowed ?? isPublicAddress;
   // One refused answer refuses the name: we can't tell which a server would pick.
-  if (!answers.every((a) => isIP(a) !== 0 && (rules.privateAllowed || isAllowed(a)))) throw new EndpointRefused("the endpoint must be on a public address");
+  if (!answers.every((a) => isIP(a) !== 0 && (rules.privateAllowed || isAllowed(a)))) throw new EndpointRefused("the service must be on a public address");
   return answers.find((a) => isIP(a) === 4) ?? answers[0]!;
 }
 
@@ -113,7 +113,7 @@ function limit(max: number): Transform {
   return new Transform({
     transform(chunk: Buffer, _encoding, done) {
       size += chunk.length;
-      if (size > max) return done(new EndpointRefused(`the endpoint's reply was over ${max} bytes`));
+      if (size > max) return done(new EndpointRefused(`the service's reply was over ${max} bytes`));
       done(null, chunk);
     },
   });
@@ -163,12 +163,12 @@ export function endpointFetch(rules: EndpointRules): typeof fetch {
     const decoder = decoderFor(String(response.headers["content-encoding"] ?? "identity").trim().toLowerCase());
     if (decoder === undefined) {
       response.destroy();
-      throw new EndpointRefused("the endpoint's reply was in an encoding we don't read");
+      throw new EndpointRefused("the service's reply was in an encoding we don't read");
     }
     const limited = limit(maxBytes);
     const onAbort = () => {
-      response.destroy(new EndpointRefused("the endpoint took too long"));
-      limited.destroy(new EndpointRefused("the endpoint took too long"));
+      response.destroy(new EndpointRefused("the service took too long"));
+      limited.destroy(new EndpointRefused("the service took too long"));
     };
     signal.addEventListener("abort", onAbort, { once: true });
     const stream = decoder === null ? response.pipe(limited) : response.pipe(decoder).pipe(limited);

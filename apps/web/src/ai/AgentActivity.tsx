@@ -52,7 +52,7 @@ export function AgentActivity({ activity, everyone }: AgentActivityProps) {
   }, [items]);
 
   const failed = (e: unknown) =>
-    setProblem((e as { status?: number }).status === 0 ? "Seeing what agents did needs a connection. Try again once you're online." : `Seeing what agents did didn't work: ${(e as Error).message}`);
+    setProblem((e as { status?: number }).status === 0 ? "Seeing what AI tools did needs a connection. Try again once you're online." : `Seeing what AI tools did didn't work: ${(e as Error).message}`);
 
   useEffect(() => {
     const ask = ++asked.current;
@@ -91,9 +91,9 @@ export function AgentActivity({ activity, everyone }: AgentActivityProps) {
 
   return (
     <section className="activity" aria-labelledby="activity-heading">
-      <h2 id="activity-heading">What agents did</h2>
+      <h2 id="activity-heading">What AI tools did</h2>
       <p className="hint">
-        Changes an agent made to a page's text are in that page's history. Everything else it did through a token, a connected app or chat is listed here for 90 days.
+        Changes an AI tool made to a page's text are in that page's history. Everything else done through an access key, a connected app or chat is listed here for 90 days.
       </p>
       {everyone ? (
         <fieldset>
@@ -118,9 +118,9 @@ export function AgentActivity({ activity, everyone }: AgentActivityProps) {
           <p className="hint">Loading…</p>
         ) : null
       ) : items.length === 0 ? (
-        <p className="empty">{who === "mine" ? "No agent has done anything here for you yet." : "No agent has done anything here yet."}</p>
+        <p className="empty">{who === "mine" ? "No AI tool has done anything here for you yet." : "No AI tool has done anything here yet."}</p>
       ) : (
-        <ul ref={list} className="tokens-list activity-list" aria-label={who === "mine" ? "What your agents did" : "What everyone's agents did"}>
+        <ul ref={list} className="tokens-list activity-list" aria-label={who === "mine" ? "What your AI tools did" : "What everyone's AI tools did"}>
           {items.map((a) => (
             <li key={a.id} tabIndex={-1}>
               <p className="token-line">
@@ -131,7 +131,7 @@ export function AgentActivity({ activity, everyone }: AgentActivityProps) {
               <p className="token-facts">
                 <span>{when(a.at)}</span>
                 {who === "everyone" ? <span>{a.person === null ? "A deleted account" : (a.person.name ?? "Someone who left")}</span> : null}
-                <span>{a.via === "chat" ? "Chat" : (a.tokenName ?? "A token")}</span>
+                <span>{a.via === "chat" ? "Chat" : (a.tokenName ?? "An access key")}</span>
               </p>
             </li>
           ))}

@@ -160,10 +160,10 @@ describe("negative", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Something went wrong. Reload the page to try again.");
     cleanup();
     let fail = true;
-    const s = setup([ok()], { approve: async () => (fail ? Promise.reject(new ApiError(409, "you have 25 tokens and connected apps here; revoke one first")) : { redirect: "https://agent.example/cb?code=c" }) });
+    const s = setup([ok()], { approve: async () => (fail ? Promise.reject(new ApiError(409, "you have 25 access keys and connected apps here; revoke one first")) : { redirect: "https://agent.example/cb?code=c" }) });
     const form = await screen.findByRole("form", { name: "Connect Agent" });
     fireEvent.click(within(form).getByRole("button", { name: "Connect" }));
-    expect((await within(form).findByRole("alert")).textContent).toBe("you have 25 tokens and connected apps here; revoke one first");
+    expect((await within(form).findByRole("alert")).textContent).toBe("you have 25 access keys and connected apps here; revoke one first");
     expect(s.went).toEqual([]);
     fail = false;
     fireEvent.click(within(form).getByRole("button", { name: "Connect" }));
@@ -173,13 +173,13 @@ describe("negative", () => {
   it("can't connect where MCP is off, the person is full, or they aren't a member anywhere", async () => {
     setup([ok({ account: { email: "b@x.test", workspaces: [{ id: "w1", name: "Studio", mcpEnabled: false, full: false }] } })]);
     const form = await screen.findByRole("form", { name: "Connect Agent" });
-    expect(screen.getByText(/MCP is off in your workspaces/)).toBeTruthy();
-    expect((within(form).getByRole("radio", { name: "Studio (MCP is off)" }) as HTMLInputElement).disabled).toBe(true);
+    expect(screen.getByText(/Your workspaces don't let members connect their own AI tools/)).toBeTruthy();
+    expect((within(form).getByRole("radio", { name: "Studio (connecting tools is off)" }) as HTMLInputElement).disabled).toBe(true);
     expect((within(form).getByRole("button", { name: "Connect" }) as HTMLButtonElement).disabled).toBe(true);
     cleanup();
     setup([ok({ account: { email: "b@x.test", workspaces: [{ id: "w1", name: "Studio", mcpEnabled: true, full: true }] } })]);
-    expect(await screen.findByText(/as many tokens and connected apps as a workspace allows/)).toBeTruthy();
-    expect(screen.getByRole("radio", { name: "Studio (too many tokens)" })).toBeTruthy();
+    expect(await screen.findByText(/as many access keys and connected apps as a workspace allows/)).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Studio (too many already)" })).toBeTruthy();
     cleanup();
     setup([ok({ account: { email: "b@x.test", workspaces: [] } })]);
     expect(await screen.findByText(/aren't a member of a workspace that can connect apps/)).toBeTruthy();
