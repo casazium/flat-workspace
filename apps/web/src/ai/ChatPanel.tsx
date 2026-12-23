@@ -58,13 +58,19 @@ const UNAVAILABLE: Record<string, string> = {
   "key-broken": "The workspace's AI key stopped working: an admin must save a new one.",
 };
 
-type ProposalState = "open" | "applying" | "applied" | "discarded" | "changed" | "failed";
+type ProposalState = "open" | "applying" | "applied" | "discarded" | "changed" | "failed" | "replaced";
 type Proposed = { proposal: ChatProposal; state: ProposalState; key: string; problem: string | null; made: string | null };
 type Answer = { role: "assistant"; text: string; step: string | null; cites: Array<{ pageId: string; title: string }>; proposals: Proposed[]; problem: string | null; done: boolean };
 type Entry = { role: "user"; text: string } | Answer;
 
 const newId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
 const messageOf = (e: unknown): string => ((e as { status?: number }).status === 0 ? "Chat needs a connection. Try again once you're online." : e instanceof Error ? e.message : String(e));
+
+/** An answer's proposals with one more. One it replaces stays where it was, without its buttons, so the person sees what became of it. */
+const withProposal = (list: readonly Proposed[], proposal: ChatProposal, replaces: string | undefined): Proposed[] => [
+  ...list.map((p): Proposed => (p.proposal.id === replaces ? { ...p, state: "replaced" } : p)),
+  { proposal, state: "open", key: newId("apply"), problem: null, made: null },
+];
 
 /** The conversation as the server takes it back: words only, the latest that fit. */
 export function sentMessages(entries: readonly Entry[]): ChatMessage[] {
@@ -202,7 +208,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
         } else if (line.type === "cite") {
           update((a) => (a.cites.some((c) => c.pageId === line.pageId) ? a : { ...a, cites: [...a.cites, { pageId: line.pageId, title: line.title }] }));
         } else if (line.type === "proposal") {
-          update((a) => ({ ...a, proposals: [...a.proposals, { proposal: line.proposal, state: "open", key: newId("apply"), problem: null, made: null }] }));
+          update((a) => ({ ...a, proposals: withProposal(a.proposals, line.proposal, line.replaces) }));
         } else if (line.type === "error") {
           if (STALE.has(line.code)) onStale?.();
           update((a) => ({ ...a, problem: line.message, step: null }));
@@ -322,7 +328,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                 </p>
               )}
               {entry.proposals.map((p) => (
-                <ProposalCard key={p.proposal.id} p={p} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onAgain={() => void send("The page changed before I could apply your change. Read it again and propose the change again.")} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
+                <ProposalCard key={p.proposal.id} p={p} writing={!entry.done} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onAgain={() => void send("The page changed before I could apply your change. Read it again and propose the change again.")} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
               ))}
               {/* Read from what the server sent, not from the model's words, which may claim a change it never proposed. */}
               {i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 ? <p className="hint">This answer didn't propose or make any changes.</p> : null}
@@ -392,11 +398,14 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   );
 }
 
-type CardProps = { p: Proposed; busy: boolean; onApply: () => void; onDiscard: () => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
+type CardProps = { p: Proposed; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
 
-function ProposalCard({ p, busy, onApply, onDiscard, onAgain, pageHref, onOpenPage }: CardProps) {
+function ProposalCard({ p, busy, writing, onApply, onDiscard, onAgain, pageHref, onOpenPage }: CardProps) {
   const v = p.proposal.preview;
   const title = proposalTitle(p.proposal);
+  // Until its answer is finished, a new title may still be replaced by a corrected one, whose Apply can land just where
+  // this one's was: neither can be pressed before then (decision 0133).
+  const held = writing && p.proposal.tool === "rename_page";
   return (
     <section className={`proposal ${p.state}`} aria-label={`Proposed: ${title}`}>
       <h3>{title}</h3>
@@ -424,12 +433,14 @@ function ProposalCard({ p, busy, onApply, onDiscard, onAgain, pageHref, onOpenPa
           ))}
         </dl>
       ) : null}
+      {/* Beside the model's words, which may say it is done already. */}
+      {p.state === "open" ? <p className="hint">{held ? "Nothing has changed. You can apply this once the answer is finished." : "Nothing changes until you press Apply."}</p> : null}
       {p.state === "open" || p.state === "failed" || p.state === "applying" ? (
         <div className="actions">
-          <button type="button" onClick={onApply} disabled={p.state === "applying"}>
+          <button type="button" onClick={onApply} disabled={held || p.state === "applying"}>
             {p.state === "applying" ? "Applying…" : "Apply"}
           </button>
-          <button type="button" className="link" onClick={onDiscard} disabled={p.state === "applying"}>
+          <button type="button" className="link" onClick={onDiscard} disabled={held || p.state === "applying"}>
             Discard
           </button>
         </div>
@@ -450,6 +461,7 @@ function ProposalCard({ p, busy, onApply, onDiscard, onAgain, pageHref, onOpenPa
           )}
         </p>
       ) : null}
+      {p.state === "replaced" ? <p role="status">Replaced by a newer one below.</p> : null}
       {p.state === "discarded" ? <p role="status">Discarded.</p> : null}
       {p.state === "changed" ? (
         <p role="alert">

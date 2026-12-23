@@ -59,7 +59,7 @@ export const WRITE_TOOLS: readonly ToolSpec[] = [
   },
   {
     name: "rename_page",
-    description: "Proposes a new title for a page or a database. The title is not part of the page's text. For a database's row use update_row.",
+    description: "Proposes a new title for a page or a database: the whole title, exactly as the person gave it. The title is not part of the page's text. For a database's row use update_row.",
     schema: object({ pageId: id("The page or database."), title: { ...title, minLength: 1 } }, ["pageId", "title"]),
   },
   {

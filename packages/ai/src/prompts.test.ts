@@ -25,7 +25,7 @@ describe("positive", () => {
   });
 
   it("tells chat how a title is changed, never to ask for ids, and never to claim a change", () => {
-    for (const words of ["rename_page", "Never ask the person for an id or a hash", "Never say a change was made"]) expect(CHAT_SYSTEM_PROMPT).toContain(words);
+    for (const words of ["rename_page", "Never ask the person for an id or a hash", "Never say a change was made", "card.to", "call rename_page once more"]) expect(CHAT_SYSTEM_PROMPT).toContain(words);
   });
 
   it("counts UTF-8 bytes of everything sent", () => {

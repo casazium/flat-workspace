@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type AiStatus, type ApplyRequest, type ChatLine, type ChatProposal, type ChatRequest } from "../workspace/api.ts";
 import { ChatPanel, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessages, withLinks, type ChatPanelProps } from "./ChatPanel.tsx";
@@ -11,6 +11,12 @@ const READY: AiStatus = { available: true, reason: null, where: "Answers by Clau
 const EDIT: ChatProposal = { id: "pr_1", tool: "edit_page", input: { pageId: "p_1", place: "end", markdown: "Added" }, preview: { page: { id: "p_1", title: "Plan" }, markdown: "Added", removed: null } };
 
 const RENAME: ChatProposal = { id: "pr_9", tool: "rename_page", input: { pageId: "p_1", title: "Bob's Page", was: "" }, preview: { page: { id: "p_1", title: "" }, title: "Bob's Page" } };
+/** The same page's title cut short, as a small model may send it, which RENAME then corrects. */
+const CUT: ChatProposal = { ...RENAME, id: "pr_8", input: { pageId: "p_1", title: "Bob", was: "" }, preview: { page: { id: "p_1", title: "" }, title: "Bob" } };
+const WAITING = "Nothing changes until you press Apply.";
+const HELD = "Nothing has changed. You can apply this once the answer is finished.";
+const REPLACED = "Replaced by a newer one below.";
+const card = (title: string) => within(screen.getByRole("region", { name: `Proposed: Rename “Untitled” to “${title}”` }));
 const NOTHING = "This answer didn't propose or make any changes.";
 
 /** An answer the test feeds line by line, ended when it says. */
@@ -136,6 +142,42 @@ describe("positive", () => {
     expect(t.calls).toEqual(["open p_1"]);
   });
 
+  it("a corrected title takes the place of the first card, which keeps no buttons, and only the new one is applied", async () => {
+    const t = setup();
+    t.send("rename page to Bob's Page");
+    t.line({ type: "proposal", proposal: CUT });
+    t.line({ type: "proposal", proposal: RENAME, replaces: CUT.id });
+    await t.end();
+    expect(card("Bob").getByRole("status").textContent).toBe(REPLACED);
+    expect(card("Bob").queryAllByRole("button")).toEqual([]);
+    expect(screen.getAllByRole("region").map((r) => r.getAttribute("aria-label"))).toEqual(["Proposed: Rename “Untitled” to “Bob”", "Proposed: Rename “Untitled” to “Bob's Page”"]);
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    expect(t.applied).toMatchObject([{ tool: "rename_page", input: RENAME.input }]);
+  });
+
+  it("a card says nothing changes until Apply, only while it waits", async () => {
+    const t = setup();
+    t.send("Rename it");
+    t.line({ type: "proposal", proposal: RENAME });
+    t.line({ type: "text", text: "The page has been renamed." });
+    await t.end();
+    expect(screen.getAllByText(WAITING)).toHaveLength(1);
+    let answer_: (r: Record<string, string>) => void = () => {};
+    t.setApply(() => new Promise((resolve) => (answer_ = resolve)));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(screen.queryByText(WAITING)).toBeNull();
+    await act(async () => answer_({ pageId: "p_1" }));
+    expect(screen.getByText(/Applied\./)).toBeTruthy();
+    expect(screen.queryByText(WAITING)).toBeNull();
+    t.send("Add a line");
+    t.line({ type: "proposal", proposal: EDIT });
+    await t.end();
+    expect(screen.getAllByText(WAITING)).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.queryByText(WAITING)).toBeNull();
+  });
+
   it("says nothing was changed under a finished answer that proposed nothing, the latest one only", async () => {
     const t = setup();
     t.send("go ahead");
@@ -189,6 +231,50 @@ describe("negative", () => {
     // Nor is the question that came to nothing sent again beside the next one.
     t.send("Again");
     expect(t.asked[1]!.messages).toEqual([{ role: "user", text: "Again" }]);
+  });
+
+  it("a card that corrects one this answer doesn't have stands on its own", async () => {
+    const t = setup();
+    t.send("Add a line");
+    t.line({ type: "proposal", proposal: EDIT });
+    t.line({ type: "proposal", proposal: RENAME, replaces: "pr_nothing" });
+    await t.end();
+    expect(screen.getAllByRole("button", { name: "Apply" })).toHaveLength(2);
+    expect(screen.queryByText(REPLACED)).toBeNull();
+  });
+
+  it("a failed Apply doesn't say nothing changed, since it may have been made and its answer lost", async () => {
+    const t = setup();
+    t.send("Rename it");
+    t.line({ type: "proposal", proposal: RENAME });
+    await t.end();
+    t.setApply(async () => {
+      throw new ApiError(503, "no answer came");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText("no answer came")).toBeTruthy());
+    expect(screen.queryByText(WAITING)).toBeNull();
+    expect(screen.queryByText(HELD)).toBeNull();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeTruthy();
+  });
+
+  it("a new title can't be applied or discarded while its answer is written, since it may still be corrected", async () => {
+    const t = setup();
+    t.send("Rename it");
+    t.line({ type: "proposal", proposal: CUT });
+    const buttons = () => ["Apply", "Discard"].map((name) => screen.getByRole("button", { name }) as HTMLButtonElement);
+    expect(buttons().map((b) => b.disabled)).toEqual([true, true]);
+    expect(screen.getByText(HELD)).toBeTruthy();
+    buttons().forEach((b) => fireEvent.click(b));
+    expect(t.applied).toEqual([]);
+    // The one that replaces it, just where it was, can't either, until the answer ends.
+    t.line({ type: "proposal", proposal: RENAME, replaces: CUT.id });
+    expect(buttons().map((b) => b.disabled)).toEqual([true, true]);
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    expect(buttons().map((b) => b.disabled)).toEqual([false, false]);
+    expect(screen.queryByText(HELD)).toBeNull();
+    expect(screen.getAllByText(WAITING)).toHaveLength(1);
   });
 
   it("says why chat can't answer, and takes no question", () => {
@@ -276,6 +362,34 @@ describe("edge cases", () => {
       expect(t.box().disabled).toBe(false);
     } finally {
       online.mockRestore();
+    }
+  });
+
+  it("other changes can be applied while the answer goes on, and an earlier answer's new title during the next", async () => {
+    const t = setup();
+    t.send("Rename it");
+    t.line({ type: "proposal", proposal: RENAME });
+    await t.end();
+    t.send("Add a line");
+    t.line({ type: "proposal", proposal: EDIT });
+    expect(screen.getAllByRole("button", { name: "Apply" }).map((b) => (b as HTMLButtonElement).disabled)).toEqual([false, false]);
+    expect(screen.getAllByText(WAITING)).toHaveLength(2);
+    fireEvent.click(card("Bob's Page").getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    await t.end();
+  });
+
+  it("an answer stopped or broken off leaves its new title to apply", async () => {
+    for (const how of ["stop", "break"] as const) {
+      const t = setup();
+      t.send("Rename it");
+      t.line({ type: "proposal", proposal: RENAME });
+      if (how === "stop") await act(async () => fireEvent.click(screen.getByRole("button", { name: "Stop" })));
+      else await t.fail(new ApiError(502, "broke off"));
+      await waitFor(() => expect((screen.getByRole("button", { name: "Apply" }) as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+      cleanup();
     }
   });
 

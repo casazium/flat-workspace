@@ -103,6 +103,7 @@ function lastResult(request: StreamRequest): unknown {
  * block, `[[row]]` proposes a row in the open database, `[[loop]]` searches until the server stops it, and `[[busy]]`,
  * `[[refuse]]`, `[[slow]]` and `[[fail]]` do as they do for inline assist. `[[rename]]` proposes a new title for the
  * open page, `[[written]]` writes that call as text until told to use the tools, and `[[stubborn]]` goes on writing it.
+ * `[[misnamed]]` proposes a title cut short, and the whole one once it reads what the card offers.
  * Anything else is answered in capitals.
  */
 function chatScript(request: StreamRequest): Step[] {
@@ -131,6 +132,11 @@ function chatScript(request: StreamRequest): Step[] {
   const rename = { pageId: open, title: "Named by the stand-in" };
   if (text.includes("[[stubborn]]") || (text.includes("[[written]]") && !told)) return [{ text: `I'll rename it. ${JSON.stringify({ name: "rename_page", parameters: rename })}` }, { stop: "written", usage: usage("") }];
   if ((text.includes("[[rename]]") || text.includes("[[written]]")) && rounds === 0) return [call("rename_page", rename)];
+  if (text.includes("[[misnamed]]")) {
+    const card = (lastResult(request) as { card?: { to?: string } } | null)?.card;
+    if (rounds === 0) return [call("rename_page", { ...rename, title: "Named" })];
+    if (rounds === 1 && card?.to === "Named") return [call("rename_page", rename)];
+  }
   if (rounds > 0) return say("I proposed a change: apply it if it looks right.");
   return say(words.toUpperCase(), text.includes("[[slow]]") ? 400 : 20);
 }
