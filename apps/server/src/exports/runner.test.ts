@@ -24,13 +24,15 @@ beforeAll(async () => {
   files = new DiskFiles(root);
 });
 afterAll(async () => {
-  await Promise.all(runners.map((r) => r.stop()));
   await db.drop();
   await rm(root, { recursive: true, force: true });
 });
 
-// A job left waiting would be the next test's runner's to take.
-afterEach(() => pool.query("UPDATE app.export_job SET state = 'cancelled', finished_at = now() WHERE state IN ('queued', 'running')"));
+// A runner still looking for work would take the next test's job, and a job left waiting would be the next test's runner's.
+afterEach(async () => {
+  await Promise.all(runners.splice(0).map((r) => r.stop()));
+  await pool.query("UPDATE app.export_job SET state = 'cancelled', finished_at = now() WHERE state IN ('queued', 'running')");
+});
 
 const store = (free?: FreeBytes) => new ExportFiles(join(root, `exports-${++n}`), free);
 function runnerWith(exports: ExportFiles, more: Partial<ExportRunnerDeps> = {}): ExportRunner {

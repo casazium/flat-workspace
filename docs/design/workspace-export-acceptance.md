@@ -20,16 +20,16 @@ Each acceptance item from [the plan](workspace-export.md), with the tests that s
 
 ## Making it
 
-- **The role, checked throughout:** `apps/server/src/exports/runner.test.ts:155` removed or demoted while it is made; `:171` between the last check and the end; `:189` before a download.
-- **Restarts:** `apps/server/src/exports/runner.test.ts:103` a server that died, and one that closed in order; `:309` a server that lost its lease leaves the new one's work alone; `:143` a job that keeps failing is given up.
-- **Limits:** `apps/server/src/exports/runner.test.ts:219` two at once across servers; `:233` one at a time and three a day each; `:125` no room on the disk; `apps/server/src/exports/runner.test.ts:294` or too little left while it is made; `apps/server/src/exports/snapshot.test.ts:262` the size it is checked against.
+- **The role, checked throughout:** `apps/server/src/exports/runner.test.ts:157` removed or demoted while it is made; `:173` between the last check and the end; `:191` before a download.
+- **Restarts:** `apps/server/src/exports/runner.test.ts:105` a server that died, and one that closed in order; `:311` a server that lost its lease leaves the new one's work alone; `:145` a job that keeps failing is given up.
+- **Limits:** `apps/server/src/exports/runner.test.ts:221` two at once across servers; `:235` one at a time and three a day each; `:127` no room on the disk; `apps/server/src/exports/runner.test.ts:296` or too little left while it is made; `apps/server/src/exports/snapshot.test.ts:262` the size it is checked against.
 - **Memory:** `packages/export/src/workspace/write.test.ts:168` few databases' rows held at once, however many there are.
-- **Cancelling:** `apps/server/src/exports/runner.test.ts:260` here and on another server; `apps/server/src/exports/archive.test.ts:77` the worker stops, and one out of memory fails only its export; `apps/server/src/exports/snapshot.test.ts:284` a query under way stops.
+- **Cancelling:** `apps/server/src/exports/runner.test.ts:262` here and on another server; `apps/server/src/exports/archive.test.ts:77` the worker stops, and one out of memory fails only its export; `apps/server/src/exports/snapshot.test.ts:284` a query under way stops.
 
 ## Handing it over and deleting it
 
 - **The download:** `apps/server/src/exports/routes.test.ts:94` its headers and contents; `:167` the same 404 for anyone else and for a missing one.
-- **Deleted:** `apps/server/src/exports/runner.test.ts:329` after a day, on losing the role, and with the account; `:88` when a newer one is ready.
+- **Deleted:** `apps/server/src/exports/runner.test.ts:331` after a day, on losing the role, and with the account; `:90` when a newer one is ready.
 - **The screen:** `apps/web/src/exports/ExportScreen.test.tsx:35` progress and the download; `apps/web/e2e/export.spec.ts:91` still there after closing the tab; `apps/web/src/exports/ExportScreen.test.tsx:99` a ready one stays while a newer one is made or fails.
 - **`admin export --as`:** `apps/server/src/exports/routes.test.ts:142` what that person would get, recorded; `:195` refusals leave nothing behind; `apps/server/src/admin/admin.test.ts:225` its usage.
 
