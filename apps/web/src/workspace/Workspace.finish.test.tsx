@@ -256,15 +256,69 @@ describe("edge cases", () => {
     const { made, rows } = setup();
     await titled("Alpha");
     act(() => addThread(rows.latest()));
+    // As a tap does: the sheet, closing, gives the keyboard back to it.
+    button().focus();
     fireEvent.click(await screen.findByRole("button", { name: "Comments, 1 open" }));
     fireEvent.click(await within(beside()).findByRole("button", { name: "Reply" }));
     const box = within(beside()).getByLabelText("Reply") as HTMLTextAreaElement;
+    box.focus();
     fireEvent.change(box, { target: { value: "Because" } });
     resize(false);
     expect(beside().hidden).toBe(false);
     expect(document.activeElement).toBe(box);
     expect(box.value).toBe("Because");
     expect(made).toHaveLength(1);
+  });
+
+  it("keeps a phone's open sheet beside the page as it's turned, even with no comments yet", async () => {
+    narrow = true;
+    setup();
+    await titled("Alpha");
+    fireEvent.click(button());
+    resize(false);
+    await settled();
+    expect([beside().className, beside().hidden]).toEqual(["beside", false]);
+  });
+
+  it("doesn't open beside the text for someone already writing in it when the threads are first known", async () => {
+    const { rows, made } = setup({ synced: false, before: (r) => r.put("page", { id: "p_a", workspace_id: "w_1", scope: "workspace", title: "Alpha", icon: null, parent_id: null, sort_key: "a1", trashed_at: null, created_by: "u_2" }) });
+    await titled("Alpha");
+    await waitFor(() => expect(made).toHaveLength(1));
+    act(() => made[0]!.set("open", true));
+    const text = await waitFor(() => document.querySelector<HTMLElement>(".editor .ProseMirror")!);
+    act(() => text.focus());
+    act(() => addThread(rows.latest()));
+    await waitFor(() => expect(button().getAttribute("aria-label")).toBe("Comments, 1 open"));
+    await settled();
+    expect(beside().hidden).toBe(true);
+  });
+
+  it("goes from history to open comments with one press of the button", async () => {
+    setup({ before: (rows) => addThread(rows) });
+    await titled("Alpha");
+    await waitFor(() => expect(beside().hidden).toBe(false));
+    await pick("History");
+    await screen.findByRole("heading", { name: "History" });
+    fireEvent.click(button());
+    expect(await screen.findByRole("complementary", { name: "Comments" })).toBeTruthy();
+    expect(beside().hidden).toBe(false);
+  });
+
+  it("leaves a phone's page list closed over the trash of a workspace with pages", async () => {
+    narrow = true;
+    setup({ path: TRASH_PATH });
+    expect(await screen.findByText("The trash is empty.")).toBeTruthy();
+    await settled();
+    expect(screen.getByRole("navigation", { name: "Pages", hidden: true }).classList.contains("open")).toBe(false);
+  });
+
+  it("doesn't start the templates from the trash: a workspace whose page came back shows its start", async () => {
+    const { go } = setup({ path: TRASH_PATH, account: role("owner"), pages: [page({ id: "p_old", title: "Old", trashedAt: "2026-12-01T00:00:00.000Z" })] });
+    fireEvent.click(await screen.findByRole("button", { name: "Restore Old" }));
+    await screen.findByText("The trash is empty.");
+    go("/");
+    expect(await screen.findByText("Pick a page, or create a new one.")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "Start a page" })).toBeNull();
   });
 
   it("shows a count past 99 as 99+, and says all of it", async () => {

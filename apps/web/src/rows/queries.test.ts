@@ -83,8 +83,8 @@ describe("positive", () => {
     const at = "2026-12-07T00:00:00Z";
     addGuestPage(rows, { id: "g", page_id: "p_db", kind: "database", trashed_at: at });
     addGuestPage(rows, { id: "g1", page_id: "p_g", trashed_at: at });
-    addGuestPage(rows, { id: "g2", page_id: "p_in", parent_id: "p_g", kind: "database", trashed_at: at });
-    for (const [id, parent_id] of [["r_1", "p_db"], ["r_2", "p_db"], ["r_3", "p_in"]] as const) addPage(rows, { id, parent_id, kind: "row", trashed_at: at });
+    addGuestPage(rows, { id: "g2", page_id: "p_in", parent_id: "p_g", kind: "database" });
+    for (const [id, parent_id] of [["r_1", "p_db"], ["r_2", "p_db"], ["r_3", "p_in"]] as const) addPage(rows, { id, parent_id, kind: "row", trashed_at: parent_id === "p_db" || id === "r_3" ? at : null });
     expect((await rows.trash("w_1")).map((p) => p.id).sort()).toEqual(["p_db", "p_g"]);
     expect((await rows.trash("w_1")).find((p) => p.id === "p_db")!.inside).toBe(2);
   });

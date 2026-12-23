@@ -2183,7 +2183,7 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
       return;
     }
     if (browsing && version !== null) versionsBack.current?.focus();
-    else if (narrow || !commentsOpen) returnTo.current?.focus();
+    else returnTo.current?.focus();
     returnTo.current = null;
   }, [sheetShown]);
   useEffect(() => () => onSheet?.(false), []);
