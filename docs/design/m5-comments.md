@@ -71,7 +71,7 @@ The page service already reads every update at the gate. It learns who wrote wha
 
 - Each connection's Yjs client id is bound to its user (the context already holds `clientId`); the gate refuses an update that writes items under a client id bound to someone else on that page, so authorship can't be claimed falsely. (Built differently: items are credited to whoever sent them, since a client may have to send back text others wrote; [decision 0066](../decisions/0066-mentions-and-inbox.md).)
 - `page_update` gains `author_id` (migration 0022), so history can say who edited.
-- After a page has been quiet for 2 seconds, the page service compares the page's user mentions with those it last recorded (`app.page_mention`: page, block, mentioned user, item id, author), and records new ones with their author, found from the mention node's Yjs item. A removed mention is deleted. Doing this when idle, not per keystroke, keeps the cost off typing on long pages.
+- After a page has been quiet for 2 seconds, the page service compares the page's user mentions with those it last recorded (`app.page_mention`: page, block, mentioned user, item id, author), and records new ones with their author, found from the mention node's Yjs item. A removed mention is deleted. Doing this when idle, not per keystroke, keeps the cost off typing on long pages. An unread notification's text and block are brought up to date at the same look ([decision 0135](../decisions/0135-an-unread-mention-follows-the-page.md)).
 - A new mention of someone who can read the page makes a notification. Someone who can't read it isn't told anything, and the author sees "Ben can't see this page", with Share for those who may share (question 7).
 
 ### Notifications
