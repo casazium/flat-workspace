@@ -22,8 +22,13 @@ async function commentOn(page: Page, text: string, words: string) {
 test.describe("positive", () => {
   test("a page and what's inside it are one line in the trash, and come back together", async ({ browser }) => {
     const { page } = await signIn(browser, newWorkspace().invite, "Ada");
+    // Something stays, or the workspace would start again at its templates.
+    await titledPage(page, "Home");
     await titledPage(page, "Plan");
-    await (await openSidebar(page)).getByRole("button", { name: "New page inside Plan" }).click();
+    const nav = await openSidebar(page);
+    // On a computer the button shows once the pointer is on the page's line.
+    await nav.getByRole("link", { name: "Plan", exact: true }).hover();
+    await nav.getByRole("button", { name: "New page inside Plan" }).click();
     await expect(page.getByLabel("Page title")).toHaveValue("");
     await page.getByLabel("Page title").fill("Budget");
     await page.getByLabel("Page title").press("Enter");
@@ -40,7 +45,7 @@ test.describe("positive", () => {
     await page.getByRole("status").getByRole("link", { name: "Open it" }).click();
     await expect(page.getByLabel("Page title")).toHaveValue("Plan");
     await openSidebar(page);
-    await expect(pageLinks(page)).toHaveText(["Plan", "Budget"]);
+    await expect(pageLinks(page)).toHaveText(["Home", "Plan", "Budget"]);
   });
 
   test("a page without comments has the whole width; one with open comments opens with them beside the text", async ({ browser }) => {
@@ -114,6 +119,8 @@ test.describe("edge cases", () => {
   test("the trash opens from its address, as after a reload", async ({ browser }) => {
     needsAnotherLoad();
     const { page } = await signIn(browser, newWorkspace().invite, "Ada");
+    // Something stays, or the workspace would start again at its templates.
+    await titledPage(page, "Home");
     await titledPage(page, "Plan");
     await pageAction(page, "Move to trash");
     await openTrash(page);

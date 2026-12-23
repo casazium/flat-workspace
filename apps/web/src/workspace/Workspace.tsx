@@ -860,6 +860,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // When this person last moved a page to the trash. The page that opens next has the same button in the same place, and the
   // second press of a double-click mustn't take that page too.
   const trashedAt = useRef(-Infinity);
+  const pathNow = useRef(path);
+  pathNow.current = path;
   // Words typed for pages that haven't opened yet, by page.
   const earlyTexts = useRef(new Map<string, string>());
   // The pages put back since the app opened, with when each had gone: the trash leaves out what comes back with them.
@@ -1853,8 +1855,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               await rows?.writes.trash(open.id);
               trashedAt.current = performance.now();
               setTrashed({ id: open.id, title: pageTitle(open), from: pagePath(open.id) });
-              // A row's place is its database.
-              navigate(open.kind === "row" && openRow !== null && openRow !== undefined ? pagePath(openRow.parentId) : "/");
+              // Gone elsewhere while it was being written, the reader stays there. A row's place is its database.
+              if (pathNow.current === path) navigate(open.kind === "row" && openRow !== null && openRow !== undefined ? pagePath(openRow.parentId) : "/");
             })}
           />
         )}

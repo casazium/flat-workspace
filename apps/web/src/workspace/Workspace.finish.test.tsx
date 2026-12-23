@@ -321,6 +321,21 @@ describe("edge cases", () => {
     expect(screen.queryByRole("region", { name: "Start a page" })).toBeNull();
   });
 
+  it("leaves someone where they went while a page's move to the trash was still being written", async () => {
+    const { rows, visited, go } = setup();
+    await titled("Alpha");
+    await waitFor(() => expect(rows.made).toHaveLength(1));
+    const trash = rows.latest().writes.trash;
+    let write = () => {};
+    vi.spyOn(rows.latest().writes, "trash").mockImplementation((id) => new Promise<void>((done) => (write = () => void trash(id).then(done))));
+    pickNow("Move to trash");
+    go(TRASH_PATH);
+    await act(async () => write());
+    expect(await screen.findByRole("button", { name: "Restore Alpha" })).toBeTruthy();
+    await settled();
+    expect(visited).toEqual([]);
+  });
+
   it("shows a count past 99 as 99+, and says all of it", async () => {
     setup({ before: (rows) => Array.from({ length: 100 }, (_, i) => addThread(rows, `t_${i}`)) });
     await titled("Alpha");
