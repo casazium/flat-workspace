@@ -830,7 +830,7 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .proposal dl div { display: grid; grid-template-columns: max-content 1fr; gap: 8px; }
 .proposal dt { color: var(--muted); }
 .proposal dd { margin: 0; }
-.proposal.applied, .proposal.discarded { opacity: 0.75; }
+.proposal.applied, .proposal.discarded, .proposal.replaced { opacity: 0.75; }
 .chat-panel form { display: grid; gap: 6px; }
 .chat-panel textarea { width: 100%; resize: vertical; }
 .chat-panel .actions { display: flex; gap: 8px; justify-content: flex-end; }

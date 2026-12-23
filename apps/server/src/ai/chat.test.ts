@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { fit, historyOf, MAX_CALLS, MAX_RESULT, resultText, WRITTEN_AFTER, WRITTEN_AGAIN } from "./chat.ts";
+import { fit, historyOf, MAX_CALLS, MAX_RESULT, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, WRITTEN_AFTER, WRITTEN_AGAIN } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -237,6 +237,26 @@ describe("positive", () => {
     expect((await pool.query("SELECT user_id, via, action FROM app.agent_action WHERE page_id = $1 AND action = 'rename_page'", [pageId])).rows).toEqual([{ user_id: member.id, via: "chat", action: "rename_page" }]);
   });
 
+  it("tells the model which title the card offers, and one correction takes the first card's place", async () => {
+    const pageId = await page(owner, "One", { title: "Untidy" });
+    script = [use(call("rename_page", { pageId, title: "Olu" })), use(call("rename_page", { pageId, title: "Olu's Homepage" })), say("Proposed.")];
+    const events = lines(await ask(member, "rename page to Olu's Homepage", { pageId }));
+    const [first, second] = of(events, "proposal") as unknown as Array<{ proposal: { id: string; tool: string; input: object; preview: object }; replaces?: string }>;
+    expect(of(events, "proposal")).toHaveLength(2);
+    expect(first).not.toHaveProperty("replaces");
+    expect(second).toMatchObject({ replaces: first!.proposal.id, proposal: { tool: "rename_page", input: { pageId, title: "Olu's Homepage", was: "Untidy" }, preview: { page: { id: pageId, title: "Untidy" }, title: "Olu's Homepage" } } });
+    expect(second!.proposal.id).not.toBe(first!.proposal.id);
+    // What the model read of each: the card's title as it is, never the one it may think it sent.
+    const read_ = [asked.at(-2)!, asked.at(-1)!].map((r) => JSON.parse((r.turns.at(-1) as Extract<Turn, { role: "tool" }>).results[0]!.content) as object);
+    expect(read_).toEqual([
+      { content: expect.any(String), proposed: first!.proposal.id, card: { from: "Untidy", to: "Olu" }, note: RENAME_PROPOSED },
+      { content: expect.any(String), proposed: second!.proposal.id, replaces: first!.proposal.id, card: { from: "Untidy", to: "Olu's Homepage" }, note: RENAME_SETTLED },
+    ]);
+    expect((await read(owner, pageId)).page.title).toBe("Untidy");
+    expect((await member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "rename_page", input: second!.proposal.input, idempotencyKey: key() })).statusCode).toBe(200);
+    expect((await read(owner, pageId)).page.title).toBe("Olu's Homepage");
+  });
+
   it("a call written as text is dropped, the model told once, and its next round goes on as usual, both metered", async () => {
     const pageId = await page(owner);
     script = [writes, use(call("rename_page", { pageId, title: "New" })), say("Proposed.")];
@@ -355,6 +375,139 @@ describe("positive: rows", () => {
       "a page can't be made in Private here",
       "pages go under pages; rows go in a database",
     ]);
+  });
+});
+
+describe("negative: correcting a title", () => {
+  it("takes one correction for a page in an answer, and no third title", async () => {
+    const pageId = await page(owner);
+    script = [use(call("rename_page", { pageId, title: "A" })), use(call("rename_page", { pageId, title: "AB" })), use(call("rename_page", { pageId, title: "ABC" })), say("Proposed.")];
+    const events = lines(await ask(member, "Rename it", { pageId }));
+    expect(of(events, "proposal").map((e) => (e["proposal"] as { input: { title: string } }).input.title)).toEqual(["A", "AB"]);
+    expect(resultsSent().map((r) => r.error)).toEqual([false, false, true]);
+    expect(resultsSent().at(-1)!.content).toBe(RENAME_AGAIN);
+    expect(of(events, "done")).toHaveLength(1);
+  });
+
+  it("a title that was refused is no card, so the next one corrects nothing and can still be corrected", async () => {
+    const pageId = await page(owner);
+    script = [use(call("rename_page", { pageId, title: "  " })), use(call("rename_page", { pageId, title: "A" })), use(call("rename_page", { pageId, title: "AB" })), use(call("rename_page", { pageId, title: "" })), say("Proposed.")];
+    const sent = of(lines(await ask(member, "Rename it", { pageId })), "proposal") as unknown as Array<{ proposal: { id: string }; replaces?: string }>;
+    expect(sent.map((e) => e.replaces)).toEqual([undefined, sent[0]!.proposal.id]);
+    expect(resultsSent().map((r) => r.error)).toEqual([true, false, false, true]);
+    expect(resultsSent().at(-1)!.content).toBe("say the new title");
+  });
+});
+
+describe("edge cases: correcting a title", () => {
+  it("the same title again makes no second card, before or after a correction", async () => {
+    const pageId = await page(owner);
+    script = [
+      use(call("rename_page", { pageId, title: "A" })),
+      use(call("rename_page", { pageId, title: " A " })),
+      use(call("rename_page", { pageId, title: "AB" })),
+      use(call("rename_page", { pageId, title: "AB" })),
+      say("Proposed."),
+    ];
+    const sent = of(lines(await ask(member, "Rename it", { pageId })), "proposal") as unknown as Array<{ proposal: { id: string }; replaces?: string }>;
+    // Saying the first title twice didn't use up the correction, and the model read that the same card stands.
+    expect(resultsSent().map((r) => (JSON.parse(r.content) as { proposed: string }).proposed)).toEqual([0, 0, 1, 1].map((i) => sent[i]!.proposal.id));
+    expect(JSON.parse(resultsSent()[1]!.content)).toMatchObject({ card: { to: "A" }, note: RENAME_PROPOSED });
+    expect(sent.map((e) => e.replaces)).toEqual([undefined, sent[0]!.proposal.id]);
+    const again = resultsSent().at(-1);
+    expect(again!.error).toBe(false);
+    expect(JSON.parse(again!.content)).toMatchObject({ proposed: sent[1]!.proposal.id, card: { to: "AB" }, note: RENAME_SETTLED });
+  });
+
+  it("two titles in one round leave the later card, still to be corrected once the model has read it", async () => {
+    const pageId = await page(owner);
+    script = [
+      use(call("rename_page", { pageId, title: "A" }), call("rename_page", { pageId, title: "Olu" })),
+      use(call("rename_page", { pageId, title: "Olu's" }), call("rename_page", { pageId, title: "Olu's Homepage" })),
+      use(call("rename_page", { pageId, title: "Third" })),
+      say("Proposed."),
+    ];
+    const sent = of(lines(await ask(member, "Rename it", { pageId })), "proposal") as unknown as Array<{ proposal: { id: string; input: { title: string } }; replaces?: string }>;
+    expect(sent.map((e) => e.proposal.input.title)).toEqual(["A", "Olu", "Olu's", "Olu's Homepage"]);
+    expect(sent.map((e) => e.replaces)).toEqual([undefined, ...sent.slice(0, 3).map((e) => e.proposal.id)]);
+    expect(resultsSent().slice(0, 4).map((r) => (JSON.parse(r.content) as { note: string }).note)).toEqual([RENAME_PROPOSED, RENAME_PROPOSED, RENAME_SETTLED, RENAME_SETTLED]);
+    expect(resultsSent().at(-1)).toMatchObject({ content: RENAME_AGAIN, error: true });
+  });
+
+  it("the same title again is a fresh card once someone else renamed the page, and leaves the correction", async () => {
+    const pageId = await page(owner, "One", { title: "Untidy" });
+    script = [
+      use(call("rename_page", { pageId, title: "Olu" })),
+      () => {
+        before = owner.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "rename_page", input: { pageId, title: "Draft", was: "Untidy" }, idempotencyKey: key() });
+        return [{ stop: "end", usage: USAGE, calls: [call("search", { query: "x" })] }];
+      },
+      use(call("rename_page", { pageId, title: "Olu" })),
+      use(call("rename_page", { pageId, title: "Olu's Homepage" })),
+      say("Proposed."),
+    ];
+    const sent = of(lines(await ask(member, "Rename it", { pageId })), "proposal") as unknown as Array<{ proposal: { id: string; input: { title: string; was: string } }; replaces?: string }>;
+    expect(sent.map((e) => [e.proposal.input.title, e.proposal.input.was])).toEqual([["Olu", "Untidy"], ["Olu", "Draft"], ["Olu's Homepage", "Draft"]]);
+    expect(sent.map((e) => e.replaces)).toEqual([undefined, sent[0]!.proposal.id, sent[1]!.proposal.id]);
+  });
+
+  it("a correction first written as text is still made, and one past the call limit isn't", async () => {
+    const pageId = await page(owner);
+    script = [use(call("rename_page", { pageId, title: "Olu" })), writes, use(call("rename_page", { pageId, title: "Olu's Homepage" })), say("Proposed.")];
+    const events = lines(await ask(member, "Rename it", { pageId }));
+    expect(events.map((e) => e.type)).toEqual(["step", "proposal", "text", "restart", "step", "proposal", "text", "done"]);
+    expect(of(events, "proposal")[1]).toMatchObject({ replaces: (of(events, "proposal")[0]!["proposal"] as { id: string }).id });
+    const searches = Array.from({ length: MAX_CALLS - 1 }, () => call("search", { query: "x" }));
+    script = [use(call("rename_page", { pageId, title: "Olu" }), ...searches), use(call("rename_page", { pageId, title: "Olu's Homepage" })), say("Proposed.")];
+    const late = lines(await ask(member, "Rename it", { pageId }));
+    expect(of(late, "proposal")).toHaveLength(1);
+    expect(of(late, "done")).toHaveLength(1);
+  });
+
+  it("each page has its own card and its own correction, and the next answer starts afresh", async () => {
+    const [one, two] = [await page(owner), await page(owner)];
+    script = [
+      use(call("rename_page", { pageId: one, title: "O" }), call("rename_page", { pageId: two, title: "T" })),
+      use(call("rename_page", { pageId: one, title: "One" }), call("rename_page", { pageId: two, title: "Two" })),
+      say("Proposed."),
+    ];
+    const sent = of(lines(await ask(member, "Rename both")), "proposal") as unknown as Array<{ proposal: { id: string; input: { pageId: string; title: string } }; replaces?: string }>;
+    expect(sent.map((e) => [e.proposal.input.pageId, e.proposal.input.title, e.replaces])).toEqual([
+      [one, "O", undefined],
+      [two, "T", undefined],
+      [one, "One", sent[0]!.proposal.id],
+      [two, "Two", sent[1]!.proposal.id],
+    ]);
+    script = [use(call("rename_page", { pageId: one, title: "Uno" })), say("Proposed.")];
+    const [next] = of(lines(await ask(member, "Again")), "proposal");
+    expect(next).not.toHaveProperty("replaces");
+  });
+
+  it("a card applied while the answer went on: the correction starts from the title it gave the page", async () => {
+    const pageId = await page(owner, "One", { title: "Untidy" });
+    script = [
+      use(call("rename_page", { pageId, title: "Olu" })),
+      (r) => {
+        before = member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "rename_page", input: { pageId, title: "Olu", was: "Untidy" }, idempotencyKey: key() });
+        return say("Checking.")(r).slice(0, 1).concat({ stop: "end", usage: USAGE, calls: [call("search", { query: "x" })] });
+      },
+      use(call("rename_page", { pageId, title: "Olu's Homepage" })),
+      say("Proposed."),
+    ];
+    const sent = of(lines(await ask(member, "Rename it", { pageId })), "proposal") as unknown as Array<{ proposal: { input: object } }>;
+    expect(sent[1]!.proposal.input).toEqual({ pageId, title: "Olu's Homepage", was: "Olu" });
+    expect((await member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "rename_page", input: sent[1]!.proposal.input, idempotencyKey: key() })).statusCode).toBe(200);
+    expect((await read(owner, pageId)).page.title).toBe("Olu's Homepage");
+  });
+
+  it("titles with quotes, other scripts and the greatest length reach the card and the model whole", async () => {
+    for (const title of ["O'Brien’s \"big\" {plan} \\ `x`", "家族👨‍👩‍👧 – été", "x".repeat(1_000)]) {
+      const pageId = await page(owner);
+      script = [use(call("rename_page", { pageId, title })), say("Proposed.")];
+      const [sent] = of(lines(await ask(member, "Rename it", { pageId })), "proposal") as unknown as Array<{ proposal: { input: { title: string } } }>;
+      expect(sent!.proposal.input.title).toBe(title);
+      expect(JSON.parse(resultsSent()[0]!.content)).toMatchObject({ card: { to: title } });
+    }
   });
 });
 

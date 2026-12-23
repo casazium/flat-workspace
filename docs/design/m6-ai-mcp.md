@@ -71,7 +71,7 @@ Models read and write Markdown well and our blocks badly. M6 builds the first pa
 
 - A **Chat** panel beside the page (a sheet on a phone) from the page's header or the sidebar. It knows the open page and can use the tools.
 - **Answers cite the pages they used**, as links into the workspace.
-- **Writing is a proposal the person accepts** (question 6): the panel shows exactly what would change, with Apply and Discard. Apply runs the tool then; if the page changed since the proposal was made, it says so and asks again instead of applying.
+- **Writing is a proposal the person accepts** (question 6): the panel shows exactly what would change, with Apply and Discard. Apply runs the tool then; if the page changed since the proposal was made, it says so and asks again instead of applying. A page's new title that reached the card cut short can be corrected once, in the same answer (decision 0133).
 - **Conversations live in the tab** and go when it closes (question 9). The server keeps no transcript, only usage.
 - **Limits per answer:** 20 tool calls, 3 minutes, and a spending limit (question 7). The conversation sent each round is kept within a budget, oldest tool results dropped first.
 

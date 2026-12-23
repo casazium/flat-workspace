@@ -47,6 +47,16 @@ describe("positive", () => {
     expect(last(await chat("[[stubborn]]", ...told))).toMatchObject({ type: "done", stop: "written" });
   });
 
+  it("chat's marker for a title cut short: the whole one follows only once the card's title is read", async () => {
+    const chat = (...after: StreamRequest["turns"]) => run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn("[[misnamed]]", "p_1"), ...after] }));
+    const result = (content: string) => ({ role: "tool" as const, results: [{ callId: "c", content, error: false }] });
+    const titled = (title: string) => ({ type: "tools", calls: [{ name: "rename_page", input: { pageId: "p_1", title } }] });
+    expect((await chat()).events[0]).toMatchObject(titled("Named"));
+    expect((await chat(result(JSON.stringify({ card: { to: "Named" } })))).events[0]).toMatchObject(titled("Named by the stand-in"));
+    for (const other of ["{}", "not JSON", JSON.stringify({ card: { to: "Else" } })]) expect((await chat(result(other))).events[0]).toMatchObject({ type: "text" });
+    expect((await chat(result("{}"), result(JSON.stringify({ card: { to: "Named" } })))).events[0]).toMatchObject({ type: "text" });
+  });
+
   it("a script runs as written", async () => {
     const provider = scriptedProvider(() => [{ text: "a" }, { restart: true }, { text: "b" }, { stop: "limit", usage: null }], ["m1", "m2"]);
     expect(await run(provider.stream(request("x")))).toEqual({ events: [{ type: "text", text: "a" }, { type: "restart" }, { type: "text", text: "b" }, { type: "done", stop: "limit", usage: null }], error: null });

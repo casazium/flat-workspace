@@ -203,7 +203,8 @@ export type ChatLine =
   | { type: "restart" }
   | { type: "step"; tool: string }
   | { type: "cite"; pageId: string; title: string }
-  | { type: "proposal"; proposal: ChatProposal }
+  /** `replaces` is the id of an earlier proposal in this answer that this one corrects. */
+  | { type: "proposal"; proposal: ChatProposal; replaces?: string }
   | { type: "done"; stop: string }
   | { type: "error"; code: string; message: string; retryAfterS?: number };
 export type ApplyRequest = { chatId: string; tool: ChatProposal["tool"]; input: Record<string, unknown>; idempotencyKey: string };

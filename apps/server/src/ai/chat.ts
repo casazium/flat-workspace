@@ -45,6 +45,11 @@ export const CHAT_MAX_TOKENS = 8_000;
 export const WRITTEN_AGAIN = "this model wrote out a step instead of taking it, so nothing was changed. Ask again; if it keeps happening, an admin can choose a model that works better with tools";
 /** The same, when the answer had already proposed something, which can still be applied. */
 export const WRITTEN_AFTER = "this model wrote out a step instead of taking it, so the rest of the answer couldn't be finished. What it proposed can still be applied";
+/** What the model reads beside a new title it proposed; the system prompt says when to correct one (decision 0133). */
+export const RENAME_PROPOSED = "Shown to the person as a card offering exactly the title in card.to. Nothing has changed yet: they apply it or discard it after your answer. If card.to is right, don't propose it again.";
+/** The same, once the title was corrected. */
+export const RENAME_SETTLED = "Shown to the person as a card offering exactly the title in card.to. Nothing has changed yet: they apply it or discard it after your answer. Don't propose a title for this page again: say which one the card offers.";
+export const RENAME_AGAIN = "This page's new title was already corrected once in this answer, and the person sees that card. Don't call rename_page for it again: answer, saying which title the card offers.";
 /** At most this many tool calls in one answer (question 7's limits: 20 calls, 3 minutes, the answer's spending limit). */
 export const MAX_CALLS = 20;
 export const ANSWER_MS = 180_000;
@@ -85,11 +90,17 @@ export type ChatEvent =
   | { type: "step"; tool: string }
   /** A page the answer read, to cite. */
   | { type: "cite"; pageId: string; title: string }
-  | { type: "proposal"; proposal: Proposal }
+  /** A change to show. `replaces` is the id of an earlier proposal in this answer that this one corrects. */
+  | { type: "proposal"; proposal: Proposal; replaces?: string }
   | { type: "done"; stop: string }
   | { type: "error"; code: string; message: string; retryAfterS?: number };
 
 export type Proposal = { id: string; tool: string; input: Record<string, unknown>; preview: unknown };
+
+/** The title last proposed for a page in this answer: its card, made in which round from which title, and whether it is a correction. */
+type Renamed = { id: string; title: string; was: string; round: number; corrected: boolean };
+/** An answer's new titles so far, by page, and its round of calls now: the model reads what a call came to only in the next. */
+type Renames = { round: number; readonly of: Map<string, Renamed> };
 
 /** Whether two readings of a workspace's settings send requests to the same place, with the same key and model. */
 const samePlace = (a: AiSettings, b: AiSettings) =>
@@ -235,6 +246,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const model = modelOf(settings);
     const managed = settings.mode === "managed";
     const cited = new Set<string>();
+    const renames: Renames = { round: 0, of: new Map() };
     let calls = 0;
     let spent = 0;
     let warned = false;
@@ -324,6 +336,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         // Private pages as the person allows them now: they may have withdrawn it while the model was answering.
         const actor: Caller = { ...caller, role: now_.role, privateAllowed: current.mode === "managed" || (await privateAllowed(caller.userId, caller.workspaceId)) };
         const results: ToolResult[] = [];
+        renames.round++;
         for (const call of called.calls) {
           calls++;
           // Every call is a step, run or not: the panel starts a round's words after the round's steps.
@@ -332,7 +345,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             results.push({ callId: call.id, content: `This answer has used its ${MAX_CALLS} tool calls: answer now with what you have.`, error: true });
             continue;
           }
-          results.push(await run(actor, call, line, cited));
+          results.push(await run(actor, call, line, cited, renames));
         }
         if (calls > MAX_CALLS) {
           // Told once to answer with what it has; asking again after that ends the answer here.
@@ -350,7 +363,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
   }
 
   /** One call: a reader runs, a writer is checked and proposed. A refusal goes back to the model to work with. */
-  async function run(caller: Caller, call: ToolCall, line: (event: ChatEvent) => void, cited: Set<string>): Promise<ToolResult> {
+  async function run(caller: Caller, call: ToolCall, line: (event: ChatEvent) => void, cited: Set<string>, renames: Renames): Promise<ToolResult> {
     const input = (typeof call.input === "object" && call.input !== null && !Array.isArray(call.input) ? call.input : {}) as Record<string, unknown>;
     const cite = (pageId: string, title: string) => {
       if (cited.has(pageId)) return;
@@ -384,6 +397,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           value = await getRows(tools, caller, { databaseId: input["databaseId"], cursor: input["cursor"] });
           break;
         }
+        case "rename_page":
+          value = await proposeTitle(caller, input, line, renames);
+          break;
         default: {
           if (!WRITE_NAMES.has(call.name)) return { callId: call.id, content: `There is no tool called ${JSON.stringify(call.name).slice(0, 100)}.`, error: true };
           const proposal = await propose(caller, call.name, input);
@@ -398,7 +414,30 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     }
   }
 
-  /** A writer's call as a proposal: its input as Apply takes it, and what it would change. */
+  /**
+   * A new title as a proposal, and what the model reads of it: the title the card offers, so that it can see one that
+   * was cut short, and correct it once. A page has one card at a time in an answer: another title takes its place.
+   */
+  async function proposeTitle(caller: Caller, input: Record<string, unknown>, line: (event: ChatEvent) => void, { round, of }: Renames): Promise<object> {
+    const preview = await previewRename(tools, caller, { pageId: input["pageId"], title: input["title"] });
+    const { page, title } = preview;
+    const card = { from: page.title, to: title };
+    const earlier = of.get(page.id);
+    const same = earlier?.title === title;
+    // The same card again, unless the page was renamed since: Apply would refuse that one, so it is made afresh.
+    if (earlier !== undefined && same && earlier.was === page.title) return { proposed: earlier.id, card, note: earlier.corrected ? RENAME_SETTLED : RENAME_PROPOSED };
+    // A correction is another title from a model that has read what the card offers; two in one round are not one.
+    const correction = earlier !== undefined && !same && earlier.round < round;
+    if (correction && earlier.corrected) throw new ToolError("invalid", RENAME_AGAIN);
+    const id = `pr_${randomUUID()}`;
+    const replaces = earlier === undefined ? {} : { replaces: earlier.id };
+    line({ type: "proposal", proposal: { id, tool: "rename_page", input: { pageId: page.id, title, was: page.title }, preview }, ...replaces });
+    const corrected = correction || earlier?.corrected === true;
+    of.set(page.id, { id, title, was: page.title, round, corrected });
+    return { proposed: id, ...replaces, card, note: corrected ? RENAME_SETTLED : RENAME_PROPOSED };
+  }
+
+  /** Any other writer's call as a proposal: its input as Apply takes it, and what it would change. */
   async function propose(caller: Caller, tool: string, input: Record<string, unknown>): Promise<Proposal> {
     const id = `pr_${randomUUID()}`;
     switch (tool) {
@@ -417,10 +456,6 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         // `private` goes with it, so a page the model meant for the person alone is never made in the workspace.
         const applied = { parentId: input["parentId"] ?? null, title: input["title"], markdown: input["markdown"], ...(input["private"] === undefined ? {} : { private: input["private"] }) };
         return { id, tool: "create_page", input: applied, preview: await previewPage(tools, caller, applied) };
-      }
-      case "rename_page": {
-        const preview = await previewRename(tools, caller, { pageId: input["pageId"], title: input["title"] });
-        return { id, tool: "rename_page", input: { pageId: preview.page.id, title: preview.title, was: preview.page.title }, preview };
       }
       case "create_row": {
         const applied = { databaseId: input["databaseId"], title: input["title"] ?? "", cells: input["cells"] ?? {} };

@@ -5,7 +5,7 @@ import { inviteFrom, query, titledPage } from "./sharing.ts";
 /**
  * Chat (M6 PR 2c; docs/design/m6-ai-mcp.md, "Chat"), against the stand-in provider (AI_STANDIN=on in stack.ts). The
  * person's message decides what the stand-in does: [[read]] reads the open page, [[append]] and [[replace]] propose a
- * change to it, [[rename]] a new title, [[written]] and [[stubborn]] write a call as text, [[busy]] is rate limited. Proposals change nothing until Apply, which writes as the person, and syncs.
+ * change to it, [[rename]] a new title, [[misnamed]] one cut short and then the whole one, [[written]] and [[stubborn]] write a call as text, [[busy]] is rate limited. Proposals change nothing until Apply, which writes as the person, and syncs.
  */
 /** The panel: beside the page, or on a phone a sheet over it (a dialog). */
 const chat = (page: Page) => page.getByRole(phone() ? "dialog" : "complementary", { name: "Chat" });
@@ -123,6 +123,24 @@ test.describe("negative", () => {
 });
 
 test.describe("edge cases", () => {
+  test("a title the model cut short is corrected before Apply: the first card is replaced, and only the whole title is applied", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    await say(owner.page, "Change the title [[misnamed]]");
+    const cut = chat(owner.page).getByRole("region", { name: "Proposed: Rename “Plan” to “Named”" });
+    const whole = chat(owner.page).getByRole("region", { name: "Proposed: Rename “Plan” to “Named by the stand-in”" });
+    await expect(whole).toContainText("Nothing changes until you press Apply.", { timeout: 30_000 });
+    await expect(cut).toContainText("Replaced by a newer one below.");
+    await expect(cut.getByRole("button")).toHaveCount(0);
+    await expect(whole.getByRole("button", { name: "Apply" })).toBeEnabled({ timeout: 30_000 });
+    await expect(owner.page.getByLabel("Page title")).toHaveValue("Plan");
+    await whole.getByRole("button", { name: "Apply" }).click();
+    await expect(whole).toContainText("Applied.");
+    await expect(whole).not.toContainText("Nothing changes until");
+    await expect(owner.page.getByLabel("Page title")).toHaveValue("Named by the stand-in", { timeout: 30_000 });
+  });
+
   test("a page changed after the proposal isn't written over: Apply says so and asks again", async ({ browser }) => {
     const { invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");
