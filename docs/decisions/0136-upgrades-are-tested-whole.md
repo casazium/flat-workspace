@@ -1,0 +1,28 @@
+# 0136: Upgrades are tested whole, and signing out reaches every tab
+
+- Status: accepted
+- Date: 2026-12-23
+- Extends: [0098](0098-signing-out-offline.md) (signing out offline) and [0121](0121-changes-wait-for-their-owner.md) (changes wait for their owner)
+- Evidence: `packages/db/src/older-database.ts`, `packages/db/src/upgrade.test.ts`; `apps/server/fixtures/older-apps/`, `apps/server/src/upload/older-apps.test.ts`; `apps/web/e2e/tabs.spec.ts`, `Workspace.signout.test.tsx`
+
+## Context
+
+Every migration has a test of its own, on rows made for it. Nothing took one database, with rows as each version left them, through all of them. And every upload test sends what today's app sends, while a device that has been offline, or a tab left open, sends what its own version did. Both matter from the first team that keeps its work here.
+
+Two tabs of one browser share the session and everything the device keeps. A sign-out made offline told the other tabs. One made online didn't: the other tab saw its rows go, and said "You aren't a member of this workspace any more" to someone who had only signed out.
+
+## Decision
+
+- **One small workspace grows up with the product.** `growTo(pool, version)` runs the migrations up to each past version in turn and writes rows as that version's server did, the unusual ones included: a workspace id from before ids had to be ASCII, a page whose maker has left, a Private page without its owner, a title of 2,000 characters, an import into a Private section. The tests upgrade it from each version to the newest.
+- **What an upgrade takes away is listed, with the migration that means it.** Every table, column, row and value is compared before and after. A migration that changes old rows fails the test until someone adds the line. What an upgrade adds isn't listed.
+- **Seeds aren't changed to suit a migration.** One that refuses an old row would refuse it in somebody's database too. New versions go at the end.
+- **Old apps' uploads are recordings,** made by running each version's own code, and never edited. They are sent to a database upgraded from that version: everything is saved, and a change already saved before the upgrade is answered as a duplicate and not saved twice. That holds only while a change's hash stays the same from version to version, so the recorded hashes are compared too.
+- **How far back:** the versions at the end of M2, M3, M5 and M7. The server refuses changes older than 30 days, so a recording older than that shows only that the format still reads, and may be dropped when keeping it costs something.
+- **Signing out in one tab signs the others out.** The browser's note of who is signed in goes when they sign out. Another tab showing their workspace loads again when it does, as it already did for an offline sign-out, and finds itself signed out. A tab that isn't showing anyone's does nothing.
+
+## Consequences
+
+- Each new milestone adds a version to the list.
+- A session that ends by itself also makes the other tabs load again. Changes that wait are kept, as 0121 says.
+- The rows' file is emptied at sign-out, and the browser deletes it once no tab that had it open is still the same load. This was so before, with one tab too.
+- These don't measure how long an upgrade takes on a large database.

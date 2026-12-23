@@ -1,0 +1,462 @@
+{
+ "at": 1796644800000,
+ "requests": [
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page",
+      "id": "p_olu_0001",
+      "data": {
+       "scope": "workspace",
+       "sort_key": "d",
+       "title": "",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0002\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "ad93a4e153bcc840c15ea1bd6e6a6ca7176641248e49a0ad075cc6506aad49c0"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_olu_0001",
+      "data": {
+       "title": "Trip 🏔 — “plans”"
+      },
+      "metadata": "{\"opId\":\"o_olu_0003\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "f93897cb6113e37d490bd3643ceca1e406bd63a081974d8a7fc91cd4fd8b4885"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page",
+      "id": "p_olu_0004",
+      "data": {
+       "parent_id": "p_olu_0001",
+       "scope": "workspace",
+       "sort_key": "a0000",
+       "title": "",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0005\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "2816f0abf7dada52ff87c827e0fb5d4fbf20099956ebf7526937a6ac40751463"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_olu_0004",
+      "data": {
+       "title": "Packing"
+      },
+      "metadata": "{\"opId\":\"o_olu_0006\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "c0354f025248231679395cb93f94cb2af1f71d58a0aaf1483fed2e141a703d65"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_olu_0004",
+      "data": {
+       "parent_id": null,
+       "sort_key": "e"
+      },
+      "metadata": "{\"opId\":\"o_olu_0007\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "33a562d9b32487d336796c78cc76f4f3ca58a5a58348c2ac120f5680326ea429"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_notes",
+      "data": {
+       "trashed_at": "2026-12-07T12:00:00.000Z"
+      },
+      "metadata": "{\"opId\":\"o_olu_0008\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "891769168fa9d890ab80c2dd04c37ca05d5a5fbaf6b5ccce30f8fc4f94fc74c6"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_notes",
+      "data": {
+       "trashed_at": null
+      },
+      "metadata": "{\"opId\":\"o_olu_0009\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "10b355a5c324915b231088b73da39f63c67105761a0804aa61b7e7b93cdd76b7"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page",
+      "id": "p_olu_0010",
+      "data": {
+       "scope": "private",
+       "sort_key": "f",
+       "title": "",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0011\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "54517f8f55e0ee673e0a70673c4aec22402241a77a51be1f550301df11a8cf9c"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_olu_0010",
+      "data": {
+       "title": "Diary"
+      },
+      "metadata": "{\"opId\":\"o_olu_0012\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "af78c154a906fcec82055cef32b9b88bd2f2b4793d65d61ccefdd937fa7c845e"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page_share",
+      "id": "u_gus:p_olu_0001",
+      "data": {
+       "level": "view",
+       "page_id": "p_olu_0001",
+       "user_id": "u_gus"
+      },
+      "metadata": "{\"opId\":\"o_olu_0013\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "c14243cfd01ce94d4a6c30412d5fef12d76e30d89809fb984eece3ffedb72939"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page_share",
+      "id": "u_gus:p_olu_0001",
+      "data": {
+       "level": "edit"
+      },
+      "metadata": "{\"opId\":\"o_olu_0014\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "4528e5100b3384f0f358eb39266234cf9a81d9e28beb7c986efa15d77a518b2c"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page_link",
+      "id": "l_olu_0015",
+      "data": {
+       "created_by": "u_olu",
+       "page_id": "p_plan",
+       "token_hash": "abababababababababababababababababababababababababababababababab",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0016\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "1d5a84d231908f13dbb8cdae742bd558d4be48b66f357f35fc9066af2bd3e1db"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page_link",
+      "id": "l_olu_0015",
+      "data": {
+       "revoked_at": "2026-12-07T12:00:00.000Z"
+      },
+      "metadata": "{\"opId\":\"o_olu_0017\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "8b19fb22d9f9cc75b0438f208e78302cd168c286479020e0df01fbe0fe5f4df8"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "workspace",
+      "id": "w_studio",
+      "data": {
+       "links_enabled": 0
+      },
+      "metadata": "{\"opId\":\"o_olu_0018\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "50d15def73c3e229231d459cdef1155985716d0225fab1a5b782d179f10d85d6"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "workspace_member",
+      "id": "u_mel:w_studio",
+      "data": {
+       "role": "admin"
+      },
+      "metadata": "{\"opId\":\"o_olu_0019\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "34ca74fbfa0ac8eae6eca91da72b1ef537c4dec8d75d30991ff21553f16e8826"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m2",
+    "ops": [
+     {
+      "op": "DELETE",
+      "table": "workspace_member",
+      "id": "u_ann:w_studio",
+      "data": {},
+      "metadata": "{\"opId\":\"o_olu_0020\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "6b6bf63567775b6e8e44fed1d730f0c8e96950f6ef814457e5cedc52c3f86a4e"
+   ]
+  },
+  {
+   "by": "u_gus",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_gus_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "guest_page",
+      "id": "u_gus:p_shared",
+      "data": {
+       "title": "Shared by Gus"
+      },
+      "metadata": "{\"opId\":\"o_gus_0001\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "49a11b0359ddec62ca224fd6bb31a7a50cae4c9175146dade14b1dded81acacb"
+   ]
+  },
+  {
+   "by": "u_gus",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_gus_m2",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "guest_page",
+      "id": "u_gus:p_gus_0002",
+      "data": {
+       "level": "edit",
+       "page_id": "p_gus_0002",
+       "parent_id": "p_shared",
+       "sort_key": "a0000",
+       "title": "",
+       "user_id": "u_gus",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_gus_0003\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "da143c57dcda9c787f0ebc9276725dfe20539bb17a007b4dca1278f55d27be60"
+   ]
+  },
+  {
+   "by": "u_gus",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_gus_m2",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "guest_page",
+      "id": "u_gus:p_gus_0002",
+      "data": {
+       "title": "Under it"
+      },
+      "metadata": "{\"opId\":\"o_gus_0004\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "8a2334449cf4d28e654cad8c53510f62c482edaeeb6b6f7359f5f4ead2ae9b16"
+   ]
+  }
+ ]
+}

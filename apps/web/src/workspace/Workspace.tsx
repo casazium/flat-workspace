@@ -430,12 +430,15 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       clearInterval(timer);
     };
   }, [api, signOutWaiting]);
-  // Another tab signed out offline: this one loads again, which closes its rows and pages and finds itself signed out,
-  // rather than keep the device's data open or write to it. So does a tab still showing one person once someone else has
-  // signed in from another: the browser has one session, and it's theirs now (decision 0121).
+  // Another tab signed out: this one loads again, which closes its rows and pages and finds itself signed out, rather
+  // than keep the device's data open or write to it. Offline the pending note says so, and online that nobody is
+  // signed in here now (decision 0136); without it, this tab saw only its rows go, and said they'd been removed from
+  // the workspace. So does a tab still showing one person once someone else has signed in from another: the browser has
+  // one session, and it's theirs now (decision 0121).
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === SIGN_OUT_PENDING_KEY && e.newValue !== null) reloadApp();
+      if (e.key === SIGN_OUT_PENDING_KEY && e.newValue !== null) return reloadApp();
+      if (e.key === SNAPSHOT_KEY && e.newValue === null && userId !== null) return reloadApp();
       const now = e.key === SNAPSHOT_KEY ? readSnapshot(e.newValue) : null;
       if (now !== null && userId !== null && now.user.id !== userId) reloadApp();
     };
