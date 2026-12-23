@@ -26,7 +26,7 @@ async function queued(): Promise<Entry[]> {
   return out;
 }
 let ids = 0;
-const writes = () => databaseWrites(db, { now: () => 1_765_000_000_000, newId: (prefix: string) => `${prefix}_${++ids}` });
+const writes = () => databaseWrites(db, { userId: "u_me", now: () => 1_765_000_000_000, newId: (prefix: string) => `${prefix}_${++ids}` });
 const reads = () => readDatabases((sql, params) => db.getAll(sql, params));
 
 async function serverDatabase() {

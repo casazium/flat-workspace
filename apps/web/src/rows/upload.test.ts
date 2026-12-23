@@ -103,6 +103,20 @@ describe("positive", () => {
     expect(await listed()).toEqual([{ rowId: "p_2", op: "PUT", status: "rejected:not_found", reason: null }]);
   });
 
+  it("doesn't send who made a page, which the device notes for itself, and sends who made a link", async () => {
+    await db.writeTransaction(async (tx) => {
+      await tx.execute("INSERT INTO page (id, workspace_id, scope, title, sort_key, created_by, _metadata) VALUES ('p_1', 'w_1', 'workspace', 'Mine', 'a0000', 'u_1', ?)", [meta()]);
+      await tx.execute("INSERT INTO page_link (id, page_id, workspace_id, created_by, _metadata) VALUES ('l_1', 'p_1', 'w_1', 'u_1', ?)", [meta()]);
+    });
+    const { sent, fetcher } = server(all("applied"));
+    await upload(fetcher).run();
+    expect(sent[0]!.body.ops.map((o) => o.data)).toEqual([
+      { workspace_id: "w_1", scope: "workspace", title: "Mine", sort_key: "a0000" },
+      { page_id: "p_1", workspace_id: "w_1", created_by: "u_1" },
+    ]);
+    expect(await db.getAll("SELECT created_by AS by FROM page WHERE id = 'p_1'")).toEqual([{ by: "u_1" }]);
+  });
+
   it("asks nothing of the server when the queue is empty", async () => {
     const { sent, fetcher } = server(all("applied"));
     await upload(fetcher).run();

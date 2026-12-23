@@ -58,7 +58,7 @@ export type FakeRows = Rows & {
   failNextWrite: () => void;
 };
 
-export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRows {
+export function sqliteRows({ synced = true, userId = "u_1" }: { synced?: boolean; userId?: string } = {}): FakeRows {
   const db = new DatabaseSync(":memory:");
   const columnsOf = (table: keyof typeof TABLES) => [...Object.keys(TABLES[table]), ...Object.keys(table in WRITE_ONLY ? WRITE_ONLY[table as keyof typeof WRITE_ONLY] : {})];
   for (const table of SYNCED_TABLES) db.exec(`CREATE TABLE ${table} (id TEXT PRIMARY KEY, ${columnsOf(table).join(", ")}${TRACKED.has(table) ? ", _metadata" : ""})`);
@@ -105,7 +105,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
     turn = mine.catch(() => undefined);
     return mine;
   };
-  const real = pageWrites({ writeTransaction });
+  const real = pageWrites({ writeTransaction }, { userId });
   // The row a page's write lands on: its page row, or a guest's own row (M2 PR 11d), as writes.ts chooses.
   const rowOf = (id: string): string | undefined =>
     db.prepare("SELECT 1 FROM page WHERE id = ?").get(id) !== undefined
@@ -133,7 +133,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
       ),
   };
   const members = memberWrites(withDeletes);
-  const pages = pageWrites(withDeletes);
+  const pages = pageWrites(withDeletes, { userId });
   const allShares = () => (db.prepare("SELECT id FROM page_share ORDER BY id").all() as Array<{ id: string }>).map((r) => r.id);
   const pageRow = (id: string) =>
     JSON.stringify([db.prepare("SELECT parent_id, scope, sort_key FROM page WHERE id = ?").get(id), db.prepare("SELECT parent_id, sort_key FROM guest_page WHERE page_id = ?").get(id)]);
@@ -199,7 +199,7 @@ export function sqliteRows({ synced = true }: { synced?: boolean } = {}): FakeRo
     ...readComments(getAll),
     ...readNotifications(getAll),
     ...readFavorites(getAll),
-    databaseWrites: databaseWrites(recorded),
+    databaseWrites: databaseWrites(recorded, { userId }),
     commentWrites: commentWrites(recorded),
     notificationWrites: notificationWrites(recorded),
     favoriteWrites: favoriteWrites(recorded),
@@ -385,7 +385,7 @@ export function mirror(rows: FakeRows, account: Account, pages: readonly Page[],
 }
 
 /** A rows service that opens fake rows per user and records them (the newest is `latest()`) and every sweep. */
-export function fakeOpenRows(make: (userId: string) => FakeRows = () => sqliteRows()): RowService & {
+export function fakeOpenRows(make: (userId: string) => FakeRows = (userId) => sqliteRows({ userId })): RowService & {
   open: OpenRows;
   made: Array<{ userId: string; rows: FakeRows; signOut: OnSignedOut }>;
   swept: Array<string | null>;

@@ -182,6 +182,19 @@ describe("positive", () => {
     expect(await pageOf(p)).toMatchObject({ scope: "private", owner_id: me, created_by: me });
   });
 
+  it("stores the session's person as a new page's maker when the change names them, and refuses it naming anyone else", async () => {
+    const ws = await workspace();
+    const [me, other] = [await person(ws), await person(ws)];
+    const [mine, forged] = [id("p"), id("p")];
+    expect(statuses(await each(me, [create(mine, ws, { created_by: me }), create(forged, ws, { created_by: other })]))).toEqual(["applied", "rejected:invalid"]);
+    expect(await pageOf(mine)).toMatchObject({ created_by: me });
+    expect(await pageOf(forged)).toBeUndefined();
+    // Its answer lost, the same change is sent again by a tab of the other version: still saved, not a mismatch.
+    const again = id("p");
+    expect(statuses(await upload(me, [{ ...create(again, ws, { created_by: me }), opId: "again" }]))).toEqual(["applied"]);
+    expect(await upload(me, [{ ...create(again, ws), opId: "again" }])).toMatchObject([{ status: "duplicate", originalStatus: "applied" }]);
+  });
+
   it("lets a guest edit, create under and move within their edit share, through their own guest rows", async () => {
     const ws = await workspace();
     const owner = await person(ws, "owner");

@@ -98,6 +98,29 @@ describe("positive", () => {
     expect((await made[0]!.connector()!.fetchCredentials())?.endpoint).toBe("https://app.example.test/powersync");
   });
 
+  it("notes the person whose rows are open as the maker of the pages and databases made in them (decision 0134)", async () => {
+    const makers: unknown[] = [];
+    const { make } = fakeMake();
+    const execute = async (sql: string, params: unknown[] = []) => {
+      const columns = /^INSERT INTO page \(([^)]*)\)/.exec(sql)?.[1]!.split(", ");
+      // The kind and the title are written in the SQL, so the maker is the last value but one.
+      if (columns !== undefined) makers.push(columns.at(-2) === "created_by" ? params.at(-2) : "no maker");
+    };
+    const { open } = browserRows({
+      signedIn: async () => true,
+      origin: "https://app.example.test",
+      token: async () => ({ token: "t", expiresAt: "x" }),
+      storage: memory().storage,
+      make: (name) => ({ ...make(name), writeTransaction: (work: (tx: unknown) => Promise<unknown>) => work({ execute, getAll: async () => [] }) }) as unknown as RowDb,
+    });
+    for (const user of ["u_1", "u_2"]) {
+      const rows = open(user, () => {});
+      await rows.writes.create("w_1", null);
+      await rows.databaseWrites.create("w_1", null);
+    }
+    expect(makers).toEqual(["u_1", "u_1", "u_2", "u_2"]);
+  });
+
   it("uploads to apps/server on the app's origin with the install id, and lists a refusal in that user's own database", async () => {
     const { storage } = memory();
     const { made, make } = fakeMake();

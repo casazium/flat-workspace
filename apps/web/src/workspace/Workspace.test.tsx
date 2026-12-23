@@ -68,9 +68,9 @@ describe("positive", () => {
     const made = device.db.prepare("SELECT id, parent_id AS parentId, scope, title, sort_key AS sortKey, created_by AS createdBy FROM page WHERE id = ? OR id = ?").all(device.queue[0]!.id, device.queue[1]!.id) as Array<Record<string, string | null>>;
     const top = made.find((m) => m["parentId"] === null)!;
     const inside = made.find((m) => m["parentId"] === "p_a")!;
-    // Last among the top-level pages, first inside Alpha; the server says who made it.
+    // Last among the top-level pages, first inside Alpha, and known as this person's (decision 0134).
     expect(top["sortKey"]! > api.pages[1]!.sortKey).toBe(true);
-    expect(inside).toMatchObject({ scope: "workspace", title: "", sortKey: "a0000", createdBy: null });
+    expect(inside).toMatchObject({ scope: "workspace", title: "", sortKey: "a0000", createdBy: "u_1" });
     await waitFor(() => expect(links()).toEqual(["Alpha", "Untitled", "Beta", "Untitled"]));
     // Nothing went through M1's routes.
     expect(api.calls).toEqual([]);

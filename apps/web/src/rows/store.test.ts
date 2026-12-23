@@ -87,7 +87,7 @@ const at = (s: number) => new Date(Date.UTC(2026, 11, 8, 0, 0, s));
 describe("positive", () => {
   it("connects at once, without upload throttling, and reads through the database", async () => {
     const f = fakeDb();
-    const rows = rowsOf(f.db, connector);
+    const rows = rowsOf(f.db, connector, "u_1");
     expect(f.calls[0]).toBe('connect {"crudUploadThrottleMs":0,"retryDelayMs":1000}');
     expect(await rows.pages("w_1")).toEqual([]);
     expect(f.calls.at(-1)).toBe("getAll WITH RECURSIVE gone(id)");
@@ -95,7 +95,7 @@ describe("positive", () => {
 
   it("writes pages in one transaction each, and reads the queue and the couldn't-save list through the database", async () => {
     const f = fakeDb();
-    const rows = rowsOf(f.db, connector);
+    const rows = rowsOf(f.db, connector, "u_1");
     f.calls.length = 0;
     const id = await rows.writes.create("w_1", null);
     expect(id).toMatch(/^p_[A-Za-z0-9_-]{16}$/);
@@ -120,7 +120,7 @@ describe("positive", () => {
 
   it("tells listeners when any synced table changes", () => {
     const f = fakeDb();
-    const rows = rowsOf(f.db, connector);
+    const rows = rowsOf(f.db, connector, "u_1");
     let heard = 0;
     rows.onChange(() => heard++);
     f.fireChange();
@@ -131,7 +131,7 @@ describe("positive", () => {
 
   it("tells listeners each time a full sync completes, and reports having synced", () => {
     const f = fakeDb();
-    const rows = rowsOf(f.db, connector);
+    const rows = rowsOf(f.db, connector, "u_1");
     let syncs = 0;
     rows.onSynced(() => syncs++);
     expect(rows.synced()).toBe(false);
@@ -143,10 +143,10 @@ describe("positive", () => {
 
   it("closes by disconnecting and closing, and clears by deleting the rows as well", async () => {
     const a = fakeDb();
-    await rowsOf(a.db, connector).close();
+    await rowsOf(a.db, connector, "u_1").close();
     expect(a.calls.slice(1)).toEqual(["stop changes", "stop status", "disconnect", "close"]);
     const b = fakeDb();
-    await rowsOf(b.db, connector).clear();
+    await rowsOf(b.db, connector, "u_1").clear();
     expect(b.calls.slice(1)).toEqual(["stop changes", "stop status", "disconnectAndClear", "close"]);
   });
 
@@ -189,14 +189,14 @@ describe("negative", () => {
   it("isn't stopped by a connection that fails: the device's rows still read", async () => {
     const f = fakeDb();
     f.failConnect(new Error("offline"));
-    const rows = rowsOf(f.db, connector);
+    const rows = rowsOf(f.db, connector, "u_1");
     await new Promise((r) => setTimeout(r, 0));
     expect(await rows.workspaces("u_1")).toEqual([]);
   });
 
   it("doesn't count a sync that is still downloading, hasn't completed, or didn't move on", () => {
     const f = fakeDb({ hasSynced: true, lastSyncedAt: at(5) });
-    const rows = rowsOf(f.db, connector);
+    const rows = rowsOf(f.db, connector, "u_1");
     let syncs = 0;
     rows.onSynced(() => syncs++);
     f.fireStatus({ hasSynced: true, lastSyncedAt: at(5), dataFlowStatus: {} });
@@ -209,7 +209,7 @@ describe("negative", () => {
 
   it("stops telling a listener once it unsubscribes, and everyone once put away", async () => {
     const f = fakeDb();
-    const rows = rowsOf(f.db, connector);
+    const rows = rowsOf(f.db, connector, "u_1");
     let a = 0;
     let b = 0;
     const off = rows.onChange(() => a++);
@@ -226,7 +226,7 @@ describe("negative", () => {
 describe("edge cases", () => {
   it("counts the first sync after opening a device that had synced before, once it moves on", () => {
     const f = fakeDb({ hasSynced: true, lastSyncedAt: at(1) });
-    const rows = rowsOf(f.db, connector);
+    const rows = rowsOf(f.db, connector, "u_1");
     expect(rows.synced()).toBe(true);
     let syncs = 0;
     rows.onSynced(() => syncs++);
@@ -238,7 +238,7 @@ describe("edge cases", () => {
 
   it("lets a listener unsubscribe while being told, without skipping the others", () => {
     const f = fakeDb();
-    const rows = rowsOf(f.db, connector);
+    const rows = rowsOf(f.db, connector, "u_1");
     const heard: string[] = [];
     const off = rows.onChange(() => {
       heard.push("first");

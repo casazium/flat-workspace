@@ -228,8 +228,8 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
 export function fakeWorld(pages: Page[] = [], account: Account | null = ACCOUNT, { synced = true, edit = new Set() }: { synced?: boolean; edit?: ReadonlySet<string> } = {}) {
   const api = fakeApi(pages, account);
   const rows = fakeOpenRows(() => {
-    const made = sqliteRows({ synced });
     const who = api.signedIn() ?? account;
+    const made = sqliteRows({ synced, ...(who === null ? {} : { userId: who.user.id }) });
     if (who !== null) mirror(made, who, api.pages, undefined, edit);
     return made;
   });

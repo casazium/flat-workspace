@@ -55,9 +55,9 @@ test.describe("positive", () => {
     // A real mention, from the page to Slack.
     await visit(owner.page, `/p/${planId}`);
     await editor(owner.page).click();
-    await type(owner.page, "Over to you @Mel");
+    // The mention last: the excerpt is the line as it stood when the server looked.
+    await type(owner.page, "Over to you please @Mel");
     await owner.page.getByRole("listbox", { name: "Mention" }).getByRole("option", { name: "Mel", selected: true }).click();
-    await type(owner.page, "please");
     await saved(owner.page);
     await expect(sidebar(mel.page).getByRole("link", { name: /^Inbox/ })).toHaveText("Inbox1 unread", { timeout: 30_000 });
     expect(await sentTo(mel.email)).toEqual([]);
@@ -65,7 +65,7 @@ test.describe("positive", () => {
     await expect.poll(async () => (await sentTo(mel.email)).length, { timeout: 30_000 }).toBe(1);
     const [message] = await sentTo(mel.email);
     expect(message).toMatchObject({ team, text: "Olu mentioned you on Plan" });
-    expect(JSON.stringify(message!.blocks)).toContain("Over to you @Mel please");
+    expect(JSON.stringify(message!.blocks)).toContain("Over to you please @Mel");
     const link = new URL(/http[^"]*\/p\/[^"]*/.exec(JSON.stringify(message!.blocks))![0]);
     await mel.page.goto(`${link.pathname}${link.search}${link.hash}`);
     await expect(mel.page.getByLabel("Page title")).toHaveValue("Plan");

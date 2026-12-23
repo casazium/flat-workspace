@@ -136,8 +136,8 @@ export function rowsConnector(origin: string, token: TokenSource, onSignedOut: (
   };
 }
 
-/** Wraps a PowerSync database: reads, change and sync notices, and how it is put away. Connects at once. */
-export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
+/** Wraps `userId`'s PowerSync database: reads, change and sync notices, and how it is put away. Connects at once. */
+export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector, userId: string): Rows {
   const changed = new Set<() => void>();
   const synced = new Set<() => void>();
   let lastSync = db.currentStatus.lastSyncedAt?.getTime() ?? null;
@@ -178,12 +178,12 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector): Rows {
     ...readNotifications(getAll),
     ...readFavorites(getAll),
     ...readQueue(getAll),
-    writes: pageWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
+    writes: pageWrites({ writeTransaction: (work) => db.writeTransaction(work) }, { userId }),
     memberWrites: memberWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     shareWrites: shareWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     linkWrites: linkWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     workspaceWrites: workspaceWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
-    databaseWrites: databaseWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
+    databaseWrites: databaseWrites({ writeTransaction: (work) => db.writeTransaction(work) }, { userId }),
     commentWrites: commentWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     notificationWrites: notificationWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     favoriteWrites: favoriteWrites({ writeTransaction: (work) => db.writeTransaction(work) }),

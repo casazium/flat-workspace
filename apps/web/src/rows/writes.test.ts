@@ -24,7 +24,7 @@ async function queued() {
 }
 let ids = 0;
 const options = { now: () => 1_765_000_000_000, newId: (prefix: string) => `${prefix}_${++ids}` };
-const writes = () => pageWrites(db, options);
+const writes = () => pageWrites(db, { ...options, userId: "u_me" });
 const queue = () => readQueue((sql, params) => db.getAll(sql, params));
 /** A page as the server sent it: written, then taken off the queue. */
 async function serverPage(id: string, over: Record<string, string | null> = {}) {
@@ -46,10 +46,11 @@ describe("positive", () => {
     await serverPage("p_b", { sort_key: "a0002" });
     const id = await writes().create("w_1", null);
     expect(await queued()).toEqual([
-      { op: "PUT", table: "page", id, data: { workspace_id: "w_1", scope: "workspace", title: "", sort_key: "a0006" }, metadata: { opId: expect.stringMatching(/^o_/), createdAt: 1_765_000_000_000 } },
+      { op: "PUT", table: "page", id, data: { workspace_id: "w_1", scope: "workspace", title: "", sort_key: "a0006", created_by: "u_me" }, metadata: { opId: expect.stringMatching(/^o_/), createdAt: 1_765_000_000_000 } },
     ]);
-    // The server decides who made it; the device leaves it empty and doesn't send it.
-    expect(await db.getAll("SELECT created_by AS createdBy FROM page WHERE id = ?", [id])).toEqual([{ createdBy: null }]);
+    // Off the queue and not yet back from the server, it is still known as this person's (decision 0134).
+    expect(await db.getAll("SELECT created_by AS createdBy FROM page WHERE id = ?", [id])).toEqual([{ createdBy: "u_me" }]);
+    expect(await queue().creating()).toEqual(new Set());
   });
 
   it("puts a new top-level page in the Private section when asked, and a subpage of a Private page there too (M2 PR 10c)", async () => {
@@ -61,7 +62,7 @@ describe("positive", () => {
       { id: top, scope: "private" },
       { id: sub, scope: "private" },
     ]);
-    expect((await queued()).map((c) => c.data)).toEqual([{ workspace_id: "w_1", parent_id: top, scope: "private", title: "", sort_key: FIRST_KEY }]);
+    expect((await queued()).map((c) => c.data)).toEqual([{ workspace_id: "w_1", parent_id: top, scope: "private", title: "", sort_key: FIRST_KEY, created_by: "u_me" }]);
   });
 
   it("puts a page inside another after its last child, trashed ones included, as the server would", async () => {
@@ -225,9 +226,9 @@ describe("edge cases", () => {
     await w.create("w_1", null, "workspace");
     await w.create("w_1", null, "private");
     expect((await queued()).map((c) => c.data)).toEqual([
-      { workspace_id: "w_1", parent_id: "p_elsewhere", scope: "private", title: "", sort_key: FIRST_KEY },
-      { workspace_id: "w_1", scope: "workspace", title: "", sort_key: "a0008" },
-      { workspace_id: "w_1", scope: "private", title: "", sort_key: "a0009" },
+      { workspace_id: "w_1", parent_id: "p_elsewhere", scope: "private", title: "", sort_key: FIRST_KEY, created_by: "u_me" },
+      { workspace_id: "w_1", scope: "workspace", title: "", sort_key: "a0008", created_by: "u_me" },
+      { workspace_id: "w_1", scope: "private", title: "", sort_key: "a0009", created_by: "u_me" },
     ]);
   });
 

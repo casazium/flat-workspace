@@ -43,7 +43,7 @@ async function queued(): Promise<Entry[]> {
 }
 let ids = 0;
 const options = { now: () => 1_765_000_000_000, newId: (prefix: string) => `${prefix}_${++ids}`, newPropertyId: () => `p_${"x".repeat(20)}${String(++ids).padStart(4, "0")}` };
-const writes = () => databaseWrites(db, options);
+const writes = () => databaseWrites(db, { ...options, userId: "u_me" });
 const reads = () => readDatabases((sql, params) => db.getAll(sql, params));
 const json = (v: unknown) => JSON.parse(String(v)) as Record<string, unknown>;
 
@@ -84,7 +84,7 @@ describe("positive", () => {
       ["PUT", "page"],
       ["PUT", "database_view"],
     ]);
-    expect(entries[0]!).toMatchObject({ id, data: { workspace_id: "w_1", scope: "workspace", kind: "database", title: "", sort_key: "a0000" } });
+    expect(entries[0]!).toMatchObject({ id, data: { workspace_id: "w_1", scope: "workspace", kind: "database", title: "", sort_key: "a0000", created_by: "u_me" } });
     expect(json(entries[1]!.data["view"])).toEqual({ id: entries[1]!.id, databaseId: id, name: "Table", type: "table", filters: [], sorts: [], hiddenPropertyIds: [] });
     expect(entries[1]!.data).toMatchObject({ database_id: id, workspace_id: "w_1" });
     for (const e of entries) expect(e.metadata).toEqual({ opId: expect.stringMatching(/^o_/), createdAt: 1_765_000_000_000 });
@@ -114,7 +114,7 @@ describe("positive", () => {
       ["PUT", "page", b],
       ["PUT", "row_values", b],
     ]);
-    expect(entries[0]!.data).toMatchObject({ parent_id: "d_1", kind: "row", scope: "private", sort_key: "a0000" });
+    expect(entries[0]!.data).toMatchObject({ parent_id: "d_1", kind: "row", scope: "private", sort_key: "a0000", created_by: "u_me" });
     expect(entries[2]!.data).toMatchObject({ sort_key: "a0001" });
     expect(entries[1]!.data).toEqual({ database_id: "d_1", workspace_id: "w_1", cells: "{}" });
     expect((await reads().database("d_1"))!.rows.map((r) => r.id)).toEqual([a, b]);

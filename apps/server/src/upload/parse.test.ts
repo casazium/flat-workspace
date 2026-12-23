@@ -24,6 +24,13 @@ describe("positive", () => {
     expect(hashOp({ op: "PATCH", table: "page", id: "p1", data: { title: "z" } })).not.toBe(a.hash);
   });
 
+  it("hashes a new page the same whether or not it names its maker, and nothing else so (decision 0134)", () => {
+    const hash = (over: Record<string, unknown>, data: Record<string, unknown>) => parseUpload({ installId: "i", ops: [op({ op: "PUT", data, ...over })] }).ops[0]!.hash;
+    expect(hash({}, { title: "x", created_by: "u1" })).toBe(hash({}, { title: "x" }));
+    expect(hash({}, { title: "x", created_by: "u1" })).not.toBe(hash({}, { title: "y", created_by: "u1" }));
+    for (const over of [{ op: "PATCH" }, { table: "page_link" }]) expect(hash(over, { title: "x", created_by: "u1" })).not.toBe(hash(over, { title: "x" }));
+  });
+
   it("takes shares and memberships, and the links a removal keeps, which count in the hash", () => {
     const removal = (keepLinks?: string[]) =>
       parseUpload({ installId: "i", ops: [{ op: "DELETE", table: "workspace_member", id: "u1:w1", metadata: JSON.stringify({ opId: "o1", createdAt: 1, ...(keepLinks ? { keepLinks } : {}) }) }] }).ops[0]!;

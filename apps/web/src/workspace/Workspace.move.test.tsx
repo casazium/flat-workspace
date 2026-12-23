@@ -1,19 +1,22 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { offered, pick, pickNow } from "../ui/testing.ts";
 import type { FakeRows } from "../rows/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
 import type { Account } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { Workspace } from "./Workspace.tsx";
+import { MOVE_SLOW_MS, Workspace } from "./Workspace.tsx";
 
 /**
  * Moving pages in the workspace (M2 PR 11c): who gets the Move button, moves written on the device and queued, into and
  * out of Private with the pages under them, shares stopped on the way in, what closes Private, refusals with the
  * server's reason, and when the dialog closes.
  */
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const as = (role: Account["workspaces"][number]["role"], more: Account["workspaces"] = []): Account => ({ ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role }, ...more] });
 const PAGES = [page({ id: "p_a", title: "Alpha", sortKey: "a1" }), page({ id: "p_kid", title: "Kid", parentId: "p_a", sortKey: "a1" }), page({ id: "p_b", title: "Beta", sortKey: "a2" })];
@@ -161,6 +164,93 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("lets a page that has uploaded, but not come back with who made it, go into Private (decision 0134)", async () => {
+    const { rows, go, visited } = setup();
+    const r = await opened(rows);
+    pickNow("New page");
+    await waitFor(() => expect(visited).toHaveLength(1));
+    go(visited[0]!);
+    // The connection drops here: the change is off the queue, and the server's row hasn't arrived.
+    act(() => r.deliver());
+    await waitFor(async () => expect((await r.creating()).size).toBe(0));
+    const d = await openMove();
+    expect(d.queryByText(/can't go into Private/)).toBeNull();
+    fireEvent.change(d.getByLabelText("Move to"), { target: { value: "private:" } });
+    fireEvent.click(d.getByRole("button", { name: "Move" }));
+    await waitFor(() => expect(outline(privateSection())).toEqual(["Untitled"]));
+  });
+
+  it("keeps Private closed to a page whose maker the server no longer knows", async () => {
+    const { rows } = setup();
+    const r = await opened(rows);
+    put(r, "page", { id: "p_a", workspace_id: "w_1", parent_id: null, scope: "workspace", title: "Alpha", icon: null, sort_key: "a1", trashed_at: null, created_by: null });
+    const d = await openMove();
+    expect((d.getByRole("option", { name: "Top of Private" }) as HTMLOptionElement).disabled).toBe(true);
+  });
+
+  it("says Move is waiting when the device's rows don't answer, only after a while, and opens it when they do", async () => {
+    const { rows } = setup();
+    const r = await opened(rows);
+    const read = r.subtree;
+    let release = () => {};
+    r.subtree = async (id) => {
+      await new Promise<void>((done) => (release = done));
+      return read(id);
+    };
+    vi.useFakeTimers();
+    pickNow("Move");
+    await act(() => vi.advanceTimersByTimeAsync(MOVE_SLOW_MS - 1));
+    expect([screen.queryByRole("alert"), moveDialog()]).toEqual([null, null]);
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(screen.getByRole("alert").textContent).toBe("Move is still waiting for this device's copy of the workspace. If it doesn't open soon, reload the page.");
+    release();
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(moveDialog()).not.toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(MOVE_SLOW_MS * 2));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says nothing about waiting, then or later, when Move opens at once", async () => {
+    const { rows } = setup();
+    await opened(rows);
+    vi.useFakeTimers();
+    pickNow("Move");
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(moveDialog()).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(MOVE_SLOW_MS * 2));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("doesn't say Move is waiting once its read has failed, even after the error is cleared", async () => {
+    const { rows } = setup();
+    const r = await opened(rows);
+    r.subtree = async () => Promise.reject(new Error("disk"));
+    vi.useFakeTimers();
+    pickNow("Move");
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(screen.getByRole("alert").textContent).toContain("Can't read the pages inside this one.");
+    // Anything done next clears the error, and here it leaves the rows as they were.
+    r.writes.create = () => new Promise(() => {});
+    pickNow("New page");
+    await act(() => vi.advanceTimersByTimeAsync(MOVE_SLOW_MS * 2));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("stops waiting for Move, saying nothing, once another page is opened", async () => {
+    const { rows, go } = setup();
+    const r = await opened(rows);
+    r.subtree = () => new Promise(() => {});
+    vi.useFakeTimers();
+    pickNow("Move");
+    await act(() => vi.advanceTimersByTimeAsync(MOVE_SLOW_MS));
+    expect(screen.getByRole("alert").textContent).toContain("Move is still waiting");
+    go("/p/p_b");
+    await act(() => vi.advanceTimersByTimeAsync(MOVE_SLOW_MS * 2));
+    expect((screen.getByLabelText("Page title") as HTMLInputElement).value).toBe("Beta");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("lets a page made on this device, which the server hasn't sent back, go into Private", async () => {
     const { rows, go, visited } = setup();
     const r = await opened(rows);

@@ -20,6 +20,6 @@ A guest's device holds no `page` rows. PowerSync's guest stream sends them their
 ## Consequences
 
 - Guests can work on what is shared with them offline, as members do on the workspace, and the server stays the only judge of what they may change.
-- A guest's new page has no creator on the device until the server sends it back, as for members. Guests have no Private section, so nothing reads the creator for them.
+- A guest's new page has no creator on the device until the server sends it back. Guests have no Private section, so nothing reads the creator for them.
 - Sort keys for a guest's new or moved page are computed among the pages the guest can see, so they may tie with keys of pages the guest can't see. Ties are ordered by id everywhere, as before.
 - Guests can't delete a page for good. The server keeps that for owners and admins, so the app offers it to no one yet.
