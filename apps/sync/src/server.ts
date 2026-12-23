@@ -482,8 +482,10 @@ export async function startPageServer(options: ServerOptions) {
         metrics.mentionsTold += told;
       } catch (error) {
         if (error instanceof Fenced || error instanceof PageNotFound) return onFenced(state, error);
-        // Still due: the next change, or the page closing, looks again.
+        // Still due: looked at again after a quiet spell, or as the page closes. The wait starts over, or a page that has
+        // been due a while would try again at once, and again.
         m.due = true;
+        m.since = now();
         console.error(`looking for mentions failed for ${state.pageId}`, (error as Error).message);
       }
     })().finally(() => {
@@ -876,7 +878,8 @@ export async function startPageServer(options: ServerOptions) {
       // Twice: a look already under way may have started before the last change.
       for (let i = 0; i < 2 && (state.mentions.due || state.mentions.looking !== null); i++) await lookForMentions(state);
       if (state.writer.fenced) return;
-      if (state.writer.rows > state.compactedRows) await compactNow(state);
+      // With a look still due, the log is kept: a page opened with one is looked at again.
+      if (state.writer.rows > state.compactedRows && !state.mentions.due) await compactNow(state);
       if (state.writer.pending) {
         queueUnload(state);
         throw new Error("writes pending");

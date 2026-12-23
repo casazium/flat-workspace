@@ -14,7 +14,7 @@ Each acceptance item from [the M5 plan](m5-comments.md), with the tests that sho
 
 - `apps/web/e2e/inbox.spec.ts:29` a mention in a page reaches its person, opens at its block, and reads as read on their other device; `:66` a comment's mention and a reply open their thread.
 - **Who is told:** `packages/notify/src/index.test.ts:60` for any event: each person once, never the actor, only people who can read the page.
-- **Mentions are derived by the server, not taken from a claim:** `apps/sync/src/mentions.test.ts:135` the page service finds them in the page; `:296` and names who sent them, whatever the client says.
+- **Mentions are derived by the server, not taken from a claim:** `apps/sync/src/mentions.test.ts:138` the page service finds them in the page; `:299` and names who sent them, whatever the client says.
 - **Losing access takes notifications away:** `apps/web/e2e/inbox.spec.ts:174` a share stopped; `packages/db/src/notifications.test.ts:158` agrees with `packages/access` about every person and page.
 - **Mentioning someone who can't see the page:** `inbox.spec.ts:154` they aren't told, the author is, and can share it.
 

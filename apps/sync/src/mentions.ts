@@ -98,6 +98,7 @@ function groupBy<T>(all: Iterable<T>, by: (item: T) => string): Map<string, T[]>
 
 const STORED = "SELECT client_id, clock, user_id, block_id FROM app.page_mention WHERE page_id = $1";
 type Unread = { id: string; user_id: string; block_id: string | null; actor_id: string | null; excerpt: string };
+const READ = "SELECT id, user_id, block_id, actor_id, excerpt FROM app.notification WHERE page_id = $1 AND kind = 'mention' AND read_at IS NOT NULL ORDER BY created_at, id";
 const UNREAD = "SELECT id, user_id, block_id, actor_id, excerpt FROM app.notification WHERE page_id = $1 AND kind = 'mention' AND read_at IS NULL ORDER BY created_at, id";
 /** Less than the second Postgres waits before it looks for a deadlock, so that it is the look that gives way, not someone's upload. */
 export const LOCK_WAIT_MS = 500;
@@ -181,100 +182,163 @@ async function outdated(pool: pg.Pool, pageId: string, seen: readonly Mention[])
 type Change = { seen: readonly Mention[]; before: readonly Row[]; gone: readonly Row[]; added: readonly Mention[]; authorOf: AuthorOf };
 
 /**
- * Brings the page's unread notifications up to date, and returns the added mentions that only took another's place, and
- * so aren't news. Which took whose, for each person: first those rewritten in their own block, then those saying what a
- * notification says, then the rest in the page's order. A notification whose mention had gone before this look is left
- * alone, unless something new is there.
+ * Brings the page's unread notifications up to date, and returns the added mentions that aren't news, because they took
+ * another's place. An editor's items don't say which took whose: it reuses them across blocks. So, for each person: what
+ * is in a block that already mentioned them is that block's; then a notification goes with its own item, or to a line
+ * that says what it says, or to one its own people wrote; and what is left over is matched in the page's order.
  */
 async function follow(db: pg.PoolClient, pageId: string, { seen, before, gone, added, authorOf }: Change): Promise<Set<Mention>> {
-  const replacements = new Set<Mention>();
-  /** Mentions gone from each spot, and for each person, with nothing in their place yet. */
-  const wentFrom = new Map([...groupBy(gone, spotOfRow)].map(([s, all]) => [s, all.length]));
-  const wentOf = new Map([...groupBy(gone, (r) => r.user_id)].map(([id, all]) => [id, all.length]));
-  const replaces = (m: Mention) => {
-    replacements.add(m);
-    wentOf.set(m.userId, wentOf.get(m.userId)! - 1);
-  };
-  for (const m of added) {
-    const left = wentFrom.get(spotOf(m)) ?? 0;
-    if (left === 0) continue;
-    wentFrom.set(spotOf(m), left - 1);
-    replaces(m);
-  }
-  const elsewhere = new Set(added.filter((m) => !replacements.has(m)));
-  const theirs = groupBy(elsewhere, (m) => m.userId);
-
-  const { rows: notes } = await db.query<Unread>(`${UNREAD} FOR UPDATE`, [pageId]);
-  const words = notes.length === 0 ? null : await wordsFor(db, pageId, seen);
   const at = groupBy(seen, spotOf);
-  const byKey = new Map(seen.map((m) => [key(m), m]));
   const was = groupBy(before, spotOfRow);
+  const isNew = new Set(added);
   /** Whether a block mentions someone more than it did. If not, an item that turns up there is that block's own, reused by the editor. */
   const grew = (m: Mention) => at.get(spotOf(m))!.length > (was.get(spotOf(m))?.length ?? 0);
+  const recordedIn = new Map(before.map((r) => [rowKey(r), r.block_id]));
+  const moved = seen.filter((m) => !isNew.has(m) && recordedIn.get(key(m)) !== m.blockId);
 
-  const changed: Unread[] = [];
-  const ended: string[] = [];
-  const taken = new Set<string>();
-  const say = (n: Unread, blockId: string | null, text: string) => {
-    if (blockId !== n.block_id || text !== n.excerpt) changed.push({ ...n, block_id: blockId, excerpt: text });
+  const replacements = new Set<Mention>();
+  /** Mentions of each person that went, with nothing in their place yet. */
+  const went = new Map([...groupBy(gone, (r) => r.user_id)].map(([id, all]) => [id, all.length]));
+  const someWent = (userId: string) => (went.get(userId) ?? 0) > 0;
+  const accountFor = (userId: string) => went.set(userId, went.get(userId)! - 1);
+  const replaces = (m: Mention) => {
+    replacements.add(m);
+    accountFor(m.userId);
   };
-  /** One a person a block: where another is waiting, this one has nothing to add. */
-  const move = (n: Unread, m: Mention) => {
-    if (taken.has(spotOf(m))) return void ended.push(n.id);
-    taken.add(spotOf(m));
-    say(n, m.blockId, words!(m, n.user_id));
+  /** The same line as before, even if no item went: the editor may have put its own to use elsewhere. */
+  const stands = (m: Mention) => {
+    if (!isNew.has(m) || replacements.has(m)) return;
+    replacements.add(m);
+    if (someWent(m.userId)) accountFor(m.userId);
   };
-  const homeless: Array<{ n: Unread; moved: Mention | undefined }> = [];
-  for (const n of notes) {
-    const there = at.get(spotOfRow(n));
-    const recorded = was.get(spotOfRow(n)) ?? [];
-    const moved = recorded.map((r) => byKey.get(rowKey(r))).find((m) => m !== undefined && m.blockId !== n.block_id && grew(m));
-    const onlyNew = there?.every((m) => elsewhere.has(m)) === true;
-    if (there === undefined || (onlyNew && moved !== undefined)) {
-      if (recorded.length > 0) homeless.push({ n, moved });
-    } else if (onlyNew && recorded.length === 0 && there.every((m) => ![null, n.actor_id, n.user_id].includes(writerOf(m, authorOf)))) {
-      // Its mention went a while ago, and now someone else mentions them here, which is news of its own. One the server,
-      // whoever wrote it or its reader brought back is still the old one.
-      ended.push(n.id);
-    } else {
-      taken.add(spotOfRow(n));
-      say(n, n.block_id, reworded(n, there, words!));
+  // A block has room for as many as it had. An item it kept is one of them, and one that moved on to a block with more takes its room along.
+  const room = new Map([...was].map(([s, all]) => [s, all.length]));
+  const fill = (s: string) => room.set(s, (room.get(s) ?? 0) - 1);
+  for (const m of seen) if (!isNew.has(m)) fill(spotOf(m));
+  for (const m of moved) if (grew(m)) fill(spot(m.userId, recordedIn.get(key(m))!));
+  for (const m of added) {
+    if ((room.get(spotOf(m)) ?? 0) <= 0 || !someWent(m.userId)) continue;
+    fill(spotOf(m));
+    replaces(m);
+  }
+
+  const { rows: notes } = await db.query<Unread>(UNREAD, [pageId]);
+  /** Those read whose mentions the page still had at the last look. What they say isn't news either. */
+  const read = added.length === 0 ? [] : (await db.query<Unread>(READ, [pageId])).rows.filter((n) => was.has(spotOfRow(n)));
+  if (notes.length > 0 || read.length > 0) {
+    const words = await wordsFor(db, pageId, seen);
+    const elsewhere = groupBy(added.filter((m) => !replacements.has(m)), (m) => m.userId);
+    /** Whether a mention may stand for a notification: its author wrote it, or its reader or the server put it there. */
+    const itsOwn = (n: Unread, m: Mention) => [null, n.actor_id, n.user_id].includes(writerOf(m, authorOf));
+    const changed: Unread[] = [];
+    const ended: string[] = [];
+    const taken = new Set<string>();
+    const say = (n: Unread, blockId: string | null, text: string) => {
+      if (blockId !== n.block_id || text !== n.excerpt) changed.push({ ...n, block_id: blockId, excerpt: text });
+    };
+    /** One a person a block: where another is waiting, this one has nothing to add. */
+    const move = (n: Unread, m: Mention) => {
+      if (taken.has(spotOf(m))) return void ended.push(n.id);
+      taken.add(spotOf(m));
+      say(n, m.blockId, words(m, n.user_id));
+    };
+
+    /** A mention in the notification's own block, on a line that says what it says. */
+    const standing = (n: Unread) => at.get(spotOfRow(n))?.find((m) => words(m, n.user_id) === n.excerpt);
+
+    const movedByKey = new Map(moved.map((m) => [key(m), m]));
+    const homeless: Array<{ n: Unread; own: Mention | undefined }> = [];
+    /** Those whose mention had gone before this look. */
+    const empty: Unread[] = [];
+    for (const n of notes) {
+      const recorded = was.get(spotOfRow(n));
+      if (recorded === undefined) {
+        empty.push(n);
+        continue;
+      }
+      const there = at.get(spotOfRow(n));
+      const same = standing(n);
+      if (same !== undefined) {
+        stands(same);
+        taken.add(spotOfRow(n));
+        continue;
+      }
+      const own = recorded.map((r) => movedByKey.get(rowKey(r))).find((m) => m !== undefined && grew(m));
+      if (there === undefined || (own !== undefined && there.every((m) => isNew.has(m) && !replacements.has(m)))) homeless.push({ n, own });
+      else {
+        taken.add(spotOfRow(n));
+        say(n, n.block_id, reworded(n, there, words));
+      }
     }
-  }
-  const lost: Unread[] = [];
-  for (const { n, moved } of homeless) {
-    if (moved !== undefined) move(n, moved);
-    else lost.push(n);
-  }
-  // By what they say, all of them before any is placed by the page's order, so that nobody's words become another's.
-  const saying = new Map<string, Mention[]>();
-  for (const id of new Set(lost.map((n) => n.user_id))) for (const [text, all] of groupBy(theirs.get(id) ?? [], (m) => words!(m, id))) saying.set(JSON.stringify([id, text]), all);
-  const unplaced = lost.filter((n) => {
-    const same = saying.get(JSON.stringify([n.user_id, n.excerpt]))?.shift();
-    if (same === undefined) return true;
-    replaces(same);
-    move(n, same);
-    return false;
-  });
-  const rest = groupBy(
-    [...elsewhere].filter((m) => {
-      if (replacements.has(m) || (wentOf.get(m.userId) ?? 0) === 0) return false;
-      replaces(m);
-      return true;
-    }),
-    (m) => m.userId,
-  );
-  for (const n of unplaced) {
-    const next = rest.get(n.user_id)?.shift();
-    if (next !== undefined) move(n, next);
-    // Kept while the page mentions them elsewhere, so that a line that comes back, by an undo, isn't told of twice.
-    else say(n, n.block_id, "");
-  }
+    const lost: Unread[] = [];
+    for (const { n, own } of homeless) {
+      if (own !== undefined) move(n, own);
+      else lost.push(n);
+    }
+    // By what they say, all of them before any other way, so that nobody's words become another's.
+    const strayed: Unread[] = [];
+    for (const n of read) {
+      const same = standing(n);
+      if (same === undefined) strayed.push(n);
+      else stands(same);
+    }
+    const saying = new Map<string, Mention[]>();
+    for (const id of new Set([...lost, ...strayed].map((n) => n.user_id))) {
+      const theirs = [...(elsewhere.get(id) ?? []).filter((m) => !replacements.has(m)), ...moved.filter((m) => m.userId === id && !taken.has(spotOf(m)))];
+      for (const [text, all] of groupBy(theirs, (m) => words(m, id))) saying.set(JSON.stringify([id, text]), all);
+    }
+    const alike = (n: Unread) => saying.get(JSON.stringify([n.user_id, n.excerpt]))?.shift();
+    const unplaced = lost.filter((n) => {
+      const same = alike(n);
+      if (same === undefined) return true;
+      stands(same);
+      move(n, same);
+      return false;
+    });
+    for (const n of strayed) {
+      const same = alike(n);
+      if (same !== undefined) stands(same);
+    }
+    for (const n of unplaced) {
+      const next = someWent(n.user_id) ? elsewhere.get(n.user_id)?.find((m) => !replacements.has(m) && itsOwn(n, m)) : undefined;
+      if (next !== undefined) {
+        replaces(next);
+        move(n, next);
+        continue;
+      }
+      // Kept while the page mentions them elsewhere, so that a line that comes back, by an undo, isn't told of twice. What
+      // someone else wrote meanwhile isn't in its place.
+      if (someWent(n.user_id)) accountFor(n.user_id);
+      say(n, n.block_id, "");
+    }
+    const news = new Set<Mention>();
+    for (const n of empty) {
+      const there = at.get(spotOfRow(n));
+      if (there === undefined) continue;
+      if (taken.has(spotOfRow(n))) ended.push(n.id);
+      else if (there.every((m) => isNew.has(m) && !replacements.has(m) && !itsOwn(n, m))) {
+        // Someone else mentions them here now, which is news of its own.
+        ended.push(n.id);
+        for (const m of there) news.add(m);
+      } else {
+        taken.add(spotOfRow(n));
+        say(n, n.block_id, reworded(n, there, words));
+      }
+    }
+    for (const m of added) if (!replacements.has(m) && !news.has(m) && someWent(m.userId)) replaces(m);
 
-  if (ended.length > 0) await db.query("DELETE FROM app.notification WHERE id = ANY($1)", [ended]);
-  if (changed.length > 0) {
-    await db.query("UPDATE app.notification n SET block_id = t.b, excerpt = t.e FROM unnest($1::text[], $2::text[], $3::text[]) AS t(i, b, e) WHERE n.id = t.i", [changed.map((n) => n.id), changed.map((n) => n.block_id), changed.map((n) => n.excerpt)]);
+    // Only the ones that change are locked, and not one just marked read, which stays as it was.
+    if (ended.length > 0) await db.query("DELETE FROM app.notification WHERE id = ANY($1) AND read_at IS NULL", [ended]);
+    if (changed.length > 0) {
+      await db.query("UPDATE app.notification n SET block_id = t.b, excerpt = t.e FROM unnest($1::text[], $2::text[], $3::text[]) AS t(i, b, e) WHERE n.id = t.i AND n.read_at IS NULL", [
+        changed.map((n) => n.id),
+        changed.map((n) => n.block_id),
+        changed.map((n) => n.excerpt),
+      ]);
+    }
+    return replacements;
   }
+  for (const m of added) if (!replacements.has(m) && someWent(m.userId)) replaces(m);
   return replacements;
 }
 
