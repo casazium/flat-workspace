@@ -18,11 +18,11 @@ Two tabs of one browser share the session and everything the device keeps. A sig
 - **Seeds aren't changed to suit a migration.** One that refuses an old row would refuse it in somebody's database too. New versions go at the end.
 - **Old apps' uploads are recordings,** made by running each version's own code, and never edited. They are sent to a database upgraded from that version: everything is saved, and a change already saved before the upgrade is answered as a duplicate and not saved twice. That holds only while a change's hash stays the same from version to version, so the recorded hashes are compared too.
 - **How far back:** the versions at the end of M2, M3, M5 and M7. The server refuses changes older than 30 days, so a recording older than that shows only that the format still reads, and may be dropped when keeping it costs something.
-- **Signing out in one tab signs the others out.** The browser's note of who is signed in goes when they sign out. Another tab showing their workspace loads again when it does, as it already did for an offline sign-out, and finds itself signed out. A tab that isn't showing anyone's does nothing.
+- **Signing out in one tab signs the others out.** The browser's note of who is signed in goes when they sign out. Another tab showing their workspace loads again when it does, as it already did for an offline sign-out, and finds itself signed out. A tab at the beta terms, or of someone in no workspace, stays as it is until its next request is refused. The tab that is signing out never loads again before it has cleared the device, whichever tab notices first, and a tab that finds the session ended leaves alone the note that the person chose to.
 
 ## Consequences
 
 - Each new milestone adds a version to the list.
-- A session that ends by itself also makes the other tabs load again. Changes that wait are kept, as 0121 says.
+- A session that ends by itself also makes the other tabs load again. Changes that wait are kept, as 0121 says, if the browser could note that they wait; if its storage is full, the second tab's load deletes them, as any later load would have.
 - The rows' file is emptied at sign-out, and the browser deletes it once no tab that had it open is still the same load. This was so before, with one tab too.
 - These don't measure how long an upgrade takes on a large database.

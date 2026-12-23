@@ -390,7 +390,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       local?.forget();
       if (person !== null && !keep) {
         local?.markRowsUnsent(person, false);
-        local?.markDiscard(person, false);
+        // A session that ended may have been ended by a sign-out another tab is still clearing up after: its note stays
+        // until that tab, or the next load, is done with it.
+        if (!ended) local?.markDiscard(person, false);
       }
       sweep(keep ? person : null);
       if (ended && last !== null) {
@@ -435,10 +437,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // signed in here now (decision 0136); without it, this tab saw only its rows go, and said they'd been removed from
   // the workspace. So does a tab still showing one person once someone else has signed in from another: the browser has
   // one session, and it's theirs now (decision 0121).
+  // Not while this tab is signing out itself: another may notice first, and this one has still to clear the device.
+  const leavingNow = useRef(false);
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
       if (e.key === SIGN_OUT_PENDING_KEY && e.newValue !== null) return reloadApp();
-      if (e.key === SNAPSHOT_KEY && e.newValue === null && userId !== null) return reloadApp();
+      if (e.key === SNAPSHOT_KEY && e.newValue === null && userId !== null && !leavingNow.current) return reloadApp();
       const now = e.key === SNAPSHOT_KEY ? readSnapshot(e.newValue) : null;
       if (now !== null && userId !== null && now.user.id !== userId) reloadApp();
     };
@@ -1088,10 +1092,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   /** Who is leaving, if the app knows: noted as it's asked, so that a sign-out or deletion cut short is finished later. */
   const leaving = load.state === "ready" ? load.me.user.id : load.state === "terms" ? load.userId : null;
   const leave = async <T,>(ask: () => Promise<T>, gone: (e: unknown) => boolean = () => false): Promise<T> => {
+    leavingNow.current = true;
     if (leaving !== null) local?.markDiscard(leaving, true);
     try {
       return await ask();
     } catch (e) {
+      if (!gone(e)) leavingNow.current = false;
       if (leaving !== null && !gone(e)) local?.markDiscard(leaving, false);
       throw e;
     }
@@ -1130,13 +1136,17 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       // goes as at any sign-out; their rows go with the sweep below.
       if (load.state === "terms" && local !== undefined) await purgeCopies(local, ofUser(load.userId));
     } catch (e) {
-      if (!accountGone) throw e;
+      if (!accountGone) {
+        leavingNow.current = false;
+        throw e;
+      }
       setRows(null);
     }
     await clearAttachmentCache().catch(() => {});
     api.useWorkspace(null);
     // Chosen, so nothing of theirs is kept for later.
     signedOut(leaving, false, false);
+    leavingNow.current = false;
   };
 
   if (load.state === "loading") return <main className="page">Loading…</main>;
