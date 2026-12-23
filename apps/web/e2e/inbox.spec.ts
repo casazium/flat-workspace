@@ -45,8 +45,8 @@ test.describe("positive", () => {
       await type(olu.page, `Line ${i}`);
       await olu.page.keyboard.press("Enter");
     }
-    await mention(olu.page, "Over to you", "Mel");
-    await type(olu.page, "please");
+    // The mention last: the excerpt is the line as it stood when the server looked, which it may do as soon as it's there.
+    await mention(olu.page, "Over to you please", "Mel");
     await saved(olu.page);
 
     await expect(inboxLink(mel.page)).toHaveText("Inbox1 unread", { timeout: 30_000 });
@@ -54,7 +54,7 @@ test.describe("positive", () => {
     await openInbox(mel.page);
     const item = inbox(mel.page).getByRole("listitem");
     await expect(item).toContainText("Olu mentioned you in the page");
-    await expect(item).toContainText("Over to you @Mel please");
+    await expect(item).toContainText("Over to you please @Mel");
     await item.getByText("Over to you").click();
     await expect(mel.page.getByLabel("Page title")).toHaveValue("Plan");
     await expect(editor(mel.page).locator("p", { hasText: "Over to you" })).toBeInViewport({ timeout: 30_000 });
