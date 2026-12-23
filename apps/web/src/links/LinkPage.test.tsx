@@ -105,10 +105,17 @@ describe("negative", () => {
     act(() => t.made[0]!.set("revoked"));
     expect((await screen.findByRole("alert")).textContent).toBe(GONE_TEXT);
     expect(t.sockets[0]!.destroyed).toBe(true);
+    // Its title goes from the browser's tab too (decision 0131).
+    await waitFor(() => expect(t.titles).toEqual(["Plans", "Link not available"]));
   });
 });
 
 describe("edge cases", () => {
+  it("names the page and then the app in the browser's own tab", async () => {
+    render(<LinkPage token={TOKEN} open={async () => OPENED} connector={() => ({ connect: fakeConnector().connect, destroy: () => {} })} />);
+    await waitFor(() => expect(document.title).toBe("Plans · Decklepad"));
+  });
+
   it("keeps its socket's token across connects, and asks the server once a connection is refused, as after a deploy (M7 PR 6f)", async () => {
     const t = setup([OPENED, { ...OPENED, syncToken: "sync-2" }]);
     await opened(t, "Plans");

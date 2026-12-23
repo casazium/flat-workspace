@@ -187,14 +187,14 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
       {redirect.loopback ? (
         <p className="hint">Any program on this computer could have opened this page with that name. Connect only if you just started connecting from an app you trust.</p>
       ) : null}
-      <p>It will act as you, through the MCP server, in the workspace you choose: it sees what you can see there, Private pages included, and does what you allow below.</p>
+      <p>It will act as you, in the workspace you choose: it sees what you can see there, Private pages included, and does what you allow below.</p>
       {usable.length === 0 ? (
         <p role="alert">
           {account.workspaces.length === 0
             ? "You aren't a member of a workspace that can connect apps. Guests can't."
             : account.workspaces.every((w) => !w.mcpEnabled)
-              ? "MCP is off in your workspaces. An owner or admin turns it on in Settings, under AI."
-              : "You have as many tokens and connected apps as a workspace allows. Revoke one first, in Settings under Connected AI tools."}
+              ? "Your workspaces don't let members connect their own AI tools. An owner or admin turns it on in Settings, under AI."
+              : "You have as many access keys and connected apps as a workspace allows. Revoke one first, in Settings under Connected AI tools."}
         </p>
       ) : null}
       <form onSubmit={(e) => void answer(true, e)} aria-label={`Connect ${app.name}`}>
@@ -204,7 +204,7 @@ export function ConsentPage({ api, search, go = (url) => location.assign(url), s
             <label key={w.id}>
               <input type="radio" name="consent-workspace" disabled={busy || !w.mcpEnabled || w.full} checked={choice.workspaceId === w.id} onChange={() => setChoice({ ...choice, workspaceId: w.id })} />
               {w.name}
-              {!w.mcpEnabled ? " (MCP is off)" : w.full ? " (too many tokens)" : ""}
+              {!w.mcpEnabled ? " (connecting tools is off)" : w.full ? " (too many already)" : ""}
             </label>
           ))}
         </fieldset>

@@ -151,7 +151,6 @@ form input, form select, form textarea { font-weight: 400; }
 .sidebar .add { visibility: hidden; background: none; border: 0; color: var(--muted); cursor: pointer; }
 .sidebar .row:hover .add, .sidebar .add:focus-visible { visibility: visible; }
 .sidebar footer { margin-top: auto; display: grid; padding-top: 8px; border-top: 1px solid var(--line); }
-.sidebar .trash li { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; }
 /* M2 PR 10b: the sign-out question, and changes the server refused. */
 .sign-out-dialog { display: flex; flex-wrap: wrap; gap: 12px; align-content: flex-start; }
 .sign-out-dialog h2, .sign-out-dialog p { margin: 0; flex-basis: 100%; }
@@ -193,7 +192,13 @@ form input, form select, form textarea { font-weight: 400; }
 .page-view .star[aria-pressed="true"] { color: var(--accent); }
 .sidebar .shared h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 8px 0 4px; }
 .sidebar .shared .hint { margin: 0; font-size: 12px; color: var(--muted); }
-.sidebar .trash .tag { font-size: 12px; color: var(--muted); }
+.members.trash li { align-items: flex-start; }
+.trash .icon { flex: none; width: 20px; text-align: center; color: var(--muted); }
+.trash .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.trash .what strong { display: block; font-weight: 600; }
+.trash .facts { display: flex; flex-wrap: wrap; gap: 0 12px; font-size: 12px; color: var(--muted); }
+.trash .tag { font-size: 12px; color: var(--muted); }
+.trash [role="status"]:empty { margin: 0; }
 .page-view .private-note { margin: 0 0 8px; font-size: 14px; color: var(--muted); }
 .main { padding: 32px 48px 96px; min-width: 0; }
 .empty { color: var(--muted); }
@@ -554,7 +559,7 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .import-made .tag { margin-left: 6px; }
 .import-screen .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 4px; }
 /* Comments (M5 PR 1): a column beside the page's text, under it on narrow screens. */
-.page-view:has(.with-comments) { max-width: 1080px; }
+.page-view:has(.with-comments) { max-width: 1072px; }
 .page-body.with-comments { display: grid; grid-template-columns: minmax(0, 1fr) 280px; gap: 32px; align-items: start; }
 @media (max-width: 1000px) { .page-body.with-comments { grid-template-columns: minmax(0, 1fr); } }
 .comments { position: sticky; top: 16px; box-sizing: border-box; padding: 0 4px; font-size: 14px; max-height: calc(100vh - 32px); overflow-y: auto; }
@@ -572,7 +577,10 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .comments .byline time, .comments .edited { color: var(--muted); font-size: 12px; }
 .comments .body { margin: 2px 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .comments .comment-actions, .comments .thread-actions { display: flex; gap: 10px; align-items: center; margin: 4px 0 0; font-size: 12px; }
-.comments .thread-actions .composer { flex: 1; }
+.comments .thread-actions { flex-wrap: wrap; }
+.comments .thread-actions .composer { flex: 1 1 100%; }
+.comments-button .count { margin-left: 4px; font-size: 12px; font-variant-numeric: tabular-nums; }
+.page-view > header .comments-button { display: flex; align-items: center; justify-content: center; }
 .comments .composer { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
 .comments .composer textarea { flex: 1 1 100%; resize: vertical; }
 .comments .composer.compact textarea { flex: 1 1 auto; }
@@ -673,6 +681,7 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
    list is a drawer over the page, panels and dialogs are full-height sheets, and what's touched is at least 44 px. */
 .drawer-close, .phone-bar { display: none; }
 .page-body > .beside, .page-above { display: contents; }
+.page-body > .beside[hidden] { display: none; }
 @media (max-width: 720px) {
   .workspace { grid-template-columns: 1fr; }
   /* min-width 0: what's wide (a table, an import's columns) scrolls inside itself, never the page. */

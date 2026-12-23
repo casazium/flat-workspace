@@ -165,7 +165,7 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
-  it("has no drawer, button or sheet at a desktop's width", async () => {
+  it("has no drawer or sheet at a desktop's width", async () => {
     narrow = false;
     setup({ path: "/p/p_a" });
     await screen.findByLabelText("Page title");
@@ -173,9 +173,8 @@ describe("negative", () => {
     expect(list().hasAttribute("inert")).toBe(false);
     expect(screen.queryByRole("button", { name: /^Pages/ })).toBeNull();
     expect(screen.queryByRole("button", { name: "Close the page list" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Comments" })).toBeNull();
     const beside = document.getElementById("page-sheet")!;
-    expect([beside.className, beside.hidden, beside.getAttribute("role")]).toEqual(["beside", false, null]);
+    expect([beside.className, beside.hidden, beside.getAttribute("role")]).toEqual(["beside", true, null]);
   });
 
   it("isn't opened over search or the template picker, which open over the page", async () => {
@@ -231,8 +230,11 @@ describe("edge cases", () => {
     narrow = false;
     setup({ path: "/p/p_a" });
     await screen.findByLabelText("Page title");
+    fireEvent.click(screen.getByRole("button", { name: "Comments" }));
     const panel = screen.getByRole("complementary", { name: "Comments" });
     resize(true);
+    // Beside the page, and not a sheet that would cover it.
+    expect(sheet().hidden).toBe(true);
     expect(screen.getByRole("complementary", { name: "Comments", hidden: true })).toBe(panel);
   });
 
@@ -316,14 +318,17 @@ describe("edge cases", () => {
     const s = setup({ path: "/p/p_a" });
     await screen.findByLabelText("Page title");
     thread(s.rows);
-    fireEvent.click(screen.getByRole("button", { name: "Comments" }));
-    const reply = await within(sheet()).findByLabelText("Reply");
+    fireEvent.click(screen.getByRole("button", { name: /^Comments/ }));
+    fireEvent.click(await within(sheet()).findByRole("button", { name: "Reply" }));
+    const reply = within(sheet()).getByLabelText("Reply");
     fireEvent.change(reply, { target: { value: "Because" } });
     fireEvent.keyDown(reply, { key: "Escape" });
     expect(sheet().hidden).toBe(false);
-    expect((reply as HTMLTextAreaElement).value).toBe("");
-    // An empty box has nothing to drop: Escape closes the sheet.
-    fireEvent.keyDown(reply, { key: "Escape" });
+    expect(within(sheet()).queryByLabelText("Reply")).toBeNull();
+    // The form is gone and its button has the keyboard: now Escape is the sheet's.
+    const button = within(sheet()).getByRole("button", { name: "Reply" });
+    expect(document.activeElement).toBe(button);
+    fireEvent.keyDown(button, { key: "Escape" });
     expect(sheet().hidden).toBe(true);
   });
 

@@ -1,3 +1,4 @@
+import { tabTitle } from "../tabTitle.ts";
 import { useEffect, useMemo, useState } from "react";
 import { linkAttachments } from "../attachments/source.ts";
 import type { Connect } from "../workspace/connection.ts";
@@ -33,7 +34,7 @@ type Load = { state: "loading" } | { state: "gone" } | { state: "unavailable" } 
 
 const titled = (title: string) => (title.trim() === "" ? "Untitled" : title);
 
-export function LinkPage({ token, open, connector, setTitle = (t) => void (document.title = t) }: LinkPageProps) {
+export function LinkPage({ token, open, connector, setTitle = (t) => void (document.title = tabTitle(t)) }: LinkPageProps) {
   const [load, setLoad] = useState<Load>({ state: "loading" });
   const [attempt, setAttempt] = useState(0);
   // A page under the linked one, opened from a mention in it; null for the linked page itself.
@@ -63,7 +64,9 @@ export function LinkPage({ token, open, connector, setTitle = (t) => void (docum
   useEffect(() => () => files?.dispose(), [files]);
   useEffect(() => {
     if (opened !== null) setTitle(titled(opened.title));
-  }, [opened, setTitle]);
+    // Turned off while open: nothing of the page is left in the tab (decision 0131).
+    else if (load.state === "gone") setTitle("Link not available");
+  }, [opened, load.state, setTitle]);
 
   if (load.state === "loading") {
     return (

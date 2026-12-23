@@ -6,7 +6,7 @@ import type { FakeRows } from "../rows/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
 import type { Account } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { Workspace } from "./Workspace.tsx";
+import { TRASH_PATH, Workspace } from "./Workspace.tsx";
 
 /**
  * A guest's workspace (M2 PR 11d): the pages shared with them, from their own rows; edits, new pages inside, moves and
@@ -75,7 +75,7 @@ describe("positive", () => {
   });
 
   it("renames, trashes and restores a page shared with them to edit, through their own row", async () => {
-    const { rows, visited } = setup();
+    const { rows, visited, go } = setup();
     const r = await opened(rows);
     expect(title().readOnly).toBe(false);
     fireEvent.change(title(), { target: { value: "Alpha’s plan" } });
@@ -84,10 +84,10 @@ describe("positive", () => {
     pickNow("Move to trash");
     await waitFor(() => expect(outline()).toEqual(["Beta", "Gamma"]));
     expect(visited).toEqual(["/"]);
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "Trash" }));
-    // The list opens empty and fills on the next read of the rows, so wait for the button itself.
-    const trash = await screen.findByRole("list", { name: "Trash" });
-    fireEvent.click(await within(trash).findByRole("button", { name: "Restore" }));
+    fireEvent.click(within(sidebar()).getByRole("link", { name: "Trash" }));
+    go(TRASH_PATH);
+    const trash = await screen.findByRole("list", { name: "Pages in the trash" });
+    fireEvent.click(await within(trash).findByRole("button", { name: /^Restore/ }));
     await waitFor(() => expect(outline()).toEqual(["Alpha’s plan", "Alpha’s plan > Kid", "Beta", "Gamma"]));
     expect(r.queue).toEqual([
       { op: "PATCH", id: "u_1:p_a" },
@@ -140,14 +140,14 @@ describe("negative", () => {
 
   it("lists a view-only page in the trash without Restore, and a guest's refused change by the page's name and the server's words", async () => {
     const pages = [...PAGES.slice(0, 3), page({ id: "p_old", title: "Old", sortKey: "a4", trashedAt: "2026-12-01T00:00:00.000Z" })];
-    const { rows } = setup({ pages });
+    const { rows, go } = setup({ pages });
     const r = await opened(rows);
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "Trash" }));
-    // The list opens empty and fills on the next read of the rows, so wait for the page itself.
-    const trash = await screen.findByRole("list", { name: "Trash" });
+    fireEvent.click(within(sidebar()).getByRole("link", { name: "Trash" }));
+    go(TRASH_PATH);
+    const trash = await screen.findByRole("list", { name: "Pages in the trash" });
     expect(await within(trash).findByText("Old")).toBeTruthy();
     expect(within(trash).getByText("View only")).toBeTruthy();
-    expect(within(trash).queryByRole("button", { name: "Restore" })).toBeNull();
+    expect(within(trash).queryByRole("button")).toBeNull();
     await act(() => r.refuse([refusal({ data: { parent_id: null }, status: "rejected:forbidden", reason: "guests can't make top-level pages" })]));
     const list = await screen.findByRole("region", { name: "Couldn't save" });
     expect(within(list).getByText("Moving “Alpha”")).toBeTruthy();

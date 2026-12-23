@@ -48,7 +48,7 @@ function setup(first: Tokens | Error, { makeFails, copies = true }: { makeFails?
   render(<TokensScreen workspaceName="Studio" tokens={tokens} make={make} revoke={revoke} copy={copy} />);
   return { made, revoked, copied, set: (next: Tokens | Error) => (state = next) };
 }
-const form = () => screen.getByRole("form", { name: "Make a token" });
+const form = () => screen.getByRole("form", { name: "Make an access key" });
 const esc = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /** A token's Revoke button, named with its first characters too. */
 const revokeButton = (name: string) => screen.getByRole("button", { name: new RegExp(`^Revoke ${esc(name)} \\(fw_`) });
@@ -60,22 +60,22 @@ const fill = (name: string) => fireEvent.change(within(form()).getByLabelText("N
 describe("positive", () => {
   it("makes a token with a name, level and expiry, shows it once to copy, and lists it", async () => {
     const { made, copied } = setup({ mcpEnabled: true, mine: [], everyone: null });
-    await screen.findByText("You have no tokens here.");
+    await screen.findByText("You have none here.");
     fill("  Claude Code  ");
     fireEvent.click(within(form()).getByLabelText(LEVEL_NAMES.write));
     fireEvent.change(within(form()).getByLabelText("Expires"), { target: { value: "30" } });
-    fireEvent.click(screen.getByRole("button", { name: "Make token" }));
-    const shown = (await screen.findByLabelText(/Your new token, “Claude Code”/)) as HTMLInputElement;
+    fireEvent.click(screen.getByRole("button", { name: "Make key" }));
+    const shown = (await screen.findByLabelText(/Your new key, “Claude Code”/)) as HTMLInputElement;
     expect(made).toEqual([{ name: "Claude Code", level: "write", expiresInDays: 30 }]);
     expect(shown.value).toBe(SECRET);
     expect(shown.readOnly).toBe(true);
-    const box = screen.getByRole("group", { name: "Your new token" });
+    const box = screen.getByRole("group", { name: "Your new key" });
     expect(within(box).getByText(/it won't be shown again/)).toBeTruthy();
     // Where to point the tool: this origin's /mcp.
     expect(within(box).getByText(`${location.origin}/mcp`).tagName).toBe("CODE");
     // It has the keyboard, and a screen reader is told, in a region that was there before.
     expect(document.activeElement).toBe(shown);
-    expect(screen.getByRole("status").textContent).toBe("Token “Claude Code” made. Copy it now: it won't be shown again.");
+    expect(screen.getByRole("status").textContent).toBe("Key “Claude Code” made. Copy it now: it won't be shown again.");
     fireEvent.click(screen.getByRole("button", { name: "Copy" }));
     await within(box).findByText("Copied.");
     expect(copied).toEqual([SECRET]);
@@ -111,7 +111,7 @@ describe("positive", () => {
     const mine = view();
     const theirs = view({ id: "tok_9", name: "Their bot", person: { id: "u_2", name: "Sam" }, level: "trash" });
     const { revoked } = setup({ mcpEnabled: true, mine: [mine], everyone: [mine, theirs] });
-    await screen.findByRole("heading", { name: "Everyone else's tokens" });
+    await screen.findByRole("heading", { name: "Everyone else's" });
     const row = screen.getByRole("listitem", { name: /Their bot/ });
     expect(within(row).getByText("Sam")).toBeTruthy();
     expect(within(row).getByText(LEVEL_NAMES.trash)).toBeTruthy();
@@ -119,7 +119,7 @@ describe("positive", () => {
     expect(screen.getAllByRole("listitem", { name: /Laptop/ })).toHaveLength(1);
     fireEvent.click(within(row).getByRole("button", { name: /^Revoke Their bot \(fw_/ }));
     confirmRevoke("Their bot");
-    await screen.findByText("Nobody else has a token here.");
+    await screen.findByText("Nobody else has any here.");
     expect(revoked).toEqual(["tok_9"]);
   });
 
@@ -132,8 +132,8 @@ describe("positive", () => {
 describe("negative", () => {
   it("with MCP off, says so and offers no way to make one, but still lists and revokes", async () => {
     const { revoked } = setup({ mcpEnabled: false, mine: [view()], everyone: null });
-    await screen.findByText(/MCP isn't on in Studio/);
-    expect(screen.queryByRole("form", { name: "Make a token" })).toBeNull();
+    await screen.findByText(/Studio doesn't let members connect their own AI tools/);
+    expect(screen.queryByRole("form", { name: "Make an access key" })).toBeNull();
     fireEvent.click(revokeButton("Laptop"));
     confirmRevoke("Laptop");
     await waitFor(() => expect(revoked).toEqual(["tok_1"]));
@@ -141,37 +141,37 @@ describe("negative", () => {
 
   it("asks for a name rather than sending an empty one", async () => {
     const { made } = setup({ mcpEnabled: true, mine: [], everyone: null });
-    await screen.findByRole("form", { name: "Make a token" });
+    await screen.findByRole("form", { name: "Make an access key" });
     fill("   ");
-    fireEvent.click(screen.getByRole("button", { name: "Make token" }));
-    expect((await screen.findByRole("alert")).textContent).toMatch(/Give the token a name/);
+    fireEvent.click(screen.getByRole("button", { name: "Make key" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/Give the key a name/);
     expect(made).toEqual([]);
   });
 
   it("says why making one failed, and shows no token", async () => {
-    setup({ mcpEnabled: true, mine: [], everyone: null }, { makeFails: new ApiError(409, "you have 25 tokens here: revoke one first") });
-    await screen.findByRole("form", { name: "Make a token" });
+    setup({ mcpEnabled: true, mine: [], everyone: null }, { makeFails: new ApiError(409, "you have 25 access keys and connected apps here: revoke one first") });
+    await screen.findByRole("form", { name: "Make an access key" });
     fill("One more");
-    fireEvent.click(screen.getByRole("button", { name: "Make token" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Making the token didn't work: you have 25 tokens here: revoke one first");
-    expect(screen.queryByLabelText(/Your new token/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Make key" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Making the key didn't work: you have 25 access keys and connected apps here: revoke one first");
+    expect(screen.queryByLabelText(/Your new key/)).toBeNull();
   });
 
   it("says when the list can't be had, offline in its own words", async () => {
     setup(new ApiError(0, "can't reach the server"));
-    expect((await screen.findByRole("alert")).textContent).toBe("Seeing your tokens needs a connection. Try again once you're online.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Seeing your keys needs a connection. Try again once you're online.");
     cleanup();
-    setup(new ApiError(403, "guests can't have tokens"));
-    expect((await screen.findByRole("alert")).textContent).toBe("Seeing your tokens didn't work: guests can't have tokens");
+    setup(new ApiError(403, "guests can't have access keys"));
+    expect((await screen.findByRole("alert")).textContent).toBe("Seeing your keys didn't work: guests can't have access keys");
   });
 
   it("when the browser won't copy, says to copy it by hand, and the token stays shown", async () => {
     setup({ mcpEnabled: true, mine: [], everyone: null }, { copies: false });
-    await screen.findByRole("form", { name: "Make a token" });
+    await screen.findByRole("form", { name: "Make an access key" });
     fill("Laptop");
-    fireEvent.click(screen.getByRole("button", { name: "Make token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Make key" }));
     fireEvent.click(await screen.findByRole("button", { name: "Copy" }));
-    await within(screen.getByRole("group", { name: "Your new token" })).findByText(/Couldn't copy: select the token and copy it yourself/);
+    await within(screen.getByRole("group", { name: "Your new key" })).findByText(/Couldn't copy: select the key and copy it yourself/);
     expect(screen.getByRole("status").textContent).toMatch(/Couldn't copy/);
     expect(screen.getByDisplayValue(SECRET)).toBeTruthy();
   });
@@ -180,12 +180,12 @@ describe("negative", () => {
 describe("negative", () => {
   it("a token made when the list can't be refreshed is still shown, and the alert says the list is out of date, not that making failed", async () => {
     const world = setup({ mcpEnabled: true, mine: [], everyone: null });
-    await screen.findByRole("form", { name: "Make a token" });
+    await screen.findByRole("form", { name: "Make an access key" });
     world.set(new ApiError(0, "can't reach the server"));
     fill("Kept");
-    fireEvent.click(screen.getByRole("button", { name: "Make token" }));
-    expect((await screen.findByLabelText(/Your new token, “Kept”/) as HTMLInputElement).value).toBe(SECRET);
-    expect((await screen.findByRole("alert")).textContent).toBe("The token was made, but the list couldn't be brought up to date: you're offline.");
+    fireEvent.click(screen.getByRole("button", { name: "Make key" }));
+    expect((await screen.findByLabelText(/Your new key, “Kept”/) as HTMLInputElement).value).toBe(SECRET);
+    expect((await screen.findByRole("alert")).textContent).toBe("The key was made, but the list couldn't be brought up to date: you're offline.");
   });
 
   it("revoking a token someone else revoked first takes it off the list, saying nothing went wrong", async () => {
@@ -200,7 +200,7 @@ describe("negative", () => {
         revoke={async (id) => {
           // An owner revoked it a moment ago.
           state = { ...state, mine: state.mine.filter((t) => t.id !== id) };
-          throw new ApiError(404, "no such token");
+          throw new ApiError(404, "no such access key");
         }}
       />,
     );
@@ -209,7 +209,7 @@ describe("negative", () => {
     confirmRevoke("Desktop");
     await waitFor(() => expect(screen.queryByRole("listitem", { name: /Desktop/ })).toBeNull());
     expect(screen.queryByRole("alert")).toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("Token “Desktop” revoked.");
+    expect(screen.getByRole("status").textContent).toBe("“Desktop” revoked.");
   });
 
   it("a revoke that fails for another reason says so and still shows what's true now", async () => {
@@ -232,7 +232,7 @@ describe("negative", () => {
     await screen.findByRole("listitem", { name: /Laptop/ });
     fireEvent.click(revokeButton("Laptop"));
     confirmRevoke("Laptop");
-    expect((await screen.findByRole("alert")).textContent).toBe("Revoking the token didn't work: internal error");
+    expect((await screen.findByRole("alert")).textContent).toBe("Revoking it didn't work: internal error");
     await waitFor(() => expect(asked).toBe(2));
     expect(screen.getByRole("listitem", { name: /Laptop/ })).toBeTruthy();
     // The confirmation closed, back to the plain Revoke button.
@@ -294,9 +294,9 @@ describe("edge cases", () => {
 
   it("revoking the token just made takes it off the screen too", async () => {
     setup({ mcpEnabled: true, mine: [], everyone: null });
-    await screen.findByRole("form", { name: "Make a token" });
+    await screen.findByRole("form", { name: "Make an access key" });
     fill("Brief");
-    fireEvent.click(screen.getByRole("button", { name: "Make token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Make key" }));
     await screen.findByDisplayValue(SECRET);
     fireEvent.click(revokeButton("Brief"));
     confirmRevoke("Brief");
@@ -305,15 +305,15 @@ describe("edge cases", () => {
 
   it("keeps Unicode and long names whole, counting characters as the server does, and makes one with no expiry", async () => {
     const { made } = setup({ mcpEnabled: true, mine: [], everyone: null });
-    await screen.findByRole("form", { name: "Make a token" });
+    await screen.findByRole("form", { name: "Make an access key" });
     // 100 emoji are 200 UTF-16 units, and still 100 characters: allowed.
     fill("🔑".repeat(100));
     fireEvent.change(within(form()).getByLabelText("Expires"), { target: { value: "never" } });
-    fireEvent.click(screen.getByRole("button", { name: "Make token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Make key" }));
     await screen.findByRole("listitem", { name: "🔑".repeat(100) });
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
     fill("Ünïcödé 🔑 bot");
-    fireEvent.click(screen.getByRole("button", { name: "Make token" }));
+    fireEvent.click(screen.getByRole("button", { name: "Make key" }));
     await screen.findByRole("listitem", { name: /Ünïcödé 🔑 bot/ });
     expect(made).toEqual([
       { name: "🔑".repeat(100), level: "read", expiresInDays: null },
@@ -321,8 +321,8 @@ describe("edge cases", () => {
     ]);
     // 101 characters are refused before anything is sent.
     fill("é".repeat(101));
-    fireEvent.click(screen.getByRole("button", { name: "Make token" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("A token's name is at most 100 characters.");
+    fireEvent.click(screen.getByRole("button", { name: "Make key" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("A key's name is at most 100 characters.");
     expect(made).toHaveLength(2);
   });
 
@@ -342,9 +342,9 @@ describe("edge cases", () => {
         revoke={async () => undefined}
       />,
     );
-    await screen.findByRole("form", { name: "Make a token" });
+    await screen.findByRole("form", { name: "Make an access key" });
     fill("Once");
-    const button = screen.getByRole("button", { name: "Make token" }) as HTMLButtonElement;
+    const button = screen.getByRole("button", { name: "Make key" }) as HTMLButtonElement;
     // Both clicks before the button is drawn disabled.
     act(() => {
       fireEvent.click(button);

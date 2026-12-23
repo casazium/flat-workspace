@@ -44,7 +44,7 @@ describe("positive", () => {
   it("lists what the person's agents did: what, on which page, when and through what", async () => {
     const s = server({ mine: [{ actions: [action(), action({ via: "chat", tokenName: null, action: "update_row", page: { id: "r_1", title: "Fix the gate", trashed: false } })], next: null }] });
     render(<AgentActivity activity={s.activity} everyone={false} />);
-    await screen.findByRole("list", { name: "What your agents did" });
+    await screen.findByRole("list", { name: "What your AI tools did" });
     expect(lines()).toEqual([expect.stringMatching(/^Made a page “Plan”.*Claude Code$/), expect.stringMatching(/^Changed a row “Fix the gate”.*Chat$/)]);
     // Whose isn't asked: a member sees only their own.
     expect(screen.queryByRole("group", { name: "Whose" })).toBeNull();
@@ -55,9 +55,9 @@ describe("positive", () => {
   it("an owner switches to everyone's, which names whose agent it was", async () => {
     const s = server({ mine: [{ actions: [action({ person: { id: "u_ann", name: "Ann" } })], next: null }], everyone: [{ actions: [action(), action({ person: { id: "u_ann", name: "Ann" } })], next: null }] });
     render(<AgentActivity activity={s.activity} everyone />);
-    await screen.findByRole("list", { name: "What your agents did" });
+    await screen.findByRole("list", { name: "What your AI tools did" });
     fireEvent.click(screen.getByRole("radio", { name: "Everyone's" }));
-    await screen.findByRole("list", { name: "What everyone's agents did" });
+    await screen.findByRole("list", { name: "What everyone's AI tools did" });
     expect(lines().map((l) => (l ?? "").includes("Ben") || (l ?? "").includes("Ann"))).toEqual([true, true]);
     expect(s.asked).toEqual(["mine first", "everyone first"]);
   });
@@ -89,7 +89,7 @@ describe("negative", () => {
     fireEvent.click(await screen.findByRole("radio", { name: "Everyone's" }));
     await screen.findByText("Added a row");
     view.rerender(<AgentActivity activity={s.activity} everyone={false} />);
-    await screen.findByRole("list", { name: "What your agents did" });
+    await screen.findByRole("list", { name: "What your AI tools did" });
     expect(screen.queryByRole("radio")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(s.asked.at(-1)).toBe("mine first"));
@@ -100,7 +100,7 @@ describe("negative", () => {
     const s = server({ everyone: [{ actions: [action({ page: null, pageMissing: "hidden" }), action({ page: null, pageMissing: "deleted", action: "trash_page" })], next: null }] });
     render(<AgentActivity activity={s.activity} everyone />);
     fireEvent.click(screen.getByRole("radio", { name: "Everyone's" }));
-    await screen.findByRole("list", { name: "What everyone's agents did" });
+    await screen.findByRole("list", { name: "What everyone's AI tools did" });
     const [hidden, deleted] = lines();
     expect(hidden).toContain("Made a page a page you can't open");
     expect(deleted).toContain("Moved a page to the trash a page since deleted");
@@ -110,12 +110,12 @@ describe("negative", () => {
   it("says when it needs a connection, or what went wrong, and lists nothing made up", async () => {
     const offline = Object.assign(new Error("offline"), { status: 0 });
     render(<AgentActivity activity={() => Promise.reject(offline)} everyone={false} />);
-    expect((await screen.findByRole("alert")).textContent).toBe("Seeing what agents did needs a connection. Try again once you're online.");
+    expect((await screen.findByRole("alert")).textContent).toBe("Seeing what AI tools did needs a connection. Try again once you're online.");
     expect(screen.queryByRole("list")).toBeNull();
     expect(screen.queryByText("Loading…")).toBeNull();
     cleanup();
     render(<AgentActivity activity={() => Promise.reject(Object.assign(new Error("only owners and admins see everyone's activity"), { status: 403 }))} everyone={false} />);
-    expect((await screen.findByRole("alert")).textContent).toBe("Seeing what agents did didn't work: only owners and admins see everyone's activity");
+    expect((await screen.findByRole("alert")).textContent).toBe("Seeing what AI tools did didn't work: only owners and admins see everyone's activity");
   });
 
   it("keeps what it showed when showing more fails", async () => {
@@ -147,9 +147,9 @@ describe("edge cases", () => {
   it("says when there's nothing yet, for the person and for everyone", async () => {
     const s = server({});
     render(<AgentActivity activity={s.activity} everyone />);
-    await screen.findByText("No agent has done anything here for you yet.");
+    await screen.findByText("No AI tool has done anything here for you yet.");
     fireEvent.click(screen.getByRole("radio", { name: "Everyone's" }));
-    await screen.findByText("No agent has done anything here yet.");
+    await screen.findByText("No AI tool has done anything here yet.");
   });
 
   it("names an untitled page, a page in the trash, a deleted account and someone who left", async () => {
@@ -167,13 +167,13 @@ describe("edge cases", () => {
     });
     render(<AgentActivity activity={s.activity} everyone />);
     fireEvent.click(screen.getByRole("radio", { name: "Everyone's" }));
-    await screen.findByRole("list", { name: "What everyone's agents did" });
+    await screen.findByRole("list", { name: "What everyone's AI tools did" });
     const [untitled, trashed, left] = lines();
     expect(untitled).toContain("“Untitled”");
     expect(trashed).toContain("“Old” (in the trash)");
     expect(trashed).toContain("A deleted account");
     expect(left).toContain("Someone who left");
-    expect(left).toContain("A token");
+    expect(left).toContain("An access key");
   });
 
   it("drops an answer for the list it switched away from, and asks for more once however often it's clicked", async () => {

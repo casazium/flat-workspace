@@ -352,7 +352,7 @@ describe("negative", () => {
     expect((await approve({ workspaceId: guestOnly })).statusCode).toBe(403);
     expect((await approve({ workspaceId: "w_nosuch" })).statusCode).toBe(403);
     const mcpOff = await approve({ workspaceId: off });
-    expect([mcpOff.statusCode, mcpOff.json()]).toEqual([403, { error: "MCP is off in that workspace" }]);
+    expect([mcpOff.statusCode, mcpOff.json()]).toEqual([403, { error: "that workspace doesn't let members connect their own AI tools" }]);
     const workspaces = json<{ account: { workspaces: Array<{ id: string }> } }>(await ben.call("POST", "/api/oauth/authorize/check", { params })).account.workspaces.map((w) => w.id);
     expect(workspaces).toContain(off);
     expect(workspaces).not.toContain(guestOnly);

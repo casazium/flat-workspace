@@ -20,8 +20,8 @@ async function openTokens(page: Page) {
 }
 async function makeToken(page: Page, name: string) {
   await screen(page).getByLabel("Name").fill(name);
-  await screen(page).getByRole("button", { name: "Make token" }).click();
-  const shown = screen(page).getByLabel(`Your new token, “${name}”`);
+  await screen(page).getByRole("button", { name: "Make key" }).click();
+  const shown = screen(page).getByLabel(`Your new key, “${name}”`);
   await expect(shown).toHaveValue(/^fw_[A-Za-z0-9_-]{43}$/, { timeout: 30_000 });
   return shown.inputValue();
 }
@@ -62,7 +62,7 @@ test.describe("positive", () => {
     await expect(row).toContainText("Mel");
     await row.getByRole("button", { name: /^Revoke Mel's bot \(fw_/ }).click();
     await screen(owner.page).getByRole("group", { name: /^Revoke Mel's bot \(fw_.*\?$/ }).getByRole("button", { name: "Revoke Mel's bot", exact: true }).click();
-    await expect(screen(owner.page).getByText("Nobody else has a token here.")).toBeVisible();
+    await expect(screen(owner.page).getByText("Nobody else has any here.")).toBeVisible();
     await expect.poll(async () => (await stored(workspaceId)).map((r) => r.revoked)).toEqual([true]);
   });
 });
@@ -75,16 +75,16 @@ test.describe("negative", () => {
     const mel = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");
     // AI is on in a new workspace: the screen shows what chat did (M6 PR 4b), but no token can be made.
     await openTokens(mel.page);
-    await expect(screen(mel.page).getByText(/MCP isn't on in E2E Studio/)).toBeVisible();
-    await expect(screen(mel.page).getByRole("form", { name: "Make a token" })).toHaveCount(0);
-    await expect(screen(mel.page).getByRole("heading", { name: "What agents did" })).toBeVisible();
+    await expect(screen(mel.page).getByText(/E2E Studio doesn't let members connect their own AI tools/)).toBeVisible();
+    await expect(screen(mel.page).getByRole("form", { name: "Make an access key" })).toHaveCount(0);
+    await expect(screen(mel.page).getByRole("heading", { name: "What AI tools did" })).toBeVisible();
     // With AI off as well, the screen is still there: a token made earlier has to be somewhere to be revoked.
     await query("UPDATE app.ai_setting SET ai_enabled = false WHERE workspace_id = $1", [workspaceId]);
     const answered = mel.page.waitForResponse((r) => new URL(r.url()).pathname === "/api/ai" && r.ok());
     await mel.page.goto("/");
     await answered;
     await openTokens(mel.page);
-    await expect(screen(mel.page).getByText(/MCP isn't on in E2E Studio/)).toBeVisible();
+    await expect(screen(mel.page).getByText(/E2E Studio doesn't let members connect their own AI tools/)).toBeVisible();
   });
 });
 
@@ -99,6 +99,6 @@ test.describe("edge cases", () => {
     await query("UPDATE app.workspace_member SET removed_at = now() WHERE workspace_id = $1 AND role = 'member'", [workspaceId]);
     await expect.poll(async () => (await stored(workspaceId)).map((r) => r.revoked)).toEqual([true]);
     await openTokens(owner.page);
-    await expect(screen(owner.page).getByText("Nobody else has a token here.")).toBeVisible();
+    await expect(screen(owner.page).getByText("Nobody else has any here.")).toBeVisible();
   });
 });

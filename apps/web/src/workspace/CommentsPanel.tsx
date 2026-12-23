@@ -51,10 +51,11 @@ const quoted = (text: string) => `â€œ${text.length > 80 ? `${text.slice(0, 80)}â
 /** Where the panel reads a page's threads, and hears that the device's rows changed. */
 export type ThreadSource = { threads: (pageId: string) => Promise<Thread[]>; onChange: (listener: () => void) => () => void };
 
-/** A page's threads, read again on every change to the device's rows; empty until the first read. */
-export function useThreads(source: ThreadSource, pageId: string): Thread[] {
-  const [threads, setList] = useState<Thread[]>([]);
+/** A page's threads, read again on every change to the device's rows; null until the first read, or with nothing to read. */
+export function useThreads(source: ThreadSource | null, pageId: string): Thread[] | null {
+  const [threads, setList] = useState<Thread[] | null>(null);
   useEffect(() => {
+    if (source === null) return;
     let live = true;
     const read = () =>
       void source.threads(pageId).then(
@@ -217,7 +218,7 @@ export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor
         />
       )}
       {threads.length === 0 ? (
-        <p className="empty">No comments yet.</p>
+        <p className="empty">No comments yet.{mayComment ? " Select some text, then choose Comment." : ""}</p>
       ) : (
         <ol ref={list} className="threads">
           {shown.map((t) => {
@@ -241,9 +242,7 @@ export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor
                 </ol>
                 {mayComment ? (
                   <div className="thread-actions">
-                    {t.resolvedAt === null ? (
-                      <Composer label="Reply" submit="Reply" compact people={people} onSubmit={(draft) => send(draft, (body) => writes.reply(t.id, body, me))} onError={onError} />
-                    ) : null}
+                    {t.resolvedAt === null ? <Reply people={people} onSubmit={(draft) => send(draft, (body) => writes.reply(t.id, body, me))} onError={onError} /> : null}
                     <button type="button" className="link" onClick={act(() => writes.resolve(t.id, t.resolvedAt === null))}>
                       {t.resolvedAt === null ? "Resolve" : "Reopen"}
                     </button>
@@ -254,12 +253,46 @@ export function CommentsPanel({ pageId, workspaceId, me, threads, writes, editor
           })}
         </ol>
       )}
+      {threads.length > 0 && shown.length === 0 ? <p className="empty">No open comments.</p> : null}
       {resolved.length === 0 ? null : (
         <label className="show-resolved">
           <input type="checkbox" checked={showResolved} onChange={(e) => setShowResolved(e.target.checked)} /> Show resolved ({resolved.length})
         </label>
       )}
     </aside>
+  );
+}
+
+/** A thread's Reply, and its form once pressed (decision 0131). Closed, it gives the keyboard back to the button. */
+function Reply({ people, onSubmit, onError }: Pick<ComposerProps, "people" | "onSubmit" | "onError">) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const was = useRef(false);
+  useEffect(() => {
+    // Unless the reader has gone on to something else while it was sent.
+    if (was.current && !open && (document.activeElement === null || document.activeElement === document.body)) button.current?.focus();
+    was.current = open;
+  }, [open]);
+  if (!open) {
+    return (
+      <button ref={button} type="button" className="link" onClick={() => setOpen(true)}>
+        Reply
+      </button>
+    );
+  }
+  return (
+    <Composer
+      label="Reply"
+      submit="Send"
+      compact
+      {...(people === undefined ? {} : { people })}
+      onCancel={() => setOpen(false)}
+      onSubmit={async (draft) => {
+        await onSubmit(draft);
+        setOpen(false);
+      }}
+      onError={onError}
+    />
   );
 }
 
@@ -384,7 +417,7 @@ export function Composer({ label, submit, initial = EMPTY_DRAFT, compact = false
         value={draft.text}
         rows={compact ? 1 : 3}
         maxLength={10_000}
-        autoFocus={!compact}
+        autoFocus
         onChange={(e) => {
           const { value, selectionStart } = e.target;
           const next = editDraft(draft, value, selectionStart);

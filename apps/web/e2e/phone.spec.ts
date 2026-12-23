@@ -93,12 +93,13 @@ test.describe("positive", () => {
     await expect(panel.getByRole("listitem", { name: "Thread on “Launch on Monday”" })).toContainText("Or Tuesday?");
     await sheet.getByRole("button", { name: "Close" }).first().click();
     await expect(sheet).toBeHidden();
+    await expect(page.getByRole("button", { name: "Comments, 1 open" })).toBeVisible();
     await expect(editor(page).locator(".comment-anchor")).toHaveText("Launch on Monday");
     // Tapping the highlighted text leaves the page in front, to edit its words; Comments then opens at that thread.
     await editor(page).locator(".comment-anchor").click();
     await expect(sheet).toBeHidden();
     await expect(editor(page)).toBeFocused();
-    await page.getByRole("button", { name: "Comments" }).click();
+    await page.getByRole("button", { name: /^Comments/ }).click();
     await expect(panel.getByRole("listitem", { name: "Thread on “Launch on Monday”" })).toHaveClass(/\bactive\b/);
     await expect(panel.getByRole("listitem", { name: "Thread on “Launch on Monday”" })).toBeInViewport();
   });
@@ -237,7 +238,11 @@ test.describe("edge cases", () => {
     await expect(list(page)).toHaveClass("sidebar");
     await expect(list(page)).not.toHaveAttribute("inert");
     await expect(opener(page)).toHaveCount(0);
-    await expect(page.getByRole("complementary", { name: "Comments" })).toBeVisible();
+    // Nothing to say beside a page without comments; asked for, they're beside it and don't cover it when turned back.
+    const comments = page.getByRole("complementary", { name: "Comments" });
+    await expect(comments).toBeHidden();
+    await page.getByRole("button", { name: "Comments" }).click();
+    await expect(comments).toBeVisible();
     await page.setViewportSize({ width: 375, height: 812 });
     await expect(list(page)).toHaveClass(/\bdrawer\b/);
     await expect(list(page)).toHaveAttribute("inert", "");

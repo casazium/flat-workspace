@@ -59,7 +59,7 @@ async function catchCallback(page: Page, callback: string): Promise<() => Promis
 
 async function turnMcpOn(page: Page) {
   await openScreen(page, "AI");
-  const mcp = page.getByRole("checkbox", { name: /^MCP for / });
+  const mcp = page.getByRole("checkbox", { name: "Let members connect their own AI tools" });
   await expect(mcp).not.toBeChecked({ timeout: 30_000 });
   await mcp.click();
   await expect(mcp).toBeChecked();

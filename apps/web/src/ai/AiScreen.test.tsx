@@ -90,16 +90,16 @@ describe("positive", () => {
   it("switches MCP on and off on its own, apart from AI, telling the workspace each time it's saved", async () => {
     let told = 0;
     const { calls } = setup(BASE, { changed: () => void told++ });
-    const mcp = (await screen.findByRole("checkbox", { name: "MCP for Studio" })) as HTMLInputElement;
+    const mcp = (await screen.findByRole("checkbox", { name: "Let members connect their own AI tools" })) as HTMLInputElement;
     expect(mcp.checked).toBe(false);
     // Its hint is read with it: turning it off stops every token.
-    expect(document.getElementById(mcp.getAttribute("aria-describedby")!)!.textContent).toMatch(/Turning MCP off stops every token here at once/);
+    expect(document.getElementById(mcp.getAttribute("aria-describedby")!)!.textContent).toMatch(/Turned off, every key and connected app here stops at once/);
     fireEvent.click(mcp);
     await waitFor(() => expect(calls).toEqual(['save {"mcpEnabled":true}']));
-    await waitFor(() => expect((screen.getByRole("checkbox", { name: "MCP for Studio" }) as HTMLInputElement).checked).toBe(true));
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "Let members connect their own AI tools" }) as HTMLInputElement).checked).toBe(true));
     // AI stays as it was.
     expect((screen.getByRole("checkbox", { name: "AI for Studio" }) as HTMLInputElement).checked).toBe(true);
-    fireEvent.click(screen.getByRole("checkbox", { name: "MCP for Studio" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Let members connect their own AI tools" }));
     await waitFor(() => expect(calls).toEqual(['save {"mcpEnabled":true}', 'save {"mcpEnabled":false}']));
     // Told after each save, not when the screen first loaded.
     await waitFor(() => expect(told).toBe(2));
@@ -125,8 +125,8 @@ describe("positive", () => {
   it("saves an endpoint without a key, and goes back to managed once it's confirmed", async () => {
     const { calls, container } = setup();
     await screen.findByText(/Where AI runs/);
-    fireEvent.click(radio(/Your own endpoint/));
-    fireEvent.change(screen.getByLabelText("Endpoint address"), { target: { value: "https://llm.example.com/v1" } });
+    fireEvent.click(radio(/Another AI service/));
+    fireEvent.change(screen.getByLabelText("The service's address"), { target: { value: "https://llm.example.com/v1" } });
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
     fireEvent.click(await screen.findByRole("button", { name: "Save" }));
     await screen.findByText(/Requests go to/);
@@ -197,10 +197,10 @@ describe("negative", () => {
         throw new ApiError(403, "only owners and admins manage AI");
       },
     });
-    fireEvent.click(await screen.findByRole("checkbox", { name: "MCP for Studio" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Switching MCP didn't work: only owners and admins manage AI");
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Let members connect their own AI tools" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Changing that didn't work: only owners and admins manage AI");
     expect(told).toBe(0);
-    expect((screen.getByRole("checkbox", { name: "MCP for Studio" }) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByRole("checkbox", { name: "Let members connect their own AI tools" }) as HTMLInputElement).checked).toBe(false);
   });
 
   it("refuses a limit that isn't dollars, and shows a key the provider refused", async () => {
@@ -224,15 +224,15 @@ describe("negative", () => {
     expect((await screen.findByRole("alert")).textContent).toMatch(/no longer takes this workspace's key/);
     expect(radio(/Managed by us/).disabled).toBe(true);
     expect(radio(/Your own OpenAI key/).disabled).toBe(true);
-    expect(radio(/Your own endpoint/).disabled).toBe(false);
+    expect(radio(/Another AI service/).disabled).toBe(false);
   });
 
   it("says why an endpoint can't be given a key when the server can't keep one", async () => {
     setup({ ...BASE, ownKeysAvailable: false });
     await screen.findByText(/Where AI runs/);
-    fireEvent.click(radio(/Your own endpoint/));
+    fireEvent.click(radio(/Another AI service/));
     expect(screen.queryByLabelText(/Key/)).toBeNull();
-    expect(screen.getByText(/This server can't keep a key: whoever runs it hasn't set AI_KEY_KEY/)).toBeTruthy();
+    expect(screen.getByText(/Keys can't be saved here: whoever runs this server hasn't set that up/)).toBeTruthy();
     expect(screen.queryByText(/kept sealed on the server/)).toBeNull();
   });
 });

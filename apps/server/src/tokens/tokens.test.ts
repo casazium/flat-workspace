@@ -179,7 +179,7 @@ describe("negative", () => {
     await mcp(false);
     const res = await member.call("POST", "/api/tokens", { name: "x", level: "read" });
     expect(res.statusCode).toBe(403);
-    expect(res.json().error).toMatch(/MCP is off/);
+    expect(res.json().error).toBe("this workspace doesn't let members connect their own AI tools");
     expect((await member.call("GET", "/api/tokens")).json().mcpEnabled).toBe(false);
     await expect(checkToken(pool, token)).rejects.toMatchObject({ status: 403, message: expect.stringMatching(/MCP is off/) });
     await pool.query("DELETE FROM app.ai_setting WHERE workspace_id = $1", [WS]);
@@ -329,7 +329,7 @@ describe("edge cases", () => {
     expect(nameOf("  Ünïcödé 🔑 ")).toBe("Ünïcödé 🔑");
     expect(nameOf("🔑".repeat(100))).toBe("🔑".repeat(100));
     expect(() => nameOf("🔑".repeat(101))).toThrow(TokenRefusal);
-    expect(() => nameOf(42)).toThrow(/needs a name/);
+    expect(() => nameOf(42)).toThrow(/a name is needed/);
     // Nothing that turns text around, hides in it, or controls a terminal.
     for (const c of ["\u0085", "\u009f", "\u200b", "\u200e", "\u2028", "\u202e", "\u2066", "\u2069", "\ufeff", "\u0007"]) {
       expect(() => nameOf(`a${c}b`), JSON.stringify(c)).toThrow(/control or invisible/);

@@ -1,0 +1,50 @@
+import { describe, expect, it } from "vitest";
+import type { TrashedPage } from "../rows/queries.ts";
+import { trashLines } from "./trashLines.ts";
+
+const gone = (id: string, parentId: string | null = null): TrashedPage => ({ id, parentId, title: id, icon: null, sortKey: "a0", trashedAt: "2026-12-01T10:00:00.000Z", private: false, inside: 0 });
+const live = (id: string, parentId: string | null = null, title = id.toUpperCase()) => ({ id, parentId, title });
+const short = (trash: TrashedPage[], pages: ReturnType<typeof live>[] = [], restoring: string[] = []) => trashLines(trash, pages, new Set(restoring)).map((l) => [l.page.id, l.where]);
+
+describe("positive", () => {
+  it("lists pages in the order given, each with the page it was in", () => {
+    expect(short([gone("b", "home"), gone("a")], [live("home")])).toEqual([["b", "HOME"], ["a", null]]);
+  });
+});
+
+describe("negative", () => {
+  it("leaves out what a restore waiting for the server will bring back, at any depth", () => {
+    expect(short([gone("in", "top"), gone("deep", "mid"), gone("other", "home")], [live("top"), live("mid", "top"), live("home")], ["top"])).toEqual([["other", "HOME"]]);
+  });
+
+  it("names no page for one whose parent isn't on the device, as a guest's may not be", () => {
+    expect(short([gone("a", "elsewhere")])).toEqual([["a", null]]);
+  });
+});
+
+describe("edge cases", () => {
+  it("leaves out what went with a page put back here until it's back too, and lists what had gone before it", () => {
+    const at = "2026-12-01T10:00:00.000Z";
+    const before = { ...gone("before", "top"), trashedAt: "2026-11-01T10:00:00.000Z" };
+    const lines = (restored: Map<string, string | null>) => trashLines([gone("in", "top"), before], [live("top")], new Set(), restored).map((l) => l.page.id);
+    expect(lines(new Map([["top", at]]))).toEqual(["before"]);
+    expect(lines(new Map([["other", at]]))).toEqual(["in", "before"]);
+    expect(lines(new Map())).toEqual(["in", "before"]);
+  });
+
+  it("has no lines for an empty trash", () => {
+    expect(short([], [live("home")], ["home"])).toEqual([]);
+  });
+
+  it("keeps a page restored and then trashed again, whose own restore is still waiting", () => {
+    expect(short([gone("a")], [], ["a"])).toEqual([["a", null]]);
+  });
+
+  it("calls a parent without a title Untitled", () => {
+    expect(short([gone("a", "home")], [live("home", null, "  ")])).toEqual([["a", "Untitled"]]);
+  });
+
+  it("ends on a loop of parents in bad data", () => {
+    expect(short([gone("a", "b")], [live("b", "c"), live("c", "b")], ["x"])).toEqual([["a", "B"]]);
+  });
+});

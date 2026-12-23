@@ -28,7 +28,7 @@ import { landingPage, without } from "./landing.ts";
 import { MoveDialog } from "./MoveDialog.tsx";
 import { NewWorkspace, NewWorkspaceDialog } from "./NewWorkspace.tsx";
 import { PagePath, type PathStep } from "./PagePath.tsx";
-import { AI_PATH, DEVICE_PATH, EXPORT_PATH, IMPORT_PATH, isSettings, LINKS_PATH, MEMBERS_PATH, PLAN_PATH, SETTINGS_PATH, settingsFor, TOKENS_PATH } from "./settings.ts";
+import { AI_PATH, DEVICE_PATH, EXPORT_PATH, IMPORT_PATH, isSettings, LINKS_PATH, MEMBERS_PATH, PLAN_PATH, SETTINGS, SETTINGS_PATH, settingsFor, TOKENS_PATH } from "./settings.ts";
 import { General, SettingsArea } from "./SettingsArea.tsx";
 import { Dialog } from "./Dialog.tsx";
 import { ShareDialog } from "./ShareDialog.tsx";
@@ -48,10 +48,13 @@ import { Favorites } from "./Favorites.tsx";
 import { SearchDialog, type Titled } from "./SearchDialog.tsx";
 import { onlineNow } from "./online.ts";
 import { TrashedNotice } from "./TrashedNotice.tsx";
+import { trashLines } from "./trashLines.ts";
+import { TrashScreen } from "./TrashScreen.tsx";
+import { TabTitle } from "../tabTitle.ts";
 import { TemplatePicker, type PendingRequest, type Place } from "./TemplatePicker.tsx";
 import { HistoryPanel, VersionView, type HistoryApi } from "./HistoryPanel.tsx";
 import { CommentsPanel, useThreads, type CommentsPanelProps, type ThreadSource } from "./CommentsPanel.tsx";
-import type { CommentWrites } from "../rows/comments.ts";
+import type { CommentWrites, Thread } from "../rows/comments.ts";
 import { CantSee, useShares, type Audience, type Mentioned, type ShareSource } from "./CantSee.tsx";
 import type { Person } from "./commentDraft.ts";
 import { Inbox, placeOf } from "./Inbox.tsx";
@@ -139,6 +142,8 @@ export function sameStatus(a: AiStatus | null, b: AiStatus | null): boolean {
 }
 /** What others said to the reader (M5 PR 2). */
 export const INBOX_PATH = "/inbox";
+/** What was moved to the trash (decision 0131). */
+export const TRASH_PATH = "/trash";
 /** How often the text waiting to be sent is looked at again; unlike rows, nothing tells when it changes. */
 const WAITING_MS = 3_000;
 /** How long Reload waits for a write it may have caused. */
@@ -170,9 +175,6 @@ const unsentPagesOf = (local: LocalServices | undefined, userId: string): string
 
 /** What signing out would delete. `changes` is null when some wait but, with nothing opened, can't be counted. */
 type Unsent = { changes: number | null; pages: string[] };
-
-/** The trash as it opens, before its pages are read. */
-const UNREAD: TrashedPage[] = [];
 
 /** For what a button near the end of the page list opens below itself: in view, not past the list's edge.
  * Braces: an effect's or a ref's value is its cleanup, and newer browsers' scrollIntoView returns a promise. */
@@ -232,6 +234,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // The pages the reader starred in this workspace, and whether this server takes stars (M1b PR 1).
   const [favorites, setFavorites] = useState<Favorite[]>([]);
   const [features, setFeatures] = useState<readonly string[]>([]);
+  // Null while the trash isn't shown, and until its pages are read.
   const [trash, setTrash] = useState<TrashedPage[] | null>(null);
   // The new workspace's dialog (decision 0129), a request for one that got no answer, and those made since the app
   // opened: theirs before the device has their rows.
@@ -335,7 +338,10 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       window.removeEventListener("online", back);
     };
   }, []);
-  const showingTrash = trash !== null;
+  const showingTrash = path === TRASH_PATH;
+  useEffect(() => {
+    if (!showingTrash) setTrash(null);
+  }, [showingTrash]);
   // The share dialog belongs to the page it was opened on.
   useEffect(() => {
     setSharing(null);
@@ -343,7 +349,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setPicking(false);
     setStarting(false);
   }, [selected, workspaceId]);
-  const emptyForMember = ready && load.role !== "guest" && selected === null && synced && pages.length === 0 && privatePages.length === 0;
+  const emptyForMember = ready && load.role !== "guest" && path === "/" && synced && pages.length === 0 && privatePages.length === 0;
   useEffect(() => {
     if (emptyForMember) setStarting(true);
   }, [emptyForMember]);
@@ -854,13 +860,22 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // When this person last moved a page to the trash. The page that opens next has the same button in the same place, and the
   // second press of a double-click mustn't take that page too.
   const trashedAt = useRef(-Infinity);
+  const pathNow = useRef(path);
+  pathNow.current = path;
   // Words typed for pages that haven't opened yet, by page.
   const earlyTexts = useRef(new Map<string, string>());
+  // The pages put back since the app opened, with when each had gone: the trash leaves out what comes back with them.
+  const [restored, setRestored] = useState<ReadonlyMap<string, string | null>>(new Map());
+  const bringBack = async (id: string) => {
+    const page = trash?.find((p) => p.id === id);
+    if (page !== undefined) setRestored((all) => new Map(all).set(id, page.trashedAt));
+    await rows?.writes.restore(id);
+  };
   const undoTrash = () => {
     if (trashed === null) return;
     const { id, from } = trashed;
     act(async () => {
-      await rows?.writes.restore(id);
+      await bringBack(id);
       setTrashed(null);
       if (from !== null) navigate(from);
     })();
@@ -923,19 +938,17 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       onClose={() => setMaking(false)}
     />
   ) : null;
-  // Brought into view as it opens and again once its pages are read, but not as they change later.
-  const trashList = useRef<HTMLUListElement>(null);
-  const trashShows = trash === null ? "nothing" : trash === UNREAD ? "reading" : "pages";
-  useEffect(() => intoView(trashList.current), [trashShows]);
-  const showTrash = () => {
+  const restore = async (id: string): Promise<boolean> => {
     setError(null);
-    setTrash(trash === null ? UNREAD : null);
+    try {
+      await bringBack(id);
+    } catch (e) {
+      fail(e);
+      return false;
+    }
+    setTrashed((t) => (t?.id === id ? null : t));
+    return true;
   };
-  const restore = (id: string) =>
-    act(async () => {
-      await rows?.writes.restore(id);
-      setTrashed((t) => (t?.id === id ? null : t));
-    });
   const dismiss = (id: string) => act(async () => void (await rows?.dismiss(id)));
   const unsentTitle = (id: string) => [...pages, ...privatePages].find((p) => p.id === id)?.title.trim() || "a page";
   // Search (M1b PR 2): open with its button, or Ctrl+K or Cmd+K anywhere, the editor included. The rows of databases are
@@ -1118,6 +1131,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   }
   if (load.state === "signed-out") {
     return (
+      <>
+      <TabTitle what="Sign in" />
       <SignIn
         api={api}
         title="Sign in"
@@ -1135,6 +1150,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         }
         onSignedIn={again}
       />
+      </>
     );
   }
   if (load.state === "terms") {
@@ -1303,7 +1319,22 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // An empty workspace's members start with the templates in the page's place (M1b PR 4).
   const startHere = selected === null && writer && !picking && (starting || (synced && pages.length === 0 && privatePages.length === 0));
   const inSettings = isSettings(path) && (path !== DEVICE_PATH || showingDevice);
-  const elsewhereShown = inSettings || showingInbox;
+  const elsewhereShown = inSettings || showingInbox || showingTrash;
+  // What the browser's tab says (decision 0131). The browser keeps it in its history, which signing out can't clear, so
+  // a Private page isn't named there.
+  const tab = showingInbox
+    ? "Inbox"
+    : showingTrash
+      ? "Trash"
+      : inSettings
+        ? (SETTINGS.find((s) => s.path === path)?.name ?? null)
+        : selected === null
+          ? workspaceName(load.me.workspace)
+          : open === undefined || waiting
+            ? null
+            : open === openPrivate
+              ? `Private ${open.kind === "database" ? "database" : "page"}`
+              : pageTitle(open);
   // Left closed until the first sync says whether the workspace has pages: opened before, it would close again under
   // the reader's finger once an empty workspace's templates take the page's place.
   const drawerOpen = narrow && (drawer ?? (synced && selected === null && !elsewhereShown && !startHere && !picking && searching === null));
@@ -1350,6 +1381,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     );
   return (
     <div className={[device !== undefined && updated && narrow ? "workspace notice-up" : "workspace", chatOpen && !narrow ? "with-chat" : ""].join(" ").trim()}>
+      <TabTitle what={tab} />
       <nav
         id="page-list"
         ref={sidebar}
@@ -1479,10 +1511,18 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         ) : null}
         {deviceState?.install === "steps" && !showingDevice ? <InstallSteps onDismiss={() => device?.dismissSteps()} /> : null}
         <footer>
-          <button type="button" className="nav-row" onClick={showTrash} aria-expanded={trash !== null}>
+          <a
+            href={TRASH_PATH}
+            className="nav-row"
+            aria-current={showingTrash ? "page" : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              navigate(TRASH_PATH);
+            }}
+          >
             <Icon name="trash" />
             <span className="words">Trash</span>
-          </button>
+          </a>
           {deviceState?.install === "button" ? (
             <button type="button" className="nav-row" onClick={act(async () => void (await device?.install()))}>
               <Icon name="download" />
@@ -1518,24 +1558,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               ))}
             </ul>
           </section>
-        )}
-        {trash === null ? null : (
-          <ul className="trash" aria-label="Trash" ref={trashList}>
-            {trash.length === 0 ? <li>The trash is empty.</li> : null}
-            {trash.map((page) => (
-              <li key={page.id}>
-                <span>{pageTitle(page)}</span>
-                {page.private ? <span className="tag">Private</span> : null}
-                {canEdit(page.id) ? (
-                  <button type="button" className="link" onClick={restore(page.id)}>
-                    Restore
-                  </button>
-                ) : (
-                  <span className="tag">View only</span>
-                )}
-              </li>
-            ))}
-          </ul>
         )}
       </nav>
       {drawerOpen ? <div className="scrim" aria-hidden="true" onClick={() => setDrawer(false)} /> : null}
@@ -1588,6 +1610,15 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               if (!n.read) mark([n.id], true);
               navigate(n.pageId === null ? (n.kind === "plan" ? PLAN_PATH : AI_PATH) : `${pagePath(n.pageId)}${hashOf(placeOf(n))}`);
             }}
+          />
+        ) : showingTrash ? (
+          <TrashScreen
+            key={load.me.workspace.id}
+            lines={trash === null ? null : trashLines(trash, [...pages, ...privatePages], restoring, restored)}
+            canRestore={(page) => canEdit(page.id)}
+            restore={restore}
+            hrefOf={pagePath}
+            openPage={(id) => navigate(pagePath(id))}
           />
         ) : inSettings ? (
           <SettingsArea screens={settingsFor(load.role, device !== undefined)} path={path} narrow={narrow} navigate={navigate}>
@@ -1758,6 +1789,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                     workspaceId: load.me.workspace.id,
                     me: load.me.user.id,
                     mayComment: writer || commentable.has(open.id),
+                    synced,
                     moderator: open !== openPrivate && (load.role === "owner" || load.role === "admin"),
                     nameOf,
                     people: people.filter((p) => p.name !== null && p.name.trim() !== ""),
@@ -1823,8 +1855,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               await rows?.writes.trash(open.id);
               trashedAt.current = performance.now();
               setTrashed({ id: open.id, title: pageTitle(open), from: pagePath(open.id) });
-              // A row's place is its database.
-              navigate(open.kind === "row" && openRow !== null && openRow !== undefined ? pagePath(openRow.parentId) : "/");
+              // Gone elsewhere while it was being written, the reader stays there. A row's place is its database.
+              if (pathNow.current === path) navigate(open.kind === "row" && openRow !== null && openRow !== undefined ? pagePath(openRow.parentId) : "/");
             })}
           />
         )}
@@ -2046,7 +2078,7 @@ type PageAi = {
   stale: () => void;
 };
 /** What a page's comments need: the device's rows, who reads, and what they may do. */
-type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
+type PageComments = { rows: ThreadSource & ShareSource & { commentWrites: CommentWrites }; workspaceId: string; me: string; mayComment: boolean; /** Whether this device has everything once: until then no threads may only mean not yet. */ synced: boolean; moderator: boolean; nameOf: (userId: string) => string | undefined; people: readonly Person[]; members: readonly MemberRow[]; guest: boolean; onError: (message: string) => void };
 
 function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, private: mine, section, steps, openPage, onNoAccess, local, onShare, onMove, onRename, onTrash, body, above, comments, history, favorite, linkTitle, target = null, covered = false, onSheet, ai }: PageViewProps) {
   // The history panel, and the version shown in the page's place.
@@ -2064,6 +2096,11 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
   // stay mounted when it's closed: they draw their threads in the page.
   const narrow = useNarrow();
   const [commentsOpen, setCommentsOpen] = useState(false);
+  const threads = useThreads(comments?.rows ?? null, page.id);
+  const openThreads = threads?.filter((t) => t.resolvedAt === null).length ?? 0;
+  // Beside the text on a computer (decision 0131), apart from the phone's sheet, or a window made narrow would put that
+  // over the page. Null until it's known whether the page opens with it.
+  const [column, setColumn] = useState<boolean | null>(null);
   // Presses of the selection toolbar's Comment, each starting a thread (M6 PR 1).
   const [commentAsked, setCommentAsked] = useState(0);
   const commentsButton = useRef<HTMLButtonElement>(null);
@@ -2111,8 +2148,33 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
   // Comments button then opens at that thread.
   const threadTarget = target?.kind === "thread" ? target.id : null;
   useEffect(() => {
-    if (narrow && threadTarget !== null) setCommentsOpen(true);
-  }, [narrow, threadTarget]);
+    if (threadTarget === null) return;
+    if (narrow) setCommentsOpen(true);
+    else setColumn(true);
+    // Not again as the window changes width: the address keeps the thread, and the reader may have closed it.
+  }, [threadTarget]);
+  // Decided once, as the page opens: a thread that arrives later mustn't move the text under someone reading or writing.
+  const known = threads !== null && (threads.length > 0 || comments?.synced === true);
+  useEffect(() => {
+    if (!narrow && known) setColumn((now) => now ?? (openThreads > 0 && editor?.isFocused !== true));
+  }, [narrow, known]);
+  // The sheet a phone had open is the column once it's turned: what is being written there stays in sight. A layout
+  // effect, so the keyboard doesn't leave it for one frame.
+  useLayoutEffect(() => {
+    if (!narrow && commentsOpen) setColumn(true);
+  }, [narrow]);
+  const beside = !narrow && (browsing || column === true);
+  // Opened, it shows the chosen thread; and under the text, where a smaller window has it, it comes into view if it was
+  // asked for.
+  const columnAsked = useRef(false);
+  useEffect(() => {
+    if (narrow || column !== true) return;
+    const panel = sheet.current?.querySelector(".comments");
+    const chosen = selected === null ? null : (panel?.querySelector(`[data-thread="${CSS.escape(selected)}"]`) ?? null);
+    if (chosen !== null) intoView(chosen);
+    else if (columnAsked.current) intoView(panel ?? null);
+    columnAsked.current = false;
+  }, [narrow, column]);
   // Shown, the sheet takes the keyboard and shows the chosen thread; hidden, it gives the keyboard back. A layout effect:
   // the keyboard moves in the same commit as what is drawn, never a frame after it.
   useLayoutEffect(() => {
@@ -2137,7 +2199,9 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
   // A rename from elsewhere arrives through PowerSync; show it unless this field holds an edit of its own.
   const shown = useRef(page.title);
   useEffect(() => {
-    setTitle((t) => (t === shown.current ? page.title : t));
+    // Read now: React may run the function below only once the ref has moved on.
+    const before = shown.current;
+    setTitle((t) => (t === before ? page.title : t));
     shown.current = page.title;
   }, [page.title]);
   const commit = () => {
@@ -2206,13 +2270,14 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
             <Icon name="star" filled={favorite.on} />
           </button>
         )}
-        {!narrow || comments === undefined || body !== undefined || arriving !== null ? null : (
-          // Pressing it mustn't take the selection from the page before the sheet's Comment reads it.
+        {comments === undefined || body !== undefined || arriving !== null ? null : (
+          // Pressing it mustn't take the selection from the page before the panel's Comment reads it.
           <button
             ref={commentsButton}
             type="button"
-            className="link more"
-            aria-expanded={commentsOpen && !browsing}
+            className="link more comments-button"
+            title="Comments"
+            aria-expanded={!browsing && (narrow ? commentsOpen : column === true)}
             aria-controls="page-sheet"
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
@@ -2220,11 +2285,16 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
                 setInHistory(false);
                 show(null);
               }
-              setCommentsOpen(true);
+              if (narrow) return setCommentsOpen(true);
+              columnAsked.current = true;
+              // Closed here, it isn't waiting as a sheet when the window is narrow again.
+              setCommentsOpen(false);
+              setColumn(browsing || column !== true);
             }}
-            aria-label="Comments"
+            aria-label={openThreads === 0 ? "Comments" : `Comments, ${openThreads} open`}
           >
             <Icon name="chat" />
+            {openThreads === 0 ? null : <span className="count">{openThreads > 99 ? "99+" : openThreads}</span>}
           </button>
         )}
         {onShare === undefined ? null : (
@@ -2284,7 +2354,7 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
           {arriving === "new" ? "Saving the new page." : "Bringing the page back."} Its text opens once the server has it, which needs a connection.
         </p>
       ) : (
-        <div className={comments === undefined ? "page-body" : "page-body with-comments"}>
+        <div className={beside ? "page-body with-comments" : "page-body"}>
           <div className="page-text" inert={behind}>
             {/* Kept open under a version, so it goes on receiving what others write. */}
             <div hidden={browsing && version !== null}>
@@ -2318,6 +2388,7 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
                   ? {
                       onComment: () => {
                         if (narrow) setCommentsOpen(true);
+                        else setColumn(true);
                         setCommentAsked((n) => n + 1);
                       },
                     }
@@ -2338,7 +2409,7 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
               id="page-sheet"
               ref={sheet}
               className={narrow ? "sheet" : "beside"}
-              hidden={narrow && !sheetShown}
+              hidden={narrow ? !sheetShown : !beside}
               tabIndex={narrow ? -1 : undefined}
               {...(narrow ? { role: "dialog", "aria-modal": true, "aria-label": browsing ? "History" : "Comments" } : {})}
               onKeyDown={(e) => {
@@ -2371,7 +2442,7 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
               onClose={closeSheet}
             />
           ) : (
-            <PageCommentsPanel pageId={page.id} comments={comments} editor={editor} selected={selected} onSelected={setSelected} focus={threadTarget} onMentioned={(ids) => mention(ids, true)} startAsked={commentAsked} />
+            <PageCommentsPanel pageId={page.id} comments={comments} threads={threads ?? []} editor={editor} selected={selected} onSelected={setSelected} focus={threadTarget} onMentioned={(ids) => mention(ids, true)} startAsked={commentAsked} />
               )}
             </div>
           )}
@@ -2411,6 +2482,7 @@ function useBlockTarget(editor: CommentsPanelProps["editor"], blockId: string | 
 type PageCommentsPanelProps = {
   pageId: string;
   comments: PageComments;
+  threads: readonly Thread[];
   editor: CommentsPanelProps["editor"];
   selected: string | null;
   onSelected: (id: string | null) => void;
@@ -2418,8 +2490,7 @@ type PageCommentsPanelProps = {
   onMentioned: (userIds: string[]) => void;
   startAsked: number;
 };
-function PageCommentsPanel({ pageId, comments, editor, selected, onSelected, focus, onMentioned, startAsked }: PageCommentsPanelProps) {
-  const threads = useThreads(comments.rows, pageId);
+function PageCommentsPanel({ pageId, comments, threads, editor, selected, onSelected, focus, onMentioned, startAsked }: PageCommentsPanelProps) {
   return (
     <CommentsPanel
       pageId={pageId}

@@ -284,6 +284,18 @@ describe("edge cases", () => {
     expect(await screen.findByText("No rows match this view's filters.")).toBeTruthy();
   });
 
+  it("says nothing of a filter still without a value, and counts only those that can't work", async () => {
+    const empty = { propertyId: "title", operator: "equals" as const, value: "" };
+    const lost = (n: number) => ({ propertyId: `p_deleted000000000000000${n}`, operator: "isEmpty" as const });
+    setup({ views: [view("v_new", { name: "New", filters: [empty] }), view("v_both", { name: "Both", filters: [empty, lost(1)] }), view("v_two", { name: "Two", filters: [lost(1), empty, lost(2)] })] });
+    await waitFor(() => expect(shown()).toHaveLength(4));
+    expect(screen.queryByText(/working as set/)).toBeNull();
+    fireEvent.click(tab("Both"));
+    expect(await screen.findByText(/^A filter isn't working as set/)).toBeTruthy();
+    fireEvent.click(tab("Two"));
+    expect(await screen.findByText(/^2 filters aren't working as set/)).toBeTruthy();
+  });
+
   it("makes a new row active where a sorted view puts it, and leaves no handles for a filtered drag", async () => {
     setup({ views: [view("v_all", { name: "All", sorts: [{ propertyId: PROPS.number.id, direction: "asc" }] })] });
     await waitFor(() => expect(shown()).toEqual(["Row 2", "Row 3", "Row 1", "Row 4"]));

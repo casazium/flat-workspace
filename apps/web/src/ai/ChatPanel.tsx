@@ -53,8 +53,8 @@ const STEP: Record<string, string> = {
 const UNAVAILABLE: Record<string, string> = {
   guest: "Guests can't use AI in this workspace.",
   off: "AI is off in this workspace.",
-  plan: "The workspace's plan has no managed AI: an admin can set the workspace's own key or endpoint.",
-  "not-set-up": "AI isn't set up on this server.",
+  plan: "The workspace's plan has no managed AI: an admin can set the workspace's own key or AI service.",
+  "not-set-up": "AI isn't available here.",
   "key-broken": "The workspace's AI key stopped working: an admin must save a new one.",
 };
 
