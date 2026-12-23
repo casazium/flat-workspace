@@ -255,7 +255,7 @@ describe("edge cases", () => {
   });
 
   it("lists the allowed ports when refusing one, and 80 is allowed only with private endpoints", () => {
-    expect(refused("https://llm.example.com:9/v1", { ...PUBLIC, ports: [11434] })).toBe("port 9 isn't one this server allows for endpoints (443, 11434)");
+    expect(refused("https://llm.example.com:9/v1", { ...PUBLIC, ports: [11434] })).toBe("port 9 isn't one this server allows for AI services (443, 11434)");
     expect(refused("http://box.lan/v1", { ...PUBLIC, privateAllowed: true })).toBeNull();
   });
 });

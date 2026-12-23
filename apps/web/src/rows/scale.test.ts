@@ -148,9 +148,15 @@ describe("edge cases", () => {
       expect(pages).toHaveLength((AREAS - 3) * (PER_AREA + 1));
       expect(pages.some((p) => p.id.startsWith("a2_"))).toBe(false);
       expect(await db.getAll(queries.TRASH_SQL, ["w"])).toHaveLength(3);
+      // As the server marks them: every page under the three.
+      await db.execute("UPDATE ps_data__page SET data = json_set(data, '$.trashed_at', '2026-12-10T00:00:00Z') WHERE id LIKE 'a1\\_%' ESCAPE '\\' OR id LIKE 'a2\\_%' ESCAPE '\\' OR id LIKE 'a3\\_%' ESCAPE '\\'");
+      const again = performance.now();
+      const trash = await db.getAll<{ inside: number }>(queries.TRASH_SQL, ["w"]);
+      expect(performance.now() - again).toBeLessThan(LIMIT_MS);
+      expect(trash.map((t) => t.inside)).toEqual([PER_AREA, PER_AREA, PER_AREA]);
     } finally {
       // Put back even when a check fails, so later tests see the whole workspace.
-      await db.execute("UPDATE ps_data__page SET data = json_remove(data, '$.trashed_at') WHERE id IN ('a1', 'a2', 'a3')");
+      await db.execute("UPDATE ps_data__page SET data = json_remove(data, '$.trashed_at') WHERE json_extract(data, '$.trashed_at') IS NOT NULL");
     }
   }, TEST_MS);
 

@@ -57,8 +57,8 @@ describe("positive", () => {
     expect(visited).toEqual([TOKENS_PATH]);
     go(TOKENS_PATH);
     await screen.findByRole("heading", { level: 1, name: "Connected AI tools" });
-    expect(screen.getByRole("heading", { level: 2, name: "Your tokens" })).toBeTruthy();
-    await screen.findByRole("form", { name: "Make a token" });
+    expect(screen.getByRole("heading", { level: 2, name: "Your keys and connected apps" })).toBeTruthy();
+    await screen.findByRole("form", { name: "Make an access key" });
     expect(tokensLink()!.getAttribute("aria-current")).toBe("page");
   });
 
@@ -77,9 +77,9 @@ describe("positive", () => {
   it("opened while AI is on and MCP off, the screen says tokens can't be made and lists the activity", async () => {
     setup(as("member"), TOKENS_PATH, false, undefined, true);
     await waitFor(() => expect(tokensLink()).not.toBeNull());
-    await screen.findByText(/MCP isn't on in Studio/);
-    await screen.findByRole("heading", { name: "What agents did" });
-    expect(screen.queryByRole("form", { name: "Make a token" })).toBeNull();
+    await screen.findByText(/Studio doesn't let members connect their own AI tools/);
+    await screen.findByRole("heading", { name: "What AI tools did" });
+    expect(screen.queryByRole("form", { name: "Make an access key" })).toBeNull();
   });
 
   it("owners and admins see it too", async () => {
@@ -97,7 +97,7 @@ describe("negative", () => {
     await screen.findByText("Guests can't connect AI tools.");
     expect(settingsListed()).toEqual(["General"]);
     expect(tokensLink()).toBeNull();
-    expect(screen.queryByRole("form", { name: "Make a token" })).toBeNull();
+    expect(screen.queryByRole("form", { name: "Make an access key" })).toBeNull();
   });
 });
 
@@ -135,16 +135,16 @@ describe("edge cases", () => {
     const connector = fakeConnector();
     const view = (path: string) => <Workspace api={api} connect={connector.connect} rows={rows} path={path} navigate={() => undefined} />;
     const { rerender } = render(view(AI_PATH));
-    fireEvent.click(await screen.findByRole("checkbox", { name: "MCP for Studio" }));
-    await waitFor(() => expect((screen.getByRole("checkbox", { name: "MCP for Studio" }) as HTMLInputElement).checked).toBe(true));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Let members connect their own AI tools" }));
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: "Let members connect their own AI tools" }) as HTMLInputElement).checked).toBe(true));
     api.tokens = async () => ({ mcpEnabled: mcp, mine: [], everyone: null });
     rerender(view(TOKENS_PATH));
-    await screen.findByRole("form", { name: "Make a token" });
+    await screen.findByRole("form", { name: "Make an access key" });
   });
 
   it("opened at its address while MCP is off, the screen says so and is marked in the list", async () => {
     setup(as("member"), TOKENS_PATH, false);
-    await screen.findByText(/MCP isn't on in Studio/);
+    await screen.findByText(/Studio doesn't let members connect their own AI tools/);
     expect(tokensLink()!.getAttribute("aria-current")).toBe("page");
   });
 
@@ -160,7 +160,7 @@ describe("edge cases", () => {
       cleanup();
       // ...but not over the Tokens screen.
       setup(as("member"), TOKENS_PATH, true);
-      await screen.findByRole("form", { name: "Make a token", hidden: true });
+      await screen.findByRole("form", { name: "Make an access key", hidden: true });
       // The drawer opens by itself only after the first sync, when the page list is known: wait for it.
       await screen.findByRole("link", { name: "Alpha", hidden: true });
       expect(list().className).toBe("sidebar drawer");

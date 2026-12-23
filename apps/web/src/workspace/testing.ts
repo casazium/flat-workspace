@@ -204,7 +204,7 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     },
     // No tokens, and MCP off, until a test says otherwise (M6 PR 3a).
     tokens: () => scoped((): Tokens => ({ mcpEnabled: false, mine: [], everyone: null })),
-    makeToken: (input: NewToken) => scoped(() => void calls.push(`make token ${input.name}`)).then(() => refuse(403, "MCP is off in this workspace")),
+    makeToken: (input: NewToken) => scoped(() => void calls.push(`make token ${input.name}`)).then(() => refuse(403, "this workspace doesn't let members connect their own AI tools")),
     revokeToken: (id: string) => scoped(() => void calls.push(`revoke token ${id}`)),
     // Nothing done by an agent, until a test says otherwise (M6 PR 4b).
     activity: (who: ActivityWho, cursor: string | null) => scoped((): Activity => (calls.push(`activity ${who} ${cursor ?? "first"}`), { actions: [], next: null })),
@@ -212,9 +212,9 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
     oauthCheck: async () => ({ state: "untrusted", message: "This app isn't one we can send you back to." }),
     oauthApprove: () => refuse(400, "that request isn't valid"),
     oauthDeny: () => refuse(400, "that request isn't valid"),
-    askInline: () => refuse(503, "AI isn't set up on this server"),
-    askChat: () => refuse(503, "AI isn't set up on this server"),
-    applyChat: () => refuse(503, "AI isn't set up on this server"),
+    askInline: () => refuse(503, "AI isn't available here"),
+    askChat: () => refuse(503, "AI isn't available here"),
+    applyChat: () => refuse(503, "AI isn't available here"),
     powersyncToken: async () => (current === null ? refuse(401, "sign in first") : { token: "ps-token", expiresAt: "2026-12-09T00:00:00Z" }),
   };
   return api as unknown as FakeApi;

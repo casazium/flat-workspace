@@ -77,14 +77,14 @@ const newId = () => `tok_${randomBytes(12).toString("base64url")}`;
 
 /** A name as given, trimmed, or a refusal. */
 export function nameOf(value: unknown): string {
-  if (typeof value !== "string") throw new TokenRefusal(400, "a token needs a name");
+  if (typeof value !== "string") throw new TokenRefusal(400, "a name is needed");
   const name = value.trim();
-  if (name === "") throw new TokenRefusal(400, "a token needs a name");
-  if ([...name].length > NAME_MAX) throw new TokenRefusal(400, `a token's name is at most ${NAME_MAX} characters`);
+  if (name === "") throw new TokenRefusal(400, "a name is needed");
+  if ([...name].length > NAME_MAX) throw new TokenRefusal(400, `a name is at most ${NAME_MAX} characters`);
   // Control characters, and those that turn text around or hide in it, could make a name read as another in an
   // owner's list, in page history and in the activity list. The zero-width joiner and non-joiner stay: emoji and
   // several scripts need them.
-  if (/[\p{Cc}\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/u.test(name)) throw new TokenRefusal(400, "a token's name can't hold control or invisible characters");
+  if (/[\p{Cc}\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]/u.test(name)) throw new TokenRefusal(400, "a name can't hold control or invisible characters");
   return name;
 }
 
@@ -139,12 +139,12 @@ export async function makeToken(
   input: MakeInput,
   now = new Date(),
 ): Promise<{ token: string; view: TokenView }> {
-  if (!may(who.role, "makeTokens")) throw new TokenRefusal(403, "guests can't make tokens");
+  if (!may(who.role, "makeTokens")) throw new TokenRefusal(403, "guests can't make access keys");
   const name = nameOf(input.name);
   const level = input.level;
-  if (!(LEVELS as readonly unknown[]).includes(level)) throw new TokenRefusal(400, "a token's level is read, write or trash");
+  if (!(LEVELS as readonly unknown[]).includes(level)) throw new TokenRefusal(400, "an access key's level is read, write or trash");
   const days = input.expiresInDays ?? null;
-  if (days !== null && !(EXPIRY_DAYS as readonly unknown[]).includes(days)) throw new TokenRefusal(400, `a token expires in ${EXPIRY_DAYS.join(", ")} days, or never`);
+  if (days !== null && !(EXPIRY_DAYS as readonly unknown[]).includes(days)) throw new TokenRefusal(400, `an access key expires in ${EXPIRY_DAYS.join(", ")} days, or never`);
   const expiresAt = days === null ? null : new Date(now.getTime() + (days as number) * 86_400_000);
   const made = newToken();
   const id = newId();
@@ -157,14 +157,14 @@ export async function makeToken(
       "SELECT role FROM app.workspace_member WHERE workspace_id = $1 AND user_id = $2 AND removed_at IS NULL FOR NO KEY UPDATE",
       [who.workspaceId, who.userId],
     );
-    if (member[0] === undefined || !may(member[0].role, "makeTokens")) throw new TokenRefusal(403, "only members of this workspace make tokens");
+    if (member[0] === undefined || !may(member[0].role, "makeTokens")) throw new TokenRefusal(403, "only members of this workspace make access keys");
     const { rows: on } = await client.query<{ mcp_enabled: boolean }>("SELECT mcp_enabled FROM app.ai_setting WHERE workspace_id = $1", [who.workspaceId]);
-    if (on[0]?.mcp_enabled !== true) throw new TokenRefusal(403, "MCP is off in this workspace");
+    if (on[0]?.mcp_enabled !== true) throw new TokenRefusal(403, "this workspace doesn't let members connect their own AI tools");
     const { rows: count } = await client.query<{ n: number }>(
       "SELECT count(*)::int AS n FROM app.api_token WHERE workspace_id = $1 AND user_id = $2 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > $3)",
       [who.workspaceId, who.userId, now],
     );
-    if (count[0]!.n >= MAX_TOKENS) throw new TokenRefusal(409, `you have ${MAX_TOKENS} tokens here: revoke one first`);
+    if (count[0]!.n >= MAX_TOKENS) throw new TokenRefusal(409, `you have ${MAX_TOKENS} access keys and connected apps here: revoke one first`);
     await client.query(
       "INSERT INTO app.api_token (id, workspace_id, user_id, name, level, hash, prefix, created_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
       [id, who.workspaceId, who.userId, name, level, made.hash, made.prefix, now, expiresAt],
@@ -190,7 +190,7 @@ export async function revokeToken(pool: pg.Pool, who: { userId: string; workspac
     "UPDATE app.api_token SET revoked_at = now(), revoked_by = $3 WHERE id = $1 AND workspace_id = $2 AND revoked_at IS NULL AND ($4 OR user_id = $3)",
     [tokenId, who.workspaceId, who.userId, anyone],
   );
-  if (rowCount === 0) throw new TokenRefusal(404, "no such token");
+  if (rowCount === 0) throw new TokenRefusal(404, "no such access key");
 }
 
 /** The token in an Authorization header, or null when there is none that could be one. */

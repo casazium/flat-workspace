@@ -53,7 +53,7 @@ export function planNoticeText(excerpt: string): string {
     case "storage":
       return "The workspace stores more than its plan allows: uploads and imports are refused until files are removed or the plan changes.";
     case "ai":
-      return "The workspace's plan has no managed AI, so AI has stopped: set the workspace's own key or endpoint, or change the plan.";
+      return "The workspace's plan has no managed AI, so AI has stopped: set the workspace's own key or AI service, or change the plan.";
     case "past_due":
       return "A payment for the workspace's plan didn't go through. The plan carries on while Stripe tries again; an owner can update the card in Settings, under Billing, Manage billing.";
     case "comp_end":

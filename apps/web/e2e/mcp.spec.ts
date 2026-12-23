@@ -17,7 +17,7 @@ const tokens = (page: Page) => page.getByRole("region", { name: "Connected AI to
 
 async function turnMcpOn(page: Page) {
   await openScreen(page, "AI");
-  const mcp = page.getByRole("checkbox", { name: /^MCP for / });
+  const mcp = page.getByRole("checkbox", { name: "Let members connect their own AI tools" });
   await expect(mcp).not.toBeChecked({ timeout: 30_000 });
   await mcp.click();
   await expect(mcp).toBeChecked();
@@ -26,8 +26,8 @@ async function makeToken(page: Page, name: string, level: RegExp) {
   await openScreen(page, "Connected AI tools");
   await tokens(page).getByLabel("Name").fill(name);
   await tokens(page).getByRole("radio", { name: level }).check();
-  await tokens(page).getByRole("button", { name: "Make token" }).click();
-  const shown = tokens(page).getByLabel(`Your new token, “${name}”`);
+  await tokens(page).getByRole("button", { name: "Make key" }).click();
+  const shown = tokens(page).getByLabel(`Your new key, “${name}”`);
   await expect(shown).toHaveValue(/^fw_/, { timeout: 30_000 });
   return shown.inputValue();
 }
@@ -74,13 +74,13 @@ test.describe("positive", () => {
     // list is over the screen, and closes first.
     await closeSidebar(mel.page);
     await tokens(mel.page).getByRole("button", { name: "Refresh" }).click();
-    const mine = mel.page.getByRole("list", { name: "What your agents did" }).getByRole("listitem");
+    const mine = mel.page.getByRole("list", { name: "What your AI tools did" }).getByRole("listitem");
     await expect(mine).toHaveCount(1, { timeout: 30_000 });
     await expect(mine).toContainText("Made a page “Written by an agent”");
     await expect(mine).toContainText("Claude Code");
     await openScreen(owner.page, "Connected AI tools");
     await owner.page.getByRole("radio", { name: "Everyone's" }).check();
-    await expect(owner.page.getByRole("list", { name: "What everyone's agents did" }).getByRole("listitem")).toContainText("Mel", { timeout: 30_000 });
+    await expect(owner.page.getByRole("list", { name: "What everyone's AI tools did" }).getByRole("listitem")).toContainText("Mel", { timeout: 30_000 });
     // A change to the page's text is the token's in its history (making the page is its first state, not a change).
     await callTool(`${baseURL}/mcp`, token, "append_to_page", { pageId: made["pageId"], markdown: "And a second line" });
     await (await openSidebar(mel.page)).getByRole("link", { name: "Written by an agent" }).click();
@@ -98,8 +98,8 @@ test.describe("negative", () => {
     const token = await makeToken(owner.page, "Mine", /^read$/i);
     expect(await callTool(`${baseURL}/mcp`, token, "whoami", {})).toMatchObject({ level: "read" });
     await openScreen(owner.page, "AI");
-    await owner.page.getByRole("checkbox", { name: /^MCP for / }).click();
-    await expect(owner.page.getByRole("checkbox", { name: /^MCP for / })).not.toBeChecked();
+    await owner.page.getByRole("checkbox", { name: "Let members connect their own AI tools" }).click();
+    await expect(owner.page.getByRole("checkbox", { name: "Let members connect their own AI tools" })).not.toBeChecked();
     const res = await fetch(`${baseURL}/mcp`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: "{}" });
     expect([res.status, await res.json()]).toEqual([403, { error: "MCP is off in this workspace" }]);
   });

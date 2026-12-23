@@ -6,7 +6,7 @@ import { pick } from "../ui/testing.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import type { Page } from "./api.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page, typeInto, type FakeConnection } from "./testing.ts";
-import { Workspace } from "./Workspace.tsx";
+import { TRASH_PATH, Workspace } from "./Workspace.tsx";
 
 /** What opening, making and trashing a page leaves on the screen, and where the keyboard goes (decision 0124). */
 afterEach(() => {
@@ -309,13 +309,13 @@ describe("edge cases", () => {
     expect(textField()).toBeNull();
   });
 
-  it("drops the notice when the page is restored from the trash list instead", async () => {
-    setup(undefined, { path: "/p/p_b" });
+  it("drops the notice when the page is restored from the trash instead", async () => {
+    const s = setup(undefined, { path: "/p/p_b" });
     await opened("Beta");
     await pick("Move to trash");
     await waitFor(() => expect(notice()).not.toBeNull());
-    await press("Trash");
-    await press("Restore");
+    s.go(TRASH_PATH);
+    await press("Restore Beta");
     await waitFor(() => expect(notice()).toBeNull());
   });
 

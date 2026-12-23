@@ -82,21 +82,15 @@ test.describe("negative", () => {
 });
 
 test.describe("edge cases", () => {
-  test("the trash, which opens below its button at the end of the list, comes into view", async ({ browser }) => {
-    const page = await longList(browser);
-    const nav = await openSidebar(page);
-    await press(nav.getByRole("button", { name: "Trash" }));
-    await expect(nav.getByText("The trash is empty.")).toBeInViewport({ ratio: 0.9 });
-  });
-
-  test("the trash's pages, read after it opens, come into view with it", async ({ browser }) => {
+  test("the trash, linked from the end of a long page list, opens in view with its latest page first", async ({ browser }) => {
     const page = await longList(browser, 80, 6);
-    const nav = await openSidebar(page);
-    await press(nav.getByRole("button", { name: "Trash" }));
-    const rows = nav.getByRole("list", { name: "Trash" }).getByRole("listitem");
+    await scrollPageDown(page);
+    await press((await openSidebar(page)).getByRole("link", { name: "Trash" }));
+    await expect(page.getByRole("heading", { name: "Trash", level: 1 })).toBeInViewport({ ratio: 1 });
+    expect(await scrolledTo(page)).toBe(0);
+    const rows = page.getByRole("list", { name: "Pages in the trash" }).getByRole("listitem");
     await expect(rows).toHaveCount(6);
     await expect(rows.first()).toBeInViewport({ ratio: 0.9 });
-    await expect(rows.last()).toBeInViewport({ ratio: 0.9 });
   });
 
   test("a list shorter than the window fills its height, with its last links at the bottom", async ({ browser }) => {

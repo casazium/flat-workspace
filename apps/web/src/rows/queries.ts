@@ -16,7 +16,7 @@ export type WorkspaceRow = { id: string; name: string; role: Role };
 /** `pickable: false` for M1's members, whose existing mentions resolve but whom a new mention can't name. */
 export type Person = { id: string; name: string; pickable?: false };
 /** A page in the trash: `private` when it was in the reader's Private section, where a restore puts it back. */
-export type TrashedPage = Page & { private: boolean };
+export type TrashedPage = Page & { private: boolean; /** How many pages inside it went with it, and come back with it. */ inside: number };
 
 /** The workspaces this user is in, by their own membership row, which arrives in their own bucket. */
 export const WORKSPACES_SQL = `SELECT w.id AS id, w.name AS name, m.role AS role
@@ -83,11 +83,40 @@ export const PRIVATE_SQL = `${GONE}
 /**
  * A workspace's trash, most recently trashed first, as M1's server listed it. The reader's trashed Private pages are in
  * it too, marked, since a restore puts them back in their Private section (M2 PR 10c).
+ *
+ * A page anywhere under a trashed one is left out (decision 0131): the server refuses to bring it back first. The page
+ * itself may not be marked, or may be marked while one between them isn't: the device marks only what was trashed on
+ * it. `inside` counts those the server marked with it, at the same time, which are the ones it brings back with it.
  */
-export const TRASH_SQL = `SELECT ${PAGE_COLUMNS}, scope = 'private' AS private FROM page WHERE workspace_id = ?1 AND scope IN ('workspace', 'private') AND trashed_at IS NOT NULL
-  UNION ALL
-  SELECT ${GUEST_COLUMNS}, 0 AS private FROM guest_page WHERE workspace_id = ?1 AND trashed_at IS NOT NULL
-    AND page_id NOT IN (SELECT id FROM page)
+export const TRASH_SQL = `WITH RECURSIVE guest_below(id) AS (
+    SELECT p.page_id FROM guest_page g CROSS JOIN guest_page p ON p.workspace_id = ?1 AND p.parent_id = g.page_id WHERE g.workspace_id = ?1 AND g.trashed_at IS NOT NULL
+    UNION SELECT p.page_id FROM guest_below b CROSS JOIN guest_page p ON p.workspace_id = ?1 AND p.parent_id = b.id
+  ),
+  below(id) AS (
+    SELECT p.id FROM page g CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = g.id WHERE g.workspace_id = ?1 AND g.trashed_at IS NOT NULL
+    -- A guest's database is a guest's page, and its rows aren't (M3 PR 6a).
+    UNION SELECT p.id FROM guest_page g CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = g.page_id WHERE g.workspace_id = ?1 AND g.trashed_at IS NOT NULL
+    UNION SELECT p.id FROM guest_below g CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = g.id
+    UNION SELECT p.id FROM below b CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = b.id
+  ),
+  top AS (
+    SELECT ${PAGE_COLUMNS}, scope = 'private' AS private FROM page WHERE workspace_id = ?1 AND scope IN ('workspace', 'private') AND trashed_at IS NOT NULL AND id NOT IN (SELECT id FROM below)
+    UNION ALL
+    SELECT ${GUEST_COLUMNS}, 0 AS private FROM guest_page WHERE workspace_id = ?1 AND trashed_at IS NOT NULL
+      AND page_id NOT IN (SELECT id FROM page) AND page_id NOT IN (SELECT id FROM guest_below)
+  ),
+  held(top, stamp, id, at) AS (
+    SELECT t.id, t.trashedAt, p.id, p.trashed_at FROM top t CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = t.id
+    UNION SELECT h.top, h.stamp, p.id, p.trashed_at FROM held h CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = h.id
+  ),
+  guest_held(top, stamp, id, at) AS (
+    SELECT t.id, t.trashedAt, p.page_id, p.trashed_at FROM top t CROSS JOIN guest_page p ON p.workspace_id = ?1 AND p.parent_id = t.id
+    UNION SELECT h.top, h.stamp, p.page_id, p.trashed_at FROM guest_held h CROSS JOIN guest_page p ON p.workspace_id = ?1 AND p.parent_id = h.id
+  ),
+  went(top, n) AS (
+    SELECT top, count(*) FROM (SELECT top, id FROM held WHERE at = stamp UNION SELECT top, id FROM guest_held WHERE at = stamp) GROUP BY top
+  )
+  SELECT top.*, ifnull(went.n, 0) AS inside FROM top LEFT JOIN went ON went.top = top.id
   ORDER BY trashedAt DESC, sortKey, id`;
 
 /**
@@ -232,7 +261,11 @@ export function readRows(getAll: GetAll) {
     pages: (workspaceId: string) => pages(PAGES_SQL, workspaceId),
     privatePages: (workspaceId: string) => pages(PRIVATE_SQL, workspaceId),
     trash: async (workspaceId: string): Promise<TrashedPage[]> =>
-      (await getAll<Page & { private: number | boolean | null }>(TRASH_SQL, [workspaceId])).map((p) => ({ ...page(p), private: p.private === 1 || p.private === true })),
+      (await getAll<Page & { private: number | boolean | null; inside: number }>(TRASH_SQL, [workspaceId])).map((p) => ({
+        ...page(p),
+        private: p.private === 1 || p.private === true,
+        inside: Number(p.inside),
+      })),
     people: async (workspaceId: string): Promise<Person[]> =>
       (await getAll<{ id: string; name: string | null; pickable: number | boolean }>(PEOPLE_SQL, [workspaceId]))
         .filter((p): p is { id: string; name: string; pickable: number | boolean } => typeof p.name === "string")

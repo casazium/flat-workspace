@@ -76,7 +76,7 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, activity, co
     let live = true;
     tokens().then(
       (t) => live && setList(t),
-      (e: unknown) => live && failed("Seeing your tokens")(e),
+      (e: unknown) => live && failed("Seeing your keys")(e),
     );
     return () => {
       live = false;
@@ -145,25 +145,25 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, activity, co
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const name = form.name.trim();
-    if (name === "") return setProblem("Give the token a name, such as the tool or device it's for.");
-    if ([...name].length > 100) return setProblem("A token's name is at most 100 characters.");
+    if (name === "") return setProblem("Give the key a name, such as the tool or device it's for.");
+    if ([...name].length > 100) return setProblem("A key's name is at most 100 characters.");
     void (async () => {
       let result: MadeToken | null = null;
-      const ok = await act("Making the token", async () => {
+      const ok = await act("Making the key", async () => {
         result = await make({ name, level: form.level, expiresInDays: form.days });
       });
       if (!ok || result === null) return;
       setMade(result);
       setCopied(null);
       setForm({ name: "", level: "read", days: 90 });
-      setSaid(`Token “${name}” made. Copy it now: it won't be shown again.`);
-      await refresh("The token was made");
+      setSaid(`Key “${name}” made. Copy it now: it won't be shown again.`);
+      await refresh("The key was made");
     })();
   };
   const doRevoke = (t: TokenView) =>
     void (async () => {
       let gone = false;
-      await act("Revoking the token", async () => {
+      await act("Revoking it", async () => {
         try {
           await revoke(t.id);
         } catch (e) {
@@ -175,11 +175,11 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, activity, co
       setRevoking(null);
       if (gone) {
         if (made?.view.id === t.id) setMade(null);
-        setSaid(`Token “${t.name}” revoked.`);
+        setSaid(`“${t.name}” revoked.`);
         setFocusTo("name");
       }
       // Whatever happened, the list shows what's true now.
-      await refresh(gone ? "The token was revoked" : "Revoking didn't work");
+      await refresh(gone ? "It was revoked" : "Revoking didn't work");
     })();
 
   // A list rather than a table, so a phone shows every token whole, with its Revoke button in reach.
@@ -255,32 +255,32 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, activity, co
         </p>
       )}
       {!list.mcpEnabled ? (
-        <p className="empty">MCP isn't on in {workspaceName}, so tokens can't be made or used here. Tokens you have are listed below, to revoke.</p>
+        <p className="empty">{workspaceName} doesn't let members connect their own AI tools, so keys can't be made or used here. An owner or admin can turn it on in Settings, under AI. Keys and connected apps you have are listed below, to revoke.</p>
       ) : (
         <>
           <p className="hint">
-            A token lets an AI tool that speaks MCP, such as Claude, Claude Code or Cursor, read and change {workspaceName} as you. It never does more than you
-            can, and its level can limit it further.
+            An access key lets an AI tool of yours, such as Claude, Claude Code or Cursor, read and change {workspaceName} as you. It never does more than you
+            can, and what you allow it can limit it further. It works with any tool that can add an “MCP server”.
           </p>
           <p className="hint warning">
-            Don't put a token in a connector a whole team shares: everyone using it would act as you, your Private pages included. Each person makes their own.
+            Don't put your key in a connector a whole team shares: everyone using it would act as you, your Private pages included. Each person makes their own.
           </p>
           {made === null ? null : (
-            <div className="made-token" role="group" aria-label="Your new token">
+            <div className="made-token" role="group" aria-label="Your new key">
               <label>
-                Your new token, “{made.view.name}”
+                Your new key, “{made.view.name}”
                 <input ref={shownToken} readOnly value={made.token} spellCheck={false} autoComplete="off" />
               </label>
               <p>Copy it now: it won't be shown again. If you lose it, revoke it and make another.</p>
               <p>
-                In your tool, add an MCP server at <code>{mcpAddress}</code> (HTTP), sending the token as the header <code>Authorization: Bearer</code> and the token.
+                In your tool, add an MCP server at <code>{mcpAddress}</code> (HTTP), sending the header <code>Authorization: Bearer</code> followed by the key.
               </p>
               <button
                 type="button"
                 onClick={() => {
                   void copy(made.token).then((ok) => {
                     setCopied(ok);
-                    setSaid(ok ? "Copied." : "Couldn't copy: select the token and copy it yourself.");
+                    setSaid(ok ? "Copied." : "Couldn't copy: select the key and copy it yourself.");
                   });
                 }}
               >
@@ -297,10 +297,10 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, activity, co
               >
                 Done
               </button>
-              {copied === null ? null : <p className={copied ? "hint" : "problem"}>{copied ? "Copied." : "Couldn't copy: select the token and copy it yourself."}</p>}
+              {copied === null ? null : <p className={copied ? "hint" : "problem"}>{copied ? "Copied." : "Couldn't copy: select the key and copy it yourself."}</p>}
             </div>
           )}
-          <form onSubmit={submit} aria-label="Make a token">
+          <form onSubmit={submit} aria-label="Make an access key">
             <label>
               Name
               <input ref={nameField} value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Claude Code on my laptop" />
@@ -325,18 +325,18 @@ export function TokensScreen({ workspaceName, tokens, make, revoke, activity, co
               </select>
             </label>
             <button type="submit" className="primary" disabled={busy}>
-              Make token
+              Make key
             </button>
           </form>
         </>
       )}
-      <h2>Your tokens</h2>
-      {list.mine.length === 0 ? <p className="empty">You have no tokens here.</p> : table(list.mine, false)}
+      <h2>Your keys and connected apps</h2>
+      {list.mine.length === 0 ? <p className="empty">You have none here.</p> : table(list.mine, false)}
       {others === null ? null : (
         <>
-          <h2>Everyone else's tokens</h2>
-          <p className="hint">As an owner or admin you can revoke anyone's token here. A person's tokens stop by themselves when they leave {workspaceName}.</p>
-          {others.length === 0 ? <p className="empty">Nobody else has a token here.</p> : table(others, true)}
+          <h2>Everyone else's</h2>
+          <p className="hint">As an owner or admin you can revoke anyone's here. They stop by themselves when their person leaves {workspaceName}.</p>
+          {others.length === 0 ? <p className="empty">Nobody else has any here.</p> : table(others, true)}
         </>
       )}
       {activity === undefined ? null : <AgentActivity activity={activity} everyone={list.everyone !== null} />}

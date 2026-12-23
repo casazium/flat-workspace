@@ -31,7 +31,7 @@ export function registerTokens(app: FastifyInstance, deps: TokenRouteDeps): void
 
   async function member(request: FastifyRequest) {
     const s = await deps.session(request);
-    if (!may(s.role, "makeTokens")) throw new TokenRefusal(403, "guests can't have tokens");
+    if (!may(s.role, "makeTokens")) throw new TokenRefusal(403, "guests can't have access keys");
     return s;
   }
 

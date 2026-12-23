@@ -317,13 +317,13 @@ describe("negative", () => {
     listFails = new AiError("key", "no");
     expect((await owner.call("POST", "/api/ai/key", { mode: "anthropic-key", key: "sk-bad", model: "claude-opus-5-5" })).json()).toMatchObject({ code: "input", error: "the provider refused that key" });
     // An endpoint that wants a key, asked without one, isn't said to have refused a key it wasn't given.
-    expect((await owner.call("POST", "/api/ai/check", { mode: "endpoint", endpointUrl: "https://llm.example.com/v1" })).json()).toMatchObject({ code: "input", error: "the endpoint asks for a key" });
+    expect((await owner.call("POST", "/api/ai/check", { mode: "endpoint", endpointUrl: "https://llm.example.com/v1" })).json()).toMatchObject({ code: "input", error: "the service asks for a key" });
     expect((await owner.call("POST", "/api/ai/check", { mode: "endpoint", endpointUrl: "https://llm.example.com/v1", key: "wrong" })).json()).toMatchObject({ error: "the provider refused that key" });
     listFails = null;
     const priv = await owner.call("POST", "/api/ai/check", { mode: "endpoint", endpointUrl: "https://169.254.169.254/v1" });
-    expect(priv.json()).toMatchObject({ code: "input", error: "the endpoint must be on a public address" });
+    expect(priv.json()).toMatchObject({ code: "input", error: "the service must be on a public address" });
     expect((await owner.call("POST", "/api/ai/check", { mode: "openai-key" })).json()).toMatchObject({ error: "enter the key" });
-    expect((await owner.call("POST", "/api/ai/check", { mode: "endpoint" })).json()).toMatchObject({ error: "enter the endpoint's address" });
+    expect((await owner.call("POST", "/api/ai/check", { mode: "endpoint" })).json()).toMatchObject({ error: "enter the service's address" });
     expect((await owner.call("POST", "/api/ai/key", { mode: "anthropic-key", key: "sk-x", model: "something-else" })).json()).toMatchObject({ error: "choose one of the models the check found" });
     expect((await pool.query("SELECT count(*)::int AS n FROM app.ai_setting")).rows[0].n).toBe(0);
   });
@@ -366,7 +366,7 @@ describe("negative", () => {
       // An endpoint that wants a key: the admin is told this server can't keep one, rather than that a key was refused.
       listFails = new AiError("key", "no");
       const endpoint = await bare.inject({ method: "POST", url: "/api/ai/check", headers: { origin: ORIGIN, cookie: owner.cookie(), "x-workspace-id": WS }, payload: { mode: "endpoint", endpointUrl: "https://llm.example.com/v1" } });
-      expect(endpoint.json()).toMatchObject({ code: "input", error: "the endpoint asks for a key, and this server can't keep one: AI_KEY_KEY isn't set" });
+      expect(endpoint.json()).toMatchObject({ code: "input", error: "the service asks for a key, and keys can't be saved here: whoever runs this server hasn't set that up" });
     } finally {
       listFails = null;
       await bare.close();

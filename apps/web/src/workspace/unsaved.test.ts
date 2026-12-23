@@ -148,6 +148,14 @@ describe("negative, shares", () => {
 });
 
 describe("negative", () => {
+  it("says a restore was refused for the page it's in, for a member and a guest, and for nothing else", () => {
+    const words = "The page it's in is in the trash. That one has to be restored first, by someone who can edit it.";
+    const change = { data: { trashed_at: null }, status: "rejected:invalid", reason: "restore its parent first" };
+    expect([unsavedReason(u(change)), unsavedReason(g(change))]).toEqual([words, words]);
+    expect(unsavedReason(u({ ...change, data: { trashed_at: "2026-12-08T00:00:00Z" } }))).toBe("The server couldn't accept the change.");
+    expect(unsavedReason(u({ ...change, status: "rejected:forbidden" }))).toBe("You can't make this change.");
+  });
+
   it("says a status it doesn't know is a refusal, rather than reading words off the object's prototype", () => {
     expect(unsavedReason(u({ status: "conflict" }))).toBe("The server refused it (conflict).");
     expect(unsavedReason(u({ status: "constructor" }))).toBe("The server refused it (constructor).");

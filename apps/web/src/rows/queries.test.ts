@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { sqliteRows, type FakeRows } from "./testing.ts";
 
 /** The app's queries on real SQLite (node:sqlite), over tables shaped as PowerSync's views. */
-type PageRow = { id: string; level?: string; workspace_id?: string; parent_id?: string | null; scope?: string; title?: string | null; icon?: string | null; sort_key?: string | null; trashed_at?: string | null };
+type PageRow = { id: string; level?: string; workspace_id?: string; parent_id?: string | null; scope?: string; kind?: string; title?: string | null; icon?: string | null; sort_key?: string | null; trashed_at?: string | null };
 const addPage = (rows: FakeRows, p: PageRow) =>
   rows.put("page", { workspace_id: "w_1", parent_id: null, scope: "workspace", title: "T", icon: null, sort_key: "a", trashed_at: null, created_by: "u_1", ...p });
 const addGuestPage = (rows: FakeRows, p: PageRow & { page_id: string }) =>
@@ -62,6 +62,31 @@ describe("positive", () => {
     addPage(rows, { id: "p_live" });
     addGuestPage(rows, { id: "g", page_id: "p_g", trashed_at: "2026-12-04T00:00:00Z" });
     expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["p_new", "p_g", "p_old"]);
+  });
+
+  it("lists a page trashed with those inside it once, counting them at any depth, for a member and a guest", async () => {
+    const rows = sqliteRows();
+    const at = "2026-12-07T00:00:00Z";
+    addPage(rows, { id: "p_a", trashed_at: at });
+    addPage(rows, { id: "p_a1", parent_id: "p_a", trashed_at: at });
+    addPage(rows, { id: "p_a2", parent_id: "p_a", trashed_at: at });
+    addPage(rows, { id: "p_a11", parent_id: "p_a1", trashed_at: at });
+    addPage(rows, { id: "p_b", trashed_at: at });
+    addGuestPage(rows, { id: "g", page_id: "p_g", trashed_at: at });
+    addGuestPage(rows, { id: "g1", page_id: "p_g1", parent_id: "p_g", trashed_at: at });
+    addGuestPage(rows, { id: "g2", page_id: "p_g2", parent_id: "p_g1", trashed_at: at });
+    expect((await rows.trash("w_1")).map((p) => [p.id, p.inside]).sort()).toEqual([["p_a", 3], ["p_b", 0], ["p_g", 2]]);
+  });
+
+  it("lists a guest's trashed database once, not its rows too, alone or inside a trashed page", async () => {
+    const rows = sqliteRows();
+    const at = "2026-12-07T00:00:00Z";
+    addGuestPage(rows, { id: "g", page_id: "p_db", kind: "database", trashed_at: at });
+    addGuestPage(rows, { id: "g1", page_id: "p_g", trashed_at: at });
+    addGuestPage(rows, { id: "g2", page_id: "p_in", parent_id: "p_g", kind: "database", trashed_at: at });
+    for (const [id, parent_id] of [["r_1", "p_db"], ["r_2", "p_db"], ["r_3", "p_in"]] as const) addPage(rows, { id, parent_id, kind: "row", trashed_at: at });
+    expect((await rows.trash("w_1")).map((p) => p.id).sort()).toEqual(["p_db", "p_g"]);
+    expect((await rows.trash("w_1")).find((p) => p.id === "p_db")!.inside).toBe(2);
   });
 
   it("lists the reader's live Private pages apart from the workspace's, and marks Private pages in the trash (M2 PR 10c)", async () => {
@@ -195,6 +220,32 @@ describe("negative", () => {
     expect(await rows.privatePages("w_1")).toEqual([]);
     expect((await rows.pages("w_1")).map((p) => p.id)).toEqual(["p_g", "p_w"].sort());
     expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["p_binned"]);
+  });
+
+  it("leaves out of the trash what is under a trashed page, through pages this device hasn't marked: the server refuses to restore it first", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_g" });
+    addPage(rows, { id: "p_p", parent_id: "p_g" });
+    addPage(rows, { id: "p_c", parent_id: "p_p", trashed_at: "2026-12-01T00:00:00Z" });
+    addGuestPage(rows, { id: "g", page_id: "s_g", trashed_at: "2026-12-02T00:00:00Z" });
+    addGuestPage(rows, { id: "g1", page_id: "s_p", parent_id: "s_g" });
+    addGuestPage(rows, { id: "g2", page_id: "s_c", parent_id: "s_p", trashed_at: "2026-12-01T00:00:00Z" });
+    expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["s_g", "p_c"]);
+    await rows.writes.trash("p_g");
+    // Only what went at the same time is counted, and only the server marks that.
+    expect((await rows.trash("w_1")).map((p) => [p.id, p.inside])).toEqual([["p_g", 0], ["s_g", 0]]);
+    await rows.writes.restore("p_g");
+    expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["s_g", "p_c"]);
+  });
+
+  it("counts nothing trashed at another time or in another workspace", async () => {
+    const rows = sqliteRows();
+    const at = "2026-12-07T00:00:00Z";
+    addPage(rows, { id: "p_a", trashed_at: at });
+    addPage(rows, { id: "p_old", parent_id: "p_a", trashed_at: "2026-12-01T00:00:00Z" });
+    addPage(rows, { id: "p_deep", parent_id: "p_old", trashed_at: at });
+    addPage(rows, { id: "p_far", parent_id: "p_a", workspace_id: "w_2", trashed_at: at });
+    expect((await rows.trash("w_1")).map((p) => [p.id, p.inside])).toEqual([["p_a", 1]]);
   });
 });
 

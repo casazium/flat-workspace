@@ -6,7 +6,7 @@ import { ApiError, type Account, type Page } from "./api.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
-import { Workspace } from "./Workspace.tsx";
+import { TRASH_PATH, Workspace } from "./Workspace.tsx";
 
 /**
  * The workspace's writes on the device (M2 PR 10b): the "couldn't save" list, signing out with changes still waiting
@@ -25,7 +25,7 @@ function setup(pages: Page[] = ALPHA_BETA(), { path = "/", account = ACCOUNT, lo
   const visited: string[] = [];
   const view = (at: string) => <Workspace api={api} connect={connect} rows={rows} path={at} navigate={(p) => visited.push(p)} {...(local === undefined ? {} : { local })} />;
   const rendered = render(view(path));
-  return { api, rows, visited, rendered, rerender: () => rendered.rerender(view(path)) };
+  return { api, rows, visited, rendered, go: (at: string) => rendered.rerender(view(at)), rerender: () => rendered.rerender(view(path)) };
 }
 const sidebar = () => screen.getByRole("navigation", { name: "Pages" });
 /** The sidebar's pages: its links to pages, not the footer's to screens such as Import. */
@@ -256,10 +256,11 @@ describe("edge cases", () => {
   });
 
   it("names a refused change by the trash's title when the page is in the trash", async () => {
-    const { rows } = setup([page({ id: "p_a", title: "Alpha", trashedAt: "2026-12-08T00:00:00Z" }), page({ id: "p_b", title: "Beta" })]);
+    const { rows, go } = setup([page({ id: "p_a", title: "Alpha", trashedAt: "2026-12-08T00:00:00Z" }), page({ id: "p_b", title: "Beta" })]);
     await waitFor(() => expect(links()).toEqual(["Beta"]));
-    fireEvent.click(screen.getByRole("button", { name: "Trash" }));
-    await screen.findByRole("list", { name: "Trash" });
+    fireEvent.click(screen.getByRole("link", { name: "Trash" }));
+    go(TRASH_PATH);
+    await screen.findByRole("list", { name: "Pages in the trash" });
     await act(() => rows.latest().refuse([refusal({ data: { trashed_at: null }, status: "rejected:not_found" })]));
     const list = await screen.findByRole("region", { name: "Couldn't save" });
     await waitFor(() => expect(within(list).getByRole("listitem").textContent).toContain("Restoring “Alpha”"));
