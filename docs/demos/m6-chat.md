@@ -4,7 +4,7 @@ The second part of M6: ask about the workspace in a panel beside the page, and a
 
 ## Set up
 
-As in the [inline assist demo](m6-inline-assist.md#set-up). On the stand-in (`AI_STANDIN=on`), the words in your message decide what it does: `[[read]]` reads the open page and cites it, `[[append]]` proposes a line at its end, `[[replace]]` proposes new text for its first block, `[[row]]` proposes a row in the open database, `[[busy]]` is rate limited. Anything else is answered in capitals.
+As in the [inline assist demo](m6-inline-assist.md#set-up). On the stand-in (`AI_STANDIN=on`), the words in your message decide what it does: `[[read]]` reads the open page and cites it, `[[append]]` proposes a line at its end, `[[replace]]` proposes new text for its first block, `[[row]]` proposes a row in the open database, `[[rename]]` proposes a new title for the open page, `[[written]]` first writes that call as text, `[[stubborn]]` never stops writing it, `[[busy]]` is rate limited. Anything else is answered in capitals.
 
 Put the workspace on Team, as there. Make a page **Plan** with a few lines and a database **Tasks**, and invite Mel as a member.
 
@@ -17,9 +17,11 @@ Put the workspace on Team, as there. Make a page **Plan** with a few lines and a
 5. **The page changed.** Ask to rewrite the first line (`[[replace]]`). Before applying, type a word into that line. **Apply** says the page changed since the proposal, and nothing is written over. **Ask again** asks the model to read the page and propose again. (The stand-in answers that in capitals: ask again with `[[replace]]` for a fresh proposal.)
 6. **Discard, new chat.** **Discard** takes a card's buttons away and says it was discarded; nothing changes. **New chat** clears the panel; the next question starts a new conversation.
 7. **Rows.** Open **Tasks** and ask for a row (`[[row]]`): the card names the database and the row's title; **Apply** adds it.
-8. **Limits.** `[[busy]]` shows the provider's refusal in the panel and costs nothing.
-9. **On a phone.** At 375 px, **Chat** opens a sheet over the page. **Close**, or Escape when no answer is being written, goes back, with the focus on the button for the page list. (While an answer is written, Escape stops it.)
-10. **The month's limit.** As Olu, on **AI**, set this month's limit a little above what was spent. When answers pass 80%, then 100%, Olu's **Inbox** says so once for each; a limit so close that the next request is refused goes straight to the 100% notice, and opening one goes to the AI screen. Mel's inbox has neither.
+8. **A new title.** Open **Plan** and ask to change its title (`[[rename]]`). The card says **Rename “Plan” to “Named by the stand-in”**; the title changes only on **Apply**. `[[written]]` ends the same way, and the call it wrote as text never shows.
+9. **A model that can't use tools.** `[[stubborn]]` ends with a message that nothing was changed, never with raw JSON. Any answer that proposes nothing says **This answer didn't propose or make any changes.** under it, whatever its words claim.
+10. **Limits.** `[[busy]]` shows the provider's refusal in the panel and costs nothing.
+11. **On a phone.** At 375 px, **Chat** opens a sheet over the page. **Close**, or Escape when no answer is being written, goes back, with the focus on the button for the page list. (While an answer is written, Escape stops it.)
+12. **The month's limit.** As Olu, on **AI**, set this month's limit a little above what was spent. When answers pass 80%, then 100%, Olu's **Inbox** says so once for each; a limit so close that the next request is refused goes straight to the 100% notice, and opening one goes to the AI screen. Mel's inbox has neither.
 
 ## What to check
 

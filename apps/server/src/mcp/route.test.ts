@@ -444,6 +444,9 @@ describe("edge cases", () => {
     expect(data(await call(client, "move_page", { pageId: child, parentId: parent }))).toEqual({ pageId: child });
     expect((await pool.query("SELECT parent_id FROM app.page WHERE id = $1", [child])).rows[0].parent_id).toBe(parent);
     expect(data(await call(client, "move_page", { pageId: child }))).toEqual({ pageId: child });
+    expect(data(await call(client, "rename_page", { pageId: child, title: "Renamed" }))).toEqual({ pageId: child });
+    expect((await pool.query("SELECT title FROM app.page WHERE id = $1", [child])).rows[0].title).toBe("Renamed");
+    expect((await call(client, "rename_page", { pageId: child, title: "" })).isError).toBe(true);
     expect((await pool.query("SELECT parent_id FROM app.page WHERE id = $1", [child])).rows[0].parent_id).toBeNull();
     // A database, made as the person's device would, then rows through the tools.
     const dbId = `d_mcp_${w.ws}`;

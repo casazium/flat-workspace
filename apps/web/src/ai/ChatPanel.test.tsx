@@ -10,6 +10,9 @@ afterEach(cleanup);
 const READY: AiStatus = { available: true, reason: null, where: "Answers by Claude, through Studio's managed AI", privateAsked: false, privateAllowed: false, mcpEnabled: false };
 const EDIT: ChatProposal = { id: "pr_1", tool: "edit_page", input: { pageId: "p_1", place: "end", markdown: "Added" }, preview: { page: { id: "p_1", title: "Plan" }, markdown: "Added", removed: null } };
 
+const RENAME: ChatProposal = { id: "pr_9", tool: "rename_page", input: { pageId: "p_1", title: "Bob's Page", was: "" }, preview: { page: { id: "p_1", title: "" }, title: "Bob's Page" } };
+const NOTHING = "This answer didn't propose or make any changes.";
+
 /** An answer the test feeds line by line, ended when it says. */
 function answer() {
   let feed: ((line: ChatLine) => void) | null = null;
@@ -118,6 +121,36 @@ describe("positive", () => {
     expect(screen.queryByRole("button", { name: "Apply" })).toBeNull();
   });
 
+  it("shows a new title as old to new, and applies it", async () => {
+    const t = setup();
+    t.send("Change the title to Bob's Page");
+    t.line({ type: "proposal", proposal: RENAME });
+    t.line({ type: "text", text: "Proposed." });
+    await t.end();
+    expect(screen.getByRole("region", { name: "Proposed: Rename “Untitled” to “Bob's Page”" })).toBeTruthy();
+    expect(screen.queryByText(NOTHING)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    expect(t.applied).toMatchObject([{ tool: "rename_page", input: RENAME.input }]);
+    fireEvent.click(screen.getByRole("link", { name: "Open it" }));
+    expect(t.calls).toEqual(["open p_1"]);
+  });
+
+  it("says nothing was changed under a finished answer that proposed nothing, the latest one only", async () => {
+    const t = setup();
+    t.send("go ahead");
+    t.line({ type: "text", text: "The title has been changed." });
+    expect(screen.queryByText(NOTHING)).toBeNull();
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    expect(screen.getAllByText(NOTHING)).toHaveLength(1);
+    t.send("Really?");
+    expect(screen.queryByText(NOTHING)).toBeNull();
+    t.line({ type: "text", text: "No." });
+    await t.end();
+    expect(screen.getAllByText(NOTHING)).toHaveLength(1);
+  });
+
   it("discards a proposal, and starts a new chat with a new id", async () => {
     const t = setup();
     t.send("Add a line");
@@ -143,6 +176,21 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
+  it("a call the model wrote as text goes, and the reason stands alone", async () => {
+    const t = setup();
+    t.send("Rename it");
+    t.line({ type: "text", text: "I'll rename it." });
+    t.line({ type: "restart" });
+    t.line({ type: "error", code: "written", message: "this model wrote out a step" });
+    await t.end();
+    expect(screen.queryByText(/I'll rename it/)).toBeNull();
+    expect(screen.getByRole("alert").textContent).toBe("this model wrote out a step");
+    expect(screen.queryByText(NOTHING)).toBeNull();
+    // Nor is the question that came to nothing sent again beside the next one.
+    t.send("Again");
+    expect(t.asked[1]!.messages).toEqual([{ role: "user", text: "Again" }]);
+  });
+
   it("says why chat can't answer, and takes no question", () => {
     for (const [status, online, words] of [
       [null, true, "Checking AI…"],

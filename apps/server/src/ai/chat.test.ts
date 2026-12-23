@@ -1,4 +1,4 @@
-import { AiError, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
+import { AiError, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { memberAccess } from "@workspace/sync/access";
@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { fit, historyOf, MAX_CALLS, MAX_RESULT, resultText } from "./chat.ts";
+import { fit, historyOf, MAX_CALLS, MAX_RESULT, resultText, WRITTEN_AFTER, WRITTEN_AGAIN } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -56,6 +56,8 @@ const providerFor = (): Provider => {
   };
 };
 const say = (text: string): ((r: StreamRequest) => readonly Step[]) => () => [{ text }, { stop: "end", usage: USAGE }];
+/** A turn that writes a call as text, as the provider ends it. */
+const writes: (r: StreamRequest) => readonly Step[] = () => [{ text: "I'll rename it. " }, { stop: "written", usage: USAGE }];
 let calls = 0;
 const call = (name: string, input: unknown): ToolCall => ({ id: `call_${++calls}`, name, input });
 const use = (...called: ToolCall[]): ((r: StreamRequest) => readonly Step[]) => () => [{ stop: "end", usage: USAGE, calls: called }];
@@ -217,6 +219,34 @@ describe("positive", () => {
     // Another key is another change.
     expect((await apply(append!, key())).statusCode).toBe(200);
     expect((await read(owner, pageId)).markdown).toBe("Keep\n\nAdded\n\nAdded");
+  });
+
+  it("proposes a new title, saying the old one, made only on Apply, once for one key", async () => {
+    const pageId = await page(owner, "# Title One", { title: "" });
+    script = [use(call("rename_page", { pageId, title: "Bob's Page" })), say("Proposed.")];
+    const events = lines(await ask(member, "Change the title to Bob's Page", { pageId }));
+    const [proposal] = of(events, "proposal").map((e) => e["proposal"] as { tool: string; input: object; preview: object });
+    expect(proposal).toEqual({ id: expect.stringMatching(/^pr_/), tool: "rename_page", input: { pageId, title: "Bob's Page", was: "" }, preview: { page: { id: pageId, title: "" }, title: "Bob's Page" } });
+    expect((await read(owner, pageId)).page.title).toBe("");
+    const body = { chatId: chatId(), tool: proposal!.tool, input: proposal!.input, idempotencyKey: key() };
+    for (let i = 0; i < 2; i++) {
+      const res = await member.call("POST", "/api/ai/apply", body);
+      expect([res.statusCode, res.json()]).toEqual([200, { pageId }]);
+    }
+    expect(await read(owner, pageId)).toMatchObject({ page: { title: "Bob's Page" }, markdown: "# Title One" });
+    expect((await pool.query("SELECT user_id, via, action FROM app.agent_action WHERE page_id = $1 AND action = 'rename_page'", [pageId])).rows).toEqual([{ user_id: member.id, via: "chat", action: "rename_page" }]);
+  });
+
+  it("a call written as text is dropped, the model told once, and its next round goes on as usual, both metered", async () => {
+    const pageId = await page(owner);
+    script = [writes, use(call("rename_page", { pageId, title: "New" })), say("Proposed.")];
+    const before_ = (await usage()).length;
+    const events = lines(await ask(member, "Rename it", { pageId }));
+    expect(events.map((e) => e.type)).toEqual(["text", "restart", "step", "proposal", "text", "done"]);
+    const told = asked.at(-2)!.turns;
+    expect(told.at(-1)).toEqual(WRITTEN_CALL_TURN);
+    expect(told.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
+    expect((await usage()).slice(before_)).toEqual([1, 2, 3].map(() => ({ state: "settled", feature: "chat" })));
   });
 
   it("proposes a new page, made only on Apply, once for one key", async () => {
@@ -386,6 +416,33 @@ describe("negative", () => {
     expect((await guest.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "create_page", input: { title: "x", markdown: "" }, idempotencyKey: key() })).statusCode).toBe(403);
   });
 
+  it("refuses a new title for a page renamed since it was proposed, or sent without the title it was made from", async () => {
+    const pageId = await page(owner);
+    const apply = (input: object) => member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "rename_page", input, idempotencyKey: key() });
+    for (const input of [{ pageId, title: "New", was: "Older" }, { pageId, title: "New" }]) {
+      const res = await apply(input);
+      expect([res.statusCode, res.json().code]).toEqual([409, "changed"]);
+    }
+    expect((await read(owner, pageId)).page.title).toBe("Plan");
+    // The model hears why when there is nothing to propose.
+    script = [use(call("rename_page", { pageId, title: "Plan" }), call("rename_page", { pageId }), call("rename_page", { title: "x" })), say("Sorry.")];
+    expect(of(lines(await ask(member, "Rename it")), "proposal")).toEqual([]);
+    expect(resultsSent().map((r) => [r.error, r.content])).toEqual([
+      [true, "the page already has that title"],
+      [true, "a title is a line of text"],
+      [true, "that page doesn't exist or can't be changed"],
+    ]);
+  });
+
+  it("ends an answer whose model goes on writing calls as text, saying nothing was changed", async () => {
+    script = [writes, writes, say("never reached")];
+    const events = lines(await ask(member, "Rename it"));
+    expect(events.map((e) => e.type)).toEqual(["text", "restart", "text", "restart", "error"]);
+    expect(events.at(-1)).toEqual({ type: "error", code: "written", message: WRITTEN_AGAIN });
+    expect(script).toHaveLength(1);
+    script = [];
+  });
+
   it("marks the workspace's own key broken when the provider refuses it, and costs nothing for it", async () => {
     await owner.call("POST", "/api/ai/key", { mode: "anthropic-key", key: "sk-ant-own-4321", model: "claude-opus-5-5" });
     script = [() => [{ error: new AiError("key", "revoked") }]];
@@ -439,6 +496,22 @@ describe("edge cases", () => {
     const events = lines(await ask(member, "Spend"));
     expect(events.at(-1)).toMatchObject({ type: "error", code: "answer-cap" });
     expect(asked).toHaveLength(2);
+  });
+
+  it("tells a model that wrote a call only once in an answer, though it used tools properly between", async () => {
+    script = [writes, use(call("list_pages", {})), writes, say("never reached")];
+    const events = lines(await ask(member, "Rename it"));
+    expect(events.at(-1)).toMatchObject({ type: "error", code: "written" });
+    expect(events.filter((e) => e.type === "restart")).toHaveLength(2);
+    script = [];
+  });
+
+  it("doesn't say nothing can change when the answer had already proposed something", async () => {
+    const pageId = await page(owner);
+    script = [use(call("rename_page", { pageId, title: "New" })), writes, writes];
+    const events = lines(await ask(member, "Rename it", { pageId }));
+    expect(of(events, "proposal")).toHaveLength(1);
+    expect(events.at(-1)).toEqual({ type: "error", code: "written", message: WRITTEN_AFTER });
   });
 
   it("ends an answer that takes too long, charged for what it reserved", async () => {

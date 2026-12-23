@@ -62,6 +62,14 @@ describe("positive", () => {
     ]);
   });
 
+  it("takes a page renamed, and still every action from before", async () => {
+    await q("DELETE FROM app.agent_action");
+    const all = ["create_page", "rename_page", "move_page", "trash_page", "create_row", "update_row", "trash_row"];
+    for (const name of all) await action({ action: name });
+    expect((await q("SELECT count(*)::int AS n FROM app.agent_action")).rows).toEqual([{ n: all.length }]);
+    await q("DELETE FROM app.agent_action");
+  });
+
   it("finds a page's actions by an index, so deleting a page doesn't scan the table", async () => {
     const { rows } = await q("SELECT indexdef FROM pg_indexes WHERE schemaname = 'app' AND tablename = 'agent_action' AND indexdef LIKE '%(page_id)%'");
     expect(rows).toHaveLength(1);

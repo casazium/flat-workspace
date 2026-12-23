@@ -46,7 +46,7 @@ Chat and the MCP server need the same things, so they are written once, in `apps
 
 - **Page text.** An agent's change to a page (from chat's Apply or an MCP tool) is saved as its own version, **of the page after the change**, with kind `agent`, the person as author and a note: how (`chat` or `mcp`) and, for MCP, the token's name. The version before it closes off whatever the person had typed, so their words and the agent's are never in one version. Several agent writes to a page within 10 minutes through the same token or chat panel update one agent version instead of making many. Restoring the version before undoes the agent.
 - This needs a token claim carrying the note, a third `keep` kind, `agent`, in `packages/tokens` (with its tests), the page service saving after the change as well as before, the CHECK on `kind`, `VersionKind`, the history panel's labels, and the versions API returning the note. PR 2 lists each.
-- **Everything else** an agent does (rows written, pages made, moved or trashed) goes in `app.agent_action`: person, token or chat, page, what, when. The person sees their own on the Tokens screen; owners and admins see the workspace's. Kept 90 days.
+- **Everything else** an agent does (rows written, pages made, renamed, moved or trashed) goes in `app.agent_action`: person, token or chat, page, what, when. The person sees their own on the Tokens screen; owners and admins see the workspace's. Kept 90 days.
 - **Mentions written by an agent don't notify anyone** (question 4): a hostile page could otherwise make an MCP client send mail in the person's name with no click. Chat's Apply, which the person clicked, is the same, for one rule.
 - Text someone accepted from inline assist is their own edit, made in the editor, and isn't marked (question 8).
 
@@ -123,7 +123,7 @@ Pages hold text from anyone the workspace shares with, guests and imported files
 - **Signing in, phase 1:** the token as `Authorization: Bearer` (Claude, Claude Code, Cursor, VS Code). **Phase 2, OAuth** (question 14): our own authorization server, approved on a consent screen in the app, issuing the same levels as a token; ChatGPT needs it, and so does knowing who is asking on Claude's Team and Enterprise plans.
 - **Tools,** each with a title and honest hints (closed-world: nothing reaches outside):
   - read: `whoami`, `search`, `get_page`, `list_pages`, `get_database`, `get_rows`;
-  - write: `create_page`, `append_to_page`, `update_page` (replace top-level blocks by id, with their hash), `create_row`, `update_row`, `move_page`;
+  - write: `create_page`, `rename_page`, `append_to_page`, `update_page` (replace top-level blocks by id, with their hash), `create_row`, `update_row`, `move_page`;
   - trash, with that level: `trash_page`, `trash_row`.
   
   Lists page by cursor. A refusal by access says the page doesn't exist or can't be changed, never which. Writes take Markdown and say what couldn't be kept.

@@ -11,6 +11,7 @@ import {
   getRows,
   listPages,
   movePage,
+  renamePage,
   search,
   ToolError,
   trashPage,
@@ -83,6 +84,14 @@ export const MCP_TOOLS: readonly Spec[] = [
     ),
     level: "write",
     annotations: { ...CLOSED, destructiveHint: false },
+  },
+  {
+    name: "rename_page",
+    title: "Rename a page",
+    description: "Changes the title of a page or a database. The title is not part of the page's text. For a database's row use update_row.",
+    schema: object({ pageId: id("The page or database."), title: { ...title, minLength: 1 }, idempotencyKey }, ["pageId", "title"]),
+    level: "write",
+    annotations: { ...CLOSED, destructiveHint: true, idempotentHint: true },
   },
   {
     name: "append_to_page",
@@ -187,6 +196,8 @@ export async function runTool(deps: ToolDeps, caller: Caller, name: string, inpu
         private: input["private"],
         idempotencyKey: keyOr(input["idempotencyKey"]),
       });
+    case "rename_page":
+      return renamePage(deps, caller, { pageId: input["pageId"], title: input["title"], idempotencyKey: keyOr(input["idempotencyKey"]) });
     case "append_to_page":
     case "update_page": {
       const place =

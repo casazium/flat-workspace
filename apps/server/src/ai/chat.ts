@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, costOf, managedCharge, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type ToolCall, type ToolResult, type Turn } from "@workspace/ai";
+import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, costOf, managedCharge, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type ToolCall, type ToolResult, type Turn, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type pg from "pg";
@@ -15,8 +15,10 @@ import {
   listPages,
   previewEdit,
   previewPage,
+  previewRename,
   previewRow,
   reachPage,
+  renamePage,
   search,
   ToolError,
   updateRow,
@@ -39,6 +41,10 @@ import { modelOf, providerOf, readSettings, unavailable, type AiSettings, type P
  * and the prompt cache holds; between answers the tab sends back the words only.
  */
 export const CHAT_MAX_TOKENS = 8_000;
+/** Why an answer ended when the model went on writing its calls as text. */
+export const WRITTEN_AGAIN = "this model wrote out a step instead of taking it, so nothing was changed. Ask again; if it keeps happening, an admin can choose a model that works better with tools";
+/** The same, when the answer had already proposed something, which can still be applied. */
+export const WRITTEN_AFTER = "this model wrote out a step instead of taking it, so the rest of the answer couldn't be finished. What it proposed can still be applied";
 /** At most this many tool calls in one answer (question 7's limits: 20 calls, 3 minutes, the answer's spending limit). */
 export const MAX_CALLS = 20;
 export const ANSWER_MS = 180_000;
@@ -221,7 +227,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     raw.on("close", () => {
       if (!raw.writableFinished) controller.abort();
     });
+    let proposed = false;
     const line = (event: ChatEvent) => {
+      if (event.type === "proposal") proposed = true;
       if (!raw.destroyed) raw.write(`${JSON.stringify(event)}\n`);
     };
     const model = modelOf(settings);
@@ -230,6 +238,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     let calls = 0;
     let spent = 0;
     let warned = false;
+    // Whether the model was told, in this answer, that it wrote a call as text.
+    let told = false;
     // What the model wrote in earlier rounds, thinking included: thinking goes back to it with only a signature, but is
     // billed as the input it was, so the reservation counts it (one token as at least one byte).
     let thought = 0;
@@ -299,6 +309,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         } finally {
           if (!settled) await chargeReserved(pool, id, now(), usage).catch(() => {});
           await noticeFor(pool, config, caller.workspaceId, current, now()).catch((error) => request.log.warn(`AI notices: ${String(error)}`));
+        }
+        if (stop === "written") {
+          // Its words go, the call among them; it is told once to use the tools, and then the answer ends (decision 0132).
+          line({ type: "restart" });
+          if (told) return line({ type: "error", code: "written", message: proposed ? WRITTEN_AFTER : WRITTEN_AGAIN });
+          told = true;
+          turns = [...turns, { role: "assistant", text: "(A tool call written as text, left out.)" }, WRITTEN_CALL_TURN];
+          continue;
         }
         if (stop !== "tools" || called === null) return line({ type: "done", stop });
 
@@ -400,6 +418,10 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         const applied = { parentId: input["parentId"] ?? null, title: input["title"], markdown: input["markdown"], ...(input["private"] === undefined ? {} : { private: input["private"] }) };
         return { id, tool: "create_page", input: applied, preview: await previewPage(tools, caller, applied) };
       }
+      case "rename_page": {
+        const preview = await previewRename(tools, caller, { pageId: input["pageId"], title: input["title"] });
+        return { id, tool: "rename_page", input: { pageId: preview.page.id, title: preview.title, was: preview.page.title }, preview };
+      }
       case "create_row": {
         const applied = { databaseId: input["databaseId"], title: input["title"] ?? "", cells: input["cells"] ?? {} };
         return { id, tool: "create_row", input: applied, preview: await previewRow(tools, caller, applied) };
@@ -425,7 +447,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           required: ["chatId", "tool", "input", "idempotencyKey"],
           properties: {
             chatId: { type: "string", pattern: CHAT_ID },
-            tool: { enum: ["edit_page", "create_page", "create_row", "update_row"] },
+            tool: { enum: ["edit_page", "create_page", "rename_page", "create_row", "update_row"] },
             input: { type: "object" },
             idempotencyKey: { type: "string", pattern: "^[A-Za-z0-9_-]{8,100}$" },
           },
@@ -443,6 +465,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             return await editPage(tools, caller, { pageId: input["pageId"], place: input["place"], markdown: input["markdown"], idempotencyKey });
           case "create_page":
             return await createPage(tools, caller, { parentId: input["parentId"], title: input["title"], markdown: input["markdown"], private: input["private"], idempotencyKey });
+          case "rename_page":
+            // A proposal always says the title it was made from: without it there is nothing to refuse a stale one by.
+            return await renamePage(tools, caller, { pageId: input["pageId"], title: input["title"], was: input["was"] ?? null, idempotencyKey });
           case "create_row":
             return await createRow(tools, caller, { databaseId: input["databaseId"], title: input["title"], cells: input["cells"], idempotencyKey });
           default:

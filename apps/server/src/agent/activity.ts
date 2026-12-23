@@ -20,7 +20,7 @@ export type ActivityView = {
   via: "chat" | "mcp";
   /** The token or connected app it came through; null for chat. */
   tokenName: string | null;
-  action: "create_page" | "move_page" | "trash_page" | "create_row" | "update_row" | "trash_row";
+  action: "create_page" | "rename_page" | "move_page" | "trash_page" | "create_row" | "update_row" | "trash_row";
   /** Whose agent it was; null once their account is deleted. */
   person: { id: string; name: string | null } | null;
   /**

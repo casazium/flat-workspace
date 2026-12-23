@@ -346,7 +346,7 @@ export async function getRows({ pool }: ToolDeps, caller: Caller, input: { datab
 // ---- Writing -------------------------------------------------------------------------------------------------------
 
 export type Written = { pageId: string; changed: ReportItem[] };
-type Action = "create_page" | "move_page" | "trash_page" | "create_row" | "update_row" | "trash_row";
+type Action = "create_page" | "rename_page" | "move_page" | "trash_page" | "create_row" | "update_row" | "trash_row";
 
 const keyOf = (value: unknown): string => {
   if (typeof value !== "string" || !IDEMPOTENCY_KEY.test(value)) throw new ToolError("invalid", "an idempotency key is 8 to 100 letters, digits, - or _");
@@ -413,12 +413,12 @@ function opsOf(caller: Caller, action: Action, writes: readonly Write[], now: nu
 }
 
 /**
- * Whether this key already trashed this page or row: a retry is answered as the first was, though the page is in the
- * trash now and would read as missing. Anything else under the key goes on to be refused, or applied, as usual.
+ * Whether this key already made this change to this page or row: a retry is answered as the first was, though the page
+ * is in the trash now and would read as missing, or has the title it was given. Anything else under the key goes on to be refused, or applied, as usual.
  */
-async function done(pool: pg.Pool, caller: Caller, key: string, action: "trash_page" | "trash_row", id: unknown): Promise<boolean> {
+async function done(pool: pg.Pool, caller: Caller, key: string, action: "rename_page" | "trash_page" | "trash_row", id: unknown, data: Record<string, unknown> = { trashed_at: TRASHED }): Promise<boolean> {
   if (typeof id !== "string" || !ID.test(id)) return false;
-  const [op] = opsOf(caller, action, [{ table: "page", id, op: "PATCH", data: { trashed_at: TRASHED } }], 0);
+  const [op] = opsOf(caller, action, [{ table: "page", id, op: "PATCH", data }], 0);
   const { rows } = await pool.query("SELECT 1 FROM app.write_ledger WHERE user_id = $1 AND install_id = $2 AND op_id = $3 AND hash = $4 AND status = 'applied'", [
     caller.userId,
     `agent.${derived(caller, key, "install")}`,
@@ -573,6 +573,35 @@ export function placeOf(value: unknown): Place {
   throw new ToolError("invalid", "say where: at the end, after a block, or in place of blocks");
 }
 
+/** A page's or database's new title: a line with something in it. */
+const newTitleOf = (value: unknown): string => {
+  const title = titleOf(value);
+  if (title === "") throw new ToolError("invalid", "say the new title");
+  return title;
+};
+
+/** The page or database renamed; a row's title is its database's business. */
+async function renamable(pool: pg.Pool, caller: Caller, pageId: unknown): Promise<PageRow> {
+  const page = await reach(pool, caller, pageId, "edit");
+  if (page.kind === "row") throw new ToolError("invalid", "a row's title is changed with update_row");
+  return page;
+}
+
+/**
+ * Changes a page's or database's title. With `was`, the title it had when the change was proposed, it is refused if
+ * the page has another by now (decision 0132).
+ */
+export async function renamePage({ pool }: ToolDeps, caller: Caller, input: { pageId?: unknown; title?: unknown; was?: unknown; idempotencyKey?: unknown }): Promise<{ pageId: string }> {
+  needs(caller, "write");
+  const key = keyOf(input.idempotencyKey);
+  const title = newTitleOf(input.title);
+  const page = await renamable(pool, caller, input.pageId);
+  if (await done(pool, caller, key, "rename_page", page.id, { title })) return { pageId: page.id };
+  if (input.was !== undefined && input.was !== page.title) throw new ToolError("changed", "the page's title changed since it was read; read it again");
+  await upload(pool, caller, key, [{ table: "page", id: page.id, op: "PATCH", data: { title } }], { action: "rename_page", pageId: page.id });
+  return { pageId: page.id };
+}
+
 /** Moves a page under another, or to the top level, at the end. */
 export async function movePage({ pool }: ToolDeps, caller: Caller, input: { pageId?: unknown; parentId?: unknown; idempotencyKey?: unknown }): Promise<{ pageId: string }> {
   needs(caller, "write");
@@ -696,6 +725,17 @@ export async function previewEdit(deps: ToolDeps, caller: Caller, input: { pageI
     removed = await asMarkdown(deps.pool, caller, content.slice(first, last + 1));
   }
   return { page: { id: page.id, title: page.title }, markdown: await asMarkdown(deps.pool, caller, blocks), removed, changed: read.changed };
+}
+
+export type RenamePreview = { page: { id: string; title: string }; title: string };
+
+/** A new title, checked as `renamePage` checks it, without writing it. `page.title` is the one it has now. */
+export async function previewRename({ pool }: ToolDeps, caller: Caller, input: { pageId?: unknown; title?: unknown }): Promise<RenamePreview> {
+  needs(caller, "write");
+  const title = newTitleOf(input.title);
+  const page = await renamable(pool, caller, input.pageId);
+  if (page.title === title) throw new ToolError("invalid", "the page already has that title");
+  return { page: { id: page.id, title: page.title }, title };
 }
 
 export type PagePreview = { parent: { id: string; title: string } | null; private: boolean; title: string; markdown: string; changed: ReportItem[] };

@@ -6,7 +6,7 @@
  * - `unavailable`: the provider or endpoint failed (5xx, overloaded, a dropped or timed-out connection).
  * - `rejected`: it refused this request (400, 404, 413, 422): a model it doesn't have, say, or input too long.
  * - `cancelled`: our own signal stopped it.
- * - `invalid`: what came back wasn't what the interface promises (a tool call as text, a body over the size limit).
+ * - `invalid`: what came back wasn't what the interface promises (a tool call whose input isn't JSON, a body over the size limit).
  */
 export type AiErrorCode = "key" | "busy" | "unavailable" | "rejected" | "cancelled" | "invalid";
 
