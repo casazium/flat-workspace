@@ -17,9 +17,9 @@ A card that changes a page or a row says **"Check the page: this is for “…�
 - **It goes by the page open when the question was asked,** also a Private one whose id wasn't sent. Opening another page since doesn't change it.
 - **A new page** goes by the page it is put under.
 - **It isn't said** where no page was open, for a new page at the top, for a row of the open database, or where the person's message names the page or the row, or the database a new row goes in. Fewer titles count as named than the server finds (0142): one word needs its capitals, and none counts beside another capitalised word, which is likely a longer title. When in doubt it is said: a warning too many costs a glance.
-- **A button that asks again** ("Ask for it as a change", "Ask again") asks with the page and the words of the question its answer was for, whatever is open by then.
+- **A button that asks again** ("Ask for it as a change", "Ask again") sends the page of the question its answer was for, whatever is open by then, and the warning goes by that question's words. A Private page's id is sent only once that is allowed.
 
-Known limits: "now make it shorter still", after a page was named, warns each time. A page with the same title as the open one, once named, isn't warned of; nor is another row of the open database, whose name the card's heading gives.
+Known limits: "now make it shorter still", after a page was named, warns each time. A page with the same title as the open one, once named, isn't warned of; nor is another row of the open database, whose name the card's heading gives. If a button's request never reaches the server, its words go to the message box, and sent from there they go with the page open then.
 
 **The model is told more, in a conversation that has gone on:**
 

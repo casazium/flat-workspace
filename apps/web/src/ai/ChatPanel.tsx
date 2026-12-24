@@ -255,7 +255,8 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
 
   const available = status?.available === true && online;
   /** A Private page goes with the question only where the person allowed it, or the workspace's own AI isn't used. */
-  const consentNeeded = privatePage && status?.privateAsked === true && !status.privateAllowed;
+  const privateHeld = status?.privateAsked === true && !status.privateAllowed;
+  const consentNeeded = privatePage && privateHeld;
   const sentPage = consentNeeded ? null : pageId;
 
   const latest = entries.at(-1);
@@ -273,7 +274,9 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   async function send(text: string, about?: Asked) {
     const words = text.trim();
     if (words === "" || busy || !available) return;
-    const about_: Asked = about ?? { pageId, sent: sentPage, text: words };
+    // Its page may be told by now, if Private pages were allowed since; the server checks it either way.
+    const sent = about === undefined || about.pageId === pageId ? sentPage : privateHeld ? about.sent : about.pageId;
+    const about_: Asked = { pageId, text: words, ...about, sent };
     const asked: Entry[] = [...entries, { role: "user", text: words }];
     setEntries([...asked, { role: "assistant", text: "", step: null, cites: [], proposals: [], problem: null, done: false, asked: about_ }]);
     setDraft("");
@@ -288,7 +291,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
     let heard = false;
     let text_ = "";
     try {
-      await ask({ chatId, pageId: about_.sent, messages: sentMessages(asked) }, abort.signal, (line) => {
+      await ask({ chatId, pageId: sent, messages: sentMessages(asked) }, abort.signal, (line) => {
         heard = true;
         if (line.type !== "text" && line.type !== "restart" && !between) {
           round = text_.length;

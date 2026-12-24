@@ -1276,3 +1276,15 @@ describe("edge cases: when the open page is explained", () => {
     expect(last([user("a"), proposed, user("b")])).toContain(THIS_PAGE);
   });
 });
+
+describe("edge cases: what became of a proposal, in a conversation too long to send whole", () => {
+  it("stays, with the id of what was made, while a long result is left out", () => {
+    const made = "p".repeat(64);
+    const proposed = { role: "assistant" as const, text: "Done", proposals: [{ tool: "create_page" as const, state: "applied" as const, made, cut: true, input: { title: "T" } }] };
+    const read: Turn = { role: "tool", results: [{ callId: "c", content: "x".repeat(5_000), error: false }] };
+    const cut = JSON.stringify(fit("", [...historyOf([{ role: "user", text: "a" }, proposed, { role: "user", text: "b" }], null), read], 1));
+    expect(cut).toContain(`Its id: ${made}.`);
+    expect(cut).not.toContain("xxx");
+    expect(cut).toContain("Left out to keep");
+  });
+});

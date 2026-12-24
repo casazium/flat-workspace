@@ -990,6 +990,27 @@ describe("a change for a page that wasn't open", () => {
       expect(shown()).toBe(WARNING);
     });
 
+    it("sends a Private page's id with a button that asks again only once that is allowed, whichever page is open", async () => {
+      const held = { ...READY, privateAsked: true };
+      const allowed = { ...held, privateAllowed: true };
+      for (const [now, sent] of [
+        [{ status: held }, null],
+        [{ status: allowed }, "p_mine"],
+        [{ status: held, pageId: "p_l", privatePage: false }, null],
+        [{ status: allowed, pageId: "p_l", privatePage: false }, "p_mine"],
+      ] as const) {
+        const t = setup({ pageId: "p_mine", privatePage: true, status: held });
+        t.send("make this page shorter");
+        t.line({ type: "text", text: "Here is a shorter one." });
+        await t.end();
+        t.rerender(now);
+        fireEvent.click(screen.getByRole("button", { name: "Ask for it as a change" }));
+        expect(t.asked.map((a) => a.pageId)).toEqual([null, sent]);
+        await t.end();
+        cleanup();
+      }
+    });
+
     it("goes by the card's own question when an older card asks again", async () => {
       const t = setup();
       t.send("shorten What are LLMs?");

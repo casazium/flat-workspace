@@ -70,6 +70,8 @@ export const MAX_RESULT = 60_000;
 export const MAX_TURNS = 60;
 export const MAX_HISTORY_CHARS = 200_000;
 const CHAT_ID = "^[A-Za-z0-9_-]{8,100}$";
+/** Results up to this long are never left out: the longest that `earlierCall` writes, with an id of 64, fits. */
+const SHORT_RESULT = 250;
 const LEFT_OUT = "(Left out to keep the conversation within its limit. Read it again if you need it.)";
 
 export type ChatDeps = {
@@ -134,8 +136,8 @@ const samePlace = (a: AiSettings, b: AiSettings) =>
  */
 export function fit(system: string, turns: readonly Turn[], limit = ROUND_BYTES): Turn[] {
   const out = [...turns];
-  // A short one, such as what became of an earlier proposal, stays: taking it out would save nothing.
-  const long = (r: ToolResult) => r.content.length > LEFT_OUT.length;
+  // A short one, such as what became of an earlier proposal and the id of what it made, stays: it saves next to nothing.
+  const long = (r: ToolResult) => r.content.length > SHORT_RESULT;
   for (let i = 0; i < out.length && bytesOf(system, out, CHAT_TOOLS) > limit; i++) {
     const turn = out[i]!;
     if (turn.role === "tool" && turn.results.some(long)) out[i] = { role: "tool", results: turn.results.map((r) => (long(r) ? { ...r, content: LEFT_OUT } : r)) };
