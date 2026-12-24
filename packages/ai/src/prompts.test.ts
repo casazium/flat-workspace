@@ -25,7 +25,7 @@ describe("positive", () => {
   });
 
   it("tells chat how a title is changed, never to ask for ids, and never to claim a change", () => {
-    for (const words of ["rename_page", "Never ask the person for an id or a hash", "Never say a change was made", "card.to", "call rename_page once more"]) expect(CHAT_SYSTEM_PROMPT).toContain(words);
+    for (const words of ["rename_page", "Never ask the person for an id or a hash", "Never say a change was made", "When the person asks for a change, call the tool that makes it", "card.to", "call rename_page once more"]) expect(CHAT_SYSTEM_PROMPT).toContain(words);
   });
 
   it("counts UTF-8 bytes of everything sent", () => {
@@ -87,5 +87,11 @@ describe("edge cases", () => {
 
   it("nothing around the selection is fine", () => {
     expect(inlineTurn(input({ before: "", after: "" })).text).toContain("<before></before>");
+  });
+});
+
+describe("negative: chat's instructions", () => {
+  it("offer no way out of a change asked for: a small model took it, answering only that it didn't (decision 0140)", () => {
+    expect(CHAT_SYSTEM_PROMPT).not.toContain("say you didn't");
   });
 });

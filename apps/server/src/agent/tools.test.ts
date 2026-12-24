@@ -339,7 +339,7 @@ describe("negative", () => {
     await refused(createPage(deps, ann, { title: "line\nbreak", idempotencyKey: key() }), "invalid", /title/);
     await refused(createPage(deps, ann, { title: 5, idempotencyKey: key() }), "invalid");
     await refused(createPage(deps, ann, { title: "x", markdown: 5, idempotencyKey: key() }), "invalid", /Markdown/);
-    await refused(createPage(deps, ann, { title: "x", parentId: pageId, idempotencyKey: key(), markdown: "", private: "yes" }).then(() => getPage(deps, ann, { pageId: "p_none" })), "not_found");
+    await refused(createPage(deps, ann, { title: "x", parentId: pageId, idempotencyKey: key(), markdown: "", private: "yes" }), "invalid", /private with true or false/);
     await refused(editPage(deps, ann, { pageId, place: "end", markdown: "x".repeat(200_001) }), "invalid", /at most/);
     await refused(listPages(deps, ann, { cursor: "not-a-cursor" }), "invalid", /cursor/);
     await refused(listPages(deps, ann, { limit: 0 }), "invalid");
@@ -714,5 +714,15 @@ describe("edge cases", () => {
     await share(w, shared, w.gus, "view");
     const other = await w.caller(w.gus);
     expect((await search(deps, other, { query: "zebra" })).results.map((r) => r.snippet)).toEqual(["zebra with @gus and @ben"]);
+  });
+});
+
+describe("edge cases: a page asked for in Private", () => {
+  it("isn't made under a page the workspace sees, and a page that doesn't exist isn't found", async () => {
+    const w = await world();
+    const ann = await w.caller(w.ann);
+    const { pageId: parentId } = await createPage(deps, ann, { title: "Shared", markdown: "", idempotencyKey: key() });
+    await refused(createPage(deps, ann, { title: "x", markdown: "", parentId, private: true, idempotencyKey: key() }), "invalid", /isn't private/);
+    await refused(getPage(deps, ann, { pageId: "p_none" }), "not_found");
   });
 });

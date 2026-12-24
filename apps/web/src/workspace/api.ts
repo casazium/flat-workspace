@@ -211,6 +211,8 @@ export type ChatLine =
   | { type: "cite"; pageId: string; title: string }
   /** `replaces` is the id of an earlier proposal in this answer that this one corrects. */
   | { type: "proposal"; proposal: ChatProposal; replaces?: string }
+  /** A Private page was asked for, and this AI may not use Private: allowing it is offered. */
+  | { type: "private" }
   | { type: "done"; stop: string }
   | { type: "error"; code: string; message: string; retryAfterS?: number };
 export type ApplyRequest = { chatId: string; tool: ChatProposal["tool"]; input: Record<string, unknown>; idempotencyKey: string };

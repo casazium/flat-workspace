@@ -471,6 +471,16 @@ class Refused extends Error {
   override name = "Refused";
 }
 
+/** Whether a page is asked for in Private. Anything but a yes or a no is refused, never taken as a no: that would show the page to the workspace. */
+function privateOf(value: unknown): boolean {
+  if (value === undefined || value === null) return false;
+  if (typeof value !== "boolean") throw new ToolError("invalid", "say whether the page is private with true or false");
+  return value;
+}
+
+/** A page under one others see is seen by them too, whatever was asked. */
+const SEEN_THERE = () => new ToolError("invalid", "a page under a workspace page isn't private: leave out parentId to make it in Private");
+
 /** Makes a page, under `parentId` or at the top level (in Private, if asked), with Markdown as its text. */
 export async function createPage(
   { pool }: ToolDeps,
@@ -481,10 +491,11 @@ export async function createPage(
   const key = keyOf(input.idempotencyKey);
   const title = titleOf(input.title ?? "");
   const markdown = markdownOf(input.markdown ?? "");
-  const wantsPrivate = input.private === true;
+  const wantsPrivate = privateOf(input.private);
   if (wantsPrivate && (!caller.privateAllowed || caller.role === "guest")) throw new ToolError("invalid", "a page can't be made in Private here");
   const parent = input.parentId === undefined || input.parentId === null ? null : await reach(pool, caller, input.parentId, "edit");
   if (parent !== null && parent.kind !== "page") throw new ToolError("invalid", "pages go under pages; rows go in a database");
+  if (wantsPrivate && parent?.scope === "workspace") throw SEEN_THERE();
   const scope = parent?.scope ?? (wantsPrivate ? "private" : "workspace");
   // The text is part of the page's id, so the same key with other text is another change, and refused as one.
   const pageId = `p_${derived(caller, `${key}\u0000${createHash("sha256").update(markdown).digest("hex")}`, "page")}`;
@@ -745,10 +756,11 @@ export async function previewPage({ pool }: ToolDeps, caller: Caller, input: { p
   needs(caller, "write");
   const title = titleOf(input.title ?? "");
   const markdown = markdownOf(input.markdown ?? "");
-  const wantsPrivate = input.private === true;
+  const wantsPrivate = privateOf(input.private);
   if (wantsPrivate && (!caller.privateAllowed || caller.role === "guest")) throw new ToolError("invalid", "a page can't be made in Private here");
   const parent = input.parentId === undefined || input.parentId === null ? null : await reach(pool, caller, input.parentId, "edit");
   if (parent !== null && parent.kind !== "page") throw new ToolError("invalid", "pages go under pages; rows go in a database");
+  if (wantsPrivate && parent?.scope === "workspace") throw SEEN_THERE();
   const read = await readMarkdown(pool, caller, null, null, markdown);
   return {
     parent: parent === null ? null : { id: parent.id, title: parent.title },
