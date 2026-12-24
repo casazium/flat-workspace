@@ -500,3 +500,11 @@ describe("edge cases: pages named", () => {
     expect(chatTurn("Hi", null, []).text).toBe("Hi");
   });
 });
+
+describe("positive: the open page in a conversation that has gone on", () => {
+  it("is explained as what \"this page\" means, and only then, and only where one is open", () => {
+    expect(chatTurn("Shorten this page", "p_1", [], true).text).toBe('Shorten this page\n\n(The page I have open: p_1. "This page" and "here" mean that one, even if we were talking about another.)');
+    expect(chatTurn("Shorten this page", "p_1", [], false).text).toBe("Shorten this page\n\n(The page I have open: p_1)");
+    expect(chatTurn("Shorten it", null, [], true).text).toBe("Shorten it");
+  });
+});

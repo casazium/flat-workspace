@@ -125,17 +125,23 @@ export const MAX_MESSAGE = 20_000;
 /** A page, database or row whose title the person's message says: the words as they wrote them, and its id. */
 export type NamedPage = { id: string; kind: "page" | "database" | "row"; words: string };
 
+/** After the open page's id, in a conversation that has gone on. */
+export const THIS_PAGE = '. "This page" and "here" mean that one, even if we were talking about another.';
+
 /**
  * The person's message, the page they have open, and those it names (decision 0142), by id only: a title or a text is
  * the workspace's, and reaches the model only through the tools. A page named is told by the person's own words, not by
  * its title. The ids are checked by the server before they are sent.
+ *
+ * `talked`: whether anything was said before. Then "this page" is explained: models took it for the page the talk was
+ * about (decision 0145).
  */
-export function chatTurn(message: string, openPageId: string | null, named: readonly NamedPage[] = []): UserTurn {
+export function chatTurn(message: string, openPageId: string | null, named: readonly NamedPage[] = [], talked = false): UserTurn {
   const text = message.trim();
   if (text === "") throw new PromptError("write a message first");
   if (text.length > MAX_MESSAGE) throw new PromptError(`write at most ${MAX_MESSAGE.toLocaleString("en-US")} characters`);
   const notes = [
-    ...(openPageId === null ? [] : [`(The page I have open: ${openPageId})`]),
+    ...(openPageId === null ? [] : [`(The page I have open: ${openPageId}${talked ? THIS_PAGE : ""})`]),
     ...named.map((n) => `(The ${n.kind} I call "${n.words}": ${n.id})`),
   ];
   return { role: "user", text: notes.length === 0 ? text : `${text}\n\n${notes.join("\n")}` };

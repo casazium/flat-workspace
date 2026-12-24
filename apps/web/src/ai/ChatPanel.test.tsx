@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type AiStatus, type ApplyRequest, type ChatLine, type ChatProposal, type ChatRequest } from "../workspace/api.ts";
-import { asNewPage, ASK_FOR_CHANGE, atTop, ChatPanel, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessages, titlesIn, type ChatPanelProps } from "./ChatPanel.tsx";
+import { asNewPage, ASK_FOR_CHANGE, atTop, ChatPanel, elsewhere, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessages, titlesIn, type ChatPanelProps } from "./ChatPanel.tsx";
 
 /** The chat panel (M6 PR 2c): asking, the answer as it streams, pages read, proposals applied or not, and refusals. */
 afterEach(cleanup);
@@ -870,6 +870,179 @@ describe("edge cases: a heading made the title", () => {
     // As the server shows it and as the model wrote it may differ: a heading that isn't the title is kept.
     const other = adds();
     expect(asNewPage({ ...other, input: { ...other.input, markdown: "## What *LLMs* are\n\nWords" } })!.input["markdown"]).toBe("## What *LLMs* are\n\nWords");
+  });
+});
+
+/** A change for another page than the one that was open when it was asked for says so before Apply (decision 0145). */
+describe("a change for a page that wasn't open", () => {
+  const LLMS: ChatProposal = { id: "pr_l", tool: "edit_page", input: { pageId: "p_l", place: { from: "b" } }, preview: { page: { id: "p_l", title: "What are LLMs?" }, markdown: "Short", removed: "Long" } };
+  const ROW: ChatProposal = { id: "pr_w", tool: "update_row", input: {}, preview: { database: { id: "p_db", title: "Tasks" }, row: { id: "p_row", title: "Ship it" }, title: null, cells: [] } };
+  const WARNING = "Check the page: this is for “What are LLMs?”, not the page you had open when you asked.";
+  const under = (id: string | null, text: string) => on({ id: "n", tool: "create_page", input: {}, preview: { parent: id === null ? null : { id, title: "Team Site" }, private: false, title: "New", markdown: "" } }, text);
+  const shown = () => document.querySelector(".elsewhere")?.textContent ?? null;
+  const on = (p: ChatProposal, text: string, pageId: string | null = "p_open") => elsewhere(p, { pageId, text });
+
+  describe("positive", () => {
+    it("is said on the card and with Apply, until it is applied", async () => {
+      const t = setup();
+      t.send("make this page shorter");
+      t.line({ type: "proposal", proposal: LLMS });
+      await t.end();
+      expect(shown()).toBe(WARNING);
+      const apply = screen.getByRole("button", { name: "Apply" });
+      expect(document.getElementById(apply.getAttribute("aria-describedby")!)!.textContent).toBe(WARNING);
+      fireEvent.click(apply);
+      await screen.findByText(/Applied\./);
+      expect(shown()).toBeNull();
+    });
+
+    it("is said for a new title, a page with none, a row and a new row", () => {
+      expect(on(RENAME, "rename this page")).toBe("Untitled");
+      expect(on(EDIT, "shorten it")).toBe("Plan");
+      expect(on(ROW, "mark it done")).toBe("Ship it");
+      expect(on({ ...ROW, tool: "create_row", preview: { ...ROW.preview, row: null } as ChatProposal["preview"] }, "add one")).toBe("Tasks");
+      expect(under("p_x", "add a page under this one")).toBe("Team Site");
+      // The database named, but not which of its rows.
+      expect(on(ROW, "mark this done in Tasks")).toBe("Ship it");
+    });
+  });
+
+  describe("negative", () => {
+    it("isn't said for the open page, where none was open, or for a new page at the top or under the open one", async () => {
+      const t = setup({ pageId: "p_l" });
+      t.send("make this page shorter");
+      t.line({ type: "proposal", proposal: LLMS });
+      expect(shown()).toBeNull();
+      expect(screen.getByRole("button", { name: "Apply" }).hasAttribute("aria-describedby")).toBe(false);
+      await t.end();
+      expect(on(LLMS, "shorten it", null)).toBeNull();
+      expect([on(ROW, "mark it done", "p_db"), on(ROW, "mark it done", "p_row")]).toEqual([null, null]);
+      expect([under(null, "add a page"), under("p_open", "add a page under this one"), under("p_x", "add a page under Team Site")]).toEqual([null, null, null]);
+    });
+
+    it("isn't said where the person named the page or the row, or the database a new row goes in", () => {
+      for (const text of ["shorten What are LLMs?", "shorten “what are llms?”, please"]) expect(on(LLMS, text)).toBeNull();
+      expect(on(EDIT, "Add a line to Plan.")).toBeNull();
+      expect(on(ROW, "mark Ship it as done")).toBeNull();
+      expect(on({ ...ROW, preview: { ...ROW.preview, row: null } as ChatProposal["preview"] }, "add one to Tasks")).toBeNull();
+      const quoted = { ...EDIT, preview: { ...EDIT.preview, page: { id: "p_1", title: "Bob's Page" } } as ChatProposal["preview"] };
+      expect(on(quoted, "shorten Bob’s Page")).toBeNull();
+    });
+  });
+
+  describe("edge cases", () => {
+    it("is still said where the words only look like the title", () => {
+      const titled = (title: string) => ({ ...EDIT, preview: { ...EDIT.preview, page: { id: "p_1", title } } as ChatProposal["preview"] });
+      const text = "make this page of planning notes shorter, Planner";
+      for (const title of ["Page", "page", "Plan", "notes", "Notes", "s", " ", "planning note"]) expect(on(titled(title), text)).toBe(title.trim() || "Untitled");
+      for (const said of ["shorten the Launch Plan page", "shorten the Plan B page"]) expect(on(titled("Plan"), said)).toBe("Plan");
+      for (const said of ["Shorten Plan", "Hello. Shorten Plan", "ok\nShorten Plan", "the Launch one and Plan"]) expect(on(titled("Plan"), said)).toBeNull();
+      // Without capitals, or without spaces between words.
+      for (const [title, said] of [["2026", "shorten 2026"], ["会议记录", "缩短会议记录吧"], ["רשימה", "קצר את רשימה"]] as const) expect(on(titled(title), said)).toBeNull();
+      expect(on(titled("会议记录"), "缩短这个页面")).toBe("会议记录");
+      expect(on(titled("2026"), "shorten 20261")).toBe("2026");
+      // Once inside a longer word, once on its own.
+      expect(on(titled("Plan"), "Planner and Plan")).toBeNull();
+      expect([on(titled("Bay"), "sort the eBay list"), on(titled("A"), "A shorter one, please")]).toEqual(["Bay", "A"]);
+    });
+
+    it("goes by the page open when it was asked, whatever is opened since, also one whose id wasn't sent", async () => {
+      const t = setup({ privatePage: true, status: { ...READY, privateAsked: true } });
+      t.send("make this page shorter");
+      expect(t.asked[0]!.pageId).toBeNull();
+      t.line({ type: "proposal", proposal: LLMS });
+      await t.end();
+      t.rerender({ pageId: "p_l" });
+      expect(shown()).toBe(WARNING);
+    });
+
+    it("remembers who was named when a button asks again, and only then", async () => {
+      const t = setup();
+      t.send("shorten What are LLMs?");
+      t.line({ type: "text", text: "Here is a shorter one." });
+      await t.end();
+      fireEvent.click(screen.getByRole("button", { name: "Ask for it as a change" }));
+      t.line({ type: "proposal", proposal: LLMS });
+      await t.end();
+      expect(shown()).toBeNull();
+      t.setApply(async () => Promise.reject(new ApiError(409, "changed")));
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Ask again" }));
+      t.line({ type: "proposal", proposal: { ...LLMS, id: "pr_l2" } });
+      await t.end();
+      expect(shown()).toBeNull();
+      t.send("make this page shorter");
+      t.line({ type: "proposal", proposal: { ...LLMS, id: "pr_l3" } });
+      await t.end();
+      expect(shown()).toBe(WARNING);
+    });
+
+    it("goes by the page of the question a button asks again, and sends that one, whatever is open by then", async () => {
+      const t = setup({ pageId: "p_a" });
+      t.send("make this page shorter");
+      t.line({ type: "text", text: "Here is a shorter one." });
+      await t.end();
+      t.rerender({ pageId: "p_l" });
+      fireEvent.click(screen.getByRole("button", { name: "Ask for it as a change" }));
+      expect(t.asked.at(-1)!.pageId).toBe("p_a");
+      t.line({ type: "proposal", proposal: LLMS });
+      await t.end();
+      expect(shown()).toBe(WARNING);
+    });
+
+    it("sends a Private page's id with a button that asks again only once that is allowed, whichever page is open", async () => {
+      const held = { ...READY, privateAsked: true };
+      const allowed = { ...held, privateAllowed: true };
+      for (const [now, sent] of [
+        [{ status: held }, null],
+        [{ status: allowed }, "p_mine"],
+        [{ status: held, pageId: "p_l", privatePage: false }, null],
+        [{ status: allowed, pageId: "p_l", privatePage: false }, "p_mine"],
+      ] as const) {
+        const t = setup({ pageId: "p_mine", privatePage: true, status: held });
+        t.send("make this page shorter");
+        t.line({ type: "text", text: "Here is a shorter one." });
+        await t.end();
+        t.rerender(now);
+        fireEvent.click(screen.getByRole("button", { name: "Ask for it as a change" }));
+        expect(t.asked.map((a) => a.pageId)).toEqual([null, sent]);
+        await t.end();
+        cleanup();
+      }
+    });
+
+    it("goes by the card's own question when an older card asks again", async () => {
+      const t = setup();
+      t.send("shorten What are LLMs?");
+      t.line({ type: "proposal", proposal: LLMS });
+      await t.end();
+      t.send("thanks");
+      t.line({ type: "text", text: "Any time." });
+      await t.end();
+      t.setApply(async () => Promise.reject(new ApiError(409, "changed")));
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Ask again" }));
+      t.line({ type: "proposal", proposal: { ...LLMS, id: "pr_l2" } });
+      await t.end();
+      expect(shown()).toBeNull();
+    });
+
+    it("stays after a failed Apply, and goes with Discard", async () => {
+      const t = setup();
+      t.send("make this page shorter");
+      t.line({ type: "proposal", proposal: LLMS });
+      await t.end();
+      let fail!: (e: unknown) => void;
+      t.setApply(() => new Promise((_, reject) => (fail = reject)));
+      fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+      await screen.findByRole("button", { name: "Applying…" });
+      expect(shown()).toBe(WARNING);
+      await act(async () => fail(new ApiError(503, "away")));
+      await screen.findByText("away");
+      expect(shown()).toBe(WARNING);
+      fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+      expect(shown()).toBeNull();
+    });
   });
 });
 

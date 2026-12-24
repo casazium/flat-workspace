@@ -1,4 +1,4 @@
-import { AiError, CHAT_SYSTEM_PROMPT, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, CHAT_SYSTEM_PROMPT, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, WRITTEN_CALL_TURN, THIS_PAGE } from "@workspace/ai";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { memberAccess } from "@workspace/sync/access";
@@ -749,7 +749,7 @@ describe("edge cases", () => {
     ).toEqual([
       { role: "user", text: "(Earlier in this conversation.)" },
       { role: "assistant", text: "Hello" },
-      { role: "user", text: "a\n\nb\n\n(The page I have open: p_open)" },
+      { role: "user", text: `a\n\nb\n\n(The page I have open: p_open${THIS_PAGE})` },
     ]);
     expect(() => historyOf([{ role: "user", text: " " }], null)).toThrow(/person's message/);
   });
@@ -1263,5 +1263,28 @@ describe("edge cases: pages asked for their text", () => {
     const proposal = { tool: "create_page", state: "open", input: { parentId: null, title: "Kept away", markdown: "Words", from } };
     await member.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text: "Hi" }, { role: "assistant", text: "Here.", proposals: [proposal] }, { role: "user", text: "Thanks" }] });
     expect(JSON.stringify(asked[0]!.turns)).not.toContain("Kept away");
+  });
+});
+
+describe("edge cases: when the open page is explained", () => {
+  it("isn't in a first question, though written in two, and is once anything was answered or proposed", () => {
+    const user = (text: string) => ({ role: "user" as const, text });
+    const last = (messages: Parameters<typeof historyOf>[0]) => (historyOf(messages, "p_open").at(-1) as { text: string }).text;
+    expect(last([user("a"), user("b")])).toBe("a\n\nb\n\n(The page I have open: p_open)");
+    expect(last([user("a"), { role: "assistant", text: "Hi" }, user("b")])).toBe(`b\n\n(The page I have open: p_open${THIS_PAGE})`);
+    const proposed = { role: "assistant" as const, text: "", proposals: [{ tool: "rename_page" as const, state: "applied" as const, input: { pageId: "p_1", title: "T" } }] };
+    expect(last([user("a"), proposed, user("b")])).toContain(THIS_PAGE);
+  });
+});
+
+describe("edge cases: what became of a proposal, in a conversation too long to send whole", () => {
+  it("stays, with the id of what was made, while a long result is left out", () => {
+    const made = "p".repeat(64);
+    const proposed = { role: "assistant" as const, text: "Done", proposals: [{ tool: "create_page" as const, state: "applied" as const, made, cut: true, input: { title: "T" } }] };
+    const read: Turn = { role: "tool", results: [{ callId: "c", content: "x".repeat(5_000), error: false }] };
+    const cut = JSON.stringify(fit("", [...historyOf([{ role: "user", text: "a" }, proposed, { role: "user", text: "b" }], null), read], 1));
+    expect(cut).toContain(`Its id: ${made}.`);
+    expect(cut).not.toContain("xxx");
+    expect(cut).toContain("Left out to keep");
   });
 });

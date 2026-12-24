@@ -137,6 +137,31 @@ describe("edge cases", () => {
   });
 });
 
+describe("edge cases: the page of an earlier answer", () => {
+  it("proposes a title for it with another page open, and for the open one where no answer was about another", async () => {
+    const earlier: StreamRequest["turns"] = [
+      { role: "user", text: "x" },
+      { role: "assistant", text: "", calls: [{ id: "c", name: "rename_page", input: { pageId: "p_1", title: "T" } }] },
+      { role: "tool", results: [{ callId: "c", content: "{}", error: false }] },
+      { role: "assistant", text: "Proposed." },
+    ];
+    const target = async (open: string, before: StreamRequest["turns"]) => (await run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [...before, chatTurn("[[before]]", open)] }))).events[0];
+    expect(await target("p_2", earlier)).toMatchObject({ calls: [{ name: "rename_page", input: { pageId: "p_1" } }] });
+    expect(await target("p_1", earlier)).toMatchObject({ calls: [{ input: { pageId: "p_1" } }] });
+    expect(await target("p_2", [])).toMatchObject({ calls: [{ input: { pageId: "p_2" } }] });
+  });
+});
+
+describe("edge cases: the open page, in a conversation that has gone on", () => {
+  it("is still found, and what is said of it isn't answered in capitals", async () => {
+    const at = async (words: string, talked: boolean) => (await run(standinProvider().stream({ ...request("x"), tools: [{ name: "rename_page", description: "x", schema: {} }], turns: [chatTurn(words, "p_1", [], talked)] }))).events;
+    for (const talked of [false, true]) {
+      expect((await at("[[rename]]", talked))[0]).toMatchObject({ calls: [{ input: { pageId: "p_1" } }] });
+      expect((await at("hello", talked)).map((e) => (e.type === "text" ? e.text : "")).join("")).toBe("HELLO");
+    }
+  });
+});
+
 describe("positive: ids in an answer", () => {
   it("names the open page and a proposal by id, for the panel to clean", async () => {
     const { events } = await run(standinProvider().stream({ ...request("x"), tools: [{ name: "get_page", description: "x", schema: {} }], turns: [chatTurn("[[ids]]", "p_1")] }));
