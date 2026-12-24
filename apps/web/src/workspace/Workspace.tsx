@@ -11,7 +11,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { DatabaseView } from "../database/DatabaseView.tsx";
 import { RowProperties } from "../database/RowProperties.tsx";
 import type { DatabaseData, RowPage } from "../rows/databases.ts";
-import { ApiError, SIGN_OUT_PENDING_KEY, type AiStatus, type Api, type InlineRequest, type InlineLine, type Me, type Page, type Role, type VersionBody } from "./api.ts";
+import { ApiError, SIGN_OUT_PENDING_KEY, type AiStatus, type Api, type InlineRequest, type InlineLine, type Me, type Page, type Role, type VersionBody, type MailStatus } from "./api.ts";
 import { SignIn } from "./SignIn.tsx";
 import type { Connect } from "./connection.ts";
 import { AiScreen } from "../ai/AiScreen.tsx";
@@ -21,6 +21,7 @@ import { DeleteAccount, DeleteWorkspace } from "./Deletion.tsx";
 import { Sessions } from "./Sessions.tsx";
 import { ChatPanel } from "../ai/ChatPanel.tsx";
 import { InlineAssist } from "../ai/InlineAssist.tsx";
+import { MailNotice } from "./MailNotice.tsx";
 import { Members } from "./Members.tsx";
 import { SlackConnection, type SlackOutcome } from "./SlackConnection.tsx";
 import { EarlyText } from "./EarlyText.tsx";
@@ -236,6 +237,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // The pages the reader starred in this workspace, and whether this server takes stars (M1b PR 1).
   const [favorites, setFavorites] = useState<Favorite[]>([]);
   const [features, setFeatures] = useState<readonly string[]>([]);
+  // How email is going, for whoever runs the server (decision 0139).
+  const [mail, setMail] = useState<MailStatus | null | undefined>(undefined);
   // Null while the trash isn't shown, and until its pages are read.
   const [trash, setTrash] = useState<TrashedPage[] | null>(null);
   // The new workspace's dialog (decision 0129), a request for one that got no answer, and those made since the app
@@ -498,6 +501,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       const chosen = choose(account.user.id, account.workspaces);
       if (!live) return;
       setFeatures(account.features ?? []);
+      setMail(account.mail);
       // Nothing opens until the beta terms in force are accepted (decision 0107); an earlier server doesn't say.
       if (account.termsAccepted === false) return setLoad({ state: "terms", email: account.user.email, userId: account.user.id });
       // Other people's page copies are deleted, M1's included, except those holding edits not yet saved (M2 PR 13d).
@@ -1640,6 +1644,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           />
         )}
         {drawerOpen ? null : problem}
+        {mail === undefined ? null : <MailNotice status={mail} refresh={async () => (await api.account()).mail} />}
         {picking && writer ? picker(() => setPicking(false)) : null}
         {showingInbox ? (
           <Inbox

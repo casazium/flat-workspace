@@ -10,6 +10,7 @@ import { createInvite, InviteError, MAX_INVITE_DAYS, WORKSPACE_ID } from "./invi
 import { BASE_PATH, CODE_DIGITS, createAuth, inviteCookieName } from "./better-auth.ts";
 import { DEFAULT_IP_HEADER, DEFAULT_PUBLIC_URL, DEV_AUTH_SECRET, type GoogleConfig } from "./config.ts";
 import { cookieValue as cookieOf } from "./cookies.ts";
+import type { MailStatus } from "./mail-limit.ts";
 import { MailError, memoryTransport, type Transport } from "./mail.ts";
 import { applyUpload } from "./upload/apply.ts";
 import { BadRequest, MAX_BODY_BYTES, parseUpload } from "./upload/parse.ts";
@@ -80,6 +81,8 @@ export type AppOptions = {
   /** null runs without sign-in mail: code requests are answered 503. */
   mail?: Transport | null;
   onMailError?: (error: unknown) => void;
+  /** How email is going, for the account whose address is `email`: whoever runs the server (decision 0139). */
+  mailWatch?: { email: string; status: () => Promise<MailStatus> } | null;
   /** Google sign-in's client (M2 PR 7); without it, Google sign-in is answered 503. */
   google?: GoogleConfig | null;
   /** The latest measure of PowerSync's storage (compaction.ts, M2 PR 9c), or null when it isn't measured. */
@@ -179,6 +182,7 @@ export function buildApp({
   ipHeader = DEFAULT_IP_HEADER,
   mail = memoryTransport(),
   onMailError,
+  mailWatch = null,
   google = null,
   storageHealth = () => null,
   linkLimiter = new LinkLimiter(),
@@ -405,7 +409,15 @@ export function buildApp({
   app.get("/api/account", async (request) => {
     const me = await accountOf(request);
     const found = await account(pool, me.id, me.email);
-    return { ...found, features: newWorkspaces ? [...found.features, "workspaces"] : found.features, termsAccepted: await hasAcceptedTerms(pool, me.id) };
+    // Only for whoever runs the server. If it can't be read, null says so, and the app asks again.
+    const watching = mailWatch !== null && me.email.toLowerCase() === mailWatch.email.toLowerCase();
+    const email = watching
+      ? await mailWatch.status().catch((error: unknown) => {
+          request.log.error({ err: error }, "server: reading the email counts failed");
+          return null;
+        })
+      : null;
+    return { ...found, ...(watching ? { mail: email } : {}), features: newWorkspaces ? [...found.features, "workspaces"] : found.features, termsAccepted: await hasAcceptedTerms(pool, me.id) };
   });
 
   /**

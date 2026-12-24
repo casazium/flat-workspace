@@ -59,6 +59,8 @@ exports[`edge cases > sorts every table and column of the database into what is 
     "auth.user",
     "auth.verification",
     "meta.backup_run",
+    "meta.mail_alert",
+    "meta.mail_count",
     "meta.migration",
     "meta.restore_notice",
     "meta.terms_acceptance",

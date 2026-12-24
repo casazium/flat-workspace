@@ -1,3 +1,4 @@
+import type { MailLimit } from "./mail-limit.ts";
 import { parseAddress } from "./scan/clamd.ts";
 import { checkSecret, DEV_POWERSYNC_SECRET, DEV_SECRET } from "@workspace/tokens";
 import { tmpdir } from "node:os";
@@ -100,6 +101,9 @@ export type Config = {
   linkPreviews: boolean;
   /** Watching the backups (M7 PR 5; decision 0093): without BACKUP_ALERT_EMAIL, nobody is emailed and nothing watches. */
   backups: BackupsConfig;
+  /** What the email provider allows, and who is told as it runs out or refuses a code (decision 0139). */
+  mailLimit: MailLimit | null;
+  mailAlertEmail: string | null;
   /** Where to report a security problem, as security.txt's Contact (decision 0101); null serves none. */
   securityContact: string | null;
 };
@@ -190,6 +194,7 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   return {
     newWorkspaces: makes === "on",
     backups: readBackups(env),
+    ...readMailLimit(env),
     clamd: readClamd(env, production),
     linkPreviews: previews === "on",
     notificationStream: stream,
@@ -234,6 +239,25 @@ function readClamd(env: Record<string, string | undefined>, production: boolean)
     return null;
   }
   return parseAddress(address);
+}
+
+/**
+ * MAIL_LIMIT, such as 100/month or 100/day: this server's share of what the provider allows. MAIL_LIMIT_RESETS_ON: the
+ * day of the month its count starts again. MAIL_ALERT_EMAIL is told
+ * by email, and in the app when it signs in there; it is BACKUP_ALERT_EMAIL unless set.
+ */
+function readMailLimit(env: Record<string, string | undefined>): { mailLimit: MailLimit | null; mailAlertEmail: string | null } {
+  const own = env["MAIL_ALERT_EMAIL"] || null;
+  if (own !== null && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(own)) throw new RangeError("MAIL_ALERT_EMAIL must be an email address");
+  const hold = (env["MAIL_HOLD_NOTIFICATIONS"] || "on").toLowerCase();
+  if (hold !== "on" && hold !== "off") throw new RangeError(`MAIL_HOLD_NOTIFICATIONS must be on or off, not ${JSON.stringify(env["MAIL_HOLD_NOTIFICATIONS"])}`);
+  const text = env["MAIL_LIMIT"] || null;
+  const parts = text === null ? null : /^([1-9][0-9]{1,8})\/(month|day)$/.exec(text);
+  if (text !== null && parts === null) throw new RangeError(`MAIL_LIMIT must be a number of emails, 10 or more, a month or a day, such as 100/month, not ${JSON.stringify(text)}`);
+  const resets = env["MAIL_LIMIT_RESETS_ON"] || null;
+  if (resets !== null && !/^([1-9]|[12][0-9]|3[01])$/.test(resets)) throw new RangeError(`MAIL_LIMIT_RESETS_ON must be a day of the month, 1 to 31, not ${JSON.stringify(resets)}`);
+  if (resets !== null && parts?.[2] === "day") throw new RangeError("MAIL_LIMIT_RESETS_ON is for a limit a month: one a day starts again at midnight UTC");
+  return { mailLimit: parts === null ? null : { count: Number(parts[1]), per: parts[2] as MailLimit["per"], resetsOn: resets === null ? null : Number(resets), hold: hold === "on" }, mailAlertEmail: own ?? (env["BACKUP_ALERT_EMAIL"] || null) };
 }
 
 function readGoogle(env: Record<string, string | undefined>): GoogleConfig | null {

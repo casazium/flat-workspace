@@ -1,4 +1,5 @@
 import { MAX_EMAIL_ITEMS, notificationEmail } from "@workspace/notify";
+import { roomForNotifications, type MailLimit } from "./mail-limit.ts";
 import { INACTIVE_RECIPIENT, MailError, type Transport } from "./mail.ts";
 import { deliver, DeliveryError, startDelivery, type Channel, type DeliveryOptions, type DeliveryRun } from "./notification-delivery.ts";
 import { unsubscribeUrl } from "./unsubscribe.ts";
@@ -8,14 +9,18 @@ export type MailRunOptions = DeliveryOptions & {
   readonly mail: Transport;
   /** Signs the unsubscribe links. */
   readonly secret: string;
+  /** The provider's limit: near it, emails wait here, and go once there is room if they are still unread (decision 0139). */
+  readonly limit?: MailLimit | null;
 };
 
-export function emailChannel({ mail, publicUrl, secret }: Pick<MailRunOptions, "mail" | "publicUrl" | "secret">): Channel {
+export function emailChannel({ mail, publicUrl, secret, limit = null }: Pick<MailRunOptions, "mail" | "publicUrl" | "secret" | "limit">): Channel {
+  const open = roomForNotifications(limit);
   return {
     name: "notification email",
     table: "notification_email",
     setting: "email",
     limit: MAX_EMAIL_ITEMS,
+    ...(open === undefined ? {} : { open }),
     send: async ({ userId, workspaceId, email, ...due }) => {
       const stop = unsubscribeUrl(publicUrl, secret, { userId, workspaceId });
       try {

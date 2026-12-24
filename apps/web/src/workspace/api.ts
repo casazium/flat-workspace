@@ -11,7 +11,12 @@ import { mayBeFor } from "../rows/token.ts";
  */
 export type Role = "owner" | "admin" | "member" | "guest";
 export type Me = { user: { id: string; name: string }; workspace: { id: string; name: string } };
-export type Account = { user: { id: string; email: string; name: string | null }; workspaces: Array<{ id: string; name: string; role: Role }>; /** What this server can do that an earlier one couldn't (M1b PR 1); absent on an earlier one. */ features?: readonly string[]; /** Whether the beta terms in force are accepted (decision 0107); absent on an earlier server. */ termsAccepted?: boolean };
+export type Account = { user: { id: string; email: string; name: string | null }; workspaces: Array<{ id: string; name: string; role: Role }>; /** What this server can do that an earlier one couldn't (M1b PR 1); absent on an earlier one. */ features?: readonly string[]; /** Whether the beta terms in force are accepted (decision 0107); absent on an earlier server. */ termsAccepted?: boolean; /** Only for whoever runs the server (decision 0139); null when it couldn't be read just now. */ mail?: MailStatus | null };
+/** How the server's email is going: how much of its provider's limit is used, and the last sign-in code it couldn't send. */
+export type MailStatus = {
+  used: { sent: number; limit: number; per: "month" | "day"; since: string; fixed: boolean; level: "near" | "held" | "reached" | null; holding: boolean } | null;
+  refused: { at: string; why: string; since: boolean } | null;
+};
 export type Joined = { workspace: { id: string; name: string }; role: Role };
 /** One place the account is signed in (M7 PR 6b): when it began and ends, the browser in a few words, and whether it's this one. */
 export type SignedInSession = { id: string; startedAt: string; endsAt: string; browser: string; current: boolean };

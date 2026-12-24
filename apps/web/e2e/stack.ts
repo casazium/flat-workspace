@@ -18,6 +18,9 @@ const url = new URL(base);
 url.pathname = `/${E2E_DATABASE}`;
 export const E2E_DATABASE_URL = url.toString();
 /** apps/server's development mail transport writes sign-in codes here, one JSON line each; tests read them back. */
+/** Who runs this server, told of its email (decision 0139), and a limit that the tests' own emails never come near. */
+export const E2E_OPERATOR = "operator@e2e.test";
+export const E2E_MAIL_LIMIT = 100_000;
 export const E2E_MAIL_FILE = join(tmpdir(), "flat-workspace-e2e-mail.jsonl");
 
 /** PowerSync's bucket storage for the e2e database, made again with it so no state survives a run. */
@@ -51,7 +54,7 @@ async function freshDatabases(): Promise<void> {
 
 const children: ChildProcess[] = [];
 function start(name: string, command: string, args: string[], cwd: string): void {
-  const env = { ...process.env, NODE_ENV: "development", DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321", MAIL_TRANSPORT: "file", MAIL_FILE: E2E_MAIL_FILE, POWERSYNC_PORT: "8091", NOTIFICATION_MAIL_EVERY_S: "2", AI_STANDIN: "on", ...SLACK_ENV, ...STRIPE_ENV };
+  const env = { ...process.env, NODE_ENV: "development", DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321", MAIL_TRANSPORT: "file", MAIL_FILE: E2E_MAIL_FILE, POWERSYNC_PORT: "8091", NOTIFICATION_MAIL_EVERY_S: "2", MAIL_LIMIT: `${E2E_MAIL_LIMIT}/month`, MAIL_ALERT_EMAIL: E2E_OPERATOR, AI_STANDIN: "on", ...SLACK_ENV, ...STRIPE_ENV };
   const child = spawn(command, args, { cwd, env, stdio: ["ignore", "inherit", "inherit"] });
   child.on("exit", (code) => {
     if (code !== 0 && code !== null) console.error(`e2e stack: ${name} exited with ${code}`);
