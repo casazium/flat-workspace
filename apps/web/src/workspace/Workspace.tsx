@@ -217,6 +217,9 @@ function SignOutQuestion({ unsent, stay, signOut, over = false }: { unsent: Unse
   );
 }
 
+/** How long the members screen waits for the members and the plan before it shows its buttons without them. */
+export const MEMBERS_WAIT_MS = 3_000;
+
 export function Workspace({ api, connect, rows: rowService, path, hash = "", wanted = null, navigate, local, signInError = null, slackOutcome = null, origin = location.origin, imports: givenImports, exports: givenExports, device, reloadApp = () => location.reload() }: WorkspaceProps) {
   const deviceState = useSyncExternalStore(device?.subscribe ?? noChanges, () => device?.state() ?? null);
   const imports = useMemo(() => givenImports ?? createImports(undefined, () => api.workspace()), [givenImports, api]);
@@ -696,22 +699,39 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     };
   }, [rows, userId, local, watchingUnsent]);
 
-  // The plan's member cap, while the members screen is open, for the seats left (M7 PR 1). Offline it's left out.
-  const [seatsInfo, setSeatsInfo] = useState<{ plan: string; cap: number | null } | null>(null);
+  // The plan's member cap, while the members screen is open, for the seats left (M7 PR 1): null until it's answered,
+  // undefined when it can't be, as offline.
+  const [seatsInfo, setSeatsInfo] = useState<{ plan: string; cap: number | null } | null | undefined>(null);
+  // Whether the members screen has waited long enough for what comes above its buttons, and shows them without it.
+  const [waitedEnough, setWaitedEnough] = useState(false);
   const onMembers = path === MEMBERS_PATH;
+  const managing = role === "owner" || role === "admin";
   useEffect(() => {
     setSeatsInfo(null);
-    if (!onMembers || workspaceId === null || (role !== "owner" && role !== "admin")) return;
+    setWaitedEnough(false);
+    if (!onMembers || workspaceId === null || !managing) return;
+    // The first of an answer, a failure and the wait's end is kept: an answer after that would move the buttons.
     let live = true;
-    api.plan().then(
-      (p) => live && setSeatsInfo({ plan: p.name, cap: p.limits.memberCap }),
-      () => {},
-    );
-    return () => {
+    const settle = (seats: { plan: string; cap: number | null } | undefined) => {
+      if (live) setSeatsInfo(seats);
       live = false;
     };
+    api
+      .plan()
+      .then((p) => settle({ plan: p.name, cap: p.limits.memberCap }))
+      .catch(() => settle(undefined));
+    const timer = setTimeout(() => {
+      settle(undefined);
+      setWaitedEnough(true);
+    }, MEMBERS_WAIT_MS);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
     // `api` is made again on every render; the workspace and screen decide.
-  }, [onMembers, workspaceId, role]);
+  }, [onMembers, workspaceId, managing]);
+  // One's own row is always among the members, so none means they haven't arrived.
+  const membersWaiting = !waitedEnough && (members.length === 0 || seatsInfo === null);
 
   // The workspace's links and switch, while the links or members screen is open (M2 PR 12d).
   const linksScreen = path === LINKS_PATH || path === MEMBERS_PATH;
@@ -1692,17 +1712,21 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
                     onRemove={(id, keep) => act(async () => void (await rows?.memberWrites.remove(id, keep)))()}
                     links={workspaceLinks ?? []}
                     createInvite={(role) => api.createInvite(role)}
-                    {...(seatsInfo === null ? {} : { seats: seatsInfo })}
+                    {...(seatsInfo == null ? {} : { seats: seatsInfo })}
+                    waiting={membersWaiting}
                     {...(typeof navigator !== "undefined" && navigator.clipboard !== undefined ? { copy: (text: string) => navigator.clipboard.writeText(text) } : {})}
                   />
-                  <SlackConnection
-                    key={load.me.workspace.id}
-                    workspaceName={load.me.workspace.name}
-                    status={api.slack}
-                    connectUrl={api.connectSlack}
-                    disconnect={api.disconnectSlack}
-                    outcome={slackOutcome}
-                  />
+                  {/* Under the members and the seats left, so it waits for both, as inviting does. */}
+                  {membersWaiting ? null : (
+                    <SlackConnection
+                      key={load.me.workspace.id}
+                      workspaceName={load.me.workspace.name}
+                      status={api.slack}
+                      connectUrl={api.connectSlack}
+                      disconnect={api.disconnectSlack}
+                      outcome={slackOutcome}
+                    />
+                  )}
                 </>
               ) : (
                 <p className="empty">Only the workspace's owners and admins manage its members.</p>

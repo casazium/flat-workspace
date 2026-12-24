@@ -226,3 +226,36 @@ describe("edge cases: seats (M7 PR 1)", () => {
     expect(status.textContent).toMatch(/^Free has no member seats left/);
   });
 });
+
+describe("edge cases: waiting for what comes above inviting", () => {
+  const make = () => screen.queryByRole("button", { name: "Make an invite link" });
+
+  it("lists the members but offers no invite and no seats while it waits, and both once it doesn't", () => {
+    const view = setup({ waiting: true, seats: { plan: "Free", cap: 5 } });
+    expect(within(list()).getAllByRole("listitem")).toHaveLength(4);
+    expect([make(), screen.queryByRole("heading", { name: "Invite someone" }), screen.queryByLabelText("Invite as"), screen.queryByText(/seat/)]).toEqual([null, null, null, null]);
+    view.rerender({ waiting: false });
+    expect(make()).not.toBeNull();
+    expect(screen.getByRole("status").textContent).toBe("Free: 2 member seats left. Guests take no seat.");
+  });
+
+  it("offers an invite with no members and no plan once the wait is over, saying nothing of seats", async () => {
+    const { calls } = setup({ members: [], waiting: false });
+    expect(screen.queryByText(/seat/)).toBeNull();
+    fireEvent.click(make()!);
+    await screen.findByLabelText("Invite link");
+    expect(calls).toEqual(["invite member"]);
+  });
+
+  it("keeps a link already made, and the role chosen, through another wait", async () => {
+    const view = setup();
+    fireEvent.change(inviteRole(), { target: { value: "guest" } });
+    fireEvent.click(make()!);
+    await screen.findByLabelText("Invite link");
+    view.rerender({ waiting: true });
+    expect(screen.queryByLabelText("Invite link")).toBeNull();
+    view.rerender({ waiting: false });
+    expect((screen.getByLabelText("Invite link") as HTMLInputElement).value).toBe(INVITE.link);
+    expect(inviteRole().value).toBe("guest");
+  });
+});
