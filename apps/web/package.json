@@ -5,6 +5,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && vite build --config check/vite.config.ts",
+    "build:site": "vite build --config site/vite.config.ts",
+    "dev:site": "vite --config site/vite.config.ts",
     "dev:check": "vite --config check/vite.config.ts",
     "preview": "vite preview",
     "test": "vitest run --coverage",
@@ -16,7 +18,8 @@
     "bench:comments": "playwright test -c playwright.bench.config.ts comments --project chromium --project webkit",
     "bench:import": "playwright test -c playwright.bench.config.ts import --project chromium",
     "parity": "playwright test -c playwright.parity.config.ts",
-    "e2e:check": "playwright test -c playwright.check.config.ts"
+    "e2e:check": "playwright test -c playwright.check.config.ts",
+    "e2e:site": "playwright test -c playwright.site.config.ts"
   },
   "dependencies": {
     "@hocuspocus/provider": "4.9.0",

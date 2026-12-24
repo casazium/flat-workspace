@@ -1,6 +1,7 @@
 node_modules/
 dist/
 dist-parity/
+dist-site/
 .turbo/
 coverage/
 *.log

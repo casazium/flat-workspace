@@ -1,6 +1,6 @@
 # Production at app.decklepad.com, and a public site
 
-- Status: part A built ([0137](../decisions/0137-production-and-releases.md)); parts B and C proposed
+- Status: part A built ([0137](../decisions/0137-production-and-releases.md)); part C's home page built ([0141](../decisions/0141-public-home-page.md)), not yet served anywhere; part B and the rest of part C proposed
 - Date: 2026-12-24
 - Follows: [0015](../decisions/0015-staging-host.md) ("Production hosting is a separate decision"), [0091](../decisions/0091-product-name.md) ("Moving the app to decklepad.com is separate work"), [the import check](import-check.md) (it moves "to the marketing domain")
 
@@ -105,7 +105,7 @@ A static build beside the app's, in `apps/web`, as the import check is now. It r
 
 | Page | Contents |
 | --- | --- |
-| `/` | What it is and who it's for, one real screenshot, flat pricing in a sentence, "Request access" (an email link) and "Sign in" (to the app) |
+| `/` | **Built ([0141](../decisions/0141-public-home-page.md)).** The product in real screenshots, chat's proposal to try, a price slider, the plans, "Request access" (an email link) and "Sign in" (to the app) |
 | `/pricing` | The calculator there is now. It says "Prices are proposals", so settle the prices first |
 | `/check/` | The import check, with the same strict policy and nothing uploaded |
 | `/security` | From the partner security overview |

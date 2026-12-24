@@ -280,7 +280,8 @@ jobs:
   # The end-to-end tests, a job for each of Playwright's projects (apps/web/playwright.config.ts), side by side: together
   # they outgrew a 40-minute job when a runner was slow (decision 0127). The "-phone" projects are the same tests at a
   # phone's size, 375 px by touch, where the page list is a drawer (M1b PR 5). Chromium's tests take about half as long
-  # as WebKit's, so desktop Chromium's job also runs the extras: the benchmarks, the parity test and the import check.
+  # as WebKit's, so desktop Chromium's job also runs the extras: the benchmarks, the parity test, the import check
+  # and the public site.
   # `e2e` and `e2e-phone`, below, are the checks main's branch protection requires.
   e2e-browsers:
     name: e2e (${{ matrix.project }})
@@ -367,6 +368,9 @@ jobs:
       # The import check page: its own build, its policy and no requests, in Chromium and WebKit. Quick, and needs no stack.
       - if: matrix.extras
         run: pnpm --filter @workspace/web e2e:check
+      # The public site (decision 0141): its own build and policy too, at a desktop's and a phone's size.
+      - if: matrix.extras
+        run: pnpm --filter @workspace/web e2e:site
       # A failed run keeps its Playwright traces for a few days, so a failure on CI can be read rather than guessed.
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

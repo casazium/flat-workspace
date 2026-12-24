@@ -3,6 +3,7 @@
 **/node_modules
 **/dist
 **/dist-parity
+**/dist-site
 **/coverage
 **/.turbo
 **/test-results
