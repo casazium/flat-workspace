@@ -390,7 +390,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       local?.forget();
       if (person !== null && !keep) {
         local?.markRowsUnsent(person, false);
-        local?.markDiscard(person, false);
+        // A session that ended may have been ended by a sign-out another tab is still clearing up after: its note stays
+        // until that tab, or the next load, is done with it.
+        if (!ended) local?.markDiscard(person, false);
       }
       sweep(keep ? person : null);
       if (ended && last !== null) {
@@ -430,12 +432,17 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       clearInterval(timer);
     };
   }, [api, signOutWaiting]);
-  // Another tab signed out offline: this one loads again, which closes its rows and pages and finds itself signed out,
-  // rather than keep the device's data open or write to it. So does a tab still showing one person once someone else has
-  // signed in from another: the browser has one session, and it's theirs now (decision 0121).
+  // Another tab signed out: this one loads again, which closes its rows and pages and finds itself signed out, rather
+  // than keep the device's data open or write to it. Offline the pending note says so, and online that nobody is
+  // signed in here now (decision 0136); without it, this tab saw only its rows go, and said they'd been removed from
+  // the workspace. So does a tab still showing one person once someone else has signed in from another: the browser has
+  // one session, and it's theirs now (decision 0121).
+  // Not while this tab is signing out itself: another may notice first, and this one has still to clear the device.
+  const leavingNow = useRef(false);
   useEffect(() => {
     const onStorage = (e: StorageEvent) => {
-      if (e.key === SIGN_OUT_PENDING_KEY && e.newValue !== null) reloadApp();
+      if (e.key === SIGN_OUT_PENDING_KEY && e.newValue !== null) return reloadApp();
+      if (e.key === SNAPSHOT_KEY && e.newValue === null && userId !== null && !leavingNow.current) return reloadApp();
       const now = e.key === SNAPSHOT_KEY ? readSnapshot(e.newValue) : null;
       if (now !== null && userId !== null && now.user.id !== userId) reloadApp();
     };
@@ -937,23 +944,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setLoad({ state: "loading" });
     setAttempt((n) => n + 1);
   };
-  const makeDialog = making ? (
-    <NewWorkspaceDialog
-      make={api.makeWorkspace}
-      pending={workspacePending}
-      made={({ workspace, role: mine }) => {
-        madeHere.current.add(workspace.id);
-        setMaking(false);
-        openWorkspace({ ...workspace, role: mine }, true);
-      }}
-      terms={() => {
-        setMaking(false);
-        again();
-      }}
-      onBusy={(on) => void (makingBusy.current = on)}
-      onClose={() => setMaking(false)}
-    />
-  ) : null;
   const restore = async (id: string): Promise<boolean> => {
     setError(null);
     try {
@@ -1085,10 +1075,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   /** Who is leaving, if the app knows: noted as it's asked, so that a sign-out or deletion cut short is finished later. */
   const leaving = load.state === "ready" ? load.me.user.id : load.state === "terms" ? load.userId : null;
   const leave = async <T,>(ask: () => Promise<T>, gone: (e: unknown) => boolean = () => false): Promise<T> => {
+    leavingNow.current = true;
     if (leaving !== null) local?.markDiscard(leaving, true);
     try {
       return await ask();
     } catch (e) {
+      if (!gone(e)) leavingNow.current = false;
       if (leaving !== null && !gone(e)) local?.markDiscard(leaving, false);
       throw e;
     }
@@ -1127,13 +1119,17 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       // goes as at any sign-out; their rows go with the sweep below.
       if (load.state === "terms" && local !== undefined) await purgeCopies(local, ofUser(load.userId));
     } catch (e) {
-      if (!accountGone) throw e;
+      if (!accountGone) {
+        leavingNow.current = false;
+        throw e;
+      }
       setRows(null);
     }
     await clearAttachmentCache().catch(() => {});
     api.useWorkspace(null);
     // Chosen, so nothing of theirs is kept for later.
     signedOut(leaving, false, false);
+    leavingNow.current = false;
   };
 
   if (load.state === "loading") return <main className="page">Loading…</main>;
@@ -1216,10 +1212,40 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       </main>
     );
   }
+  // Room under it for the notice of a new version, which only a phone's workspace screen has over its dialogs.
+  const noticeUp = device !== undefined && updated && narrow && member;
+  const makeDialog = making ? (
+    <div className={noticeUp ? "notice-up" : undefined}>
+      <NewWorkspaceDialog
+        make={api.makeWorkspace}
+        pending={workspacePending}
+        made={({ workspace, role: mine }) => {
+          madeHere.current.add(workspace.id);
+          setMaking(false);
+          openWorkspace({ ...workspace, role: mine }, true);
+        }}
+        terms={() => {
+          setMaking(false);
+          again();
+        }}
+        onBusy={(on) => void (makingBusy.current = on)}
+        onClose={() => setMaking(false)}
+      />
+    </div>
+  ) : null;
+  // The dialog is in the same place on every screen it can be over, so it keeps what was typed, and opens the workspace
+  // it's waiting for, when the screen behind it changes: someone is taken out of the workspace, or rows that reach the
+  // device late show one they had just left (decision 0136).
+  const withDialog = (screen: ReactNode) => (
+    <>
+      {screen}
+      {makeDialog}
+    </>
+  );
   if (!member) {
     // The rows no longer hold this workspace, so every one they list is another.
     const others = workspaces;
-    return (
+    return withDialog(
       <main className="page narrow">
         <h1>No longer in {load.me.workspace.name}</h1>
         <p>You aren't a member of this workspace any more, so its pages have been removed from this device.</p>
@@ -1241,14 +1267,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             </button>
           </p>
         ) : null}
-        {makeDialog}
         <button type="button" className="link" onClick={signOut}>
           Sign out
         </button>
         {unsent === null ? null : <SignOutQuestion over unsent={unsent} stay={() => setUnsent(null)} signOut={signOutAnyway} />}
         {/* Often their only workspace was just deleted, so they may want the account gone too (M7 PR 4). */}
         {deleteAccount}
-      </main>
+      </main>,
     );
   }
 
@@ -1396,8 +1421,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         {trouble}
       </p>
     );
-  return (
-    <div className={[device !== undefined && updated && narrow ? "workspace notice-up" : "workspace", chatOpen && !narrow ? "with-chat" : ""].join(" ").trim()}>
+  return withDialog(
+    <div className={[noticeUp ? "workspace notice-up" : "workspace", chatOpen && !narrow ? "with-chat" : ""].join(" ").trim()}>
       <TabTitle what={tab} />
       <nav
         id="page-list"
@@ -1932,7 +1957,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           />
         ) : null}
       </main>
-      {makeDialog}
       {/* Always here: a screen reader reads out what is put in it, not a part of the page that arrives with its words. */}
       <div className="trashed-status" aria-live="polite">
         {trashed === null ? null : <TrashedNotice key={trashed.id} title={trashed.title} onUndo={undoTrash} onClose={() => setTrashed(null)} />}
@@ -1960,7 +1984,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           onStale={askAiStatus}
         />
       ) : null}
-    </div>
+    </div>,
   );
 }
 

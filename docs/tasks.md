@@ -126,8 +126,8 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [ ] **From those reviews, still to do:**
   - [x] Changes other than page text that wait to be sent outlive someone else's sign-in on the same browser, for 30 days, as page text does, and are only sent from the account that made them ([decision 0121](decisions/0121-changes-wait-for-their-owner.md))
   - [ ] A file taken out of a page is never deleted while the page exists, and counts toward the workspace's storage.
-  - [ ] Take one realistic database from an old migration to the newest in a test, and replay an older client's uploads.
-  - [ ] End to end: two tabs, one signing out while the other holds unsent edits; an email or Slack link into a workspace that isn't open.
+  - [x] Take one realistic database from an old migration to the newest in a test, and replay an older client's uploads.
+  - [x] End to end: two tabs, one signing out while the other holds unsent edits; an email or Slack link into a workspace that isn't open.
   - [ ] The acceptance lists name tests by line, and 23 lines have moved (M2, M3, M4): name them by title.
 - [ ] **M1b: search, favorites, link previews, templates and the installed app,** from [the plan](design/m1b-workspace.md) (approved 2026-12-12 with the recommended answers). Five pull requests: the installable app and favorites, search, link previews, templates, then phones and acceptance.
   - [x] PR 1: the installable app and favorites. A star on every page, database and row, and a list at the top of the sidebar that follows its person to their devices and goes with access (migration 0026); a manifest, icons and an Install button, with the steps on an iPhone; a "This device" screen with what is kept and what waits to be sent; a notice when a new version is ready, while tabs of the one before keep their files ([decision 0072](decisions/0072-favorites-and-installed-app.md), [demo](demos/m1b-app-and-favorites.md))

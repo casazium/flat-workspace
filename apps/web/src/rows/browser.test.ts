@@ -2,8 +2,9 @@
 import "fake-indexeddb/auto";
 import type { PowerSyncBackendConnector } from "@powersync/common";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DELETE_WAIT_MS, deleteIndexedDb } from "../offline/delete-database.ts";
 import { ApiError } from "../workspace/api.ts";
-import { appleTouch, browserRows, deleteIndexedDb, INSTALL_KEY, installId, powerSyncOptions, sessionCheck, sweepRows } from "./browser.ts";
+import { appleTouch, browserRows, INSTALL_KEY, installId, powerSyncOptions, sessionCheck, sweepRows } from "./browser.ts";
 import { ROWS_PREFIX, rowsDatabaseName, type RowDb } from "./store.ts";
 
 function memory() {
@@ -293,9 +294,23 @@ describe("negative", () => {
     expect(installId(storage, () => "fresh")).toBe("fresh");
   });
 
-  it("finishes deleting without IndexedDB, and when the database doesn't exist", async () => {
-    await expect(deleteIndexedDb(undefined, "x")).resolves.toBeUndefined();
-    await expect(deleteIndexedDb(indexedDB, "never-made")).resolves.toBeUndefined();
+  it("finishes clearing when the browser never says what became of the file", async () => {
+    vi.useFakeTimers();
+    try {
+      const asked: string[] = [];
+      const silent = { deleteDatabase: (n: string) => (asked.push(n), {}) } as unknown as IDBFactory;
+      const { make, made } = fakeMake();
+      const rows = browserRows({ signedIn: async () => true, origin: "https://app.example.test", token: async () => ({ token: "t", expiresAt: "x" }), storage: memory().storage, idb: silent, make }).open("u_1", () => {});
+      let done = false;
+      const cleared = rows.clear().then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(DELETE_WAIT_MS - 1);
+      expect([asked, done]).toEqual([[made[0]!.name], false]);
+      await vi.advanceTimersByTimeAsync(1);
+      await cleared;
+      expect(done).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

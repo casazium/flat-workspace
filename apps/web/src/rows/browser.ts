@@ -1,3 +1,4 @@
+import { deleteIndexedDb } from "../offline/delete-database.ts";
 import { PowerSyncDatabase, WASQLiteVFS } from "@powersync/web";
 import { AppSchema } from "./schema.ts";
 import { ApiError } from "../workspace/api.ts";
@@ -25,15 +26,6 @@ export function installId(storage: Store | undefined, random: () => string = () 
     // Without storage the name still separates users; it just won't survive the tab.
     return "no-storage";
   }
-}
-
-/** Deletes one IndexedDB database and waits until it is gone (or can't be deleted). */
-export function deleteIndexedDb(idb: IDBFactory | undefined, name: string): Promise<void> {
-  if (idb === undefined) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const request = idb.deleteDatabase(name);
-    request.onsuccess = request.onerror = request.onblocked = () => resolve();
-  });
 }
 
 export type BrowserRowsOptions = {

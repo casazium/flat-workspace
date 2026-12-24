@@ -1,0 +1,1481 @@
+{
+ "at": 1796644800000,
+ "requests": [
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page",
+      "id": "p_olu_0001",
+      "data": {
+       "scope": "workspace",
+       "sort_key": "d",
+       "title": "",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0002\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "ad93a4e153bcc840c15ea1bd6e6a6ca7176641248e49a0ad075cc6506aad49c0"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_olu_0001",
+      "data": {
+       "title": "Trip 🏔 — “plans”"
+      },
+      "metadata": "{\"opId\":\"o_olu_0003\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "f93897cb6113e37d490bd3643ceca1e406bd63a081974d8a7fc91cd4fd8b4885"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page",
+      "id": "p_olu_0004",
+      "data": {
+       "parent_id": "p_olu_0001",
+       "scope": "workspace",
+       "sort_key": "a0000",
+       "title": "",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0005\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "2816f0abf7dada52ff87c827e0fb5d4fbf20099956ebf7526937a6ac40751463"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_olu_0004",
+      "data": {
+       "title": "Packing"
+      },
+      "metadata": "{\"opId\":\"o_olu_0006\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "c0354f025248231679395cb93f94cb2af1f71d58a0aaf1483fed2e141a703d65"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_olu_0004",
+      "data": {
+       "parent_id": null,
+       "sort_key": "e"
+      },
+      "metadata": "{\"opId\":\"o_olu_0007\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "33a562d9b32487d336796c78cc76f4f3ca58a5a58348c2ac120f5680326ea429"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_notes",
+      "data": {
+       "trashed_at": "2026-12-07T12:00:00.000Z"
+      },
+      "metadata": "{\"opId\":\"o_olu_0008\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "891769168fa9d890ab80c2dd04c37ca05d5a5fbaf6b5ccce30f8fc4f94fc74c6"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_notes",
+      "data": {
+       "trashed_at": null
+      },
+      "metadata": "{\"opId\":\"o_olu_0009\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "10b355a5c324915b231088b73da39f63c67105761a0804aa61b7e7b93cdd76b7"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page",
+      "id": "p_olu_0010",
+      "data": {
+       "scope": "private",
+       "sort_key": "f",
+       "title": "",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0011\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "54517f8f55e0ee673e0a70673c4aec22402241a77a51be1f550301df11a8cf9c"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "p_olu_0010",
+      "data": {
+       "title": "Diary"
+      },
+      "metadata": "{\"opId\":\"o_olu_0012\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "af78c154a906fcec82055cef32b9b88bd2f2b4793d65d61ccefdd937fa7c845e"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page_share",
+      "id": "u_gus:p_olu_0001",
+      "data": {
+       "level": "view",
+       "page_id": "p_olu_0001",
+       "user_id": "u_gus"
+      },
+      "metadata": "{\"opId\":\"o_olu_0013\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "c14243cfd01ce94d4a6c30412d5fef12d76e30d89809fb984eece3ffedb72939"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page_share",
+      "id": "u_gus:p_olu_0001",
+      "data": {
+       "level": "edit"
+      },
+      "metadata": "{\"opId\":\"o_olu_0014\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "4528e5100b3384f0f358eb39266234cf9a81d9e28beb7c986efa15d77a518b2c"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page_link",
+      "id": "l_olu_0015",
+      "data": {
+       "created_by": "u_olu",
+       "page_id": "p_plan",
+       "token_hash": "abababababababababababababababababababababababababababababababab",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0016\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "1d5a84d231908f13dbb8cdae742bd558d4be48b66f357f35fc9066af2bd3e1db"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page_link",
+      "id": "l_olu_0015",
+      "data": {
+       "revoked_at": "2026-12-07T12:00:00.000Z"
+      },
+      "metadata": "{\"opId\":\"o_olu_0017\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "8b19fb22d9f9cc75b0438f208e78302cd168c286479020e0df01fbe0fe5f4df8"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "workspace",
+      "id": "w_studio",
+      "data": {
+       "links_enabled": 0
+      },
+      "metadata": "{\"opId\":\"o_olu_0018\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "50d15def73c3e229231d459cdef1155985716d0225fab1a5b782d179f10d85d6"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "workspace_member",
+      "id": "u_mel:w_studio",
+      "data": {
+       "role": "admin"
+      },
+      "metadata": "{\"opId\":\"o_olu_0019\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "34ca74fbfa0ac8eae6eca91da72b1ef537c4dec8d75d30991ff21553f16e8826"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "DELETE",
+      "table": "workspace_member",
+      "id": "u_ann:w_studio",
+      "data": {},
+      "metadata": "{\"opId\":\"o_olu_0020\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "6b6bf63567775b6e8e44fed1d730f0c8e96950f6ef814457e5cedc52c3f86a4e"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page",
+      "id": "p_olu_0021",
+      "data": {
+       "kind": "database",
+       "scope": "workspace",
+       "sort_key": "g",
+       "title": "",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0022\",\"createdAt\":1796644800000}"
+     },
+     {
+      "op": "PUT",
+      "table": "database_view",
+      "id": "v_olu_0023",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a0000",
+       "view": "{\"id\":\"v_olu_0023\",\"databaseId\":\"p_olu_0021\",\"name\":\"Table\",\"type\":\"table\",\"filters\":[],\"sorts\":[],\"hiddenPropertyIds\":[]}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0024\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "e83820623369d7d4543252ee3de974511b4d1831a63f011003d4056f715a9439",
+    "75cb2824e51083790491bc554ff86791235b96d29be1ac7f580d849a49e712ab"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "page",
+      "id": "p_olu_0025",
+      "data": {
+       "kind": "row",
+       "parent_id": "p_olu_0021",
+       "scope": "workspace",
+       "sort_key": "a0000",
+       "title": "",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0026\",\"createdAt\":1796644800000}"
+     },
+     {
+      "op": "PUT",
+      "table": "row_values",
+      "id": "p_olu_0025",
+      "data": {
+       "cells": "{}",
+       "database_id": "p_olu_0021",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0027\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "0ead509e0476d640081cc6ea4fc9890b6b512558ca264bc365ad40d2a6a453af",
+    "37a532c1d31e6118b5835c2730d92bab06dc04dfa36bf65f1456ba1be9d3a193"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0028xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a0000",
+       "property": "{\"id\":\"p_olu_0028xxxxxxxxxxxxxx\",\"name\":\"A text\",\"version\":0,\"deletedAt\":null,\"type\":\"text\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0029\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "017e06456258f152718a06371b2171083962aa6641e9b67eb23a327b1358ed50"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0030xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a0001",
+       "property": "{\"id\":\"p_olu_0030xxxxxxxxxxxxxx\",\"name\":\"A number\",\"version\":0,\"deletedAt\":null,\"type\":\"number\",\"format\":\"plain\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0031\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "e48421270b8a770cd57420f61fe6f03dfc3a391fcd6c4a6b7b3a3da3236f6d95"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0032xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a0002",
+       "property": "{\"id\":\"p_olu_0032xxxxxxxxxxxxxx\",\"name\":\"A select\",\"version\":0,\"deletedAt\":null,\"type\":\"select\",\"options\":[]}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0033\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "f473f82d4d3034567e9b0f6990980007211f1668403d5c6f4c946bed86cbef12"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0034xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a0003",
+       "property": "{\"id\":\"p_olu_0034xxxxxxxxxxxxxx\",\"name\":\"A multiSelect\",\"version\":0,\"deletedAt\":null,\"type\":\"multiSelect\",\"options\":[]}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0035\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "689e54a8efb674f600cd629a268d86e949ab4390fb671d3e4cc46d0d03b87f8e"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0036xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a0004",
+       "property": "{\"id\":\"p_olu_0036xxxxxxxxxxxxxx\",\"name\":\"A date\",\"version\":0,\"deletedAt\":null,\"type\":\"date\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0037\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "ed5852fae38e9ea23001c96784353e092ac04a834878ba7ff1c9d58d1683bbbe"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0038xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a0005",
+       "property": "{\"id\":\"p_olu_0038xxxxxxxxxxxxxx\",\"name\":\"A checkbox\",\"version\":0,\"deletedAt\":null,\"type\":\"checkbox\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0039\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "b101d42adc35be16acb6914df9b8c045fc1dce780a04cc629e5ebfae4314ef3b"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0040xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a0006",
+       "property": "{\"id\":\"p_olu_0040xxxxxxxxxxxxxx\",\"name\":\"A person\",\"version\":0,\"deletedAt\":null,\"type\":\"person\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0041\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "2775840993023cd636b2a30844b56d2312112f1d190a90844147f9cd1989a54a"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0042xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a0007",
+       "property": "{\"id\":\"p_olu_0042xxxxxxxxxxxxxx\",\"name\":\"A url\",\"version\":0,\"deletedAt\":null,\"type\":\"url\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0043\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "fdd1442243a50c3e9ccb081bb9ea52200388e87d1b522c84a4ad3bcfaabb05ef"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "row_values",
+      "id": "p_olu_0025",
+      "data": {
+       "cells": "{\"p_olu_0028xxxxxxxxxxxxxx\":\"Ærø 李\",\"p_olu_0030xxxxxxxxxxxxxx\":12.5,\"p_olu_0038xxxxxxxxxxxxxx\":true,\"p_olu_0040xxxxxxxxxxxxxx\":\"u_mel\"}",
+       "unconverted": "{}"
+      },
+      "metadata": "{\"opId\":\"o_olu_0044\",\"createdAt\":1796644800000,\"props\":[\"p_olu_0028xxxxxxxxxxxxxx\",\"p_olu_0030xxxxxxxxxxxxxx\",\"p_olu_0038xxxxxxxxxxxxxx\",\"p_olu_0040xxxxxxxxxxxxxx\"]}"
+     }
+    ]
+   },
+   "hashes": [
+    "150b1ecfe75c42bf5b89608a787806768d2ebe0074609b11293b43d3f616c650"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "row_values",
+      "id": "p_olu_0025",
+      "data": {
+       "cells": "{\"p_olu_0028xxxxxxxxxxxxxx\":\"Ærø 李\",\"p_olu_0038xxxxxxxxxxxxxx\":true,\"p_olu_0040xxxxxxxxxxxxxx\":\"u_mel\"}"
+      },
+      "metadata": "{\"opId\":\"o_olu_0045\",\"createdAt\":1796644800000,\"props\":[\"p_olu_0030xxxxxxxxxxxxxx\"]}"
+     }
+    ]
+   },
+   "hashes": [
+    "771adfa207ef0558e8dbdb0ce0c71fb7cc048ff147d134bbf9f7ccb4750335c9"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0046xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a0008",
+       "property": "{\"version\":0,\"deletedAt\":null,\"type\":\"relation\",\"id\":\"p_olu_0046xxxxxxxxxxxxxx\",\"name\":\"Tasks\",\"targetDatabaseId\":\"d_tasks\",\"backlinkPropertyId\":\"p_olu_0047xxxxxxxxxxxxxx\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0048\",\"createdAt\":1796644800000}"
+     },
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0047xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "d_tasks",
+       "position": "b",
+       "property": "{\"version\":0,\"deletedAt\":null,\"type\":\"relation\",\"id\":\"p_olu_0047xxxxxxxxxxxxxx\",\"name\":\"Company\",\"targetDatabaseId\":\"p_olu_0021\",\"backlinkPropertyId\":\"p_olu_0046xxxxxxxxxxxxxx\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0049\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "667a9c289a2bcf020eefb7521b848410ce44e13c95ebdd4d8496e64a7037447e",
+    "f1203af5c2e60bd3944041456bc6cceec829820ca08d4a942d24d8922f882129"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "relation_edge",
+      "id": "e_olu_0050",
+      "data": {
+       "database_id": "p_olu_0021",
+       "from_row": "p_olu_0025",
+       "property_id": "p_olu_0046xxxxxxxxxxxxxx",
+       "to_row": "r_first"
+      },
+      "metadata": "{\"opId\":\"o_olu_0051\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "4a0d98bdb0c00bd5959f8c9afbe2ce46d395bd16493cd5909e6a762683f89b9a"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0052xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a0009",
+       "property": "{\"id\":\"p_olu_0052xxxxxxxxxxxxxx\",\"name\":\"How many\",\"version\":0,\"deletedAt\":null,\"type\":\"rollup\",\"relationPropertyId\":\"p_olu_0046xxxxxxxxxxxxxx\",\"targetPropertyId\":\"p_status0000000000000000\",\"aggregate\":\"count\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0053\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "170d660767e53946cec593b747145d6dcc235635014e6a800ad1efc3ae5dbcbe"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_property",
+      "id": "p_olu_0054xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "position": "a000A",
+       "property": "{\"id\":\"p_olu_0054xxxxxxxxxxxxxx\",\"name\":\"Double\",\"version\":0,\"deletedAt\":null,\"type\":\"formula\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0055\",\"createdAt\":1796644800000}"
+     },
+     {
+      "op": "PUT",
+      "table": "formula_definition",
+      "id": "p_olu_0054xxxxxxxxxxxxxx",
+      "data": {
+       "database_id": "p_olu_0021",
+       "language_version": 1,
+       "rev": 0,
+       "source": ""
+      },
+      "metadata": "{\"opId\":\"o_olu_0056\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "3c69dd8fc944c8695a6c36548606cda86b1bb7bda78b5ceaef74cd20bf638a96",
+    "b8061bfcd75ef9903325ef64c5782013321d59723584887acbf22859ff5bc71e"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "formula_definition",
+      "id": "p_olu_0054xxxxxxxxxxxxxx",
+      "data": {
+       "source": "1 + 1"
+      },
+      "metadata": "{\"opId\":\"o_olu_0057\",\"createdAt\":1796644800000,\"baseRev\":0,\"afterOpId\":\"o_olu_0056\"}"
+     }
+    ]
+   },
+   "hashes": [
+    "4eac869ed5143212448e4790e8969b5453370ae7d1d34b2db0a338b89ca4d689"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "formula_definition",
+      "id": "p_olu_0054xxxxxxxxxxxxxx",
+      "data": {
+       "source": "2 + 2"
+      },
+      "metadata": "{\"opId\":\"o_olu_0058\",\"createdAt\":1796644800000,\"baseRev\":0,\"afterOpId\":\"o_olu_0057\"}"
+     }
+    ]
+   },
+   "hashes": [
+    "4fc43c045cd72f2fdb7a2ca98445577f5e86b2dfd28334dd1316b04d0a86c5ba"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_view",
+      "id": "v_olu_0059",
+      "data": {
+       "database_id": "d_tasks",
+       "position": "b",
+       "view": "{\"name\":\"Board\",\"type\":\"board\",\"filters\":[],\"sorts\":[],\"groupByPropertyId\":\"p_status0000000000000000\",\"hiddenPropertyIds\":[],\"id\":\"v_olu_0059\",\"databaseId\":\"d_tasks\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0060\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "a7fdb9f3decef04b86634d9fced1faea19542c7d18623bb86e56540d1d8c3844"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "database_view",
+      "id": "v_olu_0061",
+      "data": {
+       "database_id": "d_tasks",
+       "position": "c",
+       "view": "{\"name\":\"Spare\",\"type\":\"table\",\"filters\":[],\"sorts\":[],\"hiddenPropertyIds\":[],\"id\":\"v_olu_0061\",\"databaseId\":\"d_tasks\"}",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0062\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "80a45f8bd117306de1523e1101b30b6e03d54022cd4e471b069a2c2f5c0ff7df"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "DELETE",
+      "table": "database_view",
+      "id": "v_olu_0061",
+      "data": {},
+      "metadata": "{\"opId\":\"o_olu_0063\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "4624a1abbcef5d14eb8d3f185136f281a78fc87bc63e0a5765d898668c1c3358"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "database_view",
+      "id": "v_olu_0059",
+      "data": {
+       "view": "{\"id\":\"v_olu_0059\",\"databaseId\":\"d_tasks\",\"name\":\"Kanban\",\"type\":\"board\",\"filters\":[],\"sorts\":[],\"hiddenPropertyIds\":[],\"groupByPropertyId\":\"p_status0000000000000000\"}"
+      },
+      "metadata": "{\"opId\":\"o_olu_0064\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "03d58c6ad223dbc81fd8cdbd3194440458216eae0dcfb08584c9f2c7d39d1545"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "page",
+      "id": "r_first",
+      "data": {
+       "sort_key": "m"
+      },
+      "metadata": "{\"opId\":\"o_olu_0065\",\"createdAt\":1796644800000}"
+     },
+     {
+      "op": "PATCH",
+      "table": "row_values",
+      "id": "r_first",
+      "data": {
+       "cells": "{}"
+      },
+      "metadata": "{\"opId\":\"o_olu_0066\",\"createdAt\":1796644800000,\"props\":[\"p_status0000000000000000\"]}"
+     }
+    ]
+   },
+   "hashes": [
+    "938dbdd08183b01580230cef12fa35dfebf85003e6c56ab93fa6928a77676891",
+    "fae0cbf1521549de86028890a6fe21545d8f454297f37877bce2fb1f291ed78c"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "comment_thread",
+      "id": "t_olu_0067",
+      "data": {
+       "block_id": "b_9",
+       "created_at": "2026-12-07T12:00:00.000Z",
+       "created_by": "u_olu",
+       "page_id": "p_shared",
+       "quote": "Budget",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0068\",\"createdAt\":1796644800000}"
+     },
+     {
+      "op": "PUT",
+      "table": "comment",
+      "id": "c_olu_0069",
+      "data": {
+       "author_id": "u_olu",
+       "body": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Is this final?\"}]}]}",
+       "created_at": "2026-12-07T12:00:00.000Z",
+       "page_id": "p_shared",
+       "thread_id": "t_olu_0067",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0070\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "87664e2b74c659a5b63fd0e8040e669fe87b984b31084ca6614c89e54c64a6ff",
+    "faeda3bc752025d09bb8e4b56bf48bf1e259a4e498798db42789ff20e074f125"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "comment",
+      "id": "c_olu_0071",
+      "data": {
+       "author_id": "u_olu",
+       "body": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"On Friday\"}]}]}",
+       "created_at": "2026-12-07T12:00:00.000Z",
+       "page_id": "p_plan",
+       "thread_id": "t_first",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0072\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "5ff7a1a37183c6c71c7be010dab1c225f030d0c56e2418d58ee377fd49939aa5"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "comment",
+      "id": "c_olu_0071",
+      "data": {
+       "body": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"On Monday\"}]}]}",
+       "edited_at": "2026-12-07T12:00:00.000Z"
+      },
+      "metadata": "{\"opId\":\"o_olu_0073\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "5615adfe218e4b48f6b4da2608bb1b9a81fab94e0a8983ca206bfd852ebeddf8"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "comment_thread",
+      "id": "t_olu_0067",
+      "data": {
+       "resolved_at": "2026-12-07T12:00:00.000Z"
+      },
+      "metadata": "{\"opId\":\"o_olu_0074\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "b185b48ea576b7881103d3e71684770054c03ab02dcda160c9f081f105ffa34e"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "comment_thread",
+      "id": "t_olu_0067",
+      "data": {
+       "resolved_at": null
+      },
+      "metadata": "{\"opId\":\"o_olu_0075\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "571ee899a480c1987c72af7836c9cd0a5e8bb338dc132e5d267a6bb7a235dd56"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "comment",
+      "id": "c_olu_0076",
+      "data": {
+       "author_id": "u_olu",
+       "body": "{\"type\":\"doc\",\"content\":[{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Oops\"}]}]}",
+       "created_at": "2026-12-07T12:00:00.000Z",
+       "page_id": "p_plan",
+       "thread_id": "t_first",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0077\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "0e562dee6fe27b35f4799b8bcb2ca15bcbbcf7adb0eaf70e64c1ace9b6e0a5f9"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "DELETE",
+      "table": "comment",
+      "id": "c_olu_0076",
+      "data": {},
+      "metadata": "{\"opId\":\"o_olu_0078\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "23c3c2fadde0b6b3cdae4a1f929d91c43db5ae906878eef016075446a8832c54"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "notification",
+      "id": "n_first",
+      "data": {
+       "read_at": "2026-12-07T12:00:00.000Z"
+      },
+      "metadata": "{\"opId\":\"o_olu_0079\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "fe463a8e64c16854519b6b5551bc2d4217e07e63112ce8bea5fd740680f7ea74"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "notification_setting",
+      "id": "u_olu:w_studio",
+      "data": {
+       "email": 0,
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0080\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "572e2259efd3524c6c7f0766afece1f90dd0b66a60f28ce01d6a20e3de15a83c"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "notification_setting",
+      "id": "u_olu:w_studio",
+      "data": {
+       "slack": 0
+      },
+      "metadata": "{\"opId\":\"o_olu_0081\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "4d52109bb0943801b021328df92ac4717c10762152615a02aac7877640abe4f9"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "favorite",
+      "id": "u_olu:p_plan",
+      "data": {
+       "page_id": "p_plan",
+       "sort_key": "a0000",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0082\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "f4cc93f5ef0e8aee791ed7282cb99ea8c89368aa846894c0b6809d204914c018"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "favorite",
+      "id": "u_olu:p_shared",
+      "data": {
+       "page_id": "p_shared",
+       "sort_key": "a0001",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0083\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "940f194a073cdd0633803cc94005199b08c7637771d33c804f77b7001f2c4a30"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "favorite",
+      "id": "u_olu:p_olu_0001",
+      "data": {
+       "page_id": "p_olu_0001",
+       "sort_key": "a0002",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_olu_0084\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "72f809a3944e3c16c5f4552c0c200ab174ed2c0f050d4225727e82c76a5376d3"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "favorite",
+      "id": "u_olu:p_olu_0001",
+      "data": {
+       "sort_key": "a0000V"
+      },
+      "metadata": "{\"opId\":\"o_olu_0085\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "17bdde227dafcf94a3143523feea5c566bf49ea0ad6bf5cc4a2cccd36bb99226"
+   ]
+  },
+  {
+   "by": "u_olu",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_olu_m5",
+    "ops": [
+     {
+      "op": "DELETE",
+      "table": "favorite",
+      "id": "u_olu:p_plan",
+      "data": {},
+      "metadata": "{\"opId\":\"o_olu_0086\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "6dc8b23efa86bb42c2efe221b3e6cd72d32b209e86c78668a1b3ea7f7911f84c"
+   ]
+  },
+  {
+   "by": "u_gus",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_gus_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "guest_page",
+      "id": "u_gus:p_shared",
+      "data": {
+       "title": "Shared by Gus"
+      },
+      "metadata": "{\"opId\":\"o_gus_0001\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "49a11b0359ddec62ca224fd6bb31a7a50cae4c9175146dade14b1dded81acacb"
+   ]
+  },
+  {
+   "by": "u_gus",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_gus_m5",
+    "ops": [
+     {
+      "op": "PUT",
+      "table": "guest_page",
+      "id": "u_gus:p_gus_0002",
+      "data": {
+       "level": "edit",
+       "page_id": "p_gus_0002",
+       "parent_id": "p_shared",
+       "sort_key": "a0000",
+       "title": "",
+       "user_id": "u_gus",
+       "workspace_id": "w_studio"
+      },
+      "metadata": "{\"opId\":\"o_gus_0003\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "da143c57dcda9c787f0ebc9276725dfe20539bb17a007b4dca1278f55d27be60"
+   ]
+  },
+  {
+   "by": "u_gus",
+   "headers": {
+    "content-type": "application/json"
+   },
+   "body": {
+    "installId": "d_gus_m5",
+    "ops": [
+     {
+      "op": "PATCH",
+      "table": "guest_page",
+      "id": "u_gus:p_gus_0002",
+      "data": {
+       "title": "Under it"
+      },
+      "metadata": "{\"opId\":\"o_gus_0004\",\"createdAt\":1796644800000}"
+     }
+    ]
+   },
+   "hashes": [
+    "8a2334449cf4d28e654cad8c53510f62c482edaeeb6b6f7359f5f4ead2ae9b16"
+   ]
+  }
+ ]
+}

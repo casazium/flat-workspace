@@ -1,3 +1,4 @@
+import { deleteIndexedDb } from "./delete-database.ts";
 import { BODY, schema, yDocToDoc } from "@workspace/editor";
 import { DOMSerializer } from "prosemirror-model";
 import { IndexeddbPersistence } from "y-indexeddb";
@@ -65,14 +66,6 @@ const DAY_MS = 86_400_000;
 
 export const LOAD_TIMEOUT_MS = 3_000;
 
-/** Deletes one database and waits until it is gone (or can't be deleted). */
-function deleteDatabase(idb: IDBFactory, name: string): Promise<void> {
-  return new Promise<void>((resolve) => {
-    const request = idb.deleteDatabase(name);
-    request.onsuccess = request.onerror = request.onblocked = () => resolve();
-  });
-}
-
 type Persistence = { whenSynced: Promise<unknown>; destroy: () => Promise<unknown> };
 export type LocalOptions = { timeoutMs?: number; create?: (name: string, doc: Y.Doc) => Persistence };
 
@@ -97,7 +90,7 @@ export function makeOpenLocal({ timeoutMs = LOAD_TIMEOUT_MS, create = (name, doc
       // y-indexeddb's clearData doesn't wait for the deletion, so close the copy and delete it here.
       clear: async () => {
         await persistence.destroy();
-        await deleteDatabase(indexedDB, name);
+        await deleteIndexedDb(indexedDB, name);
       },
       destroy: async () => void (await persistence.destroy()),
     };
@@ -110,7 +103,7 @@ export const openIndexedDb: OpenLocal = makeOpenLocal();
 export async function purgeLocal(match: (name: string) => boolean, idb: IDBFactory | undefined = globalThis.indexedDB): Promise<string[]> {
   if (idb === undefined || typeof idb.databases !== "function") return [];
   const names = (await idb.databases()).map((d) => d.name).filter((n): n is string => typeof n === "string" && n.startsWith(LOCAL_PREFIX) && match(n));
-  await Promise.all(names.map((n) => deleteDatabase(idb, n)));
+  await Promise.all(names.map((n) => deleteIndexedDb(idb, n)));
   return names;
 }
 

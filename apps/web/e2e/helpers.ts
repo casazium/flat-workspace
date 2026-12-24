@@ -241,6 +241,31 @@ export async function type(page: Page, text: string): Promise<void> {
 }
 
 /**
+ * Puts the caret right after `words`, which start a paragraph, by a click there. Not with Home and the arrows: Home only
+ * scrolls in WebKit on a Mac, and a key within 20 ms of the click that focuses the editor can be undone by its
+ * check on the caret, so what's typed next would land elsewhere. The caret is looked at once that check is over.
+ */
+export async function caretAfter(page: Page, words: string): Promise<void> {
+  const paragraph = editor(page).locator("p").filter({ hasText: new RegExp(`^${words}`) });
+  await expect(async () => {
+    const position = await paragraph.evaluate((p, length) => {
+      const range = document.createRange();
+      range.setStart(p.firstChild!, 0);
+      range.setEnd(p.firstChild!, length);
+      const [box, own] = [range.getBoundingClientRect(), p.getBoundingClientRect()];
+      return { x: box.right - own.left, y: box.top + box.height / 2 - own.top };
+    }, words.length);
+    await paragraph.click({ position });
+    await page.waitForTimeout(100);
+    const before = await paragraph.evaluate((p) => {
+      const at = getSelection();
+      return at !== null && at.isCollapsed && at.anchorNode === p.firstChild ? p.textContent!.slice(0, at.anchorOffset) : null;
+    });
+    expect(before).toBe(words);
+  }).toPass({ timeout: 15_000 });
+}
+
+/**
  * A switch for one browser's network that also cuts its sync socket: Playwright's offline mode blocks new requests but
  * leaves an open WebSocket working. Install before the page loads (signIn's `before`), or load it again after: the
  * app opens one sync socket per tab as it loads, and a socket opened before the switch can't be cut. Requests made

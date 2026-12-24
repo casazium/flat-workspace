@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { closeContexts, editor, newWorkspace, openScreen, openSettings, openSidebar, saved, signIn, type } from "./helpers.ts";
+import { caretAfter, closeContexts, editor, newWorkspace, openScreen, openSettings, openSidebar, saved, signIn, type } from "./helpers.ts";
 import { inviteFrom, query, titledPage } from "./sharing.ts";
 
 /**
@@ -122,9 +122,7 @@ test.describe("edge cases", () => {
     await openPlan(owner.page, "slow words here");
     await ask(owner.page, "slow words here", "Improve writing");
     // Mel edits the selected words while the answer is being written: " old" after "slow".
-    await editor(mel.page).locator("p", { hasText: "slow words here" }).click();
-    await editor(mel.page).press("Home");
-    for (let i = 0; i < 4; i++) await editor(mel.page).press("ArrowRight");
+    await caretAfter(mel.page, "slow");
     await type(mel.page, " old");
     await expect(editor(owner.page)).toContainText("slow old words", { timeout: 30_000 });
     await panel(owner.page).getByRole("button", { name: "Accept" }).click({ timeout: 30_000 });

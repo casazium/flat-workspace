@@ -239,10 +239,24 @@ describe("edge cases", () => {
     const world = open(memoryLocal());
     await screen.findByText("Alpha");
     const signedIn = (newValue: string | null) => act(async () => void dispatchEvent(new StorageEvent("storage", { key: SNAPSHOT_KEY, newValue })));
-    for (const same of [null, "not json", '{"user":{"id":"u_1","name":"Ada again"}}']) await signedIn(same);
+    for (const same of ["not json", '{"user":{"id":"u_1","name":"Ada again"}}']) await signedIn(same);
     expect(world.state.reloads).toBe(0);
     await signedIn('{"user":{"id":"u_2","name":"Grace"}}');
     expect(world.state.reloads).toBe(1);
+  });
+
+  it("loads again when another tab signs out online, which leaves nobody noted as signed in (decision 0136)", async () => {
+    const world = open(memoryLocal());
+    await screen.findByText("Alpha");
+    await act(async () => void dispatchEvent(new StorageEvent("storage", { key: SNAPSHOT_KEY, newValue: null })));
+    expect(world.state.reloads).toBe(1);
+  });
+
+  it("doesn't load again when another tab signs out while this one shows nobody's workspace", async () => {
+    const world = open(memoryLocal(), { account: null });
+    await screen.findByRole("heading", { name: "Sign in" });
+    await act(async () => void dispatchEvent(new StorageEvent("storage", { key: SNAPSHOT_KEY, newValue: null })));
+    expect(world.state.reloads).toBe(0);
   });
 
   it("when its session ends because someone else signed in, loads again and leaves theirs alone", async () => {
@@ -450,5 +464,45 @@ describe("edge cases", () => {
     await screen.findByRole("heading", { name: "Sign in" });
     expect(noted(local)).toEqual([]);
     expect(world.rows.swept.at(-1)).toBeNull();
+  });
+
+  it("finishes signing out, unsaved text and all, when another tab notices the session's end first (decision 0136)", async () => {
+    const local = device(mine("p_a"));
+    local.markUnsent(mine("p_a"), true);
+    const world = open(local);
+    await screen.findByText("Alpha");
+    let cleared!: () => void;
+    const rows = world.rows.made[0]!.rows;
+    const clear = rows.clear;
+    rows.clear = () => new Promise<void>((r) => (cleared = r)).then(clear);
+    signOut();
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out anyway" }));
+    await waitFor(() => expect(cleared).toBeTypeOf("function"));
+    local.forget();
+    await act(async () => void dispatchEvent(new StorageEvent("storage", { key: SNAPSHOT_KEY, newValue: null })));
+    expect(world.state.reloads).toBe(0);
+    await act(async () => cleared());
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect([left(local), [...local.unsentCopies()], local.discards()]).toEqual([[], [], []]);
+  });
+
+  it("loads again as before once a sign-out the server refused is over", async () => {
+    const world = open(memoryLocal());
+    await screen.findByText("Alpha");
+    world.api.signOut = async () => Promise.reject(new ApiError(500, "not now"));
+    signOut();
+    await screen.findByText(/not now/);
+    await act(async () => void dispatchEvent(new StorageEvent("storage", { key: SNAPSHOT_KEY, newValue: null })));
+    expect(world.state.reloads).toBe(1);
+  });
+
+  it("leaves another tab's note of a chosen sign-out alone when it finds the session ended", async () => {
+    const local = memoryLocal();
+    const world = open(local);
+    await screen.findByText("Alpha");
+    local.markDiscard("u_1", true);
+    await act(async () => world.rows.made[0]!.signOut());
+    await screen.findByRole("heading", { name: "Sign in" });
+    expect(local.discards()).toEqual(["u_1"]);
   });
 });
