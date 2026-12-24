@@ -1,13 +1,13 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { pickNow, settingsLink, settingsListed, workspacesListed } from "../ui/testing.ts";
 import type { FakeRows } from "../rows/testing.ts";
 import type { Unsaved } from "../rows/writes.ts";
 import { ApiError, type Account, type PlanView } from "./api.ts";
 import { ACCOUNT, BILLING_OFF, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { MEMBERS_PATH, PLAN_PATH, SETTINGS_PATH } from "./settings.ts";
-import { Workspace } from "./Workspace.tsx";
+import { MEMBERS_WAIT_MS, Workspace } from "./Workspace.tsx";
 
 /**
  * The members screen in the workspace (M2 PR 11a): who sees it, role changes and removals written on the device and
@@ -277,5 +277,177 @@ describe("edge cases", () => {
     api.createInvite = async () => Promise.reject(new ApiError(0, "can't reach the server"));
     fireEvent.click(await screen.findByRole("button", { name: "Make an invite link" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Making an invite link needs a connection. Try again once you're online.");
+  });
+});
+
+describe("edge cases: the buttons wait for what comes above them", () => {
+  const buttons = () => [screen.queryByRole("button", { name: "Make an invite link" }), screen.queryByRole("button", { name: "Connect Slack" })].map((b) => b !== null);
+  /** The members screen of a server with Slack, its plan's answers held until each is let go. */
+  function held({ synced = true, members = true } = {}) {
+    const asked: Array<{ resolve: (view: PlanView) => void; reject: (e: Error) => void }> = [];
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })], as("owner"), { synced });
+    // Without them, the device's first sync hasn't brought the membership yet.
+    const made = rows.open;
+    if (!members)
+      rows.open = (...args) => {
+        const opened = made(...args);
+        rows.latest().remove("workspace_member", "m_w_1_u_1");
+        return opened;
+      };
+    const plan = api.plan;
+    api.plan = () => new Promise((resolve, reject) => asked.push({ resolve, reject }));
+    let slackAsked = 0;
+    api.slack = async () => (slackAsked++, { available: true, connection: null });
+    const answer = async (nth = asked.length - 1) => {
+      const free = { ...(await plan()), name: "Free", limits: { memberCap: 3, fairUseMembers: null, storageBytes: 2 * 1024 ** 3, historyDays: 7, managedAi: false } };
+      await act(async () => asked[nth]!.resolve(free));
+    };
+    const fail = (nth = asked.length - 1) => act(async () => asked[nth]!.reject(new ApiError(0, "offline")));
+    const view = (path: string) => <Workspace api={api} connect={fakeConnector().connect} rows={rows} path={path} navigate={() => {}} />;
+    const open = () => {
+      const rendered = render(view(MEMBERS_PATH));
+      return { go: (path: string) => rendered.rerender(view(path)) };
+    };
+    return { rows, asked, open, answer, fail, slackAsked: () => slackAsked };
+  }
+
+  it("shows the members but no button below them until the plan has answered, then every button at once", async () => {
+    const s = held();
+    s.open();
+    await waitFor(() => expect(names()).toEqual(["Ada (you)"]));
+    expect(buttons()).toEqual([false, false]);
+    expect(s.slackAsked()).toBe(0);
+    await s.answer();
+    expect(screen.getByText("Free: 2 member seats left. Guests take no seat.")).toBeTruthy();
+    await waitFor(() => expect(buttons()).toEqual([true, true]));
+  });
+
+  it("shows the buttons without the seats when the plan can't be read, so inviting never depends on it", async () => {
+    const s = held();
+    s.open();
+    await waitFor(() => expect(names()).toEqual(["Ada (you)"]));
+    expect(buttons()).toEqual([false, false]);
+    await s.fail();
+    await waitFor(() => expect(buttons()).toEqual([true, true]));
+    expect(screen.queryByText(/seat/)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("waits for the members too, when the plan answers before a new device has them", async () => {
+    const s = held({ synced: false, members: false });
+    s.open();
+    await screen.findByRole("heading", { name: "Members of Studio" });
+    await s.answer();
+    expect(names()).toEqual([]);
+    expect(buttons()).toEqual([false, false]);
+    await setOwnRole(s.rows.latest(), "owner");
+    await waitFor(() => expect(names()).toEqual(["Ada (you)"]));
+    await waitFor(() => expect(buttons()).toEqual([true, true]));
+  });
+
+  it("waits again each time the screen opens, and not for an answer or a failure left over from before", async () => {
+    const s = held();
+    const { go } = s.open();
+    await waitFor(() => expect(names()).toEqual(["Ada (you)"]));
+    await s.answer();
+    await waitFor(() => expect(buttons()).toEqual([true, true]));
+    // Away and back: the plan may have changed, so it's asked for again.
+    for (const late of ["fail", "answer"] as const) {
+      go(SETTINGS_PATH);
+      go(MEMBERS_PATH);
+      const before = s.asked.length - 1;
+      expect(buttons()).toEqual([false, false]);
+      go(SETTINGS_PATH);
+      go(MEMBERS_PATH);
+      expect(s.asked).toHaveLength(before + 2);
+      await s[late](before);
+      expect(buttons()).toEqual([false, false]);
+      await s.answer();
+      await waitFor(() => expect(buttons()).toEqual([true, true]));
+    }
+  });
+
+  it("stops waiting after a while for a plan that never answers, and leaves out one that answers after that", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const s = held();
+      s.open();
+      await waitFor(() => expect(names()).toEqual(["Ada (you)"]));
+      await act(() => vi.advanceTimersByTimeAsync(MEMBERS_WAIT_MS / 2));
+      expect(buttons()).toEqual([false, false]);
+      await act(() => vi.advanceTimersByTimeAsync(MEMBERS_WAIT_MS / 2 + 100));
+      expect(buttons()).toEqual([true, true]);
+      await s.answer();
+      expect(screen.queryByText(/seat/)).toBeNull();
+      expect(buttons()).toEqual([true, true]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops waiting for members that never come, as when the sync can't be reached, so inviting still works", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const s = held({ synced: false, members: false });
+      s.open();
+      await screen.findByRole("heading", { name: "Members of Studio" });
+      await s.answer();
+      expect(buttons()).toEqual([false, false]);
+      await act(() => vi.advanceTimersByTimeAsync(MEMBERS_WAIT_MS + 100));
+      expect(names()).toEqual([]);
+      expect(buttons()).toEqual([true, true]);
+      expect(screen.queryByText(/seat/)).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Make an invite link" }));
+      expect(await screen.findByLabelText("Invite link")).toBeTruthy();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("takes an answer that isn't a plan, as a proxy's page is, for none", async () => {
+    const s = held();
+    s.open();
+    await waitFor(() => expect(names()).toEqual(["Ada (you)"]));
+    await act(async () => s.asked.at(-1)!.resolve(null as unknown as PlanView));
+    await waitFor(() => expect(buttons()).toEqual([true, true]));
+    expect(screen.queryByText(/seat/)).toBeNull();
+  });
+
+  it("keeps the buttons where they are when an owner is made an admin, and asks for the plan no more", async () => {
+    const s = held();
+    s.open();
+    await waitFor(() => expect(names()).toEqual(["Ada (you)"]));
+    await s.answer();
+    await waitFor(() => expect(buttons()).toEqual([true, true]));
+    const slack = screen.getByRole("button", { name: "Connect Slack" });
+    const asked = s.asked.length;
+    await setOwnRole(s.rows.latest(), "admin");
+    await waitFor(() => expect([...(screen.getByLabelText("Invite as") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["admin", "member", "guest"]));
+    expect(screen.getByRole("button", { name: "Connect Slack" })).toBe(slack);
+    expect(s.asked).toHaveLength(asked);
+  });
+
+  it("waits its full time on every visit, whether the last one waited it out or was cut short", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const s = held();
+      const { go } = s.open();
+      await waitFor(() => expect(names()).toEqual(["Ada (you)"]));
+      await act(() => vi.advanceTimersByTimeAsync(MEMBERS_WAIT_MS + 100));
+      expect(buttons()).toEqual([true, true]);
+      go(SETTINGS_PATH);
+      go(MEMBERS_PATH);
+      expect(buttons()).toEqual([false, false]);
+      // Left two thirds of the way through: that visit's timer would end this one's wait early.
+      await act(() => vi.advanceTimersByTimeAsync((MEMBERS_WAIT_MS * 2) / 3));
+      go(SETTINGS_PATH);
+      go(MEMBERS_PATH);
+      await act(() => vi.advanceTimersByTimeAsync((MEMBERS_WAIT_MS * 2) / 3));
+      expect(buttons()).toEqual([false, false]);
+      await act(() => vi.advanceTimersByTimeAsync(MEMBERS_WAIT_MS / 2));
+      expect(buttons()).toEqual([true, true]);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

@@ -25,6 +25,11 @@ export type MembersProps = {
   copy?: (text: string) => Promise<void>;
   /** The plan's name and member cap (M7 PR 1), for the seats left; absent until it's known, and offline. */
   seats?: { plan: string; cap: number | null };
+  /**
+   * Whether the members or the seats left are still on their way. Inviting waits for them, since either arriving would
+   * move its button, and a press that began on it would end elsewhere and do nothing.
+   */
+  waiting?: boolean;
 };
 
 /** How many members may still join, counted from the members here; null without a cap. Guests take no seat. */
@@ -49,7 +54,7 @@ export const personName = (m: Pick<MemberRow, "name">): string => (m.name.trim()
 /** The page a link is to, as the confirmation names it. */
 const linkedPage = (l: WorkspaceLinkRow) => (l.title === null ? "a page no longer here" : `“${l.title.trim() === "" ? "Untitled" : l.title}”`);
 
-export function Members({ workspaceName, members, me, onSetRole, onRemove, createInvite, copy, links = [], seats }: MembersProps) {
+export function Members({ workspaceName, members, me, onSetRole, onRemove, createInvite, copy, links = [], seats, waiting = false }: MembersProps) {
   // The change being confirmed: a removal (role null), or a change to guest of someone with live links.
   const [pending, setPending] = useState<{ member: MemberRow; role: Role | null } | null>(null);
   // The links of theirs kept working, by id.
@@ -155,56 +160,60 @@ export function Members({ workspaceName, members, me, onSetRole, onRemove, creat
           onCancel={() => setPending(null)}
         />
       )}
-      <h2>Invite someone</h2>
-      {/* Once a plan with a cap is known, one live element for both texts, so taking the last seat is announced. Nothing before the members arrive: one's own row is always among them. */}
-      {seats === undefined || seats.cap === null ? null : (
-        <p className="hint" role="status">
-          {members.length === 0
-            ? null
-            : seatsLeft(members, seats.cap) === 0
-              ? `${seats.plan} has no member seats left, so someone who takes a link as a member, admin or owner can't join until a seat is free. Guests take no seat.`
-              : `${seats.plan}: ${seatsLeft(members, seats.cap)} member ${seatsLeft(members, seats.cap) === 1 ? "seat" : "seats"} left. Guests take no seat.`}
-        </p>
-      )}
-      <div className="invite">
-        <label>
-          Invite as{" "}
-          <select
-            value={inviteRole}
-            onChange={(e) => {
-              setInviteRole(e.target.value as Role);
-              setInvite(null);
-            }}
-          >
-            {rolesFor(me.role).map((r) => (
-              <option key={r} value={r}>
-                {ROLE_NAMES[r]}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button type="button" className="primary" onClick={() => void makeInvite()} disabled={inviting}>
-          Make an invite link
-        </button>
-      </div>
-      {invite === null ? null : (
-        <div className="invite-link">
-          <input readOnly aria-label="Invite link" value={invite.link} onFocus={(e) => e.target.select()} />
-          {copy === undefined ? null : (
-            <button type="button" onClick={() => void copyLink(copy, invite.link)}>
-              {copied ? "Copied" : "Copy"}
-            </button>
+      {waiting ? null : (
+        <>
+          <h2>Invite someone</h2>
+          {/* Once a plan with a cap is known, one live element for both texts, so taking the last seat is announced. Nothing before the members arrive: one's own row is always among them. */}
+          {seats === undefined || seats.cap === null ? null : (
+            <p className="hint" role="status">
+              {members.length === 0
+                ? null
+                : seatsLeft(members, seats.cap) === 0
+                  ? `${seats.plan} has no member seats left, so someone who takes a link as a member, admin or owner can't join until a seat is free. Guests take no seat.`
+                  : `${seats.plan}: ${seatsLeft(members, seats.cap)} member ${seatsLeft(members, seats.cap) === 1 ? "seat" : "seats"} left. Guests take no seat.`}
+            </p>
           )}
-          <p className="hint">
-            Lets one person join as {ROLE_NAMES[invite.invite.role].toLowerCase()}, until {new Date(invite.invite.expiresAt).toLocaleDateString(undefined, { dateStyle: "medium" })}.
-            Send it to them only.
-          </p>
-        </div>
-      )}
-      {problem === null ? null : (
-        <p className="problem" role="alert">
-          {problem}
-        </p>
+          <div className="invite">
+            <label>
+              Invite as{" "}
+              <select
+                value={inviteRole}
+                onChange={(e) => {
+                  setInviteRole(e.target.value as Role);
+                  setInvite(null);
+                }}
+              >
+                {rolesFor(me.role).map((r) => (
+                  <option key={r} value={r}>
+                    {ROLE_NAMES[r]}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="button" className="primary" onClick={() => void makeInvite()} disabled={inviting}>
+              Make an invite link
+            </button>
+          </div>
+          {invite === null ? null : (
+            <div className="invite-link">
+              <input readOnly aria-label="Invite link" value={invite.link} onFocus={(e) => e.target.select()} />
+              {copy === undefined ? null : (
+                <button type="button" onClick={() => void copyLink(copy, invite.link)}>
+                  {copied ? "Copied" : "Copy"}
+                </button>
+              )}
+              <p className="hint">
+                Lets one person join as {ROLE_NAMES[invite.invite.role].toLowerCase()}, until {new Date(invite.invite.expiresAt).toLocaleDateString(undefined, { dateStyle: "medium" })}.
+                Send it to them only.
+              </p>
+            </div>
+          )}
+          {problem === null ? null : (
+            <p className="problem" role="alert">
+              {problem}
+            </p>
+          )}
+        </>
       )}
     </section>
   );
