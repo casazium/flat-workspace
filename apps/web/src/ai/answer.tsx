@@ -1,0 +1,136 @@
+import type { ReactNode } from "react";
+
+/**
+ * A chat answer's words as the panel shows them (decision 0144). The model works with ids and may write them, and may
+ * mark a name bold though it is asked not to. Pages are shown by title, as links in the app; a proposal's id, which
+ * means nothing to a person, is left out; and bold is bold. Everything else stays as written, as text: no Markdown is
+ * rendered, so nothing in an answer becomes an image, a link to elsewhere or a script (decision 0082).
+ */
+export type AnswerView = {
+  /** A page's title now; undefined for one the app doesn't know. */
+  titleOf: (pageId: string) => string | undefined;
+  pageHref: (pageId: string) => string;
+  open: (pageId: string) => void;
+  /** Whether more words may come: an id or a mark cut short at the end waits for the rest. */
+  writing?: boolean;
+};
+
+const PROPOSAL = "pr_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\\w-])";
+/** What may stand before an id in its brackets: "(page ID: p_…)". */
+const LABEL = String.raw`(?:(?:page|row|database|proposal)[ \t]+)?(?:id\b:?[ \t]*)?`;
+/** In order: a block of code, a page link, bold, code, an id in brackets, a proposal's id, a page's id. */
+const PART = new RegExp(
+  [
+    "```[^]*?(?:```|$)",
+    String.raw`\[([^\]\n]{1,500})\]\((?:fw-page:([\w-]{1,64})|(p_[\w-]{1,64}))\)`,
+    String.raw`\*\*(?=[^\s*])([^\n]{0,1000}?[^\s*])\*\*(?!\*)`,
+    "`(?!(?:pr?_|fw-page:)[\\w-]+`)[^`\\n]+`",
+    String.raw`[ \t]?[(（]${LABEL}${"`?"}(?:fw-page:)?(${PROPOSAL}|p_[\w-]{1,64})${"`?"}[)）]`,
+    String.raw`${"`?"}(${PROPOSAL})${"`?"}`,
+    String.raw`${"`?"}(?:fw-page:)?(p_[\w-]{1,64})${"`?"}`,
+  ].join("|"),
+  "gi",
+);
+/** Whether an id the app doesn't know is one it made, and not a name in someone's code. */
+const isMade = (id: string) => /^p_[\w-]{16,}$/.test(id) && /[A-Z0-9]/.test(id);
+/** What an id isn't part of: a word, a path or an address goes on. */
+const JOINED = /[\w/\\=#?&.@%-]/;
+
+/** Whether two stars at `at` can start bold: not in a sum, a path, or a pattern for files, as `**` + `/*.ts` is. */
+const startsBold = (text: string, at: number) => !/[\w/\\*)\]`.=]/.test(text[at - 1] ?? " ") && !/^(?:[\s/\\*]|\.[a-z])/.test(text.slice(at + 2, at + 4));
+
+/** The words without an id, a link or a mark that is still being written at their end. */
+function settled(text: string): string {
+  const at = Math.max(0, text.length - 700);
+  const tail = text
+    .slice(at)
+    .replace(/\[[^\]\n]{1,500}\](?:\((?:[fp][\w:-]*)?)?$/, "")
+    .replace(UNFINISHED, "$1")
+    .replace(/\*+$/, (marks, i: number, all: string) => (/\S/.test(all[i - 1] ?? " ") ? marks : ""))
+    .replace(/([^*])\*$/, "$1");
+  const whole = text.slice(0, at) + tail;
+  // Bold from its first mark, not only once the last one comes.
+  const from = whole.lastIndexOf("\n") + 1;
+  const line = whole.slice(from).replace(/`[^`]*`/g, (code) => " ".repeat(code.length));
+  const open = line.lastIndexOf("**");
+  return line.split("**").length % 2 === 0 && open + 2 < line.length && startsBold(whole, from + open) ? `${whole.trimEnd()}**` : whole;
+}
+const UNFINISHED = new RegExp(String.raw`(^|[\s"“'*:(（])(?:[ \t]*[(（]${LABEL})?${"`?"}(?:fw-[page]{0,4}|fw-page:(?:p[\w-]*)?|pr?_[\w-]*)${"`?"}$`, "i");
+
+export function answerText(text: string, view: AnswerView): ReactNode[] {
+  return parts(view.writing === true ? settled(text) : text, view);
+}
+
+/** To compare a title by: models write curly quotes for straight ones, and marks around it. */
+const sayable = (words: string) => words.replace(/[‘’]/g, "'").replace(/[\s*"'`”]+$/, "").toLowerCase();
+/** Whether `title` stands at the end of `before`, as a name of its own and not the end of a longer word. */
+function says(before: string, title: string): boolean {
+  const [words, name] = [sayable(before), sayable(title)];
+  return words.endsWith(name) && !/[\p{L}\p{N}]$/u.test(words.slice(0, words.length - name.length));
+}
+
+function parts(text: string, view: AnswerView): ReactNode[] {
+  const out: ReactNode[] = [];
+  const link = (at: number, pageId: string, label: string) => (
+    <a
+      key={at}
+      href={view.pageHref(pageId)}
+      onClick={(e) => {
+        e.preventDefault();
+        view.open(pageId);
+      }}
+    >
+      {label}
+    </a>
+  );
+  const named = (pageId: string) => {
+    const title = view.titleOf(pageId);
+    return title === undefined ? undefined : title.trim() || "Untitled";
+  };
+  const re = new RegExp(PART);
+  let last = 0;
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
+    const [whole, label, marked, plain, strong, bracketed, proposal, bare] = m;
+    const at = m.index;
+    const joined = JOINED.test(text[at - 1] ?? " ");
+    const linked = marked ?? plain;
+    let shown: ReactNode[] | null = null;
+    let from = at;
+    if (linked !== undefined) {
+      const words = label!.replaceAll("**", "");
+      if (marked !== undefined || named(linked) !== undefined || isMade(linked)) shown = [link(at, linked, /^`?p_[\w-]+`?$/.test(words) ? (named(linked) ?? "page") : words)];
+    } else if (strong !== undefined) {
+      if (startsBold(text, at) && !/[\w*/]/.test(text[at + whole.length] ?? " ")) shown = [<strong key={at}>{parts(strong, view)}</strong>];
+    } else if (proposal !== undefined) {
+      // Bare, it may be all a sentence says: "I made pr_…".
+      if (!joined) shown = ["the proposal"];
+      // "The proposal pr_… waits": said already, so the space before the id goes with it.
+      const said = /\bproposal[ \t]$/i.test(text.slice(Math.max(last, at - 20), at));
+      if (said) [shown, from] = [[], at - 1];
+    } else if (bracketed !== undefined) {
+      const title = named(bracketed);
+      const [open, close] = [whole.slice(0, whole.search(/[(（]/) + 1), whole.at(-1)!];
+      const called = open.length === 1 && /\w/.test(text[at - 1] ?? " ");
+      if (/^pr_/i.test(bracketed)) shown = [];
+      else if (title !== undefined) {
+        // Said once, where the title or a link to the page stands just before it.
+        const told = says(text.slice(Math.max(0, at - title.length - 20), at), title) || text.slice(Math.max(0, at - 90), at).replace(/\*+$/, "").endsWith(`](fw-page:${bracketed})`);
+        shown = told ? [] : [open, link(at, bracketed, title), close];
+      } else if (isMade(bracketed) && !called) shown = [];
+    } else if (bare !== undefined && !joined) {
+      const title = named(bare);
+      if (title !== undefined) shown = [link(at, bare, title)];
+    }
+    if (shown === null) {
+      // Not what it looked like: as written, though what is in it may be. Code is as written throughout.
+      if (whole.startsWith("`") && bare === undefined && proposal === undefined) continue;
+      re.lastIndex = at + (strong !== undefined ? 2 : 1);
+      continue;
+    }
+    if (from > last) out.push(text.slice(last, from));
+    out.push(...shown);
+    last = at + whole.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}

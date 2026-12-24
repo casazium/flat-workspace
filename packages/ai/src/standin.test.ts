@@ -161,3 +161,10 @@ describe("edge cases: the open page, in a conversation that has gone on", () => 
     }
   });
 });
+
+describe("positive: ids in an answer", () => {
+  it("names the open page and a proposal by id, for the panel to clean", async () => {
+    const { events } = await run(standinProvider().stream({ ...request("x"), tools: [{ name: "get_page", description: "x", schema: {} }], turns: [chatTurn("[[ids]]", "p_1")] }));
+    expect(events.map((e) => (e.type === "text" ? e.text : "")).join("")).toMatch(/^I proposed \*\*"LLMs"\*\* under the page you have open \(p_1\)\.\nReview the proposal \(pr_[0-9a-f-]{36}\) and apply it\.$/);
+  });
+});
