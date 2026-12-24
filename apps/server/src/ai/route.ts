@@ -283,17 +283,22 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
     properties: { mode: { enum: ["anthropic-key", "openai-key", "endpoint"] }, key: { type: "string", minLength: 1, maxLength: 1000, pattern: "^\\S+$" }, endpointUrl: { type: "string", minLength: 1, maxLength: 2000 }, model: MODEL },
   });
 
+  /** Refuses an address this server doesn't call, saying why. */
+  function allowAddress(url: string): void {
+    try {
+      checkEndpoint(url, endpointRules(config, deps.ownHost));
+    } catch (error) {
+      if (error instanceof EndpointRefused) throw new AiRefusal(400, "input", error.message);
+      throw error;
+    }
+  }
+
   /** The models a key or endpoint offers, checked by listing them; an AiRefusal saying what is wrong otherwise. */
   async function check(body: KeyBody): Promise<string[]> {
     if (body.mode !== "endpoint" && body.key === undefined) throw new AiRefusal(400, "input", "enter the key");
     if (body.mode === "endpoint") {
       if (body.endpointUrl === undefined) throw new AiRefusal(400, "input", "enter the service's address");
-      try {
-        checkEndpoint(body.endpointUrl, endpointRules(config, deps.ownHost));
-      } catch (error) {
-        if (error instanceof EndpointRefused) throw new AiRefusal(400, "input", error.message);
-        throw error;
-      }
+      allowAddress(body.endpointUrl);
     }
     if (body.mode !== "endpoint" && config.keyKey === null && !config.standin) throw new AiRefusal(503, "not-set-up", "keys can't be saved here: whoever runs this server hasn't set that up");
     const provider = makeProvider(providerDeps, body.mode, body.key ?? null, body.endpointUrl ?? null);
@@ -331,6 +336,47 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
       keyHint: body.key === undefined ? null : hintOf(body.key),
       endpointUrl: body.mode === "endpoint" ? body.endpointUrl! : null,
     }));
+    return view(s.workspaceId, await readSettings(pool, s.workspaceId));
+  });
+
+  /**
+   * The models the workspace's own key or service offers, asked with what is saved (decision 0143): the request names no
+   * address, so the saved key goes only where it was saved to go.
+   */
+  async function savedModels(workspaceId: string): Promise<{ settings: AiSettings; models: string[] }> {
+    const settings = await readSettings(pool, workspaceId);
+    if (settings.mode === "managed") throw new AiRefusal(400, "input", "the workspace uses managed AI, not its own key or service");
+    const provider = providerOf(providerDeps, workspaceId, settings);
+    if (provider === null) throw new AiRefusal(403, "key-broken", "the saved key can't be read on this server: save it again");
+    // It was allowed when it was saved; this server's rules may have changed since.
+    if (settings.mode === "endpoint") allowAddress(settings.endpointUrl ?? "");
+    try {
+      const models = await provider.listModels(AbortSignal.timeout(CHECK_MS));
+      return { settings, models: settings.mode === "anthropic-key" ? CLAUDE_MODELS.filter((m) => models.includes(m)) : models };
+    } catch (error) {
+      if (error instanceof AiError && error.code === "key") throw new AiRefusal(400, "input", settings.sealedKey === null ? "the service asks for a key now: save it with one" : "the provider refused the saved key: save a new one");
+      throw new AiRefusal(400, "input", settings.mode === "endpoint" ? "the service didn't answer with its models" : "the provider couldn't be reached for its models");
+    }
+  }
+
+  app.get("/api/ai/models", async (request, reply) => {
+    const s = await manager(request);
+    countCheck(s.workspaceId);
+    reply.header("cache-control", "no-store");
+    return { models: (await savedModels(s.workspaceId)).models };
+  });
+
+  app.put<{ Body: { model: string } }>("/api/ai/model", { schema: { body: { type: "object", additionalProperties: false, required: ["model"], properties: { model: MODEL } } } }, async (request) => {
+    const s = await manager(request);
+    countCheck(s.workspaceId);
+    const { settings: asked, models } = await savedModels(s.workspaceId);
+    if (!models.includes(request.body.model)) throw new AiRefusal(400, "input", "the service doesn't offer that model now: choose another");
+    await update(s.workspaceId, s.userId, (current) => {
+      // Another admin saved another key or service while this one was asked: its models aren't these. A key is sealed anew each time it's saved.
+      const same = current.endpointUrl === asked.endpointUrl && (current.sealedKey === null ? asked.sealedKey === null : asked.sealedKey !== null && current.sealedKey.equals(asked.sealedKey));
+      if (!same) throw new AiRefusal(409, "input", "the key or service was changed meanwhile: look at it again");
+      return { ...current, model: request.body.model };
+    });
     return view(s.workspaceId, await readSettings(pool, s.workspaceId));
   });
 

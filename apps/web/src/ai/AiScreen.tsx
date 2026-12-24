@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { AiMode, AiOwn, AiSettings, AiSettingsChange } from "../workspace/api.ts";
 
 /**
@@ -13,6 +13,9 @@ export type AiScreenProps = {
   save: (change: AiSettingsChange) => Promise<AiSettings>;
   check: (own: AiOwn) => Promise<string[]>;
   saveKey: (own: AiOwn & { model: string }) => Promise<AiSettings>;
+  /** The models the saved key or endpoint offers. */
+  models: () => Promise<string[]>;
+  saveModel: (model: string) => Promise<AiSettings>;
   forgetKey: () => Promise<AiSettings>;
   csv: (month?: string) => Promise<string>;
   /** Saves a file the person asked for. */
@@ -54,20 +57,36 @@ const saveFile = (name: string, text: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 };
 
-export function AiScreen({ workspaceName, settings, save, check, saveKey, forgetKey, csv, download = saveFile, changed }: AiScreenProps) {
+export function AiScreen({ workspaceName, settings, save, check, saveKey, models, saveModel, forgetKey, csv, download = saveFile, changed }: AiScreenProps) {
   const [now, setNow] = useState<AiSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   // A key or endpoint being set up: the mode chosen, what was typed, and the models a check found.
-  const [own, setOwn] = useState<{ mode: Exclude<AiMode, "managed">; key: string; endpointUrl: string; models: string[] | null; model: string } | null>(null);
+  const [own, setOwn] = useState<{ mode: Exclude<AiMode, "managed">; key: string; endpointUrl: string; models: string[] | null; model: string; /** Opened by a button that is gone now, so the keyboard goes to its first field. */ focus: boolean } | null>(null);
+  /** Another model being chosen for the key or endpoint in use, from those it offers. */
+  const [picking, setPicking] = useState<{ models: string[]; model: string } | null>(null);
+  const changeModel = useRef<HTMLButtonElement>(null);
+  /** The choice of a model just closed: the keyboard goes back to the button that opened it. */
+  const closed = useRef(false);
+  useEffect(() => {
+    if (!closed.current || changeModel.current === null || busy) return;
+    closed.current = false;
+    changeModel.current.focus();
+  });
+  const closePicking = () => {
+    closed.current = true;
+    setPicking(null);
+  };
   const [caps, setCaps] = useState({ monthly: "", person: "" });
   const [forgetting, setForgetting] = useState(false);
 
   const failed = (what: string) => (e: unknown) => setProblem((e as { status?: number }).status === 0 ? `${what} needs a connection. Try again once you're online.` : `${what} didn't work: ${(e as Error).message}`);
-  const shown = (s: AiSettings, saved = true) => {
+  /** `limits`: the limits were saved too. Otherwise one typed and not saved yet stays in its field. */
+  const shown = (s: AiSettings, saved = true, limits = false) => {
     setNow(s);
-    setCaps({ monthly: fieldOf(s.monthlyCapMicros), person: fieldOf(s.personCapMicros) });
+    const field = (typed: string, was: number | null | undefined, is: number | null) => (!limits && was !== undefined && typed !== fieldOf(was) ? typed : fieldOf(is));
+    setCaps((c) => ({ monthly: field(c.monthly, now?.monthlyCapMicros, s.monthlyCapMicros), person: field(c.person, now?.personCapMicros, s.personCapMicros) }));
     if (saved) changed?.();
   };
   useEffect(() => {
@@ -105,16 +124,17 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
     );
   }
 
-  const choose = (mode: AiMode) => {
+  const choose = (mode: AiMode, focus = false) => {
     setProblem(null);
     setDone(null);
+    setPicking(null);
     if (mode === "managed") {
       if (now.mode !== "managed") setForgetting(true);
       setOwn(null);
       return;
     }
     setForgetting(false);
-    setOwn({ mode, key: "", endpointUrl: mode === "endpoint" ? (now.endpointUrl ?? "") : "", models: null, model: "" });
+    setOwn({ mode, key: "", endpointUrl: mode === "endpoint" ? (now.endpointUrl ?? "") : "", models: null, model: "", focus });
   };
   const ownBody = (o: NonNullable<typeof own>): AiOwn => ({ mode: o.mode, ...(o.key.trim() === "" ? {} : { key: o.key.trim() }), ...(o.mode === "endpoint" ? { endpointUrl: o.endpointUrl.trim() } : {}) });
   const runCheck = (e: FormEvent) => {
@@ -136,12 +156,35 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
       "Saved. Requests go there from now on.",
     );
   };
+  const pickModel = () =>
+    void act("Looking up the models", async () => {
+      const offered = await models();
+      setPicking({ models: offered, model: offered.includes(now.model) ? now.model : (offered[0] ?? "") });
+    });
+  const saveModelPicked = (model: string) =>
+    void act(
+      "Choosing the model",
+      async () => {
+        try {
+          shown(await saveModel(model));
+        } catch (e) {
+          // Another admin changed where AI runs: what is there now is shown, so nothing is chosen for it unseen.
+          if ((e as { status?: number }).status === 409) {
+            shown(await settings());
+            closePicking();
+          }
+          throw e;
+        }
+        closePicking();
+      },
+      "Model saved.",
+    );
   const saveCaps = (e: FormEvent) => {
     e.preventDefault();
     const monthly = microsOf(caps.monthly);
     const person = microsOf(caps.person);
     if (monthly === undefined || person === undefined) return setProblem("Write each limit as dollars, such as 25 or 12.50, or leave it empty for none.");
-    void act("Saving the limits", async () => shown(await save({ monthlyCapMicros: monthly, personCapMicros: person })), "Limits saved.");
+    void act("Saving the limits", async () => shown(await save({ monthlyCapMicros: monthly, personCapMicros: person }), true, true), "Limits saved.");
   };
 
   const claude = now.mode === "managed" || now.mode === "anthropic-key";
@@ -202,7 +245,13 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
           ) : (
             <>Using the workspace's key ending in {now.keyHint}.</>
           )}{" "}
-          Members' Private pages are left out unless each one's owner allows it, since whoever holds the key could read what's sent.
+          Members' Private pages are left out unless each one's owner allows it, since whoever holds the key could read what's sent.{" "}
+          {/* The option in use is already checked, so choosing it again opens nothing. */}
+          {now.mode === "endpoint" || now.ownKeysAvailable ? (
+            <button type="button" className="link" disabled={busy} onClick={() => choose(now.mode, true)}>
+              {now.mode === "endpoint" ? "Change the address or key" : "Change the key"}
+            </button>
+          ) : null}
         </p>
       ) : null}
       {forgetting ? (
@@ -221,15 +270,16 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
           {own.mode === "endpoint" ? (
             <label>
               The service's address
-              <input type="url" required placeholder="https://llm.example.com/v1" value={own.endpointUrl} onChange={(e) => setOwn({ ...own, endpointUrl: e.target.value, models: null })} />
+              <input type="url" autoFocus={own.focus} required placeholder="https://llm.example.com/v1" value={own.endpointUrl} onChange={(e) => setOwn({ ...own, endpointUrl: e.target.value, models: null })} />
             </label>
           ) : null}
           {own.mode !== "endpoint" || now.ownKeysAvailable ? (
             <label>
               {own.mode === "endpoint" ? "Key (if the service needs one)" : "Key"}
-              <input type="password" autoComplete="off" spellCheck={false} required={own.mode !== "endpoint"} value={own.key} onChange={(e) => setOwn({ ...own, key: e.target.value, models: null })} />
+              <input type="password" autoFocus={own.focus && own.mode !== "endpoint"} autoComplete="off" spellCheck={false} required={own.mode !== "endpoint"} value={own.key} onChange={(e) => setOwn({ ...own, key: e.target.value, models: null })} />
             </label>
           ) : null}
+          {own.mode === "endpoint" && now.mode === "endpoint" && now.keyHint !== null && own.key.trim() === "" ? <p className="hint">The saved key, ending in {now.keyHint}, isn't kept: enter the key again. Leave it empty only if the service needs none.</p> : null}
           {own.mode !== "endpoint" || now.ownKeysAvailable ? (
             <p className="hint">It's checked by listing its models, kept sealed on the server and never shown again but for its last four characters.</p>
           ) : (
@@ -279,7 +329,51 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
           </select>
         </label>
       ) : null}
-      {!claude && own === null ? <p className="hint">Model: {now.model}. To use another, set the key or service up again.</p> : null}
+      {!claude && own === null && !forgetting && picking === null ? (
+        <p>
+          Model: {now.model}{" "}
+          <button ref={changeModel} type="button" className="link" disabled={busy} onClick={pickModel}>
+            Change model
+          </button>
+        </p>
+      ) : null}
+      {picking === null ? null : picking.models.length === 0 ? (
+        <p className="problem" role="alert">
+          It offers no model to use.{" "}
+          <button type="button" className="link" onClick={closePicking}>
+            Close
+          </button>
+        </p>
+      ) : (
+        <form
+          className="ai-pick"
+          onSubmit={(e) => {
+            e.preventDefault();
+            saveModelPicked(picking.model);
+          }}
+        >
+          <label>
+            Model
+            {/* The button that opened this is gone: the keyboard goes on from here. */}
+            <select autoFocus value={picking.model} disabled={busy} onChange={(e) => setPicking({ ...picking, model: e.target.value })}>
+              {picking.models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="submit" className="primary" disabled={busy}>
+            Save
+          </button>
+          <button type="button" className="link" disabled={busy} onClick={() => {
+              setProblem(null);
+              closePicking();
+            }}>
+            Cancel
+          </button>
+        </form>
+      )}
 
       <h2>Limits</h2>
       <form className="ai-caps" onSubmit={saveCaps}>

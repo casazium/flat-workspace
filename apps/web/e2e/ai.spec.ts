@@ -131,3 +131,26 @@ test.describe("edge cases", () => {
     await expect(editor(mel.page).locator("p")).toHaveText(["slow old words here [[slow]]", "SLOW WORDS HERE"], { timeout: 30_000 });
   });
 });
+
+test.describe("positive: another model for the service in use", () => {
+  test("an owner changes the model without setting the service up again", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const { page } = await signIn(browser, invite, "Olu");
+    await openScreen(page, "AI");
+    await page.getByRole("radio", { name: /Another AI service/ }).check();
+    await page.getByLabel("The service's address").fill("https://llm.example.com/v1");
+    await page.getByRole("button", { name: "Check" }).click();
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Saved. Requests go there from now on.")).toBeVisible();
+    await page.getByRole("button", { name: "Change model" }).click();
+    const model = page.getByRole("combobox", { name: "Model" });
+    await expect(model).toBeFocused();
+    const before = await model.inputValue();
+    const other = (await model.locator("option").allTextContents()).find((m) => m !== before)!;
+    await model.selectOption(other);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Model saved.")).toBeVisible();
+    await expect(page.getByText(`Model: ${other}`)).toBeVisible();
+    expect(await query("SELECT mode, model, endpoint_url FROM app.ai_setting WHERE workspace_id = $1", [workspaceId])).toEqual([{ mode: "endpoint", model: other, endpoint_url: "https://llm.example.com/v1" }]);
+  });
+});

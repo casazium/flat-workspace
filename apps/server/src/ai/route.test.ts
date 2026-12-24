@@ -40,7 +40,7 @@ let listFails: AiError | null = null;
 /** How many times a provider was asked for its models: once per key check that reaches it. */
 let listed = 0;
 /** When set, a request waits at the provider: `reached` says it got there, and it goes on once `until` settles. */
-let hold: { reached: () => void; until: Promise<void> } | null = null;
+let hold: { reached: () => void; until: Promise<void> } | null = null; let holdList: { reached: () => void; until: Promise<void> } | null = null;
 const providerFor = (mode: Mode, key: string | null, endpointUrl: string | null): Provider => {
   made.push({ mode, key, endpointUrl });
   const inner = scriptedProvider((r) => {
@@ -58,7 +58,7 @@ const providerFor = (mode: Mode, key: string | null, endpointUrl: string | null)
         yield* inner.stream(r);
       })(),
     listModels: async (signal) => {
-      listed++;
+      listed++; const held = holdList; held?.reached(); await held?.until;
       if (listFails) throw listFails;
       return inner.listModels(signal);
     },
@@ -471,7 +471,7 @@ describe("edge cases", () => {
       expect(row.charged).toBe(row.reserved);
     } finally {
       await app.close();
-      app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, ai: { config, providerFor, now: () => clock } });
+      app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, ai: { config, providerFor, now: () => clock, checkLimiter: new LinkLimiter({ max: 1_000 }) } });
     }
   });
 
@@ -661,5 +661,187 @@ describe("edge cases, paid AI", () => {
     expect((await member.call("POST", "/api/ai/inline", inline())).statusCode).toBe(200);
     const charged = Number((await pool.query("SELECT charged_micros::text AS c FROM app.ai_usage WHERE workspace_id = $1", [WS])).rows[0].c);
     expect(await totals()).toEqual({ all: charged, us: charged });
+  });
+});
+
+/** The service a workspace saved, with a key. */
+const LLM = "https://llm.example.com/v1";
+const own = (over: Record<string, unknown> = {}) => owner.call("POST", "/api/ai/key", { mode: "endpoint", endpointUrl: LLM, key: "sk-saved-7777", model: "something-else", ...over });
+const kept = async () => (await pool.query<{ model: string; endpoint_url: string | null; key_hint: string | null; sealed_key: Buffer | null; key_broken_at: Date | null }>("SELECT model, endpoint_url, key_hint, sealed_key, key_broken_at FROM app.ai_setting WHERE workspace_id = $1", [WS])).rows[0];
+
+describe("positive: another model with the saved key", () => {
+  it("lists what the saved service offers and saves one, asking with the saved key and keeping it", async () => {
+    await own();
+    made.length = 0;
+    const res = await owner.call("GET", "/api/ai/models");
+    expect([res.json(), res.headers["cache-control"]]).toEqual([{ models }, "no-store"]);
+    const saved = await owner.call("PUT", "/api/ai/model", { model: "claude-haiku-5-5" });
+    expect(saved.json()).toMatchObject({ mode: "endpoint", model: "claude-haiku-5-5", keyHint: "7777", endpointUrl: LLM });
+    expect(saved.body).not.toContain("sk-saved");
+    expect(made).toEqual([{ mode: "endpoint", key: "sk-saved-7777", endpointUrl: LLM }, { mode: "endpoint", key: "sk-saved-7777", endpointUrl: LLM }]);
+    expect(openKey(KEY_KEY, WS, (await kept())!.sealed_key!)).toBe("sk-saved-7777");
+    // The next answer uses it.
+    await member.call("POST", "/api/ai/inline", inline());
+    expect(asked.at(-1)!.model).toBe("claude-haiku-5-5");
+  });
+
+  it("works for an admin, a service without a key, and an Anthropic key, of which only the models we price", async () => {
+    await own({ key: undefined });
+    const admin = await signedIn("admin");
+    expect((await admin.call("PUT", "/api/ai/model", { model: "claude-opus-5-5" })).json()).toMatchObject({ model: "claude-opus-5-5", keyHint: null });
+    expect(made.at(-1)).toEqual({ mode: "endpoint", key: null, endpointUrl: LLM });
+    await own({ mode: "anthropic-key", endpointUrl: undefined, model: "claude-opus-5-5" });
+    expect((await owner.call("GET", "/api/ai/models")).json()).toEqual({ models: ["claude-opus-5-5", "claude-haiku-5-5"] });
+    expect((await owner.call("PUT", "/api/ai/model", { model: "something-else" })).statusCode).toBe(400);
+  });
+});
+
+describe("negative: another model with the saved key", () => {
+  it("never sends the saved key to an address in the request", async () => {
+    await own();
+    made.length = 0;
+    await owner.call("GET", `/api/ai/models?endpointUrl=${encodeURIComponent("https://evil.example.com/v1")}`);
+    await owner.call("PUT", "/api/ai/model", { model: "claude-opus-5-5", endpointUrl: "https://evil.example.com/v1", mode: "openai-key" });
+    // The setup form's check takes an address, and never the saved key with it.
+    await owner.call("POST", "/api/ai/check", { mode: "endpoint", endpointUrl: "https://evil.example.com/v1" });
+    expect(made.length).toBeGreaterThan(1);
+    expect(made.filter((m) => m.key !== null && m.endpointUrl !== LLM)).toEqual([]);
+    expect((await kept())!.endpoint_url).toBe(LLM);
+  });
+
+  it("is for owners and admins", async () => {
+    await own();
+    made.length = 0;
+    for (const who of [member, guest]) {
+      expect((await who.call("GET", "/api/ai/models")).statusCode).toBe(403);
+      expect((await who.call("PUT", "/api/ai/model", { model: "claude-opus-5-5" })).statusCode).toBe(403);
+    }
+    expect((await owner.call("GET", "/api/ai/models", undefined, OTHER)).statusCode).toBeGreaterThanOrEqual(400);
+    expect(made).toEqual([]);
+    expect((await kept())!.model).toBe("something-else");
+  });
+
+  it("refuses a model the service doesn't offer, one that isn't a name, and managed AI, changing nothing", async () => {
+    expect((await owner.call("GET", "/api/ai/models")).json()).toMatchObject({ code: "input", error: expect.stringContaining("managed AI") });
+    expect((await owner.call("PUT", "/api/ai/model", { model: "claude-opus-5-5" })).statusCode).toBe(400);
+    expect(await kept()).toBeUndefined();
+    await own();
+    expect((await owner.call("PUT", "/api/ai/model", { model: "gone" })).json()).toMatchObject({ code: "input", error: "the service doesn't offer that model now: choose another" });
+    for (const body of [{ model: "" }, { model: "a b" }, {}]) expect((await owner.call("PUT", "/api/ai/model", body)).statusCode).toBe(400);
+    expect((await kept())!.model).toBe("something-else");
+  });
+
+  it("says why the models can't be had: a refused key, a service asking for one, one that is down, an address refused", async () => {
+    const why = async () => (await owner.call("GET", "/api/ai/models")).json() as { error: string };
+    await own();
+    listFails = new AiError("key", "no");
+    expect((await why()).error).toBe("the provider refused the saved key: save a new one");
+    listFails = new AiError("unavailable", "down");
+    expect((await why()).error).toBe("the service didn't answer with its models");
+    expect((await owner.call("PUT", "/api/ai/model", { model: "claude-opus-5-5" })).statusCode).toBe(400);
+    listFails = null;
+    // An address this server no longer calls is refused before the saved key goes with it.
+    await pool.query("UPDATE app.ai_setting SET endpoint_url = 'https://169.254.169.254/v1' WHERE workspace_id = $1", [WS]);
+    const asked = listed;
+    expect((await why()).error).toBe("the service must be on a public address");
+    expect(listed).toBe(asked);
+    await own({ key: undefined });
+    listFails = new AiError("key", "no");
+    expect((await why()).error).toBe("the service asks for a key now: save it with one");
+    listFails = null;
+    await own({ mode: "openai-key", endpointUrl: undefined });
+    listFails = new AiError("unavailable", "down");
+    expect((await why()).error).toBe("the provider couldn't be reached for its models");
+    expect((await kept())!.model).toBe("something-else");
+  });
+});
+
+describe("edge cases: another model with the saved key", () => {
+  it("asks no one when the saved key can't be opened", async () => {
+    await own();
+    await pool.query("UPDATE app.ai_setting SET sealed_key = $2 WHERE workspace_id = $1", [WS, Buffer.concat([randomBytes(28), Buffer.from("garbage")])]);
+    made.length = 0;
+    const res = await owner.call("PUT", "/api/ai/model", { model: "claude-opus-5-5" });
+    expect([res.statusCode, res.json().code]).toEqual([403, "key-broken"]);
+    expect(made).toEqual([]);
+  });
+
+  it("clears a key's broken mark once the service has taken the key again", async () => {
+    await own();
+    await pool.query("UPDATE app.ai_setting SET key_broken_at = now() WHERE workspace_id = $1", [WS]);
+    expect((await owner.call("PUT", "/api/ai/model", { model: "claude-opus-5-5" })).json()).toMatchObject({ keyBroken: false });
+    expect((await kept())!.key_broken_at).toBeNull();
+  });
+
+  it("keeps a key or service saved while the old one was asked, and says so", async () => {
+    for (const other of [{ key: "sk-newer-8888" }, { key: undefined }, { endpointUrl: "https://other.example.com/v1" }, { mode: "openai-key", endpointUrl: undefined }]) {
+      await own();
+      let reached!: () => void;
+      let release!: () => void;
+      const there = new Promise<void>((r) => (reached = r));
+      holdList = { reached, until: new Promise<void>((r) => (release = r)) };
+      const pending = owner.call("PUT", "/api/ai/model", { model: "claude-opus-5-5" });
+      try {
+        await there;
+        holdList = null;
+        expect((await own(other)).statusCode).toBe(200);
+      } finally {
+        holdList = null;
+        release();
+      }
+      expect((await pending).statusCode).toBe(409);
+      expect(await kept()).toMatchObject({ model: "something-else", key_hint: other.key === undefined && "key" in other ? null : (other.key ?? "sk-saved-7777").slice(-4) });
+    }
+  });
+
+  it("keeps another service saved meanwhile where neither has a key, or managed AI chosen meanwhile", async () => {
+    for (const other of [() => own({ key: undefined, endpointUrl: "https://other.example.com/v1" }), () => owner.call("DELETE", "/api/ai/key")]) {
+      await own({ key: undefined });
+      let reached!: () => void;
+      let release!: () => void;
+      const there = new Promise<void>((r) => (reached = r));
+      holdList = { reached, until: new Promise<void>((r) => (release = r)) };
+      const pending = owner.call("PUT", "/api/ai/model", { model: "claude-haiku-5-5" });
+      try {
+        await there;
+        holdList = null;
+        expect((await other()).statusCode).toBe(200);
+      } finally {
+        holdList = null;
+        release();
+      }
+      expect((await pending).statusCode).toBe(409);
+      expect((await kept())!.model).not.toBe("claude-haiku-5-5");
+    }
+  });
+
+  it("keeps another admin's limit, and AI switched off, saved while the service was asked", async () => {
+    await own();
+    let reached!: () => void;
+    let release!: () => void;
+    const there = new Promise<void>((r) => (reached = r));
+    holdList = { reached, until: new Promise<void>((r) => (release = r)) };
+    const pending = owner.call("PUT", "/api/ai/model", { model: "claude-opus-5-5" });
+    try {
+      await there;
+      expect((await owner.call("PUT", "/api/ai/settings", { monthlyCapMicros: 5_000_000, aiEnabled: false })).statusCode).toBe(200);
+    } finally {
+      holdList = null;
+      release();
+    }
+    expect((await pending).json()).toMatchObject({ model: "claude-opus-5-5", monthlyCapMicros: 5_000_000, aiEnabled: false });
+  });
+
+  it("counts toward the workspace's checks a minute", async () => {
+    await own();
+    const limited = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, ai: { config, providerFor, checkLimiter: new LinkLimiter({ max: 2 }) } });
+    const headers = { origin: ORIGIN, cookie: owner.cookie(), "x-workspace-id": WS, "x-real-ip": "10.9.0.2" };
+    const get = () => limited.inject({ method: "GET", url: "/api/ai/models", headers });
+    const put = () => limited.inject({ method: "PUT", url: "/api/ai/model", headers, payload: { model: "claude-opus-5-5" } });
+    try {
+      expect([(await get()).statusCode, (await put()).statusCode, (await get()).statusCode, (await put()).statusCode]).toEqual([200, 200, 429, 429]);
+    } finally {
+      await limited.close();
+    }
   });
 });

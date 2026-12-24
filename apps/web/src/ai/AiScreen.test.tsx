@@ -58,7 +58,7 @@ function setup(start: AiSettings | Error = BASE, over: Partial<AiScreenProps> = 
       now = { ...now, mode: "managed", keyHint: null, endpointUrl: null, model: "claude-opus-5-5" };
       return now;
     },
-    csv: async (month) => (calls.push(`csv ${month}`), "a,b\n"),
+    csv: async (month) => (calls.push(`csv ${month}`), "a,b\n"), models: async () => (calls.push("models"), ["llama", "qwen"]), saveModel: async (model) => (calls.push(`model ${model}`), (now = { ...now, model })),
     download: (name, text) => void calls.push(`download ${name} ${JSON.stringify(text)}`),
     ...over,
   };
@@ -311,5 +311,187 @@ describe("the look (decision 0126)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check" }));
     await screen.findByRole("button", { name: "Save" });
     expect(mains()).toEqual(["Save"]);
+  });
+});
+
+/** A workspace on its own service, with a key. */
+const SERVICE: AiSettings = { ...BASE, mode: "endpoint", model: "llama", keyHint: "7777", endpointUrl: "https://llm.example.com/v1" };
+const change = () => screen.findByRole("button", { name: "Change model" });
+
+describe("positive: another model for the service in use", () => {
+  it("lists what it offers with the one in use chosen, and saves another without asking for the key", async () => {
+    let told = 0;
+    const { calls, container } = setup(SERVICE, { changed: () => void told++ });
+    fireEvent.click(await change());
+    const model = (await screen.findByRole("combobox", { name: "Model" })) as HTMLSelectElement;
+    expect([model.value, [...model.options].map((o) => o.value)]).toEqual(["llama", ["llama", "qwen"]]);
+    expect(document.activeElement).toBe(model);
+    expect(screen.queryByLabelText(/^Key/)).toBeNull();
+    fireEvent.change(model, { target: { value: "qwen" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Model saved.");
+    expect(calls).toEqual(["models", "model qwen"]);
+    expect(told).toBe(1);
+    expect(container.textContent).toContain("Model: qwen");
+    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
+  });
+
+  it("opens the setup of the service in use, its address filled in, and of a key in use", async () => {
+    setup(SERVICE);
+    fireEvent.click(await screen.findByRole("button", { name: "Change the address or key" }));
+    expect((screen.getByLabelText("The service's address") as HTMLInputElement).value).toBe("https://llm.example.com/v1");
+    expect(screen.queryByRole("button", { name: "Change model" })).toBeNull();
+    cleanup();
+    setup({ ...BASE, mode: "anthropic-key", keyHint: "1234" });
+    fireEvent.click(await screen.findByRole("button", { name: "Change the key" }));
+    expect((screen.getByLabelText("Key") as HTMLInputElement).value).toBe("");
+  });
+});
+
+describe("negative: another model for the service in use", () => {
+  it("says why the models can't be had, and keeps the button to try again", async () => {
+    let fails = true;
+    const { calls } = setup(SERVICE, { models: async () => (fails ? Promise.reject(new ApiError(400, "the provider refused the saved key: save a new one")) : ["qwen"]) });
+    fireEvent.click(await change());
+    expect((await screen.findByRole("alert")).textContent).toBe("Looking up the models didn't work: the provider refused the saved key: save a new one");
+    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
+    fails = false;
+    fireEvent.click(await change());
+    // The model in use is gone from the service: the first it offers is chosen, not saved.
+    expect(((await screen.findByRole("combobox", { name: "Model" })) as HTMLSelectElement).value).toBe("qwen");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(calls).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Model saved.");
+    expect(calls).toEqual(["model qwen"]);
+  });
+
+  it("keeps the choice open when saving fails", async () => {
+    setup(SERVICE, { saveModel: async () => Promise.reject(new ApiError(0, "offline")) });
+    fireEvent.click(await change());
+    fireEvent.change(await screen.findByRole("combobox", { name: "Model" }), { target: { value: "qwen" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toBe("Choosing the model needs a connection. Try again once you're online.");
+    expect((screen.getByRole("combobox", { name: "Model" }) as HTMLSelectElement).value).toBe("qwen");
+  });
+
+  it("isn't there for managed AI, which has its own list", async () => {
+    setup();
+    await screen.findByRole("combobox", { name: "Model" });
+    for (const name of ["Change model", "Change the key", "Change the address or key"]) expect(screen.queryByRole("button", { name })).toBeNull();
+  });
+});
+
+describe("edge cases: another model for the service in use", () => {
+  it("says when it offers none", async () => {
+    setup(SERVICE, { models: async () => [] });
+    fireEvent.click(await change());
+    expect((await screen.findByRole("alert")).textContent).toContain("It offers no model to use.");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(await change()).toBeTruthy();
+  });
+
+  it("starts from the model in use, wherever it is in the list", async () => {
+    setup({ ...SERVICE, model: "qwen" });
+    fireEvent.click(await change());
+    expect(((await screen.findByRole("combobox", { name: "Model" })) as HTMLSelectElement).value).toBe("qwen");
+  });
+
+  it("Cancel saves nothing, and choosing where AI runs closes the choice", async () => {
+    const { calls } = setup(SERVICE);
+    fireEvent.click(await change());
+    fireEvent.change(await screen.findByRole("combobox", { name: "Model" }), { target: { value: "qwen" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByText(/Model: llama/)).toBeTruthy();
+    fireEvent.click(await change());
+    await screen.findByRole("combobox", { name: "Model" });
+    fireEvent.click(radio(/Managed by us/));
+    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change model" })).toBeNull();
+    expect(calls).toEqual(["models", "models"]);
+  });
+});
+
+describe("positive: where the keyboard goes", () => {
+  it("goes back to Change model after Save, Cancel and Close, and to the first field of the setup", async () => {
+    let offered = ["llama", "qwen"];
+    setup(SERVICE, { models: async () => offered });
+    for (const button of ["Save", "Cancel"]) {
+      fireEvent.click(await change());
+      await screen.findByRole("combobox", { name: "Model" });
+      fireEvent.click(screen.getByRole("button", { name: button }));
+      await waitFor(() => expect(document.activeElement?.textContent).toBe("Change model"));
+    }
+    offered = [];
+    fireEvent.click(await change());
+    fireEvent.click(await screen.findByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(await change());
+    fireEvent.click(screen.getByRole("button", { name: "Change the address or key" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("The service's address"));
+    cleanup();
+    setup({ ...SERVICE, mode: "openai-key", endpointUrl: null });
+    fireEvent.click(await screen.findByRole("button", { name: "Change the key" }));
+    expect(document.activeElement).toBe(screen.getByLabelText("Key"));
+  });
+});
+
+describe("negative: the service changed meanwhile", () => {
+  it("shows what another admin saved, and closes the choice, so nothing is chosen for it unseen", async () => {
+    const other: AiSettings = { ...SERVICE, endpointUrl: "https://other.example.com/v1", model: "phi" };
+    let reads = 0;
+    const { container } = setup(SERVICE, { settings: async () => (reads++ === 0 ? SERVICE : other), saveModel: async () => Promise.reject(new ApiError(409, "the key or service was changed meanwhile: look at it again")) });
+    fireEvent.click(await change());
+    await screen.findByRole("combobox", { name: "Model" });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("changed meanwhile");
+    expect(container.textContent).toContain("https://other.example.com/v1");
+    expect(container.textContent).toContain("Model: phi");
+    expect(screen.queryByRole("combobox", { name: "Model" })).toBeNull();
+  });
+
+  it("Cancel takes a failed save's message with it", async () => {
+    setup(SERVICE, { saveModel: async () => Promise.reject(new ApiError(400, "gone")) });
+    fireEvent.click(await change());
+    await screen.findByRole("combobox", { name: "Model" });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByRole("alert");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("edge cases: what is kept and what isn't", () => {
+  it("says the saved key must be entered again, until it is, and only for a service that had one", async () => {
+    setup(SERVICE);
+    fireEvent.click(await screen.findByRole("button", { name: "Change the address or key" }));
+    expect(screen.getByText(/The saved key, ending in 7777, isn't kept/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/^Key/), { target: { value: "sk-new" } });
+    expect(screen.queryByText(/isn't kept/)).toBeNull();
+    fireEvent.click(radio(/Your own OpenAI key/));
+    expect(screen.queryByText(/isn't kept/)).toBeNull();
+    cleanup();
+    setup({ ...SERVICE, keyHint: null });
+    fireEvent.click(await screen.findByRole("button", { name: "Change the address or key" }));
+    expect(screen.queryByText(/isn't kept/)).toBeNull();
+  });
+
+  it("keeps a limit typed but not saved while a model is saved, and shows saved limits as saved", async () => {
+    setup({ ...SERVICE, monthlyCapMicros: 10_000_000, personCapMicros: null });
+    const monthly = (await screen.findByLabelText(/for the workspace/)) as HTMLInputElement;
+    fireEvent.change(monthly, { target: { value: "25" } });
+    fireEvent.click(await change());
+    await screen.findByRole("combobox", { name: "Model" });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Model saved.");
+    expect(monthly.value).toBe("25");
+    fireEvent.click(screen.getByRole("button", { name: "Save limits" }));
+    await screen.findByText("Limits saved.");
+    expect(monthly.value).toBe("25.00");
+  });
+
+  it("offers no change of key where keys can't be saved", async () => {
+    setup({ ...BASE, mode: "anthropic-key", keyHint: "1234", ownKeysAvailable: false });
+    await screen.findByText(/Using the workspace's key/);
+    expect(screen.queryByRole("button", { name: "Change the key" })).toBeNull();
   });
 });

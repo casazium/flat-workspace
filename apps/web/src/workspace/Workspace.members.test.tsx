@@ -298,11 +298,17 @@ describe("edge cases: the buttons wait for what comes above them", () => {
     api.plan = () => new Promise((resolve, reject) => asked.push({ resolve, reject }));
     let slackAsked = 0;
     api.slack = async () => (slackAsked++, { available: true, connection: null });
-    const answer = async (nth = asked.length - 1) => {
+    // The screen asks just after it shows, which a busy computer can put after the test has seen it.
+    const request = async (nth?: number) => (await waitFor(() => expect(asked[nth ?? 0]).toBeDefined()), asked[nth ?? asked.length - 1]!);
+    const answer = async (nth?: number) => {
+      const { resolve } = await request(nth);
       const free = { ...(await plan()), name: "Free", limits: { memberCap: 3, fairUseMembers: null, storageBytes: 2 * 1024 ** 3, historyDays: 7, managedAi: false } };
-      await act(async () => asked[nth]!.resolve(free));
+      await act(async () => resolve(free));
     };
-    const fail = (nth = asked.length - 1) => act(async () => asked[nth]!.reject(new ApiError(0, "offline")));
+    const fail = async (nth?: number) => {
+      const { reject } = await request(nth);
+      await act(async () => reject(new ApiError(0, "offline")));
+    };
     const view = (path: string) => <Workspace api={api} connect={fakeConnector().connect} rows={rows} path={path} navigate={() => {}} />;
     const open = () => {
       const rendered = render(view(MEMBERS_PATH));

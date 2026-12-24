@@ -519,6 +519,9 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     /** The models a key or endpoint offers, which also checks that it works; nothing is saved. */
     checkAi: async (own: AiOwn) => (await scoped<{ models: string[] }>("POST", "/api/ai/check", own)).models,
     saveAiKey: (own: AiOwn & { model: string }) => scoped<AiSettings>("POST", "/api/ai/key", own),
+    /** The models the saved key or endpoint offers; the server has both, so neither is sent. */
+    aiModels: async () => (await scoped<{ models: string[] }>("GET", "/api/ai/models")).models,
+    saveAiModel: (model: string) => scoped<AiSettings>("PUT", "/api/ai/model", { model }),
     /** Back to managed AI, forgetting the key or endpoint. */
     forgetAiKey: () => scoped<AiSettings>("DELETE", "/api/ai/key"),
     aiUsage: (month?: string) => scoped<AiMonth>("GET", `/api/ai/usage${monthQuery(month)}`),

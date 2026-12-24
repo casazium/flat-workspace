@@ -787,7 +787,8 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .members.ai label.switch, .members.ai .ai-modes label { display: flex; gap: 8px; align-items: center; }
 .members.ai fieldset { border: 0; padding: 0; margin: 0; display: grid; gap: 4px; }
 .members.ai input:not([type="checkbox"]):not([type="radio"]), .members.ai select { max-width: min(420px, 100%); }
-.members.ai .actions, .members.ai .ai-pick { display: flex; gap: 12px; align-items: end; margin: 8px 0; }
+.members.ai .actions, .members.ai .ai-pick { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; margin: 8px 0; }
+.members.ai .ai-pick label { margin: 0; }
 .members.ai .hint { color: var(--muted); font-size: 14px; }
 .members.ai .confirm { margin: 10px 0; padding: 8px 10px; border: 1px solid var(--warn); border-radius: 6px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .members.ai .confirm p { margin: 0; flex-basis: 100%; }
