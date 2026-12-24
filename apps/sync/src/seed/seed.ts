@@ -2,8 +2,9 @@ import type pg from "pg";
 import { storedBody } from "../body.ts";
 
 /**
- * Demo pages for staging (M1 plan, step 6). Page rows and bodies go straight into Postgres, in one transaction. Each
- * body passes the update gate's whole-document check first, so seeded content meets the rules anyone's edits must.
+ * Demo pages, for staging (M1 plan, step 6) and to show someone around production. Page rows and bodies go straight into
+ * Postgres, in one transaction. Each body passes the update gate's whole-document check first, so seeded content meets
+ * the rules anyone's edits must.
  * (Until M2 PR 6a the bodies went through the sync service; a seed has no membership, so it now writes them itself.)
  */
 type Inline = { type: "text"; text: string; marks?: Array<{ type: string }> };
@@ -28,7 +29,7 @@ export const DEMO_PAGES: SeedPage[] = [
     icon: "👋",
     body: [
       h(1, "Welcome to the workspace"),
-      p(text("This is a staging copy for trying the editor. Everything you type is saved for everyone in this workspace.")),
+      p(text("These are demo pages for trying the editor. Everything you type is saved for everyone in this workspace.")),
       h(2, "Try these"),
       todo("Start a line with # for a heading, - for a list, [] for a to-do, > for a quote"),
       todo("Type --- on an empty line for a divider"),

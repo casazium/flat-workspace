@@ -1,0 +1,90 @@
+# Production
+
+The copy of the app real teams work in ([decision 0137](../docs/decisions/0137-production-and-releases.md); the plan is [production-and-site.md](../docs/design/production-and-site.md)). It is the stack in [deploy/coolify](coolify/README.md), on a server of its own. This page has what differs from staging, how to release, and what to do when a release is bad.
+
+`app.example.com` stands for production's address.
+
+## Set it up
+
+1. **A server of its own,** added to Coolify. At least 2 vCPU and 6 GB of memory; 8 GB is safer, since Coolify builds the images on it.
+2. **DNS:** point `app.example.com` at it. On Cloudflare, **DNS only**.
+3. **The branch:** make `production` from the commit of `main` that staging runs, and protect it as `main` is ([decision 0106](../docs/decisions/0106-branch-protection-and-ci-on-every-pr.md)): pull requests only, the same required checks, no force-push, no deletion, admins included. Leave "require branches to be up to date" off, as on `main`, or every release shows as behind. Add a ruleset for `production` that allows only **merge commits**.
+4. **The resource:** make it as [coolify/README.md](coolify/README.md) says, with two differences: the branch is `production`, and **automatic deployment is off**.
+5. **Settings:** the next section. Then deploy, and go through "Check it" in the Coolify guide.
+6. **Backups:** set them up ([backup.md](backup.md)), and wait for the first full one.
+7. **Restore it once** from that backup, by [restore.md](restore.md), before anyone is invited.
+8. **A monitor** outside the server: the last section.
+
+## Settings
+
+**Copy no secret from staging.** Coolify makes the `SERVICE_PASSWORD_*` ones for each resource. The rest are made again:
+
+| Setting | In production |
+| --- | --- |
+| `PUBLIC_URL` | `https://app.example.com`. It must be right from the first deploy: links in emails, sign-in and installed apps all belong to it |
+| `ENVIRONMENT_NOTICE` | Empty |
+| `NEW_WORKSPACES` | `off` until anyone may make a workspace. It is `on` when empty |
+| `POSTMARK_SERVER_TOKEN`, `MAIL_FROM`, `POSTMARK_NOTIFICATION_STREAM` | A Postmark server of its own, with the 7-day retention add-on ([sign-in.md](sign-in.md)). Approval covers the whole Postmark account, so it isn't asked for twice |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | A client of its own, published, with production's callback address |
+| `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_TOKEN_KEY` | An app and a key of its own, or empty until wanted |
+| `AI_ANTHROPIC_KEY`, `AI_KEY_KEY` | Both new. Set `AI_MONTHLY_BUDGET` too: when it is empty there is no limit for the server as a whole |
+| `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Empty while the beta has no fees: billing is then off |
+| `BACKUP_REPO`, `BACKUP_PASSPHRASE`, `BACKUP_S3_*` | **A bucket, keys and passphrase of its own.** With staging's, the two would write into each other's backups. Run `bucket-check.sh` on it first ([backup.md](backup.md)) |
+| `BACKUP_ALERT_EMAIL` | Set it: when it is empty, nobody is told that backups fail |
+| `SECURITY_CONTACT`, `CONTACT_EMAIL` | The addresses people should write to |
+
+Keep `AI_KEY_KEY`, `SLACK_TOKEN_KEY` and `BACKUP_PASSPHRASE` in a password manager. Without them, the keys, tokens and backups they lock can't be read again.
+
+## Release
+
+Staging deploys `main` at every merge. Production changes only when you release:
+
+1. **Choose a commit of `main`** that staging has run for at least a day. An urgent fix needn't wait out the day, but goes through `main`, CI and staging like any other.
+2. **Look at what it brings.** An added migration (`A`) means the release can't simply be undone (below). A change in `deploy/` may bring a setting to fill in first:
+
+   ```bash
+   git fetch origin && git diff --name-status origin/production <commit> -- packages/db/migrations packages/editor deploy
+   ```
+
+3. **Open a pull request into `production`** from a branch at that commit. CI runs the checks it runs on any pull request into `main`:
+
+   ```bash
+   git push origin <commit>:refs/heads/release-2027-01-15
+   ```
+
+   ```bash
+   gh pr create --base production --head release-2027-01-15 --title "Release 2027-01-15" --body "What it brings"
+   ```
+
+4. **Merge it** with a merge commit, not a squash or a rebase: Git would then not know what this release brought, and the next one could conflict with it.
+5. **Check that a backup ran** in the last day (`admin backups`, in the server's container).
+6. **Deploy** the resource in Coolify. People's pages stay open, and save again when the server is back.
+7. **Check it:** `/api/health`, `/sync/health` and `/powersync/probes/liveness` answer, you can sign in, and a page you type in says **Saved**.
+
+Coolify builds the images again for production, so their system packages can be newer than the ones staging ran.
+
+## When a release is bad
+
+**Fix it in `main` and release again.** That is the usual answer, by a fix or by a new commit that undoes the change. Never undo it on `production` alone: Git would then leave the change out of every later release.
+
+What doesn't work, or costs something:
+- **Deploying the release before it** works only if the bad one had no migration. Older code won't start on a database with a migration it doesn't know. Take the commit from the command below: the one listed just before the merge in `git log` is the bad release itself. Afterwards, make sure Coolify follows the branch again.
+
+  ```bash
+  git fetch origin && git rev-parse origin/production^1
+  ```
+
+- **After a release that adds to the document format,** older code can damage pages that already use the addition. Such changes take two releases: the first reads the addition, the second writes it.
+- **Restoring a backup** loses everything written since. It is for lost or damaged data, not for a bad release.
+
+## Watch it from outside
+
+The server emails about backups, but can't say that it is down itself. Have an uptime service ask these every few minutes and email when one doesn't answer 200:
+
+| Address | Says that |
+| --- | --- |
+| `https://app.example.com/api/health` | the API is up, and its database answers |
+| `https://app.example.com/sync/health` | the page service is up, and its database answers |
+| `https://app.example.com/powersync/probes/liveness` | the service that syncs databases and the page list is up |
+
+They don't see everything: a full disk, or syncing that has fallen behind, can still answer 200. None of them needs signing in or says anything about people or their work.

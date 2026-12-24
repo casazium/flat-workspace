@@ -17,6 +17,23 @@ describe("positive", () => {
   });
 });
 
+describe("positive, which copy of the app it is (decision 0137)", () => {
+  const read = {
+    staging: readFileSync(new URL("../../../../deploy/staging/docker-compose.yml", import.meta.url), "utf8"),
+    coolify: readFileSync(new URL("../../../../deploy/coolify/docker-compose.yml", import.meta.url), "utf8"),
+    docker: readFileSync(new URL("../../../../deploy/staging/Dockerfile", import.meta.url), "utf8"),
+    example: readFileSync(new URL("../../../../deploy/staging/.env.example", import.meta.url), "utf8"),
+  };
+
+  it("is a build setting of both deployments, empty unless set, and given to the build before it runs", () => {
+    for (const file of ["staging", "coolify"] as const) expect(read[file], file).toContain('VITE_ENVIRONMENT_NOTICE: "${ENVIRONMENT_NOTICE:-}"');
+    const arg = read.docker.indexOf('ARG VITE_ENVIRONMENT_NOTICE=""');
+    expect(arg).toBeGreaterThan(read.docker.indexOf("FROM deps AS web"));
+    expect(arg).toBeLessThan(read.docker.indexOf("RUN pnpm --filter @workspace/web build"));
+    expect(read.example).toMatch(/^ENVIRONMENT_NOTICE=$/m);
+  });
+});
+
 describe("positive, the site's own headers (M7 PR 6)", () => {
   const site = caddyfile.split("\n\theader {\n")[1]!.split("\n\t}\n")[0]!;
   const policy = (text: string) => /Content-Security-Policy"? (?:content=)?"([^"]+)"/.exec(text)?.[1] ?? "";
@@ -27,6 +44,14 @@ describe("positive, the site's own headers (M7 PR 6)", () => {
     expect(site).toContain('X-Frame-Options "DENY"');
     expect(site).toContain('Referrer-Policy "no-referrer"');
     for (const feature of ["camera", "microphone", "geolocation", "payment", "usb"]) expect(site).toMatch(new RegExp(`Permissions-Policy "[^"]*\\b${feature}=\\(\\)`));
+  });
+
+  it("keeps the app out of search engines, with a read-only link's own stricter word left in place (decision 0137)", () => {
+    expect(site).toContain('X-Robots-Tag "noindex"');
+    expect(block("handle /s/*")).toContain('X-Robots-Tag "noindex, nofollow, noarchive"');
+    expect(caddyfile.match(/X-Robots-Tag/g)).toHaveLength(2);
+    // Under /sync, so the page service's health check is passed on to it.
+    expect(block("handle /sync*")).toContain("reverse_proxy sync:4322");
   });
 
   it("allows scripts only from itself, never eval, and sets each directive that has no fallback", () => {
