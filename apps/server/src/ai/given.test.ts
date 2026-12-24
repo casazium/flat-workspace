@@ -82,3 +82,39 @@ describe("edge cases", () => {
     expect(input).toEqual({ title: "T", parentId: "", private: "True" });
   });
 });
+
+describe("a new page's text that starts with its title again (decision 0146)", () => {
+  const text = (title: unknown, markdown: unknown, tool = "create_page") => given(tool, { title, markdown })["markdown"];
+
+  it("positive: loses that heading, of any size and with marks around it, and the blank lines after it", () => {
+    expect(text("Ferries", "# Ferries\n\nFerries are watercraft.\n\n## Types\n")).toBe("Ferries are watercraft.\n\n## Types\n");
+    for (const heading of ["# Ferries", "### ferries", "# **Ferries**", "#  Ferries  ", "# Ferries #", "\n \n  # Ferries"]) expect(text(" Ferries ", `${heading}\r\n\r\nText`)).toBe("Text");
+    expect(text("Bob’s “big” page", "# Bob's \"big\"  page\nText")).toBe("Text");
+  });
+
+  it("negative: keeps any other start", () => {
+    for (const markdown of ["# Ferries of Norway\n\nText", "## Types\n\n# Ferries", "Ferries\n\nText", "#Ferries\nText", "    # Ferries\nText", "- # Ferries", "```\n# Ferries\n```", "####### Ferries", "", " \n"]) expect(text("Ferries", markdown)).toBe(markdown);
+    for (const title of ["", "  ", "**", undefined, 7]) expect(text(title, "# **\nText")).toBe("# **\nText");
+    expect(text("Ferries", 7)).toBe(7);
+  });
+
+  it("negative: is only for a new page, not for text added to one", () => {
+    for (const tool of ["append_to_page", "update_page", "create_row"]) expect(text("Ferries", "# Ferries\nText", tool)).toBe("# Ferries\nText");
+  });
+
+  it("edge cases: a heading alone leaves no text, one said twice goes twice, and marks in a name count", () => {
+    for (const alone of ["# Ferries", "# Ferries\n", "# Ferries\n\n  \n"]) expect(text("Ferries", alone)!.toString().trim()).toBe("");
+    expect(text("Ferries", "# Ferries\n\n## Ferries\nText")).toBe("Text");
+    expect([text("C#", "# C#\nText"), text("C", "# C#\nText"), text("会议", "# 会议\nText"), text("Café", "# Cafe\u0301\nText")]).toEqual(["Text", "# C#\nText", "Text", "Text"]);
+    expect(text("Ferries", "# Ferries\n    code")).toBe("    code");
+  });
+
+  it("edge cases: stays quick with very long text", () => {
+    const from = performance.now();
+    for (const long of [" ".repeat(200_000), "\n".repeat(200_000), `# ${" ".repeat(200_000)}x`, `# F${" #".repeat(100_000)}`, `# F${" ".repeat(200_000)}x`, "# F\n".repeat(50_000)]) text("F", long);
+    // A title too long to be one isn't looked for.
+    for (const long of [`x${"*".repeat(100_000)}b`, `x${" ".repeat(100_000)}b`, "a ".repeat(50_000)]) expect(text(long, `# ${long}\nText`)).toBe(`# ${long}\nText`);
+    expect([text("a".repeat(1_000), `# ${"a".repeat(1_000)}\nText`), text("a".repeat(1_001), `# ${"a".repeat(1_001)}\nText`)!.toString().length]).toEqual(["Text", 1_008]);
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+});

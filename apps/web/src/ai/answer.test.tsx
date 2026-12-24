@@ -127,3 +127,38 @@ describe("edge cases", () => {
     }
   });
 });
+
+describe("a proposal's id, with its card shown below", () => {
+  const OTHER = PROPOSAL.replace("d9f2", "0000");
+  const said = (text: string) => {
+    const { container } = render(<p>{answerText(text, { titleOf: () => undefined, pageHref: (id) => id, open: () => {}, hasCard: (id) => id === PROPOSAL })}</p>);
+    return container.firstElementChild!.innerHTML;
+  };
+
+  it("positive: reads as the card below, as in the two answers seen on staging", () => {
+    expect(said(`The change is proposed as **${PROPOSAL}** on the page.`)).toBe("The change is proposed as <strong>the card below</strong> on the page.");
+    expect(said(`The proposal is **${PROPOSAL}**; please review and accept it.`)).toBe("The proposal is <strong>the card below</strong>; please review and accept it.");
+    expect(said(`I made \`${PROPOSAL.toUpperCase().replace("PR_", "pr_")}\`.`)).toBe("I made the card below.");
+  });
+
+  it("positive: isn't called an ID where the words before it do", () => {
+    expect(said(`The proposal ID is ${PROPOSAL}.`)).toBe("The proposal is the card below.");
+    expect(said(`Made. Proposal ID: **${PROPOSAL}**`)).toBe("Made. Proposal: <strong>the card below</strong>");
+    expect(said(`Proposal id:\`${PROPOSAL}\` and proposal ID is: ${PROPOSAL}`)).toBe("Proposal:the card below and proposal is: the card below");
+  });
+
+  it("negative: a proposal with no card here stays 'the proposal', and words about other ids stay as written", () => {
+    expect(said(`As I said in ${OTHER}.`)).toBe("As I said in the proposal.");
+    expect(said("The proposal ID is 42, and the page ID is 7.")).toBe("The proposal ID is 42, and the page ID is 7.");
+    expect(said(`The counterproposal ID is ${PROPOSAL}`)).toBe("The counterproposal ID is the card below");
+    expect(said(`\`\`\`\nproposal ID: ${PROPOSAL}\n\`\`\``)).toContain(PROPOSAL);
+  });
+
+  it("edge cases: said once after the word 'proposal', bold or not, and bold with more in it stays whole", () => {
+    expect(said(`The proposal **${PROPOSAL}** waits`)).toBe("The proposal waits");
+    expect(said(`**proposal ${PROPOSAL}** waits`)).toBe("<strong>proposal</strong> waits");
+    expect(said(`The proposal **see ${PROPOSAL}** waits`)).toBe("The proposal <strong>see the card below</strong> waits");
+    expect(said(PROPOSAL)).toBe("the card below");
+    expect(said(`${PROPOSAL} proposal ID: ${PROPOSAL}`)).toBe("the card below proposal: the card below");
+  });
+});

@@ -126,6 +126,9 @@ const textKey = (value: unknown): string | null => (typeof value === "string" &&
 /** A call's input, as the model meant it; nothing when it isn't an object. */
 const inputOf = (call: ToolCall): Record<string, unknown> => given(call.name, (typeof call.input === "object" && call.input !== null && !Array.isArray(call.input) ? call.input : {}) as Record<string, unknown>);
 
+/** A call's text to compare, as it was meant and as it was written: the same text may come with its page's title above it, or without (decision 0146). */
+const textsOf = (call: ToolCall): string[] => [inputOf(call), call.input as Record<string, unknown> | null].map((input) => textKey(input?.["markdown"])).filter((text) => text !== null);
+
 /** Whether two readings of a workspace's settings send requests to the same place, with the same key and model. */
 const samePlace = (a: AiSettings, b: AiSettings) =>
   a.mode === b.mode && a.model === b.model && a.endpointUrl === b.endpointUrl && (a.sealedKey === b.sealedKey || (a.sealedKey !== null && b.sealedKey !== null && a.sealedKey.equals(b.sealedKey)));
@@ -448,9 +451,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           if (asked["private"] !== true) continue;
           // The page whose text was asked for is back, so another beside it isn't that page put elsewhere.
           if (keep.onlyAsked) keep.refused = null;
-          const [title, text] = [textKey(asked["title"]), textKey(asked["markdown"])];
+          const title = textKey(asked["title"]);
           if (title !== null) keep.titles.add(title);
-          if (text !== null) keep.texts.add(text);
+          for (const text of textsOf(call)) keep.texts.add(text);
         }
         for (const call of called.calls) {
           calls++;
@@ -517,7 +520,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           break;
         default: {
           if (!WRITE_NAMES.has(call.name)) return { callId: call.id, content: `There is no tool called ${JSON.stringify(call.name).slice(0, 100)}.`, error: true };
-          const proposal = await (call.name === "create_row" || call.name === "update_row" ? propose(caller, call.name, input) : proposeText(caller, call.name, input, line, keep, renames.round, asked));
+          const proposal = await (call.name === "create_row" || call.name === "update_row" ? propose(caller, call.name, input) : proposeText(caller, call.name, input, textsOf(call), line, keep, renames.round, asked));
           line({ type: "proposal", proposal });
           value = { proposed: proposal.id, note: "Shown to the person as a proposal. Nothing has changed yet: they apply it or discard it after your answer. Don't propose it again." };
         }
@@ -557,7 +560,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
    * sees it, and still call it private. So, until a Private page is proposed, a later round may propose no page others
    * see, and none of what a call asked to keep Private is proposed for them, in the same round either.
    */
-  async function proposeText(caller: Caller, tool: string, input: Record<string, unknown>, line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked): Promise<Proposal> {
+  async function proposeText(caller: Caller, tool: string, input: Record<string, unknown>, texts: readonly string[], line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked): Promise<Proposal> {
     const wanted = tool === "create_page" && input["private"] === true;
     let proposal: Proposal;
     try {
@@ -592,7 +595,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       return { ...proposal, input: { ...proposal.input, private: true } };
     }
     const refusedBefore = made !== null && keep.refused !== null && keep.refused < round;
-    if (refusedBefore || keep.texts.has(textKey(input["markdown"])) || (made !== null && keep.titles.has(textKey(input["title"])))) throw new ToolError("invalid", PRIVATE_ONLY);
+    if (refusedBefore || texts.some((text) => keep.texts.has(text)) || (made !== null && keep.titles.has(textKey(input["title"])))) throw new ToolError("invalid", PRIVATE_ONLY);
     return proposal;
   }
 
