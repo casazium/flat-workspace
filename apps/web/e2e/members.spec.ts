@@ -148,4 +148,28 @@ test.describe("edge cases", () => {
     await expect(grace.page.getByRole("heading", { name: "No longer in E2E Studio" })).toBeVisible({ timeout: 30_000 });
     expect(await roleOf(workspaceId, grace.email)).toEqual({ role: "member", removed: true });
   });
+
+  test("the invite button waits for the seats left, so a press as they arrive isn't lost", async ({ browser, browserName }) => {
+    test.skip(browserName === "webkit", "Playwright's WebKit doesn't route the app's requests (as in templates.spec.ts); the workspace's tests cover the wait");
+    const { page } = await signIn(browser, newWorkspace(false, "E2E Studio", "owner", "free").invite, "Olu");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    await page.route("**/api/plan", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await openScreen(page, "Members");
+    await expect(membersList(page)).toContainText("Olu");
+    const make = page.getByRole("button", { name: "Make an invite link" });
+    // It was here before the seats, and moved from under a press as they arrived: the press did nothing.
+    await expect(make).toHaveCount(0);
+    release();
+    await expect(make).toBeVisible();
+    await expect(page.getByText("Free: 2 member seats left. Guests take no seat.")).toBeVisible();
+    const box = (await make.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.up();
+    await expect(page.getByLabel("Invite link")).toBeVisible();
+  });
 });
