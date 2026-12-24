@@ -185,3 +185,23 @@ test.describe("positive: text made a new page instead", () => {
     ]);
   });
 });
+
+test.describe("negative: a change for a page that isn't open", () => {
+  test("the card says so before Apply, and not for the open page", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    const planId = await planWith(owner.page, "launch on monday");
+    await say(owner.page, "Rename this page [[rename]]");
+    await expect(chat(owner.page).getByRole("region", { name: "Proposed: Rename “Plan” to “Named by the stand-in”" })).toBeVisible({ timeout: 30_000 });
+    await expect(chat(owner.page)).not.toContainText("Check the page");
+    // On a phone the page list is behind the chat, whose conversation stays while it is closed.
+    if (phone()) await chat(owner.page).getByRole("button", { name: "Close chat" }).click();
+    await titledPage(owner.page, "Ferry app");
+    await say(owner.page, "Rename this page [[before]]");
+    const warned = chat(owner.page).getByRole("region", { name: "Proposed: Rename “Plan” to “Named by the stand-in”" }).last();
+    await expect(warned).toContainText("Check the page: this is for “Plan”, not the page you had open when you asked.", { timeout: 30_000 });
+    await warned.getByRole("button", { name: "Discard" }).click();
+    await expect(warned).not.toContainText("Check the page");
+    expect(await query("SELECT title FROM app.page WHERE workspace_id = $1 AND id = $2", [workspaceId, planId])).toEqual([{ title: "Plan" }]);
+  });
+});

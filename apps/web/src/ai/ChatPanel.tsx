@@ -1,6 +1,6 @@
 import { MAX_EARLIER, shortInput, type EarlierProposal } from "@workspace/ai/earlier";
 import { MAX_MESSAGE } from "@workspace/ai/prompts";
-import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useOnline } from "../workspace/online.ts";
 import type { AiStatus, ApplyRequest, ChatLine, ChatMessage, ChatProposal, ChatRequest } from "../workspace/api.ts";
 
@@ -61,7 +61,9 @@ const UNAVAILABLE: Record<string, string> = {
 
 type ProposalState = "open" | "applying" | "applied" | "discarded" | "changed" | "failed" | "replaced";
 type Proposed = { proposal: ChatProposal; state: ProposalState; key: string; problem: string | null; made: string | null; /** The same text put elsewhere, which the person can switch to. */ other: ChatProposal | null };
-type Answer = { role: "assistant"; text: string; step: string | null; cites: Array<{ pageId: string; title: string }>; proposals: Proposed[]; problem: string | null; done: boolean; /** It asked for a Private page the person hasn't allowed. */ privateOff?: boolean };
+type Answer = { role: "assistant"; text: string; step: string | null; cites: Array<{ pageId: string; title: string }>; proposals: Proposed[]; problem: string | null; done: boolean; /** What it was asked, and with which page open. */ asked?: Asked; /** It asked for a Private page the person hasn't allowed. */ privateOff?: boolean };
+/** `sent` is the open page as the server was told it: null for a Private one the person hasn't allowed. */
+type Asked = { pageId: string | null; sent: string | null; text: string };
 type Entry = { role: "user"; text: string } | Answer;
 
 const newId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
@@ -109,6 +111,9 @@ const withProposal = (list: readonly Proposed[], proposal: ChatProposal, replace
 
 /** Sent when the person wanted a change and the answer only wrote it. */
 export const ASK_FOR_CHANGE = "Make that a change I can apply: propose it with your tools, rather than writing it in your answer.";
+
+/** Sent when a page changed before Apply. */
+const ASK_AGAIN = "The page changed before I could apply your change. Read it again and propose the change again.";
 
 /** What an answer proposed, as the server takes it back. A title that was corrected is left out: its correction is there. */
 const proposedBy = (a: Answer): EarlierProposal[] =>
@@ -186,6 +191,48 @@ export function proposalTitle(p: ChatProposal): string {
   return "A change";
 }
 
+/** Phones write curly quotes for straight ones. */
+const plainQuotes = (text: string) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
+const WORD = /[\p{L}\p{N}]/u;
+/** Scripts written without spaces between words, where a title has no edge to look for. */
+const UNSPACED = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}\p{Script=Lao}\p{Script=Khmer}\p{Script=Myanmar}]/u;
+
+/**
+ * Whether `said` names a page by its title, as whole words. It is said of fewer titles than the server finds (decision
+ * 0142), since a warning too many costs less than one too few: a title of one word counts only with its capitals, so
+ * "make this page shorter" names neither "Page" nor "page"; and none counts beside another capitalised word, which is
+ * likely a longer title: "the Launch Plan page" doesn't name "Plan". Scripts without capitals go by the words alone.
+ */
+function names(said: string, title: string): boolean {
+  let [text, find] = [plainQuotes(said), plainQuotes(title.trim())];
+  const given = text;
+  if ([...find].length < 2) return false;
+  if (/\s/.test(find)) [text, find] = [text.toLowerCase(), find.toLowerCase()];
+  else if (find === find.toLowerCase() && find !== find.toUpperCase()) return false;
+  const joined = (edge: string, next: string) => WORD.test(next) && !UNSPACED.test(edge) && !UNSPACED.test(next);
+  for (let at = text.indexOf(find); at !== -1; at = text.indexOf(find, at + 1)) {
+    const end = at + find.length;
+    if (joined(find[0]!, text[at - 1] ?? " ") || joined(find.at(-1)!, text[end] ?? " ")) continue;
+    // A capital at the start of a sentence is no name: "Shorten Plan".
+    if (/[^\s.!?:][^\S\n]+\p{Lu}[\p{L}\p{N}]* $/u.test(given.slice(Math.max(0, at - 60), at)) || /^ \p{Lu}/u.test(given.slice(end, end + 3))) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * The title of the page, database or row a proposal changes, where that isn't the page that was open when the person
+ * asked; null where it is, where none was open, or where they named it themselves (decision 0145). A model may take
+ * "this page" for one the conversation was about before. A new page goes by the one it is put under.
+ */
+export function elsewhere(p: ChatProposal, asked: Pick<Asked, "pageId" | "text">): string | null {
+  if (asked.pageId === null) return null;
+  const v = p.preview;
+  const about = "database" in v ? [v.row, v.database].filter((it) => it !== null) : "parent" in v ? (v.parent === null ? [] : [v.parent]) : [v.page];
+  if (about.length === 0 || about.some((it) => it.id === asked.pageId) || names(asked.text, about[0]!.title)) return null;
+  return about[0]!.title.trim() || "Untitled";
+}
+
 /** Where an applied proposal's change can be seen. */
 const madeAt = (p: ChatProposal, result: Record<string, string>): string | null => result["pageId"] ?? result["rowId"] ?? ("page" in p.preview ? p.preview.page.id : null);
 
@@ -229,11 +276,13 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
       return last === undefined || last.role !== "assistant" ? list : [...list.slice(0, -1), change(last)];
     });
 
-  async function send(text: string) {
+  /** `about`: for a button that asks again, what its answer was asked, whose page and words still say which page is meant. */
+  async function send(text: string, about?: Asked) {
     const words = text.trim();
     if (words === "" || busy || !available) return;
+    const about_: Asked = about ?? { pageId, sent: sentPage, text: words };
     const asked: Entry[] = [...entries, { role: "user", text: words }];
-    setEntries([...asked, { role: "assistant", text: "", step: null, cites: [], proposals: [], problem: null, done: false }]);
+    setEntries([...asked, { role: "assistant", text: "", step: null, cites: [], proposals: [], problem: null, done: false, asked: about_ }]);
     setDraft("");
     setBusy(true);
     const abort = new AbortController();
@@ -246,7 +295,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
     let heard = false;
     let text_ = "";
     try {
-      await ask({ chatId, pageId: sentPage, messages: sentMessages(asked) }, abort.signal, (line) => {
+      await ask({ chatId, pageId: about_.sent, messages: sentMessages(asked) }, abort.signal, (line) => {
         heard = true;
         if (line.type !== "text" && line.type !== "restart" && !between) {
           round = text_.length;
@@ -392,7 +441,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                 </p>
               )}
               {entry.proposals.map((p) => (
-                <ProposalCard key={p.proposal.id} p={p} writing={!entry.done} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onSwitch={(other) => switchTo(p, other)} onAgain={() => void send("The page changed before I could apply your change. Read it again and propose the change again.")} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
+                <ProposalCard key={p.proposal.id} p={p} other={entry.asked === undefined ? null : elsewhere(p.proposal, entry.asked)} writing={!entry.done} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onSwitch={(other) => switchTo(p, other)} onAgain={() => void send(ASK_AGAIN, entry.asked)} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
               ))}
               {/* Read from what the server sent, not from the model's words, which may claim a change it never proposed. */}
               {i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.privateOff === true ? (
@@ -404,7 +453,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                   <button type="button" className="link" disabled={busy || !available} onClick={() => {
                     // The button goes with the line; without this the focus would go with it, and Escape with the focus.
                     input.current?.focus();
-                    void send(ASK_FOR_CHANGE);
+                    void send(ASK_FOR_CHANGE, entry.asked);
                   }}>
                     Ask for it as a change
                   </button>
@@ -480,17 +529,24 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   );
 }
 
-type CardProps = { p: Proposed; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onSwitch: (other: ChatProposal) => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
+type CardProps = { p: Proposed; /** The title of the page it changes, where that isn't the one open when it was asked for. */ other: string | null; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onSwitch: (other: ChatProposal) => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
 
-function ProposalCard({ p, busy, writing, onApply, onDiscard, onSwitch, onAgain, pageHref, onOpenPage }: CardProps) {
+function ProposalCard({ p, other, busy, writing, onApply, onDiscard, onSwitch, onAgain, pageHref, onOpenPage }: CardProps) {
   const v = p.proposal.preview;
   const title = proposalTitle(p.proposal);
+  const warning = useId();
+  const warns = other !== null && (p.state === "open" || p.state === "applying" || p.state === "failed");
   // Until its answer is finished, a new title may still be replaced by a corrected one, whose Apply can land just where
   // this one's was: neither can be pressed before then (decision 0133).
   const held = writing && p.proposal.tool === "rename_page";
   return (
     <section className={`proposal ${p.state}`} aria-label={`Proposed: ${title}`}>
       <h3>{title}</h3>
+      {warns ? (
+        <p id={warning} className="elsewhere">
+          Check the page: this is for “{other}”, not the page you had open when you asked.
+        </p>
+      ) : null}
       {"removed" in v && v.removed !== null ? (
         <>
           <p className="hint">Takes out</p>
@@ -519,7 +575,7 @@ function ProposalCard({ p, busy, writing, onApply, onDiscard, onSwitch, onAgain,
       {p.state === "open" ? <p className="hint">{held ? "Nothing has changed. You can apply this once the answer is finished." : "Nothing changes until you press Apply."}</p> : null}
       {p.state === "open" || p.state === "failed" || p.state === "applying" ? (
         <div className="actions">
-          <button type="button" onClick={onApply} disabled={held || p.state === "applying"}>
+          <button type="button" onClick={onApply} disabled={held || p.state === "applying"} aria-describedby={warns ? warning : undefined}>
             {p.state === "applying" ? "Applying…" : "Apply"}
           </button>
           <button type="button" className="link" onClick={onDiscard} disabled={held || p.state === "applying"}>

@@ -842,6 +842,8 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .chat-cites { color: var(--muted); font-size: 12px; }
 .proposal { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
 .proposal h3 { margin: 0; font-size: 14px; }
+/* A change for another page than the one that was open: read before Apply. */
+.proposal .elsewhere { margin: 0; padding-left: 8px; border-left: 3px solid var(--warn); font-size: 14px; }
 .proposal pre { margin: 0; max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; background: var(--hover); padding: 6px 8px; border-radius: 6px; }
 .proposal pre.removed { text-decoration: line-through; color: var(--muted); }
 .proposal dl { margin: 0; display: grid; gap: 2px; }

@@ -193,7 +193,7 @@ export function historyOf(messages: readonly Message[], openPageId: string | nul
   }
   const last = turns.at(-1);
   if (last === undefined || last.role !== "user") throw new PromptError("end with the person's message");
-  turns[turns.length - 1] = chatTurn((last as { text: string }).text, openPageId, named);
+  turns[turns.length - 1] = chatTurn((last as { text: string }).text, openPageId, named, turns.length > 1);
   // The provider takes a conversation that starts with the person.
   if (turns[0]!.role !== "user") turns.unshift({ role: "user", text: "(Earlier in this conversation.)" });
   return turns;

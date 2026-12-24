@@ -67,11 +67,11 @@ export function shortInput(input: Record<string, unknown>): { input: Record<stri
 }
 
 /** The call the model made for a proposal, from the input Apply takes, and what it came to. Null for one it can't have made. */
-export function earlierCall({ tool, input, state, cut = false }: EarlierProposal, id: string): { call: ToolCall; result: string } | null {
+export function earlierCall({ tool, input, state, made: madeId, cut = false }: EarlierProposal, id: string): { call: ToolCall; result: string } | null {
   const whole = shortInput(input);
   if (whole === null) return null;
   const short = whole.input;
-  const made = (name: string, from: Record<string, unknown>) => ({ call: { id, name, input: from }, result: `${RESULT[state]}${cut || whole.cut ? CUT : ""}` });
+  const made = (name: string, from: Record<string, unknown>) => ({ call: { id, name, input: from }, result: `${RESULT[state]}${state === "applied" && madeId !== undefined && (tool === "create_page" || tool === "create_row") ? ` Its id: ${madeId}.` : ""}${cut || whole.cut ? CUT : ""}` });
   if (tool === "rename_page") return made(tool, { pageId: short["pageId"], title: short["title"] });
   if (tool === "create_page") {
     // Where the person moved it from is the card's to know: the tool takes no such field.

@@ -78,3 +78,14 @@ describe("edge cases: a page moved on its card", () => {
     expect(call.input).toEqual({ parentId: null, title: "T", markdown: "x", private: false });
   });
 });
+
+describe("edge cases: the id of what was made", () => {
+  it("is told for a page or a row once made, and for nothing else", () => {
+    const result = (over: Partial<EarlierProposal>) => earlierCall({ tool: "create_page", state: "applied", made: "p_new", input: { title: "T" }, ...over }, "c1")!.result;
+    for (const tool of ["create_page", "create_row"] as const) expect(result({ tool })).toMatch(/the change was made\. Its id: p_new\.$/);
+    for (const state of EARLIER_STATES.filter((s) => s !== "applied")) expect(result({ state })).not.toContain("p_new");
+    expect(result({ tool: "rename_page", input: { pageId: "p_1", title: "T" } })).not.toContain("p_new");
+    const { made: _, ...without } = { tool: "create_page" as const, state: "applied" as const, made: "x", input: { title: "T" } };
+    expect(earlierCall(without, "c1")!.result).not.toContain("id");
+  });
+});
