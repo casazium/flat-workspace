@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { migrate, MigrationError, readMigrations, type Migration } from "./index.ts";
-import { contents, growTo, lost, OLD_ID_WORKSPACE, STATUS, STUDIO, tablesOf, VERSIONS, versionNames, type Contents, type Version } from "./older-database.ts";
+import { added, contents, growTo, lost, OLD_ID_WORKSPACE, STATUS, STOPS, STUDIO, tablesOf, VERSIONS, type Contents, type Version } from "./older-database.ts";
 import { testDatabase, type TestDatabase } from "./testing.ts";
 
 /**
@@ -12,11 +12,15 @@ import { testDatabase, type TestDatabase } from "./testing.ts";
 
 /** Each line an upgrade may lose, and the migration that means it. */
 const LOSSES: Array<{ line: string; by: string }> = [
+  // Links' secrets moved to a table that is never synced.
+  { line: "app.page_link.token_hash: column gone", by: "0008" },
   // M1's sign-in went, its members' names kept in app.legacy_member.
   { line: "app.member: table gone", by: "0012" },
   { line: "app.session: table gone", by: "0012" },
   { line: "app.invite i_m1: row gone", by: "0012" },
   { line: `app.invite_redemption ${"4".repeat(64)}: row gone`, by: "0012" },
+  // A guest has a database's rows with the database.
+  { line: "app.guest_page u_gus:r_first: row gone", by: "0016" },
   // `kind` says it instead, and how long versions are kept comes from the plan.
   { line: "page_bodies.page_history.repaired: column gone", by: "0024" },
   { line: "page_bodies.page_history.expires_at: column gone", by: "0035" },
@@ -27,22 +31,24 @@ const LOSSES: Array<{ line: string; by: string }> = [
   { line: `app.import_item ${STUDIO}|Private export|Own.csv: row gone`, by: "0045" },
   { line: 'app.import_row r_own: source_key was "Private export", now "Private export\\u001fprivate\\u001fu_mel"', by: "0045" },
 ];
-/** Those of tables and rows a database at `version` had. */
-const BEGAN: Array<[RegExp, Version]> = [
-  [/import_/, "m3"],
-  [/ai_month_total/, "m6"],
+/** The stop at which rows a line is about were first there. */
+const BEGAN: Array<[RegExp, string]> = [
+  [/guest_page/, "0015"],
+  [/import_/, "0020"],
+  [/ai_month_total/, "0034"],
+  [/invite/, "0009"],
 ];
-const began = (line: string): Version => BEGAN.find(([re]) => re.test(line))?.[1] ?? "m1";
-const expected = (version: Version): string[] =>
-  LOSSES.filter(({ line, by }) => by > VERSIONS[version] && versionNames.indexOf(began(line)) <= versionNames.indexOf(version))
+const began = (line: string): string => BEGAN.find(([re]) => re.test(line))?.[1] ?? "0000";
+const expected = (stop: string): string[] =>
+  LOSSES.filter(({ line, by }) => by > stop && began(line) <= stop)
     .map((l) => l.line)
     .sort();
 
 const newest = readMigrations();
-const after = (version: Version) => newest.filter((m) => m.id.slice(0, 4) > VERSIONS[version]).map((m) => m.id);
+const after = (stop: string) => newest.filter((m) => m.id.slice(0, 4) > stop).map((m) => m.id);
 
 /** A database at `version`, for `use`, and dropped after. */
-async function at<T>(version: Version, use: (db: TestDatabase, before: Contents) => Promise<T>): Promise<T> {
+async function at<T>(version: Version | (string & {}), use: (db: TestDatabase, before: Contents) => Promise<T>): Promise<T> {
   const db = await testDatabase(undefined, { migrated: false, max: 4 });
   try {
     await growTo(db.pool, version);
@@ -68,11 +74,14 @@ async function shape(db: TestDatabase): Promise<string[]> {
 }
 
 describe("positive", () => {
-  it.each(versionNames)("takes a database in use since %s to the newest version, losing only what a migration means to", async (version) => {
-    await at(version, async (db, before) => {
-      expect([...before.values()].reduce((n, rows) => n + rows.size, 0)).toBeGreaterThan(60);
-      expect(await migrate(db.pool)).toEqual(after(version));
-      expect(lost(before, await contents(db.pool))).toEqual(expected(version));
+  it.each(STOPS)("takes a database left at migration %s to the newest version, losing only what a migration means to", async (stop) => {
+    await at(stop, async (db, before) => {
+      expect([...before.values()].reduce((n, rows) => n + rows.size, 0)).toBeGreaterThan(20);
+      expect(await migrate(db.pool)).toEqual(after(stop));
+      const now = await contents(db.pool);
+      expect(lost(before, now)).toEqual(expected(stop));
+      // What it added, for someone to read: a new line here is a value or row that a migration gives to old work.
+      expect(added(before, now)).toMatchSnapshot();
     });
   });
 
@@ -82,6 +91,7 @@ describe("positive", () => {
       const legacy = await db.pool.query("SELECT id, workspace_id, name, account_id FROM app.legacy_member ORDER BY id");
       expect(legacy.rows).toEqual([
         { id: "u_early", workspace_id: STUDIO, name: "Early Bird", account_id: "u_mel" },
+        { id: "u_late", workspace_id: STUDIO, name: "Late Comer", account_id: null },
         { id: "u_øst", workspace_id: OLD_ID_WORKSPACE, name: "Øst", account_id: null },
       ]);
       expect((await db.pool.query("SELECT pool, micros::int FROM app.ai_month_total ORDER BY pool")).rows).toEqual([{ pool: "all", micros: 1100 }, { pool: "us", micros: 1100 }]);
@@ -117,6 +127,19 @@ describe("positive", () => {
     });
   });
 
+  it("gives a guest each shared database once, without its rows, and the relation between two of them", async () => {
+    await at("m3", async (db) => {
+      await migrate(db.pool);
+      expect((await db.pool.query("SELECT page_id, kind FROM app.guest_page WHERE user_id = 'u_gus' ORDER BY page_id")).rows).toEqual([
+        { page_id: "d_areas", kind: "database" },
+        { page_id: "d_tasks", kind: "database" },
+        { page_id: "p_blank", kind: "page" },
+        { page_id: "p_shared", kind: "page" },
+      ]);
+      expect((await db.pool.query("SELECT rtrim(property_id, '0') AS property FROM app.guest_relation WHERE user_id = 'u_gus' ORDER BY 1")).rows).toEqual([{ property: "p_area" }, { property: "p_next" }]);
+    });
+  });
+
   it("ends with the same tables, rules and published rows as a new database", async () => {
     const fresh = await testDatabase();
     try {
@@ -148,6 +171,10 @@ describe("negative", () => {
     });
   });
 
+  it("doesn't grow a database to a version nobody wrote rows for", async () => {
+    await expect(at("0010", async () => {})).rejects.toThrow("no server's rows for 0010");
+  });
+
   it("refuses a database a newer server has already upgraded, and touches nothing", async () => {
     await at("m7", async (db, before) => {
       const older = newest.filter((m) => m.id.slice(0, 4) < VERSIONS.m7);
@@ -173,6 +200,26 @@ describe("negative", () => {
       ]);
     });
   });
+
+  it("would notice a column gone from a table with no rows, and what was put in a new one", async () => {
+    await at("m5", async (db, before) => {
+      await db.pool.query('ALTER TABLE auth.account DROP COLUMN "idToken"');
+      await db.pool.query("ALTER TABLE app.favorite ADD COLUMN made timestamptz DEFAULT now()");
+      await db.pool.query("INSERT INTO app.favorite (id, user_id, workspace_id, page_id, sort_key, made) VALUES ('u_ann:p_plan', 'u_ann', $1, 'p_plan', 'z', '2020-01-01')", [STUDIO]);
+      const now = await contents(db.pool);
+      expect(before.get("auth.account")!.size).toBe(0);
+      expect(lost(before, now)).toEqual(["auth.account.idToken: column gone"]);
+      expect(added(before, now).filter((l) => /made|new row/.test(l))).toEqual([
+        "app.favorite (a new row) created_at = now (1)",
+        'app.favorite (a new row) made = "2020-01-01T00:00:00+00:00" (1)',
+        'app.favorite (a new row) page_id = "p_plan" (1)',
+        'app.favorite (a new row) sort_key = "z" (1)',
+        'app.favorite (a new row) user_id = "u_ann" (1)',
+        'app.favorite (a new row) workspace_id = "w_studio" (1)',
+        "app.favorite made = now (3)",
+      ]);
+    });
+  });
 });
 
 describe("edge cases", () => {
@@ -188,9 +235,9 @@ describe("edge cases", () => {
   it("upgrades once when two servers start together", async () => {
     await at("m2", async (db, before) => {
       const ran = await Promise.all([migrate(db.pool), migrate(db.pool)]);
-      expect(ran.flat()).toEqual(after("m2"));
+      expect(ran.flat()).toEqual(after(VERSIONS.m2));
       expect(ran.some((r) => r.length === 0)).toBe(true);
-      expect(lost(before, await contents(db.pool))).toEqual(expected("m2"));
+      expect(lost(before, await contents(db.pool))).toEqual(expected(VERSIONS.m2));
     });
   });
 
@@ -200,13 +247,23 @@ describe("edge cases", () => {
       await migrate(db.pool);
       const before = await contents(db.pool);
       const refused: string[] = [];
+      let written = 0;
       for (const { name } of await tablesOf(db.pool)) {
-        const { column } = await one<{ column: string }>(db, "SELECT quote_ident(attname) AS column FROM pg_attribute WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped AND attidentity = '' ORDER BY attnum LIMIT 1", [name]);
+        // Every column to itself, so each rule and each trigger on a column runs.
+        const { columns } = await one<{ columns: string }>(
+          db,
+          "SELECT string_agg(format('%1$I = %1$I', attname), ', ') AS columns FROM pg_attribute WHERE attrelid = $1::regclass AND attnum > 0 AND NOT attisdropped AND attidentity = '' AND attgenerated = ''",
+          [name],
+        );
         const { rows } = await db.pool.query<{ at: string }>(`SELECT ctid::text AS at FROM ${name}`);
         for (const { at: row } of rows) {
-          await db.pool.query(`UPDATE ${name} SET ${column} = ${column} WHERE ctid = $1::tid`, [row]).catch((e: Error) => refused.push(`${name}: ${e.message}`));
+          await db.pool.query(`UPDATE ${name} SET ${columns} WHERE ctid = $1::tid`, [row]).then(
+            (r) => (written += r.rowCount!),
+            (e: Error) => refused.push(`${name}: ${e.message}`),
+          );
         }
       }
+      expect(written).toBeGreaterThan(150);
       expect(refused).toEqual(['app.workspace: new row for relation "workspace" violates check constraint "workspace_id_ascii"']);
       expect(lost(before, await contents(db.pool))).toEqual([]);
     });

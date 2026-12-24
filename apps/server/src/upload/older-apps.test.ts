@@ -3,6 +3,9 @@ import { migrate } from "@workspace/db";
 import { contents, growTo, lost, STATUS, STUDIO, type Version } from "@workspace/db/older-database";
 import { testDatabase, type TestDatabase } from "@workspace/db/testing";
 import { describe, expect, it } from "vitest";
+import { DEV_SECRET } from "@workspace/tokens";
+import { buildApp } from "../app.ts";
+import { memoryTransport } from "../mail.ts";
 import { applyUpload, MAX_AGE_MS, type Result } from "./apply.ts";
 import { parseUpload } from "./parse.ts";
 
@@ -53,6 +56,35 @@ async function appliedThen(db: TestDatabase, requests: readonly Recorded[]): Pro
   for (const { by, body, hashes } of requests) {
     const ids = opIds([{ by, body, hashes, headers: {} }]);
     await db.pool.query("INSERT INTO app.write_ledger (user_id, install_id, op_id, hash, status) SELECT $1, $2, o, h, 'applied' FROM unnest($3::text[], $4::text[]) AS t(o, h)", [by, body.installId, ids, hashes]);
+  }
+}
+/** Sends requests to the API as the browsers they came from did: each person signed in, with the headers they sent. */
+async function sendOverHttp(db: TestDatabase, requests: readonly Recorded[]): Promise<Result[]> {
+  const mail = memoryTransport();
+  const ORIGIN = "http://localhost:5173";
+  const app = buildApp({ pool: db.pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail });
+  const cookies = new Map<string, string>();
+  const post = (by: string, url: string, payload: object, headers: Record<string, string> = {}) =>
+    app.inject({ method: "POST", url, payload, headers: { ...headers, origin: ORIGIN, "x-real-ip": `10.7.0.${by.length + by.charCodeAt(2)}`, cookie: cookies.get(by) ?? "" } });
+  try {
+    const all: Result[] = [];
+    for (const { by, headers, body } of requests) {
+      if (!cookies.has(by)) {
+        const email = `${by.slice(2)}@example.test`;
+        expect((await post(by, "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" })).statusCode).toBe(200);
+        const signedIn = await post(by, "/api/auth/sign-in/email-otp", { email, otp: /is (\d{8})/.exec(mail.sent.at(-1)!.text)![1]! });
+        expect(signedIn.statusCode).toBe(200);
+        cookies.set(by, [signedIn.headers["set-cookie"]!].flat().map((c) => c.split(";")[0]!).join("; "));
+      }
+      // The route goes by the real clock, so these are changes made just now. The time isn't in the hash.
+      const ops = body.ops.map((o) => ({ ...o, metadata: JSON.stringify({ ...(JSON.parse(o.metadata) as object), createdAt: Date.now() }) }));
+      const res = await post(by, "/api/sync/upload", { ...body, ops }, headers);
+      expect(res.statusCode).toBe(200);
+      all.push(...res.json<{ results: Result[] }>().results);
+    }
+    return all;
+  } finally {
+    await app.close();
   }
 }
 const rows = async (db: TestDatabase, sql: string, values: unknown[] = []) => (await db.pool.query(sql, values)).rows as Array<Record<string, unknown>>;
@@ -121,6 +153,15 @@ describe("positive", () => {
   });
 });
 
+describe("positive, over HTTP", () => {
+  it.each(APPS)("answers the app of %s as it asks, with the headers it sent", async (version) => {
+    await upgraded(version, async (db, { requests }) => {
+      expect(requests.every((r) => "x-changes-by" in r.headers === (version === "m7"))).toBe(true);
+      expect(not("applied", requests, await sendOverHttp(db, requests))).toEqual([]);
+    });
+  });
+});
+
 describe("negative", () => {
   it.each(APPS)("refuses the changes of %s from someone who has left since, and changes nothing", async (version) => {
     await upgraded(version, async (db, { at, requests }) => {
@@ -176,6 +217,15 @@ describe("edge cases", () => {
       },
       (db, { requests }) => appliedThen(db, requests),
     );
+  });
+
+  it.each(APPS)("goes on where the app of %s stopped when half its changes were saved, and it sends them all again", async (version) => {
+    await upgraded(version, async (db, { at, requests }) => {
+      const half = Math.floor(requests.length / 2);
+      const first = await send(db, requests.slice(0, half), at + HOUR);
+      const again = await send(db, requests, at + 2 * HOUR);
+      expect(again.map((r) => r.status)).toEqual([...first.map(() => "duplicate"), ...again.slice(first.length).map(() => "applied")]);
+    });
   });
 
   it.each(APPS)("gives each change of %s the hash that day's server gave it", (version) => {

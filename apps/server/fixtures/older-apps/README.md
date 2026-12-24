@@ -9,7 +9,7 @@ Each file holds the requests one past version of the app made to `POST /api/sync
 | `m5.json` | With comments, notifications and favorites (12 December 2026) | c00bda5 | 0026 |
 | `m7.json` | With `x-changes-by`, the header that names whose changes they are (21 December 2026) | a1ad6f2 | 0047 |
 
-They were recorded, not written: `record.ts` runs that version's own write functions, PowerSync queue and uploader on a made-up workspace, and that version's own hashing. **Never edit one so that a test passes.** A failure means a device that has been offline since then would lose its changes.
+They were recorded, not written: `record.ts` runs that version's own write functions, PowerSync queue and uploader on a made-up workspace, and that version's own hashing. **Never edit one so that a test passes.** A failure means a device that has been offline since then would have changes refused: a bug, unless a rule was made stricter on purpose, which the decision for that rule should say.
 
 To record a version, such as the one before a change to the upload's format:
 
@@ -19,4 +19,4 @@ git worktree add --detach ../older <commit>
 node apps/server/fixtures/older-apps/record.ts ../older <name>
 ```
 
-Then add the name to `VERSIONS` and `SEEDS` in `packages/db/src/older-database.ts`, with rows of whatever tables came since, and to `APPS` in the test.
+Then add the name to `VERSIONS` and a stop to `SEEDS` in `packages/db/src/older-database.ts`, with rows of whatever tables came since, and to `APPS` in the test.
