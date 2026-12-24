@@ -198,7 +198,8 @@ export type ChatRequest = { chatId: string; pageId: string | null; messages: Cha
 /** A change chat proposes: the input Apply takes, and what it would do. */
 export type ChatProposal = { id: string; tool: "edit_page" | "create_page" | "rename_page" | "create_row" | "update_row"; input: Record<string, unknown>; preview: ProposalPreview };
 export type ProposalPreview =
-  | { page: { id: string; title: string }; markdown: string; removed: string | null }
+  /** `private` is whether the page is the person's own Private page; a server older than this app doesn't say. */
+  | { page: { id: string; title: string }; markdown: string; removed: string | null; private?: boolean }
   | { parent: { id: string; title: string } | null; private: boolean; title: string; markdown: string }
   /** A new title for a page; `page.title` is the one it has. */
   | { page: { id: string; title: string }; title: string }

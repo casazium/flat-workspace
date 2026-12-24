@@ -16,9 +16,9 @@ import {
   getRows,
   listPages,
   MAX_LIST,
-  movePage,
+  MAX_NAMED, movePage, pagesNamed,
   placeOf,
-  previewRename,
+  previewEdit, previewRename,
   renamePage,
   search,
   ToolError,
@@ -724,5 +724,132 @@ describe("edge cases: a page asked for in Private", () => {
     const { pageId: parentId } = await createPage(deps, ann, { title: "Shared", markdown: "", idempotencyKey: key() });
     await refused(createPage(deps, ann, { title: "x", markdown: "", parentId, private: true, idempotencyKey: key() }), "invalid", /isn't private/);
     await refused(getPage(deps, ann, { pageId: "p_none" }), "not_found");
+  });
+});
+
+/** Pages a message names, as the words they were found by. */
+const named = async (w: World, who: string, message: string, over = {}) => (await pagesNamed(pool, await w.caller(who, over), message)).map((n) => n.words);
+
+describe("positive: pages a message names", () => {
+  it("finds a title in any case, a database and a row, in the words the person wrote", async () => {
+    const w = await world();
+    const plan = await made(w, "x", { title: "Launch plan" });
+    const db = `p_named_${w.ws}`;
+    const row = `p_named_row_${w.ws}`;
+    await w.upload(w.ann, [
+      { op: "PUT", table: "page", id: db, data: { workspace_id: w.ws, parent_id: null, scope: "workspace", title: "Tasks", sort_key: "m", kind: "database" } },
+      { op: "PUT", table: "page", id: row, data: { workspace_id: w.ws, parent_id: db, scope: "workspace", title: "Book venue", sort_key: "m", kind: "row" } },
+    ]);
+    expect(await pagesNamed(pool, await w.caller(w.ben), "Put BOOK VENUE from Tasks in the launch plan")).toEqual([
+      { id: plan, kind: "page", words: "launch plan" },
+      { id: row, kind: "row", words: "BOOK VENUE" },
+      { id: db, kind: "database", words: "Tasks" },
+    ]);
+  });
+
+  it("finds a title with its possessive, in curly quotes, and in a script without spaces", async () => {
+    const w = await world();
+    for (const title of ["Launch plan", "Bob's Page", "会議 メモ"]) await made(w, "x", { title });
+    expect(await named(w, w.ben, "What is the launch plan's budget?")).toEqual(["launch plan"]);
+    expect(await named(w, w.ben, "Read Bob’s Page, please")).toEqual(["Bob’s Page"]);
+    expect(await named(w, w.ben, "会議 メモを読んで")).toEqual(["会議 メモ"]);
+  });
+});
+
+describe("negative: pages a message names", () => {
+  it("finds none the person can't read, may not have sent, or put in the trash", async () => {
+    const w = await world();
+    await made(w, "x", { title: "Secret plan", private: true });
+    const mine = await made(w, "x", { title: "Diary notes", private: true, by: w.ben });
+    const gone = await made(w, "x", { title: "Old plan" });
+    await trashPage(deps, await w.caller(w.ann), { pageId: gone, idempotencyKey: key() });
+    const message = "Secret plan, Diary notes, Old plan";
+    expect((await pagesNamed(pool, await w.caller(w.ben), message)).map((n) => n.id)).toEqual([mine]);
+    expect(await named(w, w.ben, message, { privateAllowed: false })).toEqual([]);
+    expect(await named(w, w.gus, message)).toEqual([]);
+  });
+
+  it("doesn't take part of a word, or a one-word title written without its capitals, for a page", async () => {
+    const w = await world();
+    for (const title of ["Notes", "Art", "Plan B"]) await made(w, "x", { title });
+    expect(await named(w, w.ben, "add notes on the start of Artful plan bees")).toEqual([]);
+    expect(await named(w, w.ben, "add to Notes")).toEqual(["Notes"]);
+  });
+
+  it("writes no text on a database's page, previewed or applied", async () => {
+    const w = await world();
+    const db = `p_text_${w.ws}`;
+    await w.upload(w.ann, [{ op: "PUT", table: "page", id: db, data: { workspace_id: w.ws, parent_id: null, scope: "workspace", title: "Tasks", sort_key: "m", kind: "database" } }]);
+    const input = { pageId: db, place: "end", markdown: "x" };
+    await refused(previewEdit(deps, await w.caller(w.ann), input), "invalid", /create_row/);
+    await refused(editPage(deps, await w.caller(w.ann), { ...input, idempotencyKey: key() }), "invalid", /create_row/);
+  });
+});
+
+describe("edge cases: pages a message names", () => {
+  it("takes the longest title for the words it covers, a shorter one where it stands alone, and both of one name", async () => {
+    const w = await world();
+    for (const title of ["Launch Plan", "Plan", "Launch Plan"]) await made(w, "x", { title });
+    expect(await named(w, w.ben, "Read the Launch Plan")).toEqual(["Launch Plan", "Launch Plan"]);
+    expect(await named(w, w.ben, "Read the Launch Plan and the Plan")).toEqual(["Launch Plan", "Launch Plan", "Plan"]);
+  });
+
+  it("finds a title that is the whole message, ignores blank and one-letter titles, and stops at the most allowed", async () => {
+    const w = await world();
+    for (const title of ["", "  ", "A", "  Big plan  "]) await made(w, "x", { title });
+    expect(await named(w, w.ben, "Big plan")).toEqual(["Big plan"]);
+    expect(await named(w, w.ben, "A")).toEqual([]);
+    const titles = Array.from({ length: MAX_NAMED + 1 }, (_, i) => `Team page ${i}`);
+    for (const title of titles) await made(w, "x", { title });
+    expect(await named(w, w.ben, titles.slice(1).join(", "))).toHaveLength(MAX_NAMED);
+    expect(await named(w, w.ben, titles.join(", "))).toHaveLength(MAX_NAMED);
+  });
+
+  it("takes titles and messages as they are: marks a search would read, a NUL, and letters that change length in lower case", async () => {
+    const w = await world();
+    for (const title of ["100% plan_x", "Launch plan"]) await made(w, "x", { title });
+    expect(await named(w, w.ben, "100% plan_x")).toEqual(["100% plan_x"]);
+    expect(await named(w, w.ben, "1000 planyx")).toEqual([]);
+    expect(await named(w, w.ben, "a\0b Launch plan")).toEqual(["Launch plan"]);
+    expect(await named(w, w.ben, "İİ Launch plan")).toEqual(["Launch plan"]);
+  });
+});
+
+describe("edge cases: pages of one title, and the open one", () => {
+  it("tells at most two of a title, so many of one name leave room for the others", async () => {
+    const w = await world();
+    for (let i = 0; i < 6; i++) await made(w, "x", { title: "Meeting notes" });
+    await made(w, "x", { title: "Tasks" });
+    expect(await named(w, w.ben, "Add Meeting notes to Tasks")).toEqual(["Meeting notes", "Meeting notes", "Tasks"]);
+  });
+
+  it("leaves out the open page without giving it a place, and still doesn't take its title for a shorter one", async () => {
+    const w = await world();
+    const open = await made(w, "x", { title: "Launch Plan" });
+    await made(w, "x", { title: "Plan" });
+    const titles = Array.from({ length: MAX_NAMED }, (_, i) => `Team page ${i}`);
+    for (const title of titles) await made(w, "x", { title });
+    const caller = await w.caller(w.ben);
+    expect(await pagesNamed(pool, caller, "Shorten the Launch Plan", open)).toEqual([]);
+    expect(await pagesNamed(pool, caller, `Launch Plan, ${titles.join(", ")}`, open)).toHaveLength(MAX_NAMED);
+  });
+
+  it("finds titles whose own letters change length or shape in lower case", async () => {
+    const w = await world();
+    for (const title of ["İstanbul plan", "ΟΔΟΣ ΠΛΑΝ"]) await made(w, "x", { title });
+    expect(await named(w, w.ben, "Read İstanbul plan and ΟΔΟΣ ΠΛΑΝ")).toEqual(["İstanbul plan", "ΟΔΟΣ ΠΛΑΝ"]);
+  });
+});
+
+describe("negative: text moved from a page that is Private now", () => {
+  it("isn't put where others see it, is put in Private, and says nothing of someone else's page", async () => {
+    const w = await world();
+    const ben = await w.caller(w.ben);
+    const from = await made(w, "x", { by: w.ben, private: true });
+    const theirs = await made(w, "x", { private: true });
+    await refused(createPage(deps, ben, { title: "T", markdown: "Words", from, idempotencyKey: key() }), "invalid", /Private pages now/);
+    expect((await createPage(deps, ben, { title: "T", markdown: "Words", from, private: true, idempotencyKey: key() })).pageId).toBeTruthy();
+    expect((await createPage(deps, ben, { title: "T", markdown: "Words", from: theirs, idempotencyKey: key() })).pageId).toBeTruthy();
+    expect((await createPage(deps, ben, { title: "T", markdown: "Words", from: await made(w), idempotencyKey: key() })).pageId).toBeTruthy();
   });
 });

@@ -481,3 +481,22 @@ describe("edge cases", () => {
     expect(later.filter((e) => e.type === "text").map((e) => (e as { text: string }).text).join("")).toContain("I proposed a change");
   });
 });
+
+describe("positive: pages named", () => {
+  it("tells each by the person's words, its kind and id, after the open page", () => {
+    expect(chatTurn("Add it to Tasks", "p_1", [{ id: "p_2", kind: "database", words: "Tasks" }, { id: "p_3", kind: "row", words: "Book venue" }]).text).toBe('Add it to Tasks\n\n(The page I have open: p_1)\n(The database I call "Tasks": p_2)\n(The row I call "Book venue": p_3)');
+  });
+});
+
+describe("negative: pages named", () => {
+  it("still refuses an empty message", () => {
+    expect(() => chatTurn(" ", null, [{ id: "p_2", kind: "page", words: "Tasks" }])).toThrow(PromptError);
+  });
+});
+
+describe("edge cases: pages named", () => {
+  it("tells one with no page open, and adds nothing for none", () => {
+    expect(chatTurn("Read Plan", null, [{ id: "p_2", kind: "page", words: "Plan" }]).text).toBe('Read Plan\n\n(The page I call "Plan": p_2)');
+    expect(chatTurn("Hi", null, []).text).toBe("Hi");
+  });
+});

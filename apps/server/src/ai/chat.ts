@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type ToolCall, type ToolResult, type Turn, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type Turn, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type pg from "pg";
@@ -13,6 +13,7 @@ import {
   getPage,
   getRows,
   listPages,
+  pagesNamed,
   previewEdit,
   previewPage,
   previewRename,
@@ -56,6 +57,8 @@ export const RENAME_AGAIN = "This page's new title was already corrected once in
 export const PRIVATE_OFF = "Nothing was proposed: the person hasn't allowed this AI to use their Private pages, so it can't make one. Don't make the page anywhere else, or put its text on another page. Tell them so, and that the button shown below allows it.";
 /** The same, when it then tries to put the page where the workspace sees it. */
 export const PRIVATE_ONLY = "Nothing was proposed: a Private page was asked for in this answer, and others would see this one. Don't put it anywhere else. Say what wasn't proposed; if the person also wants a page others can see, they can ask for that on its own.";
+/** What the model reads the first time it makes a page with no text, which small models leave out (decision 0142). */
+export const NO_TEXT_YET = "Nothing was proposed yet: this page would have no text. Make the call again with the page's whole text in markdown, written out. If the person asked for an empty page, make the same call again.";
 /** At most this many tool calls in one answer (question 7's limits: 20 calls, 3 minutes, the answer's spending limit). */
 export const MAX_CALLS = 20;
 export const ANSWER_MS = 180_000;
@@ -109,8 +112,13 @@ export type Proposal = { id: string; tool: string; input: Record<string, unknown
 type Renamed = { id: string; title: string; was: string; round: number; corrected: boolean };
 /** An answer's new titles so far, by page, and its round of calls now: the model reads what a call came to only in the next. */
 type Renames = { round: number; readonly of: Map<string, Renamed> };
-/** What calls in this answer asked to keep Private: the round one was first refused in, and the titles and texts of them all. */
-type KeepPrivate = { refused: number | null; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
+/**
+ * What calls in this answer asked to keep Private: the round one was first refused in, whether it was only asked for its
+ * text, and the titles and texts of them all.
+ */
+type KeepPrivate = { refused: number | null; onlyAsked: boolean; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
+/** The round in which an answer's new pages without text were asked about. */
+type Asked = { noText: number | null };
 /** A title or text to compare by; one with no words matches nothing. */
 const textKey = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim().toLowerCase() : null);
 /** A call's input, as the model meant it; nothing when it isn't an object. */
@@ -169,7 +177,7 @@ function callsOf(proposals: readonly EarlierProposal[], at: number): Turn[] {
  * The earlier conversation as turns, the same roles next to each other joined; the last is the person's, with the page.
  * What an answer proposed comes before its words, as it did.
  */
-export function historyOf(messages: readonly Message[], openPageId: string | null): Turn[] {
+export function historyOf(messages: readonly Message[], openPageId: string | null, named: readonly NamedPage[] = []): Turn[] {
   const turns: Turn[] = [];
   for (const [at, m] of messages.entries()) {
     const calls = m.role === "assistant" ? callsOf(m.proposals ?? [], at) : [];
@@ -185,7 +193,7 @@ export function historyOf(messages: readonly Message[], openPageId: string | nul
   }
   const last = turns.at(-1);
   if (last === undefined || last.role !== "user") throw new PromptError("end with the person's message");
-  turns[turns.length - 1] = chatTurn((last as { text: string }).text, openPageId);
+  turns[turns.length - 1] = chatTurn((last as { text: string }).text, openPageId, named);
   // The provider takes a conversation that starts with the person.
   if (turns[0]!.role !== "user") turns.unshift({ role: "user", text: "(Earlier in this conversation.)" });
   return turns;
@@ -231,7 +239,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         if (left <= 0) break;
         left--;
         if (p.input["private"] === true && !caller.privateAllowed) continue;
-        const named = [p.made, ...["pageId", "parentId", "databaseId", "rowId"].map((k) => p.input[k])].filter((id) => id !== undefined && id !== null);
+        const named = [p.made, ...["pageId", "parentId", "databaseId", "rowId", "from"].map((k) => p.input[k])].filter((id) => id !== undefined && id !== null);
         let all = true;
         for (const id of named) all &&= await reachable(id);
         if (all) kept.unshift(p);
@@ -306,7 +314,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       let turns: Turn[];
       try {
-        turns = historyOf(await stillSeen(caller, body.messages), open);
+        const named = await pagesNamed(pool, caller, body.messages.at(-1)!.text, open);
+        turns = historyOf(await stillSeen(caller, body.messages), open, named);
       } catch (error) {
         if (error instanceof PromptError) throw new AiRefusal(400, "input", error.message);
         throw error;
@@ -339,7 +348,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const managed = settings.mode === "managed";
     const cited = new Set<string>();
     const renames: Renames = { round: 0, of: new Map() };
-    const keep: KeepPrivate = { refused: null, titles: new Set(), texts: new Set() };
+    const keep: KeepPrivate = { refused: null, onlyAsked: false, titles: new Set(), texts: new Set() };
+    const asked: Asked = { noText: null };
     let calls = 0;
     let spent = 0;
     let warned = false;
@@ -434,6 +444,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         for (const call of called.calls) {
           const asked = call.name === "create_page" ? inputOf(call) : {};
           if (asked["private"] !== true) continue;
+          // The page whose text was asked for is back, so another beside it isn't that page put elsewhere.
+          if (keep.onlyAsked) keep.refused = null;
           const [title, text] = [textKey(asked["title"]), textKey(asked["markdown"])];
           if (title !== null) keep.titles.add(title);
           if (text !== null) keep.texts.add(text);
@@ -446,7 +458,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             results.push({ callId: call.id, content: `This answer has used its ${MAX_CALLS} tool calls: answer now with what you have.`, error: true });
             continue;
           }
-          results.push(await run(actor, call, line, cited, renames, keep));
+          results.push(await run(actor, call, line, cited, renames, keep, asked));
         }
         if (calls > MAX_CALLS) {
           // Told once to answer with what it has; asking again after that ends the answer here.
@@ -464,7 +476,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
   }
 
   /** One call: a reader runs, a writer is checked and proposed. A refusal goes back to the model to work with. */
-  async function run(caller: Caller, call: ToolCall, line: (event: ChatEvent) => void, cited: Set<string>, renames: Renames, keep: KeepPrivate): Promise<ToolResult> {
+  async function run(caller: Caller, call: ToolCall, line: (event: ChatEvent) => void, cited: Set<string>, renames: Renames, keep: KeepPrivate, asked: Asked): Promise<ToolResult> {
     const input = inputOf(call);
     const cite = (pageId: string, title: string) => {
       if (cited.has(pageId)) return;
@@ -503,7 +515,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           break;
         default: {
           if (!WRITE_NAMES.has(call.name)) return { callId: call.id, content: `There is no tool called ${JSON.stringify(call.name).slice(0, 100)}.`, error: true };
-          const proposal = await (call.name === "create_row" || call.name === "update_row" ? propose(caller, call.name, input) : proposeText(caller, call.name, input, line, keep, renames.round));
+          const proposal = await (call.name === "create_row" || call.name === "update_row" ? propose(caller, call.name, input) : proposeText(caller, call.name, input, line, keep, renames.round, asked));
           line({ type: "proposal", proposal });
           value = { proposed: proposal.id, note: "Shown to the person as a proposal. Nothing has changed yet: they apply it or discard it after your answer. Don't propose it again." };
         }
@@ -543,7 +555,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
    * sees it, and still call it private. So, until a Private page is proposed, a later round may propose no page others
    * see, and none of what a call asked to keep Private is proposed for them, in the same round either.
    */
-  async function proposeText(caller: Caller, tool: string, input: Record<string, unknown>, line: (event: ChatEvent) => void, keep: KeepPrivate, round: number): Promise<Proposal> {
+  async function proposeText(caller: Caller, tool: string, input: Record<string, unknown>, line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked): Promise<Proposal> {
     const wanted = tool === "create_page" && input["private"] === true;
     let proposal: Proposal;
     try {
@@ -553,10 +565,25 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       proposal = await propose(caller, tool, input);
     } catch (error) {
-      if (wanted && error instanceof ToolError) keep.refused ??= round;
+      if (wanted && error instanceof ToolError) {
+        keep.refused ??= round;
+        keep.onlyAsked = false;
+      }
       throw error;
     }
     const made = tool === "create_page" ? (proposal.preview as PagePreview) : null;
+    // Every one in the first round that has any; made again in a later round, an empty page is what was wanted.
+    if (made !== null && textKey(input["markdown"]) === null && (asked.noText ?? round) === round) {
+      asked.noText = round;
+      if (made.private) {
+        // It may come back without its parent, or without saying Private: not where others see it.
+        const title = textKey(input["title"]);
+        if (title !== null) keep.titles.add(title);
+        if (keep.refused === null) keep.onlyAsked = true;
+        keep.refused ??= round;
+      }
+      throw new ToolError("invalid", NO_TEXT_YET);
+    }
     if (made?.private === true) {
       keep.refused = null;
       // As shown: Apply refuses it if the page it goes under is no longer Private by then.
@@ -629,7 +656,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           case "edit_page":
             return await editPage(tools, caller, { pageId: input["pageId"], place: input["place"], markdown: input["markdown"], idempotencyKey });
           case "create_page":
-            return await createPage(tools, caller, { parentId: input["parentId"], title: input["title"], markdown: input["markdown"], private: input["private"], idempotencyKey });
+            return await createPage(tools, caller, { parentId: input["parentId"], title: input["title"], markdown: input["markdown"], private: input["private"], from: input["from"], idempotencyKey });
           case "rename_page":
             // A proposal always says the title it was made from: without it there is nothing to refuse a stale one by.
             return await renamePage(tools, caller, { pageId: input["pageId"], title: input["title"], was: input["was"] ?? null, idempotencyKey });

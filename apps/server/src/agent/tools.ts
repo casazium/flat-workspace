@@ -1,4 +1,5 @@
 import type { Role } from "@workspace/access";
+import type { NamedPage } from "@workspace/ai";
 import { loadPageAccess, READABLE_PAGES_SQL } from "@workspace/db/access";
 import { parseDoc } from "@workspace/editor";
 import { writeMarkdown, type Loss } from "@workspace/export";
@@ -61,6 +62,8 @@ export type ToolDeps = { readonly pool: pg.Pool; readonly bodies: Pick<Bodies, "
 
 const MISSING = (what = "page") => new ToolError("not_found", `that ${what} doesn't exist or can't be reached`);
 const UNCHANGEABLE = (what = "page") => new ToolError("not_found", `that ${what} doesn't exist or can't be changed`);
+/** A database's page shows its rows, so text written there would be seen by nobody. */
+const NO_TEXT = () => new ToolError("invalid", "that is a database, which has rows and no text: add a row with create_row, or change one with update_row");
 const NO_SERVICE = () => new ToolError("unavailable", "pages can't be read or changed right now; try again shortly");
 
 /** At most this many pages or rows in one list. */
@@ -124,6 +127,57 @@ async function namesFor(pool: pg.Pool, caller: Caller, users: readonly string[],
   ]);
   const titles = new Map(titled.rows.map((r) => [r.id, r.title]));
   return { users: named, pages: titles };
+}
+
+/** At most this many pages are told as named in one message, and this many of one title. */
+export const MAX_NAMED = 5;
+export const MAX_SAME_TITLE = 2;
+/** Phones write curly quotes where a title may have straight ones, and Postgres takes no NUL. The length stays the same. */
+const plain = (text: string) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replaceAll("\0", " ");
+/** Letter by letter: the few that change length in lower case stay as written, or every place after them would be out. */
+const lowered = (text: string) => [...text].map((c) => (c.toLowerCase().length === c.length ? c.toLowerCase() : c)).join("");
+const wordsOf = new Intl.Segmenter(undefined, { granularity: "word" });
+
+/**
+ * The pages, databases and rows whose titles a message says (decision 0142), among those the person may read, longest
+ * title first: "Launch plan" is that page, not also one called "Plan". A title counts where it stands as whole words.
+ * One of a single word must be written with its capitals, as a name is: a page called "Notes" isn't meant by "add notes".
+ * The page the person has `open` is told already, so it isn't among them, though its title still stands for it alone.
+ */
+export async function pagesNamed(pool: pg.Pool, caller: Caller, message: string, open: string | null = null): Promise<NamedPage[]> {
+  const said = plain(message);
+  const { rows } = await pool.query<{ id: string; title: string; kind: NamedPage["kind"] }>(
+    `WITH ${READABLE(caller)},
+      titled AS (SELECT p.id, p.kind, btrim(p.title) AS title, lower(translate(btrim(p.title), '‘’“”', '''''""')) AS find FROM app.page p JOIN readable r ON r.id = p.id),
+      said AS (SELECT *, row_number() OVER (PARTITION BY find ORDER BY id = $4 DESC, id) AS n FROM titled WHERE length(title) >= 2 AND strpos(lower($3), find) > 0)
+      SELECT id, title, kind FROM said WHERE n <= ${MAX_SAME_TITLE} ORDER BY length(title) DESC, find, n LIMIT 200`,
+    [caller.workspaceId, caller.userId, said, open ?? ""],
+  );
+  const edges = new Set([said.length]);
+  for (const { index, segment } of wordsOf.segment(said)) {
+    edges.add(index);
+    // "The Launch plan's budget" says Launch plan.
+    if (/'s$/i.test(segment)) edges.add(index + segment.length - 2);
+  }
+  const lower = lowered(said);
+  const taken: Array<{ from: number; to: number; title: string }> = [];
+  const named: NamedPage[] = [];
+  for (const { id, title: written, kind } of rows) {
+    const title = plain(written);
+    const single = [...wordsOf.segment(title)].filter((s) => s.isWordLike).length < 2;
+    const [text, find] = single ? [said, title] : [lower, lowered(title)];
+    for (let from = text.indexOf(find); from !== -1; from = text.indexOf(find, from + 1)) {
+      const to = from + find.length;
+      if (!edges.has(from) || !edges.has(to)) continue;
+      // Words already said to be another page's; two pages of one title are both told.
+      if (taken.some((t) => from < t.to && t.from < to && t.title !== lowered(title))) continue;
+      taken.push({ from, to, title: lowered(title) });
+      if (id !== open) named.push({ id, kind, words: message.slice(from, to) });
+      break;
+    }
+    if (named.length === MAX_NAMED) break;
+  }
+  return named;
 }
 
 /** Every person and page a document names, and the images and attachments it shows. */
@@ -485,7 +539,7 @@ const SEEN_THERE = () => new ToolError("invalid", "a page under a workspace page
 export async function createPage(
   { pool }: ToolDeps,
   caller: Caller,
-  input: { parentId?: unknown; title?: unknown; markdown?: unknown; private?: unknown; idempotencyKey?: unknown },
+  input: { parentId?: unknown; title?: unknown; markdown?: unknown; private?: unknown; /** The page this text was first for, where a person moved it from there. */ from?: unknown; idempotencyKey?: unknown },
 ): Promise<Written> {
   needs(caller, "write");
   const key = keyOf(input.idempotencyKey);
@@ -497,6 +551,11 @@ export async function createPage(
   if (parent !== null && parent.kind !== "page") throw new ToolError("invalid", "pages go under pages; rows go in a database");
   if (wantsPrivate && parent?.scope === "workspace") throw SEEN_THERE();
   const scope = parent?.scope ?? (wantsPrivate ? "private" : "workspace");
+  if (scope === "workspace" && typeof input.from === "string") {
+    // Only their own: whether anyone else's page is Private isn't told.
+    const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'private' AND owner_id = $3", [input.from, caller.workspaceId, caller.userId]);
+    if (rowCount !== 0) throw new ToolError("invalid", "the page this text was for is one of your Private pages now, so it isn't put where others see it");
+  }
   // The text is part of the page's id, so the same key with other text is another change, and refused as one.
   const pageId = `p_${derived(caller, `${key}\u0000${createHash("sha256").update(markdown).digest("hex")}`, "page")}`;
   const read = await readMarkdown(pool, caller, null, null, markdown);
@@ -524,6 +583,7 @@ export async function editPage(deps: ToolDeps, caller: Caller, input: { pageId?:
   const markdown = markdownOf(input.markdown);
   const where = placeOf(input.place);
   const page = await reach(deps.pool, caller, input.pageId, "edit");
+  if (page.kind === "database") throw NO_TEXT();
   if (deps.bodies === undefined) throw NO_SERVICE();
   const current = await readBody(deps, caller, page.id);
   const read = await readMarkdown(deps.pool, caller, page.id, current, markdown);
@@ -710,7 +770,7 @@ export type EditPreview = {
   /** What goes in, as it will read. */
   markdown: string;
   /** What it takes out, for a change in place of blocks; null for an addition. */
-  removed: string | null;
+  removed: string | null; /** Whether the page is one of the person's Private pages. */ private: boolean;
   changed: ReportItem[];
 };
 
@@ -720,6 +780,7 @@ export async function previewEdit(deps: ToolDeps, caller: Caller, input: { pageI
   const markdown = markdownOf(input.markdown);
   const where = placeOf(input.place);
   const page = await reach(deps.pool, caller, input.pageId, "edit");
+  if (page.kind === "database") throw NO_TEXT();
   const current = await readBody(deps, caller, page.id);
   const read = await readMarkdown(deps.pool, caller, page.id, current, markdown);
   const blocks = markdown.trim() === "" ? [] : (read.blocks as Block[]);
@@ -735,7 +796,7 @@ export async function previewEdit(deps: ToolDeps, caller: Caller, input: { pageI
     const last = content.findIndex((b) => b.attrs?.["id"] === where.replace.to);
     removed = await asMarkdown(deps.pool, caller, content.slice(first, last + 1));
   }
-  return { page: { id: page.id, title: page.title }, markdown: await asMarkdown(deps.pool, caller, blocks), removed, changed: read.changed };
+  return { page: { id: page.id, title: page.title }, markdown: await asMarkdown(deps.pool, caller, blocks), removed, private: page.scope === "private", changed: read.changed };
 }
 
 export type RenamePreview = { page: { id: string; title: string }; title: string };

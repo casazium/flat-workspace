@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type AiStatus, type ApplyRequest, type ChatLine, type ChatProposal, type ChatRequest } from "../workspace/api.ts";
-import { ASK_FOR_CHANGE, ChatPanel, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessages, withLinks, type ChatPanelProps } from "./ChatPanel.tsx";
+import { asNewPage, ASK_FOR_CHANGE, atTop, ChatPanel, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessages, withLinks, type ChatPanelProps } from "./ChatPanel.tsx";
 
 /** The chat panel (M6 PR 2c): asking, the answer as it streams, pages read, proposals applied or not, and refusals. */
 afterEach(cleanup);
@@ -547,7 +547,7 @@ describe("edge cases", () => {
 /** What earlier answers proposed goes back with their words, and a way on when an answer only wrote (decision 0138). */
 describe("earlier proposals", () => {
   const answered = (proposals: Array<[ChatProposal, string]>, text = "I proposed it.") =>
-    ({ role: "assistant" as const, text, step: null, cites: [], proposals: proposals.map(([proposal, state]) => ({ proposal, state: state as "open", key: "k", problem: null, made: null })), problem: null, done: true });
+    ({ role: "assistant" as const, text, step: null, cites: [], proposals: proposals.map(([proposal, state]) => ({ proposal, state: state as "open", key: "k", problem: null, made: null, other: null })), problem: null, done: true });
   const user = (text: string) => ({ role: "user" as const, text });
 
   describe("positive", () => {
@@ -715,5 +715,160 @@ describe("edge cases: a Private page refused", () => {
     await t.end();
     expect(screen.getAllByRole("button", ALLOW)).toHaveLength(1);
     expect(screen.getByText(/This is one of your Private pages/)).toBeTruthy();
+  });
+});
+
+/** Text for the end of a page whose Private state the server told. */
+const adds = (over: { private?: boolean; markdown?: string; place?: unknown; removed?: string | null } = {}): ChatProposal => {
+  const markdown = over.markdown ?? "## What LLMs are\n\nWords";
+  return { id: "pr_a", tool: "edit_page", input: { pageId: "p_1", place: over.place ?? "end", markdown }, preview: { page: { id: "p_1", title: "Plan" }, markdown, removed: over.removed ?? null, private: over.private ?? false } };
+};
+const TO_PAGE = "Make it a new page instead";
+const TO_PLAN = "Add it to “Plan” instead";
+
+describe("positive: text made a new page instead", () => {
+  it("switches the card, applies the page, and links to it", async () => {
+    const t = setup();
+    t.send("Add a page on LLMs");
+    t.line({ type: "proposal", proposal: adds() });
+    await t.end();
+    t.setApply(async () => ({ pageId: "p_new" }));
+    fireEvent.click(screen.getByRole("button", { name: TO_PAGE }));
+    const card = within(screen.getByRole("region", { name: "Proposed: New page “What LLMs are” at the top of the workspace" }));
+    expect(screen.queryByRole("region", { name: "Proposed: Add to “Plan”" })).toBeNull();
+    expect(t.applied).toEqual([]);
+    fireEvent.click(card.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(card.getByText(/Applied\./)).toBeTruthy());
+    expect(t.applied).toMatchObject([{ tool: "create_page", input: { parentId: null, title: "What LLMs are", markdown: "Words", private: false, from: "p_1" } }]);
+    expect(card.queryByRole("button")).toBeNull();
+    fireEvent.click(card.getByRole("link", { name: "Open it" }));
+    expect(t.calls).toEqual(["open p_new"]);
+  });
+
+  it("switches back, keeps the keyboard's place, and applies the text to the page", async () => {
+    const t = setup();
+    t.send("Add words");
+    t.line({ type: "proposal", proposal: adds() });
+    await t.end();
+    const button = screen.getByRole("button", { name: TO_PAGE });
+    button.focus();
+    fireEvent.click(button);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: TO_PLAN }));
+    fireEvent.click(screen.getByRole("button", { name: TO_PLAN }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    expect(t.applied).toMatchObject([{ tool: "edit_page", input: adds().input }]);
+  });
+});
+
+describe("negative: text made a new page instead", () => {
+  it("isn't offered for a change in place, text after a block, no text, another kind of card, or where Private wasn't told", () => {
+    expect(asNewPage(adds({ removed: "Old", place: { from: "a", to: "a", hashes: [] } }))).toBeNull();
+    expect(asNewPage(adds({ place: { after: "b", hashes: ["h"] } }))).toBeNull();
+    expect(asNewPage(adds({ markdown: " \n" }))).toBeNull();
+    expect(asNewPage(RENAME)).toBeNull();
+    expect(asNewPage(EDIT)).toBeNull();
+    expect(asNewPage(adds())).not.toBeNull();
+  });
+
+  it("isn't offered once Apply was pressed, even if it failed, since the change may have been made", async () => {
+    const t = setup();
+    t.send("Add words");
+    t.line({ type: "proposal", proposal: adds() });
+    await t.end();
+    t.setApply(async () => {
+      throw new ApiError(500, "Something went wrong");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    expect(screen.queryByRole("button", { name: TO_PAGE })).toBeNull();
+    await waitFor(() => expect(screen.getByText("Something went wrong")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: TO_PAGE })).toBeNull();
+    expect(screen.getByRole("button", { name: "Apply" })).toBeTruthy();
+  });
+});
+
+describe("edge cases: text made a new page instead", () => {
+  it("keeps a Private page's text Private", () => {
+    const page = asNewPage(adds({ private: true }))!;
+    expect(page.input["private"]).toBe(true);
+    expect(proposalTitle(page)).toBe("New page “What LLMs are” in your Private pages");
+  });
+
+  it("takes a title only from a plain first heading", () => {
+    const title = (markdown: string) => asNewPage(adds({ markdown }))!.input["title"];
+    expect(title("# LLMs ##\nWords")).toBe("LLMs");
+    expect(title("\n\n### 会議メモ")).toBe("会議メモ");
+    for (const none of ["Words\n\n# Later", "#LLMs", "# [LLMs](https://x.test)", "# **LLMs**", `# ${"x".repeat(201)}`, "- # LLMs"]) expect(title(none)).toBe("");
+    expect(title(`# ${"x".repeat(200)}`)).toHaveLength(200);
+  });
+
+  it("tells the next question what the card became", async () => {
+    const t = setup();
+    t.send("Add words");
+    t.line({ type: "proposal", proposal: adds() });
+    await t.end();
+    t.setApply(async () => ({ pageId: "p_new" }));
+    fireEvent.click(screen.getByRole("button", { name: TO_PAGE }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    t.send("Thanks");
+    expect(t.asked[1]!.messages[1]).toMatchObject({ proposals: [{ tool: "create_page", state: "applied", made: "p_new" }] });
+  });
+});
+
+/** A new page under another, as the model proposed it. */
+const under = (isPrivate = false): ChatProposal => ({ id: "pr_u", tool: "create_page", input: { parentId: "p_1", title: "LLMs", markdown: "Words" }, preview: { parent: { id: "p_1", title: "Plan" }, private: isPrivate, title: "LLMs", markdown: "Words" } });
+
+describe("positive: a new page put at the top instead", () => {
+  it("switches where the page goes, and back, and applies it where the card says", async () => {
+    const t = setup();
+    t.send("Add a page on LLMs");
+    t.line({ type: "proposal", proposal: under() });
+    await t.end();
+    fireEvent.click(screen.getByRole("button", { name: "Put it at the top of the workspace instead" }));
+    expect(screen.getByRole("region", { name: "Proposed: New page “LLMs” at the top of the workspace" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Put it in “Plan” instead" }));
+    expect(screen.getByRole("region", { name: "Proposed: New page “LLMs” in “Plan”" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Put it at the top of the workspace instead" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    expect(t.applied.map((a) => a.input)).toEqual([{ parentId: null, title: "LLMs", markdown: "Words", private: false, from: "p_1" }]);
+  });
+});
+
+describe("negative: a new page put at the top instead", () => {
+  it("isn't offered for a page already there, or another kind of card", () => {
+    expect(atTop(atTop(under())!)).toBeNull();
+    expect(atTop(EDIT)).toBeNull();
+    expect(atTop(RENAME)).toBeNull();
+  });
+});
+
+describe("edge cases: a new page put at the top instead", () => {
+  it("keeps a page under a Private one Private, and says so", async () => {
+    const t = setup();
+    t.send("Add a page on LLMs");
+    t.line({ type: "proposal", proposal: under(true) });
+    await t.end();
+    fireEvent.click(screen.getByRole("button", { name: "Put it at the top of your Private pages instead" }));
+    expect(screen.getByRole("region", { name: "Proposed: New page “LLMs” in your Private pages" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+    expect(t.applied[0]!.input["private"]).toBe(true);
+  });
+});
+
+describe("edge cases: a heading made the title", () => {
+  it("is said once, whatever way each text writes it, and stays where it is all there is or didn't become the title", () => {
+    const both = (markdown: string) => {
+      const page = asNewPage(adds({ markdown }))!;
+      return [page.input["title"], page.input["markdown"], (page.preview as { markdown: string }).markdown];
+    };
+    expect(both("\n# LLMs #\n\nWords\n\n# LLMs")).toEqual(["LLMs", "Words\n\n# LLMs", "Words\n\n# LLMs"]);
+    expect(both("# LLMs")).toEqual(["LLMs", "# LLMs", "# LLMs"]);
+    expect(both("# **LLMs**\n\nWords")).toEqual(["", "# **LLMs**\n\nWords", "# **LLMs**\n\nWords"]);
+    // As the server shows it and as the model wrote it may differ: a heading that isn't the title is kept.
+    const other = adds();
+    expect(asNewPage({ ...other, input: { ...other.input, markdown: "What LLMs are\n===\n\nWords" } })!.input["markdown"]).toBe("What LLMs are\n===\n\nWords");
   });
 });
