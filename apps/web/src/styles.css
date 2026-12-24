@@ -108,6 +108,14 @@ body { margin: 0; }
 .plans { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .plans th, .plans td { text-align: left; padding: 8px; border-bottom: 1px solid var(--line); }
 
+/* Which copy of the app this is, over every screen of one that isn't production (decision 0137). */
+.environment-notice { box-sizing: border-box; margin: 0; padding: 4px 16px; padding-top: max(4px, env(safe-area-inset-top)); background: color-mix(in srgb, var(--warn) 14%, var(--paper)); border-bottom: 1px solid var(--line); font-size: 12px; line-height: 19px; text-align: center; overflow-wrap: anywhere; }
+/* What is as tall as the window gives up the line's height, so its last row is still in view. */
+.environment-notice ~ .workspace { min-height: calc(100vh - 28px); }
+.environment-notice ~ .workspace .chat-panel:not(.sheet) { height: calc(100vh - 28px); }
+@media (min-width: 721px) {
+  .environment-notice ~ .workspace .sidebar { height: calc(100vh - 28px); height: calc(100dvh - 28px); }
+}
 /* The workspace (M1 plan, PR 5). */
 .narrow { max-width: 440px; padding-top: 64px; }
 /* Which product this is, over the sign-in, invite and terms pages. */

@@ -9,6 +9,7 @@ import { createApi } from "./workspace/api.ts";
 import { browserDevice, type DeviceWindow } from "./install/device.ts";
 import { indexedDbServices } from "./offline/local.ts";
 import { browserRows, sessionCheck } from "./rows/browser.ts";
+import { EnvironmentNotice } from "./EnvironmentNotice.tsx";
 import { syncConnector, syncUrl } from "./workspace/connection.ts";
 
 function safeLocalStorage(): Storage | undefined {
@@ -42,6 +43,9 @@ const links = lazyServices<LinkServices>(() => ({
   connector: (tokens: () => Promise<string>) => syncConnector(syncUrl({ VITE_SYNC_URL: import.meta.env.VITE_SYNC_URL as string | undefined }, location), tokens),
 }));
 
+/** Which copy of the app this is, set as it is built: nothing in production (decision 0137). */
+const NOTICE = import.meta.env.VITE_ENVIRONMENT_NOTICE as string | undefined;
+
 /** Follows the address bar: links inside the app push a path; back and forward re-render. */
 export function Root({ where, history: h, services: s, links: l = links }: { where: Location; history: History; services: () => Services; links?: () => LinkServices }) {
   const [, setVersion] = useState(0);
@@ -66,11 +70,16 @@ export function Root({ where, history: h, services: s, links: l = links }: { whe
 }
 
 /** Mounts the app into `#root`. Exported so a test can mount it; the page calls it on load. */
-export function mount(doc: Document = document, where: Location = location, h: History = history, s: () => Services = services): Root {
+export function mount(doc: Document = document, where: Location = location, h: History = history, s: () => Services = services, environment: string | undefined = NOTICE): Root {
   const root = doc.getElementById("root");
   if (root === null) throw new Error("no #root element to mount into");
   const app = createRoot(root);
-  app.render(<Root where={where} history={h} services={s} />);
+  app.render(
+    <>
+      <EnvironmentNotice text={environment} />
+      <Root where={where} history={h} services={s} />
+    </>,
+  );
   return app;
 }
 

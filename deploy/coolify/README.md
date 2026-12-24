@@ -9,7 +9,9 @@ The staging stack can also run on a Coolify server ([decision 0015](../../docs/d
 
 The difference: Coolify's proxy serves the domain over HTTPS, so Caddy listens on plain HTTP inside, and no host ports are published.
 
-Staging data is for trying the product. Don't put real data in it.
+Staging data is for trying the product. Don't put real data in it. Set `ENVIRONMENT_NOTICE` to a short line, such as `Staging: test data only`, and every screen of the app says so (it is built into the page, so it changes with the next deploy).
+
+Production is the same stack, on a server and with secrets of its own: [production.md](../production.md).
 
 ## Create the resource
 
@@ -28,7 +30,7 @@ Staging data is for trying the product. Don't put real data in it.
 1. Open the domain. You should see **Sign in**, with **Continue with Google** if Google is set up.
 2. Make an invite (next section) and open its link.
 3. Open a page and type. The status should go to **Saved**. If it stays at "Connecting…", Coolify's proxy isn't passing the `/sync` WebSocket through: check the proxy logs in Coolify.
-4. Open `/powersync/probes/liveness` on the domain. It should answer with JSON. A sign-in page instead means Caddy isn't routing `/powersync/` (check the **web** service's logs); a 502 means PowerSync isn't up (check the **powersync-setup** and **powersync** logs).
+4. Open `/sync/health` on the domain. It should answer `{"ok":true,"database":"up"}`: the page service is up, and reaches its database. Then open `/powersync/probes/liveness`. It should answer with JSON. A sign-in page instead means Caddy isn't routing `/powersync/` (check the **web** service's logs); a 502 means PowerSync isn't up (check the **powersync-setup** and **powersync** logs).
 5. Open `/check/`. You should see **Check your export before you move**. Its security policy is stricter than the rest of the site's: to confirm what the server sends, run the page's browser tests against the domain (they upload nothing): `CHECK_URL=https://staging.example.com pnpm --filter @workspace/web e2e:check`.
 6. Serve it at a name of its own, such as `staging.example.com`, not a bare domain: the site tells browsers that it and every name under it are HTTPS-only for a year ([decision 0111](../../docs/decisions/0111-smaller-surfaces.md)). Open `/api/health`. It should answer `{"ok":true,"database":"up"}`, and no more: the rest is only told to the operator. In the **server** container, `node -e "fetch('http://127.0.0.1:4323/api/health').then((r) => r.text()).then(console.log)"` adds the `powersync` figure and the scanner's state; `opsPerRow` should stay near 1 from day to day. To compact now, run `/usr/local/bin/powersync.sh compact` in the **powersync-compact** container. After bulk writes to databases (more than 1,000 rows), the server asks for a compaction through a file on the `compact_requests` volume, and one follows within a minute ([decision 0047](../../docs/decisions/0047-database-storage-and-writes.md)).
 

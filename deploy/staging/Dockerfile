@@ -21,6 +21,9 @@ FROM deps AS web
 # The import check's "send us the report" address, built into the page (docs/design/import-check.md, decision 2).
 # Empty: the page shows no contact link.
 ARG VITE_CONTACT_EMAIL=""
+# A line over every screen that says which copy of the app this is, such as "Staging: test data only" (decision 0137).
+# Empty, as in production: no line.
+ARG VITE_ENVIRONMENT_NOTICE=""
 RUN pnpm --filter @workspace/web build
 
 # The services run `node` alone: npm and corepack aren't shipped, and the system's packages are brought up to date, as

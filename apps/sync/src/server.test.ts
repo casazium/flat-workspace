@@ -142,6 +142,25 @@ describe("page server", () => {
     });
   });
 
+  describe("positive, for a monitor", () => {
+    it("answers the health check with its state alone, and takes page connections after (decision 0137)", async () => {
+      const server = await start();
+      const http = server.url.replace(/^ws:/, "http:");
+      const unhandled: unknown[] = [];
+      const onUnhandled = (error: unknown) => void unhandled.push(error);
+      process.on("unhandledRejection", onUnhandled);
+      onTestFinished(() => void process.off("unhandledRejection", onUnhandled));
+      const res = await fetch(`${http}/sync/health?from=monitor`);
+      expect([res.status, await res.json()]).toEqual([200, { ok: true, database: "up" }]);
+      expect(["content-type", "cache-control", "x-content-type-options"].map((h) => res.headers.get(h))).toEqual(["application/json; charset=utf-8", "no-store", "nosniff"]);
+      const head = await fetch(`${http}/sync/health`, { method: "HEAD" });
+      expect([head.status, await head.text()]).toEqual([200, ""]);
+      expect((await fetch(`${http}/sync/health`, { method: "POST" })).status).toBe(400);
+      await ready(server, await newPage(pool));
+      expect(unhandled).toEqual([]);
+    });
+  });
+
   describe("negative", () => {
     it("answers a plain HTTP request with 400 and a typed text of its own, not the library's welcome (M7 PR 6d)", async () => {
       const server = await start();
@@ -165,6 +184,15 @@ describe("page server", () => {
       const id = await newPage(pool);
       await ready(server, id);
       expect(unhandled).toEqual([]);
+    });
+
+    it("says it's down, and goes on serving, when its database doesn't answer the health check (decision 0137)", async () => {
+      const down = Object.assign(Object.create(pool), { query: (...args: unknown[]) => (args[0] === "SELECT 1" ? Promise.reject(new Error("no database")) : (pool.query as (...a: unknown[]) => unknown).apply(pool, args)) }) as typeof pool;
+      const server = await start({ pool: down });
+      const http = server.url.replace(/^ws:/, "http:");
+      const res = await fetch(`${http}/sync/health`);
+      expect([res.status, await res.json()]).toEqual([503, { ok: false, database: "down" }]);
+      expect((await fetch(`${http}/sync`)).status).toBe(400);
     });
 
     it("doesn't compact an idle page that has no new rows", async () => {

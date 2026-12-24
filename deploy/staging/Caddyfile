@@ -25,6 +25,9 @@
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "no-referrer"
+		# The app isn't for search engines (decision 0137): what they should find is the public site. A header rather than
+		# robots.txt, which would keep a crawler from ever reading this. /s/ sends its own, stricter still.
+		X-Robots-Tag "noindex"
 		# Sent as a header, not only as index.html's <meta>, because a <meta> policy doesn't reach workers, and PowerSync's
 		# client compiles SQLite's WebAssembly in one. 'wasm-unsafe-eval' allows that and nothing else: eval stays blocked.
 		# frame-ancestors as well as X-Frame-Options: no other site may frame the app, its OAuth consent screen least of

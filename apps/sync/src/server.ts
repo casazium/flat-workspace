@@ -7,6 +7,7 @@ import { Authors } from "./authors.ts";
 import { edit } from "./capture.ts";
 import { copyDoc, GateRejection, PAGE_FULL, REJECTED, RESYNC, UpdateGate, type GateOptions } from "./gate.ts";
 import { LINK_AUDIENCE, TokenError, verifyToken, type AgentNote, type KeepKind } from "@workspace/tokens";
+import { asksHealth, healthCheck, type HealthOptions } from "./health.ts";
 import { mentionsIn, recordMentions } from "./mentions.ts";
 import { CorruptPage, isValid, repair } from "./repair.ts";
 import { acquire, append, compact, createBody, Fenced, load, PageNotFound, recordRepair } from "./store.ts";
@@ -80,6 +81,8 @@ export type ServerOptions = {
   writeLimit?: { bytes: number; updates: number; windowMs: number; blockMs: number; agentBytes?: number };
   retryBaseMs?: number;
   now?: () => number;
+  /** How the health check waits and keeps its answer; tests shorten both. */
+  health?: HealthOptions;
   extensions?: Extension[];
   /**
    * Listen for access notices from apps/server and re-check the connections they name (M2 PR 6b). On by default;
@@ -557,6 +560,7 @@ export async function startPageServer(options: ServerOptions) {
     }
   }
 
+  const healthNow = healthCheck(options.pool, options.health);
   const server = new Server<Context>({
     port: options.port ?? 0,
     ...(options.address === undefined ? {} : { address: options.address }),
@@ -570,12 +574,16 @@ export async function startPageServer(options: ServerOptions) {
     // A request that isn't a WebSocket upgrade gets a plain answer of ours (M7 PR 6d; V4.1.1), typed with its charset,
     // instead of Hocuspocus's welcome. Rejecting with no reason is what tells Hocuspocus the answer is sent: a reason
     // would be thrown again from its request handler.
-    async onRequest({ response }) {
-      response.writeHead(400, {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Cache-Control": "no-store",
-        "X-Content-Type-Options": "nosniff",
-      });
+    async onRequest({ request, response }) {
+      const headers = { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" };
+      // The one plain request with an answer: a monitor's (decision 0137).
+      if (asksHealth(request.method, request.url)) {
+        const health = await healthNow();
+        response.writeHead(health.ok ? 200 : 503, { ...headers, "Content-Type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify(health));
+        return Promise.reject();
+      }
+      response.writeHead(400, { ...headers, "Content-Type": "text/plain; charset=utf-8" });
       response.end("This address is for the page-body connection, over WebSocket.\n");
       return Promise.reject();
     },
