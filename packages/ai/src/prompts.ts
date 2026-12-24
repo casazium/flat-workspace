@@ -122,13 +122,21 @@ export const WRITTEN_CALL_TURN: UserTurn = {
 /** At most this many characters from the person in one message. */
 export const MAX_MESSAGE = 20_000;
 
+/** A page, database or row whose title the person's message says: the words as they wrote them, and its id. */
+export type NamedPage = { id: string; kind: "page" | "database" | "row"; words: string };
+
 /**
- * The person's message, and the page they have open, by id only: its title and text are the workspace's, and reach the
- * model only through the tools. The id is checked by the server before it is sent.
+ * The person's message, the page they have open, and those it names (decision 0142), by id only: a title or a text is
+ * the workspace's, and reaches the model only through the tools. A page named is told by the person's own words, not by
+ * its title. The ids are checked by the server before they are sent.
  */
-export function chatTurn(message: string, openPageId: string | null): UserTurn {
+export function chatTurn(message: string, openPageId: string | null, named: readonly NamedPage[] = []): UserTurn {
   const text = message.trim();
   if (text === "") throw new PromptError("write a message first");
   if (text.length > MAX_MESSAGE) throw new PromptError(`write at most ${MAX_MESSAGE.toLocaleString("en-US")} characters`);
-  return { role: "user", text: openPageId === null ? text : `${text}\n\n(The page I have open: ${openPageId})` };
+  const notes = [
+    ...(openPageId === null ? [] : [`(The page I have open: ${openPageId})`]),
+    ...named.map((n) => `(The ${n.kind} I call "${n.words}": ${n.id})`),
+  ];
+  return { role: "user", text: notes.length === 0 ? text : `${text}\n\n${notes.join("\n")}` };
 }

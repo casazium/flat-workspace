@@ -71,3 +71,10 @@ describe("edge cases", () => {
     expect(short({ title: "首页 🏠", private: false, n: 0, none: null })).toEqual({ title: "首页 🏠", private: false, n: 0, none: null });
   });
 });
+
+describe("edge cases: a page moved on its card", () => {
+  it("doesn't tell the model where the person moved it from, which its tool doesn't take", () => {
+    const { call } = earlierCall({ tool: "create_page", state: "applied", input: { parentId: null, title: "T", markdown: "x", private: false, from: "p_1" } }, "c1")!;
+    expect(call.input).toEqual({ parentId: null, title: "T", markdown: "x", private: false });
+  });
+});

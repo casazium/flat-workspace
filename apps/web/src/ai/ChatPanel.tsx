@@ -60,17 +60,51 @@ const UNAVAILABLE: Record<string, string> = {
 };
 
 type ProposalState = "open" | "applying" | "applied" | "discarded" | "changed" | "failed" | "replaced";
-type Proposed = { proposal: ChatProposal; state: ProposalState; key: string; problem: string | null; made: string | null };
+type Proposed = { proposal: ChatProposal; state: ProposalState; key: string; problem: string | null; made: string | null; /** The same text put elsewhere, which the person can switch to. */ other: ChatProposal | null };
 type Answer = { role: "assistant"; text: string; step: string | null; cites: Array<{ pageId: string; title: string }>; proposals: Proposed[]; problem: string | null; done: boolean; /** It asked for a Private page the person hasn't allowed. */ privateOff?: boolean };
 type Entry = { role: "user"; text: string } | Answer;
 
 const newId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
 const messageOf = (e: unknown): string => ((e as { status?: number }).status === 0 ? "Chat needs a connection. Try again once you're online." : e instanceof Error ? e.message : String(e));
 
+/** The heading a text starts with. */
+const HEADING = /^\s*#{1,6} +([^\n]{1,200}?)[ #]*(?:\n|$)/;
+
+/**
+ * Text for the end of a page, as a page of its own (decision 0142): small models add to the open page what was asked for
+ * as a new one. It is as Private as the page the text was for, and has the text's first heading for a title.
+ * `from` is that page: Apply refuses to put the text where others see it if the page has become Private since.
+ */
+export function asNewPage(p: ChatProposal): ChatProposal | null {
+  const v = p.preview;
+  if (p.tool !== "edit_page" || p.input["place"] !== "end" || !("removed" in v) || v.private === undefined || v.markdown.trim() === "") return null;
+  const heading = HEADING.exec(v.markdown)?.[1] ?? "";
+  // One with marks in it (a link, bold) would show them in a title.
+  const title = /[\\`*_[\]<>&]/.test(heading) ? "" : heading;
+  // Said once: the heading that became the title goes from the text, unless it is all there is.
+  const rest = (text: string) => (title !== "" && HEADING.exec(text)?.[1] === title ? text.replace(HEADING, "").trim() || text : text);
+  return { id: p.id, tool: "create_page", input: { parentId: null, title, markdown: rest(String(p.input["markdown"])), private: v.private, from: p.input["pageId"] }, preview: { parent: null, private: v.private, title, markdown: rest(v.markdown) } };
+}
+
+/** A new page under another, at the top instead: small models put one under the open page unasked. As Private as it was. */
+export function atTop(p: ChatProposal): ChatProposal | null {
+  const v = p.preview;
+  if (p.tool !== "create_page" || !("parent" in v) || v.parent === null) return null;
+  return { ...p, input: { ...p.input, parentId: null, private: v.private, from: p.input["parentId"] }, preview: { ...v, parent: null } };
+}
+
+/** What switching a card to `to` is called. */
+function switchLabel(to: ChatProposal, from: ChatProposal): string {
+  const v = to.preview;
+  if (to.tool === "edit_page" && "page" in v) return `Add it to “${v.page.title || "Untitled"}” instead`;
+  if (from.tool === "edit_page" || !("parent" in v)) return "Make it a new page instead";
+  return v.parent !== null ? `Put it in “${v.parent.title || "Untitled"}” instead` : `Put it at the top of ${v.private ? "your Private pages" : "the workspace"} instead`;
+}
+
 /** An answer's proposals with one more. One it replaces stays where it was, without its buttons, so the person sees what became of it. */
 const withProposal = (list: readonly Proposed[], proposal: ChatProposal, replaces: string | undefined): Proposed[] => [
   ...list.map((p): Proposed => (p.proposal.id === replaces ? { ...p, state: "replaced" } : p)),
-  { proposal, state: "open", key: newId("apply"), problem: null, made: null },
+  { proposal, state: "open", key: newId("apply"), problem: null, made: null, other: asNewPage(proposal) ?? atTop(proposal) },
 ];
 
 /** Sent when the person wanted a change and the answer only wrote it. */
@@ -258,6 +292,9 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   const setProposal = (id: string, change: Partial<Proposed>) =>
     setEntries((list) => list.map((e) => (e.role !== "assistant" ? e : { ...e, proposals: e.proposals.map((p) => (p.proposal.id === id ? { ...p, ...change } : p)) })));
 
+  /** Only while the card is open: once Apply was sent, the first change may have been made. */
+  const switchTo = (p: Proposed, other: ChatProposal) => setProposal(p.proposal.id, { proposal: other, other: p.proposal });
+
   async function applyOne(p: Proposed) {
     setProposal(p.proposal.id, { state: "applying", problem: null });
     try {
@@ -355,7 +392,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                 </p>
               )}
               {entry.proposals.map((p) => (
-                <ProposalCard key={p.proposal.id} p={p} writing={!entry.done} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onAgain={() => void send("The page changed before I could apply your change. Read it again and propose the change again.")} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
+                <ProposalCard key={p.proposal.id} p={p} writing={!entry.done} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onSwitch={(other) => switchTo(p, other)} onAgain={() => void send("The page changed before I could apply your change. Read it again and propose the change again.")} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
               ))}
               {/* Read from what the server sent, not from the model's words, which may claim a change it never proposed. */}
               {i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.privateOff === true ? (
@@ -443,9 +480,9 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   );
 }
 
-type CardProps = { p: Proposed; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
+type CardProps = { p: Proposed; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onSwitch: (other: ChatProposal) => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
 
-function ProposalCard({ p, busy, writing, onApply, onDiscard, onAgain, pageHref, onOpenPage }: CardProps) {
+function ProposalCard({ p, busy, writing, onApply, onDiscard, onSwitch, onAgain, pageHref, onOpenPage }: CardProps) {
   const v = p.proposal.preview;
   const title = proposalTitle(p.proposal);
   // Until its answer is finished, a new title may still be replaced by a corrected one, whose Apply can land just where
@@ -488,6 +525,11 @@ function ProposalCard({ p, busy, writing, onApply, onDiscard, onAgain, pageHref,
           <button type="button" className="link" onClick={onDiscard} disabled={held || p.state === "applying"}>
             Discard
           </button>
+          {p.state === "open" && p.other !== null ? (
+            <button type="button" className="link" onClick={() => onSwitch(p.other!)}>
+              {switchLabel(p.other, p.proposal)}
+            </button>
+          ) : null}
         </div>
       ) : null}
       {p.state === "applied" ? (

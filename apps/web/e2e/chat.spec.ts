@@ -164,3 +164,24 @@ test.describe("edge cases", () => {
     await expect(editor(owner.page)).not.toContainText("Replaced by the stand-in.");
   });
 });
+
+test.describe("positive: text made a new page instead", () => {
+  test("text offered for the open page becomes a page of its own, and the open page stays as it was", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    await say(owner.page, "Add a page [[append]]");
+    await expect(chat(owner.page).getByRole("region", { name: "Proposed: Add to “Plan”" })).toBeVisible({ timeout: 30_000 });
+    await chat(owner.page).getByRole("button", { name: "Make it a new page instead" }).click();
+    const proposal = chat(owner.page).getByRole("region", { name: "Proposed: New page “Untitled” at the top of the workspace" });
+    await proposal.getByRole("button", { name: "Apply" }).click();
+    await expect(proposal).toContainText("Applied.", { timeout: 30_000 });
+    await expect(editor(owner.page)).not.toContainText("Added by the stand-in.");
+    await proposal.getByRole("link", { name: "Open it" }).click();
+    await expect(editor(owner.page)).toContainText("Added by the stand-in.", { timeout: 30_000 });
+    expect(await query("SELECT title, parent_id, scope FROM app.page WHERE workspace_id = $1 ORDER BY title", [workspaceId])).toEqual([
+      { title: "", parent_id: null, scope: "workspace" },
+      { title: "Plan", parent_id: null, scope: "workspace" },
+    ]);
+  });
+});

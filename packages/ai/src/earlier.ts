@@ -73,6 +73,11 @@ export function earlierCall({ tool, input, state, cut = false }: EarlierProposal
   const short = whole.input;
   const made = (name: string, from: Record<string, unknown>) => ({ call: { id, name, input: from }, result: `${RESULT[state]}${cut || whole.cut ? CUT : ""}` });
   if (tool === "rename_page") return made(tool, { pageId: short["pageId"], title: short["title"] });
+  if (tool === "create_page") {
+    // Where the person moved it from is the card's to know: the tool takes no such field.
+    const { from: _, ...asked } = short;
+    return made(tool, asked);
+  }
   if (tool !== "edit_page") return made(tool, short);
   const { pageId, place, markdown } = short;
   if (place === "end") return made("append_to_page", { pageId, markdown });
