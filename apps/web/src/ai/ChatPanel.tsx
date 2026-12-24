@@ -61,7 +61,7 @@ const UNAVAILABLE: Record<string, string> = {
 
 type ProposalState = "open" | "applying" | "applied" | "discarded" | "changed" | "failed" | "replaced";
 type Proposed = { proposal: ChatProposal; state: ProposalState; key: string; problem: string | null; made: string | null };
-type Answer = { role: "assistant"; text: string; step: string | null; cites: Array<{ pageId: string; title: string }>; proposals: Proposed[]; problem: string | null; done: boolean };
+type Answer = { role: "assistant"; text: string; step: string | null; cites: Array<{ pageId: string; title: string }>; proposals: Proposed[]; problem: string | null; done: boolean; /** It asked for a Private page the person hasn't allowed. */ privateOff?: boolean };
 type Entry = { role: "user"; text: string } | Answer;
 
 const newId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
@@ -184,6 +184,10 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   const consentNeeded = privatePage && status?.privateAsked === true && !status.privateAllowed;
   const sentPage = consentNeeded ? null : pageId;
 
+  const latest = entries.at(-1);
+  /** The latest answer couldn't make a Private page: allowing it is offered here, whichever page is open. */
+  const refusedPrivate = latest?.role === "assistant" && latest.done && latest.privateOff === true && status?.privateAsked === true && !status.privateAllowed;
+
   /** Changes the answer being written: always the last entry. */
   const update = (change: (a: Answer) => Answer) =>
     setEntries((list) => {
@@ -230,6 +234,8 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
           update((a) => (a.cites.some((c) => c.pageId === line.pageId) ? a : { ...a, cites: [...a.cites, { pageId: line.pageId, title: line.title }] }));
         } else if (line.type === "proposal") {
           update((a) => ({ ...a, proposals: withProposal(a.proposals, line.proposal, line.replaces) }));
+        } else if (line.type === "private") {
+          update((a) => ({ ...a, privateOff: true }));
         } else if (line.type === "error") {
           if (STALE.has(line.code)) onStale?.();
           update((a) => ({ ...a, problem: line.message, step: null }));
@@ -352,7 +358,10 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                 <ProposalCard key={p.proposal.id} p={p} writing={!entry.done} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onAgain={() => void send("The page changed before I could apply your change. Read it again and propose the change again.")} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
               ))}
               {/* Read from what the server sent, not from the model's words, which may claim a change it never proposed. */}
-              {i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 ? (
+              {i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.privateOff === true ? (
+                // Not "Ask for it as a change": asked again in those words, the page could be offered to the workspace.
+                <p className="chat-nothing">This answer didn't propose anything, because chat needs your permission to make a Private page.{refusedPrivate ? "" : " It has it now, so ask again."}</p>
+              ) : i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 ? (
                 <p className="chat-nothing">
                   This answer didn't propose or make any changes.{" "}
                   <button type="button" className="link" disabled={busy || !available} onClick={() => {
@@ -374,9 +383,13 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
         )}
       </div>
       {notice}
-      {consentNeeded && available ? (
+      {(consentNeeded || refusedPrivate) && available ? (
         <div className="chat-private">
-          <p>This is one of your Private pages. Your workspace's admins chose where AI requests go, so it isn't sent with your questions unless you allow it.</p>
+          <p>
+            {consentNeeded
+              ? "This is one of your Private pages. Your workspace's admins chose where AI requests go, so it isn't sent with your questions unless you allow it."
+              : "Your workspace's admins chose where AI requests go, so chat can't read or make Private pages for you unless you allow it."}
+          </p>
           <button
             type="button"
             disabled={allowing}

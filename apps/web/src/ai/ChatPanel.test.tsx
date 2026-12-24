@@ -631,3 +631,89 @@ describe("earlier proposals", () => {
     });
   });
 });
+
+/** Chat refused to make a Private page the person hasn't let this AI into (decision 0140). */
+const NOT_ALLOWED = /chat needs your permission to make a Private page/;
+const ALLOW = { name: "Allow AI on my Private pages" };
+const asking = { ...READY, privateAsked: true };
+const refused = async (t: ReturnType<typeof setup>) => {
+  t.send("make a private page");
+  t.line({ type: "step", tool: "create_page" });
+  t.line({ type: "private" });
+  t.line({ type: "text", text: "I can't make it." });
+  t.line({ type: "done", stop: "end" });
+};
+
+describe("positive: a Private page refused", () => {
+  it("offers to allow it, whichever page is open, and says to ask again once allowed", async () => {
+    const t = setup({ status: asking });
+    expect(screen.queryByRole("button", ALLOW)).toBeNull();
+    await refused(t);
+    await t.end();
+    expect(screen.getByText(NOT_ALLOWED).textContent).not.toContain("ask again");
+    expect(screen.getByText(/can't read or make Private pages for you unless you allow it/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", ALLOW));
+    await waitFor(() => expect(t.calls).toEqual(["allow"]));
+    t.rerender({ status: { ...asking, privateAllowed: true } });
+    expect(screen.queryByRole("button", ALLOW)).toBeNull();
+    expect(screen.getByText(NOT_ALLOWED).textContent).toContain("It has it now, so ask again.");
+  });
+});
+
+describe("negative: a Private page refused", () => {
+  it("has no button that would ask for the same page as any change", async () => {
+    const t = setup({ status: asking });
+    await refused(t);
+    await t.end();
+    expect(screen.queryByRole("button", { name: "Ask for it as a change" })).toBeNull();
+    expect(screen.queryByText(NOTHING, { exact: false })).toBeNull();
+  });
+
+  it("offers nothing while the answer is being written, or while chat isn't available", async () => {
+    const t = setup({ status: asking });
+    await refused(t);
+    expect(screen.queryByRole("button", ALLOW)).toBeNull();
+    expect(screen.queryByText(NOT_ALLOWED)).toBeNull();
+    await t.end();
+    expect(screen.queryByRole("button", ALLOW)).not.toBeNull();
+    t.rerender({ status: asking, online: false });
+    expect(screen.queryByRole("button", ALLOW)).toBeNull();
+  });
+});
+
+describe("edge cases: a Private page refused", () => {
+  it("shows what was proposed beside it, still offering to allow the rest", async () => {
+    const t = setup({ status: asking });
+    t.send("a private page and a new title");
+    t.line({ type: "private" });
+    t.line({ type: "proposal", proposal: RENAME });
+    t.line({ type: "text", text: "One of two." });
+    await t.end();
+    expect(screen.queryByText(NOT_ALLOWED)).toBeNull();
+    expect(screen.queryByRole("button", ALLOW)).not.toBeNull();
+  });
+
+  it("lets go of it with the next answer, and with a new chat", async () => {
+    const t = setup({ status: asking });
+    await refused(t);
+    await t.end();
+    t.send("never mind");
+    expect(screen.queryByRole("button", ALLOW)).toBeNull();
+    t.line({ type: "text", text: "Fine." });
+    await t.end();
+    expect(screen.queryByRole("button", ALLOW)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Ask for it as a change" })).not.toBeNull();
+    await refused(t);
+    await t.end();
+    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    expect(screen.queryByRole("button", ALLOW)).toBeNull();
+  });
+
+  it("keeps the open page's own words when that page is Private too", async () => {
+    const t = setup({ status: asking, privatePage: true });
+    await refused(t);
+    await t.end();
+    expect(screen.getAllByRole("button", ALLOW)).toHaveLength(1);
+    expect(screen.getByText(/This is one of your Private pages/)).toBeTruthy();
+  });
+});

@@ -23,8 +23,10 @@ import {
   ToolError,
   updateRow,
   type Caller,
+  type PagePreview,
   type ToolDeps,
 } from "../agent/tools.ts";
+import { given } from "./given.ts";
 import { CHAT_TOOLS, WRITE_NAMES } from "../agent/specs.ts";
 import type { AiConfig } from "../config.ts";
 import { AiRefusal, chargeReserved, settle } from "./meter.ts";
@@ -50,6 +52,10 @@ export const RENAME_PROPOSED = "Shown to the person as a card offering exactly t
 /** The same, once the title was corrected. */
 export const RENAME_SETTLED = "Shown to the person as a card offering exactly the title in card.to. Nothing has changed yet: they apply it or discard it after your answer. Don't propose a title for this page again: say which one the card offers.";
 export const RENAME_AGAIN = "This page's new title was already corrected once in this answer, and the person sees that card. Don't call rename_page for it again: answer, saying which title the card offers.";
+/** What the model reads when it asks for a Private page and the person hasn't let this AI into Private (decision 0140). */
+export const PRIVATE_OFF = "Nothing was proposed: the person hasn't allowed this AI to use their Private pages, so it can't make one. Don't make the page anywhere else, or put its text on another page. Tell them so, and that the button shown below allows it.";
+/** The same, when it then tries to put the page where the workspace sees it. */
+export const PRIVATE_ONLY = "Nothing was proposed: a Private page was asked for in this answer, and others would see this one. Don't put it anywhere else. Say what wasn't proposed; if the person also wants a page others can see, they can ask for that on its own.";
 /** At most this many tool calls in one answer (question 7's limits: 20 calls, 3 minutes, the answer's spending limit). */
 export const MAX_CALLS = 20;
 export const ANSWER_MS = 180_000;
@@ -92,6 +98,8 @@ export type ChatEvent =
   | { type: "cite"; pageId: string; title: string }
   /** A change to show. `replaces` is the id of an earlier proposal in this answer that this one corrects. */
   | { type: "proposal"; proposal: Proposal; replaces?: string }
+  /** A Private page was asked for, and the person hasn't allowed this AI to use Private: the tab offers to. */
+  | { type: "private" }
   | { type: "done"; stop: string }
   | { type: "error"; code: string; message: string; retryAfterS?: number };
 
@@ -101,6 +109,12 @@ export type Proposal = { id: string; tool: string; input: Record<string, unknown
 type Renamed = { id: string; title: string; was: string; round: number; corrected: boolean };
 /** An answer's new titles so far, by page, and its round of calls now: the model reads what a call came to only in the next. */
 type Renames = { round: number; readonly of: Map<string, Renamed> };
+/** What calls in this answer asked to keep Private: the round one was first refused in, and the titles and texts of them all. */
+type KeepPrivate = { refused: number | null; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
+/** A title or text to compare by; one with no words matches nothing. */
+const textKey = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim().toLowerCase() : null);
+/** A call's input, as the model meant it; nothing when it isn't an object. */
+const inputOf = (call: ToolCall): Record<string, unknown> => given(call.name, (typeof call.input === "object" && call.input !== null && !Array.isArray(call.input) ? call.input : {}) as Record<string, unknown>);
 
 /** Whether two readings of a workspace's settings send requests to the same place, with the same key and model. */
 const samePlace = (a: AiSettings, b: AiSettings) =>
@@ -325,6 +339,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const managed = settings.mode === "managed";
     const cited = new Set<string>();
     const renames: Renames = { round: 0, of: new Map() };
+    const keep: KeepPrivate = { refused: null, titles: new Set(), texts: new Set() };
     let calls = 0;
     let spent = 0;
     let warned = false;
@@ -415,6 +430,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         const actor: Caller = { ...caller, role: now_.role, privateAllowed: current.mode === "managed" || (await privateAllowed(caller.userId, caller.workspaceId)) };
         const results: ToolResult[] = [];
         renames.round++;
+        // Before any runs: the page others would see may be the first of the two.
+        for (const call of called.calls) {
+          const asked = call.name === "create_page" ? inputOf(call) : {};
+          if (asked["private"] !== true) continue;
+          const [title, text] = [textKey(asked["title"]), textKey(asked["markdown"])];
+          if (title !== null) keep.titles.add(title);
+          if (text !== null) keep.texts.add(text);
+        }
         for (const call of called.calls) {
           calls++;
           // Every call is a step, run or not: the panel starts a round's words after the round's steps.
@@ -423,7 +446,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             results.push({ callId: call.id, content: `This answer has used its ${MAX_CALLS} tool calls: answer now with what you have.`, error: true });
             continue;
           }
-          results.push(await run(actor, call, line, cited, renames));
+          results.push(await run(actor, call, line, cited, renames, keep));
         }
         if (calls > MAX_CALLS) {
           // Told once to answer with what it has; asking again after that ends the answer here.
@@ -441,8 +464,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
   }
 
   /** One call: a reader runs, a writer is checked and proposed. A refusal goes back to the model to work with. */
-  async function run(caller: Caller, call: ToolCall, line: (event: ChatEvent) => void, cited: Set<string>, renames: Renames): Promise<ToolResult> {
-    const input = (typeof call.input === "object" && call.input !== null && !Array.isArray(call.input) ? call.input : {}) as Record<string, unknown>;
+  async function run(caller: Caller, call: ToolCall, line: (event: ChatEvent) => void, cited: Set<string>, renames: Renames, keep: KeepPrivate): Promise<ToolResult> {
+    const input = inputOf(call);
     const cite = (pageId: string, title: string) => {
       if (cited.has(pageId)) return;
       cited.add(pageId);
@@ -480,7 +503,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           break;
         default: {
           if (!WRITE_NAMES.has(call.name)) return { callId: call.id, content: `There is no tool called ${JSON.stringify(call.name).slice(0, 100)}.`, error: true };
-          const proposal = await propose(caller, call.name, input);
+          const proposal = await (call.name === "create_row" || call.name === "update_row" ? propose(caller, call.name, input) : proposeText(caller, call.name, input, line, keep, renames.round));
           line({ type: "proposal", proposal });
           value = { proposed: proposal.id, note: "Shown to the person as a proposal. Nothing has changed yet: they apply it or discard it after your answer. Don't propose it again." };
         }
@@ -513,6 +536,35 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const corrected = correction || earlier?.corrected === true;
     of.set(page.id, { id, title, was: page.title, round, corrected });
     return { proposed: id, ...replaces, card, note: corrected ? RENAME_SETTLED : RENAME_PROPOSED };
+  }
+
+  /**
+   * A new page, or text for one, as a proposal. A model refused a Private page may try the same where the workspace
+   * sees it, and still call it private. So, until a Private page is proposed, a later round may propose no page others
+   * see, and none of what a call asked to keep Private is proposed for them, in the same round either.
+   */
+  async function proposeText(caller: Caller, tool: string, input: Record<string, unknown>, line: (event: ChatEvent) => void, keep: KeepPrivate, round: number): Promise<Proposal> {
+    const wanted = tool === "create_page" && input["private"] === true;
+    let proposal: Proposal;
+    try {
+      if (wanted && !caller.privateAllowed) {
+        line({ type: "private" });
+        throw new ToolError("invalid", PRIVATE_OFF);
+      }
+      proposal = await propose(caller, tool, input);
+    } catch (error) {
+      if (wanted && error instanceof ToolError) keep.refused ??= round;
+      throw error;
+    }
+    const made = tool === "create_page" ? (proposal.preview as PagePreview) : null;
+    if (made?.private === true) {
+      keep.refused = null;
+      // As shown: Apply refuses it if the page it goes under is no longer Private by then.
+      return { ...proposal, input: { ...proposal.input, private: true } };
+    }
+    const refusedBefore = made !== null && keep.refused !== null && keep.refused < round;
+    if (refusedBefore || keep.texts.has(textKey(input["markdown"])) || (made !== null && keep.titles.has(textKey(input["title"])))) throw new ToolError("invalid", PRIVATE_ONLY);
+    return proposal;
   }
 
   /** Any other writer's call as a proposal: its input as Apply takes it, and what it would change. */

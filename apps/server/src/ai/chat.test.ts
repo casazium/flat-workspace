@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { fit, historyOf, MAX_CALLS, MAX_RESULT, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, WRITTEN_AFTER, WRITTEN_AGAIN } from "./chat.ts";
+import { fit, historyOf, MAX_CALLS, MAX_RESULT, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, WRITTEN_AFTER, WRITTEN_AGAIN } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -372,7 +372,7 @@ describe("positive: rows", () => {
       expect.stringContaining('no property "p_nothing"'),
       "say what changes: the title or some cells",
       expect.stringMatching(/database/),
-      "a page can't be made in Private here",
+      PRIVATE_OFF,
       "pages go under pages; rows go in a database",
     ]);
   });
@@ -897,5 +897,227 @@ describe("earlier proposals", () => {
       const titles = asked[0]!.turns.flatMap((t) => (t.role === "assistant" ? (t.calls ?? []).map((c) => (c.input as { title: string }).title) : []));
       expect(titles).toEqual(Array.from({ length: MAX_EARLIER }, (_, i) => `t${10 + i}`));
     });
+  });
+});
+
+/** Small models fill in every field of a tool (decision 0140). */
+describe("positive: fields a model means to leave out", () => {
+  type Card = { tool: string; input: Record<string, unknown>; preview: Record<string, unknown> };
+  const cards = async (who: Person, text: string) => of(lines(await ask(who, text)), "proposal").map((e) => e["proposal"] as Card);
+  const apply = (who: Person, card: Card) => who.call("POST", "/api/ai/apply", { chatId: chatId(), tool: card.tool, input: card.input, idempotencyKey: key() });
+
+  it("adds at the end of the page when the block to go after is blank", async () => {
+    for (const blank of [{ after: "" }, { after: "", hash: "" }, { after: "None" }, { after: null }]) {
+      const pageId = await page(owner, "First");
+      script = [use(call("append_to_page", { pageId, markdown: "LLMs are models of text.", ...blank })), say("Proposed.")];
+      const [card] = await cards(member, "add a paragraph describing what LLMs are");
+      expect(card, JSON.stringify(blank)).toMatchObject({ tool: "edit_page", input: { pageId, place: "end" } });
+      expect((await apply(member, card!)).statusCode).toBe(200);
+      expect((await read(owner, pageId)).markdown).toBe("First\n\nLLMs are models of text.");
+    }
+  });
+
+  it("makes a page in Private when the yes comes as text", async () => {
+    // Managed AI may use Private pages without asking.
+    script = [use(call("create_page", { title: "My notes", markdown: "Mine", parentId: "", private: "true" }))];
+    const [card] = await cards(member, "make a private page called My notes");
+    expect(card).toMatchObject({ input: { parentId: null, private: true }, preview: { parent: null, private: true } });
+    const { pageId } = (await apply(member, card!)).json() as { pageId: string };
+    expect((await pool.query("SELECT scope, owner_id FROM app.page WHERE id = $1", [pageId])).rows).toEqual([{ scope: "private", owner_id: member.id }]);
+  });
+
+  it("lists the top of the workspace, and a database's first rows, for a blank parent and cursor", async () => {
+    const pageId = await page(owner, "x", { title: "Top page" });
+    const { dbId } = await database();
+    script = [use(call("list_pages", { parentId: "", cursor: "" }), call("get_rows", { databaseId: dbId, cursor: "None" }))];
+    await ask(member, "list the pages");
+    const [pages, rows] = resultsSent();
+    expect([pages!.error, rows!.error]).toEqual([false, false]);
+    expect(pages!.content).toContain(pageId);
+    expect(JSON.parse(rows!.content)).toMatchObject({ rows: [], next: null });
+  });
+
+  it("changes a row's value without proposing to clear its title", async () => {
+    const { dbId, status } = await database();
+    const caller = await callerOf(pool, { userId: owner.id, workspaceId: WS, level: "write", agent: { via: "chat", key: "seed" }, privateAllowed: true });
+    const { rowId } = await createRow(tools, caller, { databaseId: dbId, title: "Website", cells: {}, idempotencyKey: key() });
+    script = [use(call("update_row", { rowId, title: "", cells: { [status]: "o_done" } }))];
+    const [card] = await cards(member, "mark Website as done");
+    expect(card!.input).toEqual({ rowId, cells: { [status]: "o_done" } });
+    expect((await apply(member, card!)).statusCode).toBe(200);
+    expect((await pool.query("SELECT title FROM app.page WHERE id = $1", [rowId])).rows).toEqual([{ title: "Website" }]);
+  });
+});
+
+describe("negative: a Private page is never offered to the workspace", () => {
+  const refusal = async (who: Person, input: Record<string, unknown>) => {
+    script = [use(call("create_page", { title: "Mine", markdown: "Secret", ...input }))];
+    const events = lines(await ask(who, "make a private page"));
+    expect(of(events, "proposal")).toEqual([]);
+    const [result] = resultsSent();
+    expect(result!.error).toBe(true);
+    return result!.content;
+  };
+
+  it("refuses a yes or no it can't read", async () => {
+    for (const odd of ["", "1", 1, {}]) expect(await refusal(member, { private: odd })).toBe("say whether the page is private with true or false");
+  });
+
+  it("refuses one under a page the workspace sees, saying what to do", async () => {
+    const parentId = await page(owner);
+    expect(await refusal(member, { parentId, private: "True" })).toContain("leave out parentId");
+  });
+
+  it("still refuses Private to a chat not allowed it, and text to the tools themselves", async () => {
+    const caller = await callerOf(pool, { userId: member.id, workspaceId: WS, level: "write", agent: { via: "chat", key: "seed" }, privateAllowed: false });
+    await expect(createPage(tools, caller, { title: "x", markdown: "", private: true, idempotencyKey: key() })).rejects.toThrow("can't be made in Private");
+    await expect(createPage(tools, caller, { title: "x", markdown: "", private: "true", idempotencyKey: key() })).rejects.toThrow("true or false");
+  });
+});
+
+describe("edge cases: fields a model means to leave out", () => {
+  it("puts a private page under the person's own Private page, and an ordinary one where a no as text says", async () => {
+    const parentId = await page(member, "x", { private: true });
+    script = [use(call("create_page", { title: "Sub", markdown: "", parentId, private: "true" }), call("create_page", { title: "Open", markdown: "", parentId: "None", private: "False" }))];
+    const made = of(lines(await ask(member, "two pages")), "proposal").map((e) => (e["proposal"] as { preview: object }).preview);
+    expect(made).toMatchObject([{ title: "Sub", private: true, parent: { id: parentId } }, { title: "Open", private: false, parent: null }]);
+  });
+
+  it("still refuses a block that isn't on the page, or one named without its hash", async () => {
+    const pageId = await page(owner);
+    const { blocks } = await read(owner, pageId);
+    script = [use(call("append_to_page", { pageId, markdown: "x", after: "b_gone", hash: "0".repeat(16) }), call("append_to_page", { pageId, markdown: "x", after: blocks[0]!.id, hash: "" }))];
+    expect(of(lines(await ask(member, "add")), "proposal")).toEqual([]);
+    expect(resultsSent().map((r) => [r.error, r.content])).toEqual([
+      [true, "a block named isn't on the page any more; read it again"],
+      [true, "name the blocks' hashes, as read"],
+    ]);
+  });
+});
+
+/** A workspace's own AI is kept out of Private until each person allows it (decision 0140). */
+describe("negative: a Private page refused isn't made elsewhere", () => {
+  const ownAi = () =>
+    pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
+  const make = (over: Record<string, unknown>) => call("create_page", { title: "My notes", markdown: "Secret", ...over });
+
+  it("says how to allow it, and refuses the same page in the workspace afterwards, however it is asked for", async () => {
+    await ownAi();
+    const parentId = await page(member);
+    script = [use(make({ private: "true" })), use(make({}), make({ private: "false" }), make({ parentId })), use(make({ parentId: "", private: "No", title: "Other", markdown: "Other" })), say("I couldn't.")];
+    const events = lines(await ask(member, "make a private page called My notes"));
+    expect(of(events, "proposal")).toEqual([]);
+    expect(of(events, "error")).toEqual([]);
+    // The tab offers to allow it, from this.
+    expect(of(events, "private")).toEqual([{ type: "private" }]);
+    expect(resultsSent().map((r) => [r.error, r.content])).toEqual([[true, PRIVATE_OFF], ...Array.from({ length: 4 }, () => [true, PRIVATE_ONLY])]);
+  });
+
+  it("holds after any refusal of one asked for in Private, and lets the corrected one through", async () => {
+    const parentId = await page(member);
+    script = [use(make({ parentId, private: true })), use(make({ parentId })), use(make({ private: true })), say("Proposed.")];
+    const events = lines(await ask(member, "make a private page"));
+    expect(resultsSent().map((r) => r.error)).toEqual([true, true, false]);
+    expect(resultsSent()[1]!.content).toBe(PRIVATE_ONLY);
+    expect(of(events, "private")).toEqual([]);
+    expect(of(events, "proposal").map((e) => (e["proposal"] as { preview: object }).preview)).toMatchObject([{ private: true, parent: null }]);
+  });
+});
+
+describe("edge cases: a Private page refused", () => {
+  const ownAi = (allowed: boolean) =>
+    Promise.all([
+      pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]),
+      pool.query("INSERT INTO app.ai_person_setting (workspace_id, user_id, private_allowed) VALUES ($1, $2, $3)", [WS, member.id, allowed]),
+    ]);
+  const pages = (events: ReturnType<typeof lines>) => of(events, "proposal").map((e) => (e["proposal"] as { preview: { title: string; private: boolean } }).preview).map((p) => [p.title, p.private]);
+
+  it("still offers a workspace page asked for beside it, before the refusal was read", async () => {
+    await ownAi(false);
+    script = [use(call("create_page", { title: "Mine", markdown: "", private: true }), call("create_page", { title: "Ours", markdown: "" })), say("One of two.")];
+    expect(pages(lines(await ask(member, "a private page and a shared one")))).toEqual([["Ours", false]]);
+  });
+
+  it("makes it once the person allows it, and forgets the refusal with the answer", async () => {
+    await ownAi(false);
+    script = [use(call("create_page", { title: "Mine", markdown: "", private: true })), say("I can't.")];
+    expect(pages(lines(await ask(member, "a private page")))).toEqual([]);
+    script = [use(call("create_page", { title: "Ours", markdown: "" })), say("Proposed.")];
+    expect(pages(lines(await ask(member, "then a shared one")))).toEqual([["Ours", false]]);
+    await pool.query("UPDATE app.ai_person_setting SET private_allowed = true WHERE user_id = $1", [member.id]);
+    script = [use(call("create_page", { title: "Mine", markdown: "", private: "True" })), say("Proposed.")];
+    expect(pages(lines(await ask(member, "a private page")))).toEqual([["Mine", true]]);
+  });
+
+  it("doesn't take a refused page that was never asked for in Private for one", async () => {
+    const { dbId } = await database();
+    script = [use(call("create_page", { title: "A", markdown: "", parentId: dbId, private: "False" })), use(call("create_page", { title: "A", markdown: "" })), say("Proposed.")];
+    expect(pages(lines(await ask(member, "a page")))).toEqual([["A", false]]);
+  });
+});
+
+describe("negative: what was asked to be Private isn't put elsewhere", () => {
+  const ownAi = () => pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
+
+  it("refuses the same title or text for others to see in the same round, whichever comes first", async () => {
+    await ownAi();
+    const pageId = await page(member);
+    const mine = call("create_page", { title: "My notes", markdown: "Secret", private: true });
+    const elsewhere = [call("create_page", { title: " my notes ", markdown: "" }), call("create_page", { title: "Page", markdown: "Secret\n" }), call("append_to_page", { pageId, markdown: "secret" })];
+    for (const round of [[mine, ...elsewhere], [...elsewhere, mine]]) {
+      script = [use(...round.map((c) => ({ ...c, id: `call_${++calls}` })))];
+      expect(of(lines(await ask(member, "a private page")), "proposal")).toEqual([]);
+      expect(resultsSent().map((r) => r.content).sort()).toEqual([PRIVATE_OFF, PRIVATE_ONLY, PRIVATE_ONLY, PRIVATE_ONLY].sort());
+    }
+  });
+
+  it("refuses its text on a page others see in a later round, and still takes other text there", async () => {
+    await ownAi();
+    const pageId = await page(member);
+    script = [use(call("create_page", { title: "Mine", markdown: "Secret", private: true })), use(call("append_to_page", { pageId, markdown: "Secret" }), call("append_to_page", { pageId, markdown: "Something else" }))];
+    const cards = of(lines(await ask(member, "a private page")), "proposal").map((e) => (e["proposal"] as { input: object }).input);
+    expect(cards).toEqual([{ pageId, place: "end", markdown: "Something else" }]);
+  });
+
+  it("refuses to make a page under one that stopped being Private since it was proposed", async () => {
+    const parentId = await page(member, "x", { private: true });
+    script = [use(call("create_page", { title: "Sub", markdown: "Mine", parentId }))];
+    const [card] = of(lines(await ask(member, "a page under this one")), "proposal").map((e) => e["proposal"] as { tool: string; input: Record<string, unknown> });
+    expect(card!.input["private"]).toBe(true);
+    await pool.query("UPDATE app.page SET scope = 'workspace', owner_id = NULL WHERE id = $1", [parentId]);
+    const res = await member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: card!.tool, input: card!.input, idempotencyKey: key() });
+    expect(res.json()).toMatchObject({ code: "invalid", error: expect.stringContaining("isn't private") });
+    expect((await pool.query("SELECT 1 FROM app.page WHERE parent_id = $1", [parentId])).rows).toEqual([]);
+  });
+});
+
+describe("edge cases: pages for others beside Private ones", () => {
+  it("offers both, one a round, once the Private one is proposed, and doesn't take empty text for the same", async () => {
+    script = [
+      use(call("create_page", { title: "Mine", markdown: "", private: "yes" })),
+      use(call("create_page", { title: "Ours", markdown: "", private: "no" })),
+      say("Two."),
+    ];
+    const made = of(lines(await ask(member, "a private page and a shared one")), "proposal").map((e) => (e["proposal"] as { preview: { title: string; private: boolean } }).preview);
+    expect(made.map((p) => [p.title, p.private])).toEqual([["Mine", true], ["Ours", false]]);
+  });
+});
+
+describe("edge cases: after a corrected Private page", () => {
+  const made = async (text: string) => of(lines(await ask(member, text)), "proposal").map((e) => (e["proposal"] as { preview: { title: string; private: boolean } }).preview).map((p) => [p.title, p.private]);
+
+  it("offers a shared page asked for too, once the Private one refused was put right", async () => {
+    const parentId = await page(member);
+    script = [
+      use(call("create_page", { title: "Mine", markdown: "", private: true, parentId })),
+      use(call("create_page", { title: "Mine", markdown: "", private: true })),
+      use(call("create_page", { title: "Ours", markdown: "" })),
+    ];
+    expect(await made("a private page and a shared one")).toEqual([["Mine", true], ["Ours", false]]);
+  });
+
+  it("doesn't take one untitled page for another", async () => {
+    script = [use(call("create_page", { title: "", markdown: "Mine", private: true }), call("create_page", { title: "", markdown: "Ours" }))];
+    expect(await made("a private page and a shared one, no titles")).toEqual([["", true], ["", false]]);
   });
 });
