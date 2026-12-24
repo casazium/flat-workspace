@@ -33,7 +33,7 @@ Asked to "add a page describing what LLMs are", chat with a small model offered 
 | "Add a page under this one …" | 0 of 3 | 3 of 3 |
 | "Add a page describing what LLMs are" | 0 of 3 | 0 of 3 |
 
-These were taken before the independent review's fixes to the questions about empty pages and to how titles are matched. Two earlier versions of the same change scored 56 and 51, so a few points either way is luck. The two requests that name a page passed every time in all three. New pages with no text, in a set of 42 requests for pages, went from 16 of 35 cards to none of 31.
+These are of the final code; measured before the independent review's fixes, it scored 54 too, with the same result in every row here. Two earlier versions of the same change scored 56 and 51, so a few points either way is luck. The two requests that name a page passed every time in all four. New pages with no text, in a set of 42 requests for pages, went from 16 of 35 cards to none of 31.
 
 For the last row the card now offers "Make it a new page instead".
 
