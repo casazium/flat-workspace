@@ -218,3 +218,23 @@ test.describe("positive: an answer that names things by id", () => {
     await expect(words.getByRole("link", { name: "Plan" })).toBeVisible();
   });
 });
+
+test.describe("positive: a sign that chat is working", () => {
+  test("shows from Send until the answer ends, and on what opens chat while it is closed", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    const line = chat(owner.page).locator(".chat-working");
+    // Slow enough to close the panel on: a word every 400 ms.
+    await say(owner.page, `[[slow]] ${"one two three four five ".repeat(6)}`);
+    await expect(line).toBeVisible({ timeout: 30_000 });
+    await expect(line.locator(".working-time")).toHaveText(/^\d+s$/, { timeout: 30_000 });
+    await chat(owner.page).getByRole("button", { name: "Close chat" }).click();
+    const opener = phone() ? owner.page.locator(".drawer-button") : owner.page.locator(".chat-button");
+    await expect(opener.locator(".working-dots")).toBeVisible();
+    await openChat(owner.page);
+    await chat(owner.page).getByRole("button", { name: "Stop" }).click();
+    await expect(line).toHaveCount(0);
+    await expect(opener.locator(".working-dots")).toHaveCount(0);
+  });
+});

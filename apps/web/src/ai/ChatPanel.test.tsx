@@ -1111,3 +1111,110 @@ describe("a proposal named by its id", () => {
     expect(answers()).toEqual(["I made the proposal."]);
   });
 });
+
+/** A sign that chat is working, from Send until the answer is finished (decision 0148). */
+describe("while an answer is on its way", () => {
+  const working = () => document.querySelector(".chat-working p")?.textContent ?? null;
+
+  it("positive: says what it does from Send on, step by step, until the answer is finished", async () => {
+    const told: boolean[] = [];
+    const t = setup({ onWorking: (w) => told.push(w) });
+    expect([working(), told]).toEqual([null, []]);
+    t.send("Add a page");
+    expect([working(), told]).toEqual(["Thinking…", [true]]);
+    t.line({ type: "step", tool: "get_page" });
+    expect(working()).toBe("Reading a page…");
+    t.line({ type: "cite", pageId: "p_1", title: "Launch" });
+    expect(working()).toBe("Reading “Launch”…");
+    t.line({ type: "text", text: "I'll add it." });
+    expect(working()).toBe("Writing…");
+    t.line({ type: "step", tool: "append_to_page" });
+    expect(working()).toBe("Preparing a change…");
+    t.line({ type: "proposal", proposal: EDIT });
+    expect(working()).toBe("Finishing the answer…");
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    expect([working(), told]).toEqual([null, [true, false]]);
+  });
+
+  it("positive: is inside the conversation screen readers follow, and outside the answer marked busy", () => {
+    const t = setup();
+    t.send("Hi");
+    const line = document.querySelector(".chat-working")!;
+    expect(line.closest("[aria-live='polite']")).not.toBeNull();
+    expect(line.closest("[aria-busy='true']")).toBeNull();
+    expect(document.querySelector(".chat-answer")!.getAttribute("aria-busy")).toBe("true");
+  });
+
+  it("negative: goes with Stop, and with an answer that failed", async () => {
+    const told: boolean[] = [];
+    const t = setup({ onWorking: (w) => told.push(w) });
+    t.send("One");
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    await t.fail(new Error("aborted"));
+    expect(working()).toBeNull();
+    t.send("Two");
+    expect(working()).toBe("Thinking…");
+    await t.fail(new Error("offline"));
+    expect([working(), told]).toEqual([null, [true, false, true, false]]);
+  });
+
+  it("negative: tells of the start once, whatever new function it is given, and of the end when the panel goes", () => {
+    const first: boolean[] = [];
+    const second: boolean[] = [];
+    const t = setup({ onWorking: (w) => first.push(w) });
+    t.send("One");
+    t.rerender({ onWorking: (w) => second.push(w) });
+    expect([first, second]).toEqual([[true], []]);
+    cleanup();
+    expect([first, second]).toEqual([[true], [false]]);
+  });
+
+  it("edge case: names a page without a title, starts the time again with each question, and does without anyone to tell", async () => {
+    const t = setup();
+    const from = Date.now();
+    vi.useFakeTimers({ now: from, toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      t.send("One");
+      t.line({ type: "step", tool: "get_page" });
+      t.line({ type: "cite", pageId: "p_1", title: " " });
+      expect(working()).toBe("Reading “Untitled”…");
+      act(() => void vi.advanceTimersByTime(9_000));
+      expect(working()).toBe("Reading “Untitled”…9s");
+      await t.end();
+      t.send("Two");
+      expect(working()).toBe("Thinking…");
+      act(() => void vi.advanceTimersByTime(6_000));
+      expect(working()).toBe("Thinking…6s");
+      await t.end();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("edge case: keeps the line in sight when it grows, unless the person scrolled away", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      const t = setup();
+      const log = document.querySelector(".chat-log") as HTMLElement;
+      Object.defineProperty(log, "clientHeight", { value: 100, configurable: true });
+      let height = 500;
+      Object.defineProperty(log, "scrollHeight", { get: () => height, configurable: true });
+      t.send("One");
+      expect(log.scrollTop).toBe(500);
+      height = 540;
+      act(() => void vi.advanceTimersByTime(30_000));
+      expect(log.scrollTop).toBe(540);
+      await t.end();
+      t.send("Two");
+      log.scrollTop = 10;
+      fireEvent.scroll(log);
+      height = 580;
+      act(() => void vi.advanceTimersByTime(30_000));
+      expect(log.scrollTop).toBe(10);
+      await t.end();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
