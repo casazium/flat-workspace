@@ -22,7 +22,7 @@ export default defineConfig({
     // rows, so its steps get time for that, twice over for a sign-out and sign-in followed by a load (decision 0026).
     { name: "webkit", use: { browserName: "webkit" }, timeout: 180_000, expect: { timeout: 45_000 } },
     // The same tests on a phone (M1b plan, "Phones"): 375 px wide, by touch, where the page list is a drawer. CI runs
-    // each project as a job of its own; a new one must join that matrix (.github/workflows/ci.yml, decision 0127).
+    // each project in jobs of its own; a new one must join that matrix (.github/workflows/ci.yml, decision 0147).
     { name: "chromium-phone", use: { browserName: "chromium", ...PHONE } },
     { name: "webkit-phone", use: { browserName: "webkit", ...PHONE }, timeout: 180_000, expect: { timeout: 45_000 } },
   ],
