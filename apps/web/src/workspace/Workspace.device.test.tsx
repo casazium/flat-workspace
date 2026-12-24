@@ -6,8 +6,9 @@ import type { Device, DeviceState, Storage } from "../install/device.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import { localName, type LocalServices } from "../offline/local.ts";
 import { ApiError } from "./api.ts";
+import { pick } from "../ui/testing.ts";
 import { sizeWords } from "./DevicePanel.tsx";
-import { fakeConnector, fakeWorld, page } from "./testing.ts";
+import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { RELOAD_MS, SCHEMA, Workspace } from "./Workspace.tsx";
 
 /** The app on this device, in the workspace (M1b PR 1): the new-version notice, installing, and the "This device" screen. */
@@ -213,6 +214,22 @@ describe("edge cases", () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(s.device.reload).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
+  });
+
+  it("leaves room under the New workspace dialog for a phone's notice, and none where there is no notice", async () => {
+    vi.spyOn(window, "matchMedia").mockImplementation((query) => ({ media: query, matches: query === "(max-width: 720px)", addEventListener: () => {}, removeEventListener: () => {} }) as unknown as MediaQueryList);
+    const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })], { ...ACCOUNT, features: ["workspaces"] });
+    const { device, set } = fakeDevice();
+    render(<Workspace api={api} connect={fakeConnector().connect} rows={rows} path="/" navigate={() => {}} device={device} />);
+    await screen.findByRole("link", { name: "Alpha", hidden: true });
+    await pick("New workspace…");
+    const room = () => screen.getByRole("dialog", { name: "New workspace" }).closest(".notice-up") !== null;
+    expect(room()).toBe(false);
+    set({ update: true });
+    expect([room(), notice() !== null]).toEqual([true, true]);
+    await act(async () => rows.latest().remove("workspace_member", "m_w_1_u_1"));
+    await screen.findByRole("heading", { name: "No longer in Studio" });
+    expect([room(), notice() !== null]).toEqual([false, false]);
   });
 
   it("draws nothing again when it looks at what is waiting and finds the same", async () => {

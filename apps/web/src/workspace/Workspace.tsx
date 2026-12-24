@@ -944,23 +944,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     setLoad({ state: "loading" });
     setAttempt((n) => n + 1);
   };
-  const makeDialog = making ? (
-    <NewWorkspaceDialog
-      make={api.makeWorkspace}
-      pending={workspacePending}
-      made={({ workspace, role: mine }) => {
-        madeHere.current.add(workspace.id);
-        setMaking(false);
-        openWorkspace({ ...workspace, role: mine }, true);
-      }}
-      terms={() => {
-        setMaking(false);
-        again();
-      }}
-      onBusy={(on) => void (makingBusy.current = on)}
-      onClose={() => setMaking(false)}
-    />
-  ) : null;
   const restore = async (id: string): Promise<boolean> => {
     setError(null);
     try {
@@ -1229,10 +1212,40 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
       </main>
     );
   }
+  // Room under it for the notice of a new version, which only a phone's workspace screen has over its dialogs.
+  const noticeUp = device !== undefined && updated && narrow && member;
+  const makeDialog = making ? (
+    <div className={noticeUp ? "notice-up" : undefined}>
+      <NewWorkspaceDialog
+        make={api.makeWorkspace}
+        pending={workspacePending}
+        made={({ workspace, role: mine }) => {
+          madeHere.current.add(workspace.id);
+          setMaking(false);
+          openWorkspace({ ...workspace, role: mine }, true);
+        }}
+        terms={() => {
+          setMaking(false);
+          again();
+        }}
+        onBusy={(on) => void (makingBusy.current = on)}
+        onClose={() => setMaking(false)}
+      />
+    </div>
+  ) : null;
+  // The dialog is in the same place on every screen it can be over, so it keeps what was typed, and opens the workspace
+  // it's waiting for, when the screen behind it changes: someone is taken out of the workspace, or rows that reach the
+  // device late show one they had just left (decision 0136).
+  const withDialog = (screen: ReactNode) => (
+    <>
+      {screen}
+      {makeDialog}
+    </>
+  );
   if (!member) {
     // The rows no longer hold this workspace, so every one they list is another.
     const others = workspaces;
-    return (
+    return withDialog(
       <main className="page narrow">
         <h1>No longer in {load.me.workspace.name}</h1>
         <p>You aren't a member of this workspace any more, so its pages have been removed from this device.</p>
@@ -1254,14 +1267,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             </button>
           </p>
         ) : null}
-        {makeDialog}
         <button type="button" className="link" onClick={signOut}>
           Sign out
         </button>
         {unsent === null ? null : <SignOutQuestion over unsent={unsent} stay={() => setUnsent(null)} signOut={signOutAnyway} />}
         {/* Often their only workspace was just deleted, so they may want the account gone too (M7 PR 4). */}
         {deleteAccount}
-      </main>
+      </main>,
     );
   }
 
@@ -1409,8 +1421,8 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         {trouble}
       </p>
     );
-  return (
-    <div className={[device !== undefined && updated && narrow ? "workspace notice-up" : "workspace", chatOpen && !narrow ? "with-chat" : ""].join(" ").trim()}>
+  return withDialog(
+    <div className={[noticeUp ? "workspace notice-up" : "workspace", chatOpen && !narrow ? "with-chat" : ""].join(" ").trim()}>
       <TabTitle what={tab} />
       <nav
         id="page-list"
@@ -1945,7 +1957,6 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           />
         ) : null}
       </main>
-      {makeDialog}
       {/* Always here: a screen reader reads out what is put in it, not a part of the page that arrives with its words. */}
       <div className="trashed-status" aria-live="polite">
         {trashed === null ? null : <TrashedNotice key={trashed.id} title={trashed.title} onUndo={undoTrash} onClose={() => setTrashed(null)} />}
@@ -1973,7 +1984,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           onStale={askAiStatus}
         />
       ) : null}
-    </div>
+    </div>,
   );
 }
 

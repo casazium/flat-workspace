@@ -364,6 +364,54 @@ describe("edge cases", () => {
     expect(api.calls).toContain("make workspace Next");
   });
 
+  // Rows that reach the device late can show a workspace again just after the server said they're out of it, and take it
+  // away again (decision 0136): the screen behind the dialog changes, and the dialog doesn't.
+  const opened = () => document.querySelector(".workspace-menu")?.textContent;
+  const out = { id: "m_w_1_u_1", workspace_id: "w_1", user_id: "u_1", role: "member" };
+  const gone = (rows: ReturnType<typeof app>["rows"]) => act(async () => rows.latest().remove("workspace_member", out.id));
+  const back = (rows: ReturnType<typeof app>["rows"]) => act(async () => rows.latest().put("workspace_member", out));
+
+  it("keeps what was typed, and the keyboard, while the screen behind it changes and changes back", async () => {
+    const { api, rows } = app();
+    await screen.findByRole("link", { name: "Alpha" });
+    await pick("New workspace…");
+    type("Next");
+    const field = nameField();
+    expect(document.activeElement).toBe(field);
+    await gone(rows);
+    await screen.findByRole("heading", { name: "No longer in Studio" });
+    expect([nameField() === field, field.value, document.activeElement === field]).toEqual([true, "Next", true]);
+    await back(rows);
+    await waitFor(() => expect(screen.queryByRole("heading", { name: /No longer in/ })).toBeNull());
+    expect([nameField() === field, field.value, document.activeElement === field]).toEqual([true, "Next", true]);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    fireEvent.click(submit());
+    await waitFor(() => expect(opened()).toBe("Next"));
+    expect(dialog()).toBeNull();
+    expect(api.calls.filter((c) => c.startsWith("make workspace"))).toEqual(["make workspace Next"]);
+  });
+
+  it.each(["comes back", "goes"])("opens the one asked for when the workspace behind it %s before the answer", async (change) => {
+    const { api, rows } = app();
+    let answer!: () => void;
+    const make = api.makeWorkspace;
+    api.makeWorkspace = (input) => new Promise<void>((r) => (answer = r)).then(() => make(input));
+    await screen.findByRole("link", { name: "Alpha" });
+    if (change === "comes back") {
+      await gone(rows);
+      await screen.findByRole("heading", { name: "No longer in Studio" });
+      fireEvent.click(screen.getByRole("button", { name: "New workspace…" }));
+    } else await pick("New workspace…");
+    type("Next");
+    fireEvent.click(submit());
+    await (change === "comes back" ? back(rows) : gone(rows));
+    await waitFor(() => expect(screen.queryAllByRole("heading", { name: "No longer in Studio" })).toHaveLength(change === "goes" ? 1 : 0));
+    expect(submit().textContent).toBe("Making it…");
+    await act(async () => answer());
+    await waitFor(() => expect(dialog()).toBeNull());
+    expect(opened()).toBe("Next");
+  });
+
   it("can't be renamed before the device has it, when a new name would be lost", async () => {
     const world = fakeWorld([], as("owner"), { synced: false });
     render(<Workspace api={world.api} connect={fakeConnector().connect} rows={world.rows} path={SETTINGS_PATH} navigate={() => {}} />);
