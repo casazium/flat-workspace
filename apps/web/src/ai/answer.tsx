@@ -11,11 +11,15 @@ export type AnswerView = {
   titleOf: (pageId: string) => string | undefined;
   pageHref: (pageId: string) => string;
   open: (pageId: string) => void;
+  /** Whether a proposal's card is shown under this answer. */
+  hasCard?: (proposalId: string) => boolean;
   /** Whether more words may come: an id or a mark cut short at the end waits for the rest. */
   writing?: boolean;
 };
 
 const PROPOSAL = "pr_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\\w-])";
+/** Bold that is a proposal's id and nothing else. */
+const ONLY_PROPOSAL = new RegExp(`^\`?${PROPOSAL}\`?$`, "i");
 /** What may stand before an id in its brackets: "(page ID: p_…)". */
 const LABEL = String.raw`(?:(?:page|row|database|proposal)[ \t]+)?(?:id\b:?[ \t]*)?`;
 /** In order: a block of code, a page link, bold, code, an id in brackets, a proposal's id, a page's id. */
@@ -89,6 +93,15 @@ function parts(text: string, view: AnswerView): ReactNode[] {
   };
   const re = new RegExp(PART);
   let last = 0;
+  const saidBefore = (at: number) => /\bproposal[ \t]$/i.test(text.slice(Math.max(last, at - 20), at));
+  /** Writes the words up to a proposal's id at `at` without calling it one: "The proposal ID is pr_…" says "The proposal is". */
+  const beforeId = (at: number) => {
+    const id = /\bproposal([ \t]id)(?::[ \t]?|[ \t]is:?[ \t])$/i.exec(text.slice(Math.max(last, at - 24), at));
+    if (id === null) return;
+    const start = at - id[0].length + "proposal".length;
+    if (start > last) out.push(text.slice(last, start));
+    last = start + id[1]!.length;
+  };
   for (let m = re.exec(text); m !== null; m = re.exec(text)) {
     const [whole, label, marked, plain, strong, bracketed, proposal, bare] = m;
     const at = m.index;
@@ -101,12 +114,18 @@ function parts(text: string, view: AnswerView): ReactNode[] {
       if (marked !== undefined || named(linked) !== undefined || isMade(linked)) shown = [link(at, linked, /^`?p_[\w-]+`?$/.test(words) ? (named(linked) ?? "page") : words)];
     } else if (strong !== undefined) {
       if (startsBold(text, at) && !/[\w*/]/.test(text[at + whole.length] ?? " ")) shown = [<strong key={at}>{parts(strong, view)}</strong>];
+      if (shown !== null && ONLY_PROPOSAL.test(strong)) {
+        if (saidBefore(at)) [shown, from] = [[], at - 1];
+        else beforeId(at);
+      }
     } else if (proposal !== undefined) {
       // Bare, it may be all a sentence says: "I made pr_…".
-      if (!joined) shown = ["the proposal"];
+      if (!joined) {
+        shown = [view.hasCard?.(proposal.toLowerCase()) === true ? "the card below" : "the proposal"];
+        beforeId(at);
+      }
       // "The proposal pr_… waits": said already, so the space before the id goes with it.
-      const said = /\bproposal[ \t]$/i.test(text.slice(Math.max(last, at - 20), at));
-      if (said) [shown, from] = [[], at - 1];
+      if (saidBefore(at)) [shown, from] = [[], at - 1];
     } else if (bracketed !== undefined) {
       const title = named(bracketed);
       const [open, close] = [whole.slice(0, whole.search(/[(（]/) + 1), whole.at(-1)!];

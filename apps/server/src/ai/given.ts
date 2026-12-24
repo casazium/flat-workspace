@@ -1,3 +1,5 @@
+import { MAX_TITLE } from "../agent/tools.ts";
+
 /**
  * A tool call's input as the model meant it (decision 0140). Small models fill in every field of a tool, so one they
  * mean to leave out comes as "" or "None", and a yes or no comes as text. Read as written, the first is refused as a
@@ -26,6 +28,7 @@ export function given(tool: string, input: Readonly<Record<string, unknown>>): R
     if (said === "true" || said === "yes") meant["private"] = true;
     else if (said === "false" || said === "no") meant["private"] = false;
   }
+  if (tool === "create_page" && typeof meant["title"] === "string" && typeof meant["markdown"] === "string") meant["markdown"] = withoutTitle(meant["title"], meant["markdown"]);
   if (tool === "update_row") {
     // A blank title beside new values is one left out; on its own it clears the row's title, as asked.
     if (hasValues(meant["cells"])) {
@@ -33,6 +36,30 @@ export function given(tool: string, input: Readonly<Record<string, unknown>>): R
     } else if (saysNothing(meant["cells"])) delete meant["cells"];
   }
   return meant;
+}
+
+/** A title or a heading's words, to compare: models write curly quotes for straight ones, and marks around a name. */
+const plain = (words: string) =>
+  words.normalize("NFC").replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/^[\s*_`]+|[*_`]+$/g, "").replace(/\s+/g, " ").trim().toLowerCase();
+
+/** A heading's line may be longer than the title by its marks. */
+const MARKS = 40;
+
+/** A new page's text without headings at its start that only say its title again: the page shows that above its text (decision 0146). */
+function withoutTitle(title: string, markdown: string): string {
+  // Refused later; comparing it could take seconds.
+  if (title.length > MAX_TITLE) return markdown;
+  const name = plain(title);
+  let text = markdown;
+  for (;;) {
+    const from = /^(?:[ \t]*\r?\n)*/.exec(text)![0].length;
+    const end = text.indexOf("\n", from);
+    const line = text.slice(from, end === -1 ? undefined : end).trimEnd();
+    const words = line.length > title.length + MARKS ? undefined : /^ {0,3}#{1,6}[ \t]+(.*)$/.exec(line)?.[1];
+    // Without closing marks, which stand apart: "# Plan #" is Plan, and "# C#" is C#.
+    if (words === undefined || name === "" || plain(words.replace(/[ \t]+#+$/, "")) !== name) return text;
+    text = end === -1 ? "" : text.slice(end + 1).replace(/^(?:[ \t]*\r?\n)+/, "");
+  }
 }
 
 const hasValues = (cells: unknown): boolean => typeof cells === "object" && cells !== null && Object.keys(cells).length > 0;

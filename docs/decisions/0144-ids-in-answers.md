@@ -15,7 +15,7 @@ The panel cleans the words as it shows them (`apps/web/src/ai/answer.tsx`), whic
 
 - **A page's id is shown as its title, a link to the page.** The title is the one the app has now, else the one told by a page read or a card in this conversation. Where the title already stands just before an id in brackets, it isn't said again.
 - **An id in brackets of a page the app doesn't know is left out.** Outside brackets it stays, since taking it out could leave a sentence that means something else.
-- **A proposal's id is left out** in brackets or after the word "proposal"; its card is just below. Anywhere else it becomes "the proposal", so the sentence still says something.
+- **A proposal's id is left out** in brackets or after the word "proposal"; its card is just below. Anywhere else it becomes "the card below", so the sentence still says something, or "the proposal" where that card isn't under this answer. ("The proposal is the proposal" was seen on staging the same day.) "The proposal ID is …" and "Proposal ID: …" lose the "ID"; other ways of saying it keep it. Two proposals in one answer both read "the card below".
 - **`**bold**` is bold,** but not in code, sums or patterns for files (`**/*.ts`). Nothing else of Markdown is rendered: no headings, images, code or links to elsewhere, for the reasons in 0082.
 - **While the answer is being written,** an id, a page link or a mark cut short at the end waits for the rest. A name with two stars that isn't bold, as `**kwargs`, may look bold until the answer is done.
 

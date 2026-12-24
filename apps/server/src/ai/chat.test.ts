@@ -1288,3 +1288,36 @@ describe("edge cases: what became of a proposal, in a conversation too long to s
     expect(cut).toContain("Left out to keep");
   });
 });
+
+/** The page shows its title above its text, so a heading that says it again is left off (decision 0146). */
+describe("a new page whose text starts with its title", () => {
+  it("positive: the card shows, and Apply makes, the text without it", async () => {
+    script = [use(call("create_page", { title: "Ferries", markdown: "# Ferries\n\nBoats that cross.\n\n## Types" })), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "add a page about ferries"));
+    expect(card).toMatchObject({ input: { markdown: "Boats that cross.\n\n## Types" }, preview: { title: "Ferries", markdown: "Boats that cross.\n\n## Types" } });
+    const res = await member.call("POST", "/api/ai/apply", { chatId: chatId(), tool: "create_page", input: card!.input, idempotencyKey: key() });
+    expect(res.statusCode).toBe(200);
+    expect(await read(member, (res.json() as { pageId: string }).pageId)).toMatchObject({ page: { title: "Ferries" }, markdown: "Boats that cross.\n\n## Types" });
+  });
+
+  it("negative: text for a Private page, title and all, isn't proposed for a page others see", async () => {
+    // The workspace's own service, which this person hasn't allowed to see Private pages.
+    await pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
+    const pageId = await page(member, "Shared");
+    const markdown = "# Mine\n\nSecret";
+    script = [use(call("create_page", { title: "Mine", markdown, private: true })), use(call("append_to_page", { pageId, markdown }), call("append_to_page", { pageId, markdown: "Secret" })), say("No.")];
+    expect(cardsOf(await ask(member, "a private page"))).toEqual([]);
+    expect(resultsSent().filter((r) => r.content === PRIVATE_ONLY)).toHaveLength(2);
+    // In the same round, under a title of its own or under the one its text starts with.
+    for (const [title, other, again] of [["Mine", "Other", markdown], ["Diary", "Mine", markdown], ["Mine", "Other", "# Other\n\nSecret"]] as const) {
+      script = [use(call("create_page", { title, markdown, private: true }), call("create_page", { title: other, markdown: again })), say("No.")];
+      expect(cardsOf(await ask(member, "a private page"))).toEqual([]);
+      expect(resultsSent().map((r) => r.content)).toEqual([PRIVATE_OFF, PRIVATE_ONLY]);
+    }
+  });
+
+  it("edge case: a title alone is a page with no text, so the model is asked for some", async () => {
+    script = [use(call("create_page", { title: "Ferries", markdown: "# Ferries" })), use(call("create_page", { title: "Ferries", markdown: "# Ferries\nBoats" })), say("Proposed.")];
+    expect(cardsOf(await ask(member, "add a page about ferries")).map((c) => c.preview)).toMatchObject([{ markdown: "Boats" }]);
+  });
+});

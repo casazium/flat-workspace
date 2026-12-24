@@ -1085,3 +1085,29 @@ describe("edge cases: an id still being written", () => {
     expect(t.asked.at(-1)!.messages[1]!.text).toBe("It is under (p_1).");
   });
 });
+
+/** A proposal's id in an answer is told by whether its card is in that answer (decision 0144). */
+describe("a proposal named by its id", () => {
+  const id = "pr_d9f2790a-91cc-4390-b277-8da9e67549f8";
+  const answers = () => [...document.querySelectorAll(".chat-text")].map((p) => p.textContent);
+
+  it("positive and edge case: is the card below in its own answer, and the proposal in a later one", async () => {
+    const t = setup();
+    t.send("rename this");
+    t.line({ type: "proposal", proposal: { ...RENAME, id } });
+    t.line({ type: "text", text: `The proposal is **${id}**; please review it.` });
+    await t.end();
+    t.send("which one?");
+    t.line({ type: "text", text: `I mean ${id}.` });
+    await t.end();
+    expect(answers()).toEqual(["The proposal is the card below; please review it.", "I mean the proposal."]);
+  });
+
+  it("negative: isn't a card where none came", async () => {
+    const t = setup();
+    t.send("rename this");
+    t.line({ type: "text", text: `I made ${id}.` });
+    await t.end();
+    expect(answers()).toEqual(["I made the proposal."]);
+  });
+});
