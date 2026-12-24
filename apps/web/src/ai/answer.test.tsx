@@ -1,0 +1,129 @@
+// @vitest-environment happy-dom
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import { answerText } from "./answer.tsx";
+
+/** How a chat answer's words are shown: pages by title, no proposal ids, bold as bold, and nothing else rendered. */
+afterEach(cleanup);
+
+const BOB = "p_Hl2UUkw4YXTkk-UZ";
+const UNKNOWN = "p_Zz2UUkw4YXTkk-U_";
+const PROPOSAL = "pr_d9f2790a-91cc-4390-b277-8da9e67549f8";
+const TITLES: Record<string, string> = { [BOB]: "Bob's Page", p_1: "Plan", p_blank: " " };
+
+/** The answer as HTML, links and bold only, with what a click opens. */
+function shown(text: string, writing = false) {
+  const opened: string[] = [];
+  const { container } = render(<p>{answerText(text, { titleOf: (id) => TITLES[id], pageHref: (id) => `/p/${id}`, open: (id) => void opened.push(id), writing })}</p>);
+  return { html: container.firstElementChild!.innerHTML, words: container.textContent, opened };
+}
+const words = (text: string) => shown(text).words;
+const link = (id: string, title: string) => `<a href="/p/${id}">${title}</a>`;
+
+describe("positive", () => {
+  it("cleans the answer seen on staging", () => {
+    expect(shown(`I proposed adding a new page titled **“What are LLMs?”** under the page you have open (${BOB}).\nReview the proposal (${PROPOSAL}) and apply it when you’re ready.`).html).toBe(
+      `I proposed adding a new page titled <strong>“What are LLMs?”</strong> under the page you have open (${link(BOB, "Bob's Page")}).\nReview the proposal and apply it when you’re ready.`,
+    );
+    expect(words(`The change is shown as a proposal (${PROPOSAL}). Apply it.`)).toBe("The change is shown as a proposal. Apply it.");
+  });
+
+  it("opens a page from its title, whether the model wrote a link or an id", () => {
+    const { opened } = shown("See [the plan](fw-page:p_1) and p_1.");
+    for (const name of ["the plan", "Plan"]) expect(fireEvent.click(screen.getByRole("link", { name }))).toBe(false);
+    expect(opened).toEqual(["p_1", "p_1"]);
+  });
+
+  it("shows ids however they are written", () => {
+    for (const id of ["p_1", "`p_1`", "fw-page:p_1", "[p_1](fw-page:p_1)", "**p_1**"]) expect(words(`Open ${id}, please`)).toBe("Open Plan, please");
+    for (const id of ["(p_1)", "(`p_1`)", "(ID: p_1)", "(page id: p_1)", "(page p_1)", "(fw-page:p_1)"]) expect(words(`Open it ${id}.`)).toBe("Open it (Plan).");
+    expect(words("打开（p_1）。Page:p_1, *p_1*, [the plan](p_1)")).toBe("打开（Plan）。Page:Plan, *Plan*, the plan");
+    for (const id of [` ${PROPOSAL}`, ` \`${PROPOSAL}\``, ` (ID: ${PROPOSAL})`, ` (proposal ${PROPOSAL})`]) expect(words(`The proposal${id} waits`)).toBe("The proposal waits");
+  });
+
+  it("says 'the proposal' where its id is all the sentence has", () => {
+    expect(words(`I made ${PROPOSAL} and \`${PROPOSAL}\`.`)).toBe("I made the proposal and the proposal.");
+    expect(words(`Proposal ${PROPOSAL}: a page`)).toBe("Proposal: a page");
+  });
+
+  it("shows links and ids inside bold, and bold inside a link's words as plain", () => {
+    expect(shown("**[Plan](fw-page:p_1)** and **see p_1**").html).toBe(`<strong>${link("p_1", "Plan")}</strong> and <strong>see ${link("p_1", "Plan")}</strong>`);
+    expect(shown("[**Plan**](fw-page:p_1)").html).toBe(link("p_1", "Plan"));
+  });
+});
+
+describe("negative", () => {
+  it("renders nothing else: other addresses, images, HTML, headings and code stay as text", () => {
+    for (const text of ["[x](https://x.test)", "![x](https://x.test/a.png)", "<img src=x onerror=alert(1)>", "[x](javascript:alert(1))", "# Heading", "*one*", "`**kept**`", "a `code` b", "```\nf(**x**)\np_1\n```", "```\nnever closed **x**"]) {
+      const { container } = render(<p>{answerText(text, { titleOf: () => undefined, pageHref: (id) => id, open: () => {} })}</p>);
+      expect(container.firstElementChild!.childElementCount).toBe(0);
+      expect(container.textContent).toBe(text);
+      cleanup();
+    }
+  });
+
+  it("leaves a page it doesn't know as written, but not an id that says nothing in brackets", () => {
+    expect(words(`Look at ${UNKNOWN}.`)).toBe(`Look at ${UNKNOWN}.`);
+    expect(words(`The old one (${UNKNOWN}) is gone.`)).toBe("The old one is gone.");
+    expect(words(`See [${UNKNOWN}](fw-page:${UNKNOWN}).`)).toBe("See page.");
+  });
+
+  it("leaves what only looks like an id: a word, a path, an address, a short name", () => {
+    for (const text of ["step_1 and map_p_1", "https://x.test/p/p_1", "x.p_1", "(p_total)", "(p_Total2)", "get_total(p_customer_account_id) and get(p_Customer_Account_9)", "(p_customer_account_id)", "[total](p_total)", "pr_20261224 or pr_20261224_notes", `${PROPOSAL}_old`, "pr_1 (pr_2)", "PR_READY", `https://x.test/${PROPOSAL}`]) expect(shown(text).html).toBe(text);
+  });
+
+  it("leaves stars that aren't bold", () => {
+    for (const text of ["2 ** 3 ** 4", "2**3**4", "2**n** ways", "**n**2 ways", "src/**/a/**/b", "**kwargs, **more", "Exclude **/node_modules/** from it", "Match **.test.ts and src/**", "(a)**(b) + (c)**(d)", "****", "** a **", "***", "**one\ntwo**", "f(**a, **b)"]) expect(shown(text).html).toBe(text);
+  });
+});
+
+describe("edge cases", () => {
+  it("says a title once where the model wrote both, with straight or curly quotes, bold or linked", () => {
+    for (const before of ["Bob's Page", "Bob’s Page", "**Bob's Page**", "“Bob’s Page”", "**“Bob's Page”**", `[Bob's Page](fw-page:${BOB})`, `**[That one](fw-page:${BOB})**`]) {
+      expect(words(`In ${before} (${BOB}).`)).toBe(`In ${before.replaceAll("**", "").replace(/\[(.*)\]\(.*\)/, "$1")}.`);
+    }
+    expect(words(`The Floorplan (p_1).`)).toBe("The Floorplan (Plan).");
+    expect(words(`In Alice's Page (${BOB}).`)).toBe("In Alice's Page (Bob's Page).");
+  });
+
+  it("calls a page with a blank title Untitled, and takes empty text", () => {
+    expect(words("See p_blank and (p_blank)")).toBe("See Untitled and (Untitled)");
+    expect(answerText("", { titleOf: () => undefined, pageHref: (id) => id, open: () => {} })).toEqual([]);
+    expect(words(`(${PROPOSAL})`)).toBe("");
+  });
+
+  it("shows several ids in one bracket, and bold beside letters that have no spaces between words", () => {
+    expect(words("They are (p_1, p_blank).")).toBe("They are (Plan, Untitled).");
+    expect(shown("这是**重点**内容").html).toBe("这是<strong>重点</strong>内容");
+  });
+
+  it("waits for the rest of an id, a link or a mark while the answer is being written, and shows it as it is once done", () => {
+    for (const end of ["p_", "p_Hl2U", "`p_Hl", "pr_d9f2790a-91", "fw-page:p_H"]) expect(shown(`Under ${end}`, true).words!.trimEnd()).toBe("Under");
+    for (const end of ["(p_", "(`p_Hl", "(pr_d9", "(page p_01", "(id: p_01", "(`fw-pa", "（p_01", "fw-page:"]) expect(shown(`Under ${end}`, true).words!.trimEnd()).toBe("Under");
+    for (const end of ["[Plan]", "[Plan](", "[Plan](p_1", "[Plan](fw-pa", "[Plan](fw-page:p_"]) expect(shown(`See ${end}`, true).words).toBe("See ");
+    expect(shown("See [x](https://x", true).words).toBe("See [x](https://x");
+    expect(shown("step_", true).words).toBe("step_");
+    expect(shown("Under p_Hl2U").words).toBe("Under p_Hl2U");
+  });
+
+  it("is bold from its first mark while it is being written, and never shows a mark on the way", () => {
+    const whole = "A **big plan** here";
+    for (let i = 0; i <= whole.length; i++) {
+      const { words: so, html } = shown(whole.slice(0, i), true);
+      expect(so).not.toContain("*");
+      if (i > 4 && i < 15) expect(html).toContain("<strong>");
+    }
+    for (const text of ["2 ** 3", "Use `**` for powers of", "src/**/*.ts matches", "one **two** three"]) expect(shown(text, true).words).toBe(text.replace(/\*\*two\*\*/, "two"));
+    expect(shown("Use `**` for **big", true).words).toBe("Use `**` for big");
+    expect(shown("**done** and\nmore", true).html).toBe("<strong>done</strong> and\nmore");
+  });
+
+  it("stays quick with a very long answer of marks and brackets", () => {
+    for (const bit of ["**a ", "*p_1 ", "**(p_1)", "p_1 ", "```", "[a",  "(p_", "`p_", "**", "[a](", "pr_d9f2790a "]) {
+      const from = performance.now();
+      const text = bit.repeat(40_000);
+      answerText(text, { titleOf: (id) => TITLES[id], pageHref: (id) => id, open: () => {}, writing: true });
+      expect(performance.now() - from).toBeLessThan(2_000);
+    }
+  });
+});

@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type AiStatus, type ApplyRequest, type ChatLine, type ChatProposal, type ChatRequest } from "../workspace/api.ts";
-import { asNewPage, ASK_FOR_CHANGE, atTop, ChatPanel, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessages, withLinks, type ChatPanelProps } from "./ChatPanel.tsx";
+import { asNewPage, ASK_FOR_CHANGE, atTop, ChatPanel, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessages, titlesIn, type ChatPanelProps } from "./ChatPanel.tsx";
 
 /** The chat panel (M6 PR 2c): asking, the answer as it streams, pages read, proposals applied or not, and refusals. */
 afterEach(cleanup);
@@ -532,7 +532,7 @@ describe("edge cases", () => {
     ]);
     const row = (r: { id: string; title: string } | null) => proposalTitle({ id: "p", tool: r === null ? "create_row" : "update_row", input: {}, preview: { database: { id: "d", title: "Tasks" }, row: r, title: null, cells: [] } });
     expect([row(null), row({ id: "r", title: "Ship" })]).toEqual(["New row in “Tasks”", "Change “Ship” in “Tasks”"]);
-    expect(withLinks("no links [here](https://x.test)", (id) => id, () => {})).toEqual(["no links [here](https://x.test)"]);
+    expect(titlesIn([])).toEqual(new Map());
   });
 
   it("shows a row proposal's title and values by their names", async () => {
@@ -870,5 +870,45 @@ describe("edge cases: a heading made the title", () => {
     // As the server shows it and as the model wrote it may differ: a heading that isn't the title is kept.
     const other = adds();
     expect(asNewPage({ ...other, input: { ...other.input, markdown: "## What *LLMs* are\n\nWords" } })!.input["markdown"]).toBe("## What *LLMs* are\n\nWords");
+  });
+});
+
+describe("positive: titles for ids in answers", () => {
+  const words = () => document.querySelector(".chat-text")!;
+
+  it("shows the title the app has now, before the one a card or a page read told, which stand in where it has none", async () => {
+    const t = setup({ titleOf: (id) => (id === "p_1" ? "Plan, renamed" : undefined) });
+    t.send("Go on");
+    t.line({ type: "cite", pageId: "p_read", title: "Read one" });
+    t.line({ type: "proposal", proposal: EDIT });
+    t.line({ type: "text", text: "Changed p_1 after p_read." });
+    expect(words().textContent).toBe("Changed Plan, renamed after Read one.");
+    fireEvent.click(within(words() as HTMLElement).getByRole("link", { name: "Read one" }));
+    expect(t.calls).toEqual(["open p_read"]);
+    t.rerender({ titleOf: () => undefined });
+    expect(words().textContent).toBe("Changed Plan after Read one.");
+    await t.end();
+  });
+
+  it("knows what every kind of card is about, and a page made from one", () => {
+    const at = (proposal: ChatProposal, made: string | null = null) => ({ proposal, made, state: "open" as const, key: "k", problem: null, other: null });
+    const page: ChatProposal = { id: "a", tool: "create_page", input: {}, preview: { parent: { id: "p_up", title: "Up" }, private: false, title: "New", markdown: "" } };
+    const row: ChatProposal = { id: "b", tool: "update_row", input: {}, preview: { database: { id: "p_db", title: "Tasks" }, row: { id: "p_row", title: "Ship" }, title: null, cells: [] } };
+    const entry = { role: "assistant" as const, text: "", step: null, cites: [], proposals: [at(page, "p_new"), at({ ...page, preview: { ...page.preview, parent: null } as ChatProposal["preview"] }), at(row), at(EDIT)], problem: null, done: true };
+    expect([...titlesIn([{ role: "user", text: "q" }, entry])]).toEqual([["p_up", "Up"], ["p_new", "New"], ["p_db", "Tasks"], ["p_row", "Ship"], ["p_1", "Plan"]]);
+  });
+});
+
+describe("edge cases: an id still being written", () => {
+  it("isn't shown until it is whole, and is what the model wrote when it goes back with the next question", async () => {
+    const t = setup({ titleOf: (id) => (id === "p_1" ? "Plan" : undefined) });
+    t.send("Go on");
+    t.line({ type: "text", text: "It is under (p_" });
+    expect(document.querySelector(".chat-text")!.textContent!.trimEnd()).toBe("It is under");
+    t.line({ type: "text", text: "1)." });
+    await t.end();
+    expect(document.querySelector(".chat-text")!.textContent).toBe("It is under (Plan).");
+    t.send("Thanks");
+    expect(t.asked.at(-1)!.messages[1]!.text).toBe("It is under (p_1).");
   });
 });

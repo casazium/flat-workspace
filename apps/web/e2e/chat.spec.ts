@@ -185,3 +185,16 @@ test.describe("positive: text made a new page instead", () => {
     ]);
   });
 });
+
+test.describe("positive: an answer that names things by id", () => {
+  test("shows the page by its title, as a link, bold as bold, and no id", async ({ browser }) => {
+    const { invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    await say(owner.page, "Add a page [[ids]]");
+    const words = chat(owner.page).locator(".chat-text");
+    await expect(words).toHaveText('I proposed "LLMs" under the page you have open (Plan). Review the proposal and apply it.', { timeout: 30_000 });
+    await expect(words.locator("strong")).toHaveText('"LLMs"');
+    await expect(words.getByRole("link", { name: "Plan" })).toBeVisible();
+  });
+});
