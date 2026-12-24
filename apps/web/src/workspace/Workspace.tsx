@@ -2007,6 +2007,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             askAiStatus();
           }}
           pageHref={pagePath}
+          titleOf={(id) => [...pages, ...privatePages].find((p) => p.id === id)?.title}
           onOpenPage={(pageId) => {
             navigate(pagePath(pageId));
             if (narrow) setChatOpen(false);

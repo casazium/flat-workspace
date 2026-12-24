@@ -2,6 +2,7 @@ import { MAX_EARLIER, shortInput, type EarlierProposal } from "@workspace/ai/ear
 import { MAX_MESSAGE } from "@workspace/ai/prompts";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useOnline } from "../workspace/online.ts";
+import { answerText } from "./answer.tsx";
 import type { AiStatus, ApplyRequest, ChatLine, ChatMessage, ChatProposal, ChatRequest } from "../workspace/api.ts";
 
 /**
@@ -31,6 +32,8 @@ export type ChatPanelProps = {
   /** A page's address, for links to it. */
   pageHref: (pageId: string) => string;
   onOpenPage: (pageId: string) => void;
+  /** A page's title as the sidebar has it now, for an answer that names it by id; undefined where it isn't there. */
+  titleOf?: (pageId: string) => string | undefined;
   onClose: () => void;
   /** Asks the server about AI again: an answer was refused because AI was turned off or its key stopped working. */
   onStale?: () => void;
@@ -147,30 +150,20 @@ export function sentMessages(entries: readonly Entry[]): ChatMessage[] {
   return kept;
 }
 
-/** The answer's words, with links to pages it cites as links in the app. */
-export function withLinks(text: string, pageHref: (pageId: string) => string, open: (pageId: string) => void): ReactNode[] {
-  const out: ReactNode[] = [];
-  const link = /\[([^\]\n]{1,500})\]\(fw-page:([A-Za-z0-9_-]{1,64})\)/g;
-  let last = 0;
-  for (const m of text.matchAll(link)) {
-    if (m.index > last) out.push(text.slice(last, m.index));
-    const pageId = m[2]!;
-    out.push(
-      <a
-        key={`${m.index}`}
-        href={pageHref(pageId)}
-        onClick={(e) => {
-          e.preventDefault();
-          open(pageId);
-        }}
-      >
-        {m[1]}
-      </a>,
-    );
-    last = m.index + m[0].length;
+/** The titles this conversation has told of, by page: those of pages read, and of pages and rows its cards are about. */
+export function titlesIn(entries: Entry[]): Map<string, string> {
+  const titles = new Map<string, string>();
+  for (const e of entries) {
+    if (e.role !== "assistant") continue;
+    for (const { proposal, made } of e.proposals) {
+      const v = proposal.preview;
+      const about = "database" in v ? [v.database, v.row] : "parent" in v ? [v.parent] : [v.page];
+      for (const it of about) if (it !== null) titles.set(it.id, it.title);
+      if (proposal.tool === "create_page" && made !== null && "title" in v) titles.set(made, v.title ?? "");
+    }
+    for (const c of e.cites) titles.set(c.pageId, c.title);
   }
-  if (last < text.length) out.push(text.slice(last));
-  return out;
+  return titles;
 }
 
 /** What a proposal does, in a line. */
@@ -189,7 +182,7 @@ export function proposalTitle(p: ChatProposal): string {
 /** Where an applied proposal's change can be seen. */
 const madeAt = (p: ChatProposal, result: Record<string, string>): string | null => result["pageId"] ?? result["rowId"] ?? ("page" in p.preview ? p.preview.page.id : null);
 
-export function ChatPanel({ hidden = false, status, online: given, pageId, privatePage, narrow, ask, apply, allowPrivate, pageHref, onOpenPage, onClose, onStale }: ChatPanelProps) {
+export function ChatPanel({ hidden = false, status, online: given, pageId, privatePage, narrow, ask, apply, allowPrivate, pageHref, onOpenPage, titleOf, onClose, onStale }: ChatPanelProps) {
   const browserOnline = useOnline();
   const online = given ?? browserOnline;
   const [chatId, setChatId] = useState(() => newId("chat"));
@@ -325,6 +318,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
     input.current?.focus();
   };
 
+  const titles = titlesIn(entries);
   let notice: ReactNode = null;
   if (status === null) notice = <p role="status">Checking AI…</p>;
   else if (!status.available) notice = <p role="status">{UNAVAILABLE[status.reason ?? "off"] ?? UNAVAILABLE["off"]}</p>;
@@ -370,7 +364,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
             </p>
           ) : (
             <div key={i} className="chat-answer" aria-busy={!entry.done}>
-              {entry.text === "" ? null : <p className="chat-text">{withLinks(entry.text, pageHref, onOpenPage)}</p>}
+              {entry.text === "" ? null : <p className="chat-text">{answerText(entry.text, { titleOf: (id) => titleOf?.(id) ?? titles.get(id), pageHref, open: onOpenPage, writing: !entry.done })}</p>}
               {entry.step === null ? null : <p className="hint chat-step">{entry.step}…</p>}
               {entry.cites.length === 0 ? null : (
                 <p className="chat-cites">

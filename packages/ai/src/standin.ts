@@ -104,6 +104,7 @@ function lastResult(request: StreamRequest): unknown {
  * `[[refuse]]`, `[[slow]]` and `[[fail]]` do as they do for inline assist. `[[rename]]` proposes a new title for the
  * open page, `[[written]]` writes that call as text until told to use the tools, and `[[stubborn]]` goes on writing it.
  * `[[misnamed]]` proposes a title cut short, and the whole one once it reads what the card offers.
+ * `[[ids]]` answers with the open page's id, a proposal's and a name in bold, as some models do.
  * Anything else is answered in capitals.
  */
 function chatScript(request: StreamRequest): Step[] {
@@ -137,6 +138,7 @@ function chatScript(request: StreamRequest): Step[] {
     if (rounds === 0) return [call("rename_page", { ...rename, title: "Named" })];
     if (rounds === 1 && card?.to === "Named") return [call("rename_page", rename)];
   }
+  if (text.includes("[[ids]]")) return say(`I proposed **"LLMs"** under the page you have open (${open}).\nReview the proposal (pr_d9f2790a-91cc-4390-b277-8da9e67549f8) and apply it.`);
   if (rounds > 0) return say("I proposed a change: apply it if it looks right.");
   return say(words.toUpperCase(), text.includes("[[slow]]") ? 400 : 20);
 }
