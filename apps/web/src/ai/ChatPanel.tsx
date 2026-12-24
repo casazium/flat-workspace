@@ -1,3 +1,4 @@
+import { MAX_EARLIER, shortInput, type EarlierProposal } from "@workspace/ai/earlier";
 import { MAX_MESSAGE } from "@workspace/ai/prompts";
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useOnline } from "../workspace/online.ts";
@@ -72,19 +73,39 @@ const withProposal = (list: readonly Proposed[], proposal: ChatProposal, replace
   { proposal, state: "open", key: newId("apply"), problem: null, made: null },
 ];
 
-/** The conversation as the server takes it back: words only, the latest that fit. */
+/** Sent when the person wanted a change and the answer only wrote it. */
+export const ASK_FOR_CHANGE = "Make that a change I can apply: propose it with your tools, rather than writing it in your answer.";
+
+/** What an answer proposed, as the server takes it back. A title that was corrected is left out: its correction is there. */
+const proposedBy = (a: Answer): EarlierProposal[] =>
+  a.proposals.flatMap((p): EarlierProposal[] => {
+    const short = shortInput(p.proposal.input);
+    if (p.state === "replaced" || short === null) return [];
+    return [{ tool: p.proposal.tool, input: short.input, state: p.state, ...(short.cut ? { cut: true } : {}), ...(p.made === null ? {} : { made: p.made }) }];
+  });
+
+/** The conversation as the server takes it back: the words and what was proposed, the latest that fit. */
 export function sentMessages(entries: readonly Entry[]): ChatMessage[] {
+  let left = MAX_EARLIER;
+  // From the latest back, so the proposals that go are the latest ones.
+  const proposals = entries.map((): EarlierProposal[] => []);
+  for (let i = entries.length - 1; i >= 0 && left > 0; i--) {
+    const e = entries[i]!;
+    if (e.role === "assistant") left -= (proposals[i] = proposedBy(e).slice(-left)).length;
+  }
   const all = entries.flatMap((e, i): ChatMessage[] => {
     // A question whose answer came to nothing (refused, stopped, lost) is left out: asked again, it isn't sent twice.
     const next = entries[i + 1];
-    if (e.role === "user" && next?.role === "assistant" && next.text.trim() === "") return [];
+    if (e.role === "user" && next?.role === "assistant" && next.text.trim() === "" && proposals[i + 1]!.length === 0) return [];
     const text = e.role === "user" ? e.text : e.text.slice(0, MAX_SENT_ANSWER);
+    if (proposals[i]!.length > 0) return [{ role: e.role, text, proposals: proposals[i]! }];
     return text.trim() === "" ? [] : [{ role: e.role, text }];
   });
   const kept: ChatMessage[] = [];
   let chars = 0;
   for (let i = all.length - 1; i >= 0 && kept.length < MAX_SENT_MESSAGES; i--) {
-    chars += all[i]!.text.length;
+    const m = all[i]!;
+    chars += m.text.length + (m.proposals === undefined ? 0 : JSON.stringify(m.proposals).length);
     if (chars > MAX_SENT_CHARS) break;
     kept.unshift(all[i]!);
   }
@@ -331,7 +352,18 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                 <ProposalCard key={p.proposal.id} p={p} writing={!entry.done} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onAgain={() => void send("The page changed before I could apply your change. Read it again and propose the change again.")} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
               ))}
               {/* Read from what the server sent, not from the model's words, which may claim a change it never proposed. */}
-              {i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 ? <p className="hint">This answer didn't propose or make any changes.</p> : null}
+              {i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 ? (
+                <p className="chat-nothing">
+                  This answer didn't propose or make any changes.{" "}
+                  <button type="button" className="link" disabled={busy || !available} onClick={() => {
+                    // The button goes with the line; without this the focus would go with it, and Escape with the focus.
+                    input.current?.focus();
+                    void send(ASK_FOR_CHANGE);
+                  }}>
+                    Ask for it as a change
+                  </button>
+                </p>
+              ) : null}
               {entry.problem === null ? null : (
                 <p className="problem" role="alert">
                   {entry.problem}

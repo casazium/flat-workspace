@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type AiStatus, type ApplyRequest, type ChatLine, type ChatProposal, type ChatRequest } from "../workspace/api.ts";
-import { ChatPanel, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessages, withLinks, type ChatPanelProps } from "./ChatPanel.tsx";
+import { ASK_FOR_CHANGE, ChatPanel, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessages, withLinks, type ChatPanelProps } from "./ChatPanel.tsx";
 
 /** The chat panel (M6 PR 2c): asking, the answer as it streams, pages read, proposals applied or not, and refusals. */
 afterEach(cleanup);
@@ -541,5 +541,93 @@ describe("edge cases", () => {
     t.line({ type: "proposal", proposal: { id: "pr_r", tool: "create_row", input: {}, preview: { database: { id: "d", title: "Tasks" }, row: null, title: "Ship", cells: [{ propertyId: "s", name: "Status", type: "select", value: "o_done", shown: "Done" }, { propertyId: "n", name: "Points", type: "number", value: 3, shown: "3" }] } } });
     await t.end();
     expect([...document.querySelectorAll(".proposal dl div")].map((d) => d.textContent)).toEqual(["TitleShip", "StatusDone", "Points3"]);
+  });
+});
+
+/** What earlier answers proposed goes back with their words, and a way on when an answer only wrote (decision 0138). */
+describe("earlier proposals", () => {
+  const answered = (proposals: Array<[ChatProposal, string]>, text = "I proposed it.") =>
+    ({ role: "assistant" as const, text, step: null, cites: [], proposals: proposals.map(([proposal, state]) => ({ proposal, state: state as "open", key: "k", problem: null, made: null })), problem: null, done: true });
+  const user = (text: string) => ({ role: "user" as const, text });
+
+  describe("positive", () => {
+    it("go with the next question, saying what became of each", async () => {
+      const t = setup();
+      t.send("Rename it, and add a line");
+      t.line({ type: "proposal", proposal: RENAME });
+      t.line({ type: "proposal", proposal: EDIT });
+      t.line({ type: "text", text: "Proposed both." });
+      await t.end();
+      fireEvent.click(screen.getAllByRole("button", { name: "Apply" })[0]!);
+      await waitFor(() => expect(screen.getByText(/Applied\./)).toBeTruthy());
+      t.send("And another");
+      expect(t.asked[1]!.messages).toEqual([
+        { role: "user", text: "Rename it, and add a line" },
+        { role: "assistant", text: "Proposed both.", proposals: [{ tool: "rename_page", input: RENAME.input, state: "applied", made: "p_1" }, { tool: "edit_page", input: EDIT.input, state: "open" }] },
+        { role: "user", text: "And another" },
+      ]);
+    });
+
+    it("an answer that only wrote a change can be asked for it as one", async () => {
+      const t = setup();
+      t.send("add a paragraph");
+      t.line({ type: "text", text: "This page has been updated." });
+      await t.end();
+      fireEvent.click(screen.getByRole("button", { name: "Ask for it as a change" }));
+      expect(t.asked[1]!.messages.at(-1)).toEqual({ role: "user", text: ASK_FOR_CHANGE });
+      // The button is gone: the focus is still in the panel, where Escape stops the answer.
+      expect(document.activeElement).toBe(t.box());
+      expect(screen.queryByRole("button", { name: "Ask for it as a change" })).toBeNull();
+      t.line({ type: "proposal", proposal: EDIT });
+      await t.end();
+      expect(screen.getByRole("button", { name: "Apply" })).toBeTruthy();
+      expect(screen.queryByText(NOTHING)).toBeNull();
+    });
+  });
+
+  describe("negative", () => {
+    it("a replaced title isn't sent, nor one too long to give back", () => {
+      const huge: ChatProposal = { ...EDIT, id: "pr_h", tool: "update_row", input: { cells: Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`c${i}`, "x".repeat(5_000)])) } };
+      expect(sentMessages([user("q"), answered([[CUT, "replaced"], [huge, "open"], [RENAME, "open"]])])[1]!.proposals).toEqual([{ tool: "rename_page", input: RENAME.input, state: "open" }]);
+      expect(sentMessages([user("q"), answered([[CUT, "replaced"]])])[1]).toEqual({ role: "assistant", text: "I proposed it." });
+    });
+
+    it("no change can be asked for without a connection", async () => {
+      const t = setup();
+      t.send("add a paragraph");
+      t.line({ type: "text", text: "Done." });
+      await t.end();
+      t.rerender({ online: false });
+      expect((screen.getByRole("button", { name: "Ask for it as a change" }) as HTMLButtonElement).disabled).toBe(true);
+    });
+  });
+
+  describe("edge cases", () => {
+    it("an answer with a card and no words keeps its question; one with neither doesn't", () => {
+      expect(sentMessages([user("q"), answered([[EDIT, "discarded"]], ""), user("r")])).toEqual([user("q"), { role: "assistant", text: "", proposals: [{ tool: "edit_page", input: EDIT.input, state: "discarded" }] }, user("r")]);
+      expect(sentMessages([user("q"), answered([], ""), user("r")])).toEqual([user("r")]);
+      expect(sentMessages([])).toEqual([]);
+    });
+
+    it("a stopped answer's card goes, and each state a card can be in is said as it is", async () => {
+      const t = setup();
+      t.send("Add a line");
+      t.line({ type: "proposal", proposal: EDIT });
+      await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Stop" })));
+      t.send("Go on");
+      expect(t.asked[1]!.messages[1]).toEqual({ role: "assistant", text: "", proposals: [{ tool: "edit_page", input: EDIT.input, state: "open" }] });
+      for (const state of ["applying", "changed", "failed"]) expect(sentMessages([user("q"), answered([[EDIT, state]])])[1]!.proposals![0]!.state).toBe(state);
+    });
+
+    it("only the latest go, with long texts cut, inside the conversation's limit", () => {
+      const each = (n: number, from: number) => answered(Array.from({ length: n }, (_, i): [ChatProposal, string] => [{ ...EDIT, input: { n: from + i } }, "open"]));
+      const sent = sentMessages([user("a"), each(15, 0), user("b"), each(15, 15)]);
+      expect(sent.flatMap((m) => (m.proposals ?? []).map((p) => p.input["n"]))).toEqual(Array.from({ length: 20 }, (_, i) => 10 + i));
+      const long = answered([[{ ...EDIT, input: { ...EDIT.input, markdown: "y".repeat(50_000) } }, "open"]]);
+      expect((sentMessages([long])[0]!.proposals![0]!.input["markdown"] as string).length).toBe(1_000);
+      expect(sentMessages([long])[0]!.proposals![0]!.cut).toBe(true);
+      const full = [user("a".repeat(MAX_SENT_CHARS - 20)), each(1, 0)];
+      expect(sentMessages(full)).toHaveLength(1);
+    });
   });
 });

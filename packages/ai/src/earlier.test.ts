@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { EARLIER_CHARS, EARLIER_ITEMS, EARLIER_STATES, EARLIER_TEXT, earlierCall, shortInput, type EarlierProposal } from "./earlier.ts";
+
+/** Earlier proposals given back to the model as the calls it made (decision 0138). */
+const proposal = (tool: EarlierProposal["tool"], input: Record<string, unknown>, state: EarlierProposal["state"] = "applied"): EarlierProposal => ({ tool, input, state });
+const short = (input: Record<string, unknown>) => shortInput(input)!.input;
+const callOf = (p: EarlierProposal) => earlierCall(p, "e_1")?.call;
+
+describe("positive", () => {
+  it("is the call the model made, by its own tool's name and fields", () => {
+    expect(callOf(proposal("rename_page", { pageId: "p", title: "Bob's Page", was: "Bob" }))).toEqual({ id: "e_1", name: "rename_page", input: { pageId: "p", title: "Bob's Page" } });
+    expect(callOf(proposal("edit_page", { pageId: "p", place: "end", markdown: "x" }))).toEqual({ id: "e_1", name: "append_to_page", input: { pageId: "p", markdown: "x" } });
+    expect(callOf(proposal("edit_page", { pageId: "p", place: { after: "b", hashes: ["h"] }, markdown: "x" }))).toEqual({ id: "e_1", name: "append_to_page", input: { pageId: "p", markdown: "x", after: "b", hash: "h" } });
+    expect(callOf(proposal("edit_page", { pageId: "p", place: { from: "a", to: "b", hashes: ["h", "i"] }, markdown: "" }))).toEqual({ id: "e_1", name: "update_page", input: { pageId: "p", from: "a", to: "b", hashes: ["h", "i"], markdown: "" } });
+    for (const tool of ["create_page", "create_row", "update_row"] as const) expect(callOf(proposal(tool, { title: "T" }))).toEqual({ id: "e_1", name: tool, input: { title: "T" } });
+  });
+
+  it("says what became of it, and only an applied one was made", () => {
+    const results = EARLIER_STATES.map((state) => earlierCall(proposal("rename_page", {}, state), "e")!.result);
+    expect(new Set(results).size).toBe(EARLIER_STATES.length);
+    expect(EARLIER_STATES.filter((_, i) => results[i]!.includes("the change was made"))).toEqual(["applied"]);
+    expect(EARLIER_STATES.filter((_, i) => /nothing (has|was) changed/.test(results[i]!))).toEqual(["open", "discarded", "changed"]);
+  });
+});
+
+describe("negative", () => {
+  it("is nothing for a place no tool of ours takes", () => {
+    for (const place of [undefined, null, "start", 3, {}, { hashes: ["h"] }]) expect(earlierCall(proposal("edit_page", { pageId: "p", place, markdown: "x" }), "e")).toBeNull();
+  });
+
+  it("leaves out one that is still too long with its texts cut", () => {
+    const cells = Object.fromEntries(Array.from({ length: 10 }, (_, i) => [`c${i}`, "x".repeat(5_000)]));
+    expect(shortInput({ cells })).toBeNull();
+    expect(earlierCall(proposal("update_row", { cells }), "e")).toBeNull();
+  });
+});
+
+describe("edge cases", () => {
+  it("cuts a long text on a whole character, keeps one at the limit, and cuts nothing twice", () => {
+    expect(shortInput({ markdown: "x".repeat(EARLIER_TEXT) })).toEqual({ input: { markdown: "x".repeat(EARLIER_TEXT) }, cut: false });
+    const cut = short({ markdown: `${"x".repeat(EARLIER_TEXT - 2)}😀😀` });
+    expect(cut["markdown"]).toBe(`${"x".repeat(EARLIER_TEXT - 2)}…`);
+    expect((cut["markdown"] as string).isWellFormed()).toBe(true);
+    expect(shortInput(cut)).toEqual({ input: cut, cut: false });
+  });
+
+  it("cuts long lists and wide objects, and stops in something nested without end", () => {
+    const many = Array.from({ length: EARLIER_ITEMS + 5 }, (_, i) => `h${i}`);
+    expect(short({ hashes: many })["hashes"]).toHaveLength(EARLIER_ITEMS);
+    expect(Object.keys(short(Object.fromEntries(many.map((k) => [k, 1]))))).toHaveLength(EARLIER_ITEMS);
+    let deep: unknown = "end";
+    for (let i = 0; i < 50_000; i++) deep = [deep];
+    expect(JSON.stringify(shortInput({ deep })).length).toBeLessThan(EARLIER_CHARS);
+  });
+
+  it("says when it isn't all there, whether it was cut here or by the tab, and not otherwise", () => {
+    const result = (input: Record<string, unknown>, cut?: boolean) => earlierCall({ ...proposal("create_page", input), ...(cut === undefined ? {} : { cut }) }, "e")!.result;
+    const many = Array.from({ length: EARLIER_ITEMS + 1 }, () => 1);
+    for (const input of [{ markdown: "x".repeat(EARLIER_TEXT + 1) }, { many }, { cells: Object.fromEntries(many.map((v, i) => [`c${i}`, v])) }]) expect(result(input)).toContain("shortened here");
+    expect(result({ title: "T" }, true)).toContain("shortened here");
+    expect(result({ title: "T", many: many.slice(1) })).not.toContain("shortened");
+  });
+
+  it("drops names that a guarded JSON parser refuses, at any depth", () => {
+    const input = JSON.parse('{"title":"T","__proto__":{"a":1},"cells":{"constructor":{"prototype":1},"ok":2}}') as Record<string, unknown>;
+    expect(JSON.stringify(short(input))).toBe('{"title":"T","cells":{"ok":2}}');
+  });
+
+  it("keeps an empty input, other scripts, and values that aren't texts", () => {
+    expect(short({})).toEqual({});
+    expect(short({ title: "首页 🏠", private: false, n: 0, none: null })).toEqual({ title: "首页 🏠", private: false, n: 0, none: null });
+  });
+});
