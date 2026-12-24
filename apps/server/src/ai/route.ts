@@ -283,17 +283,22 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
     properties: { mode: { enum: ["anthropic-key", "openai-key", "endpoint"] }, key: { type: "string", minLength: 1, maxLength: 1000, pattern: "^\\S+$" }, endpointUrl: { type: "string", minLength: 1, maxLength: 2000 }, model: MODEL },
   });
 
+  /** Refuses an address this server doesn't call, saying why. */
+  function allowAddress(url: string): void {
+    try {
+      checkEndpoint(url, endpointRules(config, deps.ownHost));
+    } catch (error) {
+      if (error instanceof EndpointRefused) throw new AiRefusal(400, "input", error.message);
+      throw error;
+    }
+  }
+
   /** The models a key or endpoint offers, checked by listing them; an AiRefusal saying what is wrong otherwise. */
   async function check(body: KeyBody): Promise<string[]> {
     if (body.mode !== "endpoint" && body.key === undefined) throw new AiRefusal(400, "input", "enter the key");
     if (body.mode === "endpoint") {
       if (body.endpointUrl === undefined) throw new AiRefusal(400, "input", "enter the service's address");
-      try {
-        checkEndpoint(body.endpointUrl, endpointRules(config, deps.ownHost));
-      } catch (error) {
-        if (error instanceof EndpointRefused) throw new AiRefusal(400, "input", error.message);
-        throw error;
-      }
+      allowAddress(body.endpointUrl);
     }
     if (body.mode !== "endpoint" && config.keyKey === null && !config.standin) throw new AiRefusal(503, "not-set-up", "keys can't be saved here: whoever runs this server hasn't set that up");
     const provider = makeProvider(providerDeps, body.mode, body.key ?? null, body.endpointUrl ?? null);
@@ -343,12 +348,13 @@ export function registerAi(app: FastifyInstance, deps: AiRouteDeps): void {
     if (settings.mode === "managed") throw new AiRefusal(400, "input", "the workspace uses managed AI, not its own key or service");
     const provider = providerOf(providerDeps, workspaceId, settings);
     if (provider === null) throw new AiRefusal(403, "key-broken", "the saved key can't be read on this server: save it again");
+    // It was allowed when it was saved; this server's rules may have changed since.
+    if (settings.mode === "endpoint") allowAddress(settings.endpointUrl ?? "");
     try {
       const models = await provider.listModels(AbortSignal.timeout(CHECK_MS));
       return { settings, models: settings.mode === "anthropic-key" ? CLAUDE_MODELS.filter((m) => models.includes(m)) : models };
     } catch (error) {
       if (error instanceof AiError && error.code === "key") throw new AiRefusal(400, "input", settings.sealedKey === null ? "the service asks for a key now: save it with one" : "the provider refused the saved key: save a new one");
-      if (error instanceof Error && error.cause instanceof EndpointRefused) throw new AiRefusal(400, "input", error.cause.message);
       throw new AiRefusal(400, "input", settings.mode === "endpoint" ? "the service didn't answer with its models" : "the provider couldn't be reached for its models");
     }
   }

@@ -11,7 +11,7 @@ import { createInvite } from "../invites.ts";
 import { LinkLimiter } from "../links.ts";
 import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
-import { EndpointRefused } from "./endpoint.ts"; import { CHECKS_PER_MINUTE } from "./route.ts";
+import { CHECKS_PER_MINUTE } from "./route.ts";
 import { openKey } from "./settings.ts";
 
 /**
@@ -739,9 +739,12 @@ describe("negative: another model with the saved key", () => {
     listFails = new AiError("unavailable", "down");
     expect((await why()).error).toBe("the service didn't answer with its models");
     expect((await owner.call("PUT", "/api/ai/model", { model: "claude-opus-5-5" })).statusCode).toBe(400);
-    listFails = Object.assign(new AiError("unavailable", "refused"), { cause: new EndpointRefused("the service must be on a public address") });
-    expect((await why()).error).toBe("the service must be on a public address");
     listFails = null;
+    // An address this server no longer calls is refused before the saved key goes with it.
+    await pool.query("UPDATE app.ai_setting SET endpoint_url = 'https://169.254.169.254/v1' WHERE workspace_id = $1", [WS]);
+    const asked = listed;
+    expect((await why()).error).toBe("the service must be on a public address");
+    expect(listed).toBe(asked);
     await own({ key: undefined });
     listFails = new AiError("key", "no");
     expect((await why()).error).toBe("the service asks for a key now: save it with one");
@@ -812,10 +815,21 @@ describe("edge cases: another model with the saved key", () => {
     }
   });
 
-  it("keeps another admin's change of a limit made meanwhile", async () => {
+  it("keeps another admin's limit, and AI switched off, saved while the service was asked", async () => {
     await own();
-    await owner.call("PUT", "/api/ai/settings", { monthlyCapMicros: 5_000_000 });
-    expect((await owner.call("PUT", "/api/ai/model", { model: "claude-opus-5-5" })).json()).toMatchObject({ monthlyCapMicros: 5_000_000 });
+    let reached!: () => void;
+    let release!: () => void;
+    const there = new Promise<void>((r) => (reached = r));
+    holdList = { reached, until: new Promise<void>((r) => (release = r)) };
+    const pending = owner.call("PUT", "/api/ai/model", { model: "claude-opus-5-5" });
+    try {
+      await there;
+      expect((await owner.call("PUT", "/api/ai/settings", { monthlyCapMicros: 5_000_000, aiEnabled: false })).statusCode).toBe(200);
+    } finally {
+      holdList = null;
+      release();
+    }
+    expect((await pending).json()).toMatchObject({ model: "claude-opus-5-5", monthlyCapMicros: 5_000_000, aiEnabled: false });
   });
 
   it("counts toward the workspace's checks a minute", async () => {

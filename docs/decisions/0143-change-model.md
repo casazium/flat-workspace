@@ -17,7 +17,9 @@ A workspace on its own AI service could change its model only by setting the ser
 4. **The same limits as before:** owners and admins only, and both count toward the workspace's 20 checks a minute.
 5. **"Change the key", or "Change the address or key", opens the form** for the option in use.
 
-A key marked broken is cleared when a model is saved this way, because the service has just taken it.
+A key's broken mark is cleared when a model is saved this way, because the service has just listed its models with it. A service that lists them without looking at the key can clear the mark on a bad one; the next refused request sets it again.
+
+The form that changes the address or key says the saved key isn't kept, so changing only the address doesn't lose it unnoticed.
 
 ## Not done
 
