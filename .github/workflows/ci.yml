@@ -277,27 +277,35 @@ jobs:
       - if: steps.scope.outputs.run == 'true'
         run: pnpm --filter @workspace/formula test
 
-  # The end-to-end tests, a job for each of Playwright's projects (apps/web/playwright.config.ts), side by side: together
-  # they outgrew a 40-minute job when a runner was slow (decision 0127). The "-phone" projects are the same tests at a
-  # phone's size, 375 px by touch, where the page list is a drawer (M1b PR 5). Chromium's tests take about half as long
-  # as WebKit's, so desktop Chromium's job also runs the extras: the benchmarks, the parity test, the import check
-  # and the public site.
+  # The end-to-end tests, side by side: each of Playwright's projects (apps/web/playwright.config.ts) in two or three
+  # jobs, each with its share of the files (decisions 0127 and 0147). WebKit's tests take longer, so they get three. The "-phone" projects are the same tests at a
+  # phone's size, 375 px by touch, where the page list is a drawer (M1b PR 5). One of desktop Chromium's jobs, the
+  # shortest, also runs the extras: the benchmarks, the parity test, the import check and the public site.
   # `e2e` and `e2e-phone`, below, are the checks main's branch protection requires.
   e2e-browsers:
-    name: e2e (${{ matrix.project }})
+    name: e2e (${{ matrix.project }} ${{ matrix.shard }}/${{ matrix.of }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-latest
-    # The slowest takes about 20 minutes, or 25 on a slow runner.
+    # The slowest should take about 13 minutes; the benchmarks and the parity test add about 4 to theirs.
     timeout-minutes: 40
     strategy:
-      # One browser's failure doesn't hide what the others would say.
+      # One job's failure doesn't hide what the others would say.
       fail-fast: false
       matrix:
-        project: [chromium, webkit, chromium-phone, webkit-phone]
+        # `of` is how many jobs share a project: each has every `shard` from 1 to it, or tests would be left out
+        # (tools/advisories/src/ci-browsers.test.ts checks).
         include:
-          - project: chromium
-            extras: true
+          - { project: chromium, shard: 1, of: 2 }
+          - { project: chromium, shard: 2, of: 2, extras: true }
+          - { project: chromium-phone, shard: 1, of: 2 }
+          - { project: chromium-phone, shard: 2, of: 2 }
+          - { project: webkit, shard: 1, of: 3 }
+          - { project: webkit, shard: 2, of: 3 }
+          - { project: webkit, shard: 3, of: 3 }
+          - { project: webkit-phone, shard: 1, of: 3 }
+          - { project: webkit-phone, shard: 2, of: 3 }
+          - { project: webkit-phone, shard: 3, of: 3 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -347,7 +355,7 @@ jobs:
       - name: Install the browsers' system libraries
         timeout-minutes: 12
         run: tools/ci/browser-deps.sh ${{ steps.scope.outputs.browsers }}
-      # One job saves them, so the four don't race to save the same key.
+      # One job saves them, so they don't race to save the same key.
       - name: Keep the browsers' system packages
         if: matrix.extras && steps.apt-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -362,7 +370,7 @@ jobs:
         run: docker compose -f spikes/row-sync/docker-compose.yml up -d --wait postgres
       - if: steps.scope.outputs.bench == 'true'
         run: pnpm --filter @spikes/editor-bench e2e
-      - run: pnpm --filter @workspace/web exec playwright test --project ${{ matrix.project }}
+      - run: pnpm --filter @workspace/web exec playwright test --project ${{ matrix.project }} --shard ${{ matrix.shard }}/${{ matrix.of }}
       - if: steps.scope.outputs.parity == 'true'
         run: pnpm --filter @workspace/web parity
       # The import check page: its own build, its policy and no requests, in Chromium and WebKit. Quick, and needs no stack.
@@ -375,12 +383,12 @@ jobs:
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-traces-${{ matrix.project }}
+          name: e2e-traces-${{ matrix.project }}-${{ matrix.shard }}
           path: apps/web/test-results/
           retention-days: 5
           if-no-files-found: ignore
 
-  # The required checks for the jobs above, under the names branch protection knows. Each passes only if all four did.
+  # The required checks for the jobs above, under the names branch protection knows. Each passes only if all of them did.
   # `always()`, not `!cancelled()`: a skipped check counts as passed, so a cancelled run must fail here, not skip. They
   # skip only when only docs changed, as the jobs above do.
   e2e:

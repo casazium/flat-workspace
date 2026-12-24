@@ -1,6 +1,6 @@
 # 0127: A CI job for each browser
 
-- Status: accepted
+- Status: accepted; each project now runs in two or three jobs ([0147](0147-browser-tests-in-shares.md))
 - Date: 2026-12-22
 - Evidence: the `e2e` and `e2e-phone` jobs of runs 50958069289 and 50965164062; `.github/workflows/ci.yml` (`e2e-browsers`, `e2e`, `e2e-phone`); `tools/advisories/src/ci-browsers.test.ts`
 - Changes: the job layout in [0076](0076-phones.md) ("The whole suite at 375 px") and [0057](0057-importer-in-the-browser.md) ("CI runs it"). The required checks of [0106](0106-branch-protection-and-ci-on-every-pr.md) keep their names.
