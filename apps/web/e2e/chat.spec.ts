@@ -225,8 +225,8 @@ test.describe("positive: a sign that chat is working", () => {
     const owner = await signIn(browser, invite, "Olu");
     await planWith(owner.page, "launch on monday");
     const line = chat(owner.page).locator(".chat-working");
-    // Slow enough to close the panel on: a word every 400 ms.
-    await say(owner.page, `[[slow]] ${"one two three four five ".repeat(6)}`);
+    // Four characters every 400 ms: over a minute, for a slow machine to close the panel in and open it again.
+    await say(owner.page, `[[slow]] ${"one two three four five ".repeat(30)}`);
     await expect(line).toBeVisible({ timeout: 30_000 });
     await expect(line.locator(".working-time")).toHaveText(/^\d+s$/, { timeout: 30_000 });
     await chat(owner.page).getByRole("button", { name: "Close chat" }).click();
@@ -235,6 +235,7 @@ test.describe("positive: a sign that chat is working", () => {
     await openChat(owner.page);
     await chat(owner.page).getByRole("button", { name: "Stop" }).click();
     await expect(line).toHaveCount(0);
+    await chat(owner.page).getByRole("button", { name: "Close chat" }).click();
     await expect(opener.locator(".working-dots")).toHaveCount(0);
   });
 });

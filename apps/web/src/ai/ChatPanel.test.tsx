@@ -85,12 +85,12 @@ describe("positive", () => {
     expect(t.asked[0]).toMatchObject({ pageId: "p_open", messages: [{ role: "user", text: "When is the launch?" }] });
     expect(t.asked[0]!.chatId).toMatch(/^chat_[0-9a-f-]{36}$/);
     t.line({ type: "step", tool: "get_page" });
-    expect(screen.getByText("Reading a page…")).toBeTruthy();
+    expect(screen.getByText("Read a page. Thinking…")).toBeTruthy();
     t.line({ type: "cite", pageId: "p_1", title: "Launch" });
     t.line({ type: "text", text: "It's on Friday, see [Launch](fw-page:p_1)." });
     t.line({ type: "done", stop: "end" });
     await t.end();
-    expect(screen.queryByText("Reading a page…")).toBeNull();
+    expect(screen.queryByText("Read a page. Thinking…")).toBeNull();
     const links = screen.getAllByRole("link", { name: "Launch" });
     expect(links.map((l) => l.getAttribute("href"))).toEqual(["/p/p_1", "/p/p_1"]);
     fireEvent.click(links[0]!);
@@ -1123,11 +1123,11 @@ describe("while an answer is on its way", () => {
     t.send("Add a page");
     expect([working(), told]).toEqual(["Thinking…", [true]]);
     t.line({ type: "step", tool: "get_page" });
-    expect(working()).toBe("Reading a page…");
+    expect(working()).toBe("Read a page. Thinking…");
     t.line({ type: "cite", pageId: "p_1", title: "Launch" });
-    expect(working()).toBe("Reading “Launch”…");
+    expect(working()).toBe("Read “Launch”. Thinking…");
     t.line({ type: "text", text: "I'll add it." });
-    expect(working()).toBe("Writing…");
+    expect(working()).toBe("Working…");
     t.line({ type: "step", tool: "append_to_page" });
     expect(working()).toBe("Preparing a change…");
     t.line({ type: "proposal", proposal: EDIT });
@@ -1178,9 +1178,9 @@ describe("while an answer is on its way", () => {
       t.send("One");
       t.line({ type: "step", tool: "get_page" });
       t.line({ type: "cite", pageId: "p_1", title: " " });
-      expect(working()).toBe("Reading “Untitled”…");
+      expect(working()).toBe("Read “Untitled”. Thinking…");
       act(() => void vi.advanceTimersByTime(9_000));
-      expect(working()).toBe("Reading “Untitled”…9s");
+      expect(working()).toBe("Read “Untitled”. Thinking…9s");
       await t.end();
       t.send("Two");
       expect(working()).toBe("Thinking…");
@@ -1190,6 +1190,22 @@ describe("while an answer is on its way", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("edge case: brings the line back into sight when the panel is opened again", async () => {
+    const t = setup();
+    const log = document.querySelector(".chat-log") as HTMLElement;
+    t.send("One");
+    // Out of sight, nothing in it has a height.
+    let height = 0;
+    Object.defineProperty(log, "scrollHeight", { get: () => height, configurable: true });
+    t.rerender({ hidden: true });
+    t.line({ type: "text", text: "A long answer" });
+    expect(log.scrollTop).toBe(0);
+    height = 800;
+    t.rerender({ hidden: false });
+    expect(log.scrollTop).toBe(800);
+    await t.end();
   });
 
   it("edge case: keeps the line in sight when it grows, unless the person scrolled away", async () => {

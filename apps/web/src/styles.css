@@ -839,7 +839,7 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 /* An answer on its way: what chat does, and for how long. */
 .chat-working { display: grid; gap: 2px; }
 .chat-working > p:first-child { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
-.working-time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.working-time { flex: none; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
 .working-dots { display: inline-flex; flex: none; gap: 3px; }
 .working-dots > span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: working 1.2s ease-in-out infinite; }
 .working-dots > span:nth-child(2) { animation-delay: 0.2s; }

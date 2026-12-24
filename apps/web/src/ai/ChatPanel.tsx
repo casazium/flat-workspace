@@ -50,12 +50,16 @@ const MAX_SENT_ANSWER = MAX_MESSAGE * 2;
 
 /** Refusals that mean what the app was told about AI here is out of date. */
 const STALE = new Set(["off", "plan", "not-set-up", "key-broken", "key", "private"]);
+/**
+ * What a tool did. Said as done: reading takes a moment, and what the person waits for after it is the model, for up to
+ * a minute.
+ */
 const STEP: Record<string, string> = {
-  search: "Searching the workspace",
-  list_pages: "Looking through pages",
-  get_page: "Reading a page",
-  get_database: "Reading a database",
-  get_rows: "Reading rows",
+  search: "Searched the workspace. Thinking",
+  list_pages: "Looked through the pages. Thinking",
+  get_page: "Read a page. Thinking",
+  get_database: "Read a database. Thinking",
+  get_rows: "Read rows. Thinking",
 };
 /** Between a card and the words that go with it, which can take as long as the card did. */
 const AFTER_CARD = "Finishing the answer";
@@ -257,7 +261,8 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
     if (!hidden) input.current?.focus();
   }, [hidden]);
   useEffect(() => () => controller.current?.abort(), []);
-  useEffect(follow, [entries]);
+  // Opened again too: out of sight it has no height to scroll.
+  useEffect(follow, [entries, hidden]);
 
   /** The latest `onWorking`, so that a new function from the owner isn't a change to tell of. */
   const tell = useRef(onWorking);
@@ -327,7 +332,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
         } else if (line.type === "cite") {
           update((a) => ({
             ...a,
-            step: a.step === null ? null : `Reading “${line.title.trim() || "Untitled"}”`,
+            step: `Read “${line.title.trim() || "Untitled"}”. Thinking`,
             cites: a.cites.some((c) => c.pageId === line.pageId) ? a.cites : [...a.cites, { pageId: line.pageId, title: line.title }],
           }));
         } else if (line.type === "proposal") {
@@ -483,7 +488,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
           ),
         )}
         {/* Outside the answer, which is marked busy: a screen reader may say nothing of what is in there until it's done. */}
-        {busy && latest?.role === "assistant" ? <Working key={entries.length} doing={latest.step ?? (latest.text === "" ? "Thinking" : "Writing")} onGrow={follow} /> : null}
+        {busy && latest?.role === "assistant" ? <Working doing={latest.step ?? (latest.text === "" ? "Thinking" : "Working")} onGrow={follow} /> : null}
       </div>
       {notice}
       {(consentNeeded || refusedPrivate) && available ? (
