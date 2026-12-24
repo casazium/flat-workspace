@@ -197,3 +197,10 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 ## After the beta
 
 - [ ] **Spike D: desktop shell.** Tauri vs Electron (both MIT). Wrap the web app in each and run the offline-cache tests (cached pages and databases survive restarts; offline edits merge on reconnect) and the 5,000-block editor test on macOS, Windows and Linux. Tauri uses the system web engine (WebKit on macOS and Linux, where our storage risks are); Electron bundles Chromium and can use native SQLite through Node. Pick Tauri if WebKit storage proves reliable, Electron if not. Record installer size, memory use and auto-update support. Decision record.
+- [ ] **Spike E: phone app.** Capacitor (MIT), wrapping the web app for iOS and Android. It can run beside Spike D; both wait until a first team uses the web app. Run on a real iPhone and a real Android phone, since a simulator doesn't show the storage risk:
+  - **Storage:** the offline-cache tests, and whether cached pages and unsent edits survive a restart, an update of the app, and 8 days unopened. It uses the phone's own web engine (WebKit on iOS), so compare with the Home Screen app, and try native SQLite if it falls short (`@powersync/capacitor`, Apache-2.0, still before 1.0 on 2026-12-24).
+  - **Sign-in:** Google refuses sign-in inside an embedded web view, so try it through the system browser and back, along with email codes and invite links that open the app. Spike D needs the same.
+  - **Use:** the editor with the on-screen keyboard, photo and file uploads, sharing into the app, and push notifications.
+  - **Stores:** read the current Apple and Google rules on wrapped websites, on the sign-in options an app must offer beside Google's, and on apps whose plans are sold on the web.
+
+  Go ahead if it gives people something the Home Screen app can't, such as storage that lasts or push notifications; stay with the Home Screen app if not. Record app size, start time, how updates ship, and the yearly cost. Decision record, with a license check of every plugin used.
