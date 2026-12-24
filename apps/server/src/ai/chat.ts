@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, costOf, managedCharge, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type ToolCall, type ToolResult, type Turn, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type ToolCall, type ToolResult, type Turn, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type pg from "pg";
@@ -38,7 +38,7 @@ import { modelOf, providerOf, readSettings, unavailable, type AiSettings, type P
  * (`POST /api/ai/apply`). The conversation lives in the browser's tab; the server keeps only usage.
  *
  * Within one answer the conversation is only ever added to, so the model's reasoning between tool calls stays its own
- * and the prompt cache holds; between answers the tab sends back the words only.
+ * and the prompt cache holds; between answers the tab sends back the words, and what each answer proposed (decision 0138).
  */
 export const CHAT_MAX_TOKENS = 8_000;
 /** Why an answer ended when the model went on writing its calls as text. */
@@ -77,7 +77,7 @@ export type ChatDeps = {
   readonly answerMs?: number;
 };
 
-type Message = { role: "user" | "assistant"; text: string };
+type Message = { role: "user" | "assistant"; text: string; /** What an answer proposed, and what became of each. */ proposals?: EarlierProposal[]; /** It proposed something that is left out (stillSeen). */ withheld?: boolean };
 type ChatBody = { chatId: string; pageId: string | null; messages: Message[] };
 type ApplyBody = { chatId: string; tool: string; input: Record<string, unknown>; idempotencyKey: string };
 
@@ -112,9 +112,11 @@ const samePlace = (a: AiSettings, b: AiSettings) =>
  */
 export function fit(system: string, turns: readonly Turn[], limit = ROUND_BYTES): Turn[] {
   const out = [...turns];
+  // A short one, such as what became of an earlier proposal, stays: taking it out would save nothing.
+  const long = (r: ToolResult) => r.content.length > LEFT_OUT.length;
   for (let i = 0; i < out.length && bytesOf(system, out, CHAT_TOOLS) > limit; i++) {
     const turn = out[i]!;
-    if (turn.role === "tool" && turn.results.some((r) => r.content !== LEFT_OUT)) out[i] = { role: "tool", results: turn.results.map((r) => ({ ...r, content: LEFT_OUT })) };
+    if (turn.role === "tool" && turn.results.some(long)) out[i] = { role: "tool", results: turn.results.map((r) => (long(r) ? { ...r, content: LEFT_OUT } : r)) };
   }
   return out;
 }
@@ -127,12 +129,42 @@ export function resultText(value: unknown): string {
   return `${text.slice(0, MAX_RESULT).replace(/[\uD800-\uDBFF]$/, "")}… (cut here: the rest is too long for one result)`;
 }
 
-/** The earlier conversation as turns, the same roles next to each other joined; the last is the person's, with the page. */
+/** A call's id nine letters and digits long: the one form that every model's template takes. */
+const earlierId = (at: number, i: number) => `e${String(at).padStart(4, "0")}${String(i).padStart(4, "0")}`;
+
+/** The length of some JSON; past any limit when it is nested too deep to be written. */
+function lengthOf(value: unknown): number {
+  try {
+    return JSON.stringify(value).length;
+  } catch {
+    return Infinity;
+  }
+}
+
+/** An earlier answer's proposals as the calls it made and what they came to; the ones that can't be given back left out. */
+function callsOf(proposals: readonly EarlierProposal[], at: number): Turn[] {
+  const made = proposals.map((p, i) => earlierCall(p, earlierId(at, i))).filter((c) => c !== null);
+  if (made.length === 0) return [];
+  return [
+    { role: "assistant", text: "", calls: made.map((m) => m.call) },
+    { role: "tool", results: made.map((m) => ({ callId: m.call.id, content: m.result, error: false })) },
+  ];
+}
+
+/**
+ * The earlier conversation as turns, the same roles next to each other joined; the last is the person's, with the page.
+ * What an answer proposed comes before its words, as it did.
+ */
 export function historyOf(messages: readonly Message[], openPageId: string | null): Turn[] {
   const turns: Turn[] = [];
-  for (const m of messages) {
-    const text = m.text.trim();
+  for (const [at, m] of messages.entries()) {
+    const calls = m.role === "assistant" ? callsOf(m.proposals ?? [], at) : [];
+    // An answer that only proposed still gets words: some models' templates don't take a person's turn after a result.
+    // One whose proposals are all left out does too, or its question would be read as asked again with the next.
+    const none = calls.length > 0 ? "Proposed." : (m.proposals ?? []).length > 0 || m.withheld === true ? "(What this answer proposed can't be shown now.)" : "";
+    const text = m.role === "assistant" && m.text.trim() === "" ? none : m.text.trim();
     if (text === "") continue;
+    turns.push(...calls);
     const last = turns.at(-1);
     if (last !== undefined && last.role === m.role) turns[turns.length - 1] = { role: m.role, text: `${(last as { text: string }).text}\n\n${text}` } as Turn;
     else turns.push({ role: m.role, text } as Turn);
@@ -156,6 +188,43 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
   async function privateAllowed(userId: string, workspaceId: string): Promise<boolean> {
     const { rows } = await pool.query<{ private_allowed: boolean }>("SELECT private_allowed FROM app.ai_person_setting WHERE user_id = $1 AND workspace_id = $2", [userId, workspaceId]);
     return rows[0]?.private_allowed ?? false;
+  }
+
+  /**
+   * The earlier proposals about pages the person can still be shown through this chat. The others are left out: a Private
+   * page they no longer allow, one since moved to the trash or no longer shared with them.
+   */
+  async function stillSeen(caller: Caller, messages: readonly Message[]): Promise<Message[]> {
+    const seen = new Map<unknown, boolean>();
+    const reachable = async (id: unknown): Promise<boolean> => {
+      const known = seen.get(id);
+      if (known !== undefined) return known;
+      const ok = await reachPage(pool, caller, id, "view").then(
+        () => true,
+        (error: unknown) => {
+          if (error instanceof ToolError) return false;
+          throw error;
+        },
+      );
+      seen.set(id, ok);
+      return ok;
+    };
+    let left = MAX_EARLIER;
+    const out: Message[] = [];
+    for (const m of messages.toReversed()) {
+      const kept: EarlierProposal[] = [];
+      for (const p of (m.proposals ?? []).toReversed()) {
+        if (left <= 0) break;
+        left--;
+        if (p.input["private"] === true && !caller.privateAllowed) continue;
+        const named = [p.made, ...["pageId", "parentId", "databaseId", "rowId"].map((k) => p.input[k])].filter((id) => id !== undefined && id !== null);
+        let all = true;
+        for (const id of named) all &&= await reachable(id);
+        if (all) kept.unshift(p);
+      }
+      out.unshift({ ...m, proposals: kept, withheld: (m.proposals ?? []).length > 0 });
+    }
+    return out;
   }
 
   /** The person as chat acts for them now, in a workspace whose AI answers; an AiRefusal otherwise. */
@@ -187,7 +256,16 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
               type: "array",
               minItems: 1,
               maxItems: MAX_TURNS,
-              items: { type: "object", additionalProperties: false, required: ["role", "text"], properties: { role: { enum: ["user", "assistant"] }, text: str(MAX_MESSAGE * 2) } },
+              items: { type: "object", additionalProperties: false, required: ["role", "text"], properties: {
+                  role: { enum: ["user", "assistant"] },
+                  text: str(MAX_MESSAGE * 2),
+                  proposals: {
+                    type: "array",
+                    maxItems: MAX_EARLIER,
+                    items: { type: "object", additionalProperties: false, required: ["tool", "input", "state"], properties: { tool: { enum: [...EARLIER_TOOLS] }, input: { type: "object" }, state: { enum: [...EARLIER_STATES] }, cut: { type: "boolean" }, made: str(64) } },
+                  },
+                },
+              },
             },
           },
         },
@@ -196,7 +274,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     async (request, reply) => {
       const body = request.body;
       const { caller, settings } = await chatter(request, body.chatId);
-      if (body.messages.reduce((n, m) => n + m.text.length, 0) > MAX_HISTORY_CHARS) throw new AiRefusal(400, "input", "this conversation is too long: start a new one");
+      if (body.messages.reduce((n, m) => n + m.text.length + (m.proposals === undefined ? 0 : lengthOf(m.proposals)), 0) > MAX_HISTORY_CHARS) throw new AiRefusal(400, "input", "this conversation is too long: start a new one");
       let open: string | null = null;
       if (body.pageId !== null) {
         try {
@@ -214,7 +292,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       let turns: Turn[];
       try {
-        turns = historyOf(body.messages, open);
+        turns = historyOf(await stillSeen(caller, body.messages), open);
       } catch (error) {
         if (error instanceof PromptError) throw new AiRefusal(400, "input", error.message);
         throw error;

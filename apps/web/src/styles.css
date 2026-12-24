@@ -829,6 +829,9 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .chat-you { justify-self: end; max-width: 90%; background: var(--hover); border-radius: 8px; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-answer { display: grid; gap: 6px; }
 .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Beside words that may claim a change: as dark as they are, and set apart. */
+.chat-nothing { padding-left: 8px; border-left: 2px solid var(--accent); font-size: 14px; }
+.chat-nothing button.link { color: var(--accent); }
 .chat-cites { color: var(--muted); font-size: 12px; }
 .proposal { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; display: grid; gap: 6px; }
 .proposal h3 { margin: 0; font-size: 14px; }

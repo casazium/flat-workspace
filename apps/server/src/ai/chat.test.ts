@@ -1,4 +1,4 @@
-import { AiError, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, CHAT_SYSTEM_PROMPT, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { memberAccess } from "@workspace/sync/access";
@@ -778,5 +778,124 @@ describe("edge cases", () => {
     await spent(member.id, 5_000_000);
     expect(lines(await ask(member, "Hi"))).toEqual([{ type: "error", code: "day-cap", message: expect.stringContaining("midnight UTC") }]);
     expect(lines(await ask(owner, "Hi")).at(-1)).toEqual({ type: "done", stop: "end" });
+  });
+});
+
+/** What earlier answers proposed goes back to the model as the calls it made (decision 0138). */
+describe("earlier proposals", () => {
+  const renamed = (pageId: string, over: Record<string, unknown> = {}) => ({ tool: "rename_page", input: { pageId, title: "Bob's Page", was: "Bob" }, state: "applied", ...over });
+  const after = (who: Person, proposals: unknown, text = "Nothing has changed yet.") =>
+    ask(who, "", { messages: [{ role: "user", text: "Rename it" }, { role: "assistant", text, proposals }, { role: "user", text: "Now add a paragraph" }] });
+  const names = () => asked[0]!.turns.flatMap((t) => (t.role === "assistant" ? (t.calls ?? []).map((c) => c.name) : []));
+
+  describe("positive", () => {
+    it("come before the answer's words, with what became of them, under ids every model takes", async () => {
+      const pageId = await page(owner);
+      expect((await after(member, [renamed(pageId)])).statusCode).toBe(200);
+      expect(asked[0]!.turns).toEqual([
+        { role: "user", text: "Rename it" },
+        { role: "assistant", text: "", calls: [{ id: "e00010000", name: "rename_page", input: { pageId, title: "Bob's Page" } }] },
+        { role: "tool", results: [{ callId: "e00010000", content: expect.stringContaining("the change was made"), error: false }] },
+        { role: "assistant", text: "Nothing has changed yet." },
+        { role: "user", text: "Now add a paragraph" },
+      ]);
+      expect(CHAT_SYSTEM_PROMPT).toContain("words in your answer never reach the page");
+    });
+
+    it("an answer that only proposed is given words, so no person's turn follows a result", async () => {
+      const pageId = await page(owner);
+      await after(member, [renamed(pageId, { state: "open" })], "");
+      expect(asked[0]!.turns.slice(2)).toEqual([{ role: "tool", results: [expect.objectContaining({ content: expect.stringContaining("nothing has changed") })] }, { role: "assistant", text: "Proposed." }, { role: "user", text: "Now add a paragraph" }]);
+    });
+  });
+
+  describe("negative", () => {
+    it("leave out pages the person can't be shown through chat now: trashed, another's Private, their own not allowed", async () => {
+      expect((await owner.call("POST", "/api/ai/key", { mode: "anthropic-key", key: "sk-ant-own-9012", model: "claude-opus-5-5" })).statusCode).toBe(200);
+      const mine = await page(member, "Mine", { private: true });
+      const others = await page(owner, "Theirs", { private: true });
+      const trashed = await page(owner);
+      await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [trashed]);
+      const under = { tool: "create_page", input: { parentId: mine, title: "T", markdown: "secret" }, state: "open" };
+      const priv = { tool: "create_page", input: { parentId: null, title: "T", markdown: "secret", private: true }, state: "open" };
+      expect((await after(member, [renamed(mine), renamed(others), renamed(trashed), under, priv, renamed("p_nowhere"), renamed(7 as never)])).statusCode).toBe(200);
+      expect(names()).toEqual([]);
+      expect(JSON.stringify(asked[0]!.turns)).not.toContain("secret");
+      asked.length = 0;
+      await pool.query("INSERT INTO app.ai_person_setting (user_id, workspace_id, private_allowed) VALUES ($1, $2, true)", [member.id, WS]);
+      await after(member, [renamed(mine), renamed(others), under, priv]);
+      expect(names()).toEqual(["rename_page", "create_page", "create_page"]);
+    });
+
+    it("refuses one of another shape, more than an answer may have, and a conversation they make too long", async () => {
+      const ok = { tool: "rename_page", input: {}, state: "applied" };
+      for (const bad of [[{ ...ok, tool: "trash_page" }], [{ ...ok, state: "replaced" }], [{ ...ok, input: "x" }], [{ ...ok, extra: 1 }], Array(MAX_EARLIER + 1).fill(ok), "x"]) expect((await after(member, bad)).statusCode).toBe(400);
+      expect((await after(member, [{ ...ok, input: { title: "x".repeat(200_000) } }])).statusCode).toBe(400);
+      expect(asked).toHaveLength(0);
+    });
+  });
+
+  describe("edge cases", () => {
+    it("count toward what a round is reserved", async () => {
+      const pageId = await page(owner);
+      const held = async (proposals: unknown[]) => {
+        await pool.query("DELETE FROM app.ai_usage");
+        await after(member, proposals);
+        return Number((await pool.query("SELECT reserved_micros AS n FROM app.ai_usage")).rows[0].n);
+      };
+      expect(await held([renamed(pageId)])).toBeGreaterThan(await held([]));
+    });
+
+    it("an answer with no words whose proposals are left out keeps its place, so its question isn't asked again", async () => {
+      await after(member, [renamed("p_nowhere")], " ");
+      expect(asked[0]!.turns).toEqual([{ role: "user", text: "Rename it" }, { role: "assistant", text: expect.stringContaining("can't be shown now") }, { role: "user", text: "Now add a paragraph" }]);
+      const odd = { tool: "edit_page" as const, input: { place: "nowhere" }, state: "open" as const };
+      expect(historyOf([{ role: "user", text: "a" }, { role: "assistant", text: "", proposals: [odd] }, { role: "user", text: "b" }], null)).toHaveLength(3);
+    });
+
+    it("a page it made that is in the trash now, and a row and its database, are looked up too", async () => {
+      const [gone, kept] = [await page(owner), await page(owner)];
+      const { dbId } = await database();
+      const made = (id: string) => ({ tool: "create_page", input: { parentId: null, title: "T", markdown: "x" }, state: "applied", made: id });
+      const row = { tool: "create_row", input: { databaseId: dbId, title: "R", cells: {} }, state: "open" };
+      await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [gone]);
+      await after(member, [made(gone), made(kept), row, { tool: "update_row", input: { rowId: gone, cells: {} }, state: "open" }]);
+      expect(names()).toEqual(["create_page", "create_row"]);
+      asked.length = 0;
+      await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [dbId]);
+      await after(member, [row]);
+      expect(names()).toEqual([]);
+    });
+
+    it("what became of them stays when a long result is left out", () => {
+      const turns: Turn[] = [{ role: "tool", results: [{ callId: "e", content: "They applied it.", error: false }] }, { role: "tool", results: [{ callId: "c", content: "x".repeat(5_000), error: false }] }];
+      const cut = fit("", turns, JSON.stringify(CHAT_TOOLS).length + 500);
+      expect(cut[0]).toEqual(turns[0]);
+      expect(JSON.stringify(cut[1])).toContain("Left out");
+    });
+
+    it("a conversation at the length limit is taken, one character more isn't, and one nested without end is refused", async () => {
+      const proposals = [{ tool: "rename_page", input: {}, state: "open" }];
+      const fixed = "Rename itNow add a paragraph".length + JSON.stringify(proposals).length;
+      const filler = (n: number) => ("x".repeat(n).match(/x{1,40000}/g) ?? []).map((text) => ({ role: "user", text }));
+      const long = (n: number) => ask(member, "", { messages: [...filler(n), { role: "user", text: "Rename it" }, { role: "assistant", text: "", proposals }, { role: "user", text: "Now add a paragraph" }] });
+      expect((await long(200_000 - fixed)).statusCode).toBe(200);
+      expect((await long(200_001 - fixed)).statusCode).toBe(400);
+      const deep = `${"[".repeat(300_000)}${"]".repeat(300_000)}`;
+      const body = JSON.stringify({ chatId: chatId(), pageId: null, messages: [{ role: "assistant", text: "a", proposals: [{ ...proposals[0], input: { deep: "DEEP" } }] }, { role: "user", text: "b" }] }).replace('"DEEP"', deep);
+      const res = await app.inject({ method: "POST", url: "/api/ai/chat", headers: { cookie: member.cookie(), "x-workspace-id": WS, origin: ORIGIN, "content-type": "application/json" }, payload: body });
+      expect(res.statusCode).toBe(400);
+    });
+
+    it("are ignored on the person's own words, and only the latest go when there are many", async () => {
+      const pageId = await page(owner);
+      const many = (from: number, n: number) => Array.from({ length: n }, (_, i) => renamed(pageId, { input: { pageId, title: `t${from + i}` } }));
+      await ask(member, "", { messages: [{ role: "user", text: "a", proposals: many(90, 1) }] });
+      expect(names()).toEqual([]);
+      asked.length = 0;
+      await ask(member, "", { messages: [{ role: "user", text: "a" }, { role: "assistant", text: "b", proposals: many(0, 15) }, { role: "user", text: "c" }, { role: "assistant", text: "d", proposals: many(15, 15) }, { role: "user", text: "e" }] });
+      const titles = asked[0]!.turns.flatMap((t) => (t.role === "assistant" ? (t.calls ?? []).map((c) => (c.input as { title: string }).title) : []));
+      expect(titles).toEqual(Array.from({ length: MAX_EARLIER }, (_, i) => `t${10 + i}`));
+    });
   });
 });

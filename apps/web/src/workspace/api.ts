@@ -1,3 +1,4 @@
+import type { EarlierProposal } from "@workspace/ai/earlier";
 import { mayBeFor } from "../rows/token.ts";
 
 /**
@@ -186,8 +187,8 @@ export type InlineLine =
   | { type: "done"; stop: "end" | "limit" | "refusal" }
   | { type: "error"; code: string; message: string; retryAfterS?: number };
 
-/** One message of a chat, as the server takes the conversation back: words only (M6 PR 2c). */
-export type ChatMessage = { role: "user" | "assistant"; text: string };
+/** One message of a chat, as the server takes the conversation back: its words, and what an answer proposed (decision 0138). */
+export type ChatMessage = { role: "user" | "assistant"; text: string; proposals?: EarlierProposal[] };
 export type ChatRequest = { chatId: string; pageId: string | null; messages: ChatMessage[] };
 /** A change chat proposes: the input Apply takes, and what it would do. */
 export type ChatProposal = { id: string; tool: "edit_page" | "create_page" | "rename_page" | "create_row" | "update_row"; input: Record<string, unknown>; preview: ProposalPreview };

@@ -4,7 +4,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./prompts": "./src/prompts.ts"
+    "./prompts": "./src/prompts.ts",
+    "./earlier": "./src/earlier.ts"
   },
   "scripts": {
     "test": "vitest run --coverage",
