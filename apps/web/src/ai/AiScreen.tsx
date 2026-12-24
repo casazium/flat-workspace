@@ -13,6 +13,9 @@ export type AiScreenProps = {
   save: (change: AiSettingsChange) => Promise<AiSettings>;
   check: (own: AiOwn) => Promise<string[]>;
   saveKey: (own: AiOwn & { model: string }) => Promise<AiSettings>;
+  /** The models the saved key or endpoint offers. */
+  models: () => Promise<string[]>;
+  saveModel: (model: string) => Promise<AiSettings>;
   forgetKey: () => Promise<AiSettings>;
   csv: (month?: string) => Promise<string>;
   /** Saves a file the person asked for. */
@@ -54,13 +57,15 @@ const saveFile = (name: string, text: string) => {
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
 };
 
-export function AiScreen({ workspaceName, settings, save, check, saveKey, forgetKey, csv, download = saveFile, changed }: AiScreenProps) {
+export function AiScreen({ workspaceName, settings, save, check, saveKey, models, saveModel, forgetKey, csv, download = saveFile, changed }: AiScreenProps) {
   const [now, setNow] = useState<AiSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   // A key or endpoint being set up: the mode chosen, what was typed, and the models a check found.
   const [own, setOwn] = useState<{ mode: Exclude<AiMode, "managed">; key: string; endpointUrl: string; models: string[] | null; model: string } | null>(null);
+  /** Another model being chosen for the key or endpoint in use, from those it offers. */
+  const [picking, setPicking] = useState<{ models: string[]; model: string } | null>(null);
   const [caps, setCaps] = useState({ monthly: "", person: "" });
   const [forgetting, setForgetting] = useState(false);
 
@@ -108,6 +113,7 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
   const choose = (mode: AiMode) => {
     setProblem(null);
     setDone(null);
+    setPicking(null);
     if (mode === "managed") {
       if (now.mode !== "managed") setForgetting(true);
       setOwn(null);
@@ -136,6 +142,11 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
       "Saved. Requests go there from now on.",
     );
   };
+  const pickModel = () =>
+    void act("Looking up the models", async () => {
+      const offered = await models();
+      setPicking({ models: offered, model: offered.includes(now.model) ? now.model : (offered[0] ?? "") });
+    });
   const saveCaps = (e: FormEvent) => {
     e.preventDefault();
     const monthly = microsOf(caps.monthly);
@@ -202,7 +213,11 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
           ) : (
             <>Using the workspace's key ending in {now.keyHint}.</>
           )}{" "}
-          Members' Private pages are left out unless each one's owner allows it, since whoever holds the key could read what's sent.
+          Members' Private pages are left out unless each one's owner allows it, since whoever holds the key could read what's sent.{" "}
+          {/* The option in use is already checked, so choosing it again opens nothing. */}
+          <button type="button" className="link" disabled={busy} onClick={() => choose(now.mode)}>
+            {now.mode === "endpoint" ? "Change the address or key" : "Change the key"}
+          </button>
         </p>
       ) : null}
       {forgetting ? (
@@ -279,7 +294,48 @@ export function AiScreen({ workspaceName, settings, save, check, saveKey, forget
           </select>
         </label>
       ) : null}
-      {!claude && own === null ? <p className="hint">Model: {now.model}. To use another, set the key or service up again.</p> : null}
+      {!claude && own === null && !forgetting && picking === null ? (
+        <p>
+          Model: {now.model}{" "}
+          <button type="button" className="link" disabled={busy} onClick={pickModel}>
+            Change model
+          </button>
+        </p>
+      ) : null}
+      {picking === null ? null : picking.models.length === 0 ? (
+        <p className="problem" role="alert">
+          It offers no model to use.{" "}
+          <button type="button" className="link" onClick={() => setPicking(null)}>
+            Close
+          </button>
+        </p>
+      ) : (
+        <form
+          className="ai-pick"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void act("Choosing the model", async () => (shown(await saveModel(picking.model)), setPicking(null)), "Model saved.");
+          }}
+        >
+          <label>
+            Model
+            {/* The button that opened this is gone: the keyboard goes on from here. */}
+            <select autoFocus value={picking.model} disabled={busy} onChange={(e) => setPicking({ ...picking, model: e.target.value })}>
+              {picking.models.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button type="submit" className="primary" disabled={busy}>
+            Save
+          </button>
+          <button type="button" className="link" disabled={busy} onClick={() => setPicking(null)}>
+            Cancel
+          </button>
+        </form>
+      )}
 
       <h2>Limits</h2>
       <form className="ai-caps" onSubmit={saveCaps}>

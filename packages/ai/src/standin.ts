@@ -159,5 +159,5 @@ export function standinProvider(): Provider {
     const parts = chunks(answer, 4).map((text): Step => ({ text, delayMs }));
     if (selection.includes("[[fail]]")) return [parts[0] ?? { text: "" }, { error: new AiError("unavailable", "the stand-in broke off"), delayMs }];
     return [...parts, { stop: "end", usage: selection.includes("[[nousage]]") ? null : usage(answer) }];
-  });
+  }, ["stand-in", "stand-in-2"]);
 }
