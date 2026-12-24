@@ -25,6 +25,8 @@
     "vite.import.ts",
     "playwright.parity.config.ts",
     "check",
-    "playwright.check.config.ts"
+    "playwright.check.config.ts",
+    "site",
+    "playwright.site.config.ts"
   ]
 }
