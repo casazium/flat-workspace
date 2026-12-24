@@ -31,6 +31,7 @@ The copy of the app real teams work in ([decision 0137](../docs/decisions/0137-p
 | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET` | Empty while the beta has no fees: billing is then off |
 | `BACKUP_REPO`, `BACKUP_PASSPHRASE`, `BACKUP_S3_*` | **A bucket, keys and passphrase of its own.** With staging's, the two would write into each other's backups. Run `bucket-check.sh` on it first ([backup.md](backup.md)) |
 | `BACKUP_ALERT_EMAIL` | Set it: when it is empty, nobody is told that backups fail |
+| `MAIL_LIMIT`, `MAIL_LIMIT_RESETS_ON`, `MAIL_HOLD_NOTIFICATIONS`, `MAIL_ALERT_EMAIL` | Production's share of what the email provider allows, and the address you sign in with ([sign-in.md](sign-in.md#email-limits-and-refused-codes)) |
 | `SECURITY_CONTACT`, `CONTACT_EMAIL` | The addresses people should write to |
 
 Keep `AI_KEY_KEY`, `SLACK_TOKEN_KEY` and `BACKUP_PASSPHRASE` in a password manager. Without them, the keys, tokens and backups they lock can't be read again.

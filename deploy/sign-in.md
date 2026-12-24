@@ -49,6 +49,25 @@ People are emailed about mentions, replies and comments they haven't read after 
 
 Changing `AUTH_SECRET` breaks the unsubscribe links in emails already sent.
 
+## Email limits and refused codes
+
+Providers stop sending, or charge more, past a number of emails. A sign-in code the provider refuses is told to nobody who asked for it: the screen says one is on its way for every address. So the server counts what it sends ([decision 0139](../docs/decisions/0139-email-limit.md)).
+
+| Setting | What it does |
+| --- | --- |
+| `MAIL_LIMIT` | This server's limit, such as `100/month` or `100/day`. Empty: no limit |
+| `MAIL_LIMIT_RESETS_ON` | For a monthly limit: the day of the month the provider's count starts again, such as `15`. Set it if you can find it in the provider's billing page |
+| `MAIL_HOLD_NOTIFICATIONS` | `on` when empty: at 80% of the limit, notification emails wait and sign-in codes still go. Set `off` on a plan that charges for extra emails instead of stopping |
+| `MAIL_ALERT_EMAIL` | Who is told. Use an address you sign in with, and they are told in the app too. Empty: `BACKUP_ALERT_EMAIL` |
+
+- **Told at 70% of the limit,** when notifications start to wait, and when it is reached: once each in a day or month of the limit, then weekly while it lasts. A refused code is told of within 5 minutes, at most once a day by email.
+- **Share one provider account's limit out.** Postmark counts all its servers together, so give each environment a part: `40/month` for staging and `60/month` for production, say.
+- **The count starts when this is deployed,** so it doesn't know of emails sent before, nor of any sent outside the app. Compare it with the provider's own count now and then.
+- **Without `MAIL_LIMIT_RESETS_ON`, a month is the last 32 days.** That warns early rather than late, but it doesn't know when the provider starts again. **Notification emails that wait can then stay held for weeks after the provider would take them.** Setting the day avoids that; so does raising `MAIL_LIMIT` or turning the hold off.
+- **A notification that waits a day isn't emailed at all.** It stays in the person's inbox in the app.
+
+If a code is refused, look at the provider's activity page. The usual reasons are the limit, an account not yet approved, and a changed token.
+
 ## Slack
 
 An owner or admin can connect their workspace to a Slack team, and people then get a direct message about what they haven't read after 10 minutes (decision 0069). It needs a Slack app of ours, one for each environment. Without it, nobody is offered Slack.

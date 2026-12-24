@@ -19,6 +19,7 @@ import { ExportRunner } from "./exports/runner.ts";
 import { RawFiles } from "./imports/raw.ts";
 import { ImportRunner, sweepImports } from "./imports/runner.ts";
 import { fileTransport, postmarkTransport } from "./mail.ts";
+import { counted, mailStatus, watchMail } from "./mail-limit.ts";
 import { startDelivery } from "./notification-delivery.ts";
 import { startIndexer } from "./search/indexer.ts";
 import { startNotificationMail } from "./notification-mail.ts";
@@ -42,10 +43,16 @@ runMode(process.env); // NODE_ENV must say the mode, or the service would run wi
 const config = readConfig(process.env);
 const pool = newPool(config.databaseUrl);
 if (config.migrate) await migrate(pool);
-const mail = config.mail.kind === "postmark" ? postmarkTransport(config.mail) : config.mail.kind === "file" ? fileTransport(config.mail.path) : null;
+const transport = config.mail.kind === "postmark" ? postmarkTransport(config.mail) : config.mail.kind === "file" ? fileTransport(config.mail.path) : null;
+// Every email is counted by what it is for (decision 0139): sign-in codes, notifications, and the rest.
+const mail = transport === null ? null : counted(transport, "code", pool);
+const otherMail = transport === null ? null : counted(transport, "other", pool);
 if (config.mail.kind === "file") console.log(`server: sign-in codes are written to ${config.mail.path}`);
 // Email about unread notifications (M5 PR 3): through a Postmark stream of its own, so it can't hold up sign-in codes.
-const notificationMail = config.mail.kind === "postmark" ? (config.notificationStream === null ? null : postmarkTransport({ ...config.mail, stream: config.notificationStream })) : mail;
+const notificationTransport = config.mail.kind === "postmark" ? (config.notificationStream === null ? null : postmarkTransport({ ...config.mail, stream: config.notificationStream })) : transport;
+const notificationMail = notificationTransport === null ? null : counted(notificationTransport, "notification", pool);
+// Email to owners about their plan is sent once and never tried again, so it isn't held back near the limit.
+const planMail = notificationTransport === null ? null : counted(notificationTransport, "other", pool);
 if (config.mail.kind === "postmark" && notificationMail === null) console.log("server: email about unread notifications is off (no POSTMARK_NOTIFICATION_STREAM)");
 // Slack (M5 PR 5): direct messages about the same, to workspaces whose owners or admins connected it.
 const slack = config.slack === null ? null : { api: slackApi(config.slack), key: config.slack.tokenKey };
@@ -107,7 +114,7 @@ const billing =
         stripe,
         publicUrl: config.publicUrl,
         freeStorageBytes: config.storageQuotaBytes,
-        ...(alertTo === null || mail === null ? {} : { alert: (subject: string, text: string) => mail.send({ to: alertTo, subject: `Billing: ${subject}`, text }) }),
+        ...(alertTo === null || otherMail === null ? {} : { alert: (subject: string, text: string) => otherMail.send({ to: alertTo, subject: `Billing: ${subject}`, text }) }),
       });
 if (stripe === null) console.log("server: billing is off (no STRIPE_SECRET_KEY)");
 else if (config.stripe!.url !== "https://api.stripe.com") console.warn(`server: Stripe calls go to the stand-in at ${config.stripe!.url}, for tests`);
@@ -120,12 +127,19 @@ const backupWatch =
         pool,
         walLimitBytes: config.backups.walLimitBytes,
         send: async (subject, text) => {
-          if (mail === null) return console.error(`server: backups: ${subject} (no mail to tell ${alertEmail} by)\n${text}`);
-          await mail.send({ to: alertEmail, subject: `Backups: ${subject}`, text });
+          if (otherMail === null) return console.error(`server: backups: ${subject} (no mail to tell ${alertEmail} by)\n${text}`);
+          await otherMail.send({ to: alertEmail, subject: `Backups: ${subject}`, text });
         },
       });
 if (backupWatch === null) console.log("server: backups aren't watched (no BACKUP_ALERT_EMAIL)");
 backupWatch?.start();
+// Email's own limit, and codes the provider refuses (decision 0139).
+const mailAlertTo = config.mailAlertEmail;
+const mailWatch =
+  mailAlertTo === null || otherMail === null ? null : watchMail({ pool, limit: config.mailLimit, send: (subject, text) => otherMail.send({ to: mailAlertTo, subject: `Email: ${subject}`, text }) });
+if (mailWatch === null) console.log("server: nobody is told when email runs out or a sign-in code is refused (no MAIL_ALERT_EMAIL, or sign-in mail is off)");
+if (config.mailLimit === null) console.log("server: emails are counted without a limit (no MAIL_LIMIT)");
+mailWatch?.start();
 const app = buildApp({
   pool,
   tokenSecret: config.tokenSecret,
@@ -136,6 +150,7 @@ const app = buildApp({
   authSecret: config.authSecret,
   ipHeader: config.ipHeader,
   mail,
+  mailWatch: mailWatch === null || mailAlertTo === null ? null : { email: mailAlertTo, status: () => mailStatus(pool, config.mailLimit) },
   google: config.google,
   storageHealth: () => storageJobs?.latest() ?? null,
   onRowsWritten: (rows) => storageJobs?.rowsWritten(rows),
@@ -159,7 +174,7 @@ exportRunner.start();
 const telling = { pool, publicUrl: config.publicUrl, log: (message: string) => console.error(`server: ${message}`) };
 const tellEveryMs = config.notificationMailEveryS * 1000;
 const notifiers = [
-  ...(notificationMail === null ? [] : [startNotificationMail({ ...telling, mail: notificationMail, secret: config.authSecret }, tellEveryMs)]),
+  ...(notificationMail === null ? [] : [startNotificationMail({ ...telling, mail: notificationMail, secret: config.authSecret, limit: config.mailLimit }, tellEveryMs)]),
   ...(slack === null ? [] : [startDelivery(telling, slackChannel({ pool, ...slack }), tellEveryMs)]),
 ];
 // Search's index (M1b PR 2): pages read as they change, and caught up after an update.
@@ -209,7 +224,7 @@ const prune = () =>
         (n) => n > 0 && console.log(`server: ${n} comped plans ended`),
         (error: unknown) => console.error("server: ending comped plans failed", error),
       )
-      .then(() => planNotices(pool, { freeStorageBytes: config.storageQuotaBytes, mail: notificationMail, publicUrl: config.publicUrl }))
+      .then(() => planNotices(pool, { freeStorageBytes: config.storageQuotaBytes, mail: planMail, publicUrl: config.publicUrl }))
       .then(
         (n) => n.told + n.cleared + n.failed > 0 && console.log(`server: plan notices: ${n.told} sent (${n.mailed} emails), ${n.cleared} cleared, ${n.failed} workspaces failed`),
         (error: unknown) => console.error("server: plan notices failed", error),
@@ -291,7 +306,7 @@ const shutdown = async (signal: string) => {
   malware.stop();
   // A rescan running stops after the file it is checking, and lets its database connection go.
   await stopRescan();
-  await backupWatch?.stop();
+  await Promise.all([backupWatch?.stop(), mailWatch?.stop()]);
   await Promise.all([runner.stop(), exportRunner.stop()]);
   await Promise.all([...notifiers.map((n) => n.stop()), indexer.stop()]);
   await app.close();

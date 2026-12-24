@@ -117,6 +117,10 @@ services:
       # Who is emailed when a backup is missed or archiving fails, and the write-ahead log's size to warn at, in GB (8 when
       # empty) (M7 PR 5; deploy/backup.md). Empty: nobody is told.
       BACKUP_ALERT_EMAIL: ${BACKUP_ALERT_EMAIL:-}
+      MAIL_LIMIT: ${MAIL_LIMIT:-}
+      MAIL_LIMIT_RESETS_ON: ${MAIL_LIMIT_RESETS_ON:-}
+      MAIL_HOLD_NOTIFICATIONS: ${MAIL_HOLD_NOTIFICATIONS:-}
+      MAIL_ALERT_EMAIL: ${MAIL_ALERT_EMAIL:-}
       BACKUP_MODE: ${BACKUP_MODE:-on}
       BACKUP_WAL_ALERT_GB: ${BACKUP_WAL_ALERT_GB:-}
       # PowerSync's storage, measured on /api/health and defragmented nightly (decision 0025).

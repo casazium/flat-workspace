@@ -535,6 +535,12 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .formula-conflict-notice { margin: 0 0 8px; font-size: 14px; }
 .notice { padding: 6px 10px; border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, transparent); font-size: 14px; }
 
+/* How email is going, for whoever runs the server (decision 0139). */
+.mail-status:focus { outline: none; }
+.mail-notice { display: flex; flex-wrap: wrap; align-items: start; gap: 8px 16px; margin: 0 0 16px; background: color-mix(in srgb, var(--warn) 12%, transparent); }
+.mail-notice > div { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.mail-notice p { margin: 0 0 4px; }
+
 /* The import check (docs/design/import-check.md, section 5). No inline styles: its policy allows only our stylesheet. */
 .drop-zone { border: 2px dashed var(--line); border-radius: 12px; padding: 32px 24px; margin: 24px 0; text-align: center; }
 .drop-zone.over { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }

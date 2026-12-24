@@ -44,6 +44,8 @@ describe("positive", () => {
       powersyncStorageUrl: null,
       compactRequestFile: null,
       backups: { alertEmail: null, walLimitBytes: 8 * 1024 ** 3, restoreOnly: false },
+      mailLimit: null,
+      mailAlertEmail: null,
       securityContact: null,
       attachmentsDir: DEFAULT_ATTACHMENTS_DIR,
       storageQuotaBytes: DEFAULT_STORAGE_GB * 1024 ** 3,
@@ -464,5 +466,44 @@ describe("edge cases, malware scanning (M7 PR 6c)", () => {
     expect(readConfig({ ...prod, CLAMD_ADDRESS: "c:65535" }).clamd).toEqual({ host: "c", port: 65535 });
     expect(readConfig({ ...prod, MALWARE_SCAN: "" }).clamd).toEqual({ host: "clamav", port: 3310 });
     expect(() => readConfig({ ...prod, CLAMD_ADDRESS: undefined, MALWARE_SCAN: "" })).toThrow("CLAMD_ADDRESS is required");
+  });
+});
+
+describe("the email limit (decision 0139)", () => {
+  describe("positive", () => {
+    it("is a number a month or a day, holding notifications back unless told not to", () => {
+      expect(readConfig({ MAIL_LIMIT: "100/month" }).mailLimit).toEqual({ count: 100, per: "month", resetsOn: null, hold: true });
+      expect(readConfig({ MAIL_LIMIT: "3000/day", MAIL_HOLD_NOTIFICATIONS: "OFF" }).mailLimit).toEqual({ count: 3000, per: "day", resetsOn: null, hold: false });
+    });
+
+    it("starts a month on the provider's day when it's given", () => {
+      for (const day of [1, 9, 10, 31]) expect(readConfig({ MAIL_LIMIT: "100/month", MAIL_LIMIT_RESETS_ON: String(day) }).mailLimit?.resetsOn).toBe(day);
+    });
+
+    it("tells its own address, or else the one told about backups", () => {
+      expect(readConfig({ MAIL_ALERT_EMAIL: "me@example.test", BACKUP_ALERT_EMAIL: "ops@example.test" }).mailAlertEmail).toBe("me@example.test");
+      expect(readConfig({ MAIL_ALERT_EMAIL: "", BACKUP_ALERT_EMAIL: "ops@example.test" }).mailAlertEmail).toBe("ops@example.test");
+    });
+  });
+
+  describe("negative", () => {
+    it("refuses anything else, naming the setting", () => {
+      for (const bad of ["100", "100/week", "9/month", "0/day", "-10/day", "1e3/day", "100 / month", "010/day", "1000000000/month"]) expect(() => readConfig({ MAIL_LIMIT: bad }), bad).toThrow(/MAIL_LIMIT must be/);
+      for (const bad of ["0", "32", "05", "1.5", "first"]) expect(() => readConfig({ MAIL_LIMIT: "100/month", MAIL_LIMIT_RESETS_ON: bad }), bad).toThrow(/MAIL_LIMIT_RESETS_ON must be a day/);
+      expect(() => readConfig({ MAIL_LIMIT: "100/day", MAIL_LIMIT_RESETS_ON: "5" })).toThrow(/is for a limit a month/);
+      expect(() => readConfig({ MAIL_HOLD_NOTIFICATIONS: "maybe" })).toThrow(/MAIL_HOLD_NOTIFICATIONS must be on or off/);
+      expect(() => readConfig({ MAIL_ALERT_EMAIL: "me" })).toThrow("MAIL_ALERT_EMAIL must be an email address");
+    });
+  });
+
+  describe("edge cases", () => {
+    it("is no limit and nobody told when the settings are empty, as the compose files pass them", () => {
+      expect(readConfig({ MAIL_LIMIT: "", MAIL_LIMIT_RESETS_ON: "", MAIL_HOLD_NOTIFICATIONS: "", MAIL_ALERT_EMAIL: "", BACKUP_ALERT_EMAIL: "" })).toMatchObject({ mailLimit: null, mailAlertEmail: null });
+    });
+
+    it("takes the smallest and the largest", () => {
+      expect(readConfig({ MAIL_LIMIT: "10/day" }).mailLimit?.count).toBe(10);
+      expect(readConfig({ MAIL_LIMIT: "999999999/month" }).mailLimit?.count).toBe(999_999_999);
+    });
   });
 });

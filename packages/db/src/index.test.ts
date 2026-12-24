@@ -99,7 +99,7 @@ describe("positive", () => {
     ]);
     expect(await tables("auth")).toEqual(["account", "rate_limit", "session", "user", "verification"]);
     expect((await db.pool.query("SELECT id FROM meta.migration ORDER BY id")).rows.map((r) => r.id)).toEqual(ran);
-    expect(await tables("meta")).toEqual(["backup_run", "migration", "restore_notice", "terms_acceptance"]);
+    expect(await tables("meta")).toEqual(["backup_run", "mail_alert", "mail_count", "migration", "restore_notice", "terms_acceptance"]);
   });
 
   it("then has nothing left to apply", async () => {
