@@ -20,6 +20,7 @@ import { PlanScreen } from "./PlanScreen.tsx";
 import { DeleteAccount, DeleteWorkspace } from "./Deletion.tsx";
 import { Sessions } from "./Sessions.tsx";
 import { ChatPanel } from "../ai/ChatPanel.tsx";
+import { Dots } from "../ai/Working.tsx";
 import { InlineAssist } from "../ai/InlineAssist.tsx";
 import { MailNotice } from "./MailNotice.tsx";
 import { Members } from "./Members.tsx";
@@ -995,6 +996,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [chatOpen, setChatOpen] = useState(false);
   /** Once opened, the panel stays, hidden when closed, so its conversation lasts as long as the tab. */
   const [chatKept, setChatKept] = useState(false);
+  /** Whether chat is writing an answer, for the Chat button, or a phone's button to the page list, to show while the panel is closed. */
+  const [chatWorking, setChatWorking] = useState(false);
+  const chatAway = chatWorking && !chatOpen;
   useEffect(() => {
     if (chatOpen) setChatKept(true);
   }, [chatOpen]);
@@ -1517,6 +1521,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           >
             <Icon name="chat" />
             <span className="words">Chat</span>
+            {chatAway ? (
+              <>
+                <Dots />
+                <span className="visually-hidden"> (working on an answer)</span>
+              </>
+            ) : null}
           </button>
         )}
         <Favorites
@@ -1639,13 +1649,14 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
               className="drawer-button"
               aria-controls="page-list"
               aria-expanded={drawerOpen}
-              aria-label={["Pages", ...drawerNews].join(", ")}
+              aria-label={["Pages", ...drawerNews, ...(chatAway ? ["chat is working on an answer"] : [])].join(", ")}
               onClick={() => setDrawer(true)}
             >
               <span className="menu-icon" aria-hidden="true">
                 <Icon name="menu" />{drawerNews.length === 0 ? null : <span className="news" />}
               </span>{" "}
               Pages
+              {chatAway ? <Dots /> : null}
             </button>
           </div>
         ) : null}
@@ -2014,6 +2025,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           }}
           onClose={closeChat}
           onStale={askAiStatus}
+          onWorking={setChatWorking}
         />
       ) : null}
     </div>,
