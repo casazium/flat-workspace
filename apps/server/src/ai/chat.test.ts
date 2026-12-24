@@ -1250,11 +1250,11 @@ describe("edge cases: pages asked for their text", () => {
     script = [
       use(call("create_page", { title: "Mine", markdown: "", private: true })),
       use(call("create_page", { title: "Mine", markdown: "Secret", private: true, parentId })),
-      use(call("create_page", { title: "Other", markdown: "Else" })),
-      say("No."),
+      use(call("create_page", { title: "Other", markdown: "Else" }), call("create_page", { title: "Mine", markdown: "Secret", private: true })),
+      say("Proposed."),
     ];
-    expect(cardsOf(await ask(member, "a private page"))).toEqual([]);
-    expect(resultsSent().at(-1)!.content).toBe(PRIVATE_ONLY);
+    expect(cardsOf(await ask(member, "a private page")).map((c) => c.preview["title"])).toEqual(["Mine"]);
+    expect(resultsSent().some((r) => r.content === PRIVATE_ONLY)).toBe(true);
   });
 
   it("doesn't tell the model of an earlier card whose text came from a page it can't see now", async () => {

@@ -869,6 +869,6 @@ describe("edge cases: a heading made the title", () => {
     expect(both("# **LLMs**\n\nWords")).toEqual(["", "# **LLMs**\n\nWords", "# **LLMs**\n\nWords"]);
     // As the server shows it and as the model wrote it may differ: a heading that isn't the title is kept.
     const other = adds();
-    expect(asNewPage({ ...other, input: { ...other.input, markdown: "What LLMs are\n===\n\nWords" } })!.input["markdown"]).toBe("What LLMs are\n===\n\nWords");
+    expect(asNewPage({ ...other, input: { ...other.input, markdown: "## What *LLMs* are\n\nWords" } })!.input["markdown"]).toBe("## What *LLMs* are\n\nWords");
   });
 });
