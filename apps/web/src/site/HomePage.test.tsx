@@ -60,7 +60,21 @@ describe("positive, who makes it", () => {
   });
 });
 
+describe("positive, whose AI it is", () => {
+  it("says the pages stay in Decklepad, and the two ways to bring an AI", () => {
+    show();
+    const section = screen.getByRole("heading", { level: 2, name: "Your knowledge stays put. Bring your own AI." }).closest("section")!;
+    expect(section.textContent).toContain("Connect any AI tool that supports MCP, or run the built-in chat on your own key or model.");
+  });
+});
+
 describe("negative", () => {
+  it("doesn't promise any AI: a tool needs MCP, and names no other product", () => {
+    const { container } = show();
+    expect(container.textContent).not.toMatch(/any AI(?! tool that supports MCP)|any model|every AI/i);
+    expect(container.textContent).not.toMatch(/Claude|ChatGPT|OpenAI|Anthropic|Cursor|Ollama/i);
+  });
+
   it("links to nothing but itself, the app, our address and who makes it", () => {
     show();
     for (const link of screen.getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^(\/(#try|check\/|licenses\.txt|[a-z]*)$|#main$|mailto:support@decklepad\.com\?|https:\/\/casazium\.com\/$|https:\/\/app\.example\.com\/)/);
