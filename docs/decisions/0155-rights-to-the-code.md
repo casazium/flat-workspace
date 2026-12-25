@@ -12,11 +12,11 @@ The owner decided on 2026-12-25 to keep it public for now, and asked for whateve
 
 ## Decision
 
-1. **`LICENSE` reserves all rights** and says what is allowed: reading the code, reviewing its security, and what GitHub's terms let anyone do with a public repository. Reviewing is named because our security page invites customers to do it.
+1. **`LICENSE` reserves all rights** and says what is allowed: reading the code, reviewing its security, and what GitHub's terms let anyone do with a public repository. Reviewing is named because our security page invites customers to do it. It covers the code only: the terms still forbid probing the service without permission. Running the code isn't allowed either, even for a review; whoever needs that can ask.
 2. **The owner is named as Bob Casazza, doing business as Casazium.** Casazium is a trade name, which can't own anything itself.
-3. **Other people's work keeps its own license.** The file names the font and the Unicode tables kept in the repository.
+3. **Other people's work keeps its own license.** The file names the font, and the tables and test data made from Unicode's, that are kept in the repository.
 4. **No code from outside.** `CONTRIBUTING.md` says so and points to the addresses for faults and security problems. Taking a contribution would need a written agreement first.
-5. **Every package says `UNLICENSED`,** npm's word for "no permission is given". It isn't the Unlicense, an open license on our allowed list for dependencies.
+5. **Every package says `UNLICENSED`,** npm's word for a package others get no right to use; `LICENSE` has the exact terms. It isn't the Unlicense, an open license on our allowed list for dependencies.
 
 ## Not chosen
 
@@ -25,12 +25,14 @@ The owner decided on 2026-12-25 to keep it public for now, and asked for whateve
 
 ## Limits
 
+- **GitHub's terms give some rights we can't withhold here.** Its users may view and fork a public repository, and GitHub may use the content, including to train AI. Making the repository private later doesn't undo forks or copies already made.
+- **The copyright isn't registered.** In the US, a work made there has to be registered before suing over it (17 USC 411). Registering within three months of first publication keeps the most remedies (17 USC 412). If going public on 2026-12-10 counts as publication, which isn't certain, that is about 2027-03-10.
 - It doesn't stop copying. It makes our position plain if we ever ask someone to stop.
 - Much of the code was written with AI. How far copyright covers such work is unsettled.
 - This isn't legal advice, and no lawyer has read it.
 
 ## When to look again
 
-- **A company is formed.** The code and the name are signed over to it in writing, and the owner changes here, in the terms and in the privacy notice.
+- **A company is formed.** The code and the name are signed over to it in writing, and this file, the terms (which name Casazium) and the privacy notice (which says it's a sole proprietorship) change with it.
 - **The repository becomes private.** The security page's line about public code changes too.
 - **The first outside contribution we want.**
