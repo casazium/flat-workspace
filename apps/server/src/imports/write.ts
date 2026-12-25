@@ -11,6 +11,7 @@ import { mediaTypeOf, storedName } from "../attachments/kind.ts";
 import { Malware, recordVerdict, ScannerDown, SCANNING_OFF, TooManyScans, type Scanning } from "../scan/scanning.ts";
 import { applyUpload, type Result as OpResult } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
+import { lockWorkspaces } from "../upload/store.ts";
 import { recordMade } from "./back.ts";
 import type { Bodies, Replaced } from "./bodies.ts";
 import { HIDDEN_ITEMS_SQL, recordKey } from "./earlier.ts";
@@ -267,8 +268,13 @@ async function replaceBodies(deps: WriteDeps, actor: string, batch: Batch, left:
   return outcomes;
 }
 
-/** The job, if it is still writing this batch: cancelled, or taken up by another server, throws Stopped. */
+/**
+ * The job, if it is still writing this batch: cancelled, or taken up by another server, throws Stopped. Holds the
+ * workspace's access lock, then the job: deleting a page for good holds that lock while it takes the page, then the
+ * jobs importing into it, and a job's files need their pages.
+ */
 async function stillWriting(db: pg.ClientBase, job: Job, index: number): Promise<{ result: Result | null }> {
+  await lockWorkspaces(db, [job.workspaceId]);
   const { rows } = await db.query<{ state: string; cursor: number; result: Result | null }>("SELECT state, cursor, result FROM app.import_job WHERE id = $1 FOR UPDATE", [job.id]);
   const row = rows[0];
   if (row === undefined || row.state !== "writing" || row.cursor !== index) throw new Stopped();
