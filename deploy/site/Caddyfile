@@ -1,0 +1,66 @@
+# The public site, decklepad.com (decision 0150): static files and nothing else. There is no app, no server of ours and
+# no cookie at this address. Requests aren't logged here.
+{
+	admin off
+}
+
+{$SITE_ADDRESS} {
+	# www and any other name attached to the site lead to the one address. Only for a site told what that is.
+	@otherName expression `"{$SITE_HOST}" != "" && {http.request.host} != "{$SITE_HOST}"`
+	redir @otherName https://{$SITE_HOST:decklepad.com}{uri} 308
+
+	encode zstd gzip
+
+	header {
+		# HTTPS only, for this name alone at first: not the names under it, which are other servers' to say
+		# (docs/design/production-and-site.md). Not preload, which can't be taken back quickly.
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		# The import check's policy, for every page: no request a script could make is allowed. apps/web/src/check/csp.ts
+		# holds the same, and a test keeps them equal.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'none'; worker-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
+		Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), hid=(), midi=(), magnetometer=(), gyroscope=(), accelerometer=(), display-capture=()"
+	}
+	# On its own, as in deploy/staging/Caddyfile: a header block that deletes a header is applied after everything else.
+	header -Server
+
+	root * /srv
+
+	# Each page has one address: without ".html", and without a slash at its end.
+	redir /index.html / 308
+	@written path_regexp page ^/(pricing|security|help|terms|privacy)(\.html|/)$
+	redir @written /{re.page.1} 308
+	redir /check /check/ 308
+
+	# Files named by what they hold can be kept; the rest is asked for again, so a new version shows at once.
+	@named path /assets/* /check/assets/*
+	header @named Cache-Control "public, max-age=31536000, immutable"
+	@unnamed not path /assets/* /check/assets/* /fonts/*
+	header @unnamed Cache-Control "no-cache"
+
+	# The check's service worker alone may fetch, to keep the page's own files for use offline.
+	handle /check/sw.js {
+		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
+		file_server
+	}
+	handle {
+		try_files {path} {path}.html
+		file_server
+	}
+
+	# An address with no page gets the page that says so, as a 404. Kept by nobody.
+	handle_errors {
+		header Cache-Control "no-store"
+		header -Server
+		@missing expression `{http.error.status_code} == 404`
+		handle @missing {
+			rewrite * /404.html
+			file_server
+		}
+		handle {
+			respond "{http.error.status_code} {http.error.status_text}"
+		}
+	}
+}

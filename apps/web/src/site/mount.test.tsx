@@ -1,71 +1,97 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { act, fireEvent } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mountSite } from "./mount.tsx";
-import { prerender, withPage } from "./prerender.tsx";
+import { PAGES } from "./pages.tsx";
+import { documentOf } from "./prerender.tsx";
 
-const HTML = readFileSync(join(import.meta.dirname, "../../site/index.html"), "utf8");
 const APP = "https://app.example.com";
 /** The built page's body, as a browser would have it before the script runs. */
-const load = (html: string) => (document.body.innerHTML = /<body>([\s\S]*)<\/body>/.exec(html)![1]!.replace(/<script[\s\S]*?<\/script>/g, ""));
-
+const load = (path: string, app: string | null = APP) => {
+  const html = documentOf(PAGES.find((p) => p.path === path)!, app);
+  document.body.innerHTML = /<body>([\s\S]*)<\/body>/.exec(html)![1]!.replace(/<script[\s\S]*?<\/script>/g, "");
+};
+let errors: ReturnType<typeof vi.spyOn>;
+beforeEach(() => void (errors = vi.spyOn(console, "error").mockImplementation(() => {})));
 afterEach(() => {
   vi.restoreAllMocks();
   document.body.innerHTML = "";
+  window.history.replaceState(null, "", "/");
 });
+/** Takes the page over, checking it's the same elements: React throws them away when what it finds isn't what it expects. */
+async function takeOver() {
+  const h1 = document.querySelector("h1");
+  let root!: ReturnType<typeof mountSite>;
+  await act(async () => void (root = mountSite(document)));
+  expect(document.querySelector("h1")).toBe(h1);
+  expect(h1).not.toBeNull();
+  expect(errors).not.toHaveBeenCalled();
+  return root;
+}
+const shown = (id: string) => document.querySelector(`[data-testid="${id}"]`)!.textContent;
 
 describe("positive", () => {
-  it("writes the whole page into the HTML, prices included, so it reads without its script", () => {
-    load(withPage(HTML, APP));
-    expect(document.querySelector("h1")!.textContent).toBe("The whole project, with everyone in it.");
-    expect(document.querySelector('[data-testid="price"]')!.textContent).toBe("$99");
-    expect(document.querySelectorAll("article")).toHaveLength(4);
-  });
-
-  it("takes the written page over as it is, without a mismatch, and its slider works", async () => {
-    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    load(withPage(HTML, APP));
-    const h1 = document.querySelector("h1");
-    let root!: ReturnType<typeof mountSite>;
-    await act(async () => void (root = mountSite(document)));
-    // The same element, not one drawn anew: React throws the page away when what it finds isn't what it expects.
-    expect(document.querySelector("h1")).toBe(h1);
-    expect(errors).not.toHaveBeenCalled();
+  it("takes the home page over as it was written, and its slider works", async () => {
+    load("/");
+    expect(shown("price")).toBe("$99");
+    const root = await takeOver();
     act(() => void fireEvent.change(document.querySelector('input[type="range"]')!, { target: { value: "8" } }));
-    expect(document.querySelector('[data-testid="price"]')!.textContent).toBe("$39");
+    expect(shown("price")).toBe("$39");
     act(() => root.unmount());
   });
 
-  it("builds with the address given, or production's", () => {
-    const built = (url: string | undefined) => (prerender(url).transformIndexHtml as { handler: (html: string) => string }).handler(HTML);
-    expect(built(APP)).toContain(`href="${APP}/check/"`);
-    expect(built(undefined)).toContain('data-app="https://app.decklepad.com"');
+  it("takes the calculator over as it was written, and its fields work", async () => {
+    load("/pricing");
+    expect(shown("current")).toBe("$300");
+    const root = await takeOver();
+    act(() => void fireEvent.change(document.querySelector('input[name="members"]')!, { target: { value: "10" } }));
+    expect([shown("current"), shown("ours")]).toEqual(["$120", "$39"]);
+    act(() => root.unmount());
+  });
+
+  it("fills the calculator in from a link, once it's taken over", async () => {
+    window.history.replaceState(null, "", "/pricing?members=40&seat=15");
+    load("/pricing");
+    const root = await takeOverChanged();
+    expect([shown("current"), shown("ours")]).toEqual(["$600", "$99"]);
+    act(() => root.unmount());
   });
 });
 
-describe("negative", () => {
-  it("fails the build on a wrong address or a page without its root", () => {
-    expect(() => prerender("https://app.example.com/pricing")).toThrow("VITE_APP_URL");
-    expect(() => withPage("<body></body>", APP)).toThrow("no empty #root");
-  });
+/** As takeOver, where the calculator is drawn again with a link's figures: only without a mismatch. */
+async function takeOverChanged() {
+  let root!: ReturnType<typeof mountSite>;
+  await act(async () => void (root = mountSite(document)));
+  expect(errors).not.toHaveBeenCalled();
+  return root;
+}
 
+describe("negative", () => {
   it("won't mount without a root element", () => {
     expect(() => mountSite(document)).toThrow("no #root element");
+  });
+
+  it.each(['<div id="root"></div>', '<div id="root" data-page="/security" data-app="none"></div>', '<div id="root" data-page="constructor" data-app="none"></div>', '<div id="root" data-page="/"></div>'])("won't take over %s: not a page that needs it", (html) => {
+    document.body.innerHTML = html;
+    expect(() => mountSite(document)).toThrow("doesn't say which it is");
   });
 });
 
 describe("edge cases", () => {
-  it("keeps a price's dollar sign as written: a replacement pattern would eat it", () => {
-    // "$&" would put the empty root in its place.
-    expect(withPage(HTML, "https://a.example.com/$&")).toContain('data-app="https://a.example.com/$&"');
-    const html = withPage(HTML, APP);
-    expect(html).toContain("$99");
-    expect(html.match(/<div id="root"/g)).toHaveLength(1);
+  it("takes over a page built before the app is open, still with nothing to sign in to", async () => {
+    load("/", null);
+    const root = await takeOver();
+    expect(document.body.textContent).not.toContain("Sign in");
+    act(() => root.unmount());
   });
 
-  it("won't write the page twice into one already written", () => {
-    expect(() => withPage(withPage(HTML, APP), APP)).toThrow("no empty #root");
+  it("says what's wrong with a link's figures instead of a result", async () => {
+    window.history.replaceState(null, "", "/pricing?members=0&seat=%3Cb%3E");
+    load("/pricing");
+    const root = await takeOverChanged();
+    expect(document.querySelector('[data-testid="current"]')).toBeNull();
+    expect(document.querySelector("#members-error")!.textContent).toContain("Members must be");
+    expect(document.querySelector("#root b")).toBeNull();
+    act(() => root.unmount());
   });
 });

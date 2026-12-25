@@ -101,12 +101,14 @@ Production starts empty, and staging stays a test copy. If a team later has work
 
 ## Part C: the public site (one or two pull requests)
 
+**Built, not up:** every page below, and the settings that serve them ([0150](../decisions/0150-the-public-site.md); [deploy/site](../../deploy/site/README.md)). What is left is the owner's: question 3, a place to run it, and DNS.
+
 A static build beside the app's, in `apps/web`, as the import check is now. It reuses the pricing page and legal texts, needs no new dependency, and deploys as its own Coolify resource. No cookies, analytics or outside scripts.
 
 | Page | Contents |
 | --- | --- |
 | `/` | **Built ([0141](../decisions/0141-public-home-page.md)).** The product in real screenshots, chat's proposal to try, a price slider, the plans, "Request access" (an email link) and "Sign in" (to the app) |
-| `/pricing` | The calculator there is now. It says "Prices are proposals", so settle the prices first |
+| `/pricing` | The app's calculator. It says the beta is free and these are the prices planned for after it |
 | `/check/` | The import check, with the same strict policy and nothing uploaded |
 | `/security` | From the partner security overview |
 | `/help` | From the partner onboarding guide: only the parts a team needs |

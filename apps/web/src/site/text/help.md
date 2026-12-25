@@ -1,0 +1,51 @@
+# Help
+
+From your invite to your first week. If something here doesn't match what you see, or you're stuck, write to [support@decklepad.com](mailto:support@decklepad.com).
+
+## Join
+
+- **You need an invite.** Decklepad is in private beta, so the first link for a team comes from us: [ask for access](mailto:support@decklepad.com?subject=Request%20access). Someone already on a team can invite you to it.
+- **Open the link and sign in** with a code we send to your email, or with Google. There's no password to choose.
+- **On a phone,** open Decklepad in the browser and add it to your home screen. It then opens like an app.
+
+## Invite your team and your clients
+
+- An owner or admin opens **Settings**, then **Members**, and makes a link for each person. A link lets one person in and stops working after a while.
+- **Members** see every page outside other people's Private sections.
+- **Guests** see only the pages you share with them. They're free on every plan and never counted.
+- Remove someone in the same place. Pages they have open close within seconds.
+
+## Bring your work over
+
+- **Check first.** The [import check](/check/) reads an export in your browser and says what would carry over and what would change. Nothing leaves your computer.
+- **Import.** Open **Settings**, choose **Import** and drop the export: Markdown, CSV or HTML, as files or a ZIP. You see the same report before anything is made.
+- **A CSV becomes a database,** with a row for each line. Links between tables and formulas don't travel in a CSV, so you add those afterwards.
+- **Import again later** if the old place is still in use. What changed there is updated, and the preview shows which pages match.
+- An export can be up to 500 MB and 5,000 files.
+
+## Work on pages
+
+- Type **/** on an empty line to add a heading, list, table, file or database.
+- **It works offline.** Pages you've opened stay on your device, and what you change is sent when you're back online.
+- **Private** pages are yours alone until you move them out.
+
+## Ask AI
+
+- **Chat** answers questions about your pages and proposes changes to them. Nothing changes until you press **Apply**.
+- Owners and admins turn AI on, and choose which one to use, in **Settings** under **AI**. It can be ours, at cost plus 10%, your own account, or a model on a server of yours.
+- AI makes mistakes. Read what it proposes before you apply it.
+
+## Take everything out
+
+- An owner or admin opens **Settings**, then **Export**. You get one ZIP of ordinary files: pages as Markdown, databases as CSV and YAML, with their comments and files.
+- It holds what the person exporting can open. Everyone can export their own Private pages.
+- **To delete a workspace,** an owner opens **Settings**, then **General**, and types its name. It's gone for everyone at once, and purged about 30 days later.
+
+## Plans
+
+The beta is free. [Pricing](/pricing) has what we plan to charge after it.
+
+## Is something wrong?
+
+- **Can't sign in, or no code came?** Look in your spam folder, then write to [support@decklepad.com](mailto:support@decklepad.com).
+- **Found a security problem?** Write to [security@decklepad.com](mailto:security@decklepad.com).

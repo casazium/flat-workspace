@@ -56,6 +56,16 @@ describe("negative", () => {
     expect(() => mountCheck(document, browserServices(window, undefined))).toThrow("no #root element");
   });
 
+  it("leads nowhere from the app's own copy: only the public site has a home page to go back to", () => {
+    document.body.innerHTML = '<div id="root"></div>';
+    for (const publicSite of [undefined, false, true]) {
+      let root!: ReturnType<typeof mountCheck>;
+      act(() => void (root = mountCheck(document, browserServices(window, undefined, publicSite))));
+      expect(document.querySelector('[data-testid="home"]')?.getAttribute("href")).toBe(publicSite === true ? "/" : undefined);
+      act(() => root.unmount());
+    }
+  });
+
   it("registers no worker in development or without service workers, and shrugs off a failed registration", async () => {
     const register = vi.fn(async () => Promise.reject(new Error("blocked")));
     const nav = { serviceWorker: { register } as unknown as ServiceWorkerContainer };

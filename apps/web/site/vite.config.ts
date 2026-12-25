@@ -2,6 +2,7 @@ import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
 import { defineConfig, loadEnv } from "vite";
 import { checkPolicy } from "../src/check/csp.ts";
+import { PAGES } from "../src/site/pages.tsx";
 import { prerender } from "../src/site/prerender.tsx";
 
 /**
@@ -12,12 +13,14 @@ import { prerender } from "../src/site/prerender.tsx";
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 export default defineConfig(({ mode }) => ({
   root: here("."),
+  // Each page is a file of its own: an address without one is not found, rather than the home page.
+  appType: "mpa",
   envDir: here(".."),
   // VITE_APP_URL is the app that "Sign in" and the footer open: production's, unless a build says otherwise.
   plugins: [react(), prerender(loadEnv(mode, here(".."), "VITE_")["VITE_APP_URL"]), ...checkPolicy()],
   // Vite's modulepreload polyfill fetches scripts with fetch(), which connect-src 'none' blocks; a file inlined as a
   // data: URL would be blocked too.
-  build: { outDir: here("../dist-site"), emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false } },
+  build: { outDir: here("../dist-site"), emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false }, rollupOptions: { input: PAGES.map((page) => here(page.file)) } },
   server: { port: 4334, strictPort: true },
   preview: { port: 4335, strictPort: true },
 }));
