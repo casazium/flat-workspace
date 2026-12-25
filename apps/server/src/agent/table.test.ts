@@ -66,6 +66,14 @@ describe("positive", () => {
     for (const csv of [spaced, `\n\n${spaced}\n \n\n`, `\`\`\`csv\n${spaced}\n\`\`\``, `\`\`\`\n${spaced}\n\`\`\`\n`, `\`\`\`csv\n${spaced}`, `\uFEFF${spaced}`, spaced.replaceAll("\n", "\r\n"), spaced.replaceAll("\n", "\r")]) expect(readTable(csv), JSON.stringify(csv)).toEqual(plain);
   });
 
+  it("reads line breaks written as two characters, where there are no real ones", () => {
+    const whole = readTable("Name,City\nAnn,Oslo\nBob,Bergen");
+    for (const csv of ["Name,City\\nAnn,Oslo\\nBob,Bergen", "Name,City\\r\\nAnn,Oslo\\r\\nBob,Bergen\\n", "```csv\\nName,City\\nAnn,Oslo\\nBob,Bergen\\n```", "Name,City\\nAnn,Oslo\\nBob,Bergen\n"]) expect(readTable(csv), csv).toEqual(whole);
+    // Otherwise they are the value's own, and one that would break a row in two is refused.
+    expect(readTable("Path,N\nC:\\new,1").rows[0]!.title).toBe("C:\\new");
+    expect(refusal("Path,C:\\new")).toMatch(/row 1 after the column names has 1 values/);
+  });
+
   it("names the rows by the first column of text where the first column isn't words", () => {
     expect(readTable(lines("ID,Name,City", "1,Ann,Oslo", "2,Bob,Bergen"))).toMatchObject({ titleColumn: "Name", columns: [{ name: "ID" }, { name: "City" }], rows: [{ title: "Ann", values: ["1", "Oslo"] }, { title: "Bob", values: ["2", "Bergen"] }] });
     // Names that repeat enough to look like choices are still the names; a stage in front of them isn't.
@@ -117,8 +125,7 @@ describe("negative", () => {
     expect(readTable(lines("Name,City", "...,Oslo", "Bob,...")).rows).toEqual([{ title: "...", values: ["Oslo"] }, { title: "Bob", values: ["..."] }]);
   });
 
-  it("refuses line breaks written as two characters, and other separators", () => {
-    expect(refusal("Name,City\\nAnn,Oslo\\nBob,Bergen")).toMatch(/real line breaks/);
+  it("refuses other separators", () => {
     for (const d of [";", "\t", "|"]) expect(refusal(lines(`Name${d}City`, `Ann${d}Oslo`)), d).toMatch(/put commas between/);
   });
 

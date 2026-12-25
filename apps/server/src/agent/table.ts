@@ -94,9 +94,10 @@ function tidy(text: string): string {
 const whichRow = (index: number) => (index === 0 ? "the first line, of column names," : `row ${index} after the column names`);
 
 function scan(csv: string): string[][] {
-  const text = bare(csv);
+  // Small models write a line break as the two characters \ and n, and go on doing so when told. With no real one in the
+  // text there is nothing else for them to be: a table read wrongly for it has uneven rows, and is refused.
+  const text = bare(/[\r\n]/.test(csv.trim()) ? csv : csv.replace(/(?:\\r)?\\n/g, "\n"));
   if (text === "") throw new TableProblem("the table is empty: write a first line of column names, then a line for each row");
-  if (!/[\r\n]/.test(text) && text.includes("\\n")) throw new TableProblem("the line breaks were written as the two characters \\ and n: write the CSV again with real line breaks between its rows");
   let scanned;
   try {
     scanned = scanCsv(tidy(text), ",");

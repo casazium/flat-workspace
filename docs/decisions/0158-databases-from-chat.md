@@ -17,7 +17,7 @@ Chat could make pages and rows, but not a database. Asked for one, it wrote a ta
 
 **All of it is made, or nothing.** Apply sends one upload of the page, its columns, a table view and every row. The card carries a hash of the table it showed. If the server would now read the same CSV differently, it makes nothing and says so. One key makes one database, however often it is sent.
 
-**A slip is mended only where its meaning is plain** (a code fence, blank lines at either end, spaces around quoted values). Anything else goes back to the model with the row it is in. No row or value is ever dropped or cut to make a table fit.
+**A slip is mended only where its meaning is plain** (a code fence, blank lines at either end, spaces around quoted values, line breaks all written as `\n`). Anything else goes back to the model with the row it is in. No row or value is ever dropped or cut to make a table fit.
 
 **The card says when the number of rows isn't what was asked for.** It looks for one number plainly asked for ("make 100 rows"), and says nothing of ranges, limits or rows the person has already: a wrong warning is worse than none.
 
