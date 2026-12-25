@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { jsonToYDoc } from "../index.ts";
-import { formatSize, insertFiles, MALWARE_FILE_TEXT, MALWARE_IMAGE_TEXT, MISSING_FILE_TEXT, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
+import { ASK_AGAIN_MS, formatSize, insertFiles, MALWARE_FILE_TEXT, MALWARE_IMAGE_TEXT, MISSING_FILE_TEXT, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
 import { editingExtensions } from "./editing.ts";
 import { mountEditor } from "./mount.ts";
 import { filterSlashItems, runSlashItem, SLASH_ITEMS, slashState } from "./slash.ts";
@@ -433,5 +433,47 @@ describe("edge cases, missing files (decision 0151)", () => {
     document.querySelector("img")!.dispatchEvent(new Event("error"));
     await tick();
     expect(document.querySelector<HTMLElement>('[data-type="image"]')!.textContent).toBe("Image unavailable: chart");
+  });
+
+  it("asks again for a missing file, and gives its link back once it is there, as after an import", async () => {
+    vi.useFakeTimers();
+    try {
+      const answers = [{ malware: false, missing: true }, "offline", { malware: false, missing: false }, { malware: false, missing: false }] as const;
+      let n = 0;
+      const source: AttachmentSource = { url: (id) => `/a/${id}`, state: async () => { const a = answers[n++]!; if (a === "offline") throw new Error(a); return a; } };
+      mount([file({ attachmentId: "a_file00000000000206" })], source);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(block().textContent).toContain(MISSING_FILE_TEXT);
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS[0]!);
+      expect(block().textContent).toContain(MISSING_FILE_TEXT);
+      await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS[1]!);
+      expect(block().dataset["missing"]).toBeUndefined();
+      expect(block().textContent).not.toContain(MISSING_FILE_TEXT);
+      const a = block().querySelector("a")!;
+      expect([a.getAttribute("href"), a.download]).toEqual(["/a/a_file00000000000206", "notes.pdf"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops asking after the last time, and once the block is gone", async () => {
+    vi.useFakeTimers();
+    try {
+      let asks = 0;
+      const source: AttachmentSource = { url: () => "/a", state: async () => (asks++, { malware: false, missing: true }) };
+      mount([file({ attachmentId: "a_file00000000000207" })], source);
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(asks).toBe(1 + ASK_AGAIN_MS.length);
+      expect(block().textContent).toContain(MISSING_FILE_TEXT);
+      document.body.innerHTML = "";
+      asks = 0;
+      const editor = mount([file({ id: "b_f208", attachmentId: "a_file00000000000208" })], source);
+      await vi.advanceTimersByTimeAsync(0);
+      editor.destroy();
+      await vi.advanceTimersByTimeAsync(3_600_000);
+      expect(asks).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

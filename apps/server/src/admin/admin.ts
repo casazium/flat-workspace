@@ -4,7 +4,7 @@ import { isPlanId, PLAN_IDS, PLAN_LIMITS, type PlanId } from "@workspace/schema/
 import type pg from "pg";
 import { createInvite, ensureWorkspace, revokeInvite } from "../invites.ts";
 import { DEFAULT_QUOTA_BYTES, UNUSED_KEEP_DAYS } from "../attachments/attachments.ts";
-import { canGoFrom, deleteFile, filesWaiting, filesWaitingIn, resetCounts, usesOf } from "../attachments/removed.ts";
+import { canGoFrom, deleteFile, filesWaiting, filesWaitingIn, RESTART_AFTER_MS, resetCounts, usesOf } from "../attachments/removed.ts";
 import { COMP_MONTHS, planNotices, planOf, PlanError, setPlan } from "../plans/plans.ts";
 import type { StripeApi } from "../stripe/api.ts";
 import { BillingError, lookupKey, type Billing } from "../stripe/billing.ts";
@@ -261,6 +261,10 @@ export async function runAdmin(
 const day = (at: Date) => at.toISOString().slice(0, 10);
 const some = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
 
+/** Whether so long has passed since a check that the next one starts the counts again, so no day can be named. */
+const overdue = (checkedAt: Date) => Date.now() - checkedAt.getTime() > RESTART_AFTER_MS;
+const RESTARTS = "not checked for over 2 days, so the counts start again at the next check";
+
 async function unusedFiles(which: string | undefined, pool: pg.Pool, print: (line: string) => void): Promise<number> {
   if (which === "--reset") {
     print(`${some(await resetCounts(pool), "file")} set back to 0 days; the next check of each workspace starts its counts`);
@@ -271,7 +275,7 @@ async function unusedFiles(which: string | undefined, pool: pg.Pool, print: (lin
     if (all.length === 0) print("no removed files are waiting");
     for (const w of all) {
       const waiting = w.files - w.keptByHistory;
-      const next = waiting === 0 ? "page history shows all of them" : `the next can go from ${day(canGoFrom(w.mostDays, w.checkedAt))}, unless page history shows it`;
+      const next = overdue(w.checkedAt) ? RESTARTS : waiting === 0 ? "page history shows all of them" : `the next can go from ${day(canGoFrom(w.mostDays, w.checkedAt))}, unless page history shows it`;
       print(`${w.workspaceId}: ${some(w.files, "file")}, ${some(w.bytes, "byte")} to come back; ${next}; checked ${w.checkedAt.toISOString()}`);
     }
     return 0;
@@ -283,7 +287,7 @@ async function unusedFiles(which: string | undefined, pool: pg.Pool, print: (lin
   const files = await filesWaitingIn(pool, which);
   if (files.length === 0) print(`no removed files are waiting in ${which}`);
   for (const f of files) {
-    print(`${f.id}  ${some(f.size, "byte")}, on no page at ${some(f.days, "check")}; ${f.keptByHistory ? "page history shows it" : `can go from ${day(canGoFrom(f.days, f.checkedAt))}, unless page history shows it`}`);
+    print(`${f.id}  ${some(f.size, "byte")}, on no page at ${some(f.days, "check")}; ${overdue(f.checkedAt) ? RESTARTS : f.keptByHistory ? "page history shows it" : `can go from ${day(canGoFrom(f.days, f.checkedAt))}, unless page history shows it`}`);
   }
   return 0;
 }
@@ -305,7 +309,7 @@ async function removeFile(workspaceId: string, id: string, sure: boolean, pool: 
     print("it was deleted meanwhile");
     return 1;
   }
-  print("deleted: nobody can open it any more");
+  print("deleted: the server no longer gives it to anyone. Copies people downloaded, devices kept for use offline, or an export holds stay where they are");
   if (uses.sameBytes === 0) print(`its bytes leave the disk ${UNUSED_KEEP_DAYS} days after tonight's sweep, and the backups up to 35 days after that`);
   return 0;
 }

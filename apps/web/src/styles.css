@@ -205,6 +205,7 @@ form input, form select, form textarea { font-weight: 400; }
 .sidebar .shared h2 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--muted); margin: 8px 0 4px; }
 .sidebar .shared .hint { margin: 0; font-size: 12px; color: var(--muted); }
 .members.trash li { align-items: flex-start; }
+.plan dd .hint { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
 .trash .icon { flex: none; width: 20px; text-align: center; color: var(--muted); }
 .trash .what { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .trash .what strong { display: block; font-weight: 600; }
@@ -263,6 +264,8 @@ form input, form select, form textarea { font-weight: 400; }
 .editor td > p, .editor th > p { margin: 0; }
 .editor figure[data-type="image"] { margin: 12px 0; }
 .editor figure[data-type="image"] img { max-width: 100%; height: auto; border-radius: 6px; }
+.editor .file-block { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.editor .file-size, .editor .file-missing, .editor .file-malware { color: var(--muted); font-size: 14px; }
 .editor figure[data-type="image"].ProseMirror-selectednode img { outline: 2px solid var(--accent); }
 .editor hr.ProseMirror-selectednode { border-top-color: var(--accent); }
 .editor code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.92em; }

@@ -189,14 +189,17 @@ describe("positive, malware state (M7 PR 6c)", () => {
     expect(await memberAttachments("p", { fetcher: gone() }).state!("a_x0000000000000000001")).toEqual(answer);
     expect(await linkAttachments(async () => "tok", { fetcher: gone() }).state!("a_x0000000000000000001")).toEqual(answer);
   });
-
-  it("doesn't call a file missing when the server can't be reached", async () => {
-    const offline = (() => Promise.reject(new TypeError("Failed to fetch"))) as unknown as typeof fetch;
-    await expect(memberAttachments("p", { fetcher: offline }).state!("a_x0000000000000000001")).rejects.toThrow("Failed to fetch");
-  });
 });
 
 describe("negative, malware state (M7 PR 6c)", () => {
+  it("doesn't call a file missing when the server can't be reached, or a proxy answers for it", async () => {
+    const offline = (() => Promise.reject(new TypeError("Failed to fetch"))) as unknown as typeof fetch;
+    await expect(memberAttachments("p", { fetcher: offline }).state!("a_x0000000000000000001")).rejects.toThrow("Failed to fetch");
+    for (const answer of [new Response("<h1>Not found</h1>", { status: 404 }), json(404, { error: "no route" }), json(404, null)]) {
+      await expect(memberAttachments("p", { fetcher: fake(() => answer).fetcher }).state!("a_x0000000000000000001")).rejects.toThrow("404");
+    }
+  });
+
   it("asks once more with a new token when a link viewer's is refused, as a file's bytes do", async () => {
     let refused = 0;
     const tokens = Object.assign(async () => (refused === 0 ? "old" : "new"), { refused: () => void refused++ });

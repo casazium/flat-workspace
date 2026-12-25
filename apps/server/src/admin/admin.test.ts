@@ -261,7 +261,9 @@ async function exporting(args: string[], removed = false): Promise<{ code: numbe
   return { code, lines, out };
 }
 
-const CHECKED = "2027-01-01T03:00:00.000Z";
+/** An hour ago, so the days named are from now. */
+const CHECKED = new Date(Date.now() - 3_600_000).toISOString();
+const dayAfter = (days: number) => new Date(Date.parse(CHECKED) + days * 86_400_000).toISOString().slice(0, 10);
 /** A workspace with a Private page and files found on no page at so many checks, the last at CHECKED. */
 async function withFiles(...unused: number[]): Promise<{ ws: TestWorkspace; page: string; ids: string[] }> {
   const ws = await TestWorkspace.create(pool, tmpdir());
@@ -285,11 +287,11 @@ describe("positive, removed files (decision 0151)", () => {
     const { ws, page, ids } = await withFiles(0, 1, 30);
     const { code, lines } = await run("unused-files");
     expect(code).toBe(0);
-    expect(lines).toEqual([`${ws.id}: 2 files, 23 bytes to come back; the next can go from 2027-01-02, unless page history shows it; checked ${CHECKED}`]);
+    expect(lines).toEqual([`${ws.id}: 2 files, 23 bytes to come back; the next can go from ${dayAfter(1)}, unless page history shows it; checked ${CHECKED}`]);
     const one = await run("unused-files", ws.id);
     expect(one.lines).toEqual([
-      `${ids[2]}  12 bytes, on no page at 30 checks; can go from 2027-01-02, unless page history shows it`,
-      `${ids[1]}  11 bytes, on no page at 1 check; can go from 2027-01-31, unless page history shows it`,
+      `${ids[2]}  12 bytes, on no page at 30 checks; can go from ${dayAfter(1)}, unless page history shows it`,
+      `${ids[1]}  11 bytes, on no page at 1 check; can go from ${dayAfter(30)}, unless page history shows it`,
     ]);
     expect([...lines, ...one.lines].join()).not.toMatch(new RegExp(`secret|Private|${page}`));
   });
@@ -310,7 +312,7 @@ describe("positive, removed files (decision 0151)", () => {
     const uses = `${id}: 10 bytes, shown by 1 page (${page}) and 1 version in page history`;
     expect(await run("delete-file", ws.id, id)).toMatchObject({ code: 0, lines: [uses, expect.stringContaining("nothing deleted")] });
     expect(await there(id)).toBe(1);
-    expect((await run("delete-file", ws.id, id, "--delete")).lines).toEqual([uses, "deleted: nobody can open it any more", expect.stringMatching(/leave the disk 7 days after .* 35 days after that$/)]);
+    expect((await run("delete-file", ws.id, id, "--delete")).lines).toEqual([uses, expect.stringMatching(/^deleted: the server no longer gives it to anyone\. Copies/), expect.stringMatching(/leave the disk 7 days after .* 35 days after that$/)]);
     expect(await there(id)).toBe(0);
   });
 });
@@ -332,11 +334,22 @@ describe("edge cases, removed files (decision 0151)", () => {
   it("says when page history keeps them, and that a file overdue goes at the next check at the soonest", async () => {
     const { ws, page, ids } = await withFiles(CHECKS_TO_DELETE);
     await ws.body(page, showing(ids[0]!));
-    expect((await run("unused-files")).lines[0]).toContain("from 2027-01-02,");
+    expect((await run("unused-files")).lines[0]).toContain(`from ${dayAfter(1)},`);
     const version = await pool.query<{ id: string }>("INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, kind) VALUES ($1, '2026-12-01', $2, 'edits') RETURNING id", [page, showing(ids[0]!)]);
     await pool.query("UPDATE app.attachment SET kept_by_version = $2, kept_by_taken = '2026-12-01' WHERE id = $1", [ids[0], version.rows[0]!.id]);
     expect((await run("unused-files")).lines[0]).toContain("page history shows all of them");
     expect((await run("unused-files", ws.id)).lines[0]).toMatch(/at 31 checks; page history shows it$/);
+  });
+
+  it("names no day when the check hasn't run for over two days, and leaves out a deleted workspace", async () => {
+    const { ws } = await withFiles(12);
+    await pool.query("UPDATE app.file_check SET checked_at = now() - interval '49 hours' WHERE workspace_id = $1", [ws.id]);
+    for (const { lines } of [await run("unused-files"), await run("unused-files", ws.id)]) {
+      expect(lines[0]).toContain("the counts start again at the next check");
+      expect(lines[0]).not.toContain("can go from");
+    }
+    await pool.query("UPDATE app.workspace SET deleted_at = now() WHERE id = $1", [ws.id]);
+    expect((await run("unused-files")).lines).toEqual(["no removed files are waiting"]);
   });
 
   it("says when the same bytes are other files too, and doesn't promise they go", async () => {

@@ -188,6 +188,8 @@ describe("positive", () => {
     await counted(mine.id, CHECKS_TO_DELETE);
     expect((await check(0)).deleted).toBe(0);
     expect(await rows(trash.id, mine.id)).toBe(2);
+    // Seen on its page, not only saved by the last look before deleting.
+    expect([await count(trash.id), await count(mine.id)]).toEqual([0, 0]);
   });
 
   it("keeps a file while a version shows it, and deletes it once that version has expired", async () => {
@@ -485,6 +487,16 @@ describe("edge cases", () => {
     expect((await check(1)).deleted).toBe(1);
   });
 
+  it("sees a version already read that is replaced in place, with nothing else changed", async () => {
+    const { page, id } = await pageWithFile();
+    await removeWithoutTrace(page);
+    await pool.query("INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, kind) VALUES ($1, now() - interval '1 hour', $2, 'edits')", [page.pageId, Buffer.from(encodeDoc(jsonToYDoc(docOf(text()))))]);
+    await counted(id, CHECKS_TO_DELETE);
+    const swap = () => pool.query("UPDATE page_bodies.page_history SET snapshot = $2, taken_at = clock_timestamp() WHERE page_id = $1", [page.pageId, Buffer.from(encodeDoc(jsonToYDoc(docOf(image(id)))))]);
+    expect((await check(0, { between: async (step) => void (step === "versions" && (await swap())) })).deleted).toBe(0);
+    expect(await rows(id)).toBe(1);
+  });
+
   it("keeps a file uploaded during the reading, or whose block isn't saved yet", async () => {
     const { page } = await pageWithFile();
     await days(0, 1);
@@ -517,6 +529,25 @@ describe("edge cases", () => {
     await check(6);
     expect(await count(id)).toBe(0);
     expect(await rows(id)).toBe(1);
+  });
+
+  it("waits for an upload or import under way in the workspace before it deletes", async () => {
+    const { page, id } = await pageWithFile();
+    await removeWithoutTrace(page);
+    await counted(id, CHECKS_TO_DELETE);
+    const upload = await pool.connect();
+    try {
+      await upload.query("BEGIN");
+      await upload.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [ws.id]);
+      const checking = check(0);
+      const waiting = async () => (await pool.query("SELECT 1 FROM pg_locks l JOIN pg_database d ON d.oid = l.database WHERE d.datname = current_database() AND l.locktype = 'advisory' AND NOT l.granted")).rowCount;
+      await vi.waitFor(async () => expect(await waiting()).toBe(1), { timeout: 5000 });
+      expect(await rows(id)).toBe(1);
+      await upload.query("COMMIT");
+      expect((await checking).deleted).toBe(1);
+    } finally {
+      upload.release();
+    }
   });
 
   it("lets one server check at a time", async () => {

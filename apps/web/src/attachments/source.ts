@@ -23,7 +23,11 @@ export const SCANNING_BUSY_TEXT = "Your other files are still being checked. Add
  * 0151); anything but a clear answer is an error, as when offline or signed out.
  */
 async function stateOf(response: Response): Promise<{ malware: boolean; missing: boolean }> {
-  if (response.status === 404) return { malware: false, missing: true };
+  if (response.status === 404) {
+    // Said by our server, not by a proxy while the server restarts.
+    const said = (await response.json().catch(() => null)) as { error?: unknown } | null;
+    if (said?.error === "attachment not found") return { malware: false, missing: true };
+  }
   if (!response.ok) throw new Error(`the server answered ${response.status}`);
   const data = (await response.json()) as { malware?: unknown };
   if (typeof data.malware !== "boolean") throw new Error("the server's answer is unclear");

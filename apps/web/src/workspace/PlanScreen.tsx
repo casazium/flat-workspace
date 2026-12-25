@@ -70,7 +70,7 @@ export function overText(over: PlanOver, view: Pick<PlanView, "name" | "limits" 
     case "fair_use":
       return `${view.usage.members} members is more than ${view.name}'s fair use${view.limits.fairUseMembers === null ? "" : ` of ${view.limits.fairUseMembers}`}: a workspace this size moves to Business. Nothing stops meanwhile.`;
     case "storage":
-      return `The workspace stores ${bytesText(view.usage.storageBytes)}, more than ${view.name}'s ${bytesText(view.limits.storageBytes)}. Nothing is deleted, but uploads and imports are refused until the plan changes, or removed files are deleted, which takes at least 30 days.`;
+      return `The workspace stores ${bytesText(view.usage.storageBytes)}, more than ${view.name}'s ${bytesText(view.limits.storageBytes)}. Nothing is deleted because of this, but uploads and imports are refused until the plan changes, or removed files are deleted, which takes at least 30 days.`;
     case "ai":
       return `${view.name} has no managed AI, so AI has stopped. An admin can set the workspace's own key or AI service in Settings, under AI, or the plan can change.`;
   }

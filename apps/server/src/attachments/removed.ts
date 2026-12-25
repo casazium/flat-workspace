@@ -266,8 +266,9 @@ export async function filesWaiting(pool: pg.Pool): Promise<Waiting[]> {
   const { rows } = await pool.query<{ id: string; files: number; bytes: string; checked_at: Date; kept: number; most: number | null }>(
     `SELECT a.workspace_id AS id, count(*)::int AS files, app.workspace_removed_bytes(a.workspace_id)::text AS bytes, c.checked_at,
             count(v.id)::int AS kept, max(a.unused_days) FILTER (WHERE v.id IS NULL)::int AS most
-       FROM app.attachment a JOIN app.file_check c USING (workspace_id) LEFT JOIN page_bodies.page_history v ON v.id = a.kept_by_version AND v.taken_at = a.kept_by_taken
-      WHERE a.unused_days > 0 GROUP BY a.workspace_id, c.checked_at ORDER BY a.workspace_id`,
+       FROM app.attachment a JOIN app.file_check c USING (workspace_id) JOIN app.workspace w ON w.id = a.workspace_id
+       LEFT JOIN page_bodies.page_history v ON v.id = a.kept_by_version AND v.taken_at = a.kept_by_taken
+      WHERE a.unused_days > 0 AND w.deleted_at IS NULL GROUP BY a.workspace_id, c.checked_at ORDER BY a.workspace_id`,
   );
   return rows.map((r) => ({ workspaceId: r.id, files: r.files, bytes: Number(r.bytes), checkedAt: r.checked_at, keptByHistory: r.kept, mostDays: r.most ?? 0 }));
 }

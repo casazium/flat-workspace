@@ -37,6 +37,12 @@ export const MALWARE_FILE_TEXT = "Found to hold malware: it can't be downloaded.
 /** Not that it was deleted: the server answers the same for a file this reader may not open. */
 export const MISSING_FILE_TEXT = "This file isn't available.";
 
+/**
+ * When a file said to be missing is asked for again: a page imported again is there a moment before its files are
+ * recorded, and a view left saying a file isn't available would say so until the page is opened again.
+ */
+export const ASK_AGAIN_MS: readonly number[] = [3_000, 15_000, 60_000];
+
 /** Calls `found` with why an attachment can't be opened, if the source says so and the view still shows it. */
 function checkState(source: AttachmentSource, id: string, current: () => boolean, found: (why: "malware" | "missing") => void): void {
   if (source.state === undefined) return;
@@ -178,6 +184,9 @@ export function imageView(initial: PMNode, source: AttachmentSource = NO_SOURCE)
 export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE): NodeView {
   let node = initial;
   let shown = "";
+  /** How often a file missing has been asked for, and the next time. */
+  let asked = 0;
+  let again: ReturnType<typeof setTimeout> | undefined;
   const dom = document.createElement("div");
   dom.dataset["type"] = "file";
   dom.contentEditable = "false";
@@ -188,6 +197,8 @@ export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE):
     const size = node.attrs["size"] as number | null;
     const key = `${id}|${name}|${String(size)}`;
     if (key === shown) return;
+    clearTimeout(again);
+    if (dom.dataset["attachment"] !== id) asked = 0;
     shown = key;
     dom.dataset["attachment"] = id;
     delete dom.dataset["missing"];
@@ -204,7 +215,7 @@ export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE):
       const bytes = document.createElement("span");
       bytes.className = "file-size";
       bytes.textContent = formatSize(size);
-      a.append(bytes);
+      a.append(" ", bytes);
     }
     dom.replaceChildren(a);
     let closed = false;
@@ -227,8 +238,28 @@ export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE):
       const note = document.createElement("span");
       note.className = `file-${why}`;
       note.textContent = why === "malware" ? MALWARE_FILE_TEXT : MISSING_FILE_TEXT;
-      a.append(note);
+      a.append(" ", note);
+      if (why === "missing") askAgain();
     });
+    const askAgain = () => {
+      const wait = ASK_AGAIN_MS[asked];
+      if (wait === undefined || source.state === undefined) return;
+      asked++;
+      again = setTimeout(() => {
+        source.state!(id).then(
+          (s) => {
+            if (shown !== key) return;
+            if (s.missing === true) return askAgain();
+            // There after all: drawn afresh, with its link.
+            shown = "";
+            render();
+          },
+          () => {
+            if (shown === key) askAgain();
+          },
+        );
+      }, wait);
+    };
   };
   render();
   return {
@@ -238,6 +269,10 @@ export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE):
       node = next;
       render();
       return true;
+    },
+    destroy() {
+      shown = "";
+      clearTimeout(again);
     },
     // Clicking the link downloads; the editor doesn't treat it as a selection.
     stopEvent: (event) => event.type === "click",
