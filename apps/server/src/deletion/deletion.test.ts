@@ -385,6 +385,7 @@ describe("edge cases", () => {
     "app.guest_comment": "app.guest_page",
     "app.guest_comment_thread": "app.guest_page",
     "app.import_file": "app.import_job",
+    "app.import_made": "app.import_job",
     "app.import_row": "app.import_item",
     "app.invite_redemption": "app.invite",
     "app.oauth_grant_token": "app.api_token",

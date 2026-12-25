@@ -62,7 +62,7 @@ describe("positive", () => {
       "guest_relation",
       "import_file",
       "import_item",
-      "import_job",
+      "import_job", "import_made",
       "import_row",
       "invite",
       "invite_redemption",

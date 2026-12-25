@@ -83,7 +83,16 @@ export type JobView = {
   result: Result | null;
   createdAt: string;
   finishedAt: string | null;
+  /** Whether you can move what it made to the trash (decision 0154), and what went if someone did. A server from before says neither. */
+  canTakeBack?: boolean;
+  takenBack?: TakenBack | null;
 };
+export type BackCounts = { pages: number; databases: number; rows: number };
+export type TakenBack = BackCounts & { at: string; stayed: number };
+/** Why a page stays when its import is taken back. */
+export type Why = "words" | "place" | "table" | "shared" | "comments" | "added" | "holds" | "inside";
+/** What taking an import back would do now; `stays` names only some of `stayed`. */
+export type Look = { goes: BackCounts; stayed: number; stays: { id: string; title: string; kind: "page" | "database"; why: Why }[]; trashed: number };
 /**
  * For each database to write, its title column and each column's type: the inferred one, "text" or a reading; and
  * for a folder, whether it's a database or pages. `startBody` sends only what the server lets the member choose.
@@ -144,6 +153,8 @@ export function createImports(fetcher: typeof fetch = gatedFetch, workspace: () 
     read: (id: string) => call<JobView>("POST", `${job(id)}/read`, {}),
     start: (id: string, databases: StartBody, beside: readonly string[] = []) => call<JobView>("POST", `${job(id)}/start`, beside.length === 0 ? { databases } : { databases, beside }),
     cancel: (id: string) => call<JobView>("POST", `${job(id)}/cancel`, {}),
+    lookBack: (id: string) => call<Look>("GET", `${job(id)}/back`),
+    takeBack: (id: string) => call<JobView>("POST", `${job(id)}/back`, {}),
   };
 }
 
