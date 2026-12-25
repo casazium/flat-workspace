@@ -28,7 +28,17 @@ On staging, with `gpt-oss:20b`:
 
 ## Measured
 
-SCORES
+Requests for a page, with `gpt-oss:20b` on a Mac: the two above in new and going conversations, three more, an empty page, and a section for the open page. A page counts when it is a new one, holds at least 200 characters and doesn't only say what it will hold.
+
+| | Right |
+| --- | --- |
+| Before (five of the requests) | 23 of 38 |
+| With the instructions alone (the same five) | 32 of 37 |
+| With all three (all seven) | 40 of 42 |
+
+All 47 of chat's requests, once each: 32 right before, 38 after. No answer failed on a broken call in either set of runs with all three.
+
+**What it costs:** "rename this page", in a conversation about another page, went to the open page 11 times in 12 before, and 13 in 19 with the new instructions. The card names the page it's for and says when it isn't the open one ([0145](0145-page-that-was-open.md)), and nothing changes until Apply. A sentence saying again what "this page" means brought it to 10 in 12, but then writing a page fell to 17 in 21, the open page changed as well as the new one made. So it was left out.
 
 ## Known limits
 

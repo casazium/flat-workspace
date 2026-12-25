@@ -1426,6 +1426,15 @@ describe("a tool call that couldn't be read", () => {
     expect(await retried('{"private":true,"x', { private: true })).toEqual([true]);
   });
 
+  it("edge case: a shared page beside the Private one that came back whole is offered with it", async () => {
+    script = [
+      () => [{ stop: "garbled", usage: USAGE, raw: '{"title":"Mine","private":true,"x' }],
+      use(call("create_page", { title: "Mine", markdown: "Secret", private: true }), call("create_page", { title: "Ours", markdown: "Shared\n\nwords" })),
+      say("Proposed."),
+    ];
+    expect(cardsOf(await ask(member, "a private page and a shared one")).map((c) => [c.preview["title"], c.preview["private"]])).toEqual([["Mine", true], ["Ours", false]]);
+  });
+
   it("edge case: one that said it wasn't Private, or didn't say, is offered as usual", async () => {
     const shared = await page(member);
     for (const raw of ['{"private":false,"markdown":"a "b""}', '{"private": "False", "x', '{"private":"", "x', '{"title":"Tea","markdown":"a "b""}', `{"parentId":"${shared}","x`, '{"title":"A private matter","x']) expect(await retried(raw), raw).toEqual([false]);
