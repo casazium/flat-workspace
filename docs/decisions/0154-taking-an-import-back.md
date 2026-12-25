@@ -14,7 +14,7 @@ What an import made wasn't recorded well enough to do that. The record kept for 
 
 ## Decision
 
-- **Each page is recorded as the import wrote it,** in `import_made`, in the same transaction: a hash of its name, icon and place, with a row's cells or a table's columns, formulas and views; and its text. It's deleted with the import's record, 30 days after the import ends.
+- **Each page is recorded as the import wrote it,** in `import_made`, in the same transaction: a hash of its name, icon and place, with a row's cells or a table's columns and views; and its text. It's deleted with the import's record, 30 days after the import ends.
 - **A page that differs from its record stays.** So does one that is shared, has a link or comments, or has a page added in it. A change that was undone doesn't count, nor does opening a page, or making it a favorite.
 - **A table is one thing.** A change to any row, column or view keeps the whole table, as does a row added, trashed or deleted, or a link from another table.
 - **What holds something that stays, stays.** A page that was moved or shared also keeps everything in it.

@@ -23,14 +23,13 @@ export type TakenBack = Counts & { at: string; stayed: number };
 export const MAX_NAMED = 50;
 
 /**
- * A page as an import wrote it, as one hash: its name, icon and place; a row's cells; a table's columns, formulas and
- * views. Changing this query makes everything imported before look changed, which only means it stays. `p` is the page.
+ * A page as an import wrote it, as one hash: its name, icon and place; a row's cells; a table's columns and views (a
+ * formula is a column too, and imports make none). Changing this query makes everything imported before look changed, which only means it stays. `p` is the page.
  */
 const MARK = `md5(jsonb_build_array(p.title, p.icon, p.parent_id, p.sort_key, p.scope, p.owner_id,
   (SELECT jsonb_build_array(v.cells, v.unconverted) FROM app.row_values v WHERE v.id = p.id),
   CASE WHEN p.kind = 'database' THEN jsonb_build_array(
     (SELECT jsonb_agg(jsonb_build_array(d.id, d.position, d.property) ORDER BY d.id) FROM app.database_property d WHERE d.database_id = p.id),
-    (SELECT jsonb_agg(jsonb_build_array(f.id, f.source, f.disabled) ORDER BY f.id) FROM app.formula_definition f WHERE f.database_id = p.id),
     (SELECT jsonb_agg(jsonb_build_array(w.id, w.position, w.view) ORDER BY w.id) FROM app.database_view w WHERE w.database_id = p.id)) END)::text)`;
 
 /** Records the pages a batch made, as they are at its end, in its transaction. `hashes`: each body's, by page. */
@@ -152,7 +151,12 @@ async function decide(db: pg.Pool | pg.ClientBase, jobId: string, stamp: Date | 
 
   const children = new Map<string, Found[]>();
   for (const f of all) if (f.parent !== null) children.set(f.parent, [...(children.get(f.parent) ?? []), f]);
-  // What someone shared or put somewhere else stays with everything under it, and so does a table with its rows.
+  // What holds something that stays, stays too: the trash takes everything under a page.
+  for (const id of [...stays.keys()]) {
+    for (let up = found.get(id)!.parent; up !== null && found.has(up) && !stays.has(up); up = found.get(up)!.parent) stays.set(up, "holds");
+  }
+  // What someone shared or put somewhere else stays with everything under it. So does a table, whatever keeps it: a
+  // change to a page inside one of its rows would otherwise leave it with that row alone.
   const whole = [...stays.keys()].filter((id) => {
     const f = found.get(id)!;
     return f.kind === "database" || f.shared || f.moved;
@@ -163,10 +167,6 @@ async function decide(db: pg.Pool | pg.ClientBase, jobId: string, stamp: Date | 
       if (!stays.has(child.id)) stays.set(child.id, "inside");
       whole.push(child.id);
     }
-  }
-  // What holds something that stays, stays too: the trash takes everything under a page.
-  for (const id of [...stays.keys()]) {
-    for (let up = found.get(id)!.parent; up !== null && found.has(up) && !stays.has(up); up = found.get(up)!.parent) stays.set(up, "holds");
   }
   const goes = all.filter((f) => f.made && f.kind !== null && !f.trashed && !stays.has(f.id));
   const going = new Set(goes.map((f) => f.id));
@@ -254,7 +254,7 @@ export async function takeBack(pool: pg.Pool, jobId: string, asker: Asker, now: 
           if (refused.some((r) => r.status === "rejected:forbidden")) throw new ImportError(403, "You can't move some of these pages to the trash.");
           if (refused.length > 0) throw new ChangedMeanwhile();
           const open = await db.query("SELECT 1 FROM app.import_job WHERE workspace_id = $1 AND state = 'writing' LIMIT 1", [job.workspaceId]);
-          if (open.rows.length > 0) throw new ImportError(409, "Another import is being written. Take this one back when it's done.");
+          if (open.rows.length > 0) throw new ImportError(409, "Another import is still running. Take this one back when it's done.");
           // Again, now that nobody else can change these pages: an edit saved since would go to the trash unseen. The
           // workspace's lock holds off uploads but not the page service, which saves words a page at a time. Pages
           // first, so none gets its first body; then the bodies there are. It takes neither after the other.

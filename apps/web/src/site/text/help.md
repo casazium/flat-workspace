@@ -21,6 +21,7 @@ From your invite to your first week. If something here doesn't match what you se
 - **Import.** Open **Settings**, choose **Import** and drop the export: Markdown, CSV or HTML, as files or a ZIP. You see the same report before anything is made.
 - **A CSV becomes a database,** with a row for each line. Links between tables and formulas don't travel in a CSV, so you add those afterwards.
 - **Import again later** if the old place is still in use. What changed there is updated, and the preview shows which pages match.
+- **Changed your mind?** For 30 days, open **Import** and choose **Take this import back**. What it added goes to the trash, except what your team has changed since.
 - An export can be up to 500 MB and 5,000 files.
 
 ## Work on pages

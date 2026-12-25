@@ -347,6 +347,9 @@ const CHANGED: Case[] = [
     await op(w.other, "PUT", "page", db, { workspace_id: w.id, title: "Projects", sort_key: "z", kind: "database" });
     await op(w.other, "PUT", "database_property", id, { database_id: db, position: "a", property: JSON.stringify({ id, name: "Who", version: 0, deletedAt: null, type: "relation", targetDatabaseId: to }) });
   }, { people: "table", Notes: "holds" }],
+  ["a page added inside a row", async (w) => op(w.other, "PUT", "page", `p_inrow_${wsN}`, { workspace_id: w.id, parent_id: (await page(w.id, "Ada")).id, title: "New", sort_key: "a" }), { people: "holds", Notes: "holds" }],
+  ["a comment on a row", async (w) => op(w.other, "PUT", "comment_thread", `tr${wsN}_0123456789abcdef`, { page_id: (await page(w.id, "Dune")).id, block_id: "b1", anchor_start: null, anchor_end: null, quote: "Sand" }), { Books: "comments" }],
+  ["a table moved", async (w) => op(w.other, "PATCH", "page", (await page(w.id, "people")).id, { parent_id: null }), { people: "table" }],
   ["a view", async (w) => {
     const v = (await pool.query<{ id: string; view: Data }>("SELECT id, view FROM app.database_view WHERE database_id = $1", [(await page(w.id, "people")).id])).rows[0]!;
     await op(w.other, "PATCH", "database_view", v.id, { view: JSON.stringify({ ...v.view, name: "Everyone" }) });
@@ -371,6 +374,9 @@ describe("negative", () => {
     const expected = before.filter((t) => ["Notes", "Plan", "Welcome", "people", "Books"].includes(t) && !kept.has(t) && !(t === "Notes" && kept.has("Our notes")));
     for (const [table, names] of Object.entries(rows)) if (!kept.has(table)) expected.push(...names);
     expect(sorted((await titles(w.id, true)).filter((t) => !already.has(t)))).toEqual(sorted(expected));
+    // Whatever stayed can be reached: nothing live is under something in the trash.
+    const all = new Map((await pagesOf(w.id)).map((p) => [p.id, p]));
+    expect([...all.values()].filter((p) => p.trashed === null && p.parent_id !== null && all.get(p.parent_id)!.trashed !== null)).toEqual([]);
   });
 
   it("refuses while the import is open, and once it's taken back does nothing more", async () => {
@@ -448,7 +454,7 @@ describe("negative", () => {
     const w = await workspace();
     const id = await imported(w.member, { "A.md": "# A" });
     await pool.query("INSERT INTO app.import_job (id, workspace_id, created_by, destination, source_key, state) VALUES ($1, $2, $3, 'top', 'Other', 'writing')", [`j_other_${wsN}_0123456789abcdef`, w.id, w.other.userId]);
-    expect(json(await back(w.member, id))["error"]).toMatch(/Another import is being written/);
+    expect(json(await back(w.member, id))["error"]).toMatch(/Another import is still running/);
     expect(await titles(w.id, true)).toEqual([]);
     await pool.query("DELETE FROM app.import_job WHERE id = $1", [`j_other_${wsN}_0123456789abcdef`]);
     expect(await taken(w.member, id)).toMatchObject({ pages: 1 });
@@ -515,6 +521,20 @@ describe("edge cases", () => {
     expect(await taken(w.member, id)).toMatchObject({ pages: 0, stayed: 0 });
     await imported(w.member, { "A.md": "# A" });
     expect(await titles(w.id, false)).toEqual(["A"]);
+  });
+
+  it("leaves out a page added here and trashed again, and another table's column of links that was removed", async () => {
+    const w = await workspace();
+    const id = await imported(w.member, V1);
+    const added = `p_brief_${wsN}`;
+    await op(w.other, "PUT", "page", added, { workspace_id: w.id, parent_id: (await page(w.id, "Plan")).id, title: "Brief", sort_key: "a" });
+    await trash(w.other, added);
+    const [db, col] = [`p_brief_db_${wsN}`, propertyId("links")];
+    const links = { id: col, name: "Who", version: 0, deletedAt: null, type: "relation", targetDatabaseId: (await page(w.id, "people")).id };
+    await op(w.other, "PUT", "page", db, { workspace_id: w.id, title: "Projects", sort_key: "z", kind: "database" });
+    await op(w.other, "PUT", "database_property", col, { database_id: db, position: "a", property: JSON.stringify(links) });
+    await op(w.other, "PATCH", "database_property", col, { property: JSON.stringify({ ...links, deletedAt: new Date().toISOString() }) });
+    expect(await look(w.member, id)).toMatchObject({ goes: { pages: 3, databases: 2, rows: 5 }, stayed: 0 });
   });
 
   it("goes on without a page deleted for good, but keeps a table a row was deleted from", async () => {

@@ -200,9 +200,13 @@ export function lookLines(look: Look): string[] {
   const one = look.goes.pages + look.goes.databases === 1;
   const lines: string[] = [];
   if (goes !== null) lines.push(`${goes} ${one ? "goes" : "go"} to the trash.`);
-  else if (look.trashed > 0) lines.push("What it made is in the trash already. Take it back, and importing this export again makes new pages.");
+  else if (look.trashed > 0) lines.push(`${look.stayed > 0 ? "Everything else it made" : "Everything it made"} is in the trash already. Take it back, and importing this export again adds those pages again.`);
   else lines.push("There's nothing to take back: everything it made was changed or deleted since.");
-  if (look.stayed > 0) lines.push(`${count(look.stayed, "page or database stays", "pages and databases stay")}, because of changes made here since.`);
+  if (look.stayed > 0) {
+    const stay = `${look.stayed.toLocaleString("en-US")} ${look.stayed === 1 ? "stays" : "stay"}`;
+    // Those the asker may not see aren't named.
+    lines.push(look.stays.length === 0 ? `${stay}, in someone else's Private pages.` : `${stay}, because of changes made after the import.`);
+  }
   return lines;
 }
 /** Whether there's anything for taking it back to do. */
@@ -211,21 +215,21 @@ export const canGo = (look: Look): boolean => look.goes.pages + look.goes.databa
 /** What went, once an import was taken back. */
 export function takenLine(back: TakenBack): string {
   const went = backCount(back);
-  const stayed = back.stayed === 0 ? "" : ` ${count(back.stayed, "page or database", "pages and databases")} stayed, because of changes made here.`;
-  return `${went === null ? "What it made was in the trash already." : `${went} went to the trash.`}${stayed}`;
+  const stayed = back.stayed === 0 ? "" : ` ${back.stayed.toLocaleString("en-US")} stayed, because of changes made after the import.`;
+  return `${went === null ? `${back.stayed > 0 ? "Everything else it made" : "Everything it made"} was in the trash already.` : `${went} went to the trash.`}${stayed}`;
 }
 
 const WHY: Record<Why, string> = {
-  words: "text was changed here",
-  place: "renamed, moved or given an icon here",
-  table: "a row, column or view was changed here",
-  shared: "shared, or has a link",
-  comments: "has comments",
-  added: "a page was added in it",
-  holds: "holds something that stays",
-  inside: "is in something that stays",
+  words: "its text was changed",
+  place: "it was renamed, moved or given an icon",
+  table: "this table was changed, or another table links to it",
+  shared: "it's shared with a guest, or has a public link",
+  comments: "it has comments",
+  added: "a page was added inside it",
+  holds: "something inside it stays",
+  inside: "the page or table it's in stays",
 };
-export const whyLabel = (why: Why): string => WHY[why] ?? "changed here";
+export const whyLabel = (why: Why): string => WHY[why] ?? "it was changed";
 
 /** Where the import goes, in words, for the screen's summary. */
 export function destinationLine(job: Pick<JobView, "destination" | "parentId">, titleOf: (id: string) => string | undefined): string {

@@ -76,6 +76,7 @@ export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL
   const [lost, setLost] = useState<string | null>(null);
   const [uploading, setUploading] = useState<{ sent: number; total: number } | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     let live = true;
@@ -151,6 +152,11 @@ export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL
     }
   };
 
+  /** The job as it is now, wherever it's held: the member may have gone on to something else while it was asked for. */
+  const settle = (next: JobView) => {
+    setAll((held) => held.map((j) => (j.id === next.id ? next : j)));
+    setJob((shown) => (shown?.id === next.id ? next : shown));
+  };
   const titleOf = (id: string) => places.find((p) => p.id === id)?.title;
   const cancel = (target: JobView) => async () => {
     controller.current?.abort();
@@ -160,7 +166,9 @@ export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL
   if (job === undefined) return <p className="empty">Loading imports…</p>;
   return (
     <section className="import-screen" aria-label="Import">
-      <h1>Import</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        Import
+      </h1>
       {problem === null ? null : (
         <p className="problem" role="alert">
           {problem}
@@ -184,7 +192,7 @@ export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL
               }
             }}
           />
-          <Earlier jobs={all.filter((j) => j.canTakeBack === true)} titleOf={titleOf} onOpen={(j) => (setProblem(null), setJob(j))} />
+          <Earlier jobs={all.filter((j) => j.canTakeBack === true)} titleOf={titleOf} onOpen={(j) => (setProblem(null), setJob(j), heading.current?.focus())} />
         </>
       ) : (
         <JobPanel
@@ -198,13 +206,20 @@ export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL
           onCancel={cancel(job)}
           onLookBack={() => imports.lookBack(job.id)}
           onTakeBack={async () => {
-            const next = await imports.takeBack(job.id);
-            setJob(next);
+            try {
+              settle(await imports.takeBack(job.id));
+            } catch (error) {
+              // It may be done though its answer was lost, or someone else has done it: shown as it is now.
+              await imports.get(job.id).then(settle, () => {});
+              throw error;
+            }
           }}
           onAgain={() => {
-            if (job.mine) putAway.set(job.id);
+            // Only the member's latest is shown on its own, so only that one is put away.
+            if (job.mine && (all.find((j) => j.mine)?.id === job.id || !all.some((j) => j.id === job.id))) putAway.set(job.id);
             setJob(null);
             setProblem(null);
+            heading.current?.focus();
             imports.list().then(setAll, () => {});
           }}
         />
@@ -359,6 +374,13 @@ function JobPanel({ job, uploading, manager, titleOf, openPage, onResume, onStar
   const canCancel = isOpen(job) && (job.mine || manager);
   const where = destinationLine(job, titleOf);
   const progress = job.state === "writing" && job.progress.batches !== null ? { max: job.progress.batches, value: job.progress.done } : uploading !== null ? { max: uploading.total, value: uploading.sent } : null;
+  // Taken back while this was open: the button pressed is gone, so whoever pressed it is taken to what happened.
+  const result = useRef<HTMLParagraphElement>(null);
+  const before = useRef(job);
+  useEffect(() => {
+    if (before.current.id === job.id && before.current.takenBack == null && job.takenBack != null) result.current?.focus();
+    before.current = job;
+  }, [job]);
   return (
     <div className="import-job" data-state={job.state}>
       <p>
@@ -369,7 +391,7 @@ function JobPanel({ job, uploading, manager, titleOf, openPage, onResume, onStar
         {uploading !== null ? `Uploading ${bytes(uploading.sent)} of ${bytes(uploading.total)}. Keep this tab open until the upload is done; after that, the import carries on without it.` : progressLine(job)}
       </p>
       {progress === null ? null : <progress max={Math.max(progress.max, 1)} value={progress.value} />}
-      {job.problem === null || job.state === "done" ? null : (
+      {job.problem === null || job.state === "done" || job.takenBack != null ? null : (
         <p className={job.state === "cancelled" ? "note" : "problem"} role={job.state === "failed" ? "alert" : undefined}>
           {job.problem}
         </p>
@@ -387,8 +409,10 @@ function JobPanel({ job, uploading, manager, titleOf, openPage, onResume, onStar
       {job.state === "ready" && job.preview !== null ? job.mine ? <Preview job={job} onStart={onStart} /> : <p>Waiting for the member who started it to check it and start it.</p> : null}
       {job.takenBack != null ? (
         <section aria-label="Taken back">
-          <p data-testid="import-taken-back">{takenLine(job.takenBack)}</p>
-          <p className="note">Restore a page from the trash and what went with it comes back too. Import this export again to add the pages anew.</p>
+          <p ref={result} tabIndex={-1} data-testid="import-taken-back">
+            {takenLine(job.takenBack)}
+          </p>
+          <p className="note">To undo this, restore a page from the trash: what went with it comes back too. To add the pages again, import the same export. Pages that stayed or were restored aren't added twice.</p>
         </section>
       ) : job.state === "done" && job.result !== null ? (
         <Done job={job} openPage={openPage} />
@@ -612,6 +636,9 @@ function DatabaseChoices({ database, choice, onChange }: { database: PreviewData
   );
 }
 
+/** Tells two imports of one export apart. */
+const startedAt = (job: JobView) => new Date(job.createdAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
 /** Imports that can still be taken back, once their result was put away, or another member's. */
 function Earlier({ jobs, titleOf, onOpen }: { jobs: readonly JobView[]; titleOf: (id: string) => string | undefined; onOpen: (job: JobView) => void }) {
   if (jobs.length === 0) return null;
@@ -622,10 +649,10 @@ function Earlier({ jobs, titleOf, onOpen }: { jobs: readonly JobView[]; titleOf:
       <ul className="import-earlier">
         {jobs.map((j) => (
           <li key={j.id}>
-            <button type="button" className="link" onClick={() => onOpen(j)}>
+            <button type="button" className="link" aria-label={`${j.sourceKey}, ${startedAt(j)}`} onClick={() => onOpen(j)}>
               {j.sourceKey}
             </button>
-            , {destinationLine(j, titleOf)}, {new Date(j.createdAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+            , {startedAt(j)}, {destinationLine(j, titleOf)}
             {j.mine ? "" : ", by another member"}
           </li>
         ))}
@@ -641,14 +668,23 @@ function TakeBack({ look, takeBack, openPage }: { look: () => Promise<Look>; tak
   const [problem, setProblem] = useState<string | null>(null);
   const live = useRef(true);
   const lines = useRef<HTMLDivElement>(null);
+  const ask = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
   useEffect(() => {
     live.current = true;
     return () => void (live.current = false);
   }, []);
-  // The button that opened this is gone: whoever used it with a keyboard or screen reader is taken to what it says.
+  // The button that was pressed is gone: whoever used it with a keyboard or screen reader is taken to what it says, and
+  // back to it afterwards.
   useEffect(() => {
-    if (seen !== null) lines.current?.focus();
-  }, [seen]);
+    if (seen !== null) {
+      asked.current = true;
+      lines.current?.focus();
+    } else if (asked.current && !busy) {
+      asked.current = false;
+      ask.current?.focus();
+    }
+  }, [seen, busy]);
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
     setProblem(null);
@@ -673,6 +709,7 @@ function TakeBack({ look, takeBack, openPage }: { look: () => Promise<Look>; tak
         {alert}
         <p>
           <button
+            ref={ask}
             type="button"
             className="link danger"
             disabled={busy}
@@ -683,16 +720,16 @@ function TakeBack({ look, takeBack, openPage }: { look: () => Promise<Look>; tak
               })
             }
           >
-            Take this import back
+            {busy ? "Checking…" : "Take this import back"}
           </button>
         </p>
       </>
     );
   }
   return (
-    <section className="import-back" aria-label="Take this import back">
-      <h2>Take this import back?</h2>
-      <div ref={lines} tabIndex={-1} data-testid="import-back-lines">
+    <section className="import-back" aria-labelledby="import-back-title">
+      <h2 id="import-back-title">Take this import back?</h2>
+      <div ref={lines} role="group" aria-labelledby="import-back-title" tabIndex={-1} data-testid="import-back-lines">
         {lookLines(seen).map((line) => (
           <p key={line}>{line}</p>
         ))}
@@ -716,7 +753,7 @@ function TakeBack({ look, takeBack, openPage }: { look: () => Promise<Look>; tak
           {seen.stayed > seen.stays.length ? <li>and {(seen.stayed - seen.stays.length).toLocaleString("en-US")} more</li> : null}
         </ul>
       )}
-      {canGo(seen) ? <p className="note">Nothing is deleted for good: you can restore it from the trash. Files it brought still count toward your storage while they're there.</p> : null}
+      {canGo(seen) ? <p className="note">Nothing is deleted for good: you can restore it from the trash. Any files it brought still count toward your storage while they're there.</p> : null}
       <p>
         {canGo(seen) ? (
           <button type="button" className="danger" disabled={busy} onClick={() => void run(takeBack)}>

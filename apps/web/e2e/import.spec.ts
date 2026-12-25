@@ -257,10 +257,10 @@ test.describe("positive", () => {
     await expect(page.locator(".save-state")).toHaveAttribute("data-state", "saved", { timeout: 30_000 });
 
     await openImport(page);
-    await expect(await takeBack(page)).toHaveText("2 pages and 1 database with 2 rows go to the trash.1 page or database stays, because of changes made here since.");
-    await expect(page.getByRole("list", { name: "What stays" })).toHaveText("Diary: text was changed here");
+    await expect(await takeBack(page)).toHaveText("2 pages and 1 database with 2 rows go to the trash.1 stays, because of changes made after the import.");
+    await expect(page.getByRole("list", { name: "What stays" })).toHaveText("Diary: its text was changed");
     await page.getByRole("button", { name: "Move to the trash" }).click();
-    await expect(page.getByTestId("import-taken-back")).toHaveText("2 pages and 1 database with 2 rows went to the trash. 1 page or database stayed, because of changes made here.");
+    await expect(page.getByTestId("import-taken-back")).toHaveText("2 pages and 1 database with 2 rows went to the trash. 1 stayed, because of changes made after the import.");
     await openSidebar(page);
     await expect(sidebar(page).getByRole("link", { name: "Work" })).toHaveCount(0, { timeout: 30_000 });
     await expect(sidebar(page).getByRole("link", { name: "Diary" })).toBeVisible();
@@ -297,7 +297,7 @@ test.describe("negative", () => {
     await expect(ben.page.getByRole("region", { name: "Earlier imports" })).toHaveCount(0);
 
     await openImport(olga.page);
-    await olga.page.getByRole("region", { name: "Earlier imports" }).getByRole("button", { name: "notebook" }).click();
+    await olga.page.getByRole("region", { name: "Earlier imports" }).getByRole("button", { name: /^notebook, / }).click();
     await expect(await takeBack(olga.page)).toHaveText("3 pages and 1 database with 2 rows go to the trash.");
     await olga.page.getByRole("button", { name: "Move to the trash" }).click();
     await expect(olga.page.getByTestId("import-taken-back")).toBeVisible();

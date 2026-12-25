@@ -216,11 +216,11 @@ describe("edge cases", () => {
 });
 
 describe("positive", () => {
-  const look = (goes: [number, number, number], stayed = 0, trashed = 0) => ({ goes: { pages: goes[0], databases: goes[1], rows: goes[2] }, stayed, stays: [], trashed });
+  const look = (goes: [number, number, number], stayed = 0, trashed = 0) => ({ goes: { pages: goes[0], databases: goes[1], rows: goes[2] }, stayed, stays: stayed > 0 ? [{ id: "p", title: "P", kind: "page" as const, why: "words" as const }] : [], trashed });
 
   it("says what taking an import back will do, one thing or many (decision 0154)", () => {
-    expect(lookLines(look([38, 0, 0], 2))).toEqual(["38 pages go to the trash.", "2 pages and databases stay, because of changes made here since."]);
-    expect(lookLines(look([1, 0, 0], 1))).toEqual(["1 page goes to the trash.", "1 page or database stays, because of changes made here since."]);
+    expect(lookLines(look([38, 0, 0], 2))).toEqual(["38 pages go to the trash.", "2 stay, because of changes made after the import."]);
+    expect(lookLines(look([1, 0, 0], 1))).toEqual(["1 page goes to the trash.", "1 stays, because of changes made after the import."]);
     expect(lookLines(look([0, 1, 1]))).toEqual(["1 database with 1 row goes to the trash."]);
     expect(lookLines(look([1, 2, 1_500]))).toEqual(["1 page and 2 databases with 1,500 rows go to the trash."]);
   });
@@ -228,13 +228,21 @@ describe("positive", () => {
   it("says what went, and that an import was taken back whatever state it ended in", () => {
     const back = { at: "2026-12-25T00:00:00.000Z", pages: 3, databases: 0, rows: 0, stayed: 0 };
     expect(takenLine(back)).toBe("3 pages went to the trash.");
-    expect(takenLine({ ...back, stayed: 1 })).toBe("3 pages went to the trash. 1 page or database stayed, because of changes made here.");
+    expect(takenLine({ ...back, stayed: 1 })).toBe("3 pages went to the trash. 1 stayed, because of changes made after the import.");
     expect(progressLine(job({ state: "cancelled", takenBack: back }))).toBe("This import was taken back.");
   });
 
   it("gives each reason a page stays its own words", () => {
-    const all = (["words", "place", "table", "shared", "comments", "added", "holds", "inside"] as const).map(whyLabel);
-    expect(new Set(all).size).toBe(8);
+    expect(Object.fromEntries((["words", "place", "table", "shared", "comments", "added", "holds", "inside"] as const).map((w) => [w, whyLabel(w)]))).toEqual({
+      words: "its text was changed",
+      place: "it was renamed, moved or given an icon",
+      table: "this table was changed, or another table links to it",
+      shared: "it's shared with a guest, or has a public link",
+      comments: "it has comments",
+      added: "a page was added inside it",
+      holds: "something inside it stays",
+      inside: "the page or table it's in stays",
+    });
   });
 });
 
@@ -250,11 +258,19 @@ describe("edge cases", () => {
   it("still has something to do when all of it is in the trash already", () => {
     const trashed = { goes: { pages: 0, databases: 0, rows: 0 }, stayed: 0, stays: [], trashed: 3 };
     expect(canGo(trashed)).toBe(true);
-    expect(lookLines(trashed)).toEqual(["What it made is in the trash already. Take it back, and importing this export again makes new pages."]);
-    expect(takenLine({ at: "", pages: 0, databases: 0, rows: 0, stayed: 0 })).toBe("What it made was in the trash already.");
+    expect(lookLines(trashed)).toEqual(["Everything it made is in the trash already. Take it back, and importing this export again adds those pages again."]);
+    expect(takenLine({ at: "", pages: 0, databases: 0, rows: 0, stayed: 0 })).toBe("Everything it made was in the trash already.");
+    // With one changed as well, "everything" would be untrue.
+    const plan = { id: "p", title: "Plan", kind: "page" as const, why: "words" as const };
+    expect(lookLines({ ...trashed, stayed: 1, stays: [plan] })[0]).toMatch(/^Everything else it made is in the trash already/);
+    expect(takenLine({ at: "", pages: 0, databases: 0, rows: 0, stayed: 1 })).toBe("Everything else it made was in the trash already. 1 stayed, because of changes made after the import.");
+  });
+
+  it("says where a page is that the member may not see", () => {
+    expect(lookLines({ goes: { pages: 1, databases: 0, rows: 0 }, stayed: 1_200, stays: [], trashed: 0 })[1]).toBe("1,200 stay, in someone else's Private pages.");
   });
 
   it("has words for a reason a newer server gives", () => {
-    expect(whyLabel("moons" as never)).toBe("changed here");
+    expect(whyLabel("moons" as never)).toBe("it was changed");
   });
 });
