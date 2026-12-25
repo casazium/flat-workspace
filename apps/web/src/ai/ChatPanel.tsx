@@ -5,7 +5,7 @@ import { useOnline } from "../workspace/online.ts";
 import { answerText } from "./answer.tsx";
 import { NewTable, wrongCount } from "./NewTable.tsx";
 import { Working } from "./Working.tsx";
-import type { AiStatus, ApplyRequest, ChatLine, ChatMessage, ChatProposal, ChatRequest } from "../workspace/api.ts";
+import { SERVER_AWAY, type AiStatus, type ApplyRequest, type ChatLine, type ChatMessage, type ChatProposal, type ChatRequest } from "../workspace/api.ts";
 
 /**
  * Chat (M6 PR 2c; docs/design/m6-ai-mcp.md, "Chat"; decision 0082). The person asks about the workspace; the answer
@@ -80,7 +80,12 @@ type Asked = { pageId: string | null; sent: string | null; text: string };
 type Entry = { role: "user"; text: string } | Answer;
 
 const newId = (prefix: string) => `${prefix}_${crypto.randomUUID()}`;
-const messageOf = (e: unknown): string => ((e as { status?: number }).status === 0 ? "Chat needs a connection. Try again once you're online." : e instanceof Error ? e.message : String(e));
+/** What went wrong, for the person; `again` says how to try again once a server that is away is back. */
+function messageOf(e: unknown, again: string): string {
+  if ((e as { status?: number }).status === 0) return "Chat needs a connection. Try again once you're online.";
+  const message = e instanceof Error ? e.message : String(e);
+  return message === SERVER_AWAY ? `The server can't be reached right now. ${again}` : message;
+}
 
 /** The heading a text starts with. */
 const HEADING = /^\s*#{1,6} +([^\n]{1,200}?)[ #]*(?:\n|$)/;
@@ -357,7 +362,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
       if (!abort.signal.aborted && STALE.has((e as { code?: string }).code ?? "")) onStale?.();
       // Refused before the answer began: the question goes back in the box, to send again as it was.
       if (!heard && !abort.signal.aborted) setDraft((d) => (d === "" ? words : d));
-      update((a) => ({ ...a, problem: abort.signal.aborted ? "Stopped." : messageOf(e), step: null }));
+      update((a) => ({ ...a, problem: abort.signal.aborted ? "Stopped." : messageOf(e, "Ask again in a minute."), step: null }));
     } finally {
       update((a) => ({ ...a, done: true, step: null }));
       setBusy(false);
@@ -380,7 +385,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
     } catch (e) {
       const status_ = (e as { status?: number }).status;
       if (status_ === 409) setProposal(p.proposal.id, { state: "changed" });
-      else setProposal(p.proposal.id, { state: "failed", problem: messageOf(e) });
+      else setProposal(p.proposal.id, { state: "failed", problem: messageOf(e, "Press Apply again in a minute: the change is only made once.") });
     }
   }
 
@@ -518,7 +523,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                 () => setAllowing(false),
                 (e: unknown) => {
                   setAllowing(false);
-                  setAllowProblem(messageOf(e));
+                  setAllowProblem(messageOf(e, "Try again in a minute."));
                 },
               );
             }}

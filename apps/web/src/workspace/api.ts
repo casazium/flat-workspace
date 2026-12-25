@@ -262,6 +262,10 @@ export const SIGN_OUT_PENDING_CODE = "SIGN_OUT_PENDING";
 /** Statuses that mean the server couldn't be reached: nothing answered, or the proxy in front of it did. */
 export const unreachable = (error: unknown): boolean => error instanceof ApiError && [0, 502, 503, 504].includes(error.status);
 
+/** What a refusal says when it came from the proxy in front of the server, which gives no reason: our own always do. */
+export const SERVER_AWAY = "the server can't be reached right now";
+const unexplained = (status: number): string => ([502, 503, 504].includes(status) ? SERVER_AWAY : `request failed (${status})`);
+
 /** How a sign-out went: done on the server, or done on this device with the server still to be told. */
 export type SignedOut = "done" | "pending";
 
@@ -329,7 +333,7 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     const data = (await response.json().catch(() => null)) as { success?: unknown; error?: unknown; message?: unknown; code?: unknown } | null;
     if (response.ok && data?.success === true) return;
     if (response.ok) throw new ApiError(0, "can't reach the server");
-    const message = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : `request failed (${response.status})`;
+    const message = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : unexplained(response.status);
     throw new ApiError(response.status, message, typeof data?.code === "string" ? data.code : null);
   }
   /**
@@ -406,7 +410,7 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     if (!response.ok) {
       // Our routes answer { error }; Better Auth's answer { message, code }.
       const data = (await response.json().catch(() => null)) as { error?: unknown; message?: unknown; code?: unknown } | null;
-      const message = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : `request failed (${response.status})`;
+      const message = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : unexplained(response.status);
       throw new ApiError(response.status, message, typeof data?.code === "string" ? data.code : null);
     }
     return response;

@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, type AiStatus, type ApplyRequest, type ChatLine, type ChatProposal, type ChatRequest } from "../workspace/api.ts";
+import { ApiError, SERVER_AWAY, type AiStatus, type ApplyRequest, type ChatLine, type ChatProposal, type ChatRequest } from "../workspace/api.ts";
 import { asNewPage, ASK_FOR_CHANGE, atTop, ChatPanel, elsewhere, MAX_SENT_CHARS, MAX_SENT_MESSAGES, proposalTitle, sentMessages, titlesIn, type ChatPanelProps } from "./ChatPanel.tsx";
 
 /** The chat panel (M6 PR 2c): asking, the answer as it streams, pages read, proposals applied or not, and refusals. */
@@ -1357,5 +1357,41 @@ describe("asked for as a change, and still none", () => {
     await t.end();
     expect(people().getByRole("button", { name: "Apply" })).toBeTruthy();
     expect(screen.queryByText(/Chat couldn't make this change/)).toBeNull();
+  });
+});
+
+describe("a server that is away", () => {
+  const away = () => new ApiError(503, SERVER_AWAY);
+
+  it("positive: a failed Apply says so and what to do, and the same press works once it is back", async () => {
+    const t = setup();
+    t.send("Rename it");
+    t.line({ type: "proposal", proposal: RENAME });
+    await t.end();
+    t.setApply(async () => Promise.reject(away()));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    const words = "The server can't be reached right now. Press Apply again in a minute: the change is only made once.";
+    await waitFor(() => expect(screen.getByText(words)).toBeTruthy());
+    t.setApply(async () => ({}));
+    fireEvent.click(screen.getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(screen.getByText(/^Applied\./)).toBeTruthy());
+    expect(screen.queryByText(words)).toBeNull();
+    expect(new Set(t.applied.map((a) => a.idempotencyKey)).size).toBe(1);
+  });
+
+  it("negative: a question that failed isn't told to press Apply, and a reason the server gave stays as it is", async () => {
+    const t = setup();
+    t.send("Hi");
+    await t.fail(away());
+    expect(screen.getByRole("alert").textContent).toBe("The server can't be reached right now. Ask again in a minute.");
+    t.send("Hi");
+    await t.fail(new ApiError(503, "AI is busy on this server: try again later", "budget"));
+    expect(screen.getAllByRole("alert").at(-1)!.textContent).toBe("AI is busy on this server: try again later");
+  });
+
+  it("edge case: allowing Private pages says to try again", async () => {
+    setup({ privatePage: true, status: { ...READY, privateAsked: true }, allowPrivate: async () => Promise.reject(away()) });
+    fireEvent.click(screen.getByRole("button", { name: "Allow AI on my Private pages" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("The server can't be reached right now. Try again in a minute."));
   });
 });

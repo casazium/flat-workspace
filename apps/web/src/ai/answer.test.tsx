@@ -162,3 +162,38 @@ describe("a proposal's id, with its card shown below", () => {
     expect(said(`${PROPOSAL} proposal ID: ${PROPOSAL}`)).toBe("the card below proposal: the card below");
   });
 });
+
+describe("ids written with unusual spaces", () => {
+  const said = (text: string, writing = false) => {
+    const { container } = render(<p>{answerText(text, { titleOf: (id) => TITLES[id], pageHref: (id) => id, open: () => {}, hasCard: (id) => id === PROPOSAL, writing })}</p>);
+    return container.firstElementChild!.textContent;
+  };
+  const SPACES = [" ", "\t", "\u00a0", "\u202f", "\u2009", "\u3000"];
+
+  it("positive: the answer seen on staging, with a narrow space after ID, loses the whole bracket", () => {
+    expect(said(`Check the proposal (ID\u202f${PROPOSAL}) and apply it if it looks right.`)).toBe("Check the proposal and apply it if it looks right.");
+    for (const s of SPACES) {
+      const at = JSON.stringify(s);
+      expect(said(`The change${s}(proposal${s}ID:${s}${PROPOSAL}) waits`), at).toBe("The change waits");
+      expect(said(`The proposal${s}${PROPOSAL} waits`), at).toBe("The proposal waits");
+      expect(said(`The proposal${s}ID${s}is${s}${PROPOSAL}`), at).toBe(`The proposal${s}is${s}the card below`);
+      expect(said(`Open it (page${s}ID${s}p_1)`), at).toBe("Open it (Plan)");
+    }
+  });
+
+  it("positive: with more in the brackets, only the word ID goes", () => {
+    for (const label of ["ID ", "ID: ", "id:", "ID\u202f"]) expect(said(`Check it (${label}${PROPOSAL}, below).`), label).toBe("Check it (the card below, below).");
+  });
+
+  it("negative: ID stays where it isn't about a proposal, and a line's end is no space", () => {
+    expect(said("Its number (ID 42) and (ID\u202f42).")).toBe("Its number (ID 42) and (ID\u202f42).");
+    expect(said(`A grid ${PROPOSAL}`)).toBe("A grid the card below");
+    expect(said(`(grid ${PROPOSAL}, x)`)).toBe("(grid the card below, x)");
+    expect(said(`The proposal\n${PROPOSAL}`)).toBe("The proposal\nthe card below");
+  });
+
+  it("edge case: nothing of the bracket shows while its id is being written", () => {
+    const whole = `Check the proposal (ID\u202f${PROPOSAL})`;
+    for (let i = whole.indexOf("pr_") + 3; i <= whole.length; i++) expect(said(whole.slice(0, i), true)!.trimEnd(), String(i)).toBe("Check the proposal");
+  });
+});

@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import { ApiError, createApi, gatedFetch, SIGN_OUT_PENDING_CODE, SIGN_OUT_PENDING_KEY, NEWER_SESSION_MARGIN_MS, unreachable, WORKSPACE_HEADER, type ChatLine, type InlineLine } from "./api.ts";
+import { ApiError, SERVER_AWAY, createApi, gatedFetch, SIGN_OUT_PENDING_CODE, SIGN_OUT_PENDING_KEY, NEWER_SESSION_MARGIN_MS, unreachable, WORKSPACE_HEADER, type ChatLine, type InlineLine } from "./api.ts";
 
 type Seen = { url: string; init: RequestInit };
 function server(status: number, body: unknown, seen: Seen[] = []) {
@@ -274,7 +274,7 @@ describe("negative", () => {
 
 describe("edge cases", () => {
   it("uses a generic message when an error body isn't JSON or has no usable message", async () => {
-    await expect(server(502, undefined).account()).rejects.toMatchObject({ status: 502, message: "request failed (502)", code: null });
+    await expect(server(404, undefined).account()).rejects.toMatchObject({ status: 404, message: "request failed (404)", code: null });
     await expect(server(500, { error: 42, message: 7, code: 3 }).account()).rejects.toMatchObject({ message: "request failed (500)", code: null });
   });
 
@@ -731,5 +731,16 @@ describe("edge cases, signing out offline (M7 PR 6d)", () => {
     for (const status of [0, 502, 503, 504]) expect(unreachable(new ApiError(status, "x")), String(status)).toBe(true);
     for (const status of [400, 401, 403, 429, 500, 501]) expect(unreachable(new ApiError(status, "x")), String(status)).toBe(false);
     expect(unreachable(new Error("x"))).toBe(false);
+  });
+});
+
+describe("a server that is away, with a proxy answering for it", () => {
+  it("positive: is said to be out of reach, whatever the proxy sent", async () => {
+    for (const status of [502, 503, 504]) for (const body of [undefined, {}, { error: 1 }]) await expect(server(status, body).account()).rejects.toMatchObject({ status, message: SERVER_AWAY, code: null });
+  });
+
+  it("negative: our own reason for one of these is kept, and other failures aren't called this", async () => {
+    await expect(server(503, { error: "exports aren't set up on this server" }).account()).rejects.toMatchObject({ message: "exports aren't set up on this server" });
+    for (const status of [400, 500, 501, 505]) await expect(server(status, undefined).account()).rejects.toMatchObject({ message: `request failed (${status})` });
   });
 });
