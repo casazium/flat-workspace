@@ -47,6 +47,15 @@ export function HomePage({ appUrl }: SiteProps) {
         <ChatDemo />
       </section>
 
+      <section id="ai" className="wrap band">
+        <div className="split">
+          <h2>Your knowledge stays put. Bring your own AI.</h2>
+          <p>
+            Your team’s pages live in Decklepad, not inside an AI. Connect any AI tool that supports MCP, or run the built-in chat on your own key or model. Switch whenever you like and lose nothing.
+          </p>
+        </div>
+      </section>
+
       <section className="blue">
         <div className="wrap band">
           <div className="split">
