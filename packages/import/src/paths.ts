@@ -48,6 +48,10 @@ export const dirname = (path: string): string => {
 
 export const basename = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
+/** Whether an address names a picture, document or recording: `plan.pdf`, not `plan`, `plan.md` or a page called `Node.js`. */
+export const namesFile = (address: string): boolean =>
+  /\.(?:png|jpe?g|gif|webp|avif|bmp|svg|tiff?|heic|ico|pdf|docx?|xlsx?|pptx?|od[tsp]|rtf|txt|epub|zip|gz|7z|mp[34]|m4[av]|wav|ogg|flac|mov|webm|mkv|avi)$/i.test(address.replace(/[?#].*$/s, "").trim());
+
 /** File name without its last extension; a dotfile keeps its name. */
 export const stem = (path: string): string => {
   const base = basename(path);

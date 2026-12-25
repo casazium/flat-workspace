@@ -65,7 +65,7 @@ Read in Markdown files, outside code. Everything else stays as it is.
 
 - **Several match:** the one in the same folder is used. If there's none, it isn't linked, and the report lists the name and the files it could mean. We don't guess.
 - **Nothing matches:** it is read exactly as it is today, and the report counts it. So `[[1, 2]]` in a sentence about lists isn't damaged. The reader works on one file at a time and can't know what the others hold, so it hands on both readings, and the choice is made once every file is known.
-- **A table the person then leaves out** is no longer there to link to. The link becomes text and is counted as not working.
+- **A table the person then leaves out** is no longer there to link to. The link becomes text saying so. The count of links is made before that choice, so it doesn't change.
 - **Only when importing files.** AI tools and Chat write Markdown through the same reader, and there `[[…]]` stays text, as now. So does our own export format, where it is always something a person typed.
 
 **In tables:** in a Markdown table the `|` must be written `\|`, or the table's own rules split the cell there, before links are looked for. That is reported. A CSV cell holding only `[[Name]]` is read as the name.
@@ -76,10 +76,10 @@ Read in Markdown files, outside code. Everything else stays as it is.
 - **Read what we can:**
   - a callout with a title becomes a callout, with the title as its first line in bold;
   - `==words==` becomes bold, as highlighted text in HTML does today, only with no space just inside the signs, so `a == b and c == d` is left alone;
-  - hidden notes are **left out and reported**, as HTML comments are today, since showing one could reveal something private. Only two clear forms count: `%%` around words with no space or digit against the outside of either sign, and a block between two lines holding only `%%`. So `100%% … 50%%` is left alone;
+  - hidden notes are **left out and reported**, as HTML comments are today, since showing one could reveal something private. Only clear forms count: `%%` around words, with no space just inside and no letter or digit just outside; a note with its line to itself; and a block between two lines holding only `%%`. So `100%% … 50%%` is left alone, and anything else that may be a note is kept and reported;
   - math and labels stay as text.
 - **A file no page uses** no longer counts as carried over. The report lists it as left out, which is what happens.
-- **Links get their own line at the top,** ahead of any percentage: "412 of 430 links between pages work. 18 don't: see which."
+- **Links get their own line at the top,** ahead of any percentage: "412 of 430 links between pages work. 18 don't", with up to ten of them named under "links".
 - **The percentage stays,** below that line, counted with all of the above. It will be lower than today's for some folders. That is the point.
 
 The [import check](import-check.md) uses the same report, so the public page becomes honest too. Our published scores are worked out again.

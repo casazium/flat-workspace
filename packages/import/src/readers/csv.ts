@@ -4,6 +4,7 @@ import { LIMITS } from "../limits.ts";
 import { extension, stem } from "../paths.ts";
 import { Reporter } from "../report.ts";
 import { clean, idOf } from "../text.ts";
+import { bracketedCell, reportInCell } from "../brackets.ts";
 import { ReaderLimit, type ImportColumn, type ImportRow, type JsonValue, type ParsedDatabase } from "../types.ts";
 import { inferColumn, parseNumber } from "./infer.ts";
 import { sanitizeName, withSuffix } from "./names.ts";
@@ -223,6 +224,16 @@ export function readCsv(text: string, path: string): ParsedDatabase {
   const header = scanned.rows[0] ?? [];
   const body = scanned.rows.slice(1);
   const bodyRaw = scanned.raw.slice(1);
+  // A cell holding only `[[Name]]` is that name, in its raw text too, which the import reads again (decision 0152).
+  body.forEach((row, r) =>
+    row.forEach((cell, c) => {
+      const name = bracketedCell(cell.trim());
+      if (name === null) return reportInCell(cell, report, r + 2);
+      row[c] = name;
+      bodyRaw[r]![c] = name;
+      report.add("csv-brackets", "approximate", { reason: because("cell-brackets"), line: r + 2, preserved: cell.trim() });
+    }),
+  );
   const width = body.reduce((max, r) => Math.max(max, r.length), header.length);
   if (width > LIMITS.csvColumns) throw new ReaderLimit(`more than ${LIMITS.csvColumns} columns`);
   if (width * body.length > LIMITS.csvCells) throw new ReaderLimit(`more than ${LIMITS.csvCells} cells after padding`);

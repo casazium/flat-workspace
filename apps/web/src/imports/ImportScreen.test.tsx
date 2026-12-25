@@ -322,6 +322,19 @@ describe("positive", () => {
   });
 });
 
+describe("positive", () => {
+  it("says how many links between pages work, once the report counts them", async () => {
+    const s = setup();
+    await pick(["notes.md", "# Notes"]);
+    fireEvent.click(screen.getByRole("button", { name: "Upload and read" }));
+    await screen.findByText("Reading your export…");
+    const check = PREVIEW.check!;
+    s.set("j_new", { state: "ready", preview: { ...PREVIEW, check: { ...check, summary: { ...check.summary, links: { working: 3, broken: 0 } } } } });
+    const found = await screen.findByRole("region", { name: "What we found" });
+    expect(found.textContent).toContain("All 3 links between pages work.");
+  });
+});
+
 describe("negative", () => {
   it("keeps a folder imported before as it was: its choice can't be changed", async () => {
     setup([view({ state: "ready", preview: { ...AGAIN, databases: [{ ...AGAIN.databases[1]!, fixed: true, choice: { ...AGAIN.databases[1]!.choice, as: "pages" } }] } })]);

@@ -1,4 +1,5 @@
-import type { ReasonCode } from "./reasons.ts";
+import type { LinkTarget } from "./build.ts";
+import type { Reason, ReasonCode } from "./reasons.ts";
 import type { Property, PropertyType } from "@workspace/schema";
 
 /** The importer's intermediate form (docs/design/open-format-readers.md, section 4). */
@@ -27,7 +28,12 @@ export type ReportItem = {
   preserved?: string[];
 };
 
-export type ImportReport = { items: ReportItem[] };
+/**
+ * `links` counts links between pages, and links meant to be ones: those that work, and those that point to nothing
+ * here. Absent from reports kept before it was counted.
+ */
+export type ImportReport = { items: ReportItem[]; links?: LinkCount };
+export type LinkCount = { working: number; broken: number };
 
 export type FrontMatterValue = { value: JsonValue; raw: string | null };
 
@@ -76,12 +82,25 @@ export type ImportBundle = {
 };
 
 /** Inline content before links are resolved. A `link` object is shared by every piece of one link. */
-export type LinkRef = { href: string; title: string | null };
+export type LinkRef = {
+  href: string;
+  title: string | null;
+  /** What it points to, when that is already settled (brackets.ts). */
+  target?: LinkTarget;
+  /** What was left out of it, for the report. */
+  note?: LinkNote;
+};
+export type LinkNote = { reason: Reason; preserved?: string };
 export type MarkName = "bold" | "italic" | "underline" | "strike" | "inlineCode";
 export type Inline =
   | { k: "text"; text: string; marks: MarkName[]; link?: LinkRef }
   | { k: "break"; link?: LinkRef }
-  | { k: "image"; src: string; alt: string; title: string | null; link?: LinkRef };
+  | { k: "image"; src: string; alt: string; title: string | null; link?: LinkRef; target?: LinkTarget; note?: LinkNote }
+  /**
+   * A name in double brackets (readers/signs.ts), and how its text reads without them. brackets.ts turns it into a
+   * link or an image, or back into `ordinary`, before the page is built.
+   */
+  | { k: "bracket"; raw: string; embed: boolean; ordinary: Inline[]; line: number | undefined };
 
 /** `align` is the column alignment the source gave the cell, if any. */
 export type TableCell = { header: boolean; blocks: Block[]; align?: "left" | "center" | "right" };

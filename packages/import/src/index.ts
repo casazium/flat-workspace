@@ -5,6 +5,7 @@ export type * from "./types.ts";
 export { runCheck, type CheckResult } from "./archive/check.ts";
 // For the API's import jobs (M4 PR 2), which open an upload as the check does and find its attachments again to store them.
 export { openDrop } from "./archive/gather.ts";
+export { bracketedCell } from "./brackets.ts";
 export { stripRoot } from "./archive/root.ts";
 export { normalizeImportPath } from "./paths.ts";
 export type { BlobLike } from "./archive/source.ts";

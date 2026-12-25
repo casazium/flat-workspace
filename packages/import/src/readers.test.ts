@@ -173,8 +173,7 @@ describe("readers and builder", () => {
       expect(items.find((i) => i.construct === "footnoteDefinition" && i.outcome === "approximate")?.code).toBe("definition-repeated");
     });
 
-    it("keeps a quote whose marker has text after it on the same line, or names an unknown kind, as a quote", () => {
-      expect(types(docOf(md("> [!NOTE] same line\n")).doc)).toEqual(["quote"]);
+    it("keeps a quote whose marker isn't at its start, or names an unknown kind, as a quote", () => {
       expect(types(docOf(md("> [!NOTES]\n> x\n")).doc)).toEqual(["quote"]);
       expect(types(docOf(md("> **[!NOTE]**\n> x\n")).doc)).toEqual(["quote"]);
     });

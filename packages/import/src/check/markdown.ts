@@ -1,3 +1,4 @@
+import type { LinkCount } from "../types.ts";
 import type { CheckReport } from "./report.ts";
 
 /**
@@ -38,6 +39,18 @@ export function percentExact(share: number, anyChange: boolean): string {
 
 const plural = (count: number, one: string, many: string) => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 
+/** How many links between pages work, or null when there are none to speak of. */
+export function linksLine(links: LinkCount | undefined): string | null {
+  if (links === undefined) return null;
+  const { working, broken } = links;
+  const all = working + broken;
+  if (all === 0) return null;
+  const n = (x: number) => x.toLocaleString("en-US");
+  if (all === 1) return broken === 0 ? "The one link between pages works." : "The one link between pages doesn't work. It's under “links” below.";
+  if (broken === 0) return `All ${n(all)} links between pages work.`;
+  return `${n(working)} of ${n(all)} links between pages ${working === 1 ? "works" : "work"}. ${n(broken)} ${broken === 1 ? "doesn't. It's" : "don't. They're"} under “links” below.`;
+}
+
 const SECTIONS = [
   ["failed", "Couldn't be read"],
   ["skipped", "Left out"],
@@ -53,6 +66,8 @@ export function toMarkdown(report: CheckReport, options: MarkdownOptions): strin
   lines.push(`Checked ${options.date}, reader version ${escapeInline(summary.readerVersion)}. Nothing was imported or stored.`, "");
   lines.push("## Summary", "");
   lines.push(`- ${plural(summary.pages, "page", "pages")}, ${plural(summary.databases.length, "table", "tables")} and ${plural(summary.attachments, "other file", "other files")} found, in ${plural(summary.folders, "folder", "folders")}.`);
+  const links = linksLine(summary.links);
+  if (links !== null) lines.push(`- ${links}`);
   lines.push(`- ${percentExact(summary.exactShare, changed > 0)} of what we found carries over exactly.`);
   lines.push(`- ${plural(summary.outcomes.approximate, "thing changes", "things change")} a little, ${plural(summary.outcomes.skipped, "is", "are")} left out, and ${summary.outcomes.failed.toLocaleString("en-US")} couldn't be read.`);
   lines.push("");

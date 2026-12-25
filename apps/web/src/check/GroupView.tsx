@@ -11,9 +11,10 @@ export function GroupView({ group }: { group: Group }) {
         <p className="note">Nothing.</p>
       ) : (
         <ul>
-          {group.items.map((item) => (
-            <li key={item.label}>
+          {group.items.map((item, i) => (
+            <li key={`${i}:${item.label}`}>
               <strong>{item.label}</strong> ({item.count.toLocaleString("en-US")}){item.plain !== null && `: ${item.plain}`}
+              {item.examples !== undefined && <span className="note"> For example: {item.examples.join(" · ")}</span>}
               {item.files.length > 0 && (
                 <details>
                   <summary>{item.files.length === 1 ? "In 1 file" : `In ${item.files.length.toLocaleString("en-US")} files`}</summary>

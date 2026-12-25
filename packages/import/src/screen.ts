@@ -4,7 +4,7 @@
  */
 export { pickedFiles, walkDropped, type Dropped, type EntryLike, type FileLike } from "./archive/dropped.ts";
 export type { Ignored } from "./archive/noise.ts";
-export { percentExact } from "./check/markdown.ts";
+export { linksLine, percentExact } from "./check/markdown.ts";
 export type { Change, CheckReport, Summary } from "./check/report.ts";
 export { LIMITS } from "./limits.ts";
 export { readCell, readingType, type Read, type ReadingKey } from "./readers/readings.ts";

@@ -7,6 +7,7 @@ export const textOf = (inlines: readonly Inline[]): string =>
     .map((i) => {
       if (i.k === "text") return i.text;
       if (i.k === "break") return "\n";
+      if (i.k === "bracket") return textOf(i.ordinary);
       return i.alt;
     })
     .join("");
