@@ -46,10 +46,10 @@ export type Choices = { databases: Record<string, DatabaseChoice>; destination: 
 
 /**
  * A database's columns as an import wrote them: each column's name, property and reading, and the title column.
- * `percent` is a column whose cells were written as "45%" and stored as 0.45. Absent in the records of imports made
- * before that, which stored 45.
+ * `percent` says of a number column read as found whether its cells were written as "45%", stored as 0.45. It is
+ * absent in the records of imports made before that, which stored 45.
  */
-export type WrittenColumns = { title: string | null; columns: { name: string; property: string; choice: ColumnChoice; type: string; percent?: true }[] };
+export type WrittenColumns = { title: string | null; columns: { name: string; property: string; choice: ColumnChoice; type: string; percent?: boolean }[] };
 /** What an earlier import of the export wrote at a path, and how it stands now. */
 export type EarlierItem = {
   kind: "page" | "database";
@@ -239,6 +239,16 @@ function propertyFor(id: string, column: ImportColumn, choice: ColumnChoice): Pr
 
 const isPercent = (property: Property): boolean => property.type === "number" && property.format === "percent";
 
+/**
+ * Whether a column written before had its cells as "45%". Records from before that was noted don't say, so where the
+ * column shows percentages: when the file has a sign now, or a number over 1 was stored, as that import did for 45%.
+ * Undefined when it can't be told.
+ */
+function signed(was: WrittenColumns["columns"][number], now: Property, database: ImportDatabase, column: number, rows: readonly EarlierRow[]): boolean | undefined {
+  if (was.percent !== undefined || !isPercent(now) || was.choice !== "inferred") return was.percent;
+  return database.rows.some((r) => parsePercent((r.raw[column] ?? "").trim()) !== null) || rows.some((r) => Math.abs(Number(r.cells[was.property] ?? 0)) > 1);
+}
+
 /** The option with this name, or one made from `[[Name]]` before such cells were read as names (decision 0152). */
 const optionNamed = (options: readonly { id: string; name: string }[], name: string): string | undefined => (options.find((o) => o.name === name) ?? options.find((o) => bracketedCell(o.name) === name))?.id;
 
@@ -247,7 +257,7 @@ const optionNamed = (options: readonly { id: string; name: string }[], name: str
  * then; a number or date column found as text this time by the plain reading; a select by its option's name.
  * Undefined when the cell no longer reads that way.
  */
-function cellAgain(database: ImportDatabase, row: number, column: number, choice: ColumnChoice, property: Property, percent: boolean): JsonValue | null | undefined {
+function cellAgain(database: ImportDatabase, row: number, column: number, choice: ColumnChoice, property: Property, percent: boolean | undefined): JsonValue | null | undefined {
   const raw = (database.rows[row]!.raw[column] ?? "").trim();
   const found = database.columns[column]!.property;
   if (property.type === "select") {
@@ -263,7 +273,7 @@ function cellAgain(database: ImportDatabase, row: number, column: number, choice
   if (property.type === "number" && choice === "inferred" && raw !== "" && !NULL_TOKEN.test(raw)) {
     // 45% and 45 aren't the same number: a column written from one doesn't take the other.
     const share = parsePercent(raw);
-    if (share !== null) return percent ? share : undefined;
+    if (share !== null) return percent === true || isPercent(property) ? share : undefined;
     if (percent) return undefined;
   }
   if (choice !== "inferred" || found.type === property.type) {
@@ -285,6 +295,8 @@ function cellAgain(database: ImportDatabase, row: number, column: number, choice
  */
 function cellFor(database: ImportDatabase, row: number, column: number, choice: ColumnChoice): JsonValue | null {
   const r = database.rows[row]!;
+  // From the cell's own text: a file read before this release and imported after it holds 45 for "45%".
+  if (choice === "inferred" && isPercent(database.columns[column]!.property)) return parsePercent((r.raw[column] ?? "").trim());
   if (choice === "inferred") return r.values[column] ?? null;
   const read = readCell(choice, r.raw[column] ?? "");
   if (!read.ok) throw new Error(`${database.path}: row ${row + 1} doesn't fit the reading chosen for column ${column + 1}`);
@@ -508,7 +520,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
     const before = new Map((item?.columns?.columns ?? []).map((c) => [c.name, c]));
     // Each column (but the title's): the property it was written to before, as that property is now, or a new one.
     let position: string | null = item === undefined ? null : (earlier.lastPositions[id] ?? null);
-    type Column = { c: number; column: ImportColumn; property: string; pick: ColumnChoice; type: string; now: Property | null; percent: boolean };
+    type Column = { c: number; column: ImportColumn; property: string; pick: ColumnChoice; type: string; now: Property | null; percent: boolean | undefined };
     const columns: Column[] = [];
     // Columns left out this time stay recorded, so a later re-import doesn't take them for new ones.
     const leftOut: WrittenColumns["columns"] = [];
@@ -524,7 +536,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
           left.push({ path: database.path, what: "database", why: `the column ${column.property.name} was changed to another type in the workspace; its cells are left as they are` });
           leftOut.push(was);
         } else {
-          columns.push({ c, column, property: was.property, pick: was.choice, type: was.type, now, percent: was.percent === true || (was.choice === "inferred" && isPercent(now) && database.rows.some((r) => parsePercent((r.raw[c] ?? "").trim()) !== null)) });
+          columns.push({ c, column, property: was.property, pick: was.choice, type: was.type, now, percent: signed(was, now, database, c, earlier.rows[database.path] ?? []) });
         }
         return;
       }
@@ -532,7 +544,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
       const property = propertyFor(propertyIdFor(jobId, column.property.id), column, pick);
       position = keyAfter(position);
       batch.ops.push(op("database_property", property.id, { database_id: id, position, property }, `prop.${property.id}`));
-      columns.push({ c, column, property: property.id, pick, type: property.type, now: null, percent: isPercent(property) });
+      columns.push({ c, column, property: property.id, pick, type: property.type, now: null, percent: pick === "inferred" && property.type === "number" ? isPercent(property) : undefined });
     });
     for (const [name] of before) if (!database.columns.some((c) => c.property.name === name)) left.push({ path: database.path, what: "database", why: `the column ${name} is no longer in the export; its cells are kept` });
     if (item === undefined) {
@@ -544,7 +556,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
     const written: WrittenColumns = {
       title: titleColumn === null ? null : database.columns[titleColumn]!.property.name,
       columns: [
-        ...columns.map(({ column, property, pick, type, percent }) => ({ name: column.property.name, property, choice: pick, type, ...(percent ? { percent: true as const } : {}) })),
+        ...columns.map(({ column, property, pick, type, percent }) => ({ name: column.property.name, property, choice: pick, type, ...(percent === undefined ? {} : { percent }) })),
         ...leftOut,
         // Columns no longer in the export, too: they may come back.
         ...[...before.values()].filter((w) => !database.columns.some((c) => c.property.name === w.name)),
@@ -557,6 +569,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
     const earlierRows = earlier.rows[database.path] ?? [];
     const matched = item === undefined ? database.rows.map(() => undefined) : matchRows(database, earlierRows, titles, (r) => (folder ? earlierOf(database.rows[r]!.id, "page")?.pageId : undefined));
     let unread = 0;
+    let empty = 0;
     const perBatch = Math.min(Math.floor(BATCH_OPS / 2), folder ? BATCH_PAGES : Number.POSITIVE_INFINITY);
     for (let start = 0; start < database.rows.length; start += perBatch) {
       const created: Op[] = [];
@@ -570,7 +583,8 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
           // A column written before is read for its property as it is now; a cell that no longer reads that way stays.
           const value = now === null ? cellFor(database, r, c, pick) : cellAgain(database, r, c, pick, now, percent);
           if (value === undefined) {
-            unread++;
+            if (was === undefined) empty++;
+            else unread++;
             const kept = was?.cells[property];
             if (kept !== undefined && kept !== null) cells[property] = kept;
           } else if (value !== null) cells[property] = value;
@@ -614,6 +628,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
       flush();
     }
     if (unread > 0) left.push({ path: database.path, what: "database", why: `${unread} cells no longer read as their columns did; they're left as they were` });
+    if (empty > 0) left.push({ path: database.path, what: "database", why: `${empty} cells of new rows don't read as their columns do; they're empty` });
     const kept = new Set(matched.filter((m) => m !== undefined).map((m) => m!.pageId));
     for (const row of earlierRows) if (!kept.has(row.pageId)) left.push({ path: database.path, what: "database", why: `the row ${row.title || `at ${row.position + 1}`} is no longer in the export; it's kept` });
   }
