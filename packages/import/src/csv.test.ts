@@ -2,7 +2,7 @@ import { Property } from "@workspace/schema";
 import { describe, expect, it } from "vitest";
 import { LIMITS } from "./limits.ts";
 import { detectDelimiter, readCsv, scanCsv } from "./readers/csv.ts";
-import { inferColumn, isIsoDate, parseNumber } from "./readers/infer.ts";
+import { inferColumn, isIsoDate, parseNumber, parsePercent } from "./readers/infer.ts";
 import { ReaderLimit } from "./types.ts";
 
 const rows = (text: string, d = ",") => scanCsv(text, d).rows;
@@ -193,7 +193,7 @@ describe("CSV", () => {
 
     it("reads percentages, booleans by case, and 1/0 only under a boolean name", () => {
       expect(typeOf(["5%", "12.5%"])).toMatchObject({ type: "number", format: "percent" });
-      expect(typeOf(["5%", "12.5%"]).convert("12.5%")).toBe(12.5);
+      expect(typeOf(["5%", "12.5%"]).convert("12.5%")).toBe(0.125);
       expect(typeOf(["TRUE", "FALSE"])).toMatchObject({ type: "checkbox", confidence: "certain" });
       expect(typeOf(["Yes", "No"])).toMatchObject({ type: "checkbox", confidence: "needs-confirmation" });
       expect(typeOf(["Yes", "No"]).convert("No")).toBe(false);
@@ -240,5 +240,32 @@ describe("CSV", () => {
       // quotes would take hours, so 10 s still tells linear from quadratic.
       expect(performance.now() - t).toBeLessThan(10_000);
     });
+  });
+});
+
+describe("percentages, stored as a share of one", () => {
+  it("positive: 45% is 0.45, by the digits as written, with the cell's own text kept", () => {
+    const cells = [["45%", 0.45], ["7%", 0.07], ["28.7%", 0.287], ["0.1%", 0.001], ["100%", 1], ["250%", 2.5], ["-12.5%", -0.125], ["0%", 0], ["5.50%", 0.055]] as const;
+    const db = readCsv(`Name,Share\n${cells.map(([c], i) => `r${i},${c}`).join("\n")}\ne,\n`, "d.csv");
+    expect(db.columns[1]).toMatchObject({ confidence: "certain", property: { type: "number", format: "percent" } });
+    expect(db.rows.map((r) => r.values[1])).toEqual([...cells.map(([, v]) => v), null]);
+    expect(db.rows.map((r) => r.raw[1])).toEqual([...cells.map(([c]) => c), ""]);
+  });
+
+  it("negative: what isn't a plain percentage is none, and one such cell keeps the column as text", () => {
+    for (const cell of ["45", "%", "45 %", "%45", "45%%", "1,234%", "+5%", "05%", "-0%", "1e2%", "n/a", "", "٤٥%"]) {
+      expect(parsePercent(cell), cell).toBeNull();
+      if (cell !== "") expect(typeOf(["5%", cell]).type, cell).toBe("text");
+    }
+    expect(typeOf(["5%", "5"]).convert("5%")).toBe("5%");
+  });
+
+  it("edge cases: every tenth of a percent, and the longest number read, is the nearest the digits allow", () => {
+    for (let i = 1; i <= 2_000; i++) {
+      const digits = `${Math.floor(i / 10)}.${i % 10}`;
+      expect(parsePercent(`${digits}%`), digits).toBe(Number((i / 1000).toFixed(3)));
+    }
+    expect(parsePercent("123456789012.345%")).toBe(1234567890.12345);
+    expect(parsePercent("1234567890123456%")).toBeNull();
   });
 });

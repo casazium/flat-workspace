@@ -119,3 +119,11 @@ describe("edge cases", () => {
     expect(cellText({ value: [1, null, true], raw: null })).toBe("1, , true");
   });
 });
+
+describe("percentages in front matter", () => {
+  it("positive: are stored as a share of one, as in a table", async () => {
+    const { databases } = await read([f("A/a.md", md("done: 40%")), f("A/b.md", md("done: 100%")), f("A/c.md", md("done:"))]);
+    expect(databases[0]!.columns[0]!.property).toMatchObject({ type: "number", format: "percent" });
+    expect(databases[0]!.rows.map((r) => r.values[0])).toEqual([0.4, 1, null]);
+  });
+});

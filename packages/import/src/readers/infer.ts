@@ -33,6 +33,13 @@ export function parseNumber(cell: string): number | null {
   return value;
 }
 
+/** "45%" as the app stores a percentage, a share of one: 0.45, by the digits as written, so 7% is 0.07 and not a hair off. */
+export function parsePercent(cell: string): number | null {
+  if (!cell.endsWith("%")) return null;
+  const digits = cell.slice(0, -1);
+  return parseNumber(digits) === null ? null : Number(`${digits}e-2`);
+}
+
 export function isIsoDate(cell: string): boolean {
   const m = ISO_DATE.exec(cell);
   if (!m) return false;
@@ -104,7 +111,7 @@ export function inferColumn(header: string, column: readonly string[]): Inferred
   const zeroOne = cells.every((c) => c === "0" || c === "1") && new Set(cells).size === 2 && BOOLEAN_HEADER.test(header.trim());
   if (pair || zeroOne) fits.push("checkbox");
   const numeric = cells.every((c) => parseNumber(c) !== null);
-  const percent = !numeric && cells.every((c) => c.endsWith("%") && parseNumber(c.slice(0, -1)) !== null);
+  const percent = !numeric && cells.every((c) => parsePercent(c) !== null);
   if (numeric || percent) fits.push("number");
   const dates = cells.every(isIsoDate);
   if (dates) fits.push("date");
@@ -136,7 +143,7 @@ export function inferColumn(header: string, column: readonly string[]): Inferred
       convert: (c) => parseNumber(c),
     };
   }
-  if (percent) return { type: "number", format: "percent", confidence: "certain", candidates: candidates("number"), convert: (c) => parseNumber(c.slice(0, -1)) };
+  if (percent) return { type: "number", format: "percent", confidence: "certain", candidates: candidates("number"), convert: parsePercent };
   if (dates) return { type: "date", confidence: "certain", candidates: candidates("date"), convert: (c) => c };
   if (urls) return { type: "url", confidence: "certain", candidates: candidates("url"), convert: (c) => c };
   if (select) return { type: "select", confidence: "needs-confirmation", candidates: candidates("select"), options: distinct, convert: (c) => c };

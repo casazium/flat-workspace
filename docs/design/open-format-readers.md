@@ -256,7 +256,7 @@ Parsed with parse5's `parse`, `scriptingEnabled: false`, and a counting tree ada
 | --- | --- | --- |
 | checkbox | Both of a pair appear: true/false, yes/no, on/off, y/n (one case per column). `1`/`0` only with a boolean-looking header (`is_*`, `has_*`, `active`, `enabled`, `done`). A single-value column is **never** checkbox (`NO` may be a country code) | certain for true/false; otherwise needs confirmation |
 | number | `-?(0\|[1-9]\d*)(\.\d+)?`, at most 15 significant digits. **Excluded:** leading zeros, leading `+`, exponents, `NaN`, `Infinity`, multiple dots | certain, **unless** the column could be something else: every decimal value having exactly 3 places after a 1–3 digit integer (European thousands), one-decimal values or a version-like name (versions), equal-length integers of 5+ digits, or an id-like name (ZIP, phone, id, SKU). Those need confirmation |
-| number, percent | Every non-empty cell ends in `%` over a valid number | certain |
+| number, percent | Every non-empty cell ends in `%` over a valid number. Stored as a share of one, as the app stores and shows percentages: `45%` is 0.45 | certain |
 | date | ISO 8601 date or datetime with an **explicit calendar check** (`2026-02-30` fails, because `new Date` would roll it over); **kept as the source string**, so timezones survive | certain |
 | url | Every cell http(s) and `isSafeUrl` | certain |
 | select | At most 20 distinct non-blank values, at least 4 non-empty rows, distinct ≤ half of non-empty | needs confirmation |

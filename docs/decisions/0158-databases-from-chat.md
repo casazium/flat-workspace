@@ -30,7 +30,7 @@ Chat could make pages and rows, but not a database. Asked for one, it wrote a ta
 - **The first column names the rows**, unless it isn't text (an ID, a date) or is a stage such as Status. Then the first column of text does. A first column of names that repeat stays the title.
 - **Status, Stage, Priority, Type and Category become selects** with up to seven different values, even if none repeats. The importer waits for a repeat, which a short example table may not have.
 - **Versions and codes stay text**, by the column's name (Version, ID, Zip, Phone, SKU), or when one column has both 1.9 and 1.10. As numbers, 1.10 would become 1.1 and 90210 would show as 90,210. An import asks about these; here nobody is asked.
-- **`45%` is stored as 0.45**, which the app shows as 45%.
+- **`45%` is stored as 0.45**, which the app shows as 45%, by the importer's own reading.
 - **A table of one column is asked about once.** Often its commas were lost; sent again, it is accepted. A single heading that contains semicolons, tabs or bars is always sent back.
 - **After "Ask for it as a change" brings no change**, the button isn't offered again. The panel says what chat can change.
 
