@@ -53,15 +53,16 @@ export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: stri
     columns: WrittenColumns | null;
     parent_id: string | null;
     title: string;
+    written_title: string | null;
     trashed: boolean;
   }>(
-    `SELECT i.path, i.kind, i.page_id, i.source_hash, i.output_hash, i.body_hash, i.columns, p.parent_id, p.title, p.trashed_at IS NOT NULL AS trashed
+    `SELECT i.path, i.kind, i.page_id, i.source_hash, i.output_hash, i.body_hash, i.columns, i.title AS written_title, p.parent_id, p.title, p.trashed_at IS NOT NULL AS trashed
      FROM app.import_item i JOIN app.page p ON p.id = i.page_id WHERE i.workspace_id = $1 AND i.source_key = $2 AND ${VISIBLE_TO_IMPORTER}`,
     [workspaceId, sourceKey, importer],
   );
   const items: Record<string, EarlierItem> = {};
   for (const r of found.rows) {
-    items[r.path] = { kind: r.kind, pageId: r.page_id, parentId: r.parent_id, title: r.title, trashed: r.trashed, sourceHash: r.source_hash, outputHash: r.output_hash, bodyHash: r.body_hash, columns: r.columns };
+    items[r.path] = { kind: r.kind, pageId: r.page_id, parentId: r.parent_id, title: r.title, writtenTitle: r.written_title, trashed: r.trashed, sourceHash: r.source_hash, outputHash: r.output_hash, bodyHash: r.body_hash, columns: r.columns };
   }
   if (found.rows.length === 0) return { items, rows: {}, lastKeys: {}, lastPositions: {}, properties: {} };
   const rows: Record<string, EarlierRow[]> = {};

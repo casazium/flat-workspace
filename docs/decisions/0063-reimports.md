@@ -15,7 +15,7 @@ PR 2 records each item an import writes in `app.import_item` (path, page, source
 - **What a re-import does with each file:**
   - **Unchanged** (same source hash; for a folder, same output): skipped.
   - **New**: written as on a first import, after what's already in its parent.
-  - **Changed page not edited since:** its body is replaced through the page service, and its title follows.
+  - **Changed page not edited since:** its body is replaced through the page service, and its title follows, unless it was renamed here ([0153](0153-names-kept-on-reimport.md)).
   - **Changed page edited since:** left as it is, title and all, and reported. The preview lists it, and the member may have the export's version imported as a new page beside it, titled "… (imported again)". Its record stays as it was, so the next re-import offers it again.
   - **In the trash, or written as the other kind** (a page now a table): left and reported, with what's inside it.
   - **Gone from the export:** kept and reported.

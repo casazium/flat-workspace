@@ -15,7 +15,7 @@ import type { Bodies, Replaced } from "./bodies.ts";
 import { HIDDEN_ITEMS_SQL, recordKey } from "./earlier.ts";
 import { filesOf, transition, type Job, type Result } from "./jobs.ts";
 import { cutUnits, planExport } from "./ours.ts";
-import { bodyHashOf, canonicalJson, planImport, type AttachmentWrite, type Batch, type Guard, type Left, type Plan, type ThreadWrite } from "./plan.ts";
+import { bodyHashOf, canonicalJson, planImport, TITLE_KEPT, type AttachmentWrite, type Batch, type Guard, type Left, type Plan, type ThreadWrite } from "./plan.ts";
 import type { RawFiles } from "./raw.ts";
 
 /**
@@ -196,7 +196,7 @@ const same = (a: unknown, b: unknown): boolean => canonicalJson(a ?? null) === c
 
 /**
  * The batch's operations, less those the workspace changed since (decision 0063): a title whose page's body wasn't
- * replaced, and each cell a member changed since the import wrote it, or in a row since trashed or deleted. Reports
+ * replaced or whose name changed, and each cell a member changed since the import wrote it, or in a row since trashed or deleted. Reports
  * what it leaves out. Read just before the batch is written: a change made in the moment between is the one race.
  */
 async function guarded(pool: pg.Pool, batch: Batch, outcomes: ReadonlyMap<string, Replaced>, left: Left[]): Promise<{ ops: Op[]; patched: number }> {
@@ -213,6 +213,8 @@ async function guarded(pool: pg.Pool, batch: Batch, outcomes: ReadonlyMap<string
             )
           ).rows.map((r) => [r.id, r]),
         );
+  const pageIds = batch.guards.flatMap((g) => (g.kind === "replaced" ? [g.pageId] : []));
+  const titles = new Map(pageIds.length === 0 ? [] : (await pool.query<{ id: string; title: string }>("SELECT id, title FROM app.page WHERE id = ANY($1)", [pageIds])).rows.map((r) => [r.id, r.title]));
   const ops: Op[] = [];
   let patched = 0;
   for (const op of batch.ops) {
@@ -221,7 +223,11 @@ async function guarded(pool: pg.Pool, batch: Batch, outcomes: ReadonlyMap<string
       ops.push(op);
     } else if (guard.kind === "replaced") {
       const outcome = outcomes.get(guard.pageId)?.outcome;
-      if (outcome === "replaced" || outcome === "same") ops.push(op);
+      if (outcome !== "replaced" && outcome !== "same") continue;
+      // Renamed since this was planned, unless to the very name the export has.
+      const now = titles.get(guard.pageId);
+      if (now === guard.from || now === op.data["title"]) ops.push(op);
+      else left.push({ path: guard.path, what: "page", why: TITLE_KEPT });
     } else {
       const now = rows.get(guard.rowId);
       if (now === undefined || now.trashed) {
@@ -253,6 +259,7 @@ async function replaceBodies(deps: WriteDeps, actor: string, batch: Batch, left:
         ? { outcome: "refused", reason: "the page service isn't set up for imports" }
         : await deps.bodies.replace({ pageId: r.pageId, userId: actor, expected: r.expected, doc: r.doc, hash: r.hash });
     outcomes.set(r.pageId, outcome);
+    if (r.titleKept && (outcome.outcome === "replaced" || outcome.outcome === "same")) left.push({ path: r.path, what: "page", why: TITLE_KEPT });
     if (outcome.outcome === "edited") left.push({ path: r.path, what: "page", why: "it was changed here and in the export; it's left as it is" });
     if (outcome.outcome === "refused") left.push({ path: r.path, what: "page", why: `it couldn't be updated: ${outcome.reason}` });
   }
@@ -391,10 +398,10 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
       const outcome = outcomes.get(item.pageId)?.outcome;
       if (outcome === "edited" || outcome === "refused" || hidden.has(item.path)) continue;
       await db.query(
-        `INSERT INTO app.import_item (workspace_id, source_key, path, kind, page_id, job_id, source_hash, output_hash, body_hash, columns) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+        `INSERT INTO app.import_item (workspace_id, source_key, path, kind, page_id, job_id, source_hash, output_hash, body_hash, columns, title) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT (workspace_id, source_key, path) DO UPDATE SET kind = EXCLUDED.kind, page_id = EXCLUDED.page_id, job_id = EXCLUDED.job_id, source_hash = EXCLUDED.source_hash,
-           output_hash = EXCLUDED.output_hash, body_hash = EXCLUDED.body_hash, columns = EXCLUDED.columns`,
-        [job.workspaceId, key, item.path, item.kind, item.pageId, job.id, item.sourceHash, item.outputHash, bodyHashes.get(item.pageId) ?? item.bodyHash, item.columns ?? null],
+           output_hash = EXCLUDED.output_hash, body_hash = EXCLUDED.body_hash, columns = EXCLUDED.columns, title = EXCLUDED.title`,
+        [job.workspaceId, key, item.path, item.kind, item.pageId, job.id, item.sourceHash, item.outputHash, bodyHashes.get(item.pageId) ?? item.bodyHash, item.columns ?? null, item.title ?? null],
       );
     }
     for (const r of batch.rowRecords) {
@@ -481,5 +488,8 @@ export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
   // Attachments the batches couldn't store aren't counted as imported.
   const counts = { ...plan.counts, attachments: plan.counts.attachments - during.filter((l) => l.what === "attachment").length };
   const updated = done.rows[0]?.result?.updated ?? { pages: 0, rows: 0 };
-  await transition(pool, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during], top: plan.top, updated, unchanged: plan.changes.unchanged } });
+  // What it made is named as it is now: a page renamed here kept its name.
+  const names = new Map((await pool.query<{ id: string; title: string }>("SELECT id, title FROM app.page WHERE id = ANY($1)", [plan.top.map((t) => t.id)])).rows.map((r) => [r.id, r.title]));
+  const top = plan.top.map((t) => ({ ...t, title: names.get(t.id) ?? t.title }));
+  await transition(pool, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during], top, updated, unchanged: plan.changes.unchanged } });
 }

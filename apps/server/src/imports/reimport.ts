@@ -2,7 +2,7 @@ import type { ImportBundle } from "@workspace/import";
 import type pg from "pg";
 import { bodyHashNow } from "./earlier.ts";
 import { destinationOf, type Job, type Preview, type Reimport } from "./jobs.ts";
-import { planImport, type Choices, type Earlier } from "./plan.ts";
+import { planImport, TITLE_KEPT, type Choices, type Earlier } from "./plan.ts";
 
 /**
  * What a re-import will do, for the preview (decision 0063): the job planned with the choices the preview starts
@@ -17,15 +17,17 @@ export async function reimportOf(pool: pg.Pool, job: Job, bundle: ImportBundle, 
   };
   const plan = planImport(job.id, bundle, choices, earlier);
   const edited: Reimport["edited"] = [];
+  const renamed: Reimport["left"] = [];
   for (const r of plan.batches.flatMap((b) => b.replaces)) {
     const now = await bodyHashNow(pool, r.pageId);
     if (now !== r.hash && (r.expected === null || now !== r.expected)) edited.push({ path: r.path, title: r.title });
+    else if (r.titleKept) renamed.push({ path: r.path, what: "page", why: TITLE_KEPT });
   }
   return {
     added: { pages: plan.counts.pages, databases: plan.counts.databases, rows: plan.counts.rows },
     changed: { pages: plan.changes.pages - edited.length, rows: plan.changes.rows },
     unchanged: plan.changes.unchanged,
     edited,
-    left: plan.left.filter((l) => l.why !== "it wasn't chosen"),
+    left: [...plan.left.filter((l) => l.why !== "it wasn't chosen"), ...renamed],
   };
 }

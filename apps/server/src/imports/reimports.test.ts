@@ -12,7 +12,7 @@ import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app.ts";
 import { DiskFiles } from "../attachments/files.ts";
 import { createInvite, ensureWorkspace } from "../invites.ts";
@@ -198,6 +198,14 @@ async function setCell(b: Browser, databaseId: string, rowTitle: string, column:
     ops: [{ op: "PATCH", table: "row_values", id: row.id, metadata: JSON.stringify({ opId: `o${++count}`, createdAt: Date.now(), props: [prop.id] }), data: { cells: JSON.stringify({ [prop.id]: value }) } }],
   });
   expect(res.statusCode, res.body).toBe(200);
+  expect(res.json()).toEqual({ results: [expect.objectContaining({ status: "applied" })] });
+}
+/** Renames a page through the API, as the app does. */
+async function rename(b: Browser, pageId: string, title: string): Promise<void> {
+  const res = await b.call("POST", "/api/sync/upload", {
+    installId: `test.${++count}`,
+    ops: [{ op: "PATCH", table: "page", id: pageId, metadata: JSON.stringify({ opId: `o${++count}`, createdAt: Date.now() }), data: { title } }],
+  });
   expect(res.json()).toEqual({ results: [expect.objectContaining({ status: "applied" })] });
 }
 const whys = (view: Record<string, any>): string[] => (view["result"]["left"] as { path: string; why: string }[]).map((l) => `${l.path}: ${l.why}`);
@@ -481,6 +489,63 @@ describe("negative", () => {
     // Still seen as edited the next time.
     const next = await ready(w.member, { ...V1, "Notes/plan.md": "# Renamed\n\nShip it later." });
     expect(next.preview["reimport"]["edited"]).toEqual([{ path: "Notes/plan.md", title: "Renamed" }]);
+  });
+
+  it("keeps the name a page was given here: said only when the export renamed it too", async () => {
+    const w = await workspace();
+    await imported(w.member, V1);
+    const plan = await page(w.id, "Plan");
+    await rename(w.other, plan.id, "Our plan");
+    const second = await imported(w.member, { ...V1, "Notes/plan.md": "# Plan\n\nShip it later." });
+    expect(second["result"]).toMatchObject({ updated: { pages: 1 }, left: [] });
+    expect((await page(w.id, "Our plan")).id).toBe(plan.id);
+    expect(await textOf(plan.id)).toBe("Plan\nShip it later.");
+    const roadmap = { ...V1, "Notes/plan.md": "# Roadmap\n\nShip it never." };
+    const { id, preview } = await ready(w.member, roadmap);
+    expect(preview["reimport"]["left"]).toEqual([{ path: "Notes/plan.md", what: "page", why: "its name here differs from the one in the export; it's kept as it is here" }]);
+    const third = await start(w.member, id);
+    expect(whys(third)).toEqual(["Notes/plan.md: its name here differs from the one in the export; it's kept as it is here"]);
+    expect((await page(w.id, "Our plan")).id).toBe(plan.id);
+    // Given its imported name back, it follows the export again.
+    await rename(w.other, plan.id, "Roadmap");
+    await imported(w.member, { ...V1, "Notes/plan.md": "# Atlas\n\nShip it." });
+    expect((await page(w.id, "Atlas")).id).toBe(plan.id);
+  });
+
+  it("says once that a page renamed and edited here is left alone, and names it as it is here in the result", async () => {
+    const w = await workspace();
+    const files = { "Plan.md": "# Plan\n\nOne.", "Other.md": "# Other" };
+    await imported(w.member, files);
+    const plan = await page(w.id, "Plan");
+    await rename(w.other, plan.id, "Our plan");
+    const second = await imported(w.member, { ...files, "Plan.md": "# Plan\n\nTwo." });
+    expect((second["result"]["top"] as { title: string }[]).map((t) => t.title).sort()).toEqual(["Other", "Our plan"]);
+    await editBody(w.other, plan.id, "Mine.");
+    const { id, preview } = await ready(w.member, { ...files, "Plan.md": "# Roadmap\n\nThree." });
+    expect(preview["reimport"]).toMatchObject({ left: [], edited: [{ path: "Plan.md" }] });
+    expect(whys(await start(w.member, id))).toEqual(["Plan.md: it was changed here and in the export; it's left as it is"]);
+  });
+
+  it.each([["Mine", ["Notes/plan.md: its name here differs from the one in the export; it's kept as it is here"]], ["Roadmap", []]])("keeps a name given here while the import is running, after it was planned: %s", async (given, said) => {
+    const w = await workspace();
+    await imported(w.member, V1);
+    const plan = await page(w.id, "Plan");
+    const { id } = await ready(w.member, { ...V1, "Notes/plan.md": "# Roadmap\n\nShip it later." });
+    // Renamed as its body is replaced: past the plan, before the batch is written.
+    const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+    let renamed = false;
+    const spy = vi.spyOn(pool, "query").mockImplementation((async (...args: unknown[]) => {
+      if (!renamed && typeof args[0] === "string" && args[0].startsWith("SELECT id, title FROM app.page WHERE id = ANY")) {
+        renamed = true;
+        await query("UPDATE app.page SET title = $2 WHERE id = $1", [plan.id, given]);
+      }
+      return query(...args);
+    }) as never);
+    const view = await start(w.member, id).finally(() => spy.mockRestore());
+    expect(renamed).toBe(true);
+    expect(whys(view)).toEqual(said);
+    expect((await page(w.id, given)).id).toBe(plan.id);
+    expect(await textOf(plan.id)).toBe("Roadmap\nShip it later.");
   });
 
   it("keeps a cell changed here and in the export, and writes the row's other changes", async () => {
