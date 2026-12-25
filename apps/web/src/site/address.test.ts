@@ -7,6 +7,11 @@ describe("positive", () => {
     expect(appOrigin("https://app.example.com/")).toBe("https://app.example.com");
   });
 
+  it("is no address at all for \"none\": the app isn't open yet, and nothing links to it", () => {
+    expect(appOrigin("none")).toBeNull();
+    expect(appOrigin(" none ")).toBeNull();
+  });
+
   it("allows plain HTTP for localhost only, for development", () => {
     expect(appOrigin("http://localhost:4320")).toBe("http://localhost:4320");
     expect(() => appOrigin("http://app.example.com")).toThrow("VITE_APP_URL");
@@ -14,7 +19,7 @@ describe("positive", () => {
 });
 
 describe("negative", () => {
-  it.each(["app.example.com", "javascript:alert(1)", "ftp://app.example.com", "https://app.example.com/pricing", "https://app.example.com/?a=1", "https://app.example.com/#x", "https://user:secret@app.example.com", "http://localhost.example.com"])("refuses %s, so a wrong address fails the build", (given) => {
+  it.each(["app.example.com", "javascript:alert(1)", "ftp://app.example.com", "https://app.example.com/pricing", "https://app.example.com/?a=1", "https://app.example.com/#x", "https://user:secret@app.example.com", "http://localhost.example.com", "None", "null"])("refuses %s, so a wrong address fails the build", (given) => {
     expect(() => appOrigin(given)).toThrow("VITE_APP_URL must be the app's address alone");
   });
 

@@ -28,6 +28,8 @@ export type CheckServices = {
     options: { journal: Journal; skip?: string | null; progress?: (progress: Progress) => void; signal?: AbortSignal },
   ) => Promise<CheckResult>;
   journal: Journal;
+  /** Where the page's name leads, on the public site; elsewhere there's no such line. */
+  home?: string | undefined;
   /** The address for "send us the report"; with none, the page shows no contact link. */
   contactEmail?: string | undefined;
   now: () => Date;
@@ -91,6 +93,11 @@ export function CheckPage({ services }: { services: CheckServices }) {
 
   return (
     <main className="page check-page">
+      {services.home !== undefined && (
+        <p>
+          <a href={services.home} data-testid="home">Decklepad</a>
+        </p>
+      )}
       <h1>Check your export before you move</h1>
       <p className="lead">See what your team's pages and tables would look like here, before you decide anything. The check runs in this browser tab: nothing leaves your computer.</p>
 

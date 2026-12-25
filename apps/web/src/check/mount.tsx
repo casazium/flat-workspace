@@ -24,8 +24,8 @@ export function sessionStore(win: Pick<Window, "sessionStorage">): Storage | nul
   }
 }
 
-export function browserServices(win: Window & typeof globalThis, contactEmail: string | undefined): CheckServices {
-  return { check: checkDrop, journal: journal(sessionStore(win)), contactEmail, now: () => new Date(), save: (name, text) => saveText(win.document, name, text) };
+export function browserServices(win: Window & typeof globalThis, contactEmail: string | undefined, publicSite = false): CheckServices {
+  return { home: publicSite ? "/" : undefined, check: checkDrop, journal: journal(sessionStore(win)), contactEmail, now: () => new Date(), save: (name, text) => saveText(win.document, name, text) };
 }
 
 /**

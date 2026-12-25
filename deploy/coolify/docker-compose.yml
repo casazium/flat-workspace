@@ -230,6 +230,8 @@ services:
       SITE_ADDRESS: ":80"
       # Coolify's proxy, on the stack's private network, reports the client's address; it replaces any a client sent.
       TRUSTED_PROXIES: private_ranges
+      # The public site, such as https://decklepad.com, once it's up: /pricing and /check/ then lead there. Empty: they stay.
+      PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}
     # Tells Coolify which port the domain routes to; nothing is published on the host.
     expose: ["80"]
     healthcheck:

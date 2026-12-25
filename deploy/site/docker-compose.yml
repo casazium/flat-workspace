@@ -1,0 +1,19 @@
+# The public site on Coolify (decision 0150): one container of static files. README.md here has the steps.
+# In Coolify: Docker Compose build pack, Base Directory "/", Docker Compose Location "/deploy/site/docker-compose.yml".
+services:
+  site:
+    build: { context: ., dockerfile: deploy/site/Dockerfile, args: { VITE_APP_URL: "${APP_URL:-none}" } }
+    restart: unless-stopped
+    environment:
+      # Plain HTTP inside: Coolify's proxy serves the domain over HTTPS and forwards here.
+      SITE_ADDRESS: ":80"
+      # The one name the site answers to, such as decklepad.com. Every other name attached to it leads there. Required.
+      SITE_HOST: ${SITE_HOST:?}
+    # Tells Coolify which port the domain routes to; nothing is published on the host.
+    expose: ["80"]
+    # Static files need little: a fault or a flood here can't take the server's memory from what runs beside it.
+    mem_limit: 128m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "--header", "Host: ${SITE_HOST:?}", "http://127.0.0.1/"]
+      interval: 10s
+      retries: 6

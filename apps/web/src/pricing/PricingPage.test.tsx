@@ -47,6 +47,8 @@ describe("the pricing page", () => {
       const levels = [...new Set(flat.match(/V[\d.]+/g)!.map((v) => v.slice(1)))];
       expect(levels).toEqual([0, 3_900, 9_900, 24_900].map((cents) => (16 + (1 - cents / 120_000) * 208).toFixed(1)));
       expect(document.querySelector('line[data-marker="team"]')).not.toBeNull();
+      // Each line is named, not only by its color.
+      expect([...document.querySelectorAll(".chart-key span")].map((e) => e.textContent)).toEqual(["Per seat, as today", "One flat price"]);
       expect(screen.getByRole("img").getAttribute("aria-label")).toBe("Monthly cost from 1 to 120 members: per seat against flat");
     });
 

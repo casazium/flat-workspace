@@ -38,8 +38,8 @@ People who haven't been invited have no page that says what Decklepad is. The ow
 
 ## Not yet
 
-- **Nothing serves it.** The name and the prices are to be settled first (the plan's question 3, and the pricing page still calls the prices proposals), and its Caddy settings and addresses come with that work.
-- **`/security` and `/help`,** and moving `/pricing`, `/check/` and the legal pages. Until then the page links to the app's.
+- **It isn't up.** The name and the prices are to be settled first (the plan's question 3).
+- The other pages and the settings that serve it came with [0150](0150-the-public-site.md).
 
 ## Consequences
 

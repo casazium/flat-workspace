@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { chartUpTo, cheaperFrom, compare, dollars, LIMITS, parseInputs, ranges, type Range } from "./calculator.ts";
 import { Chart } from "./Chart.tsx";
 import { PLANS, PRICES_AS_OF } from "./plans.ts";
@@ -20,13 +20,22 @@ const VERDICT = { cheaper: "cheaper", same: "the same", dearer: "dearer" } as co
 const span = (r: Range) => (r.from === r.to ? `${r.from} member${r.from === 1 ? "" : "s"}` : `${r.from} to ${r.to} members`);
 
 export function PricingPage({ search = "" }: { search?: string }) {
+  return (
+    <main className="page">
+      <Calculator search={search} note={`Prices are proposals as of ${PRICES_AS_OF}, per month. Yearly figures are twelve months.`} />
+    </main>
+  );
+}
+
+/** The calculator alone, for a page that has its own `main`: the public site's (decision 0150). `note` says what the prices are. */
+export function Calculator({ search, note }: { search: string; note: ReactNode }) {
   const [fields, setFields] = useState<Fields>(() => initialFields(search));
   const parsed = useMemo(() => parseInputs(fields), [fields]);
   const set = (key: keyof Fields) => (event: { target: { value: string } }) => setFields({ ...fields, [key]: event.target.value });
   const error = (key: "members" | "guests" | "seatCents") => (parsed.ok ? undefined : parsed.errors[key]);
 
   return (
-    <main className="page">
+    <>
       <h1>One price for your whole team</h1>
       <p className="lead">Enter what you pay per seat today. We charge one flat price per workspace, with unlimited guests. It changes only at 4, 11 and 101 members, not with every hire.</p>
 
@@ -50,8 +59,8 @@ export function PricingPage({ search = "" }: { search?: string }) {
 
       {parsed.ok && <Result {...parsed.inputs} />}
 
-      <p className="note">Prices are proposals as of {PRICES_AS_OF}, per month. Yearly figures are twelve months.</p>
-    </main>
+      <p className="note">{note}</p>
+    </>
   );
 }
 
@@ -82,6 +91,9 @@ function Result({ members, guests, seatCents }: { members: number; guests: numbe
       </div>
 
       <h2>As your team grows</h2>
+      <p className="chart-key">
+        <span className="now">Per seat, as today</span> <span className="ours">One flat price</span>
+      </p>
       <Chart members={members} guests={guests} seatCents={seatCents} upTo={upTo} />
       <ul className="ranges" data-testid="ranges">
         {always ? (

@@ -108,6 +108,15 @@
 	# service worker alone may fetch, to keep the page's own files for offline use. apps/web/src/check/csp.ts holds the
 	# same policies, and a test keeps them equal.
 	redir /check /check/ 308
+	# Once the public site is up (decision 0150), it has the pricing calculator and the import check, and PUBLIC_SITE_URL
+	# here, such as https://decklepad.com, sends their old addresses on. Only the pages: a browser that kept the check for
+	# use offline still gets its files. 302, so taking the setting away brings them back. A value that isn't an https address
+	# alone is ignored.
+	@moved {
+		expression `"{$PUBLIC_SITE_URL}".matches("^https://[^/ ]+$")`
+		path /pricing /check /check/
+	}
+	redir @moved "{$PUBLIC_SITE_URL}{uri}" 302
 	handle /check/sw.js {
 		header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; worker-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'; frame-ancestors 'none'"
 		root * /srv

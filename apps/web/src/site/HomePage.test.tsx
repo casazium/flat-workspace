@@ -6,6 +6,8 @@ import { PLAN_IDS, PLAN_LIMITS } from "@workspace/schema/plans";
 import { afterEach, describe, expect, it } from "vitest";
 import { LEGAL_TEXT } from "../legal/LegalPage.tsx";
 import { HomePage, planLines } from "./HomePage.tsx";
+import { PAGES } from "./pages.tsx";
+import { documentOf } from "./prerender.tsx";
 
 afterEach(cleanup);
 const APP = "https://app.example.com";
@@ -35,9 +37,11 @@ describe("positive", () => {
     expect(screen.getByText(/Past about 100 members, a team moves to Business/)).toBeTruthy();
   });
 
-  it("opens the app's own pages from the footer", () => {
+  it("leads to the calculator from the plans, and to the import check from what it says of moving", () => {
     show();
-    expect(["Pricing", "Import check", "Terms", "Privacy"].flatMap(hrefs)).toEqual([`${APP}/pricing`, `${APP}/check/`, `${APP}/terms`, `${APP}/privacy`]);
+    const main = within(screen.getByRole("main"));
+    expect(main.getByRole("link", { name: "Compare with what you pay now" }).getAttribute("href")).toBe("/pricing");
+    expect(main.getByRole("link", { name: "The import check" }).getAttribute("href")).toBe("/check/");
   });
 });
 
@@ -59,7 +63,7 @@ describe("positive, who makes it", () => {
 describe("negative", () => {
   it("links to nothing but itself, the app, our address and who makes it", () => {
     show();
-    for (const link of screen.getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^(\/$|#[a-z]+$|mailto:support@decklepad\.com\?|https:\/\/casazium\.com\/$|https:\/\/app\.example\.com\/)/);
+    for (const link of screen.getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^(\/(#try|check\/|[a-z]*)$|#main$|mailto:support@decklepad\.com\?|https:\/\/casazium\.com\/$|https:\/\/app\.example\.com\/)/);
   });
 
   it("doesn't promise that everything comes back from an export: page history doesn't", () => {
@@ -69,7 +73,7 @@ describe("negative", () => {
 
   it("doesn't say the price is the same for any size: it steps at 4, 11 and 101 members", () => {
     const { container } = show();
-    const html = readFileSync(join(import.meta.dirname, "../../site/index.html"), "utf8");
+    const html = documentOf(PAGES[0]!, APP);
     for (const words of [container.textContent, html]) expect(words).not.toMatch(/however many|any size|never changes/i);
   });
 
@@ -84,8 +88,8 @@ describe("edge cases", () => {
     const { container } = show();
     const ids = [...container.querySelectorAll("[id]")].map((e) => e.id);
     expect(new Set(ids).size).toBe(ids.length);
-    const within = [...container.querySelectorAll('a[href^="#"]')].map((a) => a.getAttribute("href")!.slice(1));
-    expect(within).toHaveLength(4);
+    const within = [...container.querySelectorAll('a[href*="#"]')].map((a) => a.getAttribute("href")!.split("#")[1]!);
+    expect(within).toEqual(["main", "try"]);
     for (const id of within) expect(ids).toContain(id);
   });
 

@@ -39,7 +39,7 @@ main:focus { outline: none; }
 .top a:not(.button) { color: var(--ink); padding-block: 10px; }
 .top nav { display: flex; gap: 28px; }
 .top nav a { text-decoration: none; }
-.top nav a:hover { text-decoration: underline; }
+.top nav a:hover, .top nav a[aria-current] { text-decoration: underline; text-underline-offset: 5px; }
 .top-end { display: flex; align-items: center; gap: 20px; white-space: nowrap; }
 .shots { position: relative; margin-top: clamp(28px, 4vw, 48px); padding-bottom: clamp(24px, 4vw, 56px); }
 .shot-desktop { width: 100%; border-radius: 12px; box-shadow: 0 2px 4px rgb(60 45 0 / 0.2), 0 28px 60px rgb(60 45 0 / 0.28); }
@@ -94,12 +94,52 @@ main:focus { outline: none; }
 .plan-head span { font-weight: 800; font-size: 32px; letter-spacing: -0.03em; }
 .plan-who { margin: 8px 0 4px; font-weight: 700; }
 
+/* Pages of text: Security, Help, the terms and the privacy notice. */
+.prose { max-width: 860px; padding-block: clamp(40px, 6vw, 80px); font-size: 18px; line-height: 1.6; overflow-wrap: break-word; }
+.prose h1 { font-size: clamp(40px, 6vw, 64px); margin-bottom: 24px; }
+.prose h2 { font-size: clamp(26px, 3vw, 34px); line-height: 1.15; margin: 48px 0 12px; }
+.prose h3 { margin: 28px 0 8px; }
+.prose p, .prose ul { margin: 0 0 16px; }
+.prose li { margin-bottom: 8px; }
+.table-scroll { max-width: 100%; margin-bottom: 16px; overflow-x: auto; }
+.prose table, .calculator table { width: 100%; border-collapse: collapse; font-size: 16px; }
+.prose th, .prose td, .calculator th, .calculator td { padding: 10px 16px 10px 0; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
+
+/* The app's calculator (src/pricing), in the site's own look. */
+.calculator { max-width: 1000px; gap: 24px; }
+.calculator .lead { max-width: 640px; font-size: 19px; }
+.calculator .inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 16px 24px; align-items: end; padding: clamp(20px, 3vw, 32px); border-radius: 12px; background: var(--yellow); }
+.calculator .inputs label { display: grid; gap: 6px; font-weight: 700; }
+.calculator .inputs input { width: 100%; height: 48px; padding: 0 12px; border: 2px solid var(--ink); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; font-weight: 500; }
+.calculator .inputs input[aria-invalid="true"] { border-color: #a8200d; }
+.calculator .error { grid-column: 1 / -1; color: #7d1507; font-weight: 700; }
+.calculator .error:empty { display: none; }
+.calculator .totals { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 24px 32px; }
+.calculator .totals h2 { font-size: 18px; letter-spacing: 0; line-height: 1.3; }
+.calculator .amount { font-size: clamp(44px, 6vw, 64px); font-weight: 800; line-height: 1.1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.calculator section > h2 { margin: 48px 0 16px; font-size: clamp(26px, 3vw, 34px); }
+.calculator .chart { display: block; width: 100%; height: auto; }
+.chart-key { display: flex; flex-wrap: wrap; gap: 4px 24px; margin-bottom: 12px; font-weight: 600; }
+.chart-key span::before { content: ""; display: inline-block; width: 22px; margin-right: 8px; border-top: 4px solid #7b858f; vertical-align: middle; }
+.chart-key .ours::before { border-color: var(--green); }
+.chart .grid { stroke: var(--line); }
+.chart .tick { fill: var(--muted); font-size: 13px; }
+.chart path { fill: none; stroke-width: 3; }
+.chart .now { stroke: #7b858f; }
+.chart .ours { stroke: var(--green); }
+.chart .team { stroke: var(--ink); stroke-dasharray: 4 4; }
+.calculator .ranges { margin-top: 12px; }
+/* The site's plan cards share this name. */
+.calculator table.plans { display: table; }
+
 .ink { background: var(--ink); color: #fff; }
 .ink .split p { margin-top: 14px; font-size: 19px; color: #d5dade; }
 .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 28px; margin-top: 24px; padding-top: 20px; border-top: 1px solid #59616a; }
-.foot .maker { margin-right: auto; }
+.foot .maker { flex-basis: 100%; }
 .foot a { padding-block: 10px; color: #fff; }
 
+/* Four pages in the bar, and who makes it, need this much room. */
+@media (max-width: 900px) { .top nav { gap: 18px; } .top .by { display: block; line-height: 1.1; } .top { gap: 16px; } }
 @media (max-width: 1000px) { .plans { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 640px) {
   .plans { grid-template-columns: 1fr; }
@@ -110,7 +150,8 @@ main:focus { outline: none; }
   .split > :first-child, .split > :last-child, .demo-page, .demo-chat { flex-basis: 100%; }
   .demo-page { min-height: 0; }
   .shot-board { aspect-ratio: 1; object-fit: cover; object-position: 0 0; }
-  .foot .maker { flex-basis: 100%; }
+  /* The drawing is scaled down to fit, and its words with it. */
+  .chart .tick { fill: var(--ink); font-size: 19px; }
   .top .by { display: block; line-height: 1.1; }
 }
 @media (prefers-reduced-motion: reduce) { html { scroll-behavior: auto; } }

@@ -64,14 +64,16 @@ jobs:
       - run: pnpm boundaries
       - run: pnpm acceptance-refs
       - run: pnpm typecheck
-      # The deployments' files (decision 0024): both compose files parse with every variable set, and Caddy accepts the
-      # Caddyfile. Nothing is built or started.
+      # The deployments' files (decision 0024): the compose files parse with every variable set, and Caddy accepts the
+      # Caddyfiles, the public site's too (decision 0150). Nothing is built or started.
       - name: Check the deployment files
         run: |
           grep -o '^[A-Z_]*=' deploy/staging/.env.example | sed 's/=$/=x/' > "$RUNNER_TEMP/staging.env"
           docker compose -f deploy/staging/docker-compose.yml --env-file "$RUNNER_TEMP/staging.env" config -q
           PUBLIC_URL=https://staging.example.com docker compose -f deploy/coolify/docker-compose.yml config -q
           docker run --rm -e SITE_ADDRESS=:80 -v "$PWD/deploy/staging/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+          SITE_HOST=example.com docker compose -f deploy/site/docker-compose.yml config -q
+          docker run --rm -e SITE_ADDRESS=:80 -e SITE_HOST=example.com -v "$PWD/deploy/site/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0 caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       # Better Auth's own advisory list against the versions in pnpm-lock.yaml (decision 0018): the public databases lag
       # it by weeks. Here rather than in a job of its own, which would cost a minute's rounding on every run.
       - run: node tools/advisories/src/bin.ts
@@ -167,13 +169,14 @@ jobs:
           for target in app proxy powersync; do
             docker build --pull -q -t "scan-$target" --target "$target" -f deploy/staging/Dockerfile . >/dev/null
           done
+          docker build --pull -q -t scan-site -f deploy/site/Dockerfile . >/dev/null
           docker build --pull -q -t scan-postgres -f deploy/backup/postgres.Dockerfile deploy/backup >/dev/null
           docker build --pull -q -t scan-files -f deploy/backup/files.Dockerfile deploy/backup >/dev/null
       - name: Scan them
         if: steps.plan.outputs.scan == 'yes'
         run: |
           status=0
-          for image in app proxy powersync postgres files; do
+          for image in app proxy powersync site postgres files; do
             echo "::group::scan-$image"
             docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v trivy-cache:/root/.cache/trivy -v "$PWD/.trivyignore.yaml:/ignore.yaml:ro" \
               aquasec/trivy:0.68.1@sha256:a93fd67162843c0f749002af9245fe9a2e5edc41445bd71d3949c803e95ef05b image --quiet --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed \
@@ -376,7 +379,7 @@ jobs:
       # The import check page: its own build, its policy and no requests, in Chromium and WebKit. Quick, and needs no stack.
       - if: matrix.extras
         run: pnpm --filter @workspace/web e2e:check
-      # The public site (decision 0141): its own build and policy too, at a desktop's and a phone's size.
+      # The public site (decisions 0141 and 0150): built and served by Caddy as it's deployed, at a desktop's and a phone's size.
       - if: matrix.extras
         run: pnpm --filter @workspace/web e2e:site
       # A failed run keeps its Playwright traces for a few days, so a failure on CI can be read rather than guessed.

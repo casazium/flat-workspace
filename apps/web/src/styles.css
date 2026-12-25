@@ -98,6 +98,10 @@ body { margin: 0; }
 .amount { font-size: 32px; font-weight: 700; margin: 4px 0 0; font-variant-numeric: tabular-nums; }
 .amount + p { margin: 0; color: var(--muted); font-size: 14px; }
 .chart { width: 100%; height: auto; margin-top: 8px; }
+.chart-key { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 8px 0 0; font-size: 14px; }
+.chart-key span::before { content: ""; display: inline-block; width: 18px; margin-right: 6px; border-top: 3px solid; vertical-align: middle; }
+.chart-key .now::before { border-color: var(--muted); }
+.chart-key .ours::before { border-color: var(--accent); }
 .chart .grid { stroke: var(--line); }
 .chart .tick { fill: var(--muted); font-size: 12px; }
 .chart path { fill: none; stroke-width: 2.5; }

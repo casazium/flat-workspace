@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && vite build --config check/vite.config.ts",
-    "build:site": "vite build --config site/vite.config.ts",
+    "build:site": "vite build --config site/vite.config.ts && VITE_PUBLIC_SITE=1 VITE_CONTACT_EMAIL=support@decklepad.com vite build --config check/vite.config.ts --outDir ../dist-site/check",
     "dev:site": "vite --config site/vite.config.ts",
     "dev:check": "vite --config check/vite.config.ts",
     "preview": "vite preview",
