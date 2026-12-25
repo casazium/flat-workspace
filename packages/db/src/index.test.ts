@@ -223,9 +223,9 @@ describe("edge cases, a connection lost (decision 0151)", () => {
       await own.pool.query("SELECT pg_terminate_backend($1)", [idle]);
       await vi.waitFor(() => expect(said).toHaveBeenCalledWith(expect.stringContaining("database: a connection was lost")));
       const held = await pool.connect();
-      const lost = new Promise((resolve) => held.once("error", resolve));
+      // Nothing here listens to it, as nothing does in a service.
       await own.pool.query("SELECT pg_terminate_backend($1)", [await pid(held as never)]);
-      await lost;
+      await new Promise((resolve) => setTimeout(resolve, 100));
       await expect(held.query("SELECT 1")).rejects.toThrow();
       held.release(true);
       expect(await pid(pool)).not.toBe(idle);
