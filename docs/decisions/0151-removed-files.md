@@ -26,15 +26,23 @@ A file belonged to the page it was uploaded to, and went only with that page. Ta
 
 ### Where the build differs from the plan
 
-- **It runs on a timer of its own,** hourly from an hour after the server starts, and takes the workspaces not counted for 24 hours. The plan put it between two steps of the nightly work and counted every 20 hours. The order never mattered for safety: a version not yet pruned keeps its files, and the sweep waits a week anyway. A day's failure is now tried again an hour later.
+- **It runs on a timer of its own,** hourly from an hour after the server starts, and takes the workspaces not counted for 24 hours. The plan put it between two steps of the nightly work and counted every 20 hours. The order never mattered for safety: a version not yet pruned keeps its files, and the sweep waits a week anyway. A check that fails before it has counted is tried again an hour later; one that fails after waits a day, as a day counts once.
 - **It takes 31 findings, not 30.** From the first to the last of 31 daily checks is 30 whole days, which is what the Billing screen says.
 - **It doesn't run while `BACKUP_MODE` is `restore-only`,** as on a new server being restored, besides having its own switch, `REMOVED_FILES=off`, which a restore in place relies on.
 - **`admin delete-file` says what it would do, and does it with `--delete`,** as `tell-owners` does with `--send`, instead of asking a question.
 
+### Added after the reviews
+
+- **An import records a re-imported page's files before it replaces the page.** It used to replace the page first. An import cancelled between the two left a page naming files that were never recorded, importing again didn't mend it, and the old files, now on no page, would have been deleted a month later.
+- **The operator is told when checks stop working.** Nobody reads the log, and in the first month a check that works and one that doesn't look the same. When a workspace's check hasn't got to its end for two days, `BACKUP_ALERT_EMAIL` gets an email, once a day while that lasts. The log has a line for each hour in which any workspace was checked, and one for each workspace files were deleted in, also when a check then fails or the server stops.
+- **`admin unused-files` says first how the checks are going,** and the operator's health check says whether this is on, since it is easily left off after a restore.
+- **A server that never stays up for an hour never checks.** The first look is an hour after the start, so that a restored database can be looked at first. Such a server emails the operator as it starts, for workspaces checked before.
+- **The tests that matter use the parts together:** the page editor with the server's answers, imports cancelled at each step, and a browser on the whole stack. The first tests tried each part alone, and all passed while no page showed the words at all.
+
 ## Consequences
 
 - **Nothing can be deleted for the first month** after this is deployed: every count starts at 0.
-- **An undo, or a device away for more than 30 days,** can bring back a block whose file is gone. A file's block then says it isn't available, and an image that it is unavailable. The words are the same for a file the reader may not open, as the server's answer is. A block asks again for about a minute, since a page imported again is there just before its files are.
+- **An undo, or a device away for more than 30 days,** can bring back a block whose file is gone. A file's block then says it isn't available, and an image that it is unavailable. The words are the same for a file the reader may not open, as the server's answer is. A block asks again three times in about a minute, then whenever the browser is back online or its tab is looked at again.
 - **A change not yet stored** in the moment before a deletion isn't seen. Preventing that would mean a lock on every save.
 - **Pages in the trash keep their files,** for good until there is a way to delete them. That is the next plan.
 - **A picture copied to another page still belongs to the first** (0060), and goes if that page is deleted for good.

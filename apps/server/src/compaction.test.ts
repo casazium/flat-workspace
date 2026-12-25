@@ -296,6 +296,7 @@ describe("positive", () => {
       database: "up",
       powersync: { buckets: 1, operations: 10, liveRows: 4, opsPerRow: 2.5, stuck: 0, fragmentedBuckets: 0, measuredAt: "2026-12-08T04:00:00.000Z" },
       malwareScanner: { scanner: "off", signaturesDays: null },
+      removedFiles: "off",
     });
     expect(response.body).not.toContain("secret-name");
     // Through the proxy, which always sets the client's address: whether it's up, and nothing more.
@@ -409,7 +410,7 @@ describe("negative", () => {
     const server = buildApp({ pool: dead, tokenSecret: DEV_SECRET, production: false });
     const response = await server.inject({ method: "GET", url: "/api/health" });
     expect(response.statusCode).toBe(503);
-    expect(response.json()).toEqual({ ok: false, database: "down", powersync: null, malwareScanner: { scanner: "off", signaturesDays: null } });
+    expect(response.json()).toEqual({ ok: false, database: "down", powersync: null, malwareScanner: { scanner: "off", signaturesDays: null }, removedFiles: "off" });
     const outside = await server.inject({ method: "GET", url: "/api/health", headers: { "x-real-ip": "203.0.113.9" } });
     expect([outside.statusCode, outside.json()]).toEqual([503, { ok: false, database: "down" }]);
     await server.close();

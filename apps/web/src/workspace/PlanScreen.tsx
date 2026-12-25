@@ -84,7 +84,7 @@ export function removedText(view: Pick<PlanView, "limits" | "usage" | "historyKe
   if (!(view.usage.removedBytes > 0)) return null;
   const kept = view.historyKeptDays === 365 ? "a year" : `${view.historyKeptDays} days`;
   const why = view.historyKeptDays > view.limits.historyDays ? "for now, since the plan changed" : "on this plan";
-  return `Includes ${bytesText(view.usage.removedBytes)} of removed files. Each is deleted once it has been off every page for 30 days and page history no longer shows it (${kept} ${why}).`;
+  return `Includes ${bytesText(view.usage.removedBytes)} of removed files. Each is deleted once it has been off every page for 30 days and page history no longer shows it (${kept} ${why}). Files are checked once a day, so one just removed or put back may not count yet.`;
 }
 
 export function PlanScreen({ workspaceName, plan, checkout, portal, go = (url) => window.location.assign(url), paid = false, waitMs = 2000 }: PlanScreenProps) {

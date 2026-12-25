@@ -325,7 +325,7 @@ describe("edge cases, billing", () => {
 describe("positive, removed files (decision 0151)", () => {
   it("says how much of the storage removed files hold, and when they go", async () => {
     show({ ...VIEW, usage: { ...VIEW.usage, removedBytes: 310 * 1024 * 1024 } });
-    expect((await details())["Storage"]).toBe("3.5 GB of 50 GBIncludes 310 MB of removed files. Each is deleted once it has been off every page for 30 days and page history no longer shows it (30 days on this plan).");
+    expect((await details())["Storage"]).toBe("3.5 GB of 50 GBIncludes 310 MB of removed files. Each is deleted once it has been off every page for 30 days and page history no longer shows it (30 days on this plan). Files are checked once a day, so one just removed or put back may not count yet.");
   });
 });
 
@@ -340,7 +340,7 @@ describe("negative, removed files (decision 0151)", () => {
 describe("edge cases, removed files (decision 0151)", () => {
   it("gives the days history is really kept: a year, and longer than the plan after it changed", () => {
     const one = { ...VIEW, usage: { ...VIEW.usage, removedBytes: 1 } };
-    expect(removedText({ ...one, limits: { ...VIEW.limits, historyDays: 365 }, historyKeptDays: 365 })).toMatch(/^Includes 1 byte of .*\(a year on this plan\)\.$/);
-    expect(removedText({ ...one, limits: { ...VIEW.limits, historyDays: 7 }, historyKeptDays: 365 })).toMatch(/\(a year for now, since the plan changed\)\.$/);
+    expect(removedText({ ...one, limits: { ...VIEW.limits, historyDays: 365 }, historyKeptDays: 365 })).toMatch(/^Includes 1 byte of .*\(a year on this plan\)\. Files are/);
+    expect(removedText({ ...one, limits: { ...VIEW.limits, historyDays: 7 }, historyKeptDays: 365 })).toMatch(/\(a year for now, since the plan changed\)\. Files are/);
   });
 });

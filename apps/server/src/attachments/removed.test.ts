@@ -15,7 +15,7 @@ import { docOf, paragraph, TestWorkspace } from "../exports/testing.ts";
 import { setPlan, usageOf } from "../plans/plans.ts";
 import { fileDeletable, UNUSED_KEEP_DAYS } from "./attachments.ts";
 import { DiskFiles, workspaceFolder } from "./files.ts";
-import { CHECKS_TO_DELETE, cleanRemovedFiles, COUNT_EVERY_MS, DELETE_AT_ONCE, filesNamed, idFinder, REMOVED_KEEP_DAYS, RESTART_AFTER_MS, startRemovedFiles, type Cleaned, type CleanOptions } from "./removed.ts";
+import { CHECKS_TO_DELETE, checkStatus, cleanRemovedFiles, COUNT_EVERY_MS, DELETE_AT_ONCE, filesNamed, idFinder, REMOVED_KEEP_DAYS, resetCounts, RESTART_AFTER_MS, startRemovedFiles, type Cleaned, type CleanOptions } from "./removed.ts";
 
 /**
  * Cleaning up removed files (docs/design/removed-files.md; decision 0151). Pages are written, merged and versioned by
@@ -255,7 +255,10 @@ describe("positive", () => {
     const job = startRemovedFiles({ pool, now: () => at(0), log: (m) => said.push(m) }, 5);
     await vi.waitFor(async () => expect(await rows(id)).toBe(0), { timeout: 5000 });
     await job.stop();
-    expect(said).toEqual([expect.stringMatching(/^deleted 1 removed files, \d+ bytes/)]);
+    expect(said).toEqual([
+      expect.stringMatching(new RegExp(`^deleted 1 removed files, \\d+ bytes, in workspace ${ws.id}: `)),
+      expect.stringMatching(/^checked 1 workspaces for removed files: 1 deleted, \d+ bytes; 0 failed$/),
+    ]);
   });
 });
 
@@ -273,6 +276,7 @@ describe("negative", () => {
     await removeWithoutTrace(first.page);
     await counted(first.id, CHECKS_TO_DELETE);
     const firstPage = first.page.pageId;
+    const ws1 = ws.id;
     ws = await TestWorkspace.create(pool, root);
     const second = await pageWithFile();
     await removeWithoutTrace(second.page);
@@ -288,8 +292,7 @@ describe("negative", () => {
     expect(await check(0, { pool: broken, log: (m) => said.push(m) })).toMatchObject({ workspaces: 1, deleted: 1, failed: 1 });
     expect(await rows(first.id)).toBe(1);
     expect(await count(first.id)).toBe(CHECKS_TO_DELETE);
-    expect(said).toHaveLength(1);
-    expect(said[0]).not.toContain("secret");
+    expect(said).toEqual([`checking for removed files failed in workspace ${ws1}, after deleting 0: Error`, expect.stringMatching(new RegExp(`^deleted 1 removed files, .* in workspace ${ws.id}:`))]);
     // Not counted, so the next look tries it again.
     expect((await check(0)).deleted).toBe(1);
   });
@@ -306,10 +309,10 @@ describe("negative", () => {
 
   it("says when the whole check fails, and tries again", async () => {
     const said: string[] = [];
-    const job = startRemovedFiles({ pool: { connect: () => Promise.reject(new Error("no database")) } as never, log: (m) => said.push(m) }, 5);
+    const job = startRemovedFiles({ pool: { connect: () => Promise.reject(new Error("no database")), query: () => Promise.reject(new Error("no database")) } as never, log: (m) => said.push(m) }, 5);
     await vi.waitFor(() => expect(said.length).toBeGreaterThan(1));
     await job.stop();
-    expect(said[0]).toBe("checking for removed files failed: no database");
+    expect(said).toContain("checking for removed files failed: no database");
   });
 
   it("leaves a deleted workspace as it was", async () => {
@@ -317,7 +320,7 @@ describe("negative", () => {
     await removeWithoutTrace(page);
     await counted(id, CHECKS_TO_DELETE);
     await pool.query("UPDATE app.workspace SET deleted_at = now() WHERE id = $1", [ws.id]);
-    expect(await check(0)).toEqual({ workspaces: 0, deleted: 0, bytes: 0, failed: 0 });
+    expect(await check(0)).toEqual({ workspaces: 0, deleted: 0, bytes: 0, failed: 0, restarted: 0 });
     expect(await rows(id)).toBe(1);
   });
 
@@ -369,11 +372,16 @@ describe("edge cases", () => {
     try {
       await holder.query("BEGIN");
       await holder.query("SELECT 1 FROM app.attachment WHERE id = $1 FOR UPDATE", [id]);
-      expect((await check(10, { between: async (step) => void (step === "counted" && (await holder.query("ROLLBACK"))) })).deleted).toBe(0);
+      expect(await check(10)).toMatchObject({ deleted: 0, failed: 1 });
+      await holder.query("ROLLBACK");
     } finally {
       holder.release();
     }
-    expect(await rows(id)).toBe(1);
+    // Nor the next day, believing the old count: the starting again is still to be done.
+    expect(await check(11)).toMatchObject({ deleted: 0, failed: 0, restarted: 1 });
+    expect(await count(id)).toBe(0);
+    expect((await days(12, 10 + CHECKS_TO_DELETE)).reduce((n, r) => n + r.deleted, 0)).toBe(0);
+    expect((await check(11 + CHECKS_TO_DELETE)).deleted).toBe(1);
   });
 
   it("counts a day once, however often the server starts", async () => {
@@ -556,7 +564,7 @@ describe("edge cases", () => {
     await counted(id, 5);
     let second: Cleaned | undefined;
     await check(0, { between: async (step) => void (step === "read" && (second = await check(0))) });
-    expect(second).toEqual({ workspaces: 0, deleted: 0, bytes: 0, failed: 0 });
+    expect(second).toEqual({ workspaces: 0, deleted: 0, bytes: 0, failed: 0, restarted: 0 });
     expect(await count(id)).toBe(6);
   });
 
@@ -704,6 +712,226 @@ describe("edge cases", () => {
     // The runs mean something only if files did go, and some came back.
     expect(deleted).toBeGreaterThan(10);
     expect(back).toBeGreaterThan(5);
+  });
+});
+
+/** A client holding a row's lock, as a deletion under way does, while `work` runs. */
+async function holding(ids: readonly string[], work: () => Promise<void>): Promise<void> {
+  const holder = await pool.connect();
+  try {
+    await holder.query("BEGIN");
+    for (const id of ids) await holder.query("SELECT 1 FROM app.attachment WHERE id = $1 FOR UPDATE", [id]);
+    await work();
+  } finally {
+    await holder.query("ROLLBACK");
+    holder.release();
+  }
+}
+/** Files of one page, due to go, with nothing showing them. */
+async function dueFiles(n: number): Promise<string[]> {
+  const pageId = await ws.page("Many");
+  const ids: string[] = [];
+  for (let i = 0; i < 3; i++) ids.push(await ws.file(pageId, "f", `due ${i} ${Math.random()}`));
+  const more = await pool.query<{ id: string }>(
+    `INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name)
+     SELECT 'a_' || lpad(i::text, 24, 'z'), workspace_id, page_id, content_hash, size, media_type, name FROM app.attachment, generate_series(1, $2) i WHERE id = $1 RETURNING id`,
+    [ids[0], n - 3],
+  );
+  ids.push(...more.rows.map((r) => r.id));
+  await Open.on(pageId, text());
+  await pool.query("UPDATE app.attachment SET unused_days = $2 WHERE id = ANY($1)", [ids, CHECKS_TO_DELETE]);
+  await pool.query("INSERT INTO app.file_check (workspace_id, checked_at) VALUES ($1, $2)", [ws.id, at(-1)]);
+  return ids;
+}
+/** A pool whose transactions fail at the nth statement like `sql`, as when the connection drops. */
+const failingAt = (sql: string, nth: number, code?: string): pg.Pool => {
+  let seen = 0;
+  return new Proxy(pool, {
+    get(target, key) {
+      if (key === "connect")
+        return async () => {
+          const client = await target.connect();
+          return new Proxy(client, {
+            get(c, k) {
+              if (k === "query") return (q: string, v?: unknown[]) => (q.includes(sql) && ++seen === nth ? Promise.reject(Object.assign(new Error("a row's words"), code === undefined ? {} : { code })) : c.query(q, v));
+              const value = Reflect.get(c, k) as unknown;
+              return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(c) : value;
+            },
+          });
+        };
+      const value = Reflect.get(target, key) as unknown;
+      return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+    },
+  });
+};
+
+describe("positive, how the checks are going (decision 0151)", () => {
+  it("says every workspace is checked once it is, and which is behind when one isn't", async () => {
+    const { id } = await pageWithFile();
+    expect(await checkStatus(pool)).toEqual({ workspaces: 1, yet: 1, behind: [] });
+    await check(0);
+    expect(await checkStatus(pool, at(1))).toEqual({ workspaces: 1, yet: 0, behind: [] });
+    expect(await checkStatus(pool, at(2.1))).toEqual({ workspaces: 1, yet: 0, behind: [{ workspaceId: ws.id, since: at(0) }] });
+    await pool.query("DELETE FROM app.file_check");
+    await pool.query("UPDATE app.attachment SET created_at = now() - interval '3 days' WHERE id = $1", [id]);
+    expect(await checkStatus(pool)).toEqual({ workspaces: 1, yet: 0, behind: [{ workspaceId: ws.id, since: null }] });
+    await pool.query("UPDATE app.workspace SET deleted_at = now()");
+    expect(await checkStatus(pool)).toEqual({ workspaces: 0, yet: 0, behind: [] });
+  });
+
+  it("emails the operator when checks keep failing, once a day, and not once they work", async () => {
+    await pageWithFile();
+    await check(-3);
+    const mails: string[] = [];
+    let broken = true;
+    let clock = 0;
+    const flaky = failing((sql) => broken && sql.includes("b.snapshot"));
+    const said: string[] = [];
+    const job = startRemovedFiles({ pool: flaky, now: () => at(clock), log: (m) => said.push(m), tell: async (subject, body) => void mails.push(`${subject}: ${body}`) }, 5);
+    const looks = async (n: number) => {
+      const from = said.filter((m) => m.startsWith("checked")).length;
+      await vi.waitFor(() => expect(said.filter((m) => m.startsWith("checked")).length).toBeGreaterThanOrEqual(from + n), { timeout: 5000 });
+    };
+    try {
+      await looks(5);
+      expect(mails).toHaveLength(1);
+      expect(mails[0]).toContain(`${ws.id}: last at ${at(-3).toISOString()}`);
+      clock = 1.01;
+      await vi.waitFor(() => expect(mails).toHaveLength(2), { timeout: 5000 });
+      broken = false;
+      clock = 2.5;
+      await looks(1);
+      const sent = mails.length;
+      clock = 3.6;
+      await looks(1);
+      expect(mails).toHaveLength(sent);
+    } finally {
+      await job.stop();
+    }
+  });
+
+  it("emails at the start when a workspace checked before is behind, as on a server that never stays up", async () => {
+    await pageWithFile();
+    await check(-3);
+    const mails: string[] = [];
+    const job = startRemovedFiles({ pool, now: () => at(0), log: () => {}, tell: async (subject) => void mails.push(subject) }, 3_600_000);
+    await vi.waitFor(() => expect(mails).toEqual(["checks are behind"]));
+    await job.stop();
+  });
+});
+
+describe("negative, how the checks are going (decision 0151)", () => {
+  it("doesn't email of a new deployment's old files as it starts, or when there's nothing to check", async () => {
+    const { id } = await pageWithFile();
+    const mails: string[] = [];
+    const start = async () => {
+      const job = startRemovedFiles({ pool, now: () => at(0), log: () => {}, tell: async (subject) => void mails.push(subject) }, 3_600_000);
+      await new Promise((r) => setTimeout(r, 50));
+      await job.stop();
+    };
+    await pool.query("UPDATE app.attachment SET created_at = now() - interval '90 days' WHERE id = $1", [id]);
+    await start();
+    await pool.query("DELETE FROM app.attachment");
+    await start();
+    expect(mails).toEqual([]);
+  });
+
+  it("logs that the email failed, and tries it again at the next look", async () => {
+    await pageWithFile();
+    await check(-3);
+    const said: string[] = [];
+    let tries = 0;
+    const job = startRemovedFiles({ pool: failing((sql) => sql.includes("b.snapshot")), now: () => at(0), log: (m) => said.push(m), tell: () => (tries++, Promise.reject(new Error("no mail"))) }, 5);
+    await vi.waitFor(() => expect(tries).toBeGreaterThan(2), { timeout: 5000 });
+    await job.stop();
+    expect(said).toContain("checking for removed files failed: no mail");
+  });
+
+  it("says how many went when a later batch fails, and by Postgres's code why, never in its words", async () => {
+    const ids = await dueFiles(DELETE_AT_ONCE * 2 + 50);
+    const said: string[] = [];
+    const broken = failingAt("DELETE FROM app.attachment", 2, "57014");
+    expect(await check(0, { pool: broken, log: (m) => said.push(m) })).toMatchObject({ workspaces: 0, deleted: DELETE_AT_ONCE, failed: 1 });
+    expect(await rows(...ids)).toBe(ids.length - DELETE_AT_ONCE);
+    expect(said).toEqual([
+      `checking for removed files failed in workspace ${ws.id}, after deleting ${DELETE_AT_ONCE}: Error 57014`,
+      expect.stringMatching(new RegExp(`^deleted ${DELETE_AT_ONCE} removed files, \\d+ bytes, in workspace ${ws.id}`)),
+    ]);
+    // It counted but didn't get to its end, which the next day's does.
+    expect((await pool.query("SELECT completed_at FROM app.file_check")).rows).toEqual([{ completed_at: null }]);
+    expect((await check(1)).deleted).toBe(ids.length - DELETE_AT_ONCE);
+  });
+});
+
+describe("edge cases, rows held and work cut short (decision 0151)", () => {
+  it("doesn't believe an old count of a file back on a page whose row was held as it was set back", async () => {
+    const { page, id } = await pageWithFile();
+    await counted(id, REMOVED_KEEP_DAYS);
+    await holding([id], async () => void expect(await check(0)).toMatchObject({ deleted: 0, failed: 1 }));
+    // An hour later it is set back; taken off again, it has its 30 days.
+    expect(await check(0.05)).toMatchObject({ failed: 0 });
+    expect(await count(id)).toBe(0);
+    await removeWithoutTrace(page);
+    expect((await days(1, REMOVED_KEEP_DAYS)).reduce((n, r) => n + r.deleted, 0)).toBe(0);
+    expect(await rows(id)).toBe(1);
+  });
+
+  it("says how many went when the server stops between two batches, and carries on", async () => {
+    const ids = await dueFiles(DELETE_AT_ONCE + 10);
+    const said: string[] = [];
+    let gone = 0;
+    // Told to stop once the first batch is gone.
+    const watching = new Proxy(pool, {
+      get(target, key) {
+        if (key === "connect")
+          return async () => {
+            const client = await target.connect();
+            return new Proxy(client, {
+              get(c, k) {
+                if (k === "query") return async (q: string, v?: unknown[]) => (q.includes("DELETE FROM app.attachment") && gone++, c.query(q, v));
+                const value = Reflect.get(c, k) as unknown;
+                return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(c) : value;
+              },
+            });
+          };
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    expect(await check(0, { pool: watching, stopped: () => gone > 0, log: (m) => said.push(m) })).toMatchObject({ deleted: DELETE_AT_ONCE, failed: 0 });
+    expect(said).toEqual([expect.stringContaining(`deleted ${DELETE_AT_ONCE} removed files`)]);
+    expect((await check(1)).deleted).toBe(ids.length - DELETE_AT_ONCE);
+  });
+
+  it("deletes nothing when every count is set back while it reads the versions", async () => {
+    const ids = await dueFiles(5);
+    expect((await check(0, { between: async (step) => void (step === "versions" && (await resetCounts(pool))) })).deleted).toBe(0);
+    expect(await rows(...ids)).toBe(5);
+  });
+
+  it("never waits for a deletion that holds files one version shows, in whichever order it took them", async () => {
+    const pageId = await ws.page("P");
+    const ids = [await ws.file(pageId, "a", "one"), await ws.file(pageId, "b", "two")].sort();
+    const page = await Open.on(pageId, ...ids.map((id) => image(id)));
+    await page.merge(true);
+    await page.edit(text());
+    await page.merge();
+    for (const id of ids) await counted(id, CHECKS_TO_DELETE);
+    for (const [day, held] of [ids[0]!, ids[1]!].entries()) {
+      let done: Cleaned | null = null;
+      await holding([held], async () => void (done = await check(day)));
+      expect(done).toMatchObject({ workspaces: 1, deleted: 0, failed: 0 });
+    }
+    expect(await rows(...ids)).toBe(2);
+  });
+
+  it("checks again a workspace last checked while the clock was ahead, starting its counts again", async () => {
+    const { page, id } = await pageWithFile();
+    await removeWithoutTrace(page);
+    await counted(id, CHECKS_TO_DELETE);
+    await pool.query("UPDATE app.file_check SET checked_at = $1", [at(30)]);
+    expect(await check(0)).toMatchObject({ workspaces: 1, deleted: 0, restarted: 1 });
+    expect(await count(id)).toBe(0);
   });
 });
 

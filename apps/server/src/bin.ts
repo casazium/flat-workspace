@@ -141,6 +141,8 @@ const mailWatch =
 if (mailWatch === null) console.log("server: nobody is told when email runs out or a sign-in code is refused (no MAIL_ALERT_EMAIL, or sign-in mail is off)");
 if (config.mailLimit === null) console.log("server: emails are counted without a limit (no MAIL_LIMIT)");
 mailWatch?.start();
+// Whether files no page or kept version shows are deleted (decision 0151).
+const removedFilesOn = config.removedFiles && !config.backups.restoreOnly;
 const app = buildApp({
   pool,
   tokenSecret: config.tokenSecret,
@@ -153,6 +155,7 @@ const app = buildApp({
   mail,
   mailWatch: mailWatch === null || mailAlertTo === null ? null : { email: mailAlertTo, status: () => mailStatus(pool, config.mailLimit) },
   google: config.google,
+  removedFiles: removedFilesOn,
   storageHealth: () => storageJobs?.latest() ?? null,
   onRowsWritten: (rows) => storageJobs?.rowsWritten(rows),
   files,
@@ -182,7 +185,14 @@ const notifiers = [
 const indexer = startIndexer({ pool, log: (message) => console.error(`server: ${message}`) });
 // Files no page or kept version shows any more (decision 0151). First an hour from now, so a restored database can be
 // looked at, or this turned off, before anything is counted.
-const removedFiles = config.removedFiles && !config.backups.restoreOnly ? startRemovedFiles({ pool, log: (message) => console.log(`server: ${message}`) }) : null;
+const removedFiles = removedFilesOn
+  ? startRemovedFiles({
+      pool,
+      log: (message) => console.log(`server: ${message}`),
+      // To whoever is told of the backups: both are the server's own upkeep.
+      ...(alertEmail === null || otherMail === null ? {} : { tell: (subject: string, text: string) => otherMail.send({ to: alertEmail, subject: `Removed files: ${subject}`, text }) }),
+    })
+  : null;
 if (removedFiles === null) console.log("server: removed files are kept, and still count toward storage (REMOVED_FILES is off, or BACKUP_MODE is restore-only)");
 console.log(`server: listening on http://${config.host}:${config.port}${config.production ? "" : " (development)"}`);
 

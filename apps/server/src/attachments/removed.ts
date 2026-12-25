@@ -83,15 +83,26 @@ export function filesNamed({ snapshot, updates, unkept }: StoredPage, find: Retu
 export type CleanOptions = {
   readonly pool: pg.Pool;
   readonly now?: () => Date;
-  /** Told of a workspace whose check failed, by id and the error's name: never what a page holds. */
+  /** Told of a workspace's deletions, and of a check that failed, by id and the error's name: never what a page holds. */
   readonly log?: (message: string) => void;
   /** Whether the server is closing: the check stops between two reads, having deleted nothing it hadn't finished with. */
   readonly stopped?: () => boolean;
   /** Tests act between the steps here. */
   readonly between?: (step: "read" | "counted" | "versions") => Promise<void>;
 };
-export type Cleaned = { workspaces: number; deleted: number; bytes: number; failed: number };
+export type Cleaned = { workspaces: number; deleted: number; bytes: number; failed: number; /** Workspaces whose counts started again after a gap. */ restarted: number };
 
+/** An error by its name and Postgres's code for it, never its message, which may quote a row. */
+const nameOf = (error: unknown): string => {
+  if (!(error instanceof Error)) return "unknown error";
+  const code = (error as { code?: unknown }).code;
+  return typeof code === "string" ? `${error.name} ${code}` : error.name;
+};
+
+/** Something else holds a row whose count must go back to 0. */
+class RowsHeld extends Error {
+  override name = "RowsHeld";
+}
 class Stopped extends Error {
   override name = "Stopped";
 }
@@ -102,31 +113,39 @@ type Seen = { pages: Map<string, string>; updates: string[]; versions: Map<strin
 /** Checks every workspace not counted for a day. One server at a time; another finds the lock taken and does nothing. */
 export async function cleanRemovedFiles(options: CleanOptions): Promise<Cleaned> {
   const { pool, now = () => new Date(), log = () => {}, stopped = () => false } = options;
-  const total: Cleaned = { workspaces: 0, deleted: 0, bytes: 0, failed: 0 };
+  const total: Cleaned = { workspaces: 0, deleted: 0, bytes: 0, failed: 0, restarted: 0 };
   const holder = await pool.connect();
   try {
     const { rows } = await holder.query<{ held: boolean }>("SELECT pg_try_advisory_lock(hashtext('app.removed_files')) AS held");
     if (!rows[0]!.held) return total;
     try {
       const due = await pool.query<{ id: string }>(
-        // A deleted workspace is left as it was: it may be restored, and its files go with it if it isn't.
+        // A deleted workspace is left as it was: it may be restored, and its files go with it if it isn't. One checked
+        // in the future was checked while the clock was wrong, and is due now.
         `SELECT w.id FROM app.workspace w LEFT JOIN app.file_check c ON c.workspace_id = w.id
-          WHERE w.deleted_at IS NULL AND (c.checked_at IS NULL OR c.checked_at <= $1) AND EXISTS (SELECT 1 FROM app.attachment a WHERE a.workspace_id = w.id)
+          WHERE w.deleted_at IS NULL AND (c.checked_at IS NULL OR c.checked_at <= $1 OR c.checked_at > $2) AND EXISTS (SELECT 1 FROM app.attachment a WHERE a.workspace_id = w.id)
           ORDER BY c.checked_at NULLS FIRST, w.id`,
-        [new Date(now().getTime() - COUNT_EVERY_MS)],
+        [new Date(now().getTime() - COUNT_EVERY_MS), now()],
       );
       for (const { id } of due.rows) {
         if (stopped()) break;
+        // Added to as each batch is committed, so whatever stops the rest, what went is known.
+        const gone = { deleted: 0, bytes: 0 };
+        let stop = false;
         try {
-          const done = await cleanWorkspace(options, id);
+          if (await cleanWorkspace(options, id, gone)) total.restarted++;
           total.workspaces++;
-          total.deleted += done.deleted;
-          total.bytes += done.bytes;
         } catch (error) {
-          if (error instanceof Stopped) break;
-          total.failed++;
-          log(`checking for removed files failed in workspace ${id}, so none were deleted there: ${error instanceof Error ? error.name : "unknown error"}`);
+          if (error instanceof Stopped) stop = true;
+          else {
+            total.failed++;
+            log(`checking for removed files failed in workspace ${id}, after deleting ${gone.deleted}: ${nameOf(error)}`);
+          }
         }
+        total.deleted += gone.deleted;
+        total.bytes += gone.bytes;
+        if (gone.deleted > 0) log(`deleted ${gone.deleted} removed files, ${gone.bytes} bytes, in workspace ${id}: no page has shown them for ${REMOVED_KEEP_DAYS} days, and no version shows them`);
+        if (stop) break;
       }
     } finally {
       await holder.query("SELECT pg_advisory_unlock(hashtext('app.removed_files'))");
@@ -137,7 +156,14 @@ export async function cleanRemovedFiles(options: CleanOptions): Promise<Cleaned>
   return total;
 }
 
-async function cleanWorkspace({ pool, now = () => new Date(), stopped = () => false, between = async () => {} }: CleanOptions, workspaceId: string): Promise<{ deleted: number; bytes: number }> {
+/** Checks one workspace to its end, and records that it got there. Says whether its counts started again after a gap. */
+async function cleanWorkspace(options: CleanOptions, workspaceId: string, gone: { deleted: number; bytes: number }): Promise<boolean> {
+  const restarted = await checkWorkspace(options, workspaceId, gone);
+  await options.pool.query("UPDATE app.file_check SET completed_at = checked_at WHERE workspace_id = $1", [workspaceId]);
+  return restarted;
+}
+
+async function checkWorkspace({ pool, now = () => new Date(), stopped = () => false, between = async () => {} }: CleanOptions, workspaceId: string, gone: { deleted: number; bytes: number }): Promise<boolean> {
   const goOn = () => {
     if (stopped()) throw new Stopped();
   };
@@ -162,10 +188,10 @@ async function cleanWorkspace({ pool, now = () => new Date(), stopped = () => fa
   goOn();
 
   // 2. The count, with when it was made.
-  const restarted = await countDay(pool, workspaceId, files, [...named], now());
+  const counts = await countDay(pool, workspaceId, files, [...named], now());
   await between("counted");
   // Nothing goes on the day the counts start again, whatever a row skipped by it still says.
-  if (restarted) return { deleted: 0, bytes: 0 };
+  if (counts !== "on") return counts === "again";
 
   // 3. Files due, but for those a version already known still shows.
   const { rows: due } = await pool.query<{ id: string }>(
@@ -176,7 +202,7 @@ async function cleanWorkspace({ pool, now = () => new Date(), stopped = () => fa
     [workspaceId, CHECKS_TO_DELETE, [...named]],
   );
   const left = new Set(due.map((r) => r.id));
-  if (left.size === 0) return { deleted: 0, bytes: 0 };
+  if (left.size === 0) return false;
   const versions = await pool.query<{ id: string; taken_at: string }>(
     "SELECT h.id, h.taken_at::text FROM page_bodies.page_history h JOIN app.page p ON p.id = h.page_id WHERE p.workspace_id = $1 ORDER BY h.taken_at DESC, h.id",
     [workspaceId],
@@ -190,30 +216,28 @@ async function cleanWorkspace({ pool, now = () => new Date(), stopped = () => fa
     const shown = new Set<string>();
     idFinder(left)(rows[0].snapshot, shown);
     if (shown.size === 0) continue;
-    await pool.query("UPDATE app.attachment SET kept_by_version = $2, kept_by_taken = $3::timestamptz WHERE id = ANY($1)", [[...shown], v.id, rows[0].taken_at]);
+    await pool.query("UPDATE app.attachment SET kept_by_version = $2, kept_by_taken = $3::timestamptz WHERE id IN (SELECT id FROM app.attachment WHERE id = ANY($1) ORDER BY id FOR UPDATE SKIP LOCKED)", [[...shown], v.id, rows[0].taken_at]);
     for (const id of shown) left.delete(id);
   }
   await between("versions");
-  if (left.size === 0) return { deleted: 0, bytes: 0 };
-  const total = { deleted: 0, bytes: 0 };
-  const gone = [...left];
-  for (let i = 0; i < gone.length; i += DELETE_AT_ONCE) {
+  const going = [...left];
+  for (let i = 0; i < going.length; i += DELETE_AT_ONCE) {
     goOn();
-    const done = await deleteUnlessChanged(pool, workspaceId, gone.slice(i, i + DELETE_AT_ONCE), seen);
-    total.deleted += done.deleted;
-    total.bytes += done.bytes;
+    const done = await deleteUnlessChanged(pool, workspaceId, going.slice(i, i + DELETE_AT_ONCE), seen);
+    gone.deleted += done.deleted;
+    gone.bytes += done.bytes;
   }
-  return total;
+  return false;
 }
 
-/** Adds a day to each file no page named and starts the rest from 0, in one transaction with when it was done. Says whether every count started again. */
-async function countDay(pool: pg.Pool, workspaceId: string, files: readonly string[], named: readonly string[], now: Date): Promise<boolean> {
+/** Adds a day to each file no page named and starts the rest from 0, in one transaction with when it was done. Says whether the counts go on, start for the first time, or start again after a gap. */
+async function countDay(pool: pg.Pool, workspaceId: string, files: readonly string[], named: readonly string[], now: Date): Promise<"on" | "first" | "again"> {
   return inTransaction(pool, async (db) => {
     const last = await db.query<{ checked_at: Date }>("SELECT checked_at FROM app.file_check WHERE workspace_id = $1", [workspaceId]);
     const before = last.rows[0]?.checked_at;
-    const restart = before === undefined || now.getTime() - before.getTime() > RESTART_AFTER_MS;
-    // Only rows that change, in one order, and none something else holds (a page being deleted with its files): those
-    // wait a day.
+    const restart = before === undefined || now.getTime() - before.getTime() > RESTART_AFTER_MS || before > now;
+    // Only rows that change, in one order, and none something else holds (a page being deleted with its files), so
+    // this never waits for a deletion that waits for it. A day not added is only a day longer.
     await db.query(
       `WITH mine AS (
          SELECT id, CASE WHEN $4 OR id = ANY($3) THEN 0 ELSE LEAST(unused_days + 1, $5) END AS days
@@ -224,8 +248,12 @@ async function countDay(pool: pg.Pool, workspaceId: string, files: readonly stri
        UPDATE app.attachment a SET unused_days = mine.days FROM mine WHERE a.id = mine.id`,
       [workspaceId, files, named, restart, CHECKS_TO_DELETE],
     );
+    // A row not set back to 0 is another matter: tomorrow its old count would be believed, and the file could go days
+    // after it left its page. Then none of this counts, and all of it is tried again in an hour.
+    const old = await db.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND id = ANY($2) AND unused_days > 0 AND ($4 OR id = ANY($3)) LIMIT 1", [workspaceId, files, named, restart]);
+    if (old.rowCount !== 0) throw new RowsHeld();
     await db.query("INSERT INTO app.file_check (workspace_id, checked_at) VALUES ($1, $2) ON CONFLICT (workspace_id) DO UPDATE SET checked_at = EXCLUDED.checked_at", [workspaceId, now]);
-    return restart;
+    return before === undefined ? "first" : restart ? "again" : "on";
   });
 }
 
@@ -258,6 +286,21 @@ async function deleteUnlessChanged(pool: pg.Pool, workspaceId: string, due: read
     );
     return { deleted: gone.rows.length, bytes: gone.rows.reduce((n, r) => n + Number(r.size), 0) };
   });
+}
+
+/**
+ * How the checks are going. `behind`: a workspace whose check hasn't got to its end for `RESTART_AFTER_MS`, with when it
+ * last did, or that has had files so long and never been checked. `yet`: how many were never checked, and are newer.
+ */
+export type CheckStatus = { workspaces: number; yet: number; behind: { workspaceId: string; since: Date | null }[] };
+export async function checkStatus(pool: pg.Pool, now = new Date()): Promise<CheckStatus> {
+  const { rows } = await pool.query<{ id: string; completed_at: Date | null; oldest: Date }>(
+    `SELECT w.id, c.completed_at, (SELECT min(a.created_at) FROM app.attachment a WHERE a.workspace_id = w.id) AS oldest
+       FROM app.workspace w LEFT JOIN app.file_check c ON c.workspace_id = w.id
+      WHERE w.deleted_at IS NULL AND EXISTS (SELECT 1 FROM app.attachment a WHERE a.workspace_id = w.id) ORDER BY c.completed_at NULLS FIRST, w.id`,
+  );
+  const behind = rows.filter((r) => now.getTime() - (r.completed_at ?? r.oldest).getTime() > RESTART_AFTER_MS);
+  return { workspaces: rows.length, yet: rows.filter((r) => r.completed_at === null && !behind.includes(r)).length, behind: behind.map((r) => ({ workspaceId: r.id, since: r.completed_at })) };
 }
 
 /** The files waiting in each workspace, for `admin unused-files`: totals, so nobody's Private page is given away. */
@@ -345,22 +388,61 @@ async function inTransaction<T>(pool: pg.Pool, work: (db: pg.PoolClient) => Prom
 /** How often the server looks for workspaces due a count; the first look is this long after it starts. */
 export const LOOK_EVERY_MS = HOUR_MS;
 
-/** Runs the check hourly, never twice at once. `stop` waits for the read or deletion under way. */
-export function startRemovedFiles(options: Omit<CleanOptions, "stopped"> & { log: (message: string) => void }, everyMs = LOOK_EVERY_MS): { stop: () => Promise<void> } {
+/** The operator is told again of checks still behind after this long. */
+export const TELL_EVERY_MS = 24 * HOUR_MS;
+
+export type RemovedFilesOptions = Omit<CleanOptions, "stopped"> & {
+  log: (message: string) => void;
+  /** Emails the operator that checks are behind, as nobody reads the log; absent, only the log says so. */
+  tell?: ((subject: string, text: string) => Promise<void>) | undefined;
+};
+
+/**
+ * Runs the check hourly, never twice at once, and tells the operator of a workspace whose check hasn't got to its end
+ * for two days. That is also looked at when the server starts, for one that never stays up the hour the check waits:
+ * then only of workspaces that were checked before, as a new deployment's never were. `stop` waits for the read or
+ * deletion under way.
+ */
+export function startRemovedFiles(options: RemovedFilesOptions, everyMs = LOOK_EVERY_MS): { stop: () => Promise<void> } {
+  const { pool, log, tell, now = () => new Date() } = options;
   let stopping = false;
+  let told: number | null = null;
   let running: Promise<void> | null = null;
-  const timer = setInterval(() => {
-    running ??= cleanRemovedFiles({ ...options, stopped: () => stopping })
-      .then(
-        (n) => {
-          if (n.deleted > 0) options.log(`deleted ${n.deleted} removed files, ${n.bytes} bytes, that no page has shown for ${REMOVED_KEEP_DAYS} days and no version shows`);
-        },
-        (error: unknown) => options.log(`checking for removed files failed: ${error instanceof Error ? error.message : String(error)}`),
-      )
+  const tellBehind = async (starting: boolean) => {
+    const at = now().getTime();
+    if (stopping || (told !== null && at - told < TELL_EVERY_MS)) return;
+    const { behind } = await checkStatus(pool, now());
+    const late = behind.filter((b) => !starting || b.since !== null);
+    if (late.length === 0) return;
+    const text = `Removed files haven't been checked to the end for over 2 days in ${late.length} ${late.length === 1 ? "workspace" : "workspaces"}, so none are deleted there and they keep counting toward storage:\n${late
+      .slice(0, 20)
+      .map((b) => `- ${b.workspaceId}: ${b.since === null ? "never" : `last at ${b.since.toISOString()}`}`)
+      .join("\n")}${late.length > 20 ? `\n- and ${late.length - 20} more` : ""}\n\nThe server's log says why, in lines with "removed files". No line at all means the server isn't up for an hour at a time. You'll be told each day while this lasts.`;
+    log(text);
+    await tell?.("checks are behind", text);
+    told = at;
+  };
+  const run = (work: () => Promise<void>) => {
+    running ??= work()
+      .catch((error: unknown) => log(`checking for removed files failed: ${error instanceof Error ? error.message : String(error)}`))
       .finally(() => {
         running = null;
       });
-  }, everyMs);
+  };
+  run(() => tellBehind(true));
+  const timer = setInterval(
+    () =>
+      run(async () => {
+        try {
+          const n = await cleanRemovedFiles({ ...options, stopped: () => stopping });
+          // A line for each hour that had any due, so a log without one means it isn't working.
+          if (n.workspaces + n.failed > 0) log(`checked ${n.workspaces} workspaces for removed files: ${n.deleted} deleted, ${n.bytes} bytes; ${n.failed} failed${n.restarted === 0 ? "" : `; the counts started again in ${n.restarted}, unchecked for over 2 days`}`);
+        } finally {
+          await tellBehind(false);
+        }
+      }),
+    everyMs,
+  );
   timer.unref();
   return {
     stop: async () => {

@@ -38,22 +38,80 @@ export const MALWARE_FILE_TEXT = "Found to hold malware: it can't be downloaded.
 export const MISSING_FILE_TEXT = "This file isn't available.";
 
 /**
- * When a file said to be missing is asked for again: a page imported again is there a moment before its files are
- * recorded, and a view left saying a file isn't available would say so until the page is opened again.
+ * When a file or image that couldn't be shown is asked for again: the network was away, a link stopped for a moment, or
+ * the server was restarting. After the last, it is asked for once the browser is back online or its tab is looked at
+ * again, so a view never goes on saying something is gone long after it's back.
  */
 export const ASK_AGAIN_MS: readonly number[] = [3_000, 15_000, 60_000];
+/** Looking at the tab again asks at most this often. */
+export const LOOK_AGAIN_MS = 60_000;
 
-/** Calls `found` with why an attachment can't be opened, if the source says so and the view still shows it. */
-function checkState(source: AttachmentSource, id: string, current: () => boolean, found: (why: "malware" | "missing") => void): void {
+/** One view's next time to ask, by the clock or by the browser waking; `stop` when the view shows something else or is gone. */
+function askingAgain() {
+  let times = 0;
+  let last = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let ask: (() => void) | null = null;
+  const stop = () => {
+    clearTimeout(timer);
+    ask = null;
+    window.removeEventListener("online", go);
+    document.removeEventListener("visibilitychange", looked);
+  };
+  const go = () => {
+    const now = ask;
+    stop();
+    now?.();
+  };
+  const looked = () => {
+    if (document.visibilityState === "visible" && Date.now() - last >= LOOK_AGAIN_MS) go();
+  };
+  return {
+    later(next: () => void) {
+      stop();
+      ask = next;
+      last = Date.now();
+      const wait = ASK_AGAIN_MS[times];
+      if (wait !== undefined) {
+        times++;
+        timer = setTimeout(go, wait);
+      }
+      window.addEventListener("online", go);
+      document.addEventListener("visibilitychange", looked);
+    },
+    stop,
+    /** Another attachment: its times start from the first. */
+    restart() {
+      stop();
+      times = 0;
+    },
+  };
+}
+
+type Why = "malware" | "missing" | null;
+/** Tells `answered` why an attachment can't be opened, or null when it can, while the view still shows it; nothing when the source can't say. */
+function checkState(source: AttachmentSource, id: string, current: () => boolean, answered: (why: Why) => void, failed: () => void = () => {}): void {
   if (source.state === undefined) return;
   source.state(id).then(
     (s) => {
-      const why = s.malware ? "malware" : s.missing === true ? "missing" : null;
-      if (why !== null && current()) found(why);
+      if (current()) answered(s.malware ? "malware" : s.missing === true ? "missing" : null);
     },
-    () => {},
+    () => {
+      if (current()) failed();
+    },
   );
 }
+
+/**
+ * The files each source last said are missing. Page history draws a version again whenever the page beside it changes,
+ * and the words would go and come back each time.
+ */
+const saidMissing = new WeakMap<AttachmentSource, Set<string>>();
+const missingFrom = (source: AttachmentSource): Set<string> => {
+  let ids = saidMissing.get(source);
+  if (ids === undefined) saidMissing.set(source, (ids = new Set()));
+  return ids;
+};
 
 export const NO_SOURCE: AttachmentSource = { url: () => "" };
 
@@ -114,6 +172,8 @@ function resolve(source: AttachmentSource, id: string, current: () => boolean, u
 export function imageView(initial: PMNode, source: AttachmentSource = NO_SOURCE): NodeView {
   let node = initial;
   let shown = "";
+  let drawn: string | null = null;
+  const again = askingAgain();
   const dom = document.createElement("figure");
   dom.dataset["type"] = "image";
   dom.contentEditable = "false";
@@ -124,6 +184,9 @@ export function imageView(initial: PMNode, source: AttachmentSource = NO_SOURCE)
     const alt = String(node.attrs["alt"] ?? "");
     const key = `${url}|${attachment}|${alt}|${String(node.attrs["width"])}`;
     if (key === shown) return;
+    if (drawn === attachment) again.stop();
+    else again.restart();
+    drawn = attachment;
     shown = key;
     delete dom.dataset["url"];
     delete dom.dataset["attachment"];
@@ -141,13 +204,33 @@ export function imageView(initial: PMNode, source: AttachmentSource = NO_SOURCE)
       note.className = "image-missing";
       note.textContent = alt === "" ? "Image unavailable" : `Image unavailable: ${alt}`;
       dom.replaceChildren(note);
-      if (attachment !== null)
-        checkState(source, attachment, () => shown === key, (why) => {
-          // Missing is what the words already say.
-          if (why === "missing") return;
-          dom.dataset["malware"] = "true";
-          note.textContent = MALWARE_IMAGE_TEXT;
-        });
+      if (attachment === null) return;
+      const current = () => shown === key;
+      const redraw = () => {
+        shown = "";
+        render();
+      };
+      let gone = false;
+      const ask = () =>
+        checkState(
+          source,
+          attachment,
+          current,
+          (why) => {
+            if (why === "malware") {
+              dom.dataset["malware"] = "true";
+              note.textContent = MALWARE_IMAGE_TEXT;
+            } else if (why === "missing") {
+              // What the words already say.
+              gone = true;
+              again.later(ask);
+            } else if (gone) redraw();
+            // There, but it didn't load: a moment without network, or not an image a browser can read.
+            else again.later(redraw);
+          },
+          () => again.later(ask),
+        );
+      ask();
     };
     img.addEventListener("error", () => {
       if (shown === key) missing();
@@ -176,6 +259,10 @@ export function imageView(initial: PMNode, source: AttachmentSource = NO_SOURCE)
       render();
       return true;
     },
+    destroy() {
+      shown = "";
+      again.stop();
+    },
     ignoreMutation: () => true,
   };
 }
@@ -184,9 +271,7 @@ export function imageView(initial: PMNode, source: AttachmentSource = NO_SOURCE)
 export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE): NodeView {
   let node = initial;
   let shown = "";
-  /** How often a file missing has been asked for, and the next time. */
-  let asked = 0;
-  let again: ReturnType<typeof setTimeout> | undefined;
+  const again = askingAgain();
   const dom = document.createElement("div");
   dom.dataset["type"] = "file";
   dom.contentEditable = "false";
@@ -197,8 +282,8 @@ export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE):
     const size = node.attrs["size"] as number | null;
     const key = `${id}|${name}|${String(size)}`;
     if (key === shown) return;
-    clearTimeout(again);
-    if (dom.dataset["attachment"] !== id) asked = 0;
+    if (dom.dataset["attachment"] === id) again.stop();
+    else again.restart();
     shown = key;
     dom.dataset["attachment"] = id;
     delete dom.dataset["missing"];
@@ -218,48 +303,53 @@ export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE):
       a.append(" ", bytes);
     }
     dom.replaceChildren(a);
+    const current = () => shown === key;
     let closed = false;
     resolve(
       source,
       id,
-      () => shown === key,
+      current,
       // Never given back to a file found infected or missing, whichever answer comes first.
       (href) => {
         if (!closed) a.href = href;
       },
       () => (dom.dataset["missing"] = "true"),
     );
-    // Asked at once, as a failed download isn't something the page can see.
-    checkState(source, id, () => shown === key, (why) => {
+    const note = document.createElement("span");
+    const say = (why: "malware" | "missing") => {
       closed = true;
+      delete dom.dataset["missing"];
       dom.dataset[why] = "true";
       a.removeAttribute("href");
       a.removeAttribute("download");
-      const note = document.createElement("span");
       note.className = `file-${why}`;
       note.textContent = why === "malware" ? MALWARE_FILE_TEXT : MISSING_FILE_TEXT;
-      a.append(" ", note);
-      if (why === "missing") askAgain();
-    });
-    const askAgain = () => {
-      const wait = ASK_AGAIN_MS[asked];
-      if (wait === undefined || source.state === undefined) return;
-      asked++;
-      again = setTimeout(() => {
-        source.state!(id).then(
-          (s) => {
-            if (shown !== key) return;
-            if (s.missing === true) return askAgain();
+      if (note.parentNode === null) a.append(" ", note);
+    };
+    const missing = missingFrom(source);
+    if (missing.has(id)) say("missing");
+    // Asked at once, as a failed download isn't something the page can see.
+    const ask = () =>
+      checkState(
+        source,
+        id,
+        current,
+        (why) => {
+          if (why === "missing") missing.add(id);
+          else missing.delete(id);
+          if (why !== null) say(why);
+          if (why === "missing") again.later(ask);
+          if (why === null && closed) {
             // There after all: drawn afresh, with its link.
             shown = "";
             render();
-          },
-          () => {
-            if (shown === key) askAgain();
-          },
-        );
-      }, wait);
-    };
+          }
+        },
+        () => {
+          if (closed) again.later(ask);
+        },
+      );
+    ask();
   };
   render();
   return {
@@ -272,7 +362,7 @@ export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE):
     },
     destroy() {
       shown = "";
-      clearTimeout(again);
+      again.stop();
     },
     // Clicking the link downloads; the editor doesn't treat it as a selection.
     stopEvent: (event) => event.type === "click",

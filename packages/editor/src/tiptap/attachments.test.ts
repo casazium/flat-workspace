@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { jsonToYDoc } from "../index.ts";
-import { ASK_AGAIN_MS, formatSize, insertFiles, MALWARE_FILE_TEXT, MALWARE_IMAGE_TEXT, MISSING_FILE_TEXT, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
+import { schema } from "../index.ts";
+import { ASK_AGAIN_MS, fileView, formatSize, imageView, LOOK_AGAIN_MS, insertFiles, MALWARE_FILE_TEXT, MALWARE_IMAGE_TEXT, MISSING_FILE_TEXT, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
 import { editingExtensions } from "./editing.ts";
 import { mountEditor } from "./mount.ts";
 import { filterSlashItems, runSlashItem, SLASH_ITEMS, slashState } from "./slash.ts";
@@ -475,5 +476,156 @@ describe("edge cases, missing files (decision 0151)", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+/** A view on its own, with time passing only when told; what the source answers is `now.answer`. */
+type Answer = { malware: boolean; missing?: boolean } | "fails";
+const THERE: Answer = { malware: false, missing: false };
+const GONE: Answer = { malware: false, missing: true };
+function alone(kind: "file" | "image", first: Answer, id = "a_alone0000000000000001") {
+  const now = { answer: first, asks: 0 };
+  const source: AttachmentSource = { url: (a) => `/a/${a}`, state: async () => (now.asks++, now.answer === "fails" ? Promise.reject(new Error("offline")) : now.answer) };
+  const attrs = kind === "file" ? { id: "b", attachmentId: id, name: "n.pdf", size: 3 } : { id: "b", attachmentId: id, url: null, alt: "chart" };
+  const view = (kind === "file" ? fileView : imageView)(schema.nodes[kind]!.create(attrs), source);
+  const dom = view.dom as HTMLElement;
+  return { now, view, dom, source, fail: () => dom.querySelector("img")!.dispatchEvent(new Event("error")), wait: (ms: number) => vi.advanceTimersByTimeAsync(ms) };
+}
+const ALL = ASK_AGAIN_MS.reduce((n, ms) => n + ms, 0);
+const seen = (state: "visible" | "hidden") => {
+  vi.spyOn(document, "visibilityState", "get").mockReturnValue(state);
+  document.dispatchEvent(new Event("visibilitychange"));
+};
+
+describe("positive, asking again (decision 0151)", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => (vi.useRealTimers(), vi.restoreAllMocks()));
+
+  it("shows an image once it is there, whether it was missing or only failed to load", async () => {
+    for (const answer of [GONE, THERE, "fails"] as const) {
+      const v = alone("image", answer);
+      v.fail();
+      await v.wait(0);
+      expect(v.dom.textContent).toBe("Image unavailable: chart");
+      v.now.answer = THERE;
+      await v.wait(ALL);
+      expect(v.dom.querySelector("img")!.getAttribute("src"), JSON.stringify(answer)).toBe("/a/a_alone0000000000000001");
+      expect(v.dom.dataset["missing"]).toBeUndefined();
+    }
+  });
+
+  it("asks once more when the browser is back online or its tab is looked at, however late", async () => {
+    for (const wake of [() => window.dispatchEvent(new Event("online")), () => seen("visible")]) {
+      const v = alone("file", GONE);
+      await v.wait(3_600_000);
+      expect(v.dom.textContent).toContain(MISSING_FILE_TEXT);
+      v.now.answer = THERE;
+      wake();
+      await v.wait(0);
+      expect(v.dom.textContent).not.toContain(MISSING_FILE_TEXT);
+      expect(v.dom.querySelector("a")!.getAttribute("href")).toBe("/a/a_alone0000000000000001");
+    }
+  });
+});
+
+describe("negative, asking again (decision 0151)", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => (vi.useRealTimers(), vi.restoreAllMocks()));
+
+  it("never shows a file or image found to hold malware, nor asks for it again", async () => {
+    for (const kind of ["file", "image"] as const) {
+      const v = alone(kind, { malware: true, missing: false });
+      if (kind === "image") v.fail();
+      await v.wait(3_600_000);
+      window.dispatchEvent(new Event("online"));
+      await v.wait(0);
+      expect(v.now.asks, kind).toBe(1);
+      expect(v.dom.querySelector("a[href], img")).toBeNull();
+    }
+  });
+
+  it("gives up on an image that never loads though it is there, and doesn't ask for one from the web", async () => {
+    const v = alone("image", THERE);
+    let drawn = 0;
+    for (let i = 0; i < 20; i++) {
+      if (v.dom.querySelector("img") !== null) (drawn++, v.fail());
+      await v.wait(60_000);
+    }
+    expect(drawn).toBe(1 + ASK_AGAIN_MS.length);
+    const asked = vi.fn(async () => ({ malware: false }));
+    const web = imageView(schema.nodes["image"]!.create({ id: "w", attachmentId: null, url: "https://x.test/a.png", alt: "" }), { url: () => "", state: asked });
+    (web.dom as HTMLElement).querySelector("img")!.dispatchEvent(new Event("error"));
+    await v.wait(3_600_000);
+    expect(asked).not.toHaveBeenCalled();
+  });
+});
+
+describe("edge cases, asking again (decision 0151)", () => {
+  beforeEach(() => void vi.useFakeTimers());
+  afterEach(() => (vi.useRealTimers(), vi.restoreAllMocks()));
+
+  it("asks at most once a minute as someone goes between tabs, and never for a hidden one", async () => {
+    const v = alone("file", GONE);
+    await v.wait(3_600_000);
+    v.now.asks = 0;
+    seen("hidden");
+    await v.wait(0);
+    expect(v.now.asks).toBe(0);
+    for (let i = 0; i < 50; i++) (seen("visible"), await v.wait(10));
+    expect(v.now.asks).toBe(1);
+    await v.wait(LOOK_AGAIN_MS);
+    seen("visible");
+    await v.wait(0);
+    expect(v.now.asks).toBe(2);
+  });
+
+  it("does nothing for a view that is gone, by any way of waking, or in the middle of asking", async () => {
+    for (const kind of ["file", "image"] as const) {
+      const v = alone(kind, GONE);
+      if (kind === "image") v.fail();
+      await v.wait(0);
+      const html = v.dom.innerHTML;
+      v.now.asks = 0;
+      v.now.answer = THERE;
+      v.view.destroy!();
+      window.dispatchEvent(new Event("online"));
+      seen("visible");
+      await v.wait(3_600_000);
+      expect([v.now.asks, v.dom.innerHTML], kind).toEqual([0, html]);
+      const mid = alone(kind, GONE, "a_alone0000000000000002");
+      if (kind === "image") mid.fail();
+      mid.view.destroy!();
+      await mid.wait(3_600_000);
+      expect(mid.now.asks, kind).toBe(1);
+    }
+  });
+
+  it("starts afresh when the block shows another attachment, and forgets the first", async () => {
+    for (const kind of ["file", "image"] as const) {
+      const v = alone(kind, GONE);
+      if (kind === "image") v.fail();
+      await v.wait(3_600_000);
+      const attrs = kind === "file" ? { id: "b", attachmentId: "a_other000000000000001", name: "o.pdf", size: 3 } : { id: "b", attachmentId: "a_other000000000000001", url: null, alt: "other" };
+      v.view.update!(schema.nodes[kind]!.create(attrs), [], null as never);
+      if (kind === "image") v.fail();
+      await v.wait(0);
+      v.now.asks = 0;
+      await v.wait(ASK_AGAIN_MS[0]!);
+      expect(v.now.asks, kind).toBe(1);
+    }
+  });
+
+  it("says a file is missing at once when it is drawn again, and takes it back if the server now has it", async () => {
+    const v = alone("file", GONE);
+    await v.wait(0);
+    const again = fileView(schema.nodes["file"]!.create({ id: "c", attachmentId: "a_alone0000000000000001", name: "n.pdf", size: 3 }), v.source);
+    expect((again.dom as HTMLElement).textContent).toContain(MISSING_FILE_TEXT);
+    await v.wait(0);
+    v.now.answer = THERE;
+    window.dispatchEvent(new Event("online"));
+    await v.wait(0);
+    expect((again.dom as HTMLElement).textContent).not.toContain(MISSING_FILE_TEXT);
+    // Another source, as another page's or a link's, isn't told what this one heard.
+    expect((alone("file", THERE).dom).textContent).not.toContain(MISSING_FILE_TEXT);
   });
 });

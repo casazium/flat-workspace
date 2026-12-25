@@ -17,7 +17,9 @@ ALTER TABLE app.attachment
 -- starts, and a gap of days starts the counts again.
 CREATE TABLE app.file_check (
   workspace_id text PRIMARY KEY REFERENCES app.workspace (id) ON DELETE CASCADE,
-  checked_at   timestamptz NOT NULL
+  checked_at   timestamptz NOT NULL,
+  -- When a check last got to its end, deletions included: far behind, someone must look at why.
+  completed_at timestamptz
 );
 
 -- Of the bytes a workspace stores, those only removed files hold: each distinct file once, as app.workspace_attachment_bytes

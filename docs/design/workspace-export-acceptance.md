@@ -31,7 +31,7 @@ Each acceptance item from [the plan](workspace-export.md), with the tests that s
 - **The download:** `apps/server/src/exports/routes.test.ts:94` its headers and contents; `:167` the same 404 for anyone else and for a missing one.
 - **Deleted:** `apps/server/src/exports/runner.test.ts:331` after a day, on losing the role, and with the account; `:90` when a newer one is ready.
 - **The screen:** `apps/web/src/exports/ExportScreen.test.tsx:35` progress and the download; `apps/web/e2e/export.spec.ts:91` still there after closing the tab; `apps/web/src/exports/ExportScreen.test.tsx:99` a ready one stays while a newer one is made or fails.
-- **`admin export --as`:** `apps/server/src/exports/routes.test.ts:142` what that person would get, recorded; `:195` refusals leave nothing behind; `apps/server/src/admin/admin.test.ts:225` its usage.
+- **`admin export --as`:** `apps/server/src/exports/routes.test.ts:142` what that person would get, recorded; `:195` refusals leave nothing behind; `apps/server/src/admin/admin.test.ts:228` its usage.
 
 ## By hand
 

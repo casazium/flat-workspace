@@ -87,6 +87,8 @@ export type AppOptions = {
   google?: GoogleConfig | null;
   /** The latest measure of PowerSync's storage (compaction.ts, M2 PR 9c), or null when it isn't measured. */
   storageHealth?: () => StorageSummary | null;
+  /** Whether removed files are being deleted (decision 0151), for the operator's health check: easily left off after a restore. */
+  removedFiles?: boolean;
   /** How many link lookups each client address may make (M2 PR 12b). */
   linkLimiter?: LinkLimiter;
   /** Told how many rows of databases each upload wrote, for a compaction after bulk writes (compaction.ts, M3 PR 2). */
@@ -185,6 +187,7 @@ export function buildApp({
   mailWatch = null,
   google = null,
   storageHealth = () => null,
+  removedFiles = false,
   linkLimiter = new LinkLimiter(),
   onRowsWritten = () => {},
   files = null,
@@ -314,7 +317,7 @@ export function buildApp({
     if (request.headers[ipHeader] !== undefined) return reply.status(database ? 200 : 503).send(status);
     // The scanner's state as last probed in the background (M7 PR 6c): it never changes the status, which only the
     // database decides, so a scanner reloading its signatures doesn't make the server unhealthy.
-    return reply.status(database ? 200 : 503).send({ ...status, powersync: storageHealth(), malwareScanner: scanning.state() });
+    return reply.status(database ? 200 : 503).send({ ...status, powersync: storageHealth(), malwareScanner: scanning.state(), removedFiles: removedFiles ? "on" : "off" });
   });
 
   // The token names only the user (M2 PR 6a), and apps/sync decides each page from their membership and shares, so a

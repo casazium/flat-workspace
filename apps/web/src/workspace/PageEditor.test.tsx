@@ -148,3 +148,60 @@ describe("edge cases", () => {
     expect(status().textContent).toBe(STATE_LABEL.connecting);
   });
 });
+
+/** A page showing one file and one image, whose source answers `state` for both. */
+async function pageWithFiles(state: (id: string) => Promise<{ malware: boolean; missing?: boolean }>) {
+  const { connect, made } = fakeConnector();
+  const page = (answer: typeof state) => <PageEditor pageId="p_files" connect={connect} attachments={{ url: (id) => `/api/attachments/${id}`, state: answer }} />;
+  const view = render(page(state));
+  const content = [
+    { type: "file", attrs: { id: "b_f", attachmentId: "a_file0000000000000001", name: "plan.pdf", size: 3 } },
+    { type: "image", attrs: { id: "b_i", attachmentId: "a_imag0000000000000001", url: null, alt: "chart" } },
+  ];
+  Y.applyUpdate(made[0]!.doc, Y.encodeStateAsUpdate(jsonToYDoc({ type: "doc", content })));
+  act(() => made[0]!.set("open", true));
+  await waitFor(() => expect(document.querySelector('.editor [data-type="file"] .file-name')).not.toBeNull());
+  act(() => void document.querySelector('.editor [data-type="image"] img')?.dispatchEvent(new Event("error")));
+  return { made, rerender: (answer: typeof state) => view.rerender(page(answer)) };
+}
+const fileBlock = () => document.querySelector<HTMLElement>('.editor [data-type="file"]')!;
+
+describe("positive, files that can't be opened (decision 0151)", () => {
+  it("says so on the page itself, for a file that is gone and for one found to hold malware", async () => {
+    await pageWithFiles(async () => ({ malware: false, missing: true }));
+    await waitFor(() => expect(fileBlock().textContent).toContain("This file isn't available."));
+    expect(fileBlock().querySelector("a")!.hasAttribute("href")).toBe(false);
+    cleanup();
+    await pageWithFiles(async () => ({ malware: true }));
+    await waitFor(() => expect(fileBlock().textContent).toContain("Found to hold malware"));
+    await waitFor(() => expect(document.querySelector('.editor [data-type="image"]')!.textContent).toContain("found to hold malware"));
+  });
+});
+
+describe("negative, files that can't be opened (decision 0151)", () => {
+  it("says nothing of a file that is there, or when nobody can say", async () => {
+    for (const answer of [async () => ({ malware: false, missing: false }), () => Promise.reject(new Error("offline"))]) {
+      await pageWithFiles(answer);
+      await act(async () => void (await new Promise((r) => setTimeout(r, 20))));
+      expect(fileBlock().querySelector("a")!.getAttribute("href")).toBe("/api/attachments/a_file0000000000000001");
+      expect(fileBlock().textContent).not.toMatch(/available|malware/);
+      cleanup();
+    }
+  });
+});
+
+describe("edge cases, files that can't be opened (decision 0151)", () => {
+  it("asks the source it has now, without remounting the page when only the source's object changed", async () => {
+    const asked: string[] = [];
+    const { made, rerender } = await pageWithFiles(async (id) => (asked.push(`old ${id}`), { malware: false }));
+    const before = editorDom();
+    rerender(async (id) => (asked.push(`new ${id}`), { malware: false, missing: true }));
+    expect(editorDom()).toBe(before);
+    expect(made).toHaveLength(1);
+    asked.length = 0;
+    const more = { type: "doc", content: [{ type: "file", attrs: { id: "b_g", attachmentId: "a_file0000000000000002", name: "late.pdf", size: 3 } }] };
+    act(() => Y.applyUpdate(made[0]!.doc, Y.encodeStateAsUpdate(jsonToYDoc(more))));
+    await waitFor(() => expect(asked).toContain("new a_file0000000000000002"));
+    expect(asked.filter((a) => a.startsWith("old"))).toEqual([]);
+  });
+});

@@ -730,3 +730,137 @@ describe("edge cases", () => {
   });
 });
 
+/** Every attachment id a page's stored body names. */
+async function filesOn(pageId: string): Promise<string[]> {
+  const [snapshot, ...updates] = (await storedBody(pool, pageId))!;
+  return [...JSON.stringify(yDocToDoc(decodeDoc(snapshot!, ...updates)).toJSON()).matchAll(/"attachmentId":"([^"]+)"/g)].map((m) => m[1]!);
+}
+const recorded = async (ids: readonly string[]) => (await pool.query("SELECT 1 FROM app.attachment WHERE id = ANY($1)", [ids])).rowCount;
+const withFiles = (words: string, bytes = "%PDF-1.4 hello"): Files => ({ ...V1, "Notes/plan.md": `# Plan\n\n${words}\n\n[data](data.pdf)\n\n![pic](pic.png)`, "Notes/data.pdf": bytes, "Notes/pic.png": "PNG" });
+/** Runs a re-import whose page service does `around` before and after each replacement. */
+async function replacing(w: W, exported: Files, around: { before?: (id: string) => Promise<void>; after?: (id: string) => Promise<void> }): Promise<string> {
+  const { id } = await ready(w.member, exported);
+  const real = bodies.replace;
+  bodies.replace = async (r) => {
+    await around.before?.(id);
+    const out = await real(r);
+    await around.after?.(id);
+    return out;
+  };
+  try {
+    expect((await w.member.call("POST", `/api/imports/${id}/start`, {})).statusCode).toBe(200);
+    await runner.kick();
+  } finally {
+    bodies.replace = real;
+  }
+  return id;
+}
+const cancel = (w: W) => async (id: string) => void expect((await w.member.call("POST", `/api/imports/${id}/cancel`, {})).statusCode).toBe(200);
+const stateOf = async (id: string) => (await pool.query<{ state: string }>("SELECT state FROM app.import_job WHERE id = $1", [id])).rows[0]!.state;
+
+describe("positive, a re-imported page's files (decision 0151)", () => {
+  it("has them recorded by the time anyone can see the new page", async () => {
+    const w = await workspace();
+    await imported(w.member, withFiles("one"));
+    const plan = (await page(w.id, "Plan")).id;
+    const before = await filesOn(plan);
+    let seen: (number | null)[] = [];
+    const id = await replacing(w, withFiles("two"), {
+      after: async () => {
+        const now = await filesOn(plan);
+        seen = [now.filter((f) => before.includes(f)).length, now.length, await recorded(now)];
+      },
+    });
+    expect(seen).toEqual([0, 2, 2]);
+    expect(await stateOf(id)).toBe("done");
+    for (const f of await filesOn(plan)) expect((await w.member.call("GET", `/api/attachments/${f}/state`)).statusCode).toBe(200);
+  });
+});
+
+describe("negative, a re-imported page's files (decision 0151)", () => {
+  it("leaves a page whose files all open when the import is cancelled just after its body is replaced", async () => {
+    const w = await workspace();
+    await imported(w.member, withFiles("one"));
+    const plan = (await page(w.id, "Plan")).id;
+    const id = await replacing(w, withFiles("two"), { after: cancel(w) });
+    expect(await stateOf(id)).toBe("cancelled");
+    expect(await textOf(plan)).toContain("two");
+    const now = await filesOn(plan);
+    expect([now.length, await recorded(now)]).toEqual([2, 2]);
+    for (const f of now) expect((await w.member.call("GET", `/api/attachments/${f}`)).statusCode).toBe(200);
+    // The same export again finds nothing broken to mend.
+    await imported(w.member, withFiles("two"));
+    expect(await recorded(await filesOn(plan))).toBe((await filesOn(plan)).length);
+  });
+
+  it("leaves the old page and its files when the import is cancelled before anything is replaced", async () => {
+    const w = await workspace();
+    await imported(w.member, withFiles("one"));
+    const plan = (await page(w.id, "Plan")).id;
+    const [text, before] = [await textOf(plan), await filesOn(plan)];
+    const real = files.receive.bind(files);
+    const { id } = await ready(w.member, withFiles("two"));
+    let cancelled = false;
+    files.receive = async (...args) => {
+      const got = await real(...args);
+      if (!cancelled) ((cancelled = true), await cancel(w)(id));
+      return got;
+    };
+    try {
+      await w.member.call("POST", `/api/imports/${id}/start`, {});
+      await runner.kick();
+    } finally {
+      files.receive = real;
+    }
+    expect([cancelled, await stateOf(id), await textOf(plan)]).toEqual([true, "cancelled", text]);
+    expect(await filesOn(plan)).toEqual(before);
+    expect(await recorded(before)).toBe(before.length);
+    expect((await pool.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1", [w.id])).rowCount).toBe(2);
+  });
+});
+
+describe("edge cases, a re-imported page's files (decision 0151)", () => {
+  it("carries on after the server stops between the page and its records, without counting its files twice", async () => {
+    const w = await workspace();
+    await imported(w.member, withFiles("one"));
+    const plan = (await page(w.id, "Plan")).id;
+    const { id } = await ready(w.member, withFiles("two", "%PDF-1.4 other bytes"));
+    target = () => manual;
+    try {
+      expect((await w.member.call("POST", `/api/imports/${id}/start`, {})).statusCode).toBe(200);
+    } finally {
+      target = () => app;
+    }
+    // Run by hand, by a server that dies as the page service answers.
+    const dying: Bodies = { ...bodies, replace: async (r) => (await bodies.replace(r), Promise.reject(new Error("the server stopped"))) };
+    await expect(writeJob({ pool, raw, files, quotaBytes: QUOTA, bodies: dying }, (await loadJob(pool, id))!)).rejects.toThrow("the server stopped");
+    const between = await filesOn(plan);
+    expect(await recorded(between)).toBe(2);
+    await writeJob({ pool, raw, files, quotaBytes: QUOTA, bodies }, (await loadJob(pool, id))!);
+    expect(await stateOf(id)).toBe("done");
+    expect(await filesOn(plan)).toEqual(between);
+    expect((await pool.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1", [w.id])).rowCount).toBe(4);
+  });
+
+  it("keeps the page as edited here, and its files, when the new body is refused", async () => {
+    const w = await workspace();
+    await imported(w.member, withFiles("one"));
+    const plan = (await page(w.id, "Plan")).id;
+    const before = await filesOn(plan);
+    const id = await replacing(w, withFiles("two"), { before: () => editBody(w.other, plan, "mine") });
+    expect(await stateOf(id)).toBe("done");
+    expect(await textOf(plan)).toBe("mine");
+    expect(await recorded(before)).toBe(2);
+  });
+
+  it("says a file is left out for want of room, and still updates the page", async () => {
+    const w = await workspace();
+    await imported(w.member, withFiles("one"));
+    const { id } = await ready(w.member, withFiles("two", "%PDF-1.4 new and too big"));
+    // Filled up between reading the export and starting it.
+    await pool.query("INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name) SELECT 'a_filler' || substr(md5($1), 1, 18), $1, id, repeat('f', 64), $2, 'application/octet-stream', 'f' FROM app.page WHERE workspace_id = $1 LIMIT 1", [w.id, QUOTA]);
+    const view = await start(w.member, id);
+    expect(whys(view)).toEqual(["Notes/data.pdf: the workspace's storage is full"]);
+    expect(await textOf((await page(w.id, "Plan")).id)).toContain("two");
+  });
+});
