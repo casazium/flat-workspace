@@ -12,6 +12,7 @@ import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app.ts";
 import { DiskFiles } from "../attachments/files.ts";
@@ -109,8 +110,8 @@ type Files = Record<string, string>;
 const json = <T = Record<string, any>>(res: LightMyRequestResponse): T => res.json() as T;
 
 /** Uploads `export` under `key` and reads it; returns the job and its preview. */
-async function ready(b: Browser, exported: Files, key = "Export", destination: "top" | "private" = "top"): Promise<{ id: string; preview: Record<string, any> }> {
-  const made = await b.call("POST", "/api/imports", { destination, sourceKey: key });
+async function ready(b: Browser, exported: Files, key = "Export", destination: "top" | "private" | { parentId: string } = "top"): Promise<{ id: string; preview: Record<string, any> }> {
+  const made = await b.call("POST", "/api/imports", { sourceKey: key, ...(typeof destination === "string" ? { destination } : { destination: "page", ...destination }) });
   expect(made.statusCode, made.body).toBe(201);
   const id = json<{ id: string }>(made).id;
   for (const [path, text] of Object.entries(exported)) {
@@ -927,5 +928,87 @@ describe("edge cases, a re-imported page's files (decision 0151)", () => {
     const view = await start(w.member, id);
     expect(whys(view)).toEqual(["Notes/data.pdf: the workspace's storage is full"]);
     expect(await textOf((await page(w.id, "Plan")).id)).toContain("two");
+  });
+
+  /** The pool, running `work` once just before the first statement holding `sql`. */
+  function before(sql: string, work: () => Promise<void>): pg.Pool {
+    let left = 1;
+    const wrap = <T extends object>(on: T): T =>
+      new Proxy(on, {
+        get(t, k) {
+          if (k === "connect") return async () => wrap(await (t as unknown as pg.Pool).connect());
+          if (k === "query") {
+            return async (...a: unknown[]) => {
+              if (typeof a[0] === "string" && a[0].includes(sql) && left-- > 0) await work();
+              return (t as unknown as { query: (...a: unknown[]) => unknown }).query(...a);
+            };
+          }
+          const v = Reflect.get(t, k) as unknown;
+          return typeof v === "function" ? (v as (...a: unknown[]) => unknown).bind(t) : v;
+        },
+      });
+    return wrap(pool);
+  }
+  /** Puts a page in the trash and deletes it for good, in one upload; answers what became of the deletion. */
+  const remove = async (b: Browser, id: string): Promise<string> => {
+    const op = (kind: string, data?: object) => ({ op: kind, table: "page", id, metadata: JSON.stringify({ opId: `${kind}.${id}`, createdAt: Date.now() }), ...(data === undefined ? {} : { data }) });
+    const res = await b.call("POST", "/api/sync/upload", { installId: `gone.${id}`, ops: [op("PATCH", { trashed_at: new Date().toISOString() }), op("DELETE")] });
+    return res.statusCode === 200 ? (json(res)["results"].at(-1).status as string) : `${res.statusCode} ${res.body}`;
+  };
+  /** A page with an export in it, and the export changed and ready to go there again, started but not run. */
+  async function again(w: W): Promise<{ holder: string; id: string }> {
+    const holder = `p_holder_${wsN}`;
+    await pool.query("INSERT INTO app.page (id, workspace_id, title, sort_key, created_by) VALUES ($1, $2, 'Holder', 'a', $3)", [holder, w.id, w.member.userId]);
+    await start(w.member, (await ready(w.member, withFiles("one"), "Export", { parentId: holder })).id);
+    const { id } = await ready(w.member, withFiles("two"), "Export", { parentId: holder });
+    target = () => manual;
+    try {
+      expect((await w.member.call("POST", `/api/imports/${id}/start`, {})).statusCode).toBe(200);
+    } finally {
+      target = () => app;
+    }
+    return { holder, id };
+  }
+
+  /** Writes the import while an owner deletes the page it goes to, from just before `sql` runs; answers how each ended. */
+  async function racing(w: W, sql: string, service: (removed: () => Promise<string>) => Bodies): Promise<{ wrote: string; removed: string; state: string }> {
+    const owner = await signedIn("owner", w.id);
+    const { holder, id } = await again(w);
+    let removed: Promise<string> | undefined;
+    const slow = before(sql, async () => {
+      removed = remove(owner, holder);
+      // Until it waits for the import.
+      await expect.poll(async () => (await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rowCount, { timeout: 10_000 }).toBeGreaterThan(0);
+    });
+    const deps = { pool: slow, raw, files, quotaBytes: QUOTA, bodies: service(() => removed!) };
+    const wrote = await writeJob(deps, (await loadJob(pool, id))!).then(() => "written", (e: Error) => e.message);
+    return { wrote, removed: await removed!, state: await stateOf(id) };
+  }
+
+  it("records a page's files while the page it goes to is being deleted for good, and stops neither", async () => {
+    const w = await workspace();
+    // The page service is asked once the page is gone, and says so.
+    const ended = await racing(w, "INSERT INTO app.attachment", (removed) => ({ ...bodies, replace: async (r) => (await removed(), bodies.replace(r)) }));
+    expect(ended).toEqual({ wrote: "written", removed: "applied", state: "done" });
+    const { rows } = await pool.query<{ left: { path: string; why: string }[] }>("SELECT result -> 'left' AS left FROM app.import_job WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1", [w.id]);
+    expect(rows[0]!.left).toEqual([expect.objectContaining({ path: "Notes/plan.md", why: expect.stringMatching(/^it couldn't be updated: /) })]);
+    expect(await pagesOf(w.id)).toEqual([]);
+  }, 20_000);
+
+  it("finishes writing before the page it goes to is deleted for good", async () => {
+    const w = await workspace();
+    expect(await racing(w, "INSERT INTO app.import_item", () => bodies)).toEqual({ wrote: "written", removed: "applied", state: "done" });
+    expect(await pagesOf(w.id)).toEqual([]);
+  }, 20_000);
+
+  it("ends when the page it goes to was deleted for good first", async () => {
+    const w = await workspace();
+    const owner = await signedIn("owner", w.id);
+    const { holder, id } = await again(w);
+    expect(await remove(owner, holder)).toBe("applied");
+    await runner.kick();
+    expect(await stateOf(id)).toBe("failed");
+    expect((await pool.query("SELECT 1 FROM app.attachment a WHERE a.workspace_id = $1 AND NOT EXISTS (SELECT 1 FROM app.page p WHERE p.id = a.page_id)", [w.id])).rowCount).toBe(0);
+    expect(await pagesOf(w.id)).toEqual([]);
   });
 });
