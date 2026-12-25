@@ -514,6 +514,15 @@ describe("positive, asking again (decision 0151)", () => {
     }
   });
 
+  it("shows an image that was missing as soon as it is found", async () => {
+    const v = alone("image", GONE);
+    v.fail();
+    await v.wait(0);
+    v.now.answer = THERE;
+    await v.wait(ASK_AGAIN_MS[0]!);
+    expect(v.dom.querySelector("img")).not.toBeNull();
+  });
+
   it("asks once more when the browser is back online or its tab is looked at, however late", async () => {
     for (const wake of [() => window.dispatchEvent(new Event("online")), () => seen("visible")]) {
       const v = alone("file", GONE);
