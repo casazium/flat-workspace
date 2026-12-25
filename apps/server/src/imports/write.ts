@@ -11,6 +11,7 @@ import { mediaTypeOf, storedName } from "../attachments/kind.ts";
 import { Malware, recordVerdict, ScannerDown, SCANNING_OFF, TooManyScans, type Scanning } from "../scan/scanning.ts";
 import { applyUpload, type Result as OpResult } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
+import { recordMade } from "./back.ts";
 import type { Bodies, Replaced } from "./bodies.ts";
 import { HIDDEN_ITEMS_SQL, recordKey } from "./earlier.ts";
 import { filesOf, transition, type Job, type Result } from "./jobs.ts";
@@ -336,7 +337,10 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
   const replacing = new Set(batch.replaces.map((r) => r.pageId));
   let outcomes: Awaited<ReturnType<typeof replaceBodies>>;
   let guardedOps: Awaited<ReturnType<typeof guarded>>;
+  const makes = new Set(batch.ops.filter((o) => o.op === "PUT" && o.table === "page").map((o) => o.id));
   try {
+    // Said before anything is changed, as a replaced body isn't undone with the batch: such an import can't be taken back.
+    if (batch.replaces.length > 0 || batch.items.some((i) => !makes.has(i.pageId))) await pool.query("UPDATE app.import_job SET changed_earlier = true WHERE id = $1", [job.id]);
     // A re-imported page's files before its new body: readers see the body at once, and an import cancelled or stopped
     // after it must not leave a page naming files that were never recorded, with its old ones on no page. Files
     // recorded for a body that is then refused are on no page, and go as removed files do (decision 0151).
@@ -394,13 +398,22 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
     const hidden = new Set(paths.length === 0 ? [] : (await db.query<{ path: string }>(HIDDEN_ITEMS_SQL, [job.workspaceId, key, paths, actor])).rows.map((r) => r.path));
     // The records the next re-import reads. A page left as it was (edited here, or not reachable) keeps its record as
     // it was, so the next re-import finds it changed and edited again, and offers to import it beside again.
+    const items = batch.items.filter((i) => !hidden.has(i.path));
+    if (items.length > 0) {
+      // What was at a path was taken back and is made anew (decision 0154): its rows aren't the new page's.
+      await db.query(
+        `DELETE FROM app.import_row r USING unnest($3::text[], $4::text[]) AS t(path, page_id), app.import_item i
+         WHERE i.workspace_id = $1 AND i.source_key = $2 AND i.path = t.path AND i.page_id <> t.page_id AND r.workspace_id = $1 AND r.source_key = $2 AND r.path = t.path`,
+        [job.workspaceId, key, items.map((i) => i.path), items.map((i) => i.pageId)],
+      );
+    }
     for (const item of batch.items) {
       const outcome = outcomes.get(item.pageId)?.outcome;
       if (outcome === "edited" || outcome === "refused" || hidden.has(item.path)) continue;
       await db.query(
         `INSERT INTO app.import_item (workspace_id, source_key, path, kind, page_id, job_id, source_hash, output_hash, body_hash, columns, title) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT (workspace_id, source_key, path) DO UPDATE SET kind = EXCLUDED.kind, page_id = EXCLUDED.page_id, job_id = EXCLUDED.job_id, source_hash = EXCLUDED.source_hash,
-           output_hash = EXCLUDED.output_hash, body_hash = EXCLUDED.body_hash, columns = EXCLUDED.columns, title = EXCLUDED.title`,
+           output_hash = EXCLUDED.output_hash, body_hash = EXCLUDED.body_hash, columns = EXCLUDED.columns, title = EXCLUDED.title, taken_back = false`,
         [job.workspaceId, key, item.path, item.kind, item.pageId, job.id, item.sourceHash, item.outputHash, bodyHashes.get(item.pageId) ?? item.bodyHash, item.columns ?? null, item.title ?? null],
       );
     }
@@ -411,6 +424,11 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
          ON CONFLICT (page_id) DO UPDATE SET path = EXCLUDED.path, position = EXCLUDED.position, title = EXCLUDED.title, cells = EXCLUDED.cells`,
         [job.workspaceId, key, r.path, r.pageId, r.position, r.title, JSON.stringify(r.cells)],
       );
+    }
+    // Our own export isn't offered for taking back, and keeps no record of what it made.
+    if (job.preview?.export === undefined) {
+      const hashes = new Map(batch.bodies.map((b) => [b.pageId, bodyHashes.get(b.pageId) ?? b.hash]));
+      await recordMade(db, job.id, [...makes].filter((id) => applied.has(`page.${id}`)), hashes);
     }
     const before = row.result;
     const result: Result = {

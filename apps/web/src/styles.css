@@ -576,7 +576,9 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .import-columns th, .import-columns td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 .import-columns .tag { margin-left: 6px; }
 .import-columns .samples .sample { display: block; color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-.import-made, .import-left { padding-left: 18px; }
+.import-made, .import-left, .import-earlier { padding-left: 18px; }
+.import-back { margin: 24px 0; padding: 4px 16px 12px; border: 1px solid var(--line); border-radius: 8px; }
+.import-back [tabindex]:focus { outline: none; }
 .import-made .tag { margin-left: 6px; }
 .import-screen .tag { font-size: 12px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 4px; }
 /* Comments (M5 PR 1): a column beside the page's text, under it on narrow screens. */

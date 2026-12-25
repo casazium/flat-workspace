@@ -110,10 +110,15 @@ export type Job = {
   result: Result | null;
   createdAt: string;
   finishedAt: string | null;
+  /** It changed something an earlier import made (decision 0154). */
+  changedEarlier: boolean;
+  /** When it was taken back, and what went to the trash; null when it wasn't. */
+  takenBack: { at: string; pages: number; databases: number; rows: number; stayed: number } | null;
 };
 
 const COLUMNS = `id, workspace_id AS "workspaceId", created_by AS "createdBy", destination, parent_id AS "parentId", source_key AS "sourceKey", state,
-  problem, preview, choices, cursor, batches, result, created_at AS "createdAt", finished_at AS "finishedAt"`;
+  problem, preview, choices, cursor, batches, result, created_at AS "createdAt", finished_at AS "finishedAt",
+  changed_earlier AS "changedEarlier", taken_back AS "takenBack"`;
 
 export async function loadJob(db: pg.Pool | pg.ClientBase, id: string, lock = false): Promise<Job | null> {
   const found = await db.query<Job>(`SELECT ${COLUMNS} FROM app.import_job WHERE id = $1${lock ? " FOR UPDATE" : ""}`, [id]);
@@ -422,7 +427,7 @@ export async function oursChoices(pool: pg.Pool, job: Job, userId: string, read:
 }
 
 /** A job as the app shows it: never the raw files' contents, only their names and progress. */
-export function jobView(job: Job, files: readonly { path: string; size: number; received: number }[], userId: string | null = null) {
+export function jobView(job: Job, files: readonly { path: string; size: number; received: number }[], userId: string | null = null, canTakeBack = false) {
   return {
     id: job.id,
     /** Whether the asker started it: only they can upload to it and start it. */
@@ -438,5 +443,7 @@ export function jobView(job: Job, files: readonly { path: string; size: number; 
     result: job.result,
     createdAt: job.createdAt,
     finishedAt: job.finishedAt,
+    canTakeBack,
+    takenBack: job.takenBack,
   };
 }

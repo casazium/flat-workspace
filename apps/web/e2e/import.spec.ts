@@ -27,7 +27,7 @@ const EXPORT = Buffer.from(
 
 const openImport = async (page: Page) => {
   await openScreen(page, "Import");
-  await page.getByRole("heading", { name: "Import" }).waitFor();
+  await page.getByRole("heading", { name: "Import", exact: true }).waitFor();
 };
 const progress = (page: Page) => page.getByTestId("import-progress");
 
@@ -224,5 +224,84 @@ test.describe("edge cases", () => {
       [workspaceId],
     );
     expect(counted).toEqual({ pages: "1010", rows: "5000" });
+  });
+});
+
+/** A page of notes with one inside and a table, a second page, and nothing else. */
+const NOTEBOOK = Buffer.from(
+  writeZip([
+    { name: "Notebook/Work/index.md", data: text("# Work\n\nAll of it.\n") },
+    { name: "Notebook/Work/ideas.md", data: text("# Ideas\n\nA kite.\n") },
+    { name: "Notebook/Work/costs.csv", data: text("Item,Price\nTea,3\nCake,4\n") },
+    { name: "Notebook/diary.md", data: text("# Diary\n\nMonday.\n") },
+  ]),
+);
+const takeBack = async (page: Page) => {
+  await page.getByRole("button", { name: "Take this import back" }).click();
+  return page.getByTestId("import-back-lines");
+};
+
+test.describe("positive", () => {
+  test("an import taken back goes to the trash but for a page changed here, comes back from there, and can be imported anew", async ({ browser }) => {
+    const { invite } = newWorkspace();
+    const { page } = await signIn(browser, invite, "Ada");
+    await openImport(page);
+    await uploadAndRead(page, NOTEBOOK, "notebook.zip");
+    await page.getByRole("button", { name: "Start the import" }).click();
+    await expect(page.getByTestId("import-made")).toHaveText("Added 3 pages, 1 database with 2 rows and 0 files.", { timeout: 60_000 });
+
+    await (await openSidebar(page)).getByRole("link", { name: "Diary" }).click();
+    await editor(page).getByText("Monday.").click();
+    await page.keyboard.press("End");
+    await page.keyboard.type(" Rain.");
+    await expect(page.locator(".save-state")).toHaveAttribute("data-state", "saved", { timeout: 30_000 });
+
+    await openImport(page);
+    await expect(await takeBack(page)).toHaveText("2 pages and 1 database with 2 rows go to the trash.1 page or database stays, because of changes made here since.");
+    await expect(page.getByRole("list", { name: "What stays" })).toHaveText("Diary: text was changed here");
+    await page.getByRole("button", { name: "Move to the trash" }).click();
+    await expect(page.getByTestId("import-taken-back")).toHaveText("2 pages and 1 database with 2 rows went to the trash. 1 page or database stayed, because of changes made here.");
+    await openSidebar(page);
+    await expect(sidebar(page).getByRole("link", { name: "Work" })).toHaveCount(0, { timeout: 30_000 });
+    await expect(sidebar(page).getByRole("link", { name: "Diary" })).toBeVisible();
+
+    // Restoring its top page brings back what went with it.
+    await sidebar(page).getByRole("link", { name: "Trash" }).click();
+    await page.getByRole("button", { name: /^Restore/ }).first().click();
+    await expect((await openSidebar(page)).getByRole("link", { name: "costs" })).toBeVisible({ timeout: 30_000 });
+    await sidebar(page).getByRole("link", { name: "costs" }).click();
+    await expect(grid(page).getByRole("gridcell", { name: "Price, Tea" })).toHaveText("3", { timeout: 30_000 });
+
+    // Nothing is made twice, the page that stayed among it.
+    await openImport(page);
+    await page.getByRole("button", { name: "Import another export" }).click();
+    await uploadAndRead(page, NOTEBOOK, "notebook.zip");
+    await expect(page.getByTestId("reimport-line")).toHaveText(/^This export was imported before: nothing changed;/);
+  });
+});
+
+test.describe("negative", () => {
+  test("a member can't take back another's import; an owner can, and the member sees it gone", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace();
+    const olga = await signIn(browser, invite, "Olga");
+    await one(`UPDATE app.workspace_member SET role = 'owner' WHERE workspace_id = $1 AND user_id = (SELECT id FROM auth."user" WHERE email = $2) RETURNING role`, [workspaceId, olga.email]);
+    await olga.page.reload();
+    const ada = await signIn(browser, invite, "Ada");
+    await openImport(ada.page);
+    await uploadAndRead(ada.page, NOTEBOOK, "notebook.zip");
+    await ada.page.getByRole("button", { name: "Start the import" }).click();
+    await expect(ada.page.getByTestId("import-made")).toBeVisible({ timeout: 60_000 });
+    const ben = await signIn(browser, invite, "Ben");
+    await openImport(ben.page);
+    await expect(ben.page.getByTestId("import-drop")).toBeVisible();
+    await expect(ben.page.getByRole("region", { name: "Earlier imports" })).toHaveCount(0);
+
+    await openImport(olga.page);
+    await olga.page.getByRole("region", { name: "Earlier imports" }).getByRole("button", { name: "notebook" }).click();
+    await expect(await takeBack(olga.page)).toHaveText("3 pages and 1 database with 2 rows go to the trash.");
+    await olga.page.getByRole("button", { name: "Move to the trash" }).click();
+    await expect(olga.page.getByTestId("import-taken-back")).toBeVisible();
+    await openSidebar(ada.page);
+    await expect(sidebar(ada.page).getByRole("link", { name: "Diary" })).toHaveCount(0, { timeout: 30_000 });
   });
 });

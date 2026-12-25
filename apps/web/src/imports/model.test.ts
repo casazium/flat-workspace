@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { JobView, PreviewColumn, PreviewDatabase } from "./client.ts";
-import { bytes, columnOptions, destinationLine, exportLines, initialChoices, leftLabel, madeLine, needsLook, progressLine, READING_LABELS, reimportLine, sampleAs, sourceKeyOf, startBody, TYPE_LABELS, updatedLine } from "./model.ts";
+import { bytes, canGo, columnOptions, destinationLine, exportLines, initialChoices, leftLabel, lookLines, madeLine, needsLook, progressLine, READING_LABELS, reimportLine, sampleAs, sourceKeyOf, startBody, takenLine, TYPE_LABELS, updatedLine, whyLabel } from "./model.ts";
 
 /** What the import screen shows (M4 PR 3; decision 0062). */
 
@@ -212,5 +212,49 @@ describe("edge cases", () => {
 
   it("counts nothing made", () => {
     expect(madeLine({ pages: 0, databases: 0, rows: 0, attachments: 0 })).toBe("0 pages, 0 databases and 0 files");
+  });
+});
+
+describe("positive", () => {
+  const look = (goes: [number, number, number], stayed = 0, trashed = 0) => ({ goes: { pages: goes[0], databases: goes[1], rows: goes[2] }, stayed, stays: [], trashed });
+
+  it("says what taking an import back will do, one thing or many (decision 0154)", () => {
+    expect(lookLines(look([38, 0, 0], 2))).toEqual(["38 pages go to the trash.", "2 pages and databases stay, because of changes made here since."]);
+    expect(lookLines(look([1, 0, 0], 1))).toEqual(["1 page goes to the trash.", "1 page or database stays, because of changes made here since."]);
+    expect(lookLines(look([0, 1, 1]))).toEqual(["1 database with 1 row goes to the trash."]);
+    expect(lookLines(look([1, 2, 1_500]))).toEqual(["1 page and 2 databases with 1,500 rows go to the trash."]);
+  });
+
+  it("says what went, and that an import was taken back whatever state it ended in", () => {
+    const back = { at: "2026-12-25T00:00:00.000Z", pages: 3, databases: 0, rows: 0, stayed: 0 };
+    expect(takenLine(back)).toBe("3 pages went to the trash.");
+    expect(takenLine({ ...back, stayed: 1 })).toBe("3 pages went to the trash. 1 page or database stayed, because of changes made here.");
+    expect(progressLine(job({ state: "cancelled", takenBack: back }))).toBe("This import was taken back.");
+  });
+
+  it("gives each reason a page stays its own words", () => {
+    const all = (["words", "place", "table", "shared", "comments", "added", "holds", "inside"] as const).map(whyLabel);
+    expect(new Set(all).size).toBe(8);
+  });
+});
+
+describe("negative", () => {
+  it("has nothing to do when everything was changed", () => {
+    const none = { goes: { pages: 0, databases: 0, rows: 0 }, stayed: 2, stays: [], trashed: 0 };
+    expect(canGo(none)).toBe(false);
+    expect(lookLines(none)[0]).toMatch(/^There's nothing to take back/);
+  });
+});
+
+describe("edge cases", () => {
+  it("still has something to do when all of it is in the trash already", () => {
+    const trashed = { goes: { pages: 0, databases: 0, rows: 0 }, stayed: 0, stays: [], trashed: 3 };
+    expect(canGo(trashed)).toBe(true);
+    expect(lookLines(trashed)).toEqual(["What it made is in the trash already. Take it back, and importing this export again makes new pages."]);
+    expect(takenLine({ at: "", pages: 0, databases: 0, rows: 0, stayed: 0 })).toBe("What it made was in the trash already.");
+  });
+
+  it("has words for a reason a newer server gives", () => {
+    expect(whyLabel("moons" as never)).toBe("changed here");
   });
 });
