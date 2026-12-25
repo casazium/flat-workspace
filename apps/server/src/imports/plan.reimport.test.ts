@@ -2,7 +2,7 @@ import { folderDatabases, importWith, type ImportBundle, type InputFile } from "
 import { inlineHost } from "@workspace/import/testing/host";
 import type { Property } from "@workspace/schema";
 import { describe, expect, it } from "vitest";
-import { defaultChoice, NO_EARLIER, planImport, type Choices, type Earlier, type EarlierRow, type Plan } from "./plan.ts";
+import { defaultChoice, NO_EARLIER, planImport, TITLE_KEPT, type Choices, type Earlier, type EarlierRow, type Plan } from "./plan.ts";
 
 /**
  * The planner on a re-import (M4 PR 4; decision 0063): what an earlier import wrote keeps its ids, unchanged files are
@@ -36,6 +36,7 @@ function earlierOf(plan: Plan): Earlier {
       pageId: item.pageId,
       parentId: page["parent_id"] as string | null,
       title: page["title"] as string,
+      writtenTitle: item.title ?? null,
       trashed: false,
       sourceHash: item.sourceHash,
       outputHash: item.outputHash,
@@ -100,7 +101,7 @@ describe("positive", () => {
     expect(replaces[0]!.hash).not.toBe(item.bodyHash);
     const rename = ops(plan2).find((o) => o.op === "PATCH" && o.table === "page")!;
     expect(rename).toMatchObject({ id: item.pageId, data: { title: "Roadmap" } });
-    expect(plan2.batches.flatMap((b) => b.guards)).toEqual([{ opId: rename.opId, kind: "replaced", pageId: item.pageId }]);
+    expect(plan2.batches.flatMap((b) => b.guards)).toEqual([{ opId: rename.opId, kind: "replaced", pageId: item.pageId, path: "Notes/plan.md", from: "Plan" }]);
     expect(plan2.changes).toEqual({ unchanged: 3, pages: 1, rows: 0 });
     // Same ids as before, no new pages.
     expect(ops(plan2).filter((o) => o.op === "PUT")).toEqual([]);
@@ -112,6 +113,16 @@ describe("positive", () => {
     expect(plan2.batches.flatMap((b) => b.replaces)).toHaveLength(1);
     expect(ops(plan2)).toEqual([]);
     expect(plan2.batches.flatMap((b) => b.guards)).toEqual([]);
+  });
+
+  it("keeps the name of a page renamed here when the export changes only its text, without a word", async () => {
+    const next = { ...BASE, "Notes/plan.md": "# Plan\n\nShip it twice." };
+    const { plan2 } = await twice(BASE, next, (e) => void (e.items["Notes/plan.md"]!.title = "Our plan"));
+    expect(plan2.batches.flatMap((b) => b.replaces)).toHaveLength(1);
+    expect(ops(plan2)).toEqual([]);
+    expect(left(plan2)).toEqual([]);
+    // The record keeps the export's name, so the next import knows it was renamed here too.
+    expect(plan2.batches.flatMap((b) => b.items).map((i) => i.title)).toEqual(["Plan"]);
   });
 
   it("adds a new page under its folder's page, after what was there", async () => {
@@ -194,6 +205,17 @@ describe("negative", () => {
     expect(plan2.batches).toEqual([]);
   });
 
+  it("keeps a name changed both here and in the export, or whose name as imported isn't known, and says so", async () => {
+    const next = { ...BASE, "Notes/plan.md": "# Roadmap\n\nShip it twice." };
+    const changes: ((item: Earlier["items"][string]) => void)[] = [(i) => (i.title = "Our plan"), (i) => (i.writtenTitle = null), (i) => delete i.writtenTitle];
+    for (const change of changes) {
+      const { plan2 } = await twice(BASE, next, (e) => change(e.items["Notes/plan.md"]!));
+      expect(plan2.batches.flatMap((b) => b.replaces)).toHaveLength(1);
+      expect(ops(plan2)).toEqual([]);
+      expect(left(plan2)).toEqual([`Notes/plan.md: ${TITLE_KEPT}`]);
+    }
+  });
+
   it("leaves a database in the trash", async () => {
     const { plan2 } = await twice(BASE, { ...BASE, "Notes/people.csv": "Name,Age,Team\nAda,1,Core\n" }, (e) => {
       e.items["Notes/people.csv"] = { ...e.items["Notes/people.csv"]!, trashed: true };
@@ -264,6 +286,24 @@ describe("edge cases", () => {
     const { plan2 } = await twice(BASE, { ...BASE, "Notes/people.csv": "Name,Age,Team\nAda,thirty,Core\nGrace,46,Infra\n" });
     expect(cellOps(plan2).filter((o) => o.op === "PATCH").map((o) => Object.values(o.data["cells"] as object))).toEqual([[46]]);
     expect(left(plan2)).toEqual(["Notes/people.csv: 1 cells no longer read as their columns did; they're left as they were"]);
+  });
+
+  it("says nothing when a page was given the same new name here and in the export, and follows a row's page's name too", async () => {
+    const next = { ...BASE, "Notes/plan.md": "# Roadmap\n\nShip it twice." };
+    const { plan2 } = await twice(BASE, next, (e) => void (e.items["Notes/plan.md"]!.title = "Roadmap"));
+    expect([ops(plan2), left(plan2)]).toEqual([[], []]);
+    const books = { "Books/a.md": "---\nk: 1\n---\n# A\n\nx", "Books/b.md": "---\nk: 2\n---\n# B\n\nx", "Top.md": "# Top" };
+    const titles = async (change?: (e: Earlier) => void) =>
+      ops((await twice(books, { ...books, "Books/a.md": "---\nk: 1\n---\n# Aa\n\ny" }, change)).plan2).filter((o) => o.table === "page").map((o) => o.data);
+    expect(await titles()).toEqual([{ title: "Aa" }]);
+    expect(await titles((e) => void (e.items["Books/a.md"]!.title = "Mine"))).toEqual([]);
+  });
+
+  it("compares names as they're stored: cut to the longest one allowed", async () => {
+    const long = "n".repeat(5_000);
+    const { plan2 } = await twice({ ...BASE, "Notes/plan.md": `# ${long}\n\nOne.` }, { ...BASE, "Notes/plan.md": `# ${long}\n\nTwo.` });
+    expect(plan2.batches.flatMap((b) => b.replaces)).toHaveLength(1);
+    expect([ops(plan2), left(plan2)]).toEqual([[], []]);
   });
 
   it("matches rows with the same title in order, and reports rows gone from the export", async () => {

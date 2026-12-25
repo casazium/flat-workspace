@@ -376,6 +376,8 @@ exports[`positive > takes a database left at migration 0020 to the newest versio
   "app.import_item (a new row) page_id = "d_own" (1)",
   "app.import_item (a new row) page_id = "p_diary" (1)",
   "app.import_item (a new row) source_hash = null (2)",
+  "app.import_item (a new row) title = null (2)",
+  "app.import_item title = null (1)",
   "app.import_job scanner_waiting_since = null (2)",
   "app.page_text_due (a new row) due_at = now (17)",
   "app.page_text_due (a new row) first_at = now (17)",
@@ -457,6 +459,8 @@ exports[`positive > takes a database left at migration 0022 to the newest versio
   "app.import_item (a new row) page_id = "d_own" (1)",
   "app.import_item (a new row) page_id = "p_diary" (1)",
   "app.import_item (a new row) source_hash = null (2)",
+  "app.import_item (a new row) title = null (2)",
+  "app.import_item title = null (1)",
   "app.import_job scanner_waiting_since = null (2)",
   "app.notification told_at = "-infinity" (1)",
   "app.page_text_due (a new row) due_at = now (17)",
@@ -538,6 +542,8 @@ exports[`positive > takes a database left at migration 0026 to the newest versio
   "app.import_item (a new row) page_id = "d_own" (1)",
   "app.import_item (a new row) page_id = "p_diary" (1)",
   "app.import_item (a new row) source_hash = null (2)",
+  "app.import_item (a new row) title = null (2)",
+  "app.import_item title = null (1)",
   "app.import_job scanner_waiting_since = null (2)",
   "app.page_text_due (a new row) due_at = now (17)",
   "app.page_text_due (a new row) first_at = now (17)",
@@ -600,6 +606,8 @@ exports[`positive > takes a database left at migration 0033 to the newest versio
   "app.import_item (a new row) page_id = "d_own" (1)",
   "app.import_item (a new row) page_id = "p_diary" (1)",
   "app.import_item (a new row) source_hash = null (2)",
+  "app.import_item (a new row) title = null (2)",
+  "app.import_item title = null (1)",
   "app.import_job scanner_waiting_since = null (2)",
   "app.workspace created_by = null (2)",
   "app.workspace deleted_at = null (2)",
@@ -642,6 +650,8 @@ exports[`positive > takes a database left at migration 0034 to the newest versio
   "app.import_item (a new row) page_id = "d_own" (1)",
   "app.import_item (a new row) page_id = "p_diary" (1)",
   "app.import_item (a new row) source_hash = null (2)",
+  "app.import_item (a new row) title = null (2)",
+  "app.import_item title = null (1)",
   "app.import_job scanner_waiting_since = null (2)",
   "app.oauth_client grant_types = ["authorization_code","refresh_token"] (1)",
   "app.workspace created_by = null (2)",
@@ -669,6 +679,7 @@ exports[`positive > takes a database left at migration 0034 to the newest versio
 
 exports[`positive > takes a database left at migration 0047 to the newest version, losing only what a migration means to 1`] = `
 [
+  "app.import_item title = null (3)",
   "app.workspace created_by = null (3)",
 ]
 `;
