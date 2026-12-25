@@ -1,3 +1,4 @@
+import { growth } from "@workspace/export/workspace/testing";
 import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { bracketedCell, Names } from "./brackets.ts";
@@ -331,9 +332,12 @@ describe("edge cases", () => {
     const names = new Names();
     const paths = Array.from({ length: 5_000 }, (_, i) => `d${i}/Sub/Notes.md`);
     for (const p of paths) names.add(p, "page", isPage(p));
-    const from = performance.now();
-    for (const p of paths) for (let i = 0; i < 10; i++) names.look("Notes", `${dirname(dirname(p))}/x.md`);
-    expect(performance.now() - from).toBeLessThan(1_500);
+    const looking = (n: number) => {
+      const some = new Names();
+      for (const p of paths.slice(0, n)) some.add(p, "page", isPage(p));
+      for (const p of paths.slice(0, n)) for (let i = 0; i < 10; i++) some.look("Notes", `${dirname(dirname(p))}/x.md`);
+    };
+    expect(growth(looking, 1_250)).toBeLessThan(8);
     expect(names.look("sub/notes", "x.md")).toMatchObject({ several: { length: 5 }, more: 4_995 });
     expect(names.look("Notes", "d7/Sub/x.md")).toEqual({ found: isPage("d7/Sub/Notes.md") });
   });
@@ -406,29 +410,35 @@ describe("edge cases", () => {
     );
   });
 
-  it("finds signs quickly in files made of them", () => {
-    const paragraph = "[[a]] ".repeat(4_000);
-    const files = [paragraph, "==a".repeat(100_000), "%%a ".repeat(100_000), "%%\n".repeat(100_000), "[[".repeat(200_000), `[[${"a".repeat(500_000)}`, "$$ ^abc\n".repeat(50_000), "\\".repeat(300_000), "\n> ".repeat(100_000), "*==a* ".repeat(50_000), "*==a [[b]]* ==".repeat(20_000)];
-    for (const source of files) {
-      const position = { start: { line: 1, offset: 0 }, end: { offset: source.length } };
-      const root = { type: "root", children: [{ type: "text", value: source, position }] };
-      // The parser's own time isn't counted: it was slow on some of these before.
-      const from = performance.now();
-      const signs = new Signs(source, root, (r) => r);
-      signs.split(root.children);
-      signs.finish(new Reporter("p.md"));
-      withoutHiddenBlocks(source, root);
-      expect(performance.now() - from, source.slice(0, 20)).toBeLessThan(1_500);
+  // Measured as growth, in this process's CPU time: a slow or busy machine takes longer but grows the same.
+  it("finds signs in linear time in files made of them", { timeout: 120_000 }, () => {
+    const files: [string, number][] = [["[[a]] ", 4_000], ["==a", 100_000], ["%%a ", 100_000], ["%%\n", 100_000], ["[[", 200_000], ["a", 500_000], ["$$ ^abc\n", 50_000], ["\\", 300_000], ["\n> ", 100_000], ["*==a* ", 50_000], ["*==a [[b]]* ==", 20_000]];
+    for (const [piece, times] of files) {
+      const finding = (n: number) => {
+        const source = `${piece === "a" ? "[[" : ""}${piece.repeat(n)}`;
+        const position = { start: { line: 1, offset: 0 }, end: { offset: source.length } };
+        const root = { type: "root", children: [{ type: "text", value: source, position }] };
+        // The parser's own time isn't counted: it was slow on some of these before.
+        const signs = new Signs(source, root, (r) => r);
+        signs.split(root.children);
+        signs.finish(new Reporter("p.md"));
+        withoutHiddenBlocks(source, root);
+      };
+      expect(growth(finding, times / 4), piece).toBeLessThan(8);
     }
-    const spaces = `a${" ".repeat(500_000)}[[x]]`;
-    const from = performance.now();
-    expect(cutPlaces(spaces, 0, spaces, [500_001], (r) => r)).toEqual([500_001]);
-    expect(performance.now() - from).toBeLessThan(1_000);
-    // Unknown references, each its own: asked of the parser only so often, then left as text.
-    const many = `${Array.from({ length: 30_000 }, (_, i) => `&q${i};`).join(" ")} [[x]]`;
-    const before = performance.now();
-    expect(readMarkdown(many, "p.md").blocks).toHaveLength(1);
-    expect(performance.now() - before).toBeLessThan(3_000);
+    const cutting = (n: number) => {
+      const spaces = `a${" ".repeat(n)}[[x]]`;
+      expect(cutPlaces(spaces, 0, spaces, [n + 1], (r) => r)).toEqual([n + 1]);
+    };
+    expect(growth(cutting, 125_000)).toBeLessThan(8);
+  });
+
+  it("asks the parser what a reference means only so often in a page, then leaves its links as text", async () => {
+    // Each asks the parser once: unknown, and its own. 500 is a page's limit; a page after it starts again.
+    const after = (n: number, name: string) => `${Array.from({ length: n }, (_, i) => `&${name}${i};`).join(" ")} [[x]]`;
+    const { page } = await read({ "x.md": "x", "at.md": after(500, "qa"), "over.md": after(501, "qb"), "next.md": after(1, "qc"), "many.md": after(30_000, "qd") });
+    expect(["at.md", "over.md", "next.md", "many.md"].map((p) => page(p).slice(-11))).toEqual([expect.stringMatching(/; <x\.md>$/), expect.stringMatching(/; \[\[x\]\]$/), expect.stringMatching(/; <x\.md>$/), expect.stringMatching(/; \[\[x\]\]$/)]);
+    const paragraph = "[[a]] ".repeat(4_000);
     // And a paragraph with thousands of links, references and escapes, read whole.
     expect(readMarkdown(`${"x &amp; \\* ".repeat(4_000)}${paragraph}`, "p.md").blocks).toHaveLength(1);
   });
