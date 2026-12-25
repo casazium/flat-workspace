@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { fit, historyOf, MAX_CALLS, MAX_RESULT, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
+import { fit, historyOf, MAX_CALLS, MAX_RESULT, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, STOPPED_AFTER, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -1438,5 +1438,56 @@ describe("a tool call that couldn't be read", () => {
   it("edge case: one that said it wasn't Private, or didn't say, is offered as usual", async () => {
     const shared = await page(member);
     for (const raw of ['{"private":false,"markdown":"a "b""}', '{"private": "False", "x', '{"private":"", "x', '{"title":"Tea","markdown":"a "b""}', `{"parentId":"${shared}","x`, '{"title":"A private matter","x']) expect(await retried(raw), raw).toEqual([false]);
+  });
+});
+
+describe("an answer that a limit ends", () => {
+  const big = [{ model: "claude-opus-5-5", input: 50_000, output: 8_000, cacheRead: 0, cacheWrite: 0 }];
+  const slow = () => [{ text: "slow", delayMs: 20_000 }, { stop: "end" as const, usage: USAGE }];
+  const last = (events: readonly Record<string, unknown>[]) => events.at(-1);
+  /** Asked of an app whose answers have a short time limit. */
+  async function quickly(text: string, pageId: string | null = null) {
+    const quick = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, bodies, ai: { config, providerFor, answerMs: 1_500 } });
+    const res = await quick.inject({
+      method: "POST",
+      url: "/api/ai/chat",
+      headers: { origin: ORIGIN, cookie: member.cookie(), "x-workspace-id": WS, "x-real-ip": "10.9.1.2" },
+      payload: { chatId: chatId(), pageId, messages: [{ role: "user", text }] },
+    });
+    await quick.close();
+    return lines(res);
+  }
+
+  it("positive: says that what it proposed can still be applied, and it can", async () => {
+    const pageId = await page(owner);
+    const rename = () => call("rename_page", { pageId, title: "New" });
+    script = [use(rename()), slow];
+    const time = await quickly("Rename it, in the database of tables", pageId);
+    expect(of(time, "proposal")).toHaveLength(1);
+    expect(last(time)).toEqual({ type: "error", code: "time", message: `the answer took longer than three minutes. ${STOPPED_AFTER}` });
+
+    script = [() => [{ stop: "end", usage: big, calls: [rename()] }], () => [{ stop: "end", usage: big, calls: [call("get_page", { pageId })] }], say("never")];
+    expect(last(lines(await ask(member, "Rename it", { pageId })))).toEqual({ type: "error", code: "answer-cap", message: `this answer reached its spending limit. ${STOPPED_AFTER}` });
+
+    const reads = (n: number) => Array.from({ length: n }, () => call("get_page", { pageId }));
+    script = [use(rename(), ...reads(MAX_CALLS)), use(...reads(1))];
+    expect(last(lines(await ask(member, "Rename it", { pageId })))).toEqual({ type: "error", code: "calls", message: `the answer used its ${MAX_CALLS} tool calls without finishing. ${STOPPED_AFTER}` });
+
+    const { tool, input } = of(time, "proposal")[0]!["proposal"] as { tool: string; input: Record<string, unknown> };
+    expect((await member.call("POST", "/api/ai/apply", { chatId: chatId(), tool, input, idempotencyKey: key() })).statusCode).toBe(200);
+  });
+
+  it("negative: with nothing proposed, says to ask again for less, or for fewer rows where a table was asked for", async () => {
+    for (const [text, advice] of [["Take your time", "less at once"], ["A table of towns", "fewer rows or columns"]] as const) {
+      script = [slow];
+      expect(await quickly(text)).toEqual([{ type: "error", code: "time", message: `the answer took longer than three minutes: ask again, perhaps for ${advice}` }]);
+    }
+  });
+
+  it("edge case: a change that was refused is nothing proposed", async () => {
+    script = [use(call("rename_page", { pageId: "p_nothing_at_all", title: "New" })), slow];
+    const events = await quickly("Rename it");
+    expect(of(events, "proposal")).toEqual([]);
+    expect(last(events)).toMatchObject({ message: "the answer took longer than three minutes: ask again, perhaps for less at once" });
   });
 });

@@ -53,6 +53,8 @@ export const CHAT_MAX_TOKENS = 8_000;
 export const WRITTEN_AGAIN = "this model wrote out a step instead of taking it, so nothing was changed. Ask again; if it keeps happening, an admin can choose a model that works better with tools";
 /** The same, when the answer had already proposed something, which can still be applied. */
 export const WRITTEN_AFTER = "this model wrote out a step instead of taking it, so the rest of the answer couldn't be finished. What it proposed can still be applied";
+/** What a limit that ended an answer says once a change was proposed: asking again would only make it twice. */
+export const STOPPED_AFTER = "What it proposed can still be applied; anything else you asked for may be missing";
 /** What the model reads beside a new title it proposed; the system prompt says when to correct one (decision 0133). */
 export const RENAME_PROPOSED = "Shown to the person as a card offering exactly the title in card.to. Nothing has changed yet: they apply it or discard it after your answer. If card.to is right, don't propose it again.";
 /** The same, once the title was corrected. */
@@ -398,7 +400,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
 
   async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, databases }: Answering): Promise<void> {
     const system = databases ? CHAT_SYSTEM_PROMPT : OLDER_CHAT_SYSTEM_PROMPT;
-    const tooSlow: ChatEvent = { type: "error", code: "time", message: `the answer took longer than three minutes: ask again, perhaps for ${/\b(?:tables?|databases?|rows?|columns?)\b/i.test(said) ? "fewer rows or columns" : "less at once"}` };
+    const stopped = (code: string, why: string, advice = "ask again, perhaps for less at once"): ChatEvent => ({ type: "error", code, message: proposed ? `${why}. ${STOPPED_AFTER}` : `${why}: ${advice}` });
+    const tooSlow = () => stopped("time", "the answer took longer than three minutes", /\b(?:tables?|databases?|rows?|columns?)\b/i.test(said) ? "ask again, perhaps for fewer rows or columns" : undefined);
     const offered = databases ? CHAT_TOOLS : OLDER_CHAT_TOOLS;
     const controller = new AbortController();
     const timeout = AbortSignal.timeout(deps.answerMs ?? ANSWER_MS);
@@ -433,9 +436,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     let thought = 0;
     try {
       for (;;) {
-        if (timeout.aborted) return line(tooSlow);
+        if (timeout.aborted) return line(tooSlow());
         if (controller.signal.aborted) return;
-        if (spent >= config.answerMicros) return line({ type: "error", code: "answer-cap", message: "this answer reached its spending limit: ask again, perhaps for less at once" });
+        if (spent >= config.answerMicros) return line(stopped("answer-cap", "this answer reached its spending limit"));
         // Every round acts as the person now: AI turned off, the settings changed or the person removed stops it.
         const current = await readSettings(pool, caller.workspaceId);
         if (unavailable(current, config) !== null || !samePlace(settings, current)) return line({ type: "error", code: "off", message: "the workspace's AI settings changed: ask again" });
@@ -494,7 +497,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           }
           if (failure.code === "key" && managed) request.log.error("managed AI: the provider refused AI_ANTHROPIC_KEY");
           else if (failure.code !== "cancelled") request.log.warn(`AI chat failed: ${failure.code}`);
-          if (failure.code === "cancelled" && timeout.aborted && !controller.signal.aborted) return line(tooSlow);
+          if (failure.code === "cancelled" && timeout.aborted && !controller.signal.aborted) return line(tooSlow());
           return line({ type: "error", code: failure.code, message: messageFor(failure, managed), ...(failure.retryAfterS === null ? {} : { retryAfterS: failure.retryAfterS }) });
         } finally {
           if (!settled) await chargeReserved(pool, id, now(), usage).catch(() => {});
@@ -561,7 +564,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         }
         if (calls > MAX_CALLS) {
           // Told once to answer with what it has; asking again after that ends the answer here.
-          if (warned) return line({ type: "error", code: "calls", message: `the answer used its ${MAX_CALLS} tool calls without finishing: ask again, perhaps for less at once` });
+          if (warned) return line(stopped("calls", `the answer used its ${MAX_CALLS} tool calls without finishing`));
           warned = true;
         }
         turns = [...turns, called.turn, { role: "tool", results }];
