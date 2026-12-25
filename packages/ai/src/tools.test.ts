@@ -515,10 +515,10 @@ describe("a call that can't be read", () => {
   const run = (body: Parameters<typeof sse>[0], over: Partial<StreamRequest> = {}) => collect(endpoint(fakeFetch([sse(body)]).fetch).stream(request({ model: "local", ...over })));
 
   it("positive: ends the turn as garbled, whether we find it or the server says so in its stream", async () => {
-    expect(await run([chunk({ tool_calls: [call_("{broken")] }, "tool_calls"), done])).toEqual([{ type: "done", stop: "garbled", usage: null }]);
+    expect(await run([chunk({ tool_calls: [call_("{broken")] }, "tool_calls"), done])).toEqual([{ type: "done", stop: "garbled", usage: null, raw: "{broken" }]);
     expect(await run([chunk({ content: "I'll read it." }), [null, { error: { message: OLLAMA, type: "api_error" } }]])).toEqual([
       { type: "text", text: "I'll read it." },
-      { type: "done", stop: "garbled", usage: null },
+      { type: "done", stop: "garbled", usage: null, raw: `\n${OLLAMA}`.slice(1) },
     ]);
   });
 
@@ -531,7 +531,7 @@ describe("a call that can't be read", () => {
   });
 
   it("edge case: one that can't be read beside one that can runs neither, and no input at all is an empty one", async () => {
-    expect(await run([chunk({ tool_calls: [call_('{"pageId":"p"}'), call_("{", 1)] }, "tool_calls"), done])).toEqual([{ type: "done", stop: "garbled", usage: null }]);
+    expect(await run([chunk({ tool_calls: [call_('{"pageId":"p"}'), call_("{", 1)] }, "tool_calls"), done])).toEqual([{ type: "done", stop: "garbled", usage: null, raw: '{"pageId":"p"}\n{' }]);
     const events = await run([chunk({ tool_calls: [call_(" ")] }, "tool_calls"), done]);
     expect(events[0]).toMatchObject({ type: "tools", calls: [{ input: {} }] });
   });
@@ -548,5 +548,13 @@ describe("a call that can't be read", () => {
     })().catch((e: unknown) => e);
     expect(error).toMatchObject({ code: "cancelled" });
     expect(seen).toEqual(["text"]);
+  });
+
+  it("edge case: a long one that just stops was cut off at the reply limit; a short one, or a long one with a slip, is garbled", async () => {
+    const said = (length: number, err: string) => [[null, { error: { message: `error parsing tool call: raw='{"markdown":"${"x".repeat(length)}', err=${err}` } }] as const];
+    const stop = async (length: number, err: string) => (await run(said(length, err)).then((e) => e.at(-1))) as { stop: string };
+    expect((await stop(8_000, "unexpected end of JSON input")).stop).toBe("limit");
+    expect((await stop(1_500, "unexpected end of JSON input")).stop).toBe("garbled");
+    expect((await stop(8_000, "invalid character 'q'")).stop).toBe("garbled");
   });
 });

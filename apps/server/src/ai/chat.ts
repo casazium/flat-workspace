@@ -132,6 +132,20 @@ type Asked = { noText: number | null; readonly said: string };
 const textKey = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim().toLowerCase() : null);
 /** Text that is one short line, and not one the person gave. */
 const oneLine = (key: string, said: string): boolean => key.length < SHORT_LINE && !key.includes("\n") && !said.includes(key);
+/**
+ * Whether calls too broken to read may have asked for a Private page: `private` with anything but a no, or a parent
+ * that is one of the person's own Private pages. With nothing of the call to go by, it may have.
+ */
+async function mayBePrivate(pool: pg.Pool, caller: Caller, raw: string): Promise<boolean> {
+  const plain = raw.replace(/\\+"/g, '"');
+  if (!plain.includes("{")) return true;
+  const answers = [...plain.matchAll(/\bprivate["']?\s*[:=]\s*/gi)].map((m) => plain.slice(m.index + m[0].length, m.index + m[0].length + 10));
+  if (answers.some((a) => !/^(?:""|''|["']?(?:false|no|none|null|0)\b)/i.test(a))) return true;
+  const parents = [...plain.matchAll(/["']?parentId["']?\s*[:=]\s*["']?([\w-]{1,64})/gi)].map((m) => m[1]!);
+  if (parents.length === 0) return false;
+  const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE id = ANY($1) AND workspace_id = $2 AND scope = 'private'", [parents, caller.workspaceId]);
+  return (rowCount ?? 0) > 0;
+}
 /** A call's input, as the model meant it; nothing when it isn't an object. */
 const inputOf = (call: ToolCall): Record<string, unknown> => given(call.name, (typeof call.input === "object" && call.input !== null && !Array.isArray(call.input) ? call.input : {}) as Record<string, unknown>);
 
@@ -402,6 +416,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         let usage: readonly ModelUsage[] | null = null;
         let settled = false;
         let stop = "end";
+        let raw_ = "";
         let called: { calls: readonly ToolCall[]; turn: AssistantTurn } | null = null;
         try {
           for await (const event of provider.stream({ model, system: CHAT_SYSTEM_PROMPT, turns: sent, tools: CHAT_TOOLS, maxTokens: CHAT_MAX_TOKENS, effort: "medium", signal })) {
@@ -410,6 +425,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
             else {
               usage = event.usage;
               stop = event.stop;
+              raw_ = event.raw ?? "";
               thought += (usage ?? []).reduce((n, u) => n + u.output, 0);
               const cost = usage === null ? null : costOf(usage);
               if (usage !== null && (cost !== null || !managed)) {
@@ -446,6 +462,12 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           line({ type: "restart" });
           if (garbled) return line({ type: "error", code: "garbled", message: proposed ? GARBLED_AFTER : GARBLED_AGAIN });
           garbled = true;
+          // One that may have asked for Private is kept as refused: made again without saying so, it isn't offered where
+          // others see it.
+          if (await mayBePrivate(pool, caller, raw_)) {
+            if (keep.refused === null) keep.onlyAsked = true;
+            keep.refused ??= renames.round;
+          }
           turns = [...turns, { role: "assistant", text: "(A tool call that couldn't be read, left out.)" }, GARBLED_CALL_TURN];
           continue;
         }
@@ -617,8 +639,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const refusedBefore = made !== null && keep.refused !== null && keep.refused < round;
     if (refusedBefore || texts.some((text) => keep.texts.has(text)) || (made !== null && keep.titles.has(textKey(input["title"])))) throw new ToolError("invalid", PRIVATE_ONLY);
     // After the check above, so what belongs in Private is refused rather than asked for in full. A Private page is
-    // offered as it is: asked about, it might come back where others see it.
-    if (made !== null && text !== null && oneLine(text, asked.said) && (asked.noText ?? round) === round) {
+    // offered as it is: asked about, it might come back where others see it. Nor beside one refused or asked about, or
+    // this one would be refused with it when it comes back.
+    if (made !== null && text !== null && keep.refused === null && oneLine(text, asked.said) && (asked.noText ?? round) === round) {
       asked.noText = round;
       throw new ToolError("invalid", ONE_LINE);
     }

@@ -121,7 +121,10 @@ export function looksLikeCall(text: string, names: readonly string[]): boolean {
  * being no code for it: the connection is fine, and the model can be asked for the call again (decision 0149).
  */
 const GARBLED = /^error parsing tool call\b/i;
-const garbled = (error: unknown): boolean => error instanceof APIError && GARBLED.test(error.message.replace(/^\d{3} /, ""));
+const garbled = (error: unknown): string | null => (error instanceof APIError && GARBLED.test(error.message.replace(/^\d{3} /, "")) ? error.message : null);
+/** Ollama says a call cut short at the reply limit the same way. A long one that just stops is that, not a slip. */
+const CUT_SHORT = /unexpected end of JSON input\W*$/;
+const LONG_CALL = 8_000;
 
 type Partial = { id: string; name: string; arguments: string };
 
@@ -216,7 +219,12 @@ export function openAiProvider(options: OpenAiOptions): Provider {
           if (choice.finish_reason) finish = choice.finish_reason;
         }
       } catch (error) {
-        if (tools.length > 0 && garbled(error)) return yield { type: "done", stop: "garbled", usage: usage === null ? null : [usage] };
+        const said = tools.length === 0 ? null : garbled(error);
+        if (said !== null && said.length > LONG_CALL && CUT_SHORT.test(said)) {
+          yield* rest();
+          return yield { type: "done", stop: "limit", usage: usage === null ? null : [usage] };
+        }
+        if (said !== null) return yield { type: "done", stop: "garbled", usage: usage === null ? null : [usage], raw: [...partial.map((p) => p?.arguments ?? ""), said].join("\n") };
         yield* rest();
         throw fail(error, request.signal);
       }
@@ -242,7 +250,7 @@ export function openAiProvider(options: OpenAiOptions): Provider {
       if (written && partial.length === 0 && stop !== "refusal") return yield { type: "done", stop: "written", usage: usage === null ? null : [usage] };
       if (written) text = text.slice(0, shown);
       const finished = stop === "end" || stop === "tools";
-      if (finished && partial.some((p) => p !== undefined && p.arguments.trim() !== "" && !isJson(p.arguments))) return yield { type: "done", stop: "garbled", usage: usage === null ? null : [usage] };
+      if (finished && partial.some((p) => p !== undefined && p.arguments.trim() !== "" && !isJson(p.arguments))) return yield { type: "done", stop: "garbled", usage: usage === null ? null : [usage], raw: partial.map((p) => p?.arguments ?? "").join("\n") };
       yield* rest();
       // A turn cut off at the reply limit, or declined, may hold a call cut short: none is run.
       // Array.from, so a call missing from the middle (index 2 without 1) is seen, not skipped as a hole.

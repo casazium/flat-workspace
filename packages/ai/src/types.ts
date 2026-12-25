@@ -75,9 +75,10 @@ export type StreamEvent =
   | { readonly type: "tools"; readonly calls: readonly ToolCall[]; readonly turn: AssistantTurn }
   /**
    * The end. `usage` lists each model that ran (a fallback adds one), or is null when the provider didn't say, which
-   * the server charges as the reservation.
+   * the server charges as the reservation. `raw`, with a garbled stop: what came of the calls, broken as it is. It holds a
+   * page's text, so it isn't logged.
    */
-  | { readonly type: "done"; readonly stop: StopReason; readonly usage: readonly ModelUsage[] | null };
+  | { readonly type: "done"; readonly stop: StopReason; readonly usage: readonly ModelUsage[] | null; readonly raw?: string };
 
 export interface Provider {
   /** Streams a reply. Throws an AiError for anything the provider refused or that failed on the way. */

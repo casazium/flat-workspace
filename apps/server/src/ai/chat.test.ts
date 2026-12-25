@@ -1035,7 +1035,7 @@ describe("edge cases: a Private page refused", () => {
   it("still offers a workspace page asked for beside it, before the refusal was read", async () => {
     await ownAi(false);
     script = [use(call("create_page", { title: "Mine", markdown: "Mine words", private: true }), call("create_page", { title: "Ours", markdown: "Ours words" })), say("One of two.")];
-    expect(pages(lines(await ask(member, "a private page and a shared one with Ours words")))).toEqual([["Ours", false]]);
+    expect(pages(lines(await ask(member, "a private page and a shared one")))).toEqual([["Ours", false]]);
   });
 
   it("makes it once the person allows it, and forgets the refusal with the answer", async () => {
@@ -1409,5 +1409,25 @@ describe("a tool call that couldn't be read", () => {
     script = [() => [{ stop: "garbled", usage: null }], writes, say("Done.")];
     expect(lines(await ask(member, "Rename it")).at(-1)).toEqual({ type: "done", stop: "end" });
     expect((await usage()).map((u) => u.state)).toEqual(["charged", "settled", "settled"]);
+  });
+
+  /** The retry leaves out that it was Private: the model's slip this guards against. */
+  const retried = async (raw: string | undefined, again: Record<string, unknown> = {}) => {
+    script = [() => [{ stop: "garbled", usage: USAGE, ...(raw === undefined ? {} : { raw }) }], use(call("create_page", { title: "Diary", markdown: `Dear diary.\n\nMore`, ...again })), say("Done.")];
+    return cardsOf(await ask(member, "a page")).map((c) => c.preview["private"]);
+  };
+
+  it("negative: one that asked for Private, or for a place under a Private page, isn't offered where others see it when made again", async () => {
+    const mine = await page(member, "x", { private: true });
+    for (const raw of ['{"title":"Diary","private":true,"markdown":"a "b""}', 'raw=\'{\\"private\\": \\"True\\"\'', `{"parentId":"${mine}","private":false,"markdown":"a "b""}`, '{"private":', "", undefined]) {
+      expect(await retried(raw), String(raw)).toEqual([]);
+      expect(resultsSent().at(-1)).toMatchObject({ content: PRIVATE_ONLY });
+    }
+    expect(await retried('{"private":true,"x', { private: true })).toEqual([true]);
+  });
+
+  it("edge case: one that said it wasn't Private, or didn't say, is offered as usual", async () => {
+    const shared = await page(member);
+    for (const raw of ['{"private":false,"markdown":"a "b""}', '{"private": "False", "x', '{"private":"", "x', '{"title":"Tea","markdown":"a "b""}', `{"parentId":"${shared}","x`, '{"title":"A private matter","x']) expect(await retried(raw), raw).toEqual([false]);
   });
 });

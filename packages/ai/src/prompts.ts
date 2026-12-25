@@ -117,7 +117,7 @@ export const CHAT_SYSTEM_PROMPT = [
 /** What the model is told, once in an answer, when its call couldn't be read (decision 0149). The person never sees it. */
 export const GARBLED_CALL_TURN: UserTurn = {
   role: "user",
-  text: "(From the app, not the person: your last tool call couldn't be read, because its input wasn't valid JSON, so nothing was proposed. Make the whole call again, with every quote and line break inside a text escaped, and write nothing about this note.)",
+  text: "(From the app, not the person: your last tool call couldn't be read, because its input wasn't valid JSON, so nothing was proposed. Make the whole call again, for the same place and as Private if it was, with every quote and line break inside a text escaped, and write nothing about this note.)",
 };
 
 /** What the model is told, once in an answer, after writing a call as text (decision 0132). The person never sees it. */

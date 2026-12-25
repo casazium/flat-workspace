@@ -13,7 +13,7 @@ export type Step =
   | { readonly restart: true; readonly delayMs?: number }
   | { readonly error: AiError; readonly delayMs?: number }
   /** The end. With `calls`, the model called tools: a `tools` event comes first, and the stop is "tools". */
-  | { readonly stop: StopReason; readonly usage: readonly ModelUsage[] | null; readonly calls?: readonly ToolCall[] };
+  | { readonly stop: StopReason; readonly usage: readonly ModelUsage[] | null; readonly calls?: readonly ToolCall[]; readonly raw?: string };
 
 export type Script = (request: StreamRequest) => readonly Step[];
 
@@ -52,7 +52,7 @@ export function scriptedProvider(script: Script, models: readonly string[] = ["s
           // As the providers do: a turn cut off or declined runs none of its calls, and "tools" with none is an end.
           const calls = step.stop === "end" || step.stop === "tools" ? (step.calls ?? []) : [];
           if (calls.length > 0) yield { type: "tools", calls, turn: { role: "assistant", text, calls } };
-          return yield { type: "done", stop: calls.length > 0 ? "tools" : step.stop === "tools" ? "end" : step.stop, usage: step.usage };
+          return yield { type: "done", stop: calls.length > 0 ? "tools" : step.stop === "tools" ? "end" : step.stop, usage: step.usage, ...(step.raw === undefined ? {} : { raw: step.raw }) };
         }
       }
       // A script that ends without a stop is a stream that broke off.

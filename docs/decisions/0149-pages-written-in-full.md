@@ -18,10 +18,12 @@ On staging, with `gpt-oss:20b`:
 1. **The instructions** say that a request for a page means `create_page`, whichever page is open, with the whole page written in that call. The tools' own descriptions ask for text written out, not a note of what it will hold.
 2. **A new page with only one short line is asked for in full, once in an answer.** Short is under 150 characters, on one line. The same call made again is offered as it is. It goes with the question already asked about a page with no text (0142): an answer is asked one or the other.
    - Not when the person's message holds that line: they gave it.
-   - Not for a Private page. Asked about, it might come back where others see it.
+   - Not for a Private page. Asked about, it might come back where others see it. Nor for a page beside one that was refused or asked about.
    - By length, not by its words, so it holds in any language. A page meant to be one line costs one more round.
 3. **A call that isn't JSON is asked for again, once in an answer,** as one written as text is (0132). The provider ends the turn with the stop `garbled`. Its words are dropped, since the model says them again. A second one ends the answer, saying nothing was changed, or that what was proposed can still be applied.
    - Ollama gives no code for it, so it is told by the start of its message, "error parsing tool call". If Ollama changes those words, it is a failed answer again, as before.
+   - It ends a call cut off at the reply limit with the same words. One of over 8,000 characters that just stops is taken for that, and told as the limit.
+   - **A broken call may have asked for a Private page.** Unless what came of it says otherwise, a page made again without saying Private isn't offered where others see it, as after any refusal ([0140](0140-fields-left-out.md)).
    - The message holds the page's text, and isn't logged.
 
 ## Measured
