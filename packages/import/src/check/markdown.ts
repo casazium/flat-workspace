@@ -46,9 +46,9 @@ export function linksLine(links: LinkCount | undefined): string | null {
   const all = working + broken;
   if (all === 0) return null;
   const n = (x: number) => x.toLocaleString("en-US");
-  if (all === 1) return broken === 0 ? "The one link between pages works." : "The one link between pages doesn't work: what it points to isn't here, or isn't clear.";
+  if (all === 1) return broken === 0 ? "The one link between pages works." : "The one link between pages doesn't work. It's under “links” below.";
   if (broken === 0) return `All ${n(all)} links between pages work.`;
-  return `${n(working)} of ${n(all)} links between pages ${working === 1 ? "works" : "work"}. ${n(broken)} ${broken === 1 ? "doesn't" : "don't"}: what ${broken === 1 ? "it points" : "they point"} to isn't here, or isn't clear.`;
+  return `${n(working)} of ${n(all)} links between pages ${working === 1 ? "works" : "work"}. ${n(broken)} ${broken === 1 ? "doesn't. It's" : "don't. They're"} under “links” below.`;
 }
 
 const SECTIONS = [

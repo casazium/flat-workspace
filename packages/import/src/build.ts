@@ -205,7 +205,7 @@ export class DocBuilder {
   private countLink(link: LinkRef, target: LinkTarget): void {
     if (this.seenLinks.has(link)) return;
     if (target.kind === "page") this.ctx.count?.(true);
-    else if (target.kind === "unresolved" && !/^(?:[a-z][a-z0-9+.-]*:|#|\/\/|$)/i.test(target.target) && !namesFile(target.target)) this.ctx.count?.(false);
+    else if (target.kind === "unresolved" && !/^(?:[a-z][a-z0-9+.-]*:|www\.|#|\/\/|$)/i.test(target.target) && !namesFile(target.target)) this.ctx.count?.(false);
   }
 
   private noteLink(link: LinkRef, outcome: "exact" | "approximate", reason?: Reason, preserved?: string): void {
@@ -312,7 +312,12 @@ export class DocBuilder {
     const target = item.target ?? this.ctx.resolve(item.src);
     const alt = clean(item.alt);
     const extras = [item.title ? ` (${item.title})` : "", item.link ? ` (link: ${item.link.href})` : ""].join("");
-    if (item.link) this.noteLink(item.link, "approximate", because("image-link"));
+    if (item.link) {
+      const to = this.target(item.link);
+      if (to.kind === "page") this.ctx.count?.(false);
+      else this.countLink(item.link, to);
+      this.noteLink(item.link, "approximate", because("image-link"), item.link.href);
+    }
     // An image on the web is kept as a URL image, which loads from its host with no referrer (M4 PR 5); never mailto.
     const found = target.kind === "external" && /^https?:/i.test(target.href) ? target.href : null;
     // A model can't make a page load an address it chose (where page text could ride along): only one already shown.

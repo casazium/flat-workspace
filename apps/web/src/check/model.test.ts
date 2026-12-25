@@ -80,7 +80,7 @@ describe("edge cases", () => {
     const base = sampleReport();
     const line = (links?: { working: number; broken: number }) => headline(sampleReport({ summary: { ...base.summary, ...(links ? { links } : {}) } })).links;
     // A report kept before links were counted has no line.
-    expect([line(), line({ working: 0, broken: 0 }), line({ working: 0, broken: 1 })]).toEqual([null, null, "The one link between pages doesn't work: what it points to isn't here, or isn't clear."]);
+    expect([line(), line({ working: 0, broken: 0 }), line({ working: 0, broken: 1 })]).toEqual([null, null, "The one link between pages doesn't work. It's under “links” below."]);
     expect(line({ working: 412, broken: 18 })).toMatch(/^412 of 430 links between pages work\. 18 don't/);
     const excerpts = ["[[A]]", "[[A]]", ...Array.from({ length: 12 }, (_, i) => `[[${i}]]`)];
     const change = base.changes[2]!;

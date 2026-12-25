@@ -228,6 +228,9 @@ function propertyFor(id: string, column: ImportColumn, choice: ColumnChoice): Pr
   return type === "number" ? { ...base, type, format: "plain" } : { ...base, type };
 }
 
+/** The option with this name, or one made from `[[Name]]` before such cells were read as names (decision 0152). */
+const optionNamed = (options: readonly { id: string; name: string }[], name: string): string | undefined => (options.find((o) => o.name === name) ?? options.find((o) => bracketedCell(o.name) === name))?.id;
+
 /**
  * A cell of a column written before, read for the property it went to as that property is now: by the reading used
  * then; a number or date column found as text this time by the plain reading; a select by its option's name.
@@ -238,12 +241,12 @@ function cellAgain(database: ImportDatabase, row: number, column: number, choice
   const found = database.columns[column]!.property;
   if (property.type === "select") {
     if (raw === "" || NULL_TOKEN.test(raw)) return null;
-    return property.options.find((o) => o.name === raw)?.id;
+    return optionNamed(property.options, raw);
   }
   if (property.type === "multiSelect") {
     // A folder's list, as its cell's text: names joined by ", " (an option with ", " in its name is never made).
     if (raw === "" || NULL_TOKEN.test(raw)) return null;
-    const ids = raw.split(", ").map((name) => property.options.find((o) => o.name === name.trim())?.id);
+    const ids = raw.split(", ").map((name) => optionNamed(property.options, name.trim()));
     return ids.every((id) => id !== undefined) ? [...new Set(ids)] : undefined;
   }
   if (choice !== "inferred" || found.type === property.type) {

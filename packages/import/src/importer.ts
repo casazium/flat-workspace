@@ -1,6 +1,6 @@
 import { parseDoc } from "@workspace/editor";
 import { Property } from "@workspace/schema";
-import { Names, settleBrackets, type CountLink } from "./brackets.ts";
+import { Names, reportUnread, settleBrackets, type CountLink } from "./brackets.ts";
 import { DocBuilder, safeHref, type LinkTarget } from "./build.ts";
 import { LIMITS } from "./limits.ts";
 import { basename, dirname, extension, normalizeImportPath, stem } from "./paths.ts";
@@ -404,6 +404,8 @@ export async function importWith(host: ImportHost, input: ImportInput, options: 
   databases.sort(order);
   attachments.sort(order);
   const items: ReportItem[] = reports.flatMap((r) => r.toItems()).sort(compareItems);
+  // Links the readers couldn't read don't work either.
+  for (const item of items) if (item.code === "bracket-link-not-read") links.broken += item.count;
   return { readerVersion: READER_VERSION, pages, databases, attachments, report: { items, links } };
 }
 
@@ -426,8 +428,15 @@ function nullPrototype(value: unknown): unknown {
 function buildPage(entry: Entry, file: ParsedPage, id: string, parentId: string | null, resolve: (href: string) => LinkTarget, report: Reporter, names: Names, count: CountLink): ImportPage {
   let doc;
   try {
-    const built = new DocBuilder({ pageId: id, resolve, report, count }).build(settleBrackets(file.blocks, names, entry.path, report, count));
+    // Kept apart until the page is made: one that can't be made has no links that work.
+    const made = new Reporter(entry.path);
+    const counted: boolean[] = [];
+    const note: CountLink = (works) => void counted.push(works);
+    reportUnread({ format: entry.format, blocks: file.blocks, properties: file.properties }, made);
+    const built = new DocBuilder({ pageId: id, resolve, report: made, count: note }).build(settleBrackets(file.blocks, names, entry.path, made, note));
     doc = parseDoc(built).toJSON();
+    report.merge(made.toItems());
+    counted.forEach(count);
   } catch (error) {
     report.add("file", "failed", { reason: because("page-build-failed", { message: (error as Error).message }) });
     const source = clean(decodeText(entry.bytes).text);

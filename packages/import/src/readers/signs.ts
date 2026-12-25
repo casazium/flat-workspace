@@ -217,6 +217,8 @@ export class Signs {
   /** Every sign, by where it starts. */
   private readonly signs: Sign[];
   private readonly unclosed: number[] = [];
+  /** Where notes were left out: nothing in them is named in the report. */
+  private readonly left: Range[] = [];
   private lineStarts: number[] | null = null;
 
   constructor(source: string, root: SignNode, decode: Decode) {
@@ -305,6 +307,7 @@ export class Signs {
         children = covered.map((n) => ({ ...n, cut: true }));
       }
       sign.used = true;
+      if (sign.kind === "hidden") this.left.push(sign);
       out.push({ type: `sign:${sign.kind}`, sign, children, position: { start: { line: this.lineOf(sign.start), offset: sign.start }, end: { offset: sign.end } } });
       p = end + 1;
     }
@@ -329,15 +332,16 @@ export class Signs {
 
   /** After the page is read: what stayed as text with its signs, so nothing is lost without a word. */
   finish(report: Reporter): void {
-    const kept = (at: number) => !inside(this.code, at);
+    this.left.sort((a, b) => a.start - b.start);
+    const kept = (at: number) => !inside(this.code, at) && !inside(this.left, at);
     for (const sign of this.signs) {
-      if (sign.used) continue;
+      if (sign.used || inside(this.left, sign.start)) continue;
       const line = this.lineOf(sign.start);
       // `[[1]](address)` and `[[1]][name]` are ordinary links whose words have brackets.
       if (sign.kind === "link" && !/[([]/.test(this.source.charAt(sign.end))) report.add("link", "approximate", { reason: because("bracket-link-not-read"), line, preserved: `[[${sign.raw}]]` });
       if (sign.kind === "hidden") report.add("hidden-note", "approximate", { reason: because("hidden-note-kept"), line });
     }
-    for (const at of this.unclosed) report.add("hidden-note", "approximate", { reason: because("hidden-note-kept"), line: this.lineOf(at) });
+    for (const at of this.unclosed) if (kept(at)) report.add("hidden-note", "approximate", { reason: because("hidden-note-kept"), line: this.lineOf(at) });
     const math = pairs(this.source, "$").filter(kept);
     for (let i = 0; i + 1 < math.length; i += 2) report.add("math", "approximate", { reason: because("math-kept"), line: this.lineOf(math[i]!) });
     for (const m of this.source.matchAll(/(?:^|[ \t])\^(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]{3,64}[ \t]*$/gm)) if (kept(m.index + m[0].indexOf("^"))) report.add("block-label", "approximate", { reason: because("block-label-kept"), line: this.lineOf(m.index) });

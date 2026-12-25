@@ -2,6 +2,7 @@ import fc from "fast-check";
 import { describe, expect, it } from "vitest";
 import { bracketedCell, Names } from "./brackets.ts";
 import { linksLine } from "./check/markdown.ts";
+import { dirname } from "./paths.ts";
 import { checkReport } from "./check/report.ts";
 import { importWith } from "./importer.ts";
 import { readCsv } from "./readers/csv.ts";
@@ -71,15 +72,17 @@ describe("positive", () => {
   it("puts the links in the report, ahead of the rest", async () => {
     const { bundle } = await beside("[[Plan]] and [[Ideas]] and [[Nope]] and [x](gone.md)");
     expect(checkReport(bundle).summary.links).toEqual({ working: 2, broken: 2 });
-    expect(linksLine({ working: 412, broken: 18 })).toBe("412 of 430 links between pages work. 18 don't: what they point to isn't here, or isn't clear.");
-    expect(linksLine({ working: 1, broken: 1 })).toBe("1 of 2 links between pages works. 1 doesn't: what it points to isn't here, or isn't clear.");
+    expect(linksLine({ working: 412, broken: 18 })).toBe("412 of 430 links between pages work. 18 don't. They're under “links” below.");
+    expect(linksLine({ working: 1, broken: 1 })).toBe("1 of 2 links between pages works. 1 doesn't. It's under “links” below.");
     expect(linksLine({ working: 1200, broken: 0 })).toBe("All 1,200 links between pages work.");
   });
 
   it("reads a table cell holding only a name as the name, in its raw text too", () => {
     const { rows, report } = readCsv("Name,Page\nA,[[Projects/Launch plan]]\nB, [[Plan|the plan]] \nC,see [[Plan]]\n", "t.csv");
-    expect(rows.map((r) => [r.values[1], r.raw[1]])).toEqual([["Launch plan", "Launch plan"], ["the plan", "the plan"], ["see [[Plan]]", "see [[Plan]]"]]);
-    expect(report.find((i) => i.construct === "csv-brackets")).toMatchObject({ count: 2, outcome: "approximate", sampleLines: [2, 3] });
+    expect(rows.map((r) => [r.values[1], r.raw[1]])).toEqual([["Projects/Launch plan", "Projects/Launch plan"], ["the plan", "the plan"], ["see [[Plan]]", "see [[Plan]]"]]);
+    expect(report.find((i) => i.construct === "csv-brackets")).toMatchObject({ count: 2, outcome: "approximate", sampleLines: [2, 3], preserved: ["[[Projects/Launch plan]]", "[[Plan|the plan]]"] });
+    // What one file can't know to be a path or a part stays whole, and a picture's size isn't its name.
+    expect(["[[C#]]", "[[and/or]]", "[[Q1#Dates]]", "[[1,2]]", "[[Plan.md]]", "[[pic.png|100]]", "[[Q1|100]]"].map(bracketedCell)).toEqual(["C#", "and/or", "Q1#Dates", "1,2", "Plan", "pic.png", "100"]);
   });
 });
 
@@ -132,9 +135,34 @@ describe("negative", () => {
   });
 
   it("counts only links between pages: not web addresses, parts of the page, or files", async () => {
-    const { links } = await beside("[a](https://e.com) [b](mailto:a@e.com) [c](#here) [d](gone.pdf) [e](pic.png) [[pic.png]] [[gone.pdf]] ![f](gone.png)");
+    const { links } = await beside("[a](https://e.com) [b](mailto:a@e.com) [c](#here) [d](gone.pdf) [e](pic.png) [[pic.png]] [[gone.pdf]] ![f](gone.png) [w](www.example.com)");
     expect(links).toEqual({ working: 0, broken: 0 });
     expect((await beside("[a](Plan.md) [b](gone.md#x) [c](gone) [[v1.2]]")).links).toEqual({ working: 1, broken: 3 });
+    // A page's name can have a dot, and an unclear name isn't a file's when pages have it.
+    expect((await beside("[[Node.js]] [[Vue.js]]")).links).toEqual({ working: 0, broken: 2 });
+    expect((await beside("[[Node.js]] ![[a.png]]", { "x/Node.js.md": "a", "y/Node.js.md": "b", "x/a.png": "a", "y/a.png": "b" })).links).toEqual({ working: 0, broken: 1 });
+    // One that can't be read where it stands, or is a picture's, doesn't work either.
+    expect((await beside("[[Plan]]\n\n| a | b |\n|---|---|\n| [[Plan|x]] | y |")).links).toEqual({ working: 1, broken: 1 });
+    expect((await beside("[![a](pic.png)](Plan.md)")).links).toEqual({ working: 0, broken: 1 });
+  });
+
+  it("counts no link as working on a page that couldn't be made", async () => {
+    const wide = `|${"a|".repeat(100)}\n|${"-|".repeat(100)}\n${"|x|\n".repeat(900)}\n`;
+    const { links, codes, bundle } = await beside(`[[Plan]] and [[Plan]]\n\n${wide.repeat(3)}`);
+    if (!codes.includes("page-build-failed")) throw new Error(`the page was made, and this test needs one past the limit: ${codes.join()}`);
+    expect(links).toEqual({ working: 0, broken: 0 });
+    expect(bundle.report.items.filter((i) => i.file === "p.md" && i.construct === "link")).toEqual([]);
+  });
+
+  it("reports names in double brackets where none is read: fields, HTML, and among a cell's words", async () => {
+    const { bundle, links } = await read({
+      "a.md": "---\nup: [[Plan]]\nrel: \"[[Plan]] and [[Ideas]]\"\ntags: [x, y]\nmany: [[1, 2], [3]]\n---\nx",
+      "b.html": "<h1>[[One]]</h1><ul><li>see [[Two]]</li></ul><table><tr><td>[[Three]]</td></tr></table><blockquote><p>[[Four]] [[ ]]</p></blockquote><pre>[[code]]</pre>",
+      "c.csv": "N,V\nA,See [[Plan]]\nB,\"[[Plan]], [[Gone]]\"\n",
+    });
+    const kept = (file: string) => bundle.report.items.find((i) => i.file === file && i.code === "bracket-link-not-read")!.preserved;
+    expect([kept("a.md"), kept("b.html"), kept("c.csv")]).toEqual([["[[Plan]]", "[[Plan]]", "[[Ideas]]"], ["[[One]]", "[[Two]]", "[[Three]]", "[[Four]]"], ["[[Plan]]", "[[Plan]]", "[[Gone]]"]]);
+    expect(links).toEqual({ working: 0, broken: 10 });
   });
 
   it("counts a file no page shows as left out", async () => {
@@ -144,7 +172,7 @@ describe("negative", () => {
   });
 
   it("names no cell that is more than one name", () => {
-    expect(["", "x", "[[a]] b", "[[a]], [[b]]", "[[]]", "[[ ]]", "[[a", "[a]", "[[a\nb]]", "[[/]]"].map(bracketedCell)).toEqual(Array(10).fill(null));
+    expect(["", "x", "[[a]] b", "[[a]], [[b]]", "[[]]", "[[ ]]", "[[a", "[a]", "[[a\nb]]"].map(bracketedCell)).toEqual(Array(9).fill(null));
     expect(linksLine(undefined)).toBeNull();
     expect(linksLine({ working: 0, broken: 0 })).toBeNull();
   });
@@ -193,7 +221,58 @@ describe("edge cases", () => {
   it("links a page to itself, and keeps a part's name in the report", async () => {
     const { page, bundle } = await read({ "p.md": "on [[p]] and [[p#Part|there]] and [[#Part]]" });
     expect(page("p.md")).toBe("on <p.md> and <p.md> and [[#Part]]");
-    expect(bundle.report.items.find((i) => i.code === "link-fragment")!.preserved).toEqual(["#Part"]);
+    expect(bundle.report.items.find((i) => i.code === "link-fragment")!.preserved).toEqual(["#Part|there"]);
+  });
+
+  it("names every word it leaves out, and keeps a file's", async () => {
+    const { text, bundle } = await beside("a [[Plan#Dates|the dates]] ![[Plan|zzz]] [[Plan|two \\| parts]] [[Plan|The plan]]\n\n[[Plan|The plan]]\n\nsee [[pic.png|the face]]\n\n| x |\n|---|\n| [[Plan\\|cell]] |");
+    expect(text).toContain("see the face (pic.png)");
+    const kept = (code: string) => bundle.report.items.find((i) => i.code === code)?.preserved;
+    expect([kept("link-fragment"), kept("page-embedded"), kept("link-words-left-out")]).toEqual([["#Dates|the dates"], ["zzz"], ["two | parts", "cell"]]);
+  });
+
+  it("tells signs from escapes, runs of signs, and signs that touch words", async () => {
+    const shown = async (source: string) => (await beside(source)).text;
+    expect(await shown("a \\\\[[Plan]] and \\\\\\[[Plan]]")).toBe("a \\<Plan.md> and \\[[Plan]]");
+    expect(await shown("a ===b=== c")).toBe("a ===b=== c");
+    expect(await shown("a \\==b== c")).toBe("a ==b== c");
+    expect(await shown("a ==b == c")).toBe("a ==b == c");
+    expect(await shown("a==b== c")).toBe("a==b== c");
+    expect(await shown("a %%-b%% c")).toBe("a %%-b%% c");
+    expect(await shown("a ==b<br>c== d")).toContain("==b");
+  });
+
+  it("reports a hidden note it couldn't take out, because it starts and ends in different places", async () => {
+    const { text, codes } = await beside("x *%%not* so hidden%%");
+    expect(text).toContain("hidden");
+    expect(codes).toContain("hidden-note-kept");
+  });
+
+  it("counts each text once however it's cut, and keeps an empty paragraph that hid nothing", async () => {
+    const { bundle } = await beside("a [[Plan]] b [[Plan]] c\n\n<b></b>");
+    expect(bundle.report.items.find((i) => i.file === "p.md" && i.construct === "text")!.count).toBe(1);
+    const both = (plain: boolean) => readMarkdown("a\n\n&#32;\n\nb", "p.md", plain).blocks.length;
+    expect(both(false)).toBe(both(true));
+    expect((await beside("[[Plan]](https://e.com) [[Plan]][x]\n\n[x]: https://e.com")).codes).not.toContain("bracket-link-not-read");
+  });
+
+  it("takes the page beside for an alias two pages have, and a path from its own folder before the top", async () => {
+    const { page } = await read({
+      "A/one.md": "---\naliases: X\n---\na", "B/two.md": "---\naliases: X\n---\nb", "A/p.md": "[[X]]", "q.md": "[[X]]",
+      "sub/Plan.md": "x", "A/sub/Plan.md": "y", "A/r.md": "[[sub/Plan]]", "s.md": "[[sub/Plan]]",
+    });
+    expect(["A/p.md", "q.md", "A/r.md", "s.md"].map(page)).toEqual(["[page A/one.md]", "[[X]]", "[page A/sub/Plan.md]", "[page sub/Plan.md]"]);
+  });
+
+  it("stays quick, and lists only a few, when thousands of files share a name", async () => {
+    const names = new Names();
+    const paths = Array.from({ length: 5_000 }, (_, i) => `d${i}/Sub/Notes.md`);
+    for (const p of paths) names.add(p, "page", isPage(p));
+    const from = performance.now();
+    for (const p of paths) for (let i = 0; i < 10; i++) names.look("Notes", `${dirname(dirname(p))}/x.md`);
+    expect(performance.now() - from).toBeLessThan(1_500);
+    expect(names.look("sub/notes", "x.md")).toMatchObject({ several: { length: 5 }, more: 4_995 });
+    expect(names.look("Notes", "d7/Sub/x.md")).toEqual({ found: isPage("d7/Sub/Notes.md") });
   });
 
   it("matches signs only as pairs of two within a paragraph", async () => {
@@ -201,7 +280,8 @@ describe("edge cases", () => {
     expect((await beside("==a ==b==")).text).toBe("==a *b*");
     expect((await beside("%%\nnever closed\n\nshown")).text).toBe("%%\nnever closed\nshown");
     expect((await beside("[[Plan]]%%note%%")).text).toBe("[page Plan.md]");
-    expect((await beside("%%[[Plan]]%%")).links).toEqual({ working: 0, broken: 0 });
+    const hidden = await beside("a %%[[Plan]] and [[Secret]] $$x$$ $$y$$ ^label%% b");
+    expect([hidden.links, hidden.codes, hidden.text]).toEqual([{ working: 0, broken: 0 }, ["hidden-note"], "a  b"]);
   });
 
   it("gives up on a text that doesn't match its source, instead of cutting it wrongly", () => {

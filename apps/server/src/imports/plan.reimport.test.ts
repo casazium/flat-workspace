@@ -294,6 +294,24 @@ describe("edge cases", () => {
     expect(left(plan2)).toEqual([]);
   });
 
+  it("keeps a choice column whose options were imported with their double brackets", async () => {
+    const files = { "People.csv": "Name,Team\nAda,[[Core]]\nBo,[[Core]]\nCy,[[Infra]]\nDi,[[Infra]]\n" };
+    const next = { "People.csv": "Name,Team\nAda,[[Infra]]\nBo,[[Core]]\nCy,[[Infra]]\nDi,[[Infra]]\nEd,[[Core]]\n" };
+    const ids: Record<string, string> = {};
+    const { plan2, earlier } = await twice(files, next, (e) => {
+      const property = Object.values(e.properties).find((p) => p.type === "select")!;
+      if (property.type !== "select") throw new Error("Team is a choice");
+      for (const option of property.options) {
+        ids[option.name] = option.id;
+        option.name = `[[${option.name}]]`;
+      }
+    });
+    const [ada] = earlier.rows["People.csv"]!;
+    const cells = cellOps(plan2).map((o) => [o.op, o.id === ada!.pageId, Object.values((o.data as { cells: object }).cells)]);
+    expect(cells).toEqual([["PATCH", true, [ids["Infra"]]], ["PUT", false, [ids["Core"]]]]);
+    expect(left(plan2)).toEqual([]);
+  });
+
   it("reports what's no longer in the export, but not what's in the trash", async () => {
     const { plan2 } = await twice(BASE, { "Welcome.md": "# Welcome", "Other.md": "# Other" }, (e) => {
       e.items["Notes/plan.md"] = { ...e.items["Notes/plan.md"]!, trashed: true };

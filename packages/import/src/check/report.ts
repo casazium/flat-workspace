@@ -37,6 +37,9 @@ export type Change = {
   excerpts: string[];
 };
 
+/** Excerpts kept for one kind of change: thousands of files can have the same one. */
+const MAX_EXCERPTS = 500;
+
 export type Column = { name: string; type: string; confidence: "certain" | "needs-confirmation"; candidates: string[]; note: string | null };
 
 export type CheckReport = {
@@ -176,7 +179,7 @@ function changesOf(items: readonly ReportItem[]): Change[] {
     if (item.reason !== undefined && !change.details.includes(item.reason)) change.details.push(item.reason);
     if (!change.files.includes(item.file)) change.files.push(item.file);
     if (item.sampleLines.length > 0) change.samples.push({ file: item.file, lines: [...item.sampleLines] });
-    for (const excerpt of item.preserved ?? []) change.excerpts.push(excerpt);
+    for (const excerpt of item.preserved ?? []) if (change.excerpts.length < MAX_EXCERPTS) change.excerpts.push(excerpt);
   }
   return [...groups.values()].sort((a, b) => SEVERITY[a.outcome] - SEVERITY[b.outcome] || b.count - a.count || cmp(a.label, b.label) || cmp(a.plain ?? "", b.plain ?? ""));
 }
