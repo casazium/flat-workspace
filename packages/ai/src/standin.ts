@@ -105,7 +105,8 @@ function lastResult(request: StreamRequest): unknown {
  * open page, `[[written]]` writes that call as text until told to use the tools, and `[[stubborn]]` goes on writing it.
  * `[[misnamed]]` proposes a title cut short, and the whole one once it reads what the card offers.
  * `[[before]]` proposes that title for the page an earlier answer was about, as a model may that mistakes "this page".
- * `[[ids]]` answers with the open page's id, a proposal's and a name in bold, as some models do.
+ * `[[table]]` proposes a database of six people, and `[[private]]` with it one in Private; `[[damaged]]` first sends its
+ * table with an unclosed quote. `[[ids]]` answers with the open page's id, a proposal's and a name in bold, as some models do.
  * Anything else is answered in capitals.
  */
 function chatScript(request: StreamRequest): Step[] {
@@ -131,6 +132,12 @@ function chatScript(request: StreamRequest): Step[] {
   const first = page?.blocks?.[0];
   if (text.includes("[[replace]]") && rounds === 1 && first?.id) return [call("update_page", { pageId: open, from: first.id, to: first.id, hashes: [first.hash], markdown: "Replaced by the stand-in." })];
   if (text.includes("[[row]]") && open !== null && rounds === 0) return [call("create_row", { databaseId: open, title: "Row from the stand-in" })];
+  const damaged = text.includes("[[damaged]]");
+  if ((text.includes("[[table]]") && rounds === 0) || (damaged && rounds <= 1)) {
+    const people = ["Name,City,Joined,Active", "Ada,Oslo,2026-01-05,yes", 'Bo,"Bergen, Vest",2026-02-01,no', "Cy,Oslo,2026-03-09,yes", "Di,Bergen,2026-04-12,yes", "Ed,Oslo,2026-05-20,no", "Flo,Bergen,2026-06-30,yes"];
+    const csv = people.join("\n");
+    return [call("create_database", { title: "People from the stand-in", csv: damaged && rounds === 0 ? csv.replace("Cy", '"Cy') : csv, ...(text.includes("[[private]]") ? { private: true } : {}) })];
+  }
   const rename = { pageId: open, title: "Named by the stand-in" };
   if (text.includes("[[stubborn]]") || (text.includes("[[written]]") && !told)) return [{ text: `I'll rename it. ${JSON.stringify({ name: "rename_page", parameters: rename })}` }, { stop: "written", usage: usage("") }];
   if ((text.includes("[[rename]]") || text.includes("[[written]]")) && rounds === 0) return [call("rename_page", rename)];

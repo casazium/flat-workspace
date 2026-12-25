@@ -96,7 +96,7 @@ export type ActivityAction = {
   at: string;
   via: "chat" | "mcp";
   tokenName: string | null;
-  action: "create_page" | "rename_page" | "move_page" | "trash_page" | "create_row" | "update_row" | "trash_row";
+  action: "create_page" | "create_database" | "rename_page" | "move_page" | "trash_page" | "create_row" | "update_row" | "trash_row";
   person: { id: string; name: string | null } | null;
   /** Null when the person looking can't see it, or it was deleted for good: `pageMissing` says which. */
   page: { id: string; title: string; trashed: boolean } | null;
@@ -197,14 +197,23 @@ export type InlineLine =
 export type ChatMessage = { role: "user" | "assistant"; text: string; proposals?: EarlierProposal[] };
 export type ChatRequest = { chatId: string; pageId: string | null; messages: ChatMessage[] };
 /** A change chat proposes: the input Apply takes, and what it would do. */
-export type ChatProposal = { id: string; tool: "edit_page" | "create_page" | "rename_page" | "create_row" | "update_row"; input: Record<string, unknown>; preview: ProposalPreview };
+export type ChatProposal = { id: string; tool: "edit_page" | "create_page" | "create_database" | "rename_page" | "create_row" | "update_row"; input: Record<string, unknown>; preview: ProposalPreview };
 export type ProposalPreview =
   /** `private` is whether the page is the person's own Private page; a server older than this app doesn't say. */
   | { page: { id: string; title: string }; markdown: string; removed: string | null; private?: boolean }
   | { parent: { id: string; title: string } | null; private: boolean; title: string; markdown: string }
+  /** A new database: its columns, its first rows and how many there are. A select's value is its option's name. */
+  | { parent: { id: string; title: string } | null; private: boolean; title: string; table: ProposedTable }
   /** A new title for a page; `page.title` is the one it has. */
   | { page: { id: string; title: string }; title: string }
   | { database: { id: string; title: string }; row: { id: string; title: string } | null; title: string | null; cells: Array<{ propertyId: string; name: string; type: string; value: unknown; shown: string }> };
+export type ProposedTable = {
+  /** The heading of the column whose values are the rows' titles. */
+  titleColumn: string;
+  columns: Array<{ name: string; type: "text" | "number" | "date" | "checkbox" | "select" | "url"; format?: "plain" | "percent" }>;
+  rows: Array<{ title: string; values: Array<string | number | boolean | null> }>;
+  count: number;
+};
 export type ChatLine =
   | { type: "text"; text: string }
   /** A fallback model took over: the text since the round began is dropped. */
@@ -220,6 +229,11 @@ export type ChatLine =
 export type ApplyRequest = { chatId: string; tool: ChatProposal["tool"]; input: Record<string, unknown>; idempotencyKey: string };
 
 export const WORKSPACE_HEADER = "x-workspace-id";
+/**
+ * What this app's chat can show, beside the cards it began with (decision 0158). The server offers a model only the
+ * changes the tab can show, so one opened before a release isn't sent a card it doesn't know.
+ */
+export const CHAT_SHOWS = { "x-chat-shows": "database" } as const;
 /** Digits in an emailed sign-in code (apps/server's CODE_DIGITS). */
 export const CODE_DIGITS = 8;
 
@@ -368,14 +382,14 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
   // Told when a pending sign-out reaches the server, however it got there.
   const settledListeners = new Set<() => void>();
   /** The server's answer, or an ApiError for one that failed. */
-  async function send(method: string, path: string, body?: unknown, scoped = false, signal?: AbortSignal): Promise<Response> {
+  async function send(method: string, path: string, body?: unknown, scoped = false, signal?: AbortSignal, more: Readonly<Record<string, string>> = {}): Promise<Response> {
     // Nothing uses the session while a sign-out made offline is waiting (M7 PR 6d): it goes first. Until it does, a
     // request is refused as signed out, and a sign-in as unreachable, which it is.
     if (!(await finishPending())) {
       if (path.startsWith("/api/auth/")) throw new ApiError(0, "can't reach the server");
       throw new ApiError(401, "signed out on this device", SIGN_OUT_PENDING_CODE);
     }
-    const headers: Record<string, string> = {};
+    const headers: Record<string, string> = { ...more };
     const init: RequestInit = { method, credentials: "same-origin", headers, ...(signal === undefined ? {} : { signal }) };
     if (body !== undefined) {
       init.body = JSON.stringify(body);
@@ -536,7 +550,7 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
       readLines(await send("POST", "/api/ai/inline", request, true, signal), signal, onLine),
     /** Asks chat (M6 PR 2c), as `askInline` asks: its lines are text, the tools it uses, pages it read and proposals. */
     askChat: async (request: ChatRequest, signal: AbortSignal, onLine: (line: ChatLine) => void): Promise<void> =>
-      readLines(await send("POST", "/api/ai/chat", request, true, signal), signal, onLine),
+      readLines(await send("POST", "/api/ai/chat", request, true, signal, CHAT_SHOWS), signal, onLine),
     /** Makes a change chat proposed, as the person, now; a 409 says the page changed since. */
     applyChat: (request: ApplyRequest) => scoped<Record<string, string>>("POST", "/api/ai/apply", request),
     /** A token for PowerSync (M2 PR 9a). It names only the account, so it needs no workspace. */

@@ -454,6 +454,8 @@ describe("positive, chat (M6 PR 2c)", () => {
     expect(seen[0]!.url).toBe("https://app.test/api/ai/chat");
     expect(JSON.parse(seen[0]!.init.body as string)).toEqual(chat);
     expect(headers(seen[0]!)[WORKSPACE_HEADER]).toBe("w_1");
+    // What this app can show, which the server offers a model by (decision 0158).
+    expect(headers(seen[0]!)["x-chat-shows"]).toBe("database");
   });
 
   it("applies a proposal and returns what it made", async () => {

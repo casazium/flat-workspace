@@ -239,3 +239,77 @@ test.describe("positive: a sign that chat is working", () => {
     await expect(opener.locator(".working-dots")).toHaveCount(0);
   });
 });
+
+test.describe("a new database", () => {
+  const card = (page: Page) => chat(page).getByRole("region", { name: "Proposed: New database “People from the stand-in”" });
+  const pages = async (workspaceId: string) => (await query<{ n: number }>("SELECT count(*)::int AS n FROM app.page WHERE workspace_id = $1", [workspaceId]))[0]!.n;
+
+  test("positive: its card shows the table, Apply makes all of it, and another member sees it", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    const mel = await signIn(browser, await inviteFrom(owner.page, "member"), "Mel");
+    const before = await pages(workspaceId);
+    await say(owner.page, "A table of people, make 10 rows. [[table]]");
+    await expect(card(owner.page)).toContainText("6 rows: the first 5 are shown", { timeout: 30_000 });
+    await expect(card(owner.page)).toContainText("You asked for 10 rows. This has 6.");
+    await expect(card(owner.page).getByRole("rowheader")).toHaveText(["Ada", "Bo", "Cy", "Di", "Ed"]);
+    // A wide table scrolls within its card; the panel doesn't.
+    const over = (el: Element) => el.scrollWidth - el.clientWidth;
+    const rows = card(owner.page).locator(".new-table-scroll");
+    await rows.locator("td").first().evaluate((el) => (el.style.minWidth = "900px"));
+    await rows.locator("td").first().evaluate((el) => (el.style.maxWidth = "none"));
+    expect(await rows.evaluate(over)).toBeGreaterThan(100);
+    expect(await chat(owner.page).locator(".chat-log").evaluate(over)).toBeLessThanOrEqual(1);
+    // With the keyboard, too, where there is one.
+    if (!phone()) {
+      await rows.focus();
+      await owner.page.keyboard.press("ArrowRight");
+      await expect.poll(() => rows.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    }
+    expect(await pages(workspaceId)).toBe(before);
+    await card(owner.page).getByRole("button", { name: "Apply" }).click();
+    await expect(card(owner.page)).toContainText("Applied.", { timeout: 30_000 });
+    expect(await pages(workspaceId)).toBe(before + 7);
+    await card(owner.page).getByRole("link", { name: "Open it" }).click();
+    await expect(owner.page.getByText("Flo")).toBeVisible({ timeout: 30_000 });
+    await (await openSidebar(mel.page)).getByRole("link", { name: "People from the stand-in" }).click({ timeout: 30_000 });
+    await expect(mel.page.getByText("Flo")).toBeVisible({ timeout: 30_000 });
+    await expect(mel.page.getByText("Bergen, Vest")).toBeVisible();
+  });
+
+  test("negative: a table with a slip in it is mended before it is shown, once, and Discard makes nothing", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    const before = await pages(workspaceId);
+    await say(owner.page, "A table of people [[damaged]]");
+    await expect(card(owner.page)).toHaveCount(1, { timeout: 30_000 });
+    await expect(card(owner.page)).toContainText("6 rows");
+    await card(owner.page).getByRole("button", { name: "Discard" }).click();
+    await expect(card(owner.page).getByRole("button", { name: "Apply" })).toHaveCount(0);
+    expect(await pages(workspaceId)).toBe(before);
+  });
+
+  test("edge case: a tab from before the release isn't offered one", async ({ browser }) => {
+    const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
+    const owner = await signIn(browser, invite, "Olu");
+    await planWith(owner.page, "launch on monday");
+    // Without a word of databases, as an older app asks. In the page, since WebKit keeps a header that a route takes out.
+    await owner.page.addInitScript(() => {
+      const send = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const headers = new Headers(init?.headers);
+        headers.delete("x-chat-shows");
+        return send(input, { ...init, headers });
+      };
+    });
+    await owner.page.reload();
+    await expect(editor(owner.page)).toContainText("launch on monday", { timeout: 30_000 });
+    const before = await pages(workspaceId);
+    await say(owner.page, "A table of people [[table]]");
+    await expect(chat(owner.page).locator(".chat-text").last()).toContainText("I proposed a change", { timeout: 30_000 });
+    await expect(chat(owner.page).getByRole("region", { name: /^Proposed/ })).toHaveCount(0);
+    expect(await pages(workspaceId)).toBe(before);
+  });
+});

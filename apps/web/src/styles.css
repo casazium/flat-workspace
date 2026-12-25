@@ -873,6 +873,15 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .proposal dl div { display: grid; grid-template-columns: max-content 1fr; gap: 8px; }
 .proposal dt { color: var(--muted); }
 .proposal dd { margin: 0; }
+/* A new database: its first rows, scrolled within the card. */
+.new-table { display: grid; gap: 6px; min-width: 0; font-size: 14px; }
+.new-table-scroll { overflow: auto; max-height: 280px; border: 1px solid var(--line); border-radius: 6px; }
+.new-table table { border-collapse: collapse; width: max-content; min-width: 100%; }
+.new-table th, .new-table td { text-align: left; vertical-align: top; padding: 4px 8px; border-top: 1px solid var(--line); max-width: 220px; overflow-wrap: anywhere; font-weight: normal; }
+.new-table tbody th { font-weight: 600; }
+.new-table thead .type { display: block; color: var(--muted); font-size: 12px; }
+.new-table p { margin: 0; }
+.new-table .wrong-count { padding-left: 8px; border-left: 3px solid var(--warn); }
 .proposal.applied, .proposal.discarded, .proposal.replaced { opacity: 0.75; }
 .chat-panel form { display: grid; gap: 6px; }
 .chat-panel textarea { width: 100%; resize: vertical; }

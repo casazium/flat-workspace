@@ -525,3 +525,48 @@ describe("edge cases", () => {
     expect((await pool.query("SELECT calls FROM app.api_call_count WHERE kind = 'token'")).rows).toEqual([{ calls: 1 }]);
   });
 });
+
+describe("a database through /mcp", () => {
+  const CSV = "Name,City,Score\nAda,Oslo,3\nBo,Bergen,4";
+  const rowsIn = async (ws: string) => (await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM app.page WHERE workspace_id = $1", [ws])).rows[0]!.n;
+
+  it("positive: is made whole, read back by its id, made once for one key, and recorded with the token's name", async () => {
+    const w = await world();
+    const client = await connect(await w.tokenFor(w.ben, "write", "Claude Code"));
+    const args = { title: "People", csv: CSV, idempotencyKey: "same_table_1" };
+    const made = data<{ databaseId: string }>(await call(client, "create_database", args));
+    expect(data(await call(client, "create_database", args))).toEqual(made);
+    expect(data(await call(client, "get_database", { databaseId: made.databaseId }))).toMatchObject({ database: { title: "People" }, properties: [{ name: "City", type: "text" }, { name: "Score", type: "number" }] });
+    expect(data<{ rows: Array<{ title: string }> }>(await call(client, "get_rows", { databaseId: made.databaseId })).rows.map((r) => r.title)).toEqual(["Ada", "Bo"]);
+    expect(await rowsIn(w.ws)).toBe(3);
+    expect((await pool.query("SELECT user_id, via, token_name, action, detail FROM app.agent_action WHERE page_id = $1", [made.databaseId])).rows).toEqual([{ user_id: w.ben, via: "mcp", token_name: "Claude Code", action: "create_database", detail: { rows: 2, columns: 2 } }]);
+    await client.close();
+  });
+
+  it("negative: a table it can't read, a page that isn't there and a reader make nothing", async () => {
+    const w = await world();
+    const client = await connect(await w.tokenFor(w.ben, "write"));
+    const refusal = async (args: Record<string, unknown>) => { const r = await call(client, "create_database", { title: "T", csv: CSV, ...args }); return [r.isError, text(r)]; };
+    expect(await refusal({ csv: 'Name,City\nAda,"Oslo' })).toEqual([true, expect.stringContaining("row 1 after the column names is never closed")]);
+    expect(await refusal({ parentId: "p_nothing" })).toEqual([true, "that page doesn't exist or can't be changed"]);
+    const reader = await connect(await w.tokenFor(w.ben, "read"));
+    await expect(call(reader, "create_database", { title: "T", csv: CSV })).rejects.toThrow("Tool create_database not found");
+    expect(await rowsIn(w.ws)).toBe(0);
+    await client.close();
+    await reader.close();
+  });
+
+  it("edge case: the longest table fits a request, and one more character is told so", async () => {
+    const w = await world();
+    const client = await connect(await w.tokenFor(w.ben, "write"));
+    // Characters of three bytes each: the most a table can weigh.
+    const csv = `Name,Note\n${Array.from({ length: 10 }, (_, i) => `N${i},${"\u6771".repeat(9_900)}`).join("\n")}`;
+    const full = csv + " ".repeat(100_000 - csv.length);
+    const { databaseId } = data<{ databaseId: string }>(await call(client, "create_database", { title: "Long", csv: full }));
+    expect(data<{ rows: unknown[] }>(await call(client, "get_rows", { databaseId })).rows).toHaveLength(10);
+    const over = await call(client, "create_database", { title: "Long", csv: `${full} ` }).then((r) => ({ error: r.isError, said: text(r) }), (e: Error) => ({ error: true, said: e.message }));
+    expect(over.error).toBe(true);
+    expect(await rowsIn(w.ws)).toBe(11);
+    await client.close();
+  });
+});

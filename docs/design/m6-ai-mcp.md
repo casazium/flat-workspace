@@ -123,7 +123,7 @@ Pages hold text from anyone the workspace shares with, guests and imported files
 - **Signing in, phase 1:** the token as `Authorization: Bearer` (Claude, Claude Code, Cursor, VS Code). **Phase 2, OAuth** (question 14): our own authorization server, approved on a consent screen in the app, issuing the same levels as a token; ChatGPT needs it, and so does knowing who is asking on Claude's Team and Enterprise plans.
 - **Tools,** each with a title and honest hints (closed-world: nothing reaches outside):
   - read: `whoami`, `search`, `get_page`, `list_pages`, `get_database`, `get_rows`;
-  - write: `create_page`, `rename_page`, `append_to_page`, `update_page` (replace top-level blocks by id, with their hash), `create_row`, `update_row`, `move_page`;
+  - write: `create_page`, `create_database` (a title and a CSV, [decision 0158](../decisions/0158-databases-from-chat.md)), `rename_page`, `append_to_page`, `update_page` (replace top-level blocks by id, with their hash), `create_row`, `update_row`, `move_page`;
   - trash, with that level: `trash_page`, `trash_row`.
   
   Lists page by cursor. A refusal by access says the page doesn't exist or can't be changed, never which. Writes take Markdown and say what couldn't be kept.

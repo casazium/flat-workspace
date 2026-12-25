@@ -82,10 +82,30 @@ describe("edge cases: a page moved on its card", () => {
 describe("edge cases: the id of what was made", () => {
   it("is told for a page or a row once made, and for nothing else", () => {
     const result = (over: Partial<EarlierProposal>) => earlierCall({ tool: "create_page", state: "applied", made: "p_new", input: { title: "T" }, ...over }, "c1")!.result;
-    for (const tool of ["create_page", "create_row"] as const) expect(result({ tool })).toMatch(/the change was made\. Its id: p_new\.$/);
+    for (const tool of ["create_page", "create_database", "create_row"] as const) expect(result({ tool })).toMatch(/the change was made\. Its id: p_new\.$/);
     for (const state of EARLIER_STATES.filter((s) => s !== "applied")) expect(result({ state })).not.toContain("p_new");
     expect(result({ tool: "rename_page", input: { pageId: "p_1", title: "T" } })).not.toContain("p_new");
     const { made: _, ...without } = { tool: "create_page" as const, state: "applied" as const, made: "x", input: { title: "T" } };
     expect(earlierCall(without, "c1")!.result).not.toContain("id");
+  });
+});
+
+describe("edge cases: a database made on its card", () => {
+  it("goes back as the call was made: its table, cut where it is long, and not the hash the card keeps", () => {
+    const csv = `Name,N\n${"Ada,1\n".repeat(20_000)}`;
+    const { call } = earlierCall({ tool: "create_database", state: "open", input: { parentId: null, title: "T", csv, private: true, from: "p_1", hash: "abc" } }, "c1")!;
+    expect(call.name).toBe("create_database");
+    expect(call.input).toMatchObject({ parentId: null, title: "T", private: true, csv: expect.stringMatching(/^Name,N\nAda,1\n/) });
+    expect(Object.keys(call.input as object).sort()).toEqual(["csv", "parentId", "private", "title"]);
+    expect((call.input as { csv: string }).csv.length).toBeLessThan(csv.length);
+  });
+});
+
+describe("negative: a database that wasn't made", () => {
+  it("isn't said to be a page that changed, and a failed one is looked for in the list", () => {
+    const result = (tool: "create_database" | "edit_page", state: "changed" | "failed") => earlierCall({ tool, state, input: tool === "edit_page" ? { pageId: "p", place: "end", markdown: "x" } : { title: "T", csv: "A,B" } }, "c")!.result;
+    expect(result("create_database", "changed")).toMatch(/couldn't be made as the card showed it: nothing was made\./);
+    expect(result("create_database", "failed")).toContain("list the pages to see");
+    expect(result("edit_page", "changed")).toContain("the page had changed since");
   });
 });

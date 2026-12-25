@@ -5,7 +5,7 @@ import type { ToolCall } from "./types.ts";
  * words given back, a model reads that an answer to "rename this" is a sentence, and the next time writes the sentence
  * and calls nothing.
  */
-export const EARLIER_TOOLS = ["edit_page", "create_page", "rename_page", "create_row", "update_row"] as const;
+export const EARLIER_TOOLS = ["edit_page", "create_page", "create_database", "rename_page", "create_row", "update_row"] as const;
 /** What became of a proposal, as the person's tab knows it. */
 export const EARLIER_STATES = ["open", "applying", "applied", "discarded", "changed", "failed"] as const;
 export type EarlierState = (typeof EARLIER_STATES)[number];
@@ -31,6 +31,12 @@ const RESULT: Record<EarlierState, string> = {
   discarded: "Shown to the person as a card, and they discarded it: nothing was changed.",
   changed: "Shown to the person as a card. It couldn't be applied, because the page had changed since: nothing was changed.",
   failed: "Shown to the person as a card. Applying it failed, and it may or may not have been made: read the page to see.",
+};
+
+/** The same for a database, which has no page to have changed. */
+const TABLE_RESULT: Partial<Record<EarlierState, string>> = {
+  changed: "Shown to the person as a card. It couldn't be made as the card showed it: nothing was made.",
+  failed: "Shown to the person as a card. Applying it failed, and it may or may not have been made: list the pages to see.",
 };
 
 /** Added to what became of a proposal that isn't given back whole, so its shortened text isn't taken for all of it. */
@@ -71,11 +77,11 @@ export function earlierCall({ tool, input, state, made: madeId, cut = false }: E
   const whole = shortInput(input);
   if (whole === null) return null;
   const short = whole.input;
-  const made = (name: string, from: Record<string, unknown>) => ({ call: { id, name, input: from }, result: `${RESULT[state]}${state === "applied" && madeId !== undefined && (tool === "create_page" || tool === "create_row") ? ` Its id: ${madeId}.` : ""}${cut || whole.cut ? CUT : ""}` });
+  const made = (name: string, from: Record<string, unknown>) => ({ call: { id, name, input: from }, result: `${(tool === "create_database" ? TABLE_RESULT[state] : undefined) ?? RESULT[state]}${state === "applied" && madeId !== undefined && (tool === "create_page" || tool === "create_database" || tool === "create_row") ? ` Its id: ${madeId}.` : ""}${cut || whole.cut ? CUT : ""}` });
   if (tool === "rename_page") return made(tool, { pageId: short["pageId"], title: short["title"] });
-  if (tool === "create_page") {
-    // Where the person moved it from is the card's to know: the tool takes no such field.
-    const { from: _, ...asked } = short;
+  if (tool === "create_page" || tool === "create_database") {
+    // Where the person moved it from, and the hash of a table, are the card's to know: the tool takes no such field.
+    const { from: _from, hash: _hash, ...asked } = short;
     return made(tool, asked);
   }
   if (tool !== "edit_page") return made(tool, short);

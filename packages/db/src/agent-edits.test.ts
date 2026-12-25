@@ -64,7 +64,7 @@ describe("positive", () => {
 
   it("takes a page renamed, and still every action from before", async () => {
     await q("DELETE FROM app.agent_action");
-    const all = ["create_page", "rename_page", "move_page", "trash_page", "create_row", "update_row", "trash_row"];
+    const all = ["create_page", "create_database", "rename_page", "move_page", "trash_page", "create_row", "update_row", "trash_row"];
     for (const name of all) await action({ action: name });
     expect((await q("SELECT count(*)::int AS n FROM app.agent_action")).rows).toEqual([{ n: all.length }]);
     await q("DELETE FROM app.agent_action");

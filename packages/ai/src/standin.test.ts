@@ -168,3 +168,24 @@ describe("positive: ids in an answer", () => {
     expect(events.map((e) => (e.type === "text" ? e.text : "")).join("")).toMatch(/^I proposed \*\*"LLMs"\*\* under the page you have open \(p_1\)\.\nReview the proposal \(pr_[0-9a-f-]{36}\) and apply it\.$/);
   });
 });
+
+describe("positive: a new database", () => {
+  const chat = (words: string, rounds = 0) =>
+    run(standinProvider().stream({ ...request("x"), tools: [{ name: "create_database", description: "x", schema: {} }], turns: [chatTurn(words, null), ...Array.from({ length: rounds }, () => ({ role: "tool" as const, results: [{ callId: "c", content: "{}", error: false }] }))] }));
+  const made = async (words: string, rounds = 0) => {
+    const [event] = (await chat(words, rounds)).events;
+    return event?.type === "tools" ? (event.calls[0]!.input as { csv: string; private?: boolean }) : null;
+  };
+
+  it("proposes six people once, in Private when asked, and with an unclosed quote first when damaged", async () => {
+    const whole = await made("[[table]]");
+    expect(whole!.csv.split("\n")).toHaveLength(7);
+    expect(whole).not.toHaveProperty("private");
+    expect(await made("[[table]]", 1)).toBeNull();
+    expect(await made("[[table]] [[private]]")).toMatchObject({ csv: whole!.csv, private: true });
+    expect((await made("[[damaged]]"))!.csv.replace('"Cy', "Cy")).toBe(whole!.csv);
+    expect((await made("[[damaged]]"))!.csv).not.toBe(whole!.csv);
+    expect((await made("[[damaged]]", 1))!.csv).toBe(whole!.csv);
+    expect(await made("[[damaged]]", 2)).toBeNull();
+  });
+});
