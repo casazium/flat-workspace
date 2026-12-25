@@ -138,7 +138,7 @@ describe("negative", () => {
   it("leaves ordinary prose alone", async () => {
     for (const source of [
       "if a == b and c == d", "a==b && c==d", "x ==", "== title ==", "==", "a === b === c",
-      "100%% of 50%%", "100 %% of 50 %%", "use %%d or %%s", "for %%i in (%%j)", "Use %% to print %", "Use %%d for a percent, as in 50%%.", "Write %%s to print %s, and 100%% for 100%.", "if x[0]==\"a\" or x[1]==\"b\" then", "f(x)==\"a\" and g(y)==\"b\"", "(a)==(b) and (c)==(d)", "x ==3 || y== 4", "The $$ place and the $$ one", "see https://x.com/%%abc%%/y ok", "[a](https://x.com/%%20b%%)", "<https://x.com/(==abc==)/y>", "[a](/u/(==b==))", "![a ==b== c](pic.png)", "ahttps://x.com/(==abc==)/y", "a %% b\n\nc %% d",
+      "100%% of 50%%", "100 %% of 50 %%", "use %%d or %%s", "for %%i in (%%j)", "Use %% to print %", "Use %%d for a percent, as in 50%%.", "Write %%s to print %s, and 100%% for 100%.", "if x[0]==\"a\" or x[1]==\"b\" then", "f(x)==\"a\" and g(y)==\"b\"", "(a)==(b) and (c)==(d)", "x ==3 || y== 4", "The $$ place and the $$ one", "see https://x.com/%%abc%%/y ok", "[a](https://x.com/%%20b%%)", "<https://x.com/(==abc==)/y>", "ahttps://x.com/(==abc==)/y", "a %% b\n\nc %% d",
       "costs $$ here", "10 ^2", "it's [![x]] odd", "[[]] [[ ]] [[a]", "[[a\nb]]", "[ [Plan] ]",
     ]) {
       const { text, codes } = await beside(source);
@@ -346,6 +346,11 @@ describe("edge cases", () => {
     expect(text).toContain("<Plan.md>");
     expect(codes).toEqual(["highlight-kept"]);
     expect((await beside("==a [[Plan]] <b>b</b>==")).text).toContain("<Plan.md>");
+  });
+
+  it("reads nothing in a link's address or a picture's words", async () => {
+    expect(await beside("[a](/u/(==b==))")).toMatchObject({ text: "a (/u/(==b==))", codes: ["link-unresolved"] });
+    expect(await beside("![a ==b== c](pic.png)")).toMatchObject({ text: "[image pic.png a ==b== c]", codes: [] });
   });
 
   it("reads nothing in code written as HTML", async () => {
