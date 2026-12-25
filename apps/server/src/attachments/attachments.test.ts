@@ -678,4 +678,16 @@ describe("edge cases, malware scanning (M7 PR 6c)", () => {
     expect(await fileDeletable(pool, WS_SCAN, hash, { now: new Date(t0.getTime() + 2 * 86_400_000), days: 1 })).toBe(true);
     expect((await pool.query("SELECT 1 FROM app.file_scan WHERE content_hash = $1", [hash])).rowCount).toBe(0);
   });
+
+  it("answers a member, a guest and a link's viewer that a deleted file isn't there, by the words the app looks for (decision 0151)", async () => {
+    const p = await page();
+    const { id } = (await upload(member.call, p, fresh())).json<{ id: string }>();
+    const guest = await signedIn("guest");
+    await pool.query("INSERT INTO app.page_share (page_id, user_id, level) VALUES ($1, $2, 'view')", [p, guest.userId]);
+    const { token } = await linkFor(p, owner.userId);
+    const ask = async () => [await member.call("GET", `/api/attachments/${id}/state`), await guest.call("GET", `/api/attachments/${id}/state`), await anonymous(`/api/attachments/${id}/state`, { authorization: `Bearer ${token}` })];
+    expect((await ask()).map((r) => r.statusCode)).toEqual([200, 200, 200]);
+    await pool.query("DELETE FROM app.attachment WHERE id = $1", [id]);
+    for (const answer of await ask()) expect([answer.statusCode, answer.json()]).toEqual([404, { error: "attachment not found" }]);
+  });
 });

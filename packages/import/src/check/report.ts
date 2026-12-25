@@ -1,5 +1,5 @@
 import { plainReason } from "../reasons.ts";
-import type { ImportBundle, Outcome, ReportItem } from "../types.ts";
+import type { ImportBundle, LinkCount, Outcome, ReportItem } from "../types.ts";
 
 /**
  * The import check's report (docs/design/partner-demo.md, 1b): what a team reads after running an export through the
@@ -13,6 +13,8 @@ export type Summary = {
   folders: number;
   databases: { name: string; path: string; rows: number; columns: number }[];
   attachments: number;
+  /** Links between pages: those that work, and those that point to nothing here. Absent from older reports. */
+  links?: LinkCount;
   /** Occurrences by outcome, summed over every report item. */
   outcomes: Record<Outcome, number>;
   /** The share of occurrences that carried over exactly, from 0 to 1; 1 when there are none. */
@@ -34,6 +36,9 @@ export type Change = {
   samples: { file: string; lines: number[] }[];
   excerpts: string[];
 };
+
+/** Excerpts kept for one kind of change: thousands of files can have the same one. */
+const MAX_EXCERPTS = 500;
 
 export type Column = { name: string; type: string; confidence: "certain" | "needs-confirmation"; candidates: string[]; note: string | null };
 
@@ -91,6 +96,11 @@ const LABELS: Record<string, string> = {
   "formula-text": "spreadsheet formulas",
   styling: "colors and styling",
   hidden: "hidden content",
+  "hidden-note": "hidden notes",
+  math: "math",
+  "block-label": "line labels",
+  attachment: "files",
+  "csv-brackets": "linked cells",
   comment: "HTML comments",
   cdata: "raw data sections",
 };
@@ -134,6 +144,7 @@ function summarize(bundle: ImportBundle): Summary {
     folders: bundle.pages.filter((page) => page.sourceHash === null).length,
     databases: bundle.databases.map((db) => ({ name: db.name, path: db.path, rows: db.rows.length, columns: db.columns.length })),
     attachments: bundle.attachments.length,
+    ...(bundle.report.links === undefined ? {} : { links: bundle.report.links }),
     outcomes,
     exactShare: total === 0 ? 1 : outcomes.exact / total,
   };
@@ -168,7 +179,7 @@ function changesOf(items: readonly ReportItem[]): Change[] {
     if (item.reason !== undefined && !change.details.includes(item.reason)) change.details.push(item.reason);
     if (!change.files.includes(item.file)) change.files.push(item.file);
     if (item.sampleLines.length > 0) change.samples.push({ file: item.file, lines: [...item.sampleLines] });
-    for (const excerpt of item.preserved ?? []) change.excerpts.push(excerpt);
+    for (const excerpt of item.preserved ?? []) if (change.excerpts.length < MAX_EXCERPTS) change.excerpts.push(excerpt);
   }
   return [...groups.values()].sort((a, b) => SEVERITY[a.outcome] - SEVERITY[b.outcome] || b.count - a.count || cmp(a.label, b.label) || cmp(a.plain ?? "", b.plain ?? ""));
 }

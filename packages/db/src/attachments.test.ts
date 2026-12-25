@@ -121,3 +121,58 @@ describe("edge cases", () => {
     expect(await loadPageAccess(db.pool, "guest", "x1")).toBe("none");
   });
 });
+
+/** Migration 0051: what removed files hold, and when a workspace was last checked (decision 0151). */
+let w = 0;
+async function files(...all: Array<[hash: string, size: number, unusedDays: number]>): Promise<string> {
+  const id = `wr${++w}`;
+  await db.pool.query("INSERT INTO app.workspace (id, name) VALUES ($1, 'R')", [id]);
+  await db.pool.query("INSERT INTO app.page (id, workspace_id, sort_key) VALUES ($1, $1, 'a')", [id]);
+  for (const [hash, size, days] of all) {
+    const file = attachmentId();
+    await add(file, id, HASH(hash), size, id);
+    await db.pool.query("UPDATE app.attachment SET unused_days = $2 WHERE id = $1", [file, days]);
+  }
+  return id;
+}
+const removed = async (workspace: string) => Number((await db.pool.query<{ b: string }>("SELECT app.workspace_removed_bytes($1) AS b", [workspace])).rows[0]!.b);
+
+describe("positive, removed files (decision 0151)", () => {
+  it("adds up the files only removed uses hold, each once", async () => {
+    expect(await removed(await files(["a", 10, 1], ["a", 10, 31], ["b", 5, 2], ["c", 7, 0]))).toBe(15);
+  });
+
+  it("starts a file as in use, with nothing keeping it", async () => {
+    const id = attachmentId();
+    await add(id, "p1", HASH("d"), 1);
+    expect((await db.pool.query("SELECT unused_days, kept_by_version, kept_by_taken FROM app.attachment WHERE id = $1", [id])).rows[0]).toEqual({ unused_days: 0, kept_by_version: null, kept_by_taken: null });
+  });
+
+  it("deletes a workspace's check with it, and publishes neither the counts nor the checks", async () => {
+    const id = await files();
+    await db.pool.query("INSERT INTO app.file_check (workspace_id, checked_at) VALUES ($1, now())", [id]);
+    await db.pool.query("DELETE FROM app.workspace WHERE id = $1", [id]);
+    expect((await db.pool.query("SELECT 1 FROM app.file_check WHERE workspace_id = $1", [id])).rowCount).toBe(0);
+    expect((await db.pool.query("SELECT 1 FROM pg_publication_tables WHERE tablename IN ('attachment', 'file_check')")).rowCount).toBe(0);
+  });
+});
+
+describe("negative, removed files (decision 0151)", () => {
+  it("refuses a count below 0, a version without its time, and a check of no workspace", async () => {
+    const id = attachmentId();
+    await add(id, "p1", HASH("e"), 1);
+    await expect(db.pool.query("UPDATE app.attachment SET unused_days = -1 WHERE id = $1", [id])).rejects.toThrow(/check/);
+    await expect(db.pool.query("UPDATE app.attachment SET kept_by_version = 'v' WHERE id = $1", [id])).rejects.toThrow(/attachment_kept_by/);
+    await expect(db.pool.query("UPDATE app.attachment SET kept_by_taken = now() WHERE id = $1", [id])).rejects.toThrow(/attachment_kept_by/);
+    await expect(db.pool.query("INSERT INTO app.file_check (workspace_id, checked_at) VALUES ('nowhere', now())")).rejects.toThrow(/foreign key/);
+  });
+});
+
+describe("edge cases, removed files (decision 0151)", () => {
+  it("counts nothing for a file another use still shows, an empty one, or a workspace with none", async () => {
+    expect(await removed(await files(["a", 10, 31], ["a", 10, 0]))).toBe(0);
+    expect(await removed(await files(["a", 0, 31]))).toBe(0);
+    expect(await removed(await files())).toBe(0);
+    expect(await removed("nowhere")).toBe(0);
+  });
+});

@@ -1,5 +1,6 @@
 import { parseDoc } from "@workspace/editor";
 import { Property } from "@workspace/schema";
+import { Names, reportUnread, settleBrackets, type CountLink } from "./brackets.ts";
 import { DocBuilder, safeHref, type LinkTarget } from "./build.ts";
 import { LIMITS } from "./limits.ts";
 import { basename, dirname, extension, normalizeImportPath, stem } from "./paths.ts";
@@ -8,10 +9,10 @@ import { because, type Reason } from "./reasons.ts";
 import { compareItems, Reporter } from "./report.ts";
 import { clean, compareBytes, decodeText, idOf, sha256 } from "./text.ts";
 import type { JobResult } from "./worker/handler.ts";
-import type { Block, Format, FrontMatterValue, ImportAttachment, ImportBundle, ImportDatabase, ImportInput, ImportPage, InputFile, ParsedFile, ParsedPage, ReportItem } from "./types.ts";
+import type { Block, Format, FrontMatterValue, ImportAttachment, ImportBundle, ImportDatabase, ImportInput, ImportPage, InputFile, ParsedFile, ParsedPage, ProseMirrorJson, ReportItem } from "./types.ts";
 
 /** Bumped whenever a mapping changes, so a later re-import knows the output may differ. */
-export const READER_VERSION = "3";
+export const READER_VERSION = "4";
 
 const INDEX_NAMES = ["index.md", "index.markdown", "index.html", "index.htm", "readme.md", "readme.markdown"];
 
@@ -261,9 +262,6 @@ export async function importWith(host: ImportHost, input: ImportInput, options: 
     const a: ImportAttachment = { id: idOf("att", ...entry.idParts), path: entry.path, bytes: entry.size, contentHash: entry.read ? entry.hash : null };
     attachments.push(a);
     if (!attachmentByPath.has(entry.path)) attachmentByPath.set(entry.path, a);
-    const r = new Reporter(entry.path);
-    r.add("attachment", "exact");
-    reports.push(r);
   }
 
   // The page tree: folders that hold pages or databases, and the file (if any) that supplies each one's content.
@@ -320,6 +318,19 @@ export async function importWith(host: ImportHost, input: ImportInput, options: 
     if (file.kind === "database" && admittedDatabases.has(entry) && !linkable.has(entry.path)) linkable.set(entry.path, { id: idOf("db", ...entry.idParts), title: file.name });
   }
 
+  const names = new Names();
+  for (const dir of folders) if (!folderIndex.has(dir)) names.add(dir, "folder", { kind: "page", ...linkable.get(dir)!, fragment: null });
+  for (const entry of content) {
+    const file = parsed.get(entry)!;
+    if (file.kind === "database" ? !admittedDatabases.has(entry) : false) continue;
+    const target: LinkTarget = { kind: "page", id: file.kind === "page" ? pageIdOf(entry) : idOf("db", ...entry.idParts), title: file.kind === "page" ? file.title : file.name, fragment: null };
+    names.add(entry.path, file.kind === "page" ? "page" : "table", target, file.kind === "page" ? file.properties : {});
+    if (indexEntries.has(entry)) names.add(dirname(entry.path), "folder", target);
+  }
+  for (const a of attachmentByPath.values()) names.add(a.path, "file", { kind: "attachment", id: a.id, name: basename(a.path), size: a.bytes, path: a.path, fragment: null });
+  const links = { working: 0, broken: 0 };
+  const count: CountLink = (works) => void (works ? links.working++ : links.broken++);
+
   const resolverFor = (from: string) => (href: string): LinkTarget => {
     const trimmed = href.trim();
     if (/^[a-z][a-z0-9+.-]*:/i.test(trimmed) && !/^[a-z]:[\\/]/i.test(trimmed)) {
@@ -354,7 +365,7 @@ export async function importWith(host: ImportHost, input: ImportInput, options: 
       databases.push({ id: idOf("db", ...entry.idParts), path: entry.path, parentId: parentOf(entry.path, false), name: file.name, sourceHash: entry.hash, outputHash: sha256(JSON.stringify(body)), columns: file.columns, rows: file.rows });
       continue;
     }
-    pages.push(buildPage(entry, file, pageIdOf(entry), parentOf(entry.path, indexEntries.has(entry)), resolverFor(entry.path), report));
+    pages.push(buildPage(entry, file, pageIdOf(entry), parentOf(entry.path, indexEntries.has(entry)), resolverFor(entry.path), report, names, count));
     parsed.delete(entry); // its reader output is no longer needed
   }
   for (const dir of folders) {
@@ -365,6 +376,16 @@ export async function importWith(host: ImportHost, input: ImportInput, options: 
     pages.push({ id: folderId(dir), path: dir, parentId: up === "" ? null : folderId(up), title: basename(dir), properties: Object.create(null), doc, sourceHash: null, outputHash: sha256(JSON.stringify(body)) });
     const r = new Reporter(dir);
     r.add("folder", "exact");
+    reports.push(r);
+  }
+
+  // A file only comes along with a page that shows it; the rest are left out (apps/server's planImport).
+  const shown = new Set<string>();
+  for (const page of pages) attachmentsIn(page.doc, shown);
+  for (const a of attachments) {
+    const r = new Reporter(a.path);
+    if (shown.has(a.id)) r.add("attachment", "exact");
+    else r.add("attachment", "skipped", { reason: because("attachment-unused") });
     reports.push(r);
   }
 
@@ -383,7 +404,16 @@ export async function importWith(host: ImportHost, input: ImportInput, options: 
   databases.sort(order);
   attachments.sort(order);
   const items: ReportItem[] = reports.flatMap((r) => r.toItems()).sort(compareItems);
-  return { readerVersion: READER_VERSION, pages, databases, attachments, report: { items } };
+  // Links the readers couldn't read don't work either.
+  for (const item of items) if (item.code === "bracket-link-not-read") links.broken += item.count;
+  return { readerVersion: READER_VERSION, pages, databases, attachments, report: { items, links } };
+}
+
+/** The attachments a document shows, added to `out`. A document's depth is limited, so this may recurse. */
+function attachmentsIn(node: ProseMirrorJson, out: Set<string>): void {
+  const id = node.attrs?.["attachmentId"];
+  if (typeof id === "string") out.add(id);
+  for (const child of node.content ?? []) attachmentsIn(child, out);
 }
 
 /** Crossing a worker boundary gives objects a normal prototype again; keys like __proto__ must stay plain data. */
@@ -395,11 +425,18 @@ function nullPrototype(value: unknown): unknown {
   return out;
 }
 
-function buildPage(entry: Entry, file: ParsedPage, id: string, parentId: string | null, resolve: (href: string) => LinkTarget, report: Reporter): ImportPage {
+function buildPage(entry: Entry, file: ParsedPage, id: string, parentId: string | null, resolve: (href: string) => LinkTarget, report: Reporter, names: Names, count: CountLink): ImportPage {
   let doc;
   try {
-    const built = new DocBuilder({ pageId: id, resolve, report }).build(file.blocks);
+    // Kept apart until the page is made: one that can't be made has no links that work.
+    const made = new Reporter(entry.path);
+    const counted: boolean[] = [];
+    const note: CountLink = (works) => void counted.push(works);
+    reportUnread({ format: entry.format, blocks: file.blocks, properties: file.properties }, made);
+    const built = new DocBuilder({ pageId: id, resolve, report: made, count: note }).build(settleBrackets(file.blocks, names, entry.path, made, note));
     doc = parseDoc(built).toJSON();
+    report.merge(made.toItems());
+    counted.forEach(count);
   } catch (error) {
     report.add("file", "failed", { reason: because("page-build-failed", { message: (error as Error).message }) });
     const source = clean(decodeText(entry.bytes).text);

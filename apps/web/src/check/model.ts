@@ -1,4 +1,4 @@
-import { percentExact, type CheckReport, type FormatScores, type Ignored, type Progress, type Published } from "@workspace/import/screen";
+import { linksLine, percentExact, type CheckReport, type FormatScores, type Ignored, type Progress, type Published } from "@workspace/import/screen";
 
 /**
  * What the import check page shows (docs/design/import-check.md, section 5), worked out apart from React so each rule
@@ -7,22 +7,24 @@ import { percentExact, type CheckReport, type FormatScores, type Ignored, type P
 
 const count = (n: number, one: string, many: string) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
 
-export function headline(report: CheckReport): { found: string; exact: string } {
+export function headline(report: CheckReport): { found: string; exact: string; links: string | null } {
   const { summary } = report;
   const changed = summary.outcomes.approximate + summary.outcomes.skipped + summary.outcomes.failed;
   return {
     found: `${count(summary.pages, "page", "pages")}, ${count(summary.databases.length, "table", "tables")} and ${count(summary.attachments, "other file", "other files")}`,
     exact: `${percentExact(summary.exactShare, changed > 0)} carries over exactly`,
+    links: linksLine(summary.links),
   };
 }
 
-export type GroupItem = { label: string; count: number; plain: string | null; files: string[] };
+export type GroupItem = { label: string; count: number; plain: string | null; files: string[]; examples?: string[] };
+const MAX_EXAMPLES = 10;
 export type Group = { key: "exact" | "approximate" | "lost"; title: string; total: number; items: GroupItem[] };
 
 /** Exact, approximate, and not carried over (left out or unreadable), in the report's order: worst first, then most often. */
 export function groupsOf(report: CheckReport): Group[] {
   const changed = (keep: (outcome: string) => boolean) =>
-    report.changes.filter((c) => keep(c.outcome)).map((c) => ({ label: c.label, count: c.count, plain: c.plain, files: c.files }));
+    report.changes.filter((c) => keep(c.outcome)).map((c) => ({ label: c.label, count: c.count, plain: c.plain, files: c.files, ...(c.label === "links" && c.excerpts.length > 0 ? { examples: [...new Set(c.excerpts)].slice(0, MAX_EXAMPLES) } : {}) }));
   const groups: Omit<Group, "total">[] = [
     { key: "lost", title: "Not carried over", items: changed((o) => o === "failed" || o === "skipped") },
     { key: "approximate", title: "Changes a little", items: changed((o) => o === "approximate") },

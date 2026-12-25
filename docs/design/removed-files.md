@@ -1,6 +1,6 @@
 # Plan: cleaning up removed files
 
-Status: **approved 2026-12-24 with the recommended answers** (questions at the end), after independent reviews changed it the same day ("The reviews"). Nothing is built yet.
+Status: **approved 2026-12-24 with the recommended answers** (questions at the end), after independent reviews changed it the same day ("The reviews"). Built the same day; [decision 0151](../decisions/0151-removed-files.md) says where the build differs.
 
 ## Goal
 

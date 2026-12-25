@@ -45,13 +45,13 @@ export function planNoticeText(excerpt: string): string {
     what === "history" ? /^\d{4}-\d{2}-\d{2}$/.test(a) && whole(b) : what === "comp_end" ? /^\d{4}-\d{2}-\d{2}$/.test(a) && PLAN_NAMES[b] !== undefined : what === "members" || what === "fair_use" ? whole(a) && whole(b) : true;
   switch (readable ? what : "") {
     case "history":
-      return `Page history older than ${b} days will be deleted on ${dayText(`${a}T00:00:00Z`)}, as the plan now keeps. Change the plan before then to keep it.`;
+      return `Page history older than ${b} days will be deleted on ${dayText(`${a}T00:00:00Z`)}, as the plan now keeps, with removed files that only those versions show. Change the plan before then to keep them.`;
     case "members":
       return `The workspace has ${a} members, more than its plan's ${b}: nobody else can join as a member until there are fewer, or the plan changes.`;
     case "fair_use":
       return `The workspace has ${a} members, more than its plan's fair use of ${b}: a workspace this size moves to Business.`;
     case "storage":
-      return "The workspace stores more than its plan allows: uploads and imports are refused until files are removed or the plan changes.";
+      return "The workspace stores more than its plan allows: uploads and imports are refused until the plan changes, or removed files are deleted, which takes at least 30 days.";
     case "ai":
       return "The workspace's plan has no managed AI, so AI has stopped: set the workspace's own key or AI service, or change the plan.";
     case "past_due":

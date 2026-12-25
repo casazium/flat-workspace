@@ -191,6 +191,7 @@ function Report({ state, services, onAgain }: { state: Extract<State, { kind: "d
   return (
     <section className="check-report" data-testid="report">
       <h2>What we found</h2>
+      {head.links !== null && <p className="links-line" data-testid="headline-links">{head.links}</p>}
       <p className="amount" data-testid="headline-exact">{head.exact}</p>
       <p data-testid="headline-found">Found {head.found}.</p>
       {unsure > 0 && <p data-testid="unsure">{unsure === 1 ? "1 table column needs a quick look after moving: we weren't sure what kind of values it holds." : `${unsure.toLocaleString("en-US")} table columns need a quick look after moving: we weren't sure what kind of values they hold.`}</p>}

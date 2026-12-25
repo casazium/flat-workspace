@@ -27,6 +27,7 @@ From your invite to your first week. If something here doesn't match what you se
 
 - Type **/** on an empty line to add a heading, list, table, image or file.
 - **For a database,** with a table, board or other views of its rows, open the menu beside **Pages** and choose **New database**.
+- **A file or image you take out** can be put back from the page's history while a version there still shows it. It's deleted once no page has shown it for 30 days and page history no longer does.
 - **It works offline.** Pages you've opened stay on your device, and what you change is sent when you're back online.
 - **Private** pages are yours alone until you move them out.
 

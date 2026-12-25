@@ -1,5 +1,5 @@
 import { parseDoc } from "@workspace/editor";
-import { folderDatabases, NULL_TOKEN, readCell, readingType, type ImportBundle, type ImportColumn, type ImportDatabase, type ImportPage, type JsonValue, type ProseMirrorJson, type ReadingKey } from "@workspace/import";
+import { bracketedCell, folderDatabases, NULL_TOKEN, readCell, readingType, type ImportBundle, type ImportColumn, type ImportDatabase, type ImportPage, type JsonValue, type ProseMirrorJson, type ReadingKey } from "@workspace/import";
 import type { Property, View } from "@workspace/schema";
 import { MAX_TEXT } from "@workspace/schema/cells";
 import { keyAfter } from "@workspace/schema/order";
@@ -233,6 +233,9 @@ function propertyFor(id: string, column: ImportColumn, choice: ColumnChoice): Pr
   return type === "number" ? { ...base, type, format: "plain" } : { ...base, type };
 }
 
+/** The option with this name, or one made from `[[Name]]` before such cells were read as names (decision 0152). */
+const optionNamed = (options: readonly { id: string; name: string }[], name: string): string | undefined => (options.find((o) => o.name === name) ?? options.find((o) => bracketedCell(o.name) === name))?.id;
+
 /**
  * A cell of a column written before, read for the property it went to as that property is now: by the reading used
  * then; a number or date column found as text this time by the plain reading; a select by its option's name.
@@ -243,12 +246,12 @@ function cellAgain(database: ImportDatabase, row: number, column: number, choice
   const found = database.columns[column]!.property;
   if (property.type === "select") {
     if (raw === "" || NULL_TOKEN.test(raw)) return null;
-    return property.options.find((o) => o.name === raw)?.id;
+    return optionNamed(property.options, raw);
   }
   if (property.type === "multiSelect") {
     // A folder's list, as its cell's text: names joined by ", " (an option with ", " in its name is never made).
     if (raw === "" || NULL_TOKEN.test(raw)) return null;
-    const ids = raw.split(", ").map((name) => property.options.find((o) => o.name === name.trim())?.id);
+    const ids = raw.split(", ").map((name) => optionNamed(property.options, name.trim()));
     return ids.every((id) => id !== undefined) ? [...new Set(ids)] : undefined;
   }
   if (choice !== "inferred" || found.type === property.type) {
@@ -289,9 +292,11 @@ export function chosenFolders(bundle: ImportBundle, choices: Pick<Choices, "data
 /**
  * Which earlier row each of the export's rows updates: for a table, the row at the same position with the same title,
  * else the first not yet matched with that title; for a folder, the row its page was. Unmatched rows are new.
+ * A title imported as `[[Dune]]` before such cells were read as names (decision 0152) is the same row as "Dune".
  */
 function matchRows(database: ImportDatabase, earlierRows: readonly EarlierRow[], titles: readonly string[], folderRow: (r: number) => string | undefined): (EarlierRow | undefined)[] {
   const used = new Set<string>();
+  const titled = (row: EarlierRow, title: string | undefined) => row.title === title || bracketedCell(row.title) === title;
   const byPage = new Map(earlierRows.map((r) => [r.pageId, r]));
   const byPosition = new Map(earlierRows.map((r) => [r.position, r]));
   const out: (EarlierRow | undefined)[] = database.rows.map((_, r) => {
@@ -302,7 +307,7 @@ function matchRows(database: ImportDatabase, earlierRows: readonly EarlierRow[],
       return found;
     }
     const at = byPosition.get(r);
-    if (at !== undefined && at.title === titles[r] && !used.has(at.pageId)) {
+    if (at !== undefined && titled(at, titles[r]) && !used.has(at.pageId)) {
       used.add(at.pageId);
       return at;
     }
@@ -310,7 +315,7 @@ function matchRows(database: ImportDatabase, earlierRows: readonly EarlierRow[],
   });
   database.rows.forEach((_, r) => {
     if (out[r] !== undefined || folderRow(r) !== undefined) return;
-    const found = earlierRows.find((e) => !used.has(e.pageId) && e.title === titles[r]);
+    const found = earlierRows.find((e) => !used.has(e.pageId) && titled(e, titles[r]));
     if (found !== undefined) {
       used.add(found.pageId);
       out[r] = found;

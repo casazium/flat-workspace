@@ -175,26 +175,41 @@ describe("edge cases", () => {
 describe("positive, malware state (M7 PR 6c)", () => {
   it("asks a member's state with their cookie, and a link viewer's with the token", async () => {
     const m = fake(() => json(200, { malware: true }));
-    expect(await memberAttachments("p", { fetcher: m.fetcher }).state!("a_x0000000000000000001")).toEqual({ malware: true });
+    expect(await memberAttachments("p", { fetcher: m.fetcher }).state!("a_x0000000000000000001")).toEqual({ malware: true, missing: false });
     expect(m.calls[0]).toMatchObject({ url: "/api/attachments/a_x0000000000000000001/state", init: { credentials: "same-origin" } });
     const l = fake(() => json(200, { malware: false }));
-    expect(await linkAttachments(async () => "tok", { fetcher: l.fetcher }).state!("a_y0000000000000000002")).toEqual({ malware: false });
+    expect(await linkAttachments(async () => "tok", { fetcher: l.fetcher }).state!("a_y0000000000000000002")).toEqual({ malware: false, missing: false });
     expect(l.calls[0]!.url).toBe("/api/attachments/a_y0000000000000000002/state");
     expect(l.calls[0]!.init).toMatchObject({ credentials: "omit", headers: { authorization: "Bearer tok" } });
+  });
+
+  it("says a file the server doesn't have for this reader is missing, to members and link viewers (decision 0151)", async () => {
+    const gone = () => fake(() => json(404, { error: "attachment not found" })).fetcher;
+    const answer = { malware: false, missing: true };
+    expect(await memberAttachments("p", { fetcher: gone() }).state!("a_x0000000000000000001")).toEqual(answer);
+    expect(await linkAttachments(async () => "tok", { fetcher: gone() }).state!("a_x0000000000000000001")).toEqual(answer);
   });
 });
 
 describe("negative, malware state (M7 PR 6c)", () => {
+  it("doesn't call a file missing when the server can't be reached, or a proxy answers for it", async () => {
+    const offline = (() => Promise.reject(new TypeError("Failed to fetch"))) as unknown as typeof fetch;
+    await expect(memberAttachments("p", { fetcher: offline }).state!("a_x0000000000000000001")).rejects.toThrow("Failed to fetch");
+    for (const answer of [new Response("<h1>Not found</h1>", { status: 404 }), json(404, { error: "no route" }), json(404, null)]) {
+      await expect(memberAttachments("p", { fetcher: fake(() => answer).fetcher }).state!("a_x0000000000000000001")).rejects.toThrow("404");
+    }
+  });
+
   it("asks once more with a new token when a link viewer's is refused, as a file's bytes do", async () => {
     let refused = 0;
     const tokens = Object.assign(async () => (refused === 0 ? "old" : "new"), { refused: () => void refused++ });
     const { calls, fetcher } = fake((call) => ((call.init.headers as Record<string, string>)["authorization"] === "Bearer old" ? json(401, { error: "expired" }) : json(200, { malware: true })));
-    expect(await linkAttachments(tokens, { fetcher }).state!("a_x0000000000000000001")).toEqual({ malware: true });
+    expect(await linkAttachments(tokens, { fetcher }).state!("a_x0000000000000000001")).toEqual({ malware: true, missing: false });
     expect([calls.length, refused]).toEqual([2, 1]);
   });
 
   it("fails on a refusal or an unclear answer, so the view says nothing more", async () => {
-    for (const [status, body] of [[404, { error: "not found" }], [200, {}], [200, { malware: "yes" }]] as const) {
+    for (const [status, body] of [[401, { error: "sign in" }], [403, {}], [429, {}], [500, {}], [503, {}], [200, {}], [200, { malware: "yes" }]] as const) {
       const { fetcher } = fake(() => json(status, body));
       await expect(memberAttachments("p", { fetcher }).state!("a_x0000000000000000001"), `${status} ${JSON.stringify(body)}`).rejects.toThrow();
     }

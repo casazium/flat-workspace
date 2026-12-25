@@ -266,6 +266,58 @@ async function replaceBodies(deps: WriteDeps, actor: string, batch: Batch, left:
   return outcomes;
 }
 
+/** The job, if it is still writing this batch: cancelled, or taken up by another server, throws Stopped. */
+async function stillWriting(db: pg.ClientBase, job: Job, index: number): Promise<{ result: Result | null }> {
+  const { rows } = await db.query<{ state: string; cursor: number; result: Result | null }>("SELECT state, cursor, result FROM app.import_job WHERE id = $1 FOR UPDATE", [job.id]);
+  const row = rows[0];
+  if (row === undefined || row.state !== "writing" || row.cursor !== index) throw new Stopped();
+  return row;
+}
+
+/** Records files read and checked, within the plan's storage: `kept` gains those stored, `left` says why others weren't. */
+async function recordFiles({ files, quotaBytes }: WriteDeps, db: pg.ClientBase, job: Job, actor: string, prepared: readonly Prepared[], kept: Set<Prepared>, left: Left[]): Promise<void> {
+  if (prepared.length === 0) return;
+  // As an upload does: the quota checked under the workspace's lock, each distinct file counted once.
+  await db.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [job.workspaceId]);
+  const stored = await db.query<{ bytes: string }>("SELECT app.workspace_attachment_bytes($1) + app.workspace_import_bytes($1, $2) AS bytes", [job.workspaceId, job.id]);
+  let bytes = Number(stored.rows[0]!.bytes);
+  // The plan's quota (M7 PR 1); `quotaBytes` is Free's, as the server is set up.
+  const quota = await storageQuota(db, job.workspaceId, quotaBytes);
+  for (const p of prepared) {
+    if (p.received === null) {
+      left.push({ path: p.write.path, what: "attachment", why: p.problem! });
+      continue;
+    }
+    const known = await db.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 LIMIT 1", [job.workspaceId, p.received.hash]);
+    if (known.rows.length === 0 && bytes + p.received.size > quota) {
+      left.push({ path: p.write.path, what: "attachment", why: "the workspace's storage is full" });
+      continue;
+    }
+    if (known.rows.length === 0) bytes += p.received.size;
+    await files.keep(p.received, job.workspaceId);
+    kept.add(p);
+    if (p.scan !== null) await recordVerdict(db, job.workspaceId, p.received.hash, { kind: "clean" }, p.scan.engine, p.scan.at);
+    await db.query(
+      `INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+       ON CONFLICT (id) DO NOTHING`,
+      [p.write.id, job.workspaceId, p.write.pageId, p.received.hash, p.received.size, mediaTypeOf(p.received.head), storedName(p.write.name, mediaTypeOf(p.received.head)), actor],
+    );
+  }
+}
+
+async function inTransaction(pool: pg.Pool, work: (db: pg.PoolClient) => Promise<void>): Promise<void> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await work(client);
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}
 
 /** Writes one batch, as `index` of the plan; throws Stopped or Refused, or whatever went wrong. */
 async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, sources: () => Promise<ReadonlyMap<string, Source>>): Promise<void> {
@@ -280,13 +332,25 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
   const prepared = batch.attachments.length === 0 ? [] : await prepare(deps, job, await sources(), batch.attachments);
   // Before the batch's transaction: the bodies re-imported pages get, and the cells a member changed meanwhile.
   const left: Left[] = [];
+  const kept = new Set<Prepared>();
+  const replacing = new Set(batch.replaces.map((r) => r.pageId));
   let outcomes: Awaited<ReturnType<typeof replaceBodies>>;
   let guardedOps: Awaited<ReturnType<typeof guarded>>;
   try {
+    // A re-imported page's files before its new body: readers see the body at once, and an import cancelled or stopped
+    // after it must not leave a page naming files that were never recorded, with its old ones on no page. Files
+    // recorded for a body that is then refused are on no page, and go as removed files do (decision 0151).
+    const first = prepared.filter((p) => replacing.has(p.write.pageId));
+    if (first.length > 0) {
+      await inTransaction(pool, async (db) => {
+        await stillWriting(db, job, index);
+        await recordFiles(deps, db, job, actor, first, kept, left);
+      });
+    }
     outcomes = await replaceBodies(deps, actor, batch, left);
     guardedOps = await guarded(pool, batch, outcomes, left);
   } catch (error) {
-    for (const p of prepared) if (p.received !== null) await files.discard(p.received);
+    for (const p of prepared) if (p.received !== null && !kept.has(p)) await files.discard(p.received);
     throw error;
   }
   const { patched } = guardedOps;
@@ -301,12 +365,9 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
   }
   const ops = [...guardedOps.ops, ...threadOps(batch.threads ?? [], bodies, left)];
   const replaced = [...outcomes.values()].filter((o) => o.outcome === "replaced").length;
-  const kept = new Set<Prepared>();
   const now = Date.now();
   const record = async (db: pg.ClientBase, results: readonly OpResult[]) => {
-    const current = await db.query<{ state: string; cursor: number; result: Result | null }>("SELECT state, cursor, result FROM app.import_job WHERE id = $1 FOR UPDATE", [job.id]);
-    const row = current.rows[0];
-    if (row === undefined || row.state !== "writing" || row.cursor !== index) throw new Stopped();
+    const row = await stillWriting(db, job, index);
     const refused = results.filter((r) => r.status !== "applied" && r.status !== "duplicate");
     if (refused.length > 0) throw new Refused(refused);
     const applied = new Set(results.filter((r) => r.status === "applied").map((r) => r.opId));
@@ -327,34 +388,7 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
       const outcome = outcomes.get(r.pageId)?.outcome;
       if (outcome === "replaced" || outcome === "same") bodyHashes.set(r.pageId, r.hash);
     }
-    if (prepared.length > 0) {
-      // As an upload does: the quota checked under the workspace's lock, each distinct file counted once.
-      await db.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [job.workspaceId]);
-      const stored = await db.query<{ bytes: string }>("SELECT app.workspace_attachment_bytes($1) + app.workspace_import_bytes($1, $2) AS bytes", [job.workspaceId, job.id]);
-      let bytes = Number(stored.rows[0]!.bytes);
-      // The plan's quota (M7 PR 1); `quotaBytes` is Free's, as the server is set up.
-      const quota = await storageQuota(db, job.workspaceId, quotaBytes);
-      for (const p of prepared) {
-        if (p.received === null) {
-          left.push({ path: p.write.path, what: "attachment", why: p.problem! });
-          continue;
-        }
-        const known = await db.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 LIMIT 1", [job.workspaceId, p.received.hash]);
-        if (known.rows.length === 0 && bytes + p.received.size > quota) {
-          left.push({ path: p.write.path, what: "attachment", why: "the workspace's storage is full" });
-          continue;
-        }
-        if (known.rows.length === 0) bytes += p.received.size;
-        await files.keep(p.received, job.workspaceId);
-        kept.add(p);
-        if (p.scan !== null) await recordVerdict(db, job.workspaceId, p.received.hash, { kind: "clean" }, p.scan.engine, p.scan.at);
-        await db.query(
-          `INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-           ON CONFLICT (id) DO NOTHING`,
-          [p.write.id, job.workspaceId, p.write.pageId, p.received.hash, p.received.size, mediaTypeOf(p.received.head), storedName(p.write.name, mediaTypeOf(p.received.head)), actor],
-        );
-      }
-    }
+    await recordFiles(deps, db, job, actor, prepared.filter((p) => !replacing.has(p.write.pageId)), kept, left);
     // Someone else's Private import under the same key keeps its records: this import neither reads nor replaces them.
     const paths = [...new Set([...batch.items.map((i) => i.path), ...batch.rowRecords.map((r) => r.path)])];
     const hidden = new Set(paths.length === 0 ? [] : (await db.query<{ path: string }>(HIDDEN_ITEMS_SQL, [job.workspaceId, key, paths, actor])).rows.map((r) => r.path));

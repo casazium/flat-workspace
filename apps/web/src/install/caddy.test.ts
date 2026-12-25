@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { linkPage } from "../offline/precache.ts";
 
 /** What the deployed web server must do for the installed app (M1b PR 1; decision 0072), read from its own file. */
 const caddyfile = readFileSync(new URL("../../../../deploy/staging/Caddyfile", import.meta.url), "utf8");
@@ -114,5 +115,17 @@ describe("edge cases", () => {
     const hsts = /Strict-Transport-Security "([^"]*)"/.exec(caddyfile)?.[1];
     expect(hsts).toBe("max-age=31536000; includeSubDomains");
     expect(hsts).not.toMatch(/preload/i);
+  });
+});
+
+describe("edge cases, a read-only link's page", () => {
+  it("allows the images it is shown in both policies it gets, as a browser enforces both", () => {
+    const images = (text: string) => /img-src ([^;]*);/.exec(text)![1]!;
+    const served = images(block("handle /s/*"));
+    expect(served.split(" ")).toContain("blob:");
+    const app = readFileSync(new URL("../../index.html", import.meta.url), "utf8");
+    expect(images(linkPage(app))).toBe(served);
+    // The app itself shows none from blob: URLs.
+    expect(images(app)).not.toContain("blob:");
   });
 });

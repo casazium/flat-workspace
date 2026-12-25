@@ -18,6 +18,7 @@ exports[`edge cases > sorts every table and column of the database into what is 
     "app.database_text_due",
     "app.export_job",
     "app.favorite",
+    "app.file_check",
     "app.formula_graph_status",
     "app.guest_comment",
     "app.guest_comment_thread",
@@ -71,6 +72,9 @@ exports[`edge cases > sorts every table and column of the database into what is 
     "app.attachment": [
       "created_at",
       "created_by",
+      "kept_by_taken",
+      "kept_by_version",
+      "unused_days",
     ],
     "app.comment": [
       "owner_id",

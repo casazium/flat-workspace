@@ -70,10 +70,21 @@ export function overText(over: PlanOver, view: Pick<PlanView, "name" | "limits" 
     case "fair_use":
       return `${view.usage.members} members is more than ${view.name}'s fair use${view.limits.fairUseMembers === null ? "" : ` of ${view.limits.fairUseMembers}`}: a workspace this size moves to Business. Nothing stops meanwhile.`;
     case "storage":
-      return `The workspace stores ${bytesText(view.usage.storageBytes)}, more than ${view.name}'s ${bytesText(view.limits.storageBytes)}. Nothing is deleted, but uploads and imports are refused until files are removed or the plan changes.`;
+      return `The workspace stores ${bytesText(view.usage.storageBytes)}, more than ${view.name}'s ${bytesText(view.limits.storageBytes)}. Nothing is deleted because of this, but uploads and imports are refused until the plan changes, or removed files are deleted, which takes at least 30 days.`;
     case "ai":
       return `${view.name} has no managed AI, so AI has stopped. An admin can set the workspace's own key or AI service in Settings, under AI, or the plan can change.`;
   }
+}
+
+/**
+ * What removed files still hold of the storage, and when it comes back (decision 0151); null when none do. Never which
+ * files: a name could give away someone's Private page.
+ */
+export function removedText(view: Pick<PlanView, "limits" | "usage" | "historyKeptDays">): string | null {
+  if (!(view.usage.removedBytes > 0)) return null;
+  const kept = view.historyKeptDays === 365 ? "a year" : `${view.historyKeptDays} days`;
+  const why = view.historyKeptDays > view.limits.historyDays ? "for now, since the plan changed" : "on this plan";
+  return `Includes ${bytesText(view.usage.removedBytes)} of removed files. Each is deleted once it has been off every page for 30 days and page history no longer shows it (${kept} ${why}). Files are checked once a day, so one just removed or put back may not count yet.`;
 }
 
 export function PlanScreen({ workspaceName, plan, checkout, portal, go = (url) => window.location.assign(url), paid = false, waitMs = 2000 }: PlanScreenProps) {
@@ -140,6 +151,7 @@ export function PlanScreen({ workspaceName, plan, checkout, portal, go = (url) =
     );
   }
   const { limits, usage } = view;
+  const removed = removedText(view);
   const members = limits.memberCap === null ? (limits.fairUseMembers === null ? `${usage.members}, with no limit` : `${usage.members}, with fair use to ${limits.fairUseMembers}`) : `${usage.members} of ${limits.memberCap}`;
   return (
     <section className="members plan" aria-labelledby="plan-heading">
@@ -166,6 +178,7 @@ export function PlanScreen({ workspaceName, plan, checkout, portal, go = (url) =
         <dt>Storage</dt>
         <dd>
           {bytesText(usage.storageBytes)} of {bytesText(limits.storageBytes)}
+          {removed === null ? null : <p className="hint">{removed}</p>}
         </dd>
         <dt>Page history</dt>
         <dd>

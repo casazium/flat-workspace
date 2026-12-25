@@ -1,10 +1,11 @@
 import { isSafeUrl, MAX_LIST_START, schema } from "@workspace/editor";
 import { blockInlines, textOf } from "./ir.ts";
 import { LIMITS } from "./limits.ts";
+import { namesFile } from "./paths.ts";
 import { because, type Reason } from "./reasons.ts";
 import type { Reporter } from "./report.ts";
 import { clean, idOf } from "./text.ts";
-import type { Block, Inline, LinkRef, MarkName, ProseMirrorJson, TableCell } from "./types.ts";
+import type { Block, Inline, LinkNote, LinkRef, MarkName, ProseMirrorJson, TableCell } from "./types.ts";
 
 /**
  * The one place that turns reader output into a document (design section 7), so every schema restriction is
@@ -27,7 +28,7 @@ export type LinkTarget =
  */
 export type AgentBuild = { readonly newId: () => string; readonly keepImage: (url: string) => boolean };
 
-export type BuildContext = { pageId: string; resolve: (href: string) => LinkTarget; report: Reporter; agent?: AgentBuild };
+export type BuildContext = { pageId: string; resolve: (href: string) => LinkTarget; report: Reporter; agent?: AgentBuild; count?: (works: boolean) => void };
 
 type Mode = "flow" | "cell";
 type Pm = ProseMirrorJson;
@@ -80,7 +81,10 @@ type Group = { kind: "plain"; item: Inline } | { kind: "link"; link: LinkRef; it
 function grouped(inlines: readonly Inline[]): Group[] {
   const groups: Group[] = [];
   for (const item of inlines) {
-    if (item.k === "image") {
+    if (item.k === "bracket") {
+      // Settled before this (brackets.ts); its ordinary text otherwise.
+      groups.push(...grouped(item.ordinary));
+    } else if (item.k === "image") {
       groups.push({ kind: "image", item });
     } else if (item.link) {
       const last = groups.at(-1);
@@ -193,6 +197,17 @@ export class DocBuilder {
     return [{ type: "table", content }];
   }
 
+  private target(link: LinkRef): LinkTarget {
+    return link.target ?? this.ctx.resolve(link.href);
+  }
+
+  /** A link to a page works. One to an address in the import that isn't there doesn't; an address elsewhere isn't counted. */
+  private countLink(link: LinkRef, target: LinkTarget): void {
+    if (this.seenLinks.has(link)) return;
+    if (target.kind === "page") this.ctx.count?.(true);
+    else if (target.kind === "unresolved" && !/^(?:[a-z][a-z0-9+.-]*:|www\.|#|\/\/|$)/i.test(target.target) && !namesFile(target.target)) this.ctx.count?.(false);
+  }
+
   private noteLink(link: LinkRef, outcome: "exact" | "approximate", reason?: Reason, preserved?: string): void {
     if (this.seenLinks.has(link)) return;
     this.seenLinks.add(link);
@@ -204,7 +219,8 @@ export class DocBuilder {
     const solid = groups.filter((g) => !isBlank(g));
     const only = solid[0];
     if (solid.length !== 1 || only?.kind !== "link") return null;
-    const target = this.ctx.resolve(only.link.href);
+    const target = this.target(only.link);
+    if (target.kind === "page") this.countLink(only.link, target);
     const label = clean(textOf(only.items)).trim();
     if (target.kind === "card") {
       this.noteLink(only.link, "exact");
@@ -240,7 +256,8 @@ export class DocBuilder {
     return null;
   }
 
-  private linkExtras(link: LinkRef, fragment: string | null, items: readonly Inline[]): { reason?: Reason; preserved?: string } {
+  private linkExtras(link: LinkRef, fragment: string | null, items: readonly Inline[]): Partial<LinkNote> {
+    if (link.note) return link.note;
     if (fragment !== null) return { reason: because("link-fragment"), preserved: fragment };
     if (link.title) return { reason: because("link-title") };
     if (items.some((i) => i.k === "text" && i.marks.length > 0)) return { reason: because("link-label-formatting") };
@@ -292,10 +309,15 @@ export class DocBuilder {
   }
 
   private image(item: Extract<Inline, { k: "image" }>, mode: Mode, alone: boolean): { block?: Pm; text: string; href: string | null; after: string } {
-    const target = this.ctx.resolve(item.src);
+    const target = item.target ?? this.ctx.resolve(item.src);
     const alt = clean(item.alt);
     const extras = [item.title ? ` (${item.title})` : "", item.link ? ` (link: ${item.link.href})` : ""].join("");
-    if (item.link) this.noteLink(item.link, "approximate", because("image-link"));
+    if (item.link) {
+      const to = this.target(item.link);
+      if (to.kind === "page") this.ctx.count?.(false);
+      else this.countLink(item.link, to);
+      this.noteLink(item.link, "approximate", because("image-link"), item.link.href);
+    }
     // An image on the web is kept as a URL image, which loads from its host with no referrer (M4 PR 5); never mailto.
     const found = target.kind === "external" && /^https?:/i.test(target.href) ? target.href : null;
     // A model can't make a page load an address it chose (where page text could ride along): only one already shown.
@@ -305,8 +327,8 @@ export class DocBuilder {
       return { text: alt === "" ? found : alt, href: found, after: extras.trim() };
     }
     if ((target.kind === "attachment" || web !== null) && mode === "flow") {
-      const exact = alone && !item.title && !item.link;
-      this.ctx.report.add("image", exact ? "exact" : "approximate", exact ? {} : { reason: alone ? because("image-title") : because("image-moved") });
+      const exact = alone && !item.title && !item.link && !item.note;
+      this.ctx.report.add("image", exact ? "exact" : "approximate", exact ? {} : { reason: item.note?.reason ?? (alone ? because("image-title") : because("image-moved")) });
       const attrs = target.kind === "attachment" ? { attachmentId: target.id, alt } : { url: web, alt };
       return { block: { type: "image", attrs }, text: "", href: null, after: extras.trim() };
     }
@@ -322,7 +344,8 @@ export class DocBuilder {
 
   private inlineLink(group: Extract<Group, { kind: "link" }>, run: InlineRun): void {
     const { link, items } = group;
-    const target = this.ctx.resolve(link.href);
+    const target = this.target(link);
+    this.countLink(link, target);
     const label = clean(textOf(items));
     const writeLabel = (href: string | null) => {
       for (const item of items) {
@@ -358,7 +381,7 @@ export class DocBuilder {
         // A mention shows the page's title, so a link whose text is that title, to the whole page, loses nothing.
         const extra = this.linkExtras(link, target.fragment, items);
         if (!relabelled && label.trim() !== "" && !extra.reason) this.noteLink(link, "exact");
-        else this.noteLink(link, "approximate", extra.reason ?? because("link-became-mention"), target.fragment ?? undefined);
+        else this.noteLink(link, "approximate", extra.reason ?? because("link-became-mention"), extra.preserved);
         break;
       }
       case "attachment":
@@ -373,7 +396,7 @@ export class DocBuilder {
       case "unresolved":
         writeLabel(null);
         if (!this.ctx.agent || label.trim() === "") run.text(label.trim() === "" ? target.target : ` (${target.target})`, []);
-        this.noteLink(link, "approximate", because("link-unresolved"));
+        this.noteLink(link, "approximate", because("link-unresolved"), target.target);
         break;
     }
     if (title) run.text(title, []);

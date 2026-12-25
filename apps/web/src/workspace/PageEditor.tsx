@@ -153,6 +153,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
   const [uploadProblem, setUploadProblem] = useState<string | null>(null);
   const hasSource = attachments !== undefined;
   const canUpload = attachments?.upload !== undefined;
+  const hasState = attachments?.state !== undefined;
   const source = useMemo<AttachmentSource | undefined>(() => {
     if (!hasSource) return undefined;
     return {
@@ -165,12 +166,21 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
             },
           }
         : {}),
+      // Why a file can't be opened: without this a page never says so.
+      ...(hasState
+        ? {
+            state: (id: string) => {
+              const state = files.current?.state;
+              return state === undefined ? Promise.reject(new Error("nobody to ask")) : state(id);
+            },
+          }
+        : {}),
       onError: (message, file) => {
         setUploadProblem(`${file.name}: ${message}`);
         files.current?.onError?.(message, file);
       },
     };
-  }, [hasSource, canUpload]);
+  }, [hasSource, canUpload, hasState]);
 
   const dismissRecovered = () => {
     for (const name of recovered?.copies ?? []) {

@@ -325,6 +325,37 @@ describe("edge cases", () => {
     expect(left(gone.plan2)).toEqual(["Notes/people.csv: the row Grace is no longer in the export; it's kept"]);
   });
 
+  it("keeps the rows whose titles were imported with their double brackets, before those were read as names", async () => {
+    const files = { "Books.csv": "Title,Year\n[[Dune]],1965\n[[Shelf/Emma|Emma]],1815\n" };
+    const { plan2, earlier } = await twice(files, { "Books.csv": "Title,Year\n[[Shelf/Emma|Emma]],1816\n[[Dune]],1965\n" }, (e) => {
+      const [dune, emma] = e.rows["Books.csv"]!;
+      dune!.title = "[[Dune]]";
+      emma!.title = "[[Shelf/Emma|Emma]]";
+    });
+    const rows = earlier.rows["Books.csv"]!;
+    expect(plan2.counts.rows).toBe(0);
+    expect(plan2.batches.flatMap((b) => b.rowRecords).map((r) => r.pageId)).toEqual([rows[1]!.pageId, rows[0]!.pageId]);
+    expect(left(plan2)).toEqual([]);
+  });
+
+  it("keeps a choice column whose options were imported with their double brackets", async () => {
+    const files = { "People.csv": "Name,Team\nAda,[[Core]]\nBo,[[Core]]\nCy,[[Infra]]\nDi,[[Infra]]\n" };
+    const next = { "People.csv": "Name,Team\nAda,[[Infra]]\nBo,[[Core]]\nCy,[[Infra]]\nDi,[[Infra]]\nEd,[[Core]]\n" };
+    const ids: Record<string, string> = {};
+    const { plan2, earlier } = await twice(files, next, (e) => {
+      const property = Object.values(e.properties).find((p) => p.type === "select")!;
+      if (property.type !== "select") throw new Error("Team is a choice");
+      for (const option of property.options) {
+        ids[option.name] = option.id;
+        option.name = `[[${option.name}]]`;
+      }
+    });
+    const [ada] = earlier.rows["People.csv"]!;
+    const cells = cellOps(plan2).map((o) => [o.op, o.id === ada!.pageId, Object.values((o.data as { cells: object }).cells)]);
+    expect(cells).toEqual([["PATCH", true, [ids["Infra"]]], ["PUT", false, [ids["Core"]]]]);
+    expect(left(plan2)).toEqual([]);
+  });
+
   it("reports what's no longer in the export, but not what's in the trash", async () => {
     const { plan2 } = await twice(BASE, { "Welcome.md": "# Welcome", "Other.md": "# Other" }, (e) => {
       e.items["Notes/plan.md"] = { ...e.items["Notes/plan.md"]!, trashed: true };
