@@ -10,6 +10,8 @@ import terms from "./terms.md?raw";
 
 export const TERMS_PATH = "/terms";
 export const PRIVACY_PATH = "/privacy";
+/** The licenses of the work by others in the app, written by the build (src/notices; decision 0156). */
+export const LICENSES_PATH = "/licenses.txt";
 export const LEGAL_TEXT = { [TERMS_PATH]: terms, [PRIVACY_PATH]: privacy } as const;
 export type LegalPath = keyof typeof LEGAL_TEXT;
 
@@ -28,7 +30,7 @@ export function LegalPage({ path }: { path: LegalPath }) {
 export function LegalLinks() {
   return (
     <p className="hint legal-links">
-      <a href={TERMS_PATH}>Beta terms</a> · <a href={PRIVACY_PATH}>Privacy notice</a>
+      <a href={TERMS_PATH}>Beta terms</a> · <a href={PRIVACY_PATH}>Privacy notice</a> · <a href={LICENSES_PATH}>Open-source licenses</a>
     </p>
   );
 }

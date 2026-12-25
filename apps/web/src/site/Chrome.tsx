@@ -21,6 +21,8 @@ const FOOT = [
   ["/help", "Help"],
   ["/terms", "Terms"],
   ["/privacy", "Privacy"],
+  // Of the work by others in the site, written by the build (src/notices; decision 0156).
+  ["/licenses.txt", "Open-source licenses"],
 ] as const;
 
 /** `appUrl` null: the app isn't open to sign in to yet, so the site doesn't offer it. */

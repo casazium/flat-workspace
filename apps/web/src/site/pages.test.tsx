@@ -45,7 +45,7 @@ describe("positive", () => {
     show("/help");
     const hrefs = (name: string) => within(screen.getByRole(name)).getAllByRole("link").map((a) => a.getAttribute("href"));
     expect(hrefs("banner")).toEqual(["/", "/#try", "/pricing", "/security", "/help", `${APP}/`, "mailto:support@decklepad.com?subject=Request%20access"]);
-    expect(hrefs("contentinfo")).toEqual(["mailto:support@decklepad.com?subject=Request%20access", "https://casazium.com/", "/pricing", "/check/", "/security", "/help", "/terms", "/privacy"]);
+    expect(hrefs("contentinfo")).toEqual(["mailto:support@decklepad.com?subject=Request%20access", "https://casazium.com/", "/pricing", "/check/", "/security", "/help", "/terms", "/privacy", "/licenses.txt"]);
   });
 
   it("says on the calculator that the beta is free, as the home page and the terms do", () => {
@@ -66,7 +66,7 @@ describe("negative", () => {
   });
 
   it("links only to pages that are there, each page's own places, our addresses and the few sites it names", () => {
-    const known = new Set([...paths.filter((p) => p !== null), "/check/", "#main", "/#try"]);
+    const known = new Set([...paths.filter((p) => p !== null), "/check/", "/licenses.txt", "#main", "/#try"]);
     const outside = ["https://casazium.com/", "https://github.com/casazium/flat-workspace", `${APP}/`];
     for (const path of paths) {
       for (const a of show(path).querySelectorAll("a")) {

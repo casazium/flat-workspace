@@ -175,6 +175,9 @@ export function CheckPage({ services }: { services: CheckServices }) {
       <p className="note privacy">
         This page has no analytics and loads nothing from other sites. Its security policy blocks every request a script could make, so the check can't send your files anywhere, even by mistake.
       </p>
+      <p className="hint">
+        <a href="licenses.txt">Open-source licenses</a>
+      </p>
     </main>
   );
 }

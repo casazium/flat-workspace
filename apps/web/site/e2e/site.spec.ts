@@ -137,7 +137,7 @@ test.describe("positive: every page", () => {
       await page.getByRole("heading", { level: 1 }).waitFor();
       for (const href of await page.locator("a[href^='/']").evaluateAll((all) => all.map((a) => a.getAttribute("href")!))) found.add(href.split("#")[0]!);
     }
-    expect([...found].sort()).toEqual([...PAGES, "/check/"].sort());
+    expect([...found].sort()).toEqual([...PAGES, "/check/", "/licenses.txt"].sort());
     for (const path of found) expect(await answer(page, path), path).toEqual([200, ""]);
   });
 
@@ -212,5 +212,13 @@ test.describe("edge cases: addresses", () => {
     await page.goto("/security");
     await expect(page.getByRole("heading", { name: "Report a problem" })).toBeVisible();
     await context.close();
+  });
+
+  test("leads from its foot to the licenses of the work by others in it", async ({ page }) => {
+    await open(page);
+    await page.getByRole("contentinfo").getByRole("link", { name: "Open-source licenses" }).click();
+    await expect(page).toHaveURL(/\/licenses\.txt$/);
+    for (const words of ["Figtree (font)", "SIL OPEN FONT LICENSE", "react-dom"]) await expect(page.locator("body")).toContainText(words);
+    expect((await page.request.get("/licenses.txt")).headers()["content-type"]).toBe("text/plain; charset=utf-8");
   });
 });
