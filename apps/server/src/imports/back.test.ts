@@ -245,8 +245,10 @@ describe("positive", () => {
     const live = (await pagesOf(w.id)).filter((p) => p.trashed === null);
     expect(sorted(live.map((p) => p.title))).toEqual(ALL);
     expect(live.filter((p) => old.has(p.id))).toEqual([]);
+    expect((await pool.query("SELECT 1 FROM app.import_item WHERE workspace_id = $1 AND taken_back_at IS NOT NULL", [w.id])).rows).toEqual([]);
     // A third import changes the new table, not the one in the trash.
-    await imported(w.member, { ...V1, "Notes/people.csv": "Name,Age,Team\nAda,37,Core\nGrace,45,Infra\nLinus,50,Core\n" });
+    const third = await imported(w.member, { ...V1, "Notes/people.csv": "Name,Age,Team\nAda,37,Core\nGrace,45,Infra\nLinus,50,Core\n" });
+    expect((await loadJob(pool, third))!.result).toMatchObject({ updated: { pages: 0, rows: 1 }, unchanged: 6, left: [] });
     const ages = await pool.query<{ trashed: boolean; age: number }>(
       `SELECT p.trashed_at IS NOT NULL AS trashed, (SELECT (v.cells ->> d.id)::int FROM app.database_property d WHERE d.database_id = p.parent_id AND d.property ->> 'name' = 'Age') AS age
        FROM app.page p JOIN app.row_values v ON v.id = p.id WHERE p.workspace_id = $1 AND p.title = 'Ada' ORDER BY 1`,
@@ -310,6 +312,8 @@ async function share(w: W, pageId: string): Promise<void> {
   await op(w.member, "PUT", "page_share", `${guest}:${pageId}`, { user_id: guest, page_id: pageId, level: "view" });
 }
 
+const propertyId = (name: string) => `p_${`${name}${++count}`.padEnd(22, "0")}`;
+
 /** One thing changed here, then what stays and why; the rest goes. */
 type Case = [string, (w: W) => Promise<void>, Record<string, string>];
 const CHANGED: Case[] = [
@@ -332,6 +336,16 @@ const CHANGED: Case[] = [
     const db = (await page(w.id, "people")).id;
     const p = await property(db, "Age");
     await op(w.other, "PATCH", "database_property", p.id, { property: JSON.stringify({ ...p.property, name: "Years" }) });
+  }, { people: "table", Notes: "holds" }],
+  ["a formula", async (w) => {
+    const [db, id] = [(await page(w.id, "people")).id, propertyId("formula")];
+    await op(w.other, "PUT", "database_property", id, { database_id: db, position: "z", property: JSON.stringify({ id, name: "Next", version: 0, deletedAt: null, type: "formula" }) });
+    await op(w.other, "PUT", "formula_definition", id, { database_id: db, language_version: 1, source: "1", rev: 0 });
+  }, { people: "table", Notes: "holds" }],
+  ["a link from another table", async (w) => {
+    const [db, to, id] = [`p_projects_${wsN}`, (await page(w.id, "people")).id, propertyId("links")];
+    await op(w.other, "PUT", "page", db, { workspace_id: w.id, title: "Projects", sort_key: "z", kind: "database" });
+    await op(w.other, "PUT", "database_property", id, { database_id: db, position: "a", property: JSON.stringify({ id, name: "Who", version: 0, deletedAt: null, type: "relation", targetDatabaseId: to }) });
   }, { people: "table", Notes: "holds" }],
   ["a view", async (w) => {
     const v = (await pool.query<{ id: string; view: Data }>("SELECT id, view FROM app.database_view WHERE database_id = $1", [(await page(w.id, "people")).id])).rows[0]!;
@@ -475,6 +489,9 @@ describe("edge cases", () => {
     await restore(w.other, plan.id);
     // A row's page opened, with nothing written on it.
     await editBody(w.other, ada.id, null);
+    const link = `l_gone_${wsN}_0123456789`;
+    await op(w.member, "PUT", "page_link", link, { page_id: plan.id, token_hash: `a${wsN}`.padStart(64, "0") });
+    await op(w.member, "PATCH", "page_link", link, { revoked_at: new Date().toISOString() });
     await op(w.other, "PUT", "favorite", `${w.other.userId}:${plan.id}`, { page_id: plan.id, sort_key: "a" });
     expect(await look(w.member, id)).toMatchObject({ goes: { pages: 3, databases: 2, rows: 5 }, stayed: 0 });
   });
@@ -552,6 +569,15 @@ describe("edge cases", () => {
     const slow = before("SELECT p.id, p.workspace_id FROM app.page p WHERE p.id = ANY", () => op(w.other, "PUT", "page", `p_late_${wsN}`, { workspace_id: w.id, parent_id: plan, title: "Late", sort_key: "a" }));
     expect(await takeBack(slow, id, asker(w.member))).toMatchObject({ stayed: 2 });
     expect((await page(w.id, "Late")).trashed).toBeNull();
+  });
+
+  it("changes nothing when the person is removed from the workspace on the way", async () => {
+    const w = await workspace();
+    const id = await imported(w.member, V1);
+    const slow = before("INSERT INTO app.write_ledger", () => pool.query("UPDATE app.workspace_member SET removed_at = now() WHERE user_id = $1", [w.member.userId]));
+    await expect(takeBack(slow, id, asker(w.member))).rejects.toMatchObject({ status: expect.any(Number) });
+    expect(await titles(w.id, true)).toEqual([]);
+    expect((await loadJob(pool, id))!.takenBack).toBeNull();
   });
 
   it("gives up, with nothing changed, when the pages change every time it looks", async () => {

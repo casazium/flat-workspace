@@ -341,7 +341,7 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
   const makes = new Set(batch.ops.filter((o) => o.op === "PUT" && o.table === "page").map((o) => o.id));
   try {
     // Said before anything is changed, as a replaced body isn't undone with the batch: such an import can't be taken back.
-    if (batch.replaces.length > 0 || batch.items.some((i) => !makes.has(i.pageId))) await pool.query("UPDATE app.import_job SET changed_earlier = true WHERE id = $1", [job.id]);
+    if (batch.items.some((i) => !makes.has(i.pageId))) await pool.query("UPDATE app.import_job SET changed_earlier = true WHERE id = $1", [job.id]);
     // A re-imported page's files before its new body: readers see the body at once, and an import cancelled or stopped
     // after it must not leave a page naming files that were never recorded, with its old ones on no page. Files
     // recorded for a body that is then refused are on no page, and go as removed files do (decision 0151).

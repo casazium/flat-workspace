@@ -61,7 +61,7 @@ type Found = {
   /** Its body isn't byte for byte as written: opened since, edited or not. */
   body: "same" | "look";
   body_hash: string | null;
-  /** A row, or the table, is linked to from another table. */
+  /** Another table has a column of links to this one. */
   linked: boolean;
   /** Whose Private section it is in now. */
   owner: string | null;
@@ -81,8 +81,7 @@ async function find(db: pg.Pool | pg.ClientBase, jobId: string, stamp: Date | nu
        EXISTS (SELECT 1 FROM app.comment_thread c WHERE c.page_id = p.id) AS comments,
        CASE WHEN md5(b.snapshot) IS NOT DISTINCT FROM m.body_mark AND NOT EXISTS (SELECT 1 FROM page_bodies.page_update u WHERE u.page_id = p.id) THEN 'same' ELSE 'look' END AS body,
        m.body_hash,
-       EXISTS (SELECT 1 FROM app.relation_edge e WHERE e.to_row = p.id)
-         OR (p.kind = 'database' AND EXISTS (SELECT 1 FROM app.database_property d WHERE d.workspace_id = p.workspace_id AND d.database_id <> p.id AND d.property ->> 'type' = 'relation' AND d.property ->> 'targetDatabaseId' = p.id AND d.property ->> 'deletedAt' IS NULL)) AS linked, p.owner_id AS owner
+       p.kind = 'database' AND EXISTS (SELECT 1 FROM app.database_property d WHERE d.workspace_id = p.workspace_id AND d.database_id <> p.id AND d.property ->> 'type' = 'relation' AND d.property ->> 'targetDatabaseId' = p.id AND d.property ->> 'deletedAt' IS NULL) AS linked, p.owner_id AS owner
      FROM app.import_made m LEFT JOIN app.page p ON p.id = m.page_id LEFT JOIN page_bodies.page_body b ON b.page_id = p.id WHERE m.job_id = $1
      UNION ALL
      SELECT p.id, p.kind, p.parent_id, '', false, p.trashed_at IS NOT NULL AND p.trashed_at IS DISTINCT FROM $2, false, false, false, false, 'same', NULL, false, NULL
@@ -213,7 +212,7 @@ export async function lookBack(pool: pg.Pool, job: Job, asker: Asker): Promise<L
   return { goes: countsOf(d.goes), stayed: stay.length, stays: stays.slice(0, MAX_NAMED), trashed: [...d.found.values()].filter((f) => f.made && f.trashed && f.kind !== "row").length };
 }
 
-/** Something it would take was changed between deciding and doing: nothing is done, and it is decided again. */
+/** Something it would take was changed between deciding and doing, or it was just taken back: nothing is done, and it is looked at again. */
 class ChangedMeanwhile extends Error {
   override name = "ChangedMeanwhile";
 }
@@ -250,10 +249,6 @@ export async function takeBack(pool: pg.Pool, jobId: string, asker: Asker, now: 
         within: async (db, results) => {
           const held = await loadJob(db, jobId, true);
           if (held === null) throw new ImportError(404, "import not found");
-          if (held.takenBack !== null) {
-            done = held.takenBack;
-            throw new ChangedMeanwhile();
-          }
           const refused = results.filter((r) => r.status !== "applied");
           if (refused.some((r) => r.status === "rejected:too_large")) throw new ImportError(409, "Too many of these pages are shared with guests to go to the trash at once. Move them there yourself, a few at a time.");
           if (refused.some((r) => r.status === "rejected:forbidden")) throw new ImportError(403, "You can't move some of these pages to the trash.");
@@ -281,7 +276,6 @@ export async function takeBack(pool: pg.Pool, jobId: string, asker: Asker, now: 
       return done!;
     } catch (error) {
       if (!(error instanceof ChangedMeanwhile)) throw error;
-      if (done !== null) return done;
       if (tried === TRIES) throw new ImportError(409, "Someone is changing these pages now, so nothing was taken back. Try again in a moment.");
     }
   }
