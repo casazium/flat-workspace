@@ -1,6 +1,6 @@
 # Plan: a guided import for a team that is moving
 
-Status: **draft, for the product owner to review** (questions at the end). An independent reviewer read the first draft, and it changed ("The review").
+Status: **approved 2026-12-24 with the recommended answers** (questions at the end). An independent reviewer read the first draft, and it changed ("The review").
 
 ## Goal
 
@@ -179,6 +179,8 @@ An independent reviewer read the first draft on 2026-12-24 and tried its claims 
 - linking tables, and a note in the inbox, turned out to be larger than they looked and were taken out.
 
 ## Questions
+
+Answered 2026-12-24: the product owner took every recommendation.
 
 | # | Question | Recommendation |
 | --- | --- | --- |
