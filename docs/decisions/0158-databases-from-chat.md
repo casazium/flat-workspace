@@ -29,7 +29,7 @@ Chat could make pages and rows, but not a database. Asked for one, it wrote a ta
 
 - **The first column names the rows**, unless it isn't text (an ID, a date) or is a stage such as Status. Then the first column of text does. A first column of names that repeat stays the title.
 - **Status, Stage, Priority, Type and Category become selects** with up to seven different values, even if none repeats. The importer waits for a repeat, which a short example table may not have.
-- **Versions and codes stay text**, by the column's name (Version, ID, Zip, Phone, SKU). As numbers, 1.10 would become 1.1 and 90210 would show as 90,210. An import asks about these; here nobody is asked.
+- **Versions and codes stay text**, by the column's name (Version, ID, Zip, Phone, SKU), or when one column has both 1.9 and 1.10. As numbers, 1.10 would become 1.1 and 90210 would show as 90,210. An import asks about these; here nobody is asked.
 - **`45%` is stored as 0.45**, which the app shows as 45%.
 - **A table of one column is asked about once.** Often its commas were lost; sent again, it is accepted. A single heading that contains semicolons, tabs or bars is always sent back.
 - **After "Ask for it as a change" brings no change**, the button isn't offered again. The panel says what chat can change.
@@ -39,6 +39,20 @@ Chat could make pages and rows, but not a database. Asked for one, it wrote a ta
 - **An empty database, then rows one card at a time.** A hundred cards to press.
 - **Making up rows on the server.** They would look like the person's data and be ours.
 - **Changing a database's columns from chat.** A separate step, with its own risks to what is already there.
+
+## With real models
+
+| | Before | After |
+| --- | --- | --- |
+| `gpt-oss:20b`, 47 everyday requests, one run | 37 | 39 |
+| `gpt-oss:20b`, 5 table requests, one run | – | 5 |
+| `llama3.1:8b`, 34 everyday requests, first runs (about four each) | 52% | 47% |
+| `llama3.1:8b`, the same 34, three more runs each, taken in turn | 45 of 102 | 46 of 102 |
+| `llama3.1:8b`, 5 table requests, two runs | – | 3 of 10 |
+
+The plan's limit was a drop greater than the difference between two runs of the old version, which was 2 of the 34. The first runs came near it (1.5), so both versions were run again, and the drop didn't show. Over all the runs it is 0.8 of 34, no more than chance gives; a small real one can't be ruled out.
+
+**A small model still makes tables badly.** It writes "…" for rows, or the wrong number of them, and never made the 100 that were asked for. What it leaves out is refused or said on the card. A bigger model is the answer to that, not more wording.
 
 ## Going back a release
 
