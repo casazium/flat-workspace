@@ -600,6 +600,21 @@ describe("edge cases, asking again (decision 0151)", () => {
     }
   });
 
+  it("leaves no listener behind, however often it asks and whatever it shows next", async () => {
+    let listening = 0;
+    for (const on of [window, document] as EventTarget[]) {
+      const [add, remove] = [on.addEventListener.bind(on), on.removeEventListener.bind(on)];
+      const held = new Set<unknown>();
+      vi.spyOn(on, "addEventListener").mockImplementation((type, fn, o) => (held.has(fn) || (held.add(fn), listening++), add(type, fn, o)));
+      vi.spyOn(on, "removeEventListener").mockImplementation((type, fn, o) => (held.delete(fn) && listening--, remove(type, fn, o)));
+    }
+    const v = alone("file", GONE);
+    await v.wait(3_600_000);
+    expect(listening).toBe(2);
+    v.view.destroy!();
+    expect(listening).toBe(0);
+  });
+
   it("starts afresh when the block shows another attachment, and forgets the first", async () => {
     for (const kind of ["file", "image"] as const) {
       const v = alone(kind, GONE);

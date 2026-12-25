@@ -115,6 +115,10 @@ export async function cleanRemovedFiles(options: CleanOptions): Promise<Cleaned>
   const { pool, now = () => new Date(), log = () => {}, stopped = () => false } = options;
   const total: Cleaned = { workspaces: 0, deleted: 0, bytes: 0, failed: 0, restarted: 0 };
   const holder = await pool.connect();
+  // The lock goes with its connection, and another server may then take it: nothing more is done here.
+  let lost = false;
+  holder.on("error", () => (lost = true));
+  const mine: CleanOptions = { ...options, stopped: () => lost || stopped() };
   try {
     const { rows } = await holder.query<{ held: boolean }>("SELECT pg_try_advisory_lock(hashtext('app.removed_files')) AS held");
     if (!rows[0]!.held) return total;
@@ -128,12 +132,12 @@ export async function cleanRemovedFiles(options: CleanOptions): Promise<Cleaned>
         [new Date(now().getTime() - COUNT_EVERY_MS), now()],
       );
       for (const { id } of due.rows) {
-        if (stopped()) break;
+        if (mine.stopped!()) break;
         // Added to as each batch is committed, so whatever stops the rest, what went is known.
         const gone = { deleted: 0, bytes: 0 };
         let stop = false;
         try {
-          if (await cleanWorkspace(options, id, gone)) total.restarted++;
+          if (await cleanWorkspace(mine, id, gone)) total.restarted++;
           total.workspaces++;
         } catch (error) {
           if (error instanceof Stopped) stop = true;
@@ -148,10 +152,12 @@ export async function cleanRemovedFiles(options: CleanOptions): Promise<Cleaned>
         if (stop) break;
       }
     } finally {
-      await holder.query("SELECT pg_advisory_unlock(hashtext('app.removed_files'))");
+      if (!lost) await holder.query("SELECT pg_advisory_unlock(hashtext('app.removed_files'))").catch(() => (lost = true));
+      if (lost) log("checking for removed files stopped: its database connection was lost");
     }
   } finally {
-    holder.release();
+    // One that may still hold the lock isn't given back to the pool.
+    holder.release(lost);
   }
   return total;
 }
@@ -233,8 +239,11 @@ async function checkWorkspace({ pool, now = () => new Date(), stopped = () => fa
 /** Adds a day to each file no page named and starts the rest from 0, in one transaction with when it was done. Says whether the counts go on, start for the first time, or start again after a gap. */
 async function countDay(pool: pg.Pool, workspaceId: string, files: readonly string[], named: readonly string[], now: Date): Promise<"on" | "first" | "again"> {
   return inTransaction(pool, async (db) => {
+    // One at a time, and never twice in a day, even by two servers: the lock above is lost with its connection.
+    await db.query("SELECT pg_advisory_xact_lock(hashtext('app.file_check:' || $1))", [workspaceId]);
     const last = await db.query<{ checked_at: Date }>("SELECT checked_at FROM app.file_check WHERE workspace_id = $1", [workspaceId]);
     const before = last.rows[0]?.checked_at;
+    if (before !== undefined && before <= now && now.getTime() - before.getTime() < COUNT_EVERY_MS) throw new Stopped();
     const restart = before === undefined || now.getTime() - before.getTime() > RESTART_AFTER_MS || before > now;
     // Only rows that change, in one order, and none something else holds (a page being deleted with its files), so
     // this never waits for a deletion that waits for it. A day not added is only a day longer.

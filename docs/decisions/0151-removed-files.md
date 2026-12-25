@@ -37,6 +37,7 @@ A file belonged to the page it was uploaded to, and went only with that page. Ta
 - **The operator is told when checks stop working.** Nobody reads the log, and in the first month a check that works and one that doesn't look the same. When a workspace's check hasn't got to its end for two days, `BACKUP_ALERT_EMAIL` gets an email, once a day while that lasts. The log has a line for each hour in which any workspace was checked, and one for each workspace files were deleted in, also when a check then fails or the server stops.
 - **`admin unused-files` says first how the checks are going,** and the operator's health check says whether this is on, since it is easily left off after a restore.
 - **A server that never stays up for an hour never checks.** The first look is an hour after the start, so that a restored database can be looked at first. Such a server emails the operator as it starts, for workspaces checked before.
+- **A lost database connection no longer ends the server.** The check holds a connection for its lock while it reads, and Node ends a process for a connection's error that nobody listens to. Every service's pool listens now. The check stops when its lock is lost, and a day can't be counted twice.
 - **The tests that matter use the parts together:** the page editor with the server's answers, imports cancelled at each step, and a browser on the whole stack. The first tests tried each part alone, and all passed while no page showed the words at all.
 
 ## Consequences
@@ -46,6 +47,7 @@ A file belonged to the page it was uploaded to, and went only with that page. Ta
 - **A change not yet stored** in the moment before a deletion isn't seen. Preventing that would mean a lock on every save.
 - **Pages in the trash keep their files,** for good until there is a way to delete them. That is the next plan.
 - **A picture copied to another page still belongs to the first** (0060), and goes if that page is deleted for good.
+- **A page in another workspace doesn't keep a file.** Someone in both workspaces may see it there if a page is copied across, until it goes from the workspace it was added in.
 - **Exports hold removed files** until they are deleted.
 
 ## Measured
@@ -59,4 +61,4 @@ On a laptop, a made-up workspace of 5,000 pages (73 MB) with 2,000 files, 1,000 
 | Holding the lock uploads take, with nothing saved meanwhile | under 0.1 s |
 | The same, with 300 pages saved during the check and 500 files due | 1.7 s in one go, so it takes 200 at a time |
 
-The server's other work never waited more than 9 ms for it. A file already known to be in a version is not looked for again while that version lasts, so the long reading happens only on days when something may go.
+The server's other work never waited more than 9 ms for it there. One page of 32 MB, the most a page can hold, kept it waiting 0.6 s. A file already known to be in a version is not looked for again while that version lasts, so the long reading happens only on days when something may go.

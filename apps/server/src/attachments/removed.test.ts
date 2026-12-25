@@ -1,4 +1,4 @@
-import { migrate } from "@workspace/db";
+import { migrate, newPool } from "@workspace/db";
 import { growTo, STOPS } from "@workspace/db/older-database";
 import { testDatabase } from "@workspace/db/testing";
 import { decodeDoc, encodeDoc, jsonToYDoc, replaceBody, yDocToDoc } from "@workspace/editor";
@@ -932,6 +932,46 @@ describe("edge cases, rows held and work cut short (decision 0151)", () => {
     await pool.query("UPDATE app.file_check SET checked_at = $1", [at(30)]);
     expect(await check(0)).toMatchObject({ workspaces: 1, deleted: 0, restarted: 1 });
     expect(await count(id)).toBe(0);
+  });
+
+  it("stops, and leaves the server running, when the connection holding its lock is lost", async () => {
+    const { page, id } = await pageWithFile();
+    await removeWithoutTrace(page);
+    await counted(id, CHECKS_TO_DELETE);
+    const said: string[] = [];
+    const own = newPool(db.url, 3);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const lose = async (step: string) => {
+        if (step !== "read") return;
+        const { rowCount } = await pool.query(
+          "SELECT pg_terminate_backend(l.pid) FROM pg_locks l WHERE l.locktype = 'advisory' AND l.granted AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND l.pid <> pg_backend_pid()",
+        );
+        expect(rowCount).toBeGreaterThan(0);
+        await new Promise((r) => setTimeout(r, 100));
+      };
+      expect(await check(0, { pool: own, log: (m) => said.push(m), between: lose })).toMatchObject({ workspaces: 0, deleted: 0, failed: 0 });
+      expect(said).toEqual(["checking for removed files stopped: its database connection was lost"]);
+      expect(await count(id)).toBe(CHECKS_TO_DELETE);
+      // The same pool goes on, and so does the next check.
+      expect((await check(0, { pool: own })).deleted).toBe(1);
+    } finally {
+      quiet.mockRestore();
+      await own.end();
+    }
+  });
+
+  it("counts a day once when another server counts it during the reading", async () => {
+    const { page, id } = await pageWithFile();
+    await removeWithoutTrace(page);
+    await counted(id, 5);
+    const other = async (step: string) => {
+      if (step !== "read") return;
+      await pool.query("UPDATE app.attachment SET unused_days = 6 WHERE id = $1", [id]);
+      await pool.query("UPDATE app.file_check SET checked_at = $1", [at(0)]);
+    };
+    expect(await check(0, { between: other })).toMatchObject({ workspaces: 0, deleted: 0, failed: 0 });
+    expect(await count(id)).toBe(6);
   });
 });
 

@@ -11,7 +11,19 @@ import pg from "pg";
 /** The local development database (the Postgres container in spikes/row-sync/docker-compose.yml). */
 export const DEFAULT_DATABASE_URL = "postgres://spike:spike-local-only@127.0.0.1:54329/app";
 export const databaseUrl = (env: NodeJS.ProcessEnv = process.env): string => env["DATABASE_URL"] ?? DEFAULT_DATABASE_URL;
-export const newPool = (url = databaseUrl(), max = 8): pg.Pool => new pg.Pool({ connectionString: url, max });
+/**
+ * Connections to Postgres. One that is lost while nothing is asked of it, idle in the pool or held for a lock, only
+ * emits an error, and Node ends the process for an error nobody listens to: a restart of Postgres would take the whole
+ * service with it. The pool replaces such a connection, and a query on one still fails as any other does.
+ */
+export function newPool(url = databaseUrl(), max = 8): pg.Pool {
+  const pool = new pg.Pool({ connectionString: url, max });
+  const lost = (error: Error) => console.error(`database: a connection was lost: ${error.message}`);
+  // The pool listens to its idle connections and passes on what they emit; one in use has only this.
+  pool.on("error", lost);
+  pool.on("connect", (client) => void client.on("error", () => {}));
+  return pool;
+}
 
 export const MIGRATIONS_DIR = new URL("../migrations/", import.meta.url);
 const NAME = /^(\d{4})_[a-z0-9_]+\.sql$/;
