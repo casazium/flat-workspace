@@ -836,6 +836,17 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
 .chat-you { justify-self: end; max-width: 90%; background: var(--hover); border-radius: 8px; padding: 6px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .chat-answer { display: grid; gap: 6px; }
 .chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+/* An answer on its way: what chat does, and for how long. */
+.chat-working { display: grid; gap: 2px; }
+.chat-working > p:first-child { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }
+.working-time { flex: none; white-space: nowrap; color: var(--muted); font-variant-numeric: tabular-nums; }
+.working-dots { display: inline-flex; flex: none; gap: 3px; }
+.working-dots > span { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); animation: working 1.2s ease-in-out infinite; }
+.working-dots > span:nth-child(2) { animation-delay: 0.2s; }
+.working-dots > span:nth-child(3) { animation-delay: 0.4s; }
+.drawer-button .working-dots { margin-left: 8px; vertical-align: middle; }
+@keyframes working { 0%, 60%, 100% { opacity: 0.3; } 30% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .working-dots > span { animation: none; } }
 /* Beside words that may claim a change: as dark as they are, and set apart. */
 .chat-nothing { padding-left: 8px; border-left: 2px solid var(--accent); font-size: 14px; }
 .chat-nothing button.link { color: var(--accent); }

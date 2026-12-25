@@ -31,7 +31,7 @@ afterEach(() => {
 const as = (role: Account["workspaces"][number]["role"]): Account => ({ ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role }] });
 const ON: AiStatus = { available: true, reason: null, where: "Answers by Claude, through Studio's managed AI", privateAsked: false, privateAllowed: false, mcpEnabled: false };
 
-async function setup(account: Account, path: string, status: AiStatus = ON) {
+async function setup(account: Account, path: string, status: AiStatus = ON, answered: () => Promise<void> = async () => {}) {
   const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })], account);
   let statusGiven = 0;
   api.aiStatus = async () => {
@@ -43,6 +43,7 @@ async function setup(account: Account, path: string, status: AiStatus = ON) {
     asked.push(request);
     onLine({ type: "cite", pageId: "p_a", title: "Alpha" });
     onLine({ type: "text", text: "Alpha is the plan." });
+    await answered();
     onLine({ type: "done", stop: "end" });
   };
   const connector = fakeConnector();
@@ -129,5 +130,53 @@ describe("edge cases", () => {
     fireEvent.click(within(sheet).getByRole("button", { name: "Close chat" }));
     expect(document.querySelector("main")!.hasAttribute("inert")).toBe(false);
     await waitFor(() => expect((document.activeElement as HTMLElement).classList.contains("drawer-button")).toBe(true));
+  });
+});
+
+/** With the panel closed, what opens it shows that an answer is being written (decision 0148). */
+describe("chat working while it is closed", () => {
+  async function asking() {
+    let finish: () => void = () => {};
+    await setup(as("member"), "/p/p_a", ON, () => new Promise<void>((resolve) => (finish = resolve)));
+    await waitFor(() => expect(sidebar().querySelector(".chat-button")).not.toBeNull());
+    fireEvent.click(sidebar().querySelector(".chat-button")!);
+    const panel = () => document.querySelector(".chat-panel") as HTMLElement;
+    fireEvent.change(within(panel()).getByLabelText("Message"), { target: { value: "Hi" } });
+    fireEvent.click(within(panel()).getByRole("button", { name: "Send" }));
+    return { finish: async () => act(async () => finish()), close: () => fireEvent.click(within(panel()).getByRole("button", { name: "Close chat" })) };
+  }
+  const button = () => sidebar().querySelector(".chat-button")!;
+
+  it("positive: shows on the Chat button until the answer is finished", async () => {
+    const t = await asking();
+    t.close();
+    expect(button().querySelector(".working-dots")).not.toBeNull();
+    expect(button().textContent).toBe("Chat (working on an answer)");
+    await t.finish();
+    expect(button().querySelector(".working-dots")).toBeNull();
+    expect(button().textContent).toBe("Chat");
+  });
+
+  it("negative: not while the panel is open, which shows it itself, nor when it is opened again", async () => {
+    const t = await asking();
+    expect(button().querySelector(".working-dots")).toBeNull();
+    t.close();
+    fireEvent.click(button());
+    expect(button().querySelector(".working-dots")).toBeNull();
+    expect(document.querySelector(".chat-panel .chat-working")).not.toBeNull();
+    await t.finish();
+  });
+
+  it("edge case: on a phone, shows on the button to the page list, which the Chat button is behind", async () => {
+    narrow = true;
+    const t = await asking();
+    const pages = () => document.querySelector(".drawer-button")!;
+    expect(pages().querySelector(".working-dots")).toBeNull();
+    t.close();
+    expect(pages().querySelector(".working-dots")).not.toBeNull();
+    expect(pages().getAttribute("aria-label")).toBe("Pages, chat is working on an answer");
+    await t.finish();
+    expect(pages().querySelector(".working-dots")).toBeNull();
+    expect(pages().getAttribute("aria-label")).toBe("Pages");
   });
 });

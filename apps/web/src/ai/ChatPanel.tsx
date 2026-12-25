@@ -3,6 +3,7 @@ import { MAX_MESSAGE } from "@workspace/ai/prompts";
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useOnline } from "../workspace/online.ts";
 import { answerText } from "./answer.tsx";
+import { Working } from "./Working.tsx";
 import type { AiStatus, ApplyRequest, ChatLine, ChatMessage, ChatProposal, ChatRequest } from "../workspace/api.ts";
 
 /**
@@ -37,6 +38,8 @@ export type ChatPanelProps = {
   onClose: () => void;
   /** Asks the server about AI again: an answer was refused because AI was turned off or its key stopped working. */
   onStale?: () => void;
+  /** Whether an answer is being written, as it starts and ends, for a sign of it while the panel is closed. */
+  onWorking?: (working: boolean) => void;
 };
 
 /** The earlier conversation the server takes: at most this many messages and characters, the latest kept. */
@@ -47,13 +50,19 @@ const MAX_SENT_ANSWER = MAX_MESSAGE * 2;
 
 /** Refusals that mean what the app was told about AI here is out of date. */
 const STALE = new Set(["off", "plan", "not-set-up", "key-broken", "key", "private"]);
+/**
+ * What a tool did. Said as done: reading takes a moment, and what the person waits for after it is the model, for up to
+ * a minute.
+ */
 const STEP: Record<string, string> = {
-  search: "Searching the workspace",
-  list_pages: "Looking through pages",
-  get_page: "Reading a page",
-  get_database: "Reading a database",
-  get_rows: "Reading rows",
+  search: "Searched the workspace. Thinking",
+  list_pages: "Looked through the pages. Thinking",
+  get_page: "Read a page. Thinking",
+  get_database: "Read a database. Thinking",
+  get_rows: "Read rows. Thinking",
 };
+/** Between a card and the words that go with it, which can take as long as the card did. */
+const AFTER_CARD = "Finishing the answer";
 const UNAVAILABLE: Record<string, string> = {
   guest: "Guests can't use AI in this workspace.",
   off: "AI is off in this workspace.",
@@ -229,7 +238,7 @@ export function elsewhere(p: ChatProposal, asked: Pick<Asked, "pageId" | "text">
 /** Where an applied proposal's change can be seen. */
 const madeAt = (p: ChatProposal, result: Record<string, string>): string | null => result["pageId"] ?? result["rowId"] ?? ("page" in p.preview ? p.preview.page.id : null);
 
-export function ChatPanel({ hidden = false, status, online: given, pageId, privatePage, narrow, ask, apply, allowPrivate, pageHref, onOpenPage, titleOf, onClose, onStale }: ChatPanelProps) {
+export function ChatPanel({ hidden = false, status, online: given, pageId, privatePage, narrow, ask, apply, allowPrivate, pageHref, onOpenPage, titleOf, onClose, onStale, onWorking }: ChatPanelProps) {
   const browserOnline = useOnline();
   const online = given ?? browserOnline;
   const [chatId, setChatId] = useState(() => newId("chat"));
@@ -243,15 +252,26 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   const log = useRef<HTMLDivElement>(null);
   /** Whether the log follows the answer: it does until the person scrolls up to read, and again once back at the end. */
   const following = useRef(true);
-  // Braces: an effect's value is its cleanup, and newer browsers' scrollIntoView returns a promise.
+  /** Keeps the end of the conversation in sight, unless the person scrolled away from it. */
+  const follow = () => {
+    const el = log.current;
+    if (el !== null && following.current) el.scrollTop = el.scrollHeight;
+  };
   useEffect(() => {
     if (!hidden) input.current?.focus();
   }, [hidden]);
   useEffect(() => () => controller.current?.abort(), []);
+  // Opened again too: out of sight it has no height to scroll.
+  useEffect(follow, [entries, hidden]);
+
+  /** The latest `onWorking`, so that a new function from the owner isn't a change to tell of. */
+  const tell = useRef(onWorking);
+  tell.current = onWorking;
   useEffect(() => {
-    const el = log.current;
-    if (el !== null && following.current) el.scrollTop = el.scrollHeight;
-  }, [entries]);
+    if (!busy) return;
+    tell.current?.(true);
+    return () => tell.current?.(false);
+  }, [busy]);
 
   const available = status?.available === true && online;
   /** A Private page goes with the question only where the person allowed it, or the workspace's own AI isn't used. */
@@ -310,9 +330,13 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
         } else if (line.type === "step") {
           update((a) => ({ ...a, step: STEP[line.tool] ?? "Preparing a change" }));
         } else if (line.type === "cite") {
-          update((a) => (a.cites.some((c) => c.pageId === line.pageId) ? a : { ...a, cites: [...a.cites, { pageId: line.pageId, title: line.title }] }));
+          update((a) => ({
+            ...a,
+            step: `Read “${line.title.trim() || "Untitled"}”. Thinking`,
+            cites: a.cites.some((c) => c.pageId === line.pageId) ? a.cites : [...a.cites, { pageId: line.pageId, title: line.title }],
+          }));
         } else if (line.type === "proposal") {
-          update((a) => ({ ...a, proposals: withProposal(a.proposals, line.proposal, line.replaces) }));
+          update((a) => ({ ...a, step: AFTER_CARD, proposals: withProposal(a.proposals, line.proposal, line.replaces) }));
         } else if (line.type === "private") {
           update((a) => ({ ...a, privateOff: true }));
         } else if (line.type === "error") {
@@ -417,7 +441,6 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
           ) : (
             <div key={i} className="chat-answer" aria-busy={!entry.done}>
               {entry.text === "" ? null : <p className="chat-text">{answerText(entry.text, { titleOf: (id) => titleOf?.(id) ?? titles.get(id), pageHref, open: onOpenPage, hasCard: (id) => entry.proposals.some((p) => p.proposal.id === id), writing: !entry.done })}</p>}
-              {entry.step === null ? null : <p className="hint chat-step">{entry.step}…</p>}
               {entry.cites.length === 0 ? null : (
                 <p className="chat-cites">
                   Read:{" "}
@@ -464,6 +487,8 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
             </div>
           ),
         )}
+        {/* Outside the answer, which is marked busy: a screen reader may say nothing of what is in there until it's done. */}
+        {busy && latest?.role === "assistant" ? <Working doing={latest.step ?? (latest.text === "" ? "Thinking" : "Working")} onGrow={follow} /> : null}
       </div>
       {notice}
       {(consentNeeded || refusedPrivate) && available ? (
