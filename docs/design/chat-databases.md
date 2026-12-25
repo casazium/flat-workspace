@@ -1,6 +1,6 @@
 # Plan: chat can make a database
 
-Status: **waiting for approval** (questions at the end). An independent reviewer read the first draft against the code, and it changed ("The review").
+Status: **approved 2026-12-25** with the recommended answers (at the end). An independent reviewer read the first draft against the code, and it changed ("The review").
 
 ## Goal
 
@@ -157,11 +157,11 @@ Each with positive, negative and edge cases, and checked by breaking the code to
 - Making a database from a table already on a page, or from a file dropped on chat.
 - Views other than a table.
 
-## Questions
+## Questions, answered 2026-12-25
 
-1. **How many rows at most?** Recommended: **200**. The request that started this wanted 100, and a model asked for 100 can write 103. Much more doesn't fit in one reply. Imports already write 250 at a time.
-2. **Connected AI tools in the same pull request?** Recommended: **yes**. The work is the same function with another door, and the homepage now invites people to bring their own AI.
-3. **Say so when the count isn't what was asked for?** Recommended: **yes**, on the card. Small models do this often, and it's easy to miss.
+1. **How many rows at most?** **200**. The request that started this wanted 100, and a model asked for 100 can write 103. Much more doesn't fit in one reply. Imports already write 250 at a time.
+2. **Connected AI tools in the same pull request?** **Yes**. The work is the same function with another door, and the homepage now invites people to bring their own AI.
+3. **Say so when the count isn't what was asked for?** **Yes**, on the card. Small models do this often, and it's easy to miss.
 
 ## The review
 
