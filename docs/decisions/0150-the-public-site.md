@@ -35,9 +35,19 @@ The home page linked to the app for its prices, import check, terms and privacy 
 
 **The browser tests run against Caddy with these settings,** not Vite's preview, so the redirects, the policy and the 404 tested are the ones deployed. They need Docker, which CI's other browser tests need too. The import check's own tests run against the site's copy as well.
 
+## Launch
+
+**Up at `decklepad.com` since 2026-12-24.** The owner settled what was open that day:
+
+- **The name goes public before a trademark check.** The search is still to be done ([tasks](../tasks.md)). If the name has to change, so does this address.
+- **The prices shown** are $39, $99 and $249, as planned for after the free beta.
+- **It runs on staging's server,** as a Coolify resource of its own. It has no "Sign in" until production is up.
+
+The browser tests were then run against the live site: 127 passed, and 5 were skipped. Four of those need a name only the local copy has; the redirect from `www` was checked by hand instead. The fifth, the import check offline, is skipped in WebKit and passed in Chromium.
+
 ## Not yet
 
-- **It isn't up.** The name, the prices and the server are the owner's to settle ([deploy/site](../../deploy/site/README.md), "Before it goes up").
+- **"Sign in"** waits for `app.decklepad.com`: then set `APP_URL` and redeploy.
 - **The import check keeps the app's look.** Its page is plain beside the others.
 
 ## Consequences

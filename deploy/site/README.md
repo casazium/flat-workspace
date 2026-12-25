@@ -6,7 +6,7 @@ Here `example.com` stands for the site's address.
 
 ## Before it goes up
 
-- **The name is settled:** the site is what makes it public ([the plan](../../docs/design/production-and-site.md), question 3).
+- **The name is settled:** the site is what makes it public. For `decklepad.com` it was, on 2026-12-24 ([0150](../../docs/decisions/0150-the-public-site.md), "Launch").
 - **The prices on `/pricing` are ones you'd stand behind.** The page says they're planned for after the beta. They come from `packages/schema/src/plans.ts`.
 - **The pictures on the home page still look like the app.**
 
@@ -32,7 +32,7 @@ Here `example.com` stands for the site's address.
 1. Open the site on a computer and a phone. Follow each link in the footer.
 2. Open `www.example.com/help`: it should end up at `example.com/help`.
 3. Open `example.com/nothing-here`: it should say **There's no page here**.
-4. Run the import check's browser tests against it. They upload nothing: `CHECK_URL=https://example.com pnpm --filter @workspace/web e2e:check`.
+4. Run the site's browser tests against it, the import check's included. They upload nothing, and take about a minute: `SITE_URL=https://example.com pnpm --filter @workspace/web e2e:site`.
 
 ## Send the old addresses on
 
