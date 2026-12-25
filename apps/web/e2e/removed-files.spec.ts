@@ -102,12 +102,13 @@ test.describe("positive", () => {
     check();
     await expect.poll(() => filesOf(workspaceId)).toEqual([]);
     await page.keyboard.press("ControlOrMeta+z");
-    await bothGone(page);
-    await page.screenshot({ path: info.outputPath("gone.png") });
-    // Still said when the page is opened afresh.
+    // The image may still be drawn from the browser's own memory until the page is loaded again.
+    await expect(fileBlock(page)).toContainText(GONE, { timeout: 30_000 });
+    await expect(image(page)).toHaveCount(1);
     await saved(page);
     await page.reload();
     await bothGone(page);
+    await page.screenshot({ path: info.outputPath("gone.png") });
   });
 
   test("a page someone has open shows the new files of a re-import, and never says they aren't available", async ({ browser }) => {
@@ -174,7 +175,7 @@ test.describe("edge cases", () => {
 
 /** Another invite to a workspace that is there. */
 function inviteTo(workspaceId: string): string {
-  const out = execFileSync("node", ["src/admin/bin.ts", "invite", workspaceId, "--role", "owner"], {
+  const out = execFileSync("node", ["src/admin/bin.ts", "invite", workspaceId, "Files", "Room", "--role", "owner"], {
     cwd: new URL("../../server", import.meta.url).pathname,
     env: { ...process.env, NODE_ENV: "development", DATABASE_URL: E2E_DATABASE_URL, PUBLIC_URL: "http://localhost:4321" },
     encoding: "utf8",

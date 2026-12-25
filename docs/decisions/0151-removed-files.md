@@ -38,6 +38,7 @@ A file belonged to the page it was uploaded to, and went only with that page. Ta
 - **`admin unused-files` says first how the checks are going,** and the operator's health check says whether this is on, since it is easily left off after a restore.
 - **A server that never stays up for an hour never checks.** The first look is an hour after the start, so that a restored database can be looked at first. Such a server emails the operator as it starts, for workspaces checked before.
 - **A lost database connection no longer ends the server.** The check holds a connection for its lock while it reads, and Node ends a process for a connection's error that nobody listens to. Every service's pool listens now. The check stops when its lock is lost, and a day can't be counted twice.
+- **Images on a read-only link are shown.** They never were in the built app: Caddy's policy for `/s/` allows `blob:` images (0060), but the page's own `<meta>` policy didn't, and a browser enforces both. The build now allows them in the link page alone. The browser test of this feature found it.
 - **The tests that matter use the parts together:** the page editor with the server's answers, imports cancelled at each step, and a browser on the whole stack. The first tests tried each part alone, and all passed while no page showed the words at all.
 
 ## Consequences

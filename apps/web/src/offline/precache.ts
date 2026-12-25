@@ -24,6 +24,16 @@ export const CHECK_SHELL: Shell = { base: "/check/", cache: "fw-check-" };
 /** The page read-only links are served: the app's, without what makes it installable. */
 export const LINK_PAGE = "link.html";
 
+/**
+ * The app's page as read-only links are served it. Their images are fetched with the link's token and shown from blob:
+ * URLs, so its own policy must allow those as Caddy's for /s/ does: a browser enforces both, and the stricter wins.
+ */
+export function linkPage(html: string): string {
+  const page = html.replace(/(<meta http-equiv="Content-Security-Policy" content="[^"]*img-src 'self' data:)/, "$1 blob:");
+  if (page === html) throw new Error("precache: the page's policy for images isn't where the link page's is made from");
+  return page;
+}
+
 type Content = string | Uint8Array;
 export function manifestFor(contents: Readonly<Record<string, Content>>, shell: Shell = APP_SHELL): { version: string; files: string[]; shell: string; cache: string; keep?: boolean } {
   const built = Object.keys(contents)
@@ -68,7 +78,7 @@ export function precache(shell: Shell = APP_SHELL, entry = "index.html"): Plugin
           const html = typeof page.source === "string" ? page.source : new TextDecoder().decode(page.source);
           // The version can't hold itself, so the page is hashed with its tags and no version.
           contents["index.html"] = installable(html, "");
-          this.emitFile({ type: "asset", fileName: LINK_PAGE, source: html });
+          this.emitFile({ type: "asset", fileName: LINK_PAGE, source: linkPage(html) });
           page.source = installable(html, manifestFor(contents, shell).version);
         }
         // Only file names and a hash go in, as a JSON literal; the worker reads it from self.__PRECACHE__.

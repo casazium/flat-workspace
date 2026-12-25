@@ -2,14 +2,14 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CHECK_SHELL, LINK_PAGE, manifestFor as manifestOf, precache, servedAsDeployed, type Shell } from "./precache.ts";
+import { CHECK_SHELL, LINK_PAGE, linkPage, manifestFor as manifestOf, precache, servedAsDeployed, type Shell } from "./precache.ts";
 
 /** The manifest of a build whose files each hold their own name. */
 const manifestFor = (names: readonly string[], shell?: Shell) => manifestOf(Object.fromEntries(names.map((n) => [n, n])), shell);
 
 type File = { fileName: string; type: "chunk" | "asset"; code?: string; imports?: string[]; source?: string | Uint8Array };
 type Bundle = Record<string, File>;
-const PAGE = '<!doctype html>\n<html>\n  <head>\n    <title>W</title>\n  </head>\n  <body></body>\n</html>\n';
+const PAGE = '<!doctype html>\n<html>\n  <head>\n    <meta http-equiv="Content-Security-Policy" content="default-src \'self\'; img-src \'self\' data: https: http:" />\n    <title>W</title>\n  </head>\n  <body></body>\n</html>\n';
 const chunk = (fileName: string, code = ""): File => ({ fileName, type: "chunk", code, imports: [] });
 const bundleOf = (...files: File[]): Bundle => Object.fromEntries([...files, ...(files.some((f) => f.fileName === "index.html") ? [] : [{ fileName: "index.html", type: "asset" as const, source: PAGE }])].map((f) => [f.fileName, f]));
 function generate(bundle: Bundle, plugin = precache()) {
@@ -64,7 +64,8 @@ describe("positive, the installed app", () => {
     const page = String(bundle["index.html"]!.source);
     expect(page).toContain('<link rel="manifest" href="/manifest.webmanifest" />');
     expect(page).toContain(`<meta name="app-version" content="${manifest.version}" />\n  </head>`);
-    expect(bundle[LINK_PAGE]!.source).toBe(PAGE);
+    expect(bundle[LINK_PAGE]!.source).toBe(PAGE.replace("data:", "data: blob:"));
+    expect(page).not.toContain("blob:");
     expect(manifest.files).toEqual(["/assets/a.js", "/icons/apple-180.png", "/icons/icon-192.png", "/icons/icon-512.png", "/icons/maskable-512.png", "/manifest.webmanifest"]);
     for (const f of manifest.files.slice(1)) expect(bundle[f.slice(1)]!.source!.length, f).toBeGreaterThan(100);
   });
@@ -124,5 +125,11 @@ describe("edge cases", () => {
     expect(manifestFor(["assets/a-1.js"]).version).not.toBe(manifestFor(["assets/a-2.js"]).version);
     expect(manifestFor(["a", "b"]).version).toBe(manifestFor(["b", "a"]).version);
     expect(manifestFor([]).files).toEqual([]);
+  });
+});
+
+describe("negative, the link page's policy", () => {
+  it("refuses to build a link page that would block its images, rather than ship one", () => {
+    for (const html of ["", "<html></html>", PAGE.replace("img-src", "font-src"), PAGE.replace("http-equiv", "name")]) expect(() => linkPage(html), html).toThrow("policy for images");
   });
 });
