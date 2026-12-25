@@ -514,6 +514,16 @@ describe("edge cases", () => {
     expect(await titles(w.id, false)).toEqual(["A", "B"]);
   });
 
+  it("doesn't count as staying what was trashed inside a page that stays", async () => {
+    const w = await workspace();
+    const id = await imported(w.member, V1);
+    await trash(w.other, (await page(w.id, "Plan")).id);
+    await share(w, (await page(w.id, "Notes")).id);
+    const seen = await look(w.member, id);
+    expect(seen.stays.map((s) => s.title)).toEqual(["Notes", "people"]);
+    expect(seen).toMatchObject({ stayed: 2, trashed: 1, goes: { pages: 1, databases: 1, rows: 2 } });
+  });
+
   it("takes back an import whose every page was trashed by hand, so the next one makes them again", async () => {
     const w = await workspace();
     const id = await imported(w.member, { "A.md": "# A" });
