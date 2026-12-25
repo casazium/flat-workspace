@@ -95,7 +95,8 @@ function parts(text: string, view: AnswerView): ReactNode[] {
   };
   const re = new RegExp(PART);
   let last = 0;
-  const saidBefore = (at: number) => /\bproposal[^\S\n]$/i.test(text.slice(Math.max(last, at - 20), at));
+  /** How much of the words before a proposal's id goes with it, where they said "proposal" or "proposal ID" already; 0 for none. */
+  const saidBefore = (at: number) => /\bproposal((?:[^\S\n]id)?[^\S\n])$/i.exec(text.slice(Math.max(last, at - 20), at))?.[1]!.length ?? 0;
   /**
    * Writes the words up to a proposal's id at `at` without calling it one: "The proposal ID is pr_…" says "The proposal
    * is", and "(ID pr_…, below)" starts "(".
@@ -121,7 +122,7 @@ function parts(text: string, view: AnswerView): ReactNode[] {
     } else if (strong !== undefined) {
       if (startsBold(text, at) && !/[\w*/]/.test(text[at + whole.length] ?? " ")) shown = [<strong key={at}>{parts(strong, view)}</strong>];
       if (shown !== null && ONLY_PROPOSAL.test(strong)) {
-        if (saidBefore(at)) [shown, from] = [[], at - 1];
+        if (saidBefore(at) > 0) [shown, from] = [[], at - saidBefore(at)];
         else beforeId(at);
       }
     } else if (proposal !== undefined) {
@@ -131,7 +132,7 @@ function parts(text: string, view: AnswerView): ReactNode[] {
         beforeId(at);
       }
       // "The proposal pr_… waits": said already, so the space before the id goes with it.
-      if (saidBefore(at)) [shown, from] = [[], at - 1];
+      if (saidBefore(at) > 0) [shown, from] = [[], at - saidBefore(at)];
     } else if (bracketed !== undefined) {
       const title = named(bracketed);
       const [open, close] = [whole.slice(0, whole.search(/[(（]/) + 1), whole.at(-1)!];

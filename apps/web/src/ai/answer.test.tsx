@@ -185,7 +185,15 @@ describe("ids written with unusual spaces", () => {
     for (const label of ["ID ", "ID: ", "id:", "ID\u202f"]) expect(said(`Check it (${label}${PROPOSAL}, below).`), label).toBe("Check it (the card below, below).");
   });
 
+  it("positive: 'proposal ID' with nothing between is said once, as 'the proposal' is", () => {
+    for (const s of SPACES) {
+      expect(said(`The proposal${s}ID${s}${PROPOSAL} waits`)).toBe("The proposal waits");
+      expect(said(`Check it (proposal${s}ID${s}**${PROPOSAL}**, below).`)).toBe("Check it (proposal, below).");
+    }
+  });
+
   it("negative: ID stays where it isn't about a proposal, and a line's end is no space", () => {
+    for (const text of [`Text\n(${PROPOSAL})`, `Text (ID\n${PROPOSAL})`]) expect(said(text), text).toContain("\n");
     expect(said("Its number (ID 42) and (ID\u202f42).")).toBe("Its number (ID 42) and (ID\u202f42).");
     expect(said(`A grid ${PROPOSAL}`)).toBe("A grid the card below");
     expect(said(`(grid ${PROPOSAL}, x)`)).toBe("(grid the card below, x)");

@@ -736,7 +736,7 @@ describe("edge cases, signing out offline (M7 PR 6d)", () => {
 
 describe("a server that is away, with a proxy answering for it", () => {
   it("positive: is said to be out of reach, whatever the proxy sent", async () => {
-    for (const status of [502, 503, 504]) for (const body of [undefined, {}, { error: 1 }]) await expect(server(status, body).account()).rejects.toMatchObject({ status, message: SERVER_AWAY, code: null });
+    for (const status of [502, 503, 504]) for (const body of [undefined, {}, { error: 1 }, { error: "Service Unavailable", message: "Service Unavailable", statusCode: status }]) await expect(server(status, body).account()).rejects.toMatchObject({ status, message: SERVER_AWAY, code: null });
   });
 
   it("negative: our own reason for one of these is kept, and other failures aren't called this", async () => {
