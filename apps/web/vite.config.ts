@@ -1,5 +1,6 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
+import { notices } from "./src/notices/plugin.ts";
 import { precache, servedAsDeployed } from "./src/offline/precache.ts";
 
 // The web app. No analytics and no third-party requests. In development, /api goes to apps/server (:4323) and /sync to
@@ -19,11 +20,12 @@ const proxy = {
   "/sync": { target: "ws://127.0.0.1:4322", ws: true },
   "^/powersync/": { target: powersync, ws: true, rewrite: (path: string) => path.replace(/^\/powersync/, "") },
 };
+const { plugin: licenses, inWorkers } = notices();
 export default defineConfig({
-  plugins: [react(), precache(), servedAsDeployed()],
+  plugins: [react(), precache(), licenses, servedAsDeployed()],
   // PowerSync's SQLite loads its WebAssembly and workers by URL; pre-bundling them breaks those URLs (M2 PR 10a).
   optimizeDeps: { exclude: ["@journeyapps/wa-sqlite", "@powersync/web"] },
-  worker: { format: "es" },
+  worker: { format: "es", plugins: () => [inWorkers()] },
   server: { port: 4320, strictPort: true, proxy },
   preview: { port: 4321, strictPort: true, proxy },
 });

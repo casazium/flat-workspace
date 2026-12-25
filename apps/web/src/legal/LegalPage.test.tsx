@@ -20,6 +20,7 @@ describe("positive", () => {
     render(<App path={PRIVACY_PATH} search="" />);
     expect(screen.getByRole("heading", { level: 1, name: /privacy notice/i })).toBeTruthy();
     expect(screen.getByRole("link", { name: "Beta terms" }).getAttribute("href")).toBe(TERMS_PATH);
+    expect(screen.getByRole("link", { name: "Open-source licenses" }).getAttribute("href")).toBe("/licenses.txt");
   });
 
   it("dates the terms with the version everyone accepts, so a change to one means a change to the other", () => {

@@ -105,4 +105,16 @@ test.describe("edge cases", () => {
     await expect(page.getByRole("navigation", { name: "Pages" })).toContainText("Second Lab");
     expect(new URL(page.url()).hash).toBe("");
   });
+
+  test("shows the licenses of the work by others in the app to someone who isn't signed in, and again with the app kept", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("link", { name: "Open-source licenses" }).click();
+    // The database's worker is built on its own, and SQLite is inside a package's files.
+    for (const name of ["react-dom", "yjs", "@powersync/web", "SQLite", "PowerSync SQLite core", "Unicode Character Database"]) await expect(page.locator("body")).toContainText(new RegExp(`^${name} (\\d|\\()`, "m"));
+    // By now the service worker answers for the app: it must not put the app's page in the file's place.
+    await page.goto("/");
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));
+    await page.goto("/licenses.txt");
+    await expect(page.locator("body")).toContainText("Decklepad includes work by other people");
+  });
 });

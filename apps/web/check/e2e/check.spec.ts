@@ -175,4 +175,12 @@ test.describe("edge cases", () => {
     await expect(page.getByTestId("headline-found")).toHaveText("Found 1 page, 0 tables and 0 other files.");
     expect(await page.evaluate(() => sessionStorage.getItem("import-check:checking"))).toBeNull();
   });
+
+  test("leads to the licenses of the work by others in it", async ({ page }) => {
+    await page.goto("/check/");
+    await page.getByRole("link", { name: "Open-source licenses" }).click();
+    await expect(page).toHaveURL(/\/check\/licenses\.txt$/);
+    // parse5 runs only in the importer's worker, which is built on its own.
+    for (const name of ["react-dom", "parse5", "yaml"]) await expect(page.locator("body")).toContainText(new RegExp(`^${name} \\d`, "m"));
+  });
 });
