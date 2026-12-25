@@ -125,7 +125,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [x] **Independent reviews of M5 and of the tests and docs** (2026-12-12). Fixed: restores and re-imports that lost or misplaced words written offline ([decision 0070](decisions/0070-pairing-blocks.md)), page text lost to an app update or at sign-out ([decision 0071](decisions/0071-unsent-text.md)), six smaller bugs, two flaky tests, tests missing for kept attachments and hidden threads, and untrue lines in the security page.
 - [ ] **From those reviews, still to do:**
   - [x] Changes other than page text that wait to be sent outlive someone else's sign-in on the same browser, for 30 days, as page text does, and are only sent from the account that made them ([decision 0121](decisions/0121-changes-wait-for-their-owner.md))
-  - [ ] A file taken out of a page is never deleted while the page exists, and counts toward the workspace's storage.
+  - [ ] A file taken out of a page is never deleted while the page exists, and counts toward the workspace's storage. [Plan](design/removed-files.md), proposed 2026-12-24.
   - [x] Take one realistic database from an old migration to the newest in a test, and replay an older client's uploads.
   - [x] End to end: two tabs, one signing out while the other holds unsent edits; an email or Slack link into a workspace that isn't open.
   - [ ] The acceptance lists name tests by line, and 23 lines have moved (M2, M3, M4): name them by title.
