@@ -69,7 +69,7 @@ describe("positive", () => {
       expect(JSON.stringify(bundle), source).not.toContain("secret");
       return text;
     };
-    for (const note of ["%%secret%%", "%%(secret)%%", "%%*secret* thing%%", "%%\"secret\"%%", "%%@bob secret%%", "%%#todo secret%%", "%%🚀 secret%%", "%%A secret%%", "%%a secret%%", "%%secret [[Plan]].%%", "%%secret 2026-12-24%%"]) expect(await shown(`foo ${note} bar`), note).toBe("foo  bar");
+    for (const note of ["%%secret%%", "%%*secret* thing%%", "%%@bob secret%%", "%%#todo secret%%", "%%🚀 secret%%", "%%A secret%%", "%%a secret%%", "%%secret [[Plan]].%%", "%%secret 2026-12-24%%"]) expect(await shown(`foo ${note} bar`), note).toBe("foo  bar");
     for (const block of ["%%\nsecret %%", "%%\nsecret\n\n- secret\n%%", "%% secret 50%%", "%% secret\nsecret %%", "# %% secret %%", "%%\nsecret 50%%\nsecret\n%%"]) expect(await shown(`a\n\n${block}\n\nb`), block).toBe("a\nb");
     expect(await shown("> a\n>\n> %%\n> secret\n>\n> secret\n> %%\n>\n> b")).toBe("quote(a/b)");
     expect(await shown("- a\n\n  %%\n  secret\n  %%\n\n  b\n- c")).toBe("bulletList(listItem(a/b)/listItem(c))");
@@ -138,7 +138,7 @@ describe("negative", () => {
   it("leaves ordinary prose alone", async () => {
     for (const source of [
       "if a == b and c == d", "a==b && c==d", "x ==", "== title ==", "==", "a === b === c",
-      "100%% of 50%%", "100 %% of 50 %%", "use %%d or %%s", "for %%i in (%%j)", "Use %% to print %", "Use %%d for a percent, as in 50%%.", "Write %%s to print %s, and 100%% for 100%.", "if x[0]==\"a\" or x[1]==\"b\" then", "f(x)==\"a\" and g(y)==\"b\"", "(a)==(b) and (c)==(d)", "x ==3 || y== 4", "The $$ place and the $$ one", "see https://x.com/%%abc%%/y ok", "[a](https://x.com/%%20b%%)", "<https://x.com/(==abc==)/y>", "ahttps://x.com/(==abc==)/y", "a %% b\n\nc %% d",
+      "100%% of 50%%", "100 %% of 50 %%", "use %%d or %%s", "for %%i in (%%j)", "Use %% to print %", "Use %%d for a percent, as in 50%%.", "Write %%s to print %s, and 100%% for 100%.", "if x[0]==\"a\" or x[1]==\"b\" then", "f(x)==\"a\" and g(y)==\"b\"", "(a)==(b) and (c)==(d)", "x ==3 || y== 4", "Use \"==\" for equality, not \"==\" twice", "Use '==' or '=='", "The (==) operator differs from (===); (==) coerces.", "The $$ place and the $$ one", "see https://x.com/%%abc%%/y ok", "[a](https://x.com/%%20b%%)", "<https://x.com/(==abc==)/y>", "ahttps://x.com/(==abc==)/y", "a %% b\n\nc %% d",
       "costs $$ here", "10 ^2", "it's [![x]] odd", "[[]] [[ ]] [[a]", "[[a\nb]]", "[ [Plan] ]",
     ]) {
       const { text, codes } = await beside(source);
@@ -150,6 +150,7 @@ describe("negative", () => {
   it("hides nothing between two notes, and nothing that may not be one", async () => {
     // Two notes that each start with words and end on their own line: the page between them stays.
     expect((await beside("%% note a\nprivate b\n%%\n\nVISIBLE\n\n%% note c\nprivate d\n%%")).text).toBe("VISIBLE");
+    expect((await beside("%% A\n%% B\n%%\n\nVISIBLE\n\n%%\n%% C\n%%")).text).toBe("%% A\n\nVISIBLE\n%%\n");
     for (const source of [
       "%% note a\n\nprivate b\n%%\n\nVISIBLE\n\n%% note c\n\nprivate d\n%%",
       "%% a sign\n\nVISIBLE\n\n%%\nx\n%%",
@@ -157,6 +158,17 @@ describe("negative", () => {
       "> %%\n> a\n\nVISIBLE\n\n%%",
       "%% Rates\nGrowth was 50%%\nVISIBLE",
       "%% a %% VISIBLE\nb %%",
+      "Text %%a note that\ncontinues\n%%\n\nVISIBLE\n\n%%\nx\n%%",
+      "> Text %%a note that\n> continues\n> %%\n>\n> VISIBLE\n>\n> %%\n> x\n> %%",
+      "%%\nrates 50 %%\nx\n%%\n\nVISIBLE\n\n%%\nnote\n%%",
+      "words %% aside\n%%\n\nVISIBLE\n\n%%\nnote\n%%",
+      "Write \"%%\" to print a percent, VISIBLE \"%%\" again.",
+      "Use '%%' in printf, VISIBLE '%%' twice",
+      "Use %%~nI for the name (VISIBLE %%~xI for the extension)",
+      "copy \"%%~fA\" VISIBLE \"%%~nA.bak\"",
+      "use %%(name)s VISIBLE \"%%(other)s\"",
+      "path/%%{a}/VISIBLE/%%{b}",
+      "x %%a (VISIBLE%%(other)s",
       "In a batch file, %%i%% is VISIBLE",
       "Progress: 100%% (was %%50) VISIBLE 20%% ok",
     ]) {
@@ -170,7 +182,7 @@ describe("negative", () => {
   it("never shows what may be a hidden note without saying so", async () => {
     for (const source of [
       "%%\nsecret, never closed", "foo %% secret %% bar", "word%%secret%%word", "| a |\n|---|\n| %% secret %% |", "> [!note] %% secret %%", "%%\n```\nsecret\n%%",
-      "%%see https://a.b/c%%", "%% secret\n\nmore", "Use %% to print % and %% again", "x %%secret *a%% b*", "x %%-secret%% y",
+      "%%see https://a.b/c%%", "%% secret\n\nmore", "Use %% to print % and %% again", "x %%secret *a%% b*", "x %%-secret%% y", "%%(secret)%% y", "x %%\"secret\"%% y", "%%i think secret%% x", "foo %%e.g. secret%% bar", "x %%3 secrets%% y", "version 2 %% secret %%", "task %% secret call 555 1234 %%", "foo %% secret 50%% bar",
     ]) {
       const { codes } = await beside(source);
       expect(codes.filter((c) => c === "hidden-note-kept"), source).toHaveLength(1);

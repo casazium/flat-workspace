@@ -73,18 +73,24 @@ const endsLine = (text: string, at: number): boolean => /^[ \t]*(?:\r?\n|$)/.tes
  */
 const afterNumber = (text: string, at: number): boolean => /(?:^|[\s(])[\d.,]*\d ?$/.test(text.slice(Math.max(0, at - 24), at));
 const isFormat = (text: string, at: number): boolean => /^(?!a )[a-z0-9](?![\p{L}\p{N}_])/u.test(text.slice(at + 2, at + 5));
-const noteOpens = (text: string, at: number): boolean => !isWord(text.charAt(at - 1)) && /^[\p{L}\p{N}\p{S}\p{Ps}\p{Pi}"'*_#@&~<\ud800-\udbff]/u.test(text.slice(at + 2, at + 4)) && !isFormat(text, at);
+/** A note starts with a word, a link, emphasis, a mention, a tag or an emoji. Quotation marks, `~`, `(` and `{` follow a `%%` in code. */
+const noteOpens = (text: string, at: number): boolean => !isWord(text.charAt(at - 1)) && /^[\p{L}\p{N}\p{So}[*_#@]/u.test(text.slice(at + 2, at + 4)) && !isFormat(text, at);
+const noteCloses = (text: string, at: number): boolean => !isSpace(text.charAt(at - 1)) && !isWord(text.charAt(at + 2)) && !/["'~({<]/.test(text.charAt(at + 2)) && !afterNumber(text, at);
+/** `"=="` and `(==)`: the sign itself is what's written about. */
+const isNamed = (text: string, at: number): boolean => ['""', "''", "()", "[]", "``"].includes(text.charAt(at - 1) + text.charAt(at + 2));
 
 /**
  * What tells a highlight's `==` from a comparison: `x[0]=="a"` has something it compares on its left. A quotation mark
  * can be either, so what's beyond it decides.
  */
 function highlightOpens(text: string, at: number): boolean {
+  if (isNamed(text, at)) return false;
   let before = text.charAt(at - 1);
   if (before === '"' || before === "'") before = text.charAt(at - 2);
   return !isSpace(text.charAt(at + 2)) && (isSpace(before) || UNSPACED.test(before) || /[\p{Ps}\p{Pi}\p{Pd}\p{So}<>*_~|/\ude00-\udfff]/u.test(before));
 }
 function highlightCloses(text: string, at: number): boolean {
+  if (isNamed(text, at)) return false;
   let after = text.charAt(at + 2);
   if (after === '"' || after === "'") after = text.charAt(at + 3);
   return !isSpace(text.charAt(at - 1)) && !isWord(after) && !/["'\p{Ps}]/u.test(after.replace("[", ""));
@@ -108,7 +114,7 @@ function between(text: string, kind: "highlight" | "hidden", skip: (at: number) 
       const closes =
         kind === "highlight"
           ? highlightCloses(text, at) && !/&&|\|\|/.test(inner)
-          : (now.tight && !isSpace(text.charAt(at - 1)) && !isWord(text.charAt(at + 2)) && !afterNumber(text, at)) ||
+          : (now.tight && noteCloses(text, at)) ||
             // A note with its line to itself. Over several lines, "50%%" at the end of one may be a percentage.
             (now.line && endsLine(text, at + 2) && (!inner.includes("\n") || !afterNumber(text, at)));
       if (closes) {
@@ -243,8 +249,8 @@ const quoted = (line: string): number => /^[ \t>]*/.exec(line)![0].replace(/[^>]
  * are blanked out with every line kept, so the parser never sees them and the places of everything else stay. Null
  * when there are none; `at` has each note's line.
  *
- * A line `%% some words` whose note isn't closed in its paragraph makes every later `%%` doubtful: it could close that
- * one or open the next, and guessing wrong would hide what's between two notes. From there on nothing is taken out.
+ * A `%%` with no partner makes every later one doubtful: the next could close it or open another, and guessing wrong
+ * would hide what's between two notes. From there on nothing is taken out.
  */
 export function withoutHiddenBlocks(text: string, root: SignNode): { text: string; at: number[] } | null {
   if (!/^[ \t>\-*+\d.)]*%%[ \t]*\r?$/m.test(text)) return null;
@@ -252,7 +258,8 @@ export function withoutHiddenBlocks(text: string, root: SignNode): { text: strin
   const blanks = blankLines(text);
   const blocks: Range[] = [];
   let block: number | null = null;
-  let line: number | null = null;
+  /** A sign with words on its line, waiting for its partner. */
+  let waiting: { at: number; starts: boolean } | null = null;
   let b = 0;
   const lineAt = (at: number) => text.slice(text.lastIndexOf("\n", at - 1) + 1, at);
   /** A note in a quote ends in it: each of its lines is as deep, or deeper. */
@@ -264,19 +271,29 @@ export function withoutHiddenBlocks(text: string, root: SignNode): { text: strin
   for (const at of pairs(text, "%")) {
     if (inside(skip, at)) continue;
     let crossed = false;
-    while (b < blanks.length && blanks[b]! < at) if (blanks[b++]! > (line ?? at)) crossed = true;
-    if (line !== null && crossed) break;
+    while (b < blanks.length && blanks[b]! < at) if (blanks[b++]! > (waiting?.at ?? at)) crossed = true;
+    if (waiting !== null && crossed) {
+      if (waiting.starts) break;
+      waiting = null;
+    }
     const starts = startsLine(text, at);
     const ends = endsLine(text, at + 2);
     if (block !== null) {
       if (starts && !ends) break;
       if (!ends || (!starts && !isSpace(text.charAt(at - 1)))) continue;
+      if (!starts && afterNumber(text, at)) break;
       if (!together(block, at)) break;
       blocks.push({ start: block, end: at + 2 });
       block = null;
-    } else if (line !== null) line = null;
-    else if (starts && ends) block = at;
-    else if (starts) line = at;
+    } else if (starts && ends) {
+      // It ends the note a line of its paragraph began (`%% words`), or begins a block.
+      if (waiting === null) block = at;
+      else if (waiting.starts) waiting = null;
+      else break;
+    } else if (afterNumber(text, at) || isFormat(text, at)) continue;
+    else if (waiting === null) waiting = { at, starts };
+    else if (starts) break;
+    else waiting = null;
   }
   if (blocks.length === 0) return null;
   const parts: string[] = [];
@@ -485,7 +502,7 @@ export class Signs {
     const out: number[] = [];
     const blanks = blankLines(source);
     let blank = 0;
-    let loose: number | null = null;
+    let loose: { at: number; plain: boolean } | null = null;
     let said = false;
     for (const p of at) {
       while (blank < blanks.length && blanks[blank]! < p) {
@@ -493,14 +510,13 @@ export class Signs {
         loose = null;
         said = false;
       }
-      if (said || afterNumber(source, p)) continue;
-      const format = isFormat(source, p) && source.slice(p + 3, p + 5) !== "%%";
-      if (format) continue;
-      // Two loose ones may be a note's two ends; one alone is only a sign.
-      if (startsLine(source, p) || noteOpens(source, p) || loose !== null) {
-        out.push(loose ?? p);
+      if (said) continue;
+      // Two may be a note's two ends, unless both are percentages or formats; one alone is only a sign.
+      const plain = !afterNumber(source, p) && (!isFormat(source, p) || source.slice(p + 3, p + 5) === "%%");
+      if ((plain && (startsLine(source, p) || noteOpens(source, p))) || (loose !== null && (plain || loose.plain))) {
+        out.push(loose?.at ?? p);
         said = true;
-      } else loose = p;
+      } else loose ??= { at: p, plain };
     }
     return out;
   }

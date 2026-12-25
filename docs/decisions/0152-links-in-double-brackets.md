@@ -20,8 +20,8 @@
 **Hiding what people can see is worse than showing a note,** so a note is left out only when it surely is one, and anything that may be one is kept and reported:
 
 - `%%words%%` in a sentence, with no space just inside and no letter or digit just outside; a note with its line to itself; and what's between two lines holding only `%%`, also in a quote or a list.
-- Percentages (`50%%`), formats (`%%s`) and a batch file's `%%i` are none.
-- After a line `%% some words` whose note isn't closed in its paragraph, no later block is taken out. Its `%%` could close that note or open the next, and guessing wrong would hide the page between two notes.
+- One in a sentence starts with a word, a link, emphasis, a mention, a tag or an emoji. Percentages (`50%%`), formats (`%%s`), a batch file's `%%i` and `"%%"` in quotation marks are none.
+- After a `%%` with no partner, no later block is taken out. The next `%%` could close that one or open another, and guessing wrong would hide the page between two notes.
 
 **Nothing is read in code, web addresses or what a link points to.**
 
