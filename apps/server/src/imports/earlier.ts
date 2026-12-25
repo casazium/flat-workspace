@@ -41,7 +41,10 @@ export async function recordScope(db: pg.Pool | pg.ClientBase, job: { destinatio
   return found.rows[0]?.scope ?? "workspace";
 }
 
-/** Everything a re-import of `sourceKey` in the workspace plans against; nothing for an export imported first now. */
+/**
+ * Everything a re-import of `sourceKey` in the workspace plans against; nothing for an export imported first now. What
+ * was taken back is made anew, unless it was restored from the trash (decision 0154).
+ */
 export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: string, sourceKey: string, importer: string | null): Promise<Earlier> {
   const found = await db.query<{
     path: string;
@@ -57,7 +60,8 @@ export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: stri
     trashed: boolean;
   }>(
     `SELECT i.path, i.kind, i.page_id, i.source_hash, i.output_hash, i.body_hash, i.columns, i.title AS written_title, p.parent_id, p.title, p.trashed_at IS NOT NULL AS trashed
-     FROM app.import_item i JOIN app.page p ON p.id = i.page_id WHERE i.workspace_id = $1 AND i.source_key = $2 AND ${VISIBLE_TO_IMPORTER}`,
+     FROM app.import_item i JOIN app.page p ON p.id = i.page_id WHERE i.workspace_id = $1 AND i.source_key = $2 AND ${VISIBLE_TO_IMPORTER}
+       AND (i.taken_back_at = p.trashed_at) IS NOT TRUE`,
     [workspaceId, sourceKey, importer],
   );
   const items: Record<string, EarlierItem> = {};

@@ -2,8 +2,8 @@ import { pickedFiles, walkDropped, type CheckReport, type Dropped, type EntryLik
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { GroupView } from "../check/GroupView.tsx";
 import { groupsOf, headline, ignoredLine } from "../check/model.ts";
-import { ImportError, OPEN_STATES, uploadFiles, type Destination, type Imports, type JobView, type Left, type PreviewDatabase, type StartBody, type StartChoices } from "./client.ts";
-import { bytes, columnOptions, destinationLine, exportLines, initialChoices, leftLabel, madeLine, needsLook, progressLine, reimportLine, sampleAs, sourceKeyOf, startBody, TYPE_LABELS, updatedLine } from "./model.ts";
+import { ImportError, OPEN_STATES, uploadFiles, type Destination, type Imports, type JobView, type Left, type Look, type PreviewDatabase, type StartBody, type StartChoices } from "./client.ts";
+import { bytes, canGo, columnOptions, destinationLine, exportLines, initialChoices, leftLabel, lookLines, madeLine, needsLook, progressLine, reimportLine, sampleAs, sourceKeyOf, startBody, takenLine, TYPE_LABELS, updatedLine, whyLabel } from "./model.ts";
 
 /**
  * The import screen (M4 PR 3; docs/design/m4-import.md, "Scope"; decision 0062). A member drops an export, chooses
@@ -69,16 +69,19 @@ const isOpen = (job: JobView) => OPEN_STATES.includes(job.state);
 export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL_MS, wait, putAway = deviceMemory() }: ImportScreenProps) {
   // undefined while the workspace's imports are being read; null when there's none to show.
   const [job, setJob] = useState<JobView | null | undefined>(undefined);
+  /** The workspace's imports as last listed, for the ones that can be taken back. */
+  const [all, setAll] = useState<readonly JobView[]>([]);
   const [problem, setProblem] = useState<string | null>(null);
   // Why the last check on the import failed, while checking goes on.
   const [lost, setLost] = useState<string | null>(null);
   const [uploading, setUploading] = useState<{ sent: number; total: number } | null>(null);
   const controller = useRef<AbortController | null>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     let live = true;
     imports.list().then(
-      (all) => live && setJob(shownJob(all, putAway.get())),
+      (found) => live && (setAll(found), setJob(shownJob(found, putAway.get()))),
       (error: unknown) => live && (setJob(null), setProblem(message(error))),
     );
     return () => {
@@ -149,6 +152,12 @@ export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL
     }
   };
 
+  /** The job as it is now, wherever it's held: the member may have gone on to something else while it was asked for. */
+  const settle = (next: JobView) => {
+    setAll((held) => held.map((j) => (j.id === next.id ? next : j)));
+    setJob((shown) => (shown?.id === next.id ? next : shown));
+  };
+  const titleOf = (id: string) => places.find((p) => p.id === id)?.title;
   const cancel = (target: JobView) => async () => {
     controller.current?.abort();
     await act(() => imports.cancel(target.id))();
@@ -157,7 +166,9 @@ export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL
   if (job === undefined) return <p className="empty">Loading imports…</p>;
   return (
     <section className="import-screen" aria-label="Import">
-      <h1>Import</h1>
+      <h1 ref={heading} tabIndex={-1}>
+        Import
+      </h1>
       {problem === null ? null : (
         <p className="problem" role="alert">
           {problem}
@@ -169,28 +180,48 @@ export function ImportScreen({ imports, places, manager, openPage, pollMs = POLL
         </p>
       )}
       {job === null ? (
-        <NewImport
-          places={places}
-          onStart={async (to, dropped) => {
-            setProblem(null);
-            try {
-              await send(await imports.create(to), dropped);
-            } catch (error) {
-              setProblem(message(error));
-            }
-          }}
-        />
+        <>
+          <NewImport
+            places={places}
+            onStart={async (to, dropped) => {
+              setProblem(null);
+              try {
+                await send(await imports.create(to), dropped);
+              } catch (error) {
+                setProblem(message(error));
+              }
+            }}
+          />
+          <Earlier jobs={all.filter((j) => j.canTakeBack === true)} titleOf={titleOf} onOpen={(j) => (setProblem(null), setJob(j), heading.current?.focus())} />
+        </>
       ) : (
         <JobPanel
           job={job}
           uploading={uploading}
           manager={manager}
-          titleOf={(id) => places.find((p) => p.id === id)?.title}
+          titleOf={titleOf}
           openPage={openPage}
           onResume={(dropped) => send(job, dropped)}
           onStart={(choices, beside) => act(() => imports.start(job.id, choices, beside))()}
           onCancel={cancel(job)}
-          onAgain={() => (putAway.set(job.id), setJob(null), setProblem(null))}
+          onLookBack={() => imports.lookBack(job.id)}
+          onTakeBack={async () => {
+            try {
+              settle(await imports.takeBack(job.id));
+            } catch (error) {
+              // It may be done though its answer was lost, or someone else has done it: shown as it is now.
+              await imports.get(job.id).then(settle, () => {});
+              throw error;
+            }
+          }}
+          onAgain={() => {
+            // Only the member's latest is shown on its own, so only that one is put away.
+            if (job.mine && (all.find((j) => j.mine)?.id === job.id || !all.some((j) => j.id === job.id))) putAway.set(job.id);
+            setJob(null);
+            setProblem(null);
+            heading.current?.focus();
+            imports.list().then(setAll, () => {});
+          }}
         />
       )}
     </section>
@@ -334,13 +365,22 @@ type PanelProps = {
   onResume: (dropped: Dropped) => Promise<void>;
   onStart: (choices: StartBody, beside: readonly string[]) => Promise<void>;
   onCancel: () => Promise<void>;
+  onLookBack: () => Promise<Look>;
+  onTakeBack: () => Promise<void>;
   onAgain: () => void;
 };
 
-function JobPanel({ job, uploading, manager, titleOf, openPage, onResume, onStart, onCancel, onAgain }: PanelProps) {
+function JobPanel({ job, uploading, manager, titleOf, openPage, onResume, onStart, onCancel, onLookBack, onTakeBack, onAgain }: PanelProps) {
   const canCancel = isOpen(job) && (job.mine || manager);
   const where = destinationLine(job, titleOf);
   const progress = job.state === "writing" && job.progress.batches !== null ? { max: job.progress.batches, value: job.progress.done } : uploading !== null ? { max: uploading.total, value: uploading.sent } : null;
+  // Taken back while this was open: the button pressed is gone, so whoever pressed it is taken to what happened.
+  const result = useRef<HTMLParagraphElement>(null);
+  const before = useRef(job);
+  useEffect(() => {
+    if (before.current.id === job.id && before.current.takenBack == null && job.takenBack != null) result.current?.focus();
+    before.current = job;
+  }, [job]);
   return (
     <div className="import-job" data-state={job.state}>
       <p>
@@ -351,7 +391,7 @@ function JobPanel({ job, uploading, manager, titleOf, openPage, onResume, onStar
         {uploading !== null ? `Uploading ${bytes(uploading.sent)} of ${bytes(uploading.total)}. Keep this tab open until the upload is done; after that, the import carries on without it.` : progressLine(job)}
       </p>
       {progress === null ? null : <progress max={Math.max(progress.max, 1)} value={progress.value} />}
-      {job.problem === null || job.state === "done" ? null : (
+      {job.problem === null || job.state === "done" || job.takenBack != null ? null : (
         <p className={job.state === "cancelled" ? "note" : "problem"} role={job.state === "failed" ? "alert" : undefined}>
           {job.problem}
         </p>
@@ -367,7 +407,17 @@ function JobPanel({ job, uploading, manager, titleOf, openPage, onResume, onStar
         </>
       ) : null}
       {job.state === "ready" && job.preview !== null ? job.mine ? <Preview job={job} onStart={onStart} /> : <p>Waiting for the member who started it to check it and start it.</p> : null}
-      {job.state === "done" && job.result !== null ? <Done job={job} openPage={openPage} /> : null}
+      {job.takenBack != null ? (
+        <section aria-label="Taken back">
+          <p ref={result} tabIndex={-1} data-testid="import-taken-back">
+            {takenLine(job.takenBack)}
+          </p>
+          <p className="note">To undo this, restore a page from the trash: what went with it comes back too. To add the pages again, import the same export. Pages that stayed or were restored aren't added twice.</p>
+        </section>
+      ) : job.state === "done" && job.result !== null ? (
+        <Done job={job} openPage={openPage} />
+      ) : null}
+      {job.canTakeBack === true ? <TakeBack key={job.id} look={onLookBack} takeBack={onTakeBack} openPage={openPage} /> : null}
 
       <p>
         {canCancel ? (
@@ -582,6 +632,138 @@ function DatabaseChoices({ database, choice, onChange }: { database: PreviewData
           </tbody>
         </table>
       )}
+    </section>
+  );
+}
+
+/** Tells two imports of one export apart. */
+const startedAt = (job: JobView) => new Date(job.createdAt).toLocaleString(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+
+/** Imports that can still be taken back, once their result was put away, or another member's. */
+function Earlier({ jobs, titleOf, onOpen }: { jobs: readonly JobView[]; titleOf: (id: string) => string | undefined; onOpen: (job: JobView) => void }) {
+  if (jobs.length === 0) return null;
+  return (
+    <section aria-label="Earlier imports">
+      <h2>Earlier imports</h2>
+      <p className="note">For 30 days, an import can be taken back: what it added goes to the trash.</p>
+      <ul className="import-earlier">
+        {jobs.map((j) => (
+          <li key={j.id}>
+            <button type="button" className="link" aria-label={`${j.sourceKey}, ${startedAt(j)}`} onClick={() => onOpen(j)}>
+              {j.sourceKey}
+            </button>
+            , {startedAt(j)}, {destinationLine(j, titleOf)}
+            {j.mine ? "" : ", by another member"}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** Take this import back (decision 0154): says what goes and what stays, then asks. */
+function TakeBack({ look, takeBack, openPage }: { look: () => Promise<Look>; takeBack: () => Promise<void>; openPage: (id: string) => void }) {
+  const [seen, setSeen] = useState<Look | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const live = useRef(true);
+  const lines = useRef<HTMLDivElement>(null);
+  const ask = useRef<HTMLButtonElement>(null);
+  const asked = useRef(false);
+  useEffect(() => {
+    live.current = true;
+    return () => void (live.current = false);
+  }, []);
+  // The button that was pressed is gone: whoever used it with a keyboard or screen reader is taken to what it says, and
+  // back to it afterwards.
+  useEffect(() => {
+    if (seen !== null) {
+      asked.current = true;
+      lines.current?.focus();
+    } else if (asked.current && !busy) {
+      asked.current = false;
+      ask.current?.focus();
+    }
+  }, [seen, busy]);
+  const run = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await work();
+    } catch (error) {
+      // What it said may no longer hold, so it's looked at again before asking again.
+      if (live.current) (setSeen(null), setProblem(message(error)));
+    } finally {
+      if (live.current) setBusy(false);
+    }
+  };
+  const alert =
+    problem === null ? null : (
+      <p className="problem" role="alert">
+        {problem}
+      </p>
+    );
+  if (seen === null) {
+    return (
+      <>
+        {alert}
+        <p>
+          <button
+            ref={ask}
+            type="button"
+            className="link danger"
+            disabled={busy}
+            onClick={() =>
+              void run(async () => {
+                const found = await look();
+                if (live.current) setSeen(found);
+              })
+            }
+          >
+            {busy ? "Checking…" : "Take this import back"}
+          </button>
+        </p>
+      </>
+    );
+  }
+  return (
+    <section className="import-back" aria-labelledby="import-back-title">
+      <h2 id="import-back-title">Take this import back?</h2>
+      <div ref={lines} role="group" aria-labelledby="import-back-title" tabIndex={-1} data-testid="import-back-lines">
+        {lookLines(seen).map((line) => (
+          <p key={line}>{line}</p>
+        ))}
+      </div>
+      {seen.stays.length === 0 ? null : (
+        <ul className="import-left" aria-label="What stays">
+          {seen.stays.map((s) => (
+            <li key={s.id}>
+              <a
+                href={`/p/${encodeURIComponent(s.id)}`}
+                onClick={(e) => {
+                  e.preventDefault();
+                  openPage(s.id);
+                }}
+              >
+                {s.title === "" ? "Untitled" : s.title}
+              </a>
+              : {whyLabel(s.why)}
+            </li>
+          ))}
+          {seen.stayed > seen.stays.length ? <li>and {(seen.stayed - seen.stays.length).toLocaleString("en-US")} more</li> : null}
+        </ul>
+      )}
+      {canGo(seen) ? <p className="note">Nothing is deleted for good: you can restore it from the trash. Any files it brought still count toward your storage while they're there.</p> : null}
+      <p>
+        {canGo(seen) ? (
+          <button type="button" className="danger" disabled={busy} onClick={() => void run(takeBack)}>
+            {busy ? "Moving to the trash…" : "Move to the trash"}
+          </button>
+        ) : null}{" "}
+        <button type="button" className="link" disabled={busy} onClick={() => setSeen(null)}>
+          {canGo(seen) ? "Keep the import" : "Close"}
+        </button>
+      </p>
     </section>
   );
 }

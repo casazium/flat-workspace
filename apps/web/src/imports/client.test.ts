@@ -49,6 +49,8 @@ describe("positive", () => {
     await imports.read("j_1");
     await imports.start("j_1", { d1: { title: 0, columns: { 1: "number-comma" } } });
     await imports.cancel("j_1");
+    await imports.lookBack("j_1");
+    await imports.takeBack("j_1");
     expect(sent.map((s) => `${s.method} ${s.url}`)).toEqual([
       "GET /api/imports",
       "GET /api/imports/j_1",
@@ -56,7 +58,10 @@ describe("positive", () => {
       "POST /api/imports/j_1/read",
       "POST /api/imports/j_1/start",
       "POST /api/imports/j_1/cancel",
+      "GET /api/imports/j_1/back",
+      "POST /api/imports/j_1/back",
     ]);
+    expect(sent.at(-1)!.body).toBe("{}");
     expect(sent.every((s) => s.headers["x-workspace-id"] === "w_1")).toBe(true);
     expect(JSON.parse(sent[2]!.body as string)).toEqual({ destination: "page", parentId: "p_1", sourceKey: "Export" });
     expect(JSON.parse(sent[4]!.body as string)).toEqual({ databases: { d1: { title: 0, columns: { 1: "number-comma" } } } });

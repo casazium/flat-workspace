@@ -3,6 +3,8 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
 import type pg from "pg";
 import { memberSession } from "../accounts.ts";
+import { lockWorkspaces } from "../upload/store.ts";
+import { lastTakenBack, lookBack, refusal, takeBack } from "./back.ts";
 import { loadEarlier, recordKey } from "./earlier.ts";
 import {
   confirmBeside,
@@ -27,6 +29,7 @@ import {
 import { planExport } from "./ours.ts";
 import { NO_EARLIER, planImport, type Choices } from "./plan.ts";
 import { JOB_ID, type RawFiles } from "./raw.ts";
+import { inTransaction } from "./write.ts";
 import { removeIfIdle, type ImportRunner } from "./runner.ts";
 
 /**
@@ -64,7 +67,8 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
     return { job: visible(job, asker), asker };
   }
 
-  const show = async (job: Job, userId: string) => jobView(job, await filesOf(pool, job.id), userId);
+  /** `asker`: named where the job may have ended, and so might be taken back. */
+  const show = async (job: Job, userId: string, asker?: Asker) => jobView(job, await filesOf(pool, job.id), userId, asker !== undefined && (await refusal(pool, job, asker)) === null);
 
   app.post<{ Body: { destination: "page" | "top" | "private"; parentId?: string; sourceKey: string } }>(
     "/api/imports",
@@ -97,12 +101,12 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
       [me.workspaceId, all, me.userId],
     );
     const jobs = await Promise.all(found.rows.map((r) => loadJob(pool, r.id)));
-    return { imports: await Promise.all(jobs.filter((j): j is Job => j !== null).map((j) => show(j, me.userId))) };
+    return { imports: await Promise.all(jobs.filter((j): j is Job => j !== null).map((j) => show(j, me.userId, { userId: me.userId, role: me.role }))) };
   });
 
   app.get<{ Params: { id: string } }>("/api/imports/:id", { schema: { params: id } }, async (request) => {
     const { job, asker } = await jobFor(request);
-    return show(job, asker.userId);
+    return show(job, asker.userId, asker);
   });
 
   // A piece at a time, each in order, so a dropped connection resumes where it stopped.
@@ -186,12 +190,19 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
         void runner?.kick();
         return show((await loadJob(pool, job.id))!, asker.userId);
       }
+      const last = await lastTakenBack(pool, job.workspaceId);
       // What's in the workspace from earlier imports of the export, read once: the writer plans against the same.
       const earlier = await loadEarlier(pool, job.workspaceId, recordKey(job.sourceKey, choices.destination.scope, job.createdBy), job.createdBy);
       await files.saveEarlier(job.id, earlier);
       // Planned now to count the batches, as the writer will plan it again from the same bundle, choices and earlier.
       const plan = planImport(job.id, await files.loadBundle(job.id), choices, earlier);
-      if (!(await transition(pool, job.id, ["ready"], "writing", { choices, batches: plan.batches.length }))) throw new ImportError(409, "this import has already started or been cancelled");
+      const moved = await inTransaction(pool, async (db) => {
+        // One import isn't taken back while another is written, nor planned against pages on their way to the trash.
+        await lockWorkspaces(db, [job.workspaceId]);
+        if ((await lastTakenBack(db, job.workspaceId)) !== last) throw new ImportError(409, "An import was taken back just now. Start this one again.");
+        return transition(db, job.id, ["ready"], "writing", { choices, batches: plan.batches.length });
+      });
+      if (!moved) throw new ImportError(409, "this import has already started or been cancelled");
       void runner?.kick();
       return show((await loadJob(pool, job.id))!, asker.userId);
     },
@@ -204,6 +215,18 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
       throw new ImportError(409, `this import has already ${job.state === "done" ? "finished" : job.state === "failed" ? "stopped" : "been cancelled"}`);
     }
     if (raw !== null) await removeIfIdle(pool, raw, job.id);
-    return show((await loadJob(pool, job.id))!, asker.userId);
+    return show((await loadJob(pool, job.id))!, asker.userId, asker);
+  });
+
+  /** What taking the import back would do now: what goes to the trash, and what stays and why (decision 0154). */
+  app.get<{ Params: { id: string } }>("/api/imports/:id/back", { schema: { params: id } }, async (request) => {
+    const { job, asker } = await jobFor(request);
+    return lookBack(pool, job, asker);
+  });
+
+  app.post<{ Params: { id: string } }>("/api/imports/:id/back", { schema: { params: id, body: empty } }, async (request) => {
+    const { job, asker } = await jobFor(request);
+    await takeBack(pool, job.id, asker);
+    return show((await loadJob(pool, job.id))!, asker.userId, asker);
   });
 }

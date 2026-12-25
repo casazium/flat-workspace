@@ -1,5 +1,5 @@
 import { readCell, type ReadingKey } from "@workspace/import/screen";
-import type { ExportSummary, JobView, PreviewColumn, PreviewDatabase, Reimport, Result, StartBody, StartChoices } from "./client.ts";
+import type { BackCounts, ExportSummary, JobView, Look, PreviewColumn, PreviewDatabase, Reimport, Result, StartBody, StartChoices, TakenBack, Why } from "./client.ts";
 
 /**
  * What the import screen shows (M4 PR 3; decision 0062), worked out apart from React so each rule is tested on its
@@ -154,6 +154,7 @@ export function updatedLine(result: Result): string | null {
 }
 
 export function progressLine(job: JobView): string {
+  if (job.takenBack != null) return "This import was taken back.";
   switch (job.state) {
     case "uploading":
       return `Uploaded ${bytes(job.files.received)} of ${bytes(job.files.bytes)}`;
@@ -185,6 +186,50 @@ export function madeLine(counts: { pages: number; databases: number; rows: numbe
 
 const WHAT: Record<"page" | "database" | "attachment", string> = { page: "Page", database: "Table", attachment: "File" };
 export const leftLabel = (what: "page" | "database" | "attachment") => WHAT[what];
+
+/** "38 pages and 1 database with 20 rows"; null for nothing. */
+function backCount({ pages, databases, rows }: BackCounts): string | null {
+  const table = databases === 0 ? null : `${count(databases, "database", "databases")} with ${count(rows, "row", "rows")}`;
+  const parts = [pages === 0 ? null : count(pages, "page", "pages"), table].filter((x) => x !== null);
+  return parts.length === 0 ? null : parts.join(" and ");
+}
+
+/** What taking an import back will do, said before asking (decision 0154). */
+export function lookLines(look: Look): string[] {
+  const goes = backCount(look.goes);
+  const one = look.goes.pages + look.goes.databases === 1;
+  const lines: string[] = [];
+  if (goes !== null) lines.push(`${goes} ${one ? "goes" : "go"} to the trash.`);
+  else if (look.trashed > 0) lines.push(`${look.stayed > 0 ? "Everything else it made" : "Everything it made"} is in the trash already. Take it back, and importing this export again adds those pages again.`);
+  else lines.push("There's nothing to take back: everything it made was changed or deleted since.");
+  if (look.stayed > 0) {
+    const stay = `${look.stayed.toLocaleString("en-US")} ${look.stayed === 1 ? "stays" : "stay"}`;
+    // Those the asker may not see aren't named.
+    lines.push(look.stays.length === 0 ? `${stay}, in someone else's Private pages.` : `${stay}, because of changes made after the import.`);
+  }
+  return lines;
+}
+/** Whether there's anything for taking it back to do. */
+export const canGo = (look: Look): boolean => look.goes.pages + look.goes.databases + look.goes.rows + look.trashed > 0;
+
+/** What went, once an import was taken back. */
+export function takenLine(back: TakenBack): string {
+  const went = backCount(back);
+  const stayed = back.stayed === 0 ? "" : ` ${back.stayed.toLocaleString("en-US")} stayed, because of changes made after the import.`;
+  return `${went === null ? `${back.stayed > 0 ? "Everything else it made" : "Everything it made"} was in the trash already.` : `${went} went to the trash.`}${stayed}`;
+}
+
+const WHY: Record<Why, string> = {
+  words: "its text was changed",
+  place: "it was renamed, moved or given an icon",
+  table: "this table was changed, or another table links to it",
+  shared: "it's shared with a guest, or has a public link",
+  comments: "it has comments",
+  added: "a page was added inside it",
+  holds: "something inside it stays",
+  inside: "the page or table it's in stays",
+};
+export const whyLabel = (why: Why): string => WHY[why] ?? "it was changed";
 
 /** Where the import goes, in words, for the screen's summary. */
 export function destinationLine(job: Pick<JobView, "destination" | "parentId">, titleOf: (id: string) => string | undefined): string {

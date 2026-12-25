@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
-import { ImportError, type Imports, type JobView, type Preview } from "./client.ts";
+import { ImportError, type Imports, type JobView, type Look, type Preview } from "./client.ts";
 import { deviceMemory, ImportScreen, shownJob, type Place, type Remembered } from "./ImportScreen.tsx";
 
 /** The import screen (M4 PR 3; decision 0062) against a job server held in memory. */
@@ -87,14 +87,28 @@ const view = (over: Partial<JobView> = {}): JobView => ({
   result: null,
   createdAt: "2026-12-11T00:00:00.000Z",
   finishedAt: null,
+  canTakeBack: false,
+  takenBack: null,
   ...over,
 });
+
+/** What taking an import back would do, unless a test says otherwise. */
+const LOOK: Look = {
+  goes: { pages: 38, databases: 1, rows: 20 },
+  stayed: 2,
+  stays: [
+    { id: "p_plan", title: "Plan", kind: "page", why: "words" },
+    { id: "p_blank", title: "", kind: "page", why: "holds" },
+  ],
+  trashed: 0,
+};
 
 /** A job server in memory: each call is logged, and a test moves the job along with `set`. */
 function fake(existing: JobView[] = []) {
   const jobs = new Map(existing.map((j) => [j.id, j]));
   const calls: string[] = [];
   const failures = new Map<string, Error>();
+  const looks = new Map<string, Look>();
   const fail = (name: string) => {
     const error = failures.get(name);
     if (error !== undefined) throw error;
@@ -123,8 +137,10 @@ function fake(existing: JobView[] = []) {
     read: async (id) => (calls.push(`read ${id}`), fail("read"), update(id, { state: "reading" })),
     start: async (id, databases, beside = []) => (calls.push(`start ${JSON.stringify(databases)}${beside.length === 0 ? "" : ` beside ${JSON.stringify(beside)}`}`), fail("start"), update(id, { state: "writing", progress: { batches: 2, done: 0 } })),
     cancel: async (id) => (calls.push(`cancel ${id}`), fail("cancel"), update(id, { state: "cancelled", problem: "Cancelled by the member who started it." })),
+    lookBack: async (id) => (calls.push(`look ${id}`), fail("look"), looks.get(id) ?? LOOK),
+    takeBack: async (id) => (calls.push(`back ${id}`), fail("back"), update(id, { canTakeBack: false, takenBack: { at: "2026-12-25T00:00:00.000Z", ...(looks.get(id) ?? LOOK).goes, stayed: (looks.get(id) ?? LOOK).stayed } })),
   };
-  return { imports, calls, failures, set: update, jobs };
+  return { imports, calls, failures, looks, set: update, jobs };
 }
 
 /** What was asked of the server but for the checks on a timer: on a slow machine any number come before a test looks. */
@@ -611,5 +627,275 @@ describe("edge cases", () => {
     expect((await screen.findByTestId("import-progress")).textContent).toMatch(/^Uploading 0 bytes of 3 bytes\. Keep this tab open/);
     release();
     await screen.findByText("Reading your export…");
+  });
+});
+
+/** A finished import that can be taken back. */
+const FINISHED = view({ id: "j_done", state: "done", canTakeBack: true, result: { counts: { pages: 40, databases: 1, rows: 20, attachments: 0 }, left: [], top: [{ id: "p_top", title: "Top", kind: "page" }] } });
+const takeBack = async () => fireEvent.click(await screen.findByRole("button", { name: "Take this import back" }));
+const lines = async () => (await screen.findByTestId("import-back-lines")).textContent;
+
+describe("positive", () => {
+  it("says what goes and what stays before asking, then what went (decision 0154)", async () => {
+    const s = setup([FINISHED]);
+    await takeBack();
+    expect(await lines()).toBe("38 pages and 1 database with 20 rows go to the trash.2 stay, because of changes made after the import.");
+    expect(document.activeElement).toBe(screen.getByTestId("import-back-lines"));
+    expect(within(screen.getByRole("list", { name: "What stays" })).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Plan: its text was changed", "Untitled: something inside it stays"]);
+    expect(screen.getByText("Nothing is deleted for good: you can restore it from the trash. Any files it brought still count toward your storage while they're there.")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Take this import back?" })).toBeTruthy();
+    expect(s.calls).not.toContain("back j_done");
+    fireEvent.click(screen.getByRole("link", { name: "Plan" }));
+    expect(s.opened).toEqual(["p_plan"]);
+    fireEvent.click(screen.getByRole("button", { name: "Move to the trash" }));
+    expect((await screen.findByTestId("import-taken-back")).textContent).toBe("38 pages and 1 database with 20 rows went to the trash. 2 stayed, because of changes made after the import.");
+    expect(document.activeElement).toBe(screen.getByTestId("import-taken-back"));
+    expect(screen.getByText(/^To undo this, restore a page from the trash.*aren't added twice\.$/)).toBeTruthy();
+    expect(screen.getByTestId("import-progress").textContent).toBe("This import was taken back.");
+    // Its links led to pages that are in the trash now.
+    expect(screen.queryByRole("link", { name: "Top" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Take this import back" })).toBeNull();
+    expect(s.calls.filter((c) => c === "back j_done")).toHaveLength(1);
+  });
+
+  it("offers it for a cancelled import and a failed one", async () => {
+    for (const state of ["cancelled", "failed"] as const) {
+      setup([view({ id: "j_x", state, problem: "It stopped.", canTakeBack: true })]);
+      expect(await screen.findByRole("button", { name: "Take this import back" })).toBeTruthy();
+      cleanup();
+    }
+  });
+
+  it("lists earlier imports that can be taken back, a member's among them, and opens one", async () => {
+    const theirs = { ...FINISHED, id: "j_theirs", mine: false, sourceKey: "Handbook", destination: "private" as const };
+    const putAway = memory("j_done");
+    const s = setup([FINISHED, theirs, view({ id: "j_kept", state: "done", sourceKey: "Old" })], { putAway, manager: true });
+    const list = await screen.findByRole("region", { name: "Earlier imports" });
+    const items = within(list).getAllByRole("listitem").map((l) => l.textContent);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatch(/^Team, .*1[01].*:\d\d.*, at the top level of the workspace$/);
+    expect(items[1]).toMatch(/^Handbook, .*:\d\d.*, in your Private pages, by another member$/);
+    fireEvent.click(within(list).getByRole("button", { name: /^Handbook, / }));
+    await takeBack();
+    await lines();
+    fireEvent.click(screen.getByRole("button", { name: "Move to the trash" }));
+    await screen.findByTestId("import-taken-back");
+    // Back to the form: it's off the list, and the member's own put-away import stays put away.
+    fireEvent.click(screen.getByRole("button", { name: "Import another export" }));
+    await waitFor(() => expect(within(screen.getByRole("region", { name: "Earlier imports" })).getAllByRole("listitem")).toHaveLength(1));
+    expect(putAway.value()).toBe("j_done");
+    expect(s.calls).toContain("back j_theirs");
+  });
+});
+
+describe("negative", () => {
+  it("doesn't offer what the server says can't be taken back, or a server from before doesn't mention", async () => {
+    const { canTakeBack: _c, takenBack: _t, ...before } = FINISHED;
+    for (const job of [{ ...FINISHED, canTakeBack: false }, before]) {
+      setup([job]);
+      await screen.findByTestId("import-made");
+      expect(screen.getByTestId("import-progress").textContent).toBe("Imported.");
+      expect(screen.queryByRole("button", { name: "Take this import back" })).toBeNull();
+      expect(screen.queryByTestId("import-taken-back")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Import another export" }));
+      await screen.findByTestId("import-drop");
+      expect(screen.queryByRole("region", { name: "Earlier imports" })).toBeNull();
+      cleanup();
+    }
+  });
+
+  it("does nothing when the member keeps it", async () => {
+    const s = setup([FINISHED]);
+    await takeBack();
+    await lines();
+    fireEvent.click(screen.getByRole("button", { name: "Keep the import" }));
+    expect(screen.queryByTestId("import-back-lines")).toBeNull();
+    expect(screen.getByRole("button", { name: "Take this import back" })).toBeTruthy();
+    expect(s.calls.filter((c) => c.startsWith("back"))).toEqual([]);
+  });
+
+  it("says why it couldn't look, and can look again", async () => {
+    const s = setup([FINISHED]);
+    s.failures.set("look", new ImportError(0, "Can't reach the server."));
+    await takeBack();
+    expect((await screen.findByRole("alert")).textContent).toBe("Can't reach the server.");
+    s.failures.clear();
+    await takeBack();
+    await lines();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("looks again before asking again when taking it back was refused", async () => {
+    const s = setup([FINISHED]);
+    await takeBack();
+    await lines();
+    s.failures.set("back", new ImportError(409, "Someone is changing these pages now, so nothing was taken back."));
+    fireEvent.click(screen.getByRole("button", { name: "Move to the trash" }));
+    expect((await screen.findByRole("alert")).textContent).toMatch(/nothing was taken back/);
+    expect(screen.queryByTestId("import-back-lines")).toBeNull();
+    s.looks.set("j_done", { ...LOOK, goes: { pages: 1, databases: 0, rows: 0 }, stayed: 0, stays: [] });
+    await takeBack();
+    expect(await lines()).toBe("1 page goes to the trash.");
+    expect(screen.queryByRole("list", { name: "What stays" })).toBeNull();
+  });
+
+  it("offers no button when everything was changed, only what stays", async () => {
+    const s = setup([FINISHED]);
+    s.looks.set("j_done", { ...LOOK, goes: { pages: 0, databases: 0, rows: 0 } });
+    await takeBack();
+    expect(await lines()).toMatch(/^There's nothing to take back/);
+    expect(screen.queryByRole("button", { name: "Move to the trash" })).toBeNull();
+    expect(screen.queryByText(/still count toward your storage/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByTestId("import-back-lines")).toBeNull();
+  });
+});
+
+describe("edge cases", () => {
+  it("sends it once however often it's pressed, and says it's working", async () => {
+    const s = setup([FINISHED]);
+    const takes = s.imports.takeBack;
+    let release = () => {};
+    s.imports.takeBack = async (id) => (await new Promise<void>((resolve) => (release = resolve)), takes(id));
+    await takeBack();
+    await lines();
+    fireEvent.click(screen.getByRole("button", { name: "Move to the trash" }));
+    const busy = await screen.findByRole("button", { name: "Moving to the trash…" });
+    expect(busy).toHaveProperty("disabled", true);
+    fireEvent.click(busy);
+    release();
+    await screen.findByTestId("import-taken-back");
+    expect(s.calls.filter((c) => c === "back j_done")).toHaveLength(1);
+  });
+
+  it("counts what stays beyond the names it's given, as pages private to someone else", async () => {
+    const s = setup([FINISHED]);
+    s.looks.set("j_done", { ...LOOK, stayed: 1_203 });
+    await takeBack();
+    await lines();
+    expect(screen.getByRole("list", { name: "What stays" }).lastElementChild!.textContent).toBe("and 1,201 more");
+  });
+
+  it("forgets what it was asked about one import when another is opened", async () => {
+    setup([FINISHED, { ...FINISHED, id: "j_two", sourceKey: "Two" }]);
+    await takeBack();
+    await lines();
+    fireEvent.click(screen.getByRole("button", { name: "Import another export" }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Two, / }));
+    expect(screen.queryByTestId("import-back-lines")).toBeNull();
+  });
+
+  it("keeps the list it had when the imports can't be listed again", async () => {
+    const s = setup([FINISHED]);
+    await screen.findByTestId("import-made");
+    s.failures.set("list", new ImportError(0, "Can't reach the server."));
+    fireEvent.click(screen.getByRole("button", { name: "Import another export" }));
+    await screen.findByTestId("import-drop");
+    expect(within(screen.getByRole("region", { name: "Earlier imports" })).getAllByRole("listitem")).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+});
+
+describe("positive", () => {
+  it("keeps whoever uses a keyboard where they were at each step", async () => {
+    setup([FINISHED]);
+    await takeBack();
+    await lines();
+    fireEvent.click(screen.getByRole("button", { name: "Keep the import" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Take this import back" }));
+    const heading = screen.getByRole("heading", { name: "Import" });
+    fireEvent.click(screen.getByRole("button", { name: "Import another export" }));
+    expect(document.activeElement).toBe(heading);
+    screen.getByTestId("import-drop").focus();
+    fireEvent.click(screen.getByRole("button", { name: /^Team, / }));
+    expect(document.activeElement).toBe(heading);
+  });
+});
+
+describe("negative", () => {
+  it("shows it taken back when only the answer was lost, or someone else did it meanwhile", async () => {
+    const s = setup([FINISHED]);
+    await takeBack();
+    await lines();
+    s.set("j_done", { canTakeBack: false, takenBack: { at: "2026-12-25T00:00:00.000Z", pages: 3, databases: 0, rows: 0, stayed: 0 } });
+    s.failures.set("back", new ImportError(0, "Can't reach the server."));
+    fireEvent.click(screen.getByRole("button", { name: "Move to the trash" }));
+    expect((await screen.findByTestId("import-taken-back")).textContent).toBe("3 pages went to the trash.");
+    expect(screen.queryByRole("button", { name: "Take this import back" })).toBeNull();
+    expect(screen.queryByTestId("import-made")).toBeNull();
+  });
+
+  it("doesn't go on saying that what a cancelled import wrote is kept, once it was taken back", async () => {
+    setup([view({ id: "j_x", state: "cancelled", problem: "Cancelled. Anything written before it stopped is kept.", canTakeBack: true })]);
+    await takeBack();
+    await lines();
+    expect(screen.getByText(/is kept\.$/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Move to the trash" }));
+    await screen.findByTestId("import-taken-back");
+    expect(screen.queryByText(/is kept\.$/)).toBeNull();
+  });
+
+  it("drops an old problem when an earlier import is opened", async () => {
+    const s = setup([FINISHED], { putAway: memory("j_done") });
+    s.failures.set("create", new ImportError(403, "You can't import here."));
+    await pick(["a.md", "a"]);
+    fireEvent.click(screen.getByRole("button", { name: "Upload and read" }));
+    await screen.findByText("You can't import here.");
+    fireEvent.click(screen.getByRole("button", { name: /^Team, / }));
+    expect(screen.queryByText("You can't import here.")).toBeNull();
+  });
+});
+
+describe("edge cases", () => {
+  it("leaves the member where they went when the answer comes late, and takes it off the list", async () => {
+    const s = setup([FINISHED]);
+    const takes = s.imports.takeBack;
+    let release = () => {};
+    s.imports.takeBack = async (id) => (await new Promise<void>((resolve) => (release = resolve)), takes(id));
+    s.imports.list = async () => [FINISHED];
+    await takeBack();
+    await lines();
+    fireEvent.click(screen.getByRole("button", { name: "Move to the trash" }));
+    expect(screen.getByRole("button", { name: "Keep the import" })).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "Import another export" }));
+    await pick(["mine.md", "# Mine"]);
+    release();
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Earlier imports" })).toBeNull());
+    expect(screen.getByTestId("import-picked").textContent).toMatch(/mine\.md/);
+    expect(screen.queryByTestId("import-taken-back")).toBeNull();
+  });
+
+  it("says it's checking while it looks, and looks once", async () => {
+    const s = setup([FINISHED]);
+    const looks = s.imports.lookBack;
+    let release = () => {};
+    s.imports.lookBack = async (id) => (await new Promise<void>((resolve) => (release = resolve)), looks(id));
+    await takeBack();
+    const busy = screen.getByRole("button", { name: "Checking…" });
+    expect(busy).toHaveProperty("disabled", true);
+    fireEvent.click(busy);
+    release();
+    await lines();
+    expect(s.calls.filter((c) => c === "look j_done")).toHaveLength(1);
+  });
+
+  it("keeps the latest result put away after an older import of the member's own was opened", async () => {
+    const putAway = memory("j_done");
+    setup([FINISHED, { ...FINISHED, id: "j_older", sourceKey: "Older" }], { putAway });
+    fireEvent.click(await screen.findByRole("button", { name: /^Older, / }));
+    fireEvent.click(screen.getByRole("button", { name: "Import another export" }));
+    expect(putAway.value()).toBe("j_done");
+  });
+
+  it("puts away an import made since the list was read", async () => {
+    const putAway = memory("j_done");
+    const s = setup([FINISHED], { putAway });
+    await pick(["a.md", "a"]);
+    fireEvent.click(screen.getByRole("button", { name: "Upload and read" }));
+    await screen.findByText("Reading your export…");
+    s.set("j_new", { state: "done", result: { counts: { pages: 1, databases: 0, rows: 0, attachments: 0 }, left: [] } });
+    await screen.findByTestId("import-made");
+    fireEvent.click(screen.getByRole("button", { name: "Import another export" }));
+    expect(putAway.value()).toBe("j_new");
   });
 });

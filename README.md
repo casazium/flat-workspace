@@ -5,6 +5,7 @@ A block-based team workspace with flat per-workspace pricing, open formats in an
 - Plan: [docs/research/proposal-v3.md](docs/research/proposal-v3.md)
 - Rules for contributors and Claude Code: [CLAUDE.md](CLAUDE.md)
 - Open work: [docs/tasks.md](docs/tasks.md)
+- How the parts fit together: [docs/architecture.md](docs/architecture.md)
 
 ## Setup
 
