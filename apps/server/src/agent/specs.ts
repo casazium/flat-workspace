@@ -1,9 +1,10 @@
 import type { ToolSpec } from "@workspace/ai";
+import { MAX_CSV, MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "./table.ts";
 
 /**
  * The tools as a model reads them (docs/design/m6-ai-mcp.md, "One layer of tools, two front doors"; decision 0082):
  * fixed text and schemas, the same bytes on every request, so the prompt cache holds and the model's thinking stays
- * its own between rounds. Chat offers the readers and six writers; each writer's call becomes a proposal the person
+ * its own between rounds. Chat offers the readers and seven writers; each writer's call becomes a proposal the person
  * applies or not (apps/server/src/ai/chat.ts). Moving and trashing are not offered in chat (question 6).
  */
 
@@ -48,6 +49,13 @@ export const READ_TOOLS: readonly ToolSpec[] = [
   },
 ];
 
+/** The table of a new database, as chat and connected tools are told to write it (decision 0158). */
+export const CSV = {
+  type: "string",
+  maxLength: MAX_CSV,
+  description: `The whole table as CSV: a first line of column names, then a line for each row, at most ${MAX_TABLE_ROWS} rows and ${MAX_TABLE_COLUMNS} columns. The first column names each row. Quote a value that has a comma. Dates as YYYY-MM-DD, numbers without units.`,
+};
+
 export const WRITE_TOOLS: readonly ToolSpec[] = [
   {
     name: "create_page",
@@ -55,6 +63,14 @@ export const WRITE_TOOLS: readonly ToolSpec[] = [
     schema: object({ title, markdown: markdown("The page's whole text, written out, not a note of what it will hold."), parentId: id("The page to put it under."), private: { type: "boolean", description: "Make it in the person's Private pages, seen only by them." } }, [
       "title",
       "markdown",
+    ]),
+  },
+  {
+    name: "create_database",
+    description: "Proposes a new database (a table of rows with named columns), filled with rows.",
+    schema: object({ title: { ...title, minLength: 1, description: "The database's title, one line." }, csv: CSV, parentId: id("The page to put it under."), private: { type: "boolean", description: "Make it in the person's Private pages, seen only by them." } }, [
+      "title",
+      "csv",
     ]),
   },
   {
@@ -93,5 +109,7 @@ export const WRITE_TOOLS: readonly ToolSpec[] = [
 
 /** Chat's tools, readers first, in a fixed order. */
 export const CHAT_TOOLS: readonly ToolSpec[] = [...READ_TOOLS, ...WRITE_TOOLS];
+/** The same for a tab opened before chat could make databases, which can't show one's card. */
+export const OLDER_CHAT_TOOLS: readonly ToolSpec[] = CHAT_TOOLS.filter((t) => t.name !== "create_database");
 
 export const WRITE_NAMES: ReadonlySet<string> = new Set(WRITE_TOOLS.map((t) => t.name));

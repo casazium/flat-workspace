@@ -1,8 +1,9 @@
 import { fromJsonSchema, McpServer, type CallToolResult, type ToolAnnotations } from "@modelcontextprotocol/server";
 import { randomUUID } from "node:crypto";
 import { PRODUCT_ID } from "../product.ts";
-import { READ_TOOLS } from "../agent/specs.ts";
+import { CSV, READ_TOOLS } from "../agent/specs.ts";
 import {
+  createDatabase,
   createPage,
   createRow,
   editPage,
@@ -81,6 +82,18 @@ export const MCP_TOOLS: readonly Spec[] = [
     schema: object(
       { title, markdown: markdown("The page's text."), parentId: id("The page to put it under."), private: { type: "boolean", description: "Make it in the person's Private pages, seen only by them." }, idempotencyKey },
       ["title", "markdown"],
+    ),
+    level: "write",
+    annotations: { ...CLOSED, destructiveHint: false },
+  },
+  {
+    name: "create_database",
+    title: "Make a database",
+    description:
+      "Makes a database, a table of rows with named columns, filled with rows: under a page, or at the top of the workspace when no parent is given; or, with `private`, at the top of the person's Private pages. All of it is made, or nothing. Columns get their types from their values: text, number, date, checkbox, select or link. Returns its id; read it with get_database and get_rows.",
+    schema: object(
+      { title: { ...title, minLength: 1, description: "The database's title, one line." }, csv: CSV, parentId: id("The page to put it under."), private: { type: "boolean", description: "Make it in the person's Private pages, seen only by them." }, idempotencyKey },
+      ["title", "csv"],
     ),
     level: "write",
     annotations: { ...CLOSED, destructiveHint: false },
@@ -196,6 +209,8 @@ export async function runTool(deps: ToolDeps, caller: Caller, name: string, inpu
         private: input["private"],
         idempotencyKey: keyOr(input["idempotencyKey"]),
       });
+    case "create_database":
+      return createDatabase(deps, caller, { parentId: input["parentId"] ?? null, title: input["title"], csv: input["csv"], private: input["private"], idempotencyKey: keyOr(input["idempotencyKey"]) });
     case "rename_page":
       return renamePage(deps, caller, { pageId: input["pageId"], title: input["title"], idempotencyKey: keyOr(input["idempotencyKey"]) });
     case "append_to_page":

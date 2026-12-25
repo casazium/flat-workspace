@@ -21,3 +21,8 @@ export * from "./ours/index.ts";
 // Our format's fidelity: two exports compared construct by construct, and scored as every format is.
 export { compareExports, type CompareOptions } from "./fidelity/ours.ts";
 export { constructScores, formatScore } from "./fidelity/scores.ts";
+// A table a model wrote (decision 0158): the scanner and the type finder. What it does with damage is apps/server's own.
+export { ReaderLimit } from "./types.ts";
+export { propertyFor, scanCsv } from "./readers/csv.ts";
+export { inferColumn } from "./readers/infer.ts";
+export { sanitizeName, withSuffix } from "./readers/names.ts";

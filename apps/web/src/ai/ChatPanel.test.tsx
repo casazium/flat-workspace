@@ -1234,3 +1234,111 @@ describe("while an answer is on its way", () => {
     }
   });
 });
+
+const PEOPLE: ChatProposal = {
+  id: "pr_db",
+  tool: "create_database",
+  input: { parentId: "p_open", title: "People", csv: "Name,City\nAda,Oslo", hash: "h1" },
+  preview: { parent: { id: "p_open", title: "Plan" }, private: false, title: "People", table: { titleColumn: "Name", columns: [{ name: "City", type: "text" }], rows: [{ title: "Ada", values: ["Oslo"] }], count: 1 } },
+};
+const people = () => within(screen.getByRole("region", { name: "Proposed: New database “People” in “Plan”" }));
+
+describe("a new database", () => {
+  const asked = async (text: string, proposal = PEOPLE) => {
+    const t = setup();
+    t.send(text);
+    t.line({ type: "proposal", proposal });
+    t.line({ type: "text", text: "Here it is." });
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    return t;
+  };
+
+  it("positive: shows its table, is applied with what the server gave, and opens", async () => {
+    const t = await asked("a table of people");
+    expect(people().getByRole("table", { name: "1 row" })).toBeTruthy();
+    expect(people().getByRole("cell", { name: "Oslo" })).toBeTruthy();
+    t.setApply(async () => ({ pageId: "p_made" }));
+    fireEvent.click(people().getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(people().getByText(/Applied/)).toBeTruthy());
+    expect(t.applied).toMatchObject([{ tool: "create_database", input: PEOPLE.input }]);
+    t.send("add Bo to it");
+    expect(t.asked[1]!.messages[1]).toMatchObject({ proposals: [{ tool: "create_database", state: "applied", made: "p_made" }] });
+  });
+
+  it("positive: can go at the top instead, as Private as it was, and be switched back", () => {
+    const top = atTop(PEOPLE)!;
+    expect(top.input).toEqual({ ...PEOPLE.input, parentId: null, private: false, from: "p_open" });
+    expect(proposalTitle(top)).toBe("New database “People” at the top of the workspace");
+    const mine = { ...PEOPLE, preview: { ...PEOPLE.preview, private: true } as ChatProposal["preview"] };
+    expect(atTop(mine)!.input["private"]).toBe(true);
+    expect(proposalTitle(mine)).toContain("in “Plan”");
+    expect(proposalTitle(atTop(mine)!)).toBe("New database “People” in your Private pages");
+  });
+
+  it("negative: says the count is off, before and after Apply, and only where it is", async () => {
+    await asked("a table of people. make 100 rows.");
+    expect(people().getByText("You asked for 100 rows. This has 1.")).toBeTruthy();
+    fireEvent.click(people().getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(people().getByText(/Applied/)).toBeTruthy());
+    expect(people().getByText("You asked for 100 rows. This has 1.")).toBeTruthy();
+    cleanup();
+    await asked("a table with 1 row");
+    expect(people().queryByText(/You asked for/)).toBeNull();
+  });
+
+  it("negative: one the server would make differently now isn't made, and is asked for again", async () => {
+    const t = await asked("a table of people. make 100 rows.");
+    t.setApply(() => Promise.reject(new ApiError(409, "changed", "the table would be read differently now")));
+    fireEvent.click(people().getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(people().getByText(/This table would now be made differently than it's shown, so nothing was made\./)).toBeTruthy());
+    fireEvent.click(people().getByRole("button", { name: "Ask again" }));
+    expect(t.asked[1]!.messages.at(-1)!.text).toBe("The database on that card couldn't be made as it was shown. Propose the same database again.");
+  });
+
+  it("edge case: the length limit says what to ask for less of", async () => {
+    const t = setup();
+    t.send("a table of 200 rows");
+    t.line({ type: "text", text: "Here" });
+    t.line({ type: "done", stop: "limit" });
+    await t.end();
+    expect(screen.getByText(/The answer reached its length limit\. Ask for less at once: for a table, fewer rows or columns\./)).toBeTruthy();
+  });
+});
+
+describe("asked for as a change, and still none", () => {
+  it("negative: says what chat can change instead of offering the same button again, until the next question", async () => {
+    const t = setup();
+    const answered = async (text: string) => {
+      t.line({ type: "text", text });
+      t.line({ type: "done", stop: "end" });
+      await t.end();
+    };
+    t.send("add a column to this database");
+    await answered("Add a column called City.");
+    fireEvent.click(screen.getByRole("button", { name: "Ask for it as a change" }));
+    expect(t.asked[1]!.messages.at(-1)!.text).toBe(ASK_FOR_CHANGE);
+    await answered("I can't do that.");
+    expect(screen.getByText("Chat couldn't make this change. It can make pages, databases and rows, and change pages and rows. It can't change a database's columns.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Ask for it as a change" })).toBeNull();
+    t.send("then write the text");
+    await answered("Some text.");
+    expect(screen.queryByText(/Chat couldn't make this change/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Ask for it as a change" })).toBeTruthy();
+  });
+
+  it("edge case: a card that did come is shown without it", async () => {
+    const t = setup();
+    t.send("a table");
+    t.line({ type: "text", text: "| Name |" });
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    fireEvent.click(screen.getByRole("button", { name: "Ask for it as a change" }));
+    t.line({ type: "proposal", proposal: PEOPLE });
+    t.line({ type: "text", text: "Proposed." });
+    t.line({ type: "done", stop: "end" });
+    await t.end();
+    expect(people().getByRole("button", { name: "Apply" })).toBeTruthy();
+    expect(screen.queryByText(/Chat couldn't make this change/)).toBeNull();
+  });
+});

@@ -4,7 +4,7 @@ import { loadPageAccess, READABLE_PAGES_SQL } from "@workspace/db/access";
 import { parseDoc } from "@workspace/editor";
 import { writeMarkdown, type Loss } from "@workspace/export";
 import { readAgentMarkdown, type AgentLookup, type ProseMirrorJson, type ReportItem } from "@workspace/import";
-import type { Property } from "@workspace/schema";
+import type { Property, View } from "@workspace/schema";
 import { DIGITS, keyAfter, MAX_KEY_LENGTH } from "@workspace/schema/order";
 import { storedBody } from "@workspace/sync/body";
 import type { AgentNote } from "@workspace/tokens";
@@ -13,8 +13,9 @@ import type pg from "pg";
 import type { Bodies } from "../imports/bodies.ts";
 import { search as searchWorkspace } from "../search/route.ts";
 import { applyUpload, type Result } from "../upload/apply.ts";
-import { hashOp, type Op, type Table } from "../upload/parse.ts";
+import { canonical, hashOp, type Op, type Table } from "../upload/parse.ts";
 import { blockHash, place as placeBlocks, type Block, type Place } from "./blocks.ts";
+import { propertyOf, readTable, TableProblem, type Table as ReadTable, type TableColumn } from "./table.ts";
 
 /**
  * The tools chat and the MCP server share (docs/design/m6-ai-mcp.md, "One layer of tools, two front doors"; M6 PR 2b;
@@ -400,7 +401,7 @@ export async function getRows({ pool }: ToolDeps, caller: Caller, input: { datab
 // ---- Writing -------------------------------------------------------------------------------------------------------
 
 export type Written = { pageId: string; changed: ReportItem[] };
-type Action = "create_page" | "rename_page" | "move_page" | "trash_page" | "create_row" | "update_row" | "trash_row";
+type Action = "create_page" | "create_database" | "rename_page" | "move_page" | "trash_page" | "create_row" | "update_row" | "trash_row";
 
 const keyOf = (value: unknown): string => {
   if (typeof value !== "string" || !IDEMPOTENCY_KEY.test(value)) throw new ToolError("invalid", "an idempotency key is 8 to 100 letters, digits, - or _");
@@ -533,7 +534,25 @@ function privateOf(value: unknown): boolean {
 }
 
 /** A page under one others see is seen by them too, whatever was asked. */
-const SEEN_THERE = () => new ToolError("invalid", "a page under a workspace page isn't private: leave out parentId to make it in Private");
+const SEEN_THERE = (what: string) => new ToolError("invalid", `a ${what} under a workspace page isn't private: leave out parentId to make it in Private`);
+
+/** Where a new page or database goes: under a page the person can change, or at the top of the workspace or of their Private pages. */
+async function whereTo(pool: pg.Pool, caller: Caller, what: "page" | "database", input: { parentId?: unknown; private?: unknown }): Promise<{ parent: PageRow | null; scope: "workspace" | "private" }> {
+  const wantsPrivate = privateOf(input.private);
+  if (wantsPrivate && (!caller.privateAllowed || caller.role === "guest")) throw new ToolError("invalid", `a ${what} can't be made in Private here`);
+  const parent = input.parentId === undefined || input.parentId === null ? null : await reach(pool, caller, input.parentId, "edit");
+  if (parent !== null && parent.kind !== "page") throw new ToolError("invalid", what === "page" ? "pages go under pages; rows go in a database" : "a database goes under a page, or at the top");
+  if (wantsPrivate && parent?.scope === "workspace") throw SEEN_THERE(what);
+  return { parent, scope: parent?.scope ?? (wantsPrivate ? "private" : "workspace") };
+}
+
+/** Refuses what a person moved to where others see it, if the page it was first for has become Private since. */
+async function refuseFromPrivate(pool: pg.Pool, caller: Caller, scope: "workspace" | "private", from: unknown, what: "text" | "table"): Promise<void> {
+  if (scope !== "workspace" || typeof from !== "string") return;
+  // Only their own: whether anyone else's page is Private isn't told.
+  const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'private' AND owner_id = $3", [from, caller.workspaceId, caller.userId]);
+  if (rowCount !== 0) throw new ToolError("invalid", `the page this ${what} was for is one of your Private pages now, so it isn't put where others see it`);
+}
 
 /** Makes a page, under `parentId` or at the top level (in Private, if asked), with Markdown as its text. */
 export async function createPage(
@@ -545,17 +564,8 @@ export async function createPage(
   const key = keyOf(input.idempotencyKey);
   const title = titleOf(input.title ?? "");
   const markdown = markdownOf(input.markdown ?? "");
-  const wantsPrivate = privateOf(input.private);
-  if (wantsPrivate && (!caller.privateAllowed || caller.role === "guest")) throw new ToolError("invalid", "a page can't be made in Private here");
-  const parent = input.parentId === undefined || input.parentId === null ? null : await reach(pool, caller, input.parentId, "edit");
-  if (parent !== null && parent.kind !== "page") throw new ToolError("invalid", "pages go under pages; rows go in a database");
-  if (wantsPrivate && parent?.scope === "workspace") throw SEEN_THERE();
-  const scope = parent?.scope ?? (wantsPrivate ? "private" : "workspace");
-  if (scope === "workspace" && typeof input.from === "string") {
-    // Only their own: whether anyone else's page is Private isn't told.
-    const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'private' AND owner_id = $3", [input.from, caller.workspaceId, caller.userId]);
-    if (rowCount !== 0) throw new ToolError("invalid", "the page this text was for is one of your Private pages now, so it isn't put where others see it");
-  }
+  const { parent, scope } = await whereTo(pool, caller, "page", input);
+  await refuseFromPrivate(pool, caller, scope, input.from, "text");
   // The text is part of the page's id, so the same key with other text is another change, and refused as one.
   const pageId = `p_${derived(caller, `${key}\u0000${createHash("sha256").update(markdown).digest("hex")}`, "page")}`;
   const read = await readMarkdown(pool, caller, null, null, markdown);
@@ -571,6 +581,103 @@ export async function createPage(
     async (db) => void (await db.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2) ON CONFLICT (page_id) DO NOTHING", [pageId, storedBody(doc)])),
   );
   return { pageId, changed: read.changed };
+}
+
+/** A title and a table as asked for, and where it would go. */
+type DatabaseInput = { parentId?: unknown; private?: unknown; title?: unknown; csv?: unknown };
+
+const databaseTitleOf = (value: unknown): string => {
+  const title = titleOf(value);
+  if (title === "") throw new ToolError("invalid", "give the database a title");
+  return title;
+};
+/** A guest may add pages under one shared with them, and never a database. */
+const refuseGuest = (caller: Caller) => {
+  if (caller.role === "guest") throw new ToolError("invalid", "guests can't make databases");
+};
+
+/** A table that can't be used as written. `private` says whether it was for Private, so that chat never offers it elsewhere. */
+export class TableRefusal extends ToolError {
+  override name = "TableRefusal";
+  readonly private: boolean;
+  constructor(message: string, isPrivate: boolean) {
+    super("invalid", message);
+    this.private = isPrivate;
+  }
+}
+
+function tableFrom(csv: unknown, scope: "workspace" | "private"): ReadTable {
+  try {
+    return readTable(csv);
+  } catch (error) {
+    if (error instanceof TableProblem) throw new TableRefusal(error.message, scope === "private");
+    throw error;
+  }
+}
+
+/** Everything read from the CSV, as one hash: if a newer server reads the same CSV otherwise, what the card showed isn't made. */
+const hashOfTable = (table: ReadTable) => createHash("sha256").update(canonical(table)).digest("hex");
+
+/** Every write that makes the database: its page, its columns, a table view, its rows and their values, in that order. */
+function databaseWrites(caller: Caller, databaseId: string, at: { parentId: string | null; scope: "workspace" | "private"; sortKey: string }, title: string, table: ReadTable): Write[] {
+  const id = (prefix: string, what: string) => `${prefix}_${derived(caller, databaseId, what)}`;
+  let position: string | null = null;
+  const next = () => (position = keyAfter(position));
+  const properties = table.columns.map((column, i) => propertyOf(id("p", `property ${i}`), column, (option) => id("o", `option ${i} ${option}`)));
+  const valueOf = (i: number, value: string | number | boolean | null) => {
+    const property = properties[i]!;
+    return property.type === "select" ? property.options.find((o) => o.name === value)!.id : value;
+  };
+  const view: View = { id: id("v", "view"), databaseId, name: "Table", type: "table", filters: [], sorts: [], hiddenPropertyIds: [] };
+  const writes: Write[] = [
+    { table: "page", id: databaseId, op: "PUT", data: { workspace_id: caller.workspaceId, parent_id: at.parentId, scope: at.scope, title, sort_key: at.sortKey, kind: "database" } },
+    ...properties.map((property): Write => ({ table: "database_property", id: property.id, op: "PUT", data: { database_id: databaseId, position: next(), property } })),
+    { table: "database_view", id: view.id, op: "PUT", data: { database_id: databaseId, position: keyAfter(null), view } },
+  ];
+  position = null;
+  const rows = table.rows.map((row, r) => ({ id: id("p", `row ${r}`), row, sortKey: next() }));
+  writes.push(...rows.map(({ id, row, sortKey }): Write => ({ table: "page", id, op: "PUT", data: { workspace_id: caller.workspaceId, parent_id: databaseId, scope: at.scope, title: row.title, sort_key: sortKey, kind: "row" } })));
+  writes.push(
+    ...rows.map(({ id, row }): Write => {
+      const cells = Object.fromEntries(row.values.flatMap((value, i) => (value === null ? [] : [[properties[i]!.id, valueOf(i, value)]])));
+      return { table: "row_values", id, op: "PUT", data: { database_id: databaseId, cells } };
+    }),
+  );
+  return writes;
+}
+
+/**
+ * Makes a database from a title and a table as CSV (decision 0158): its columns, a view and every row, in one upload,
+ * all or none. `hash` is of the table the person was shown (previewDatabase); one read otherwise now is refused.
+ *
+ * What is asked for is part of the database's id, so the same key with another table is another change, and refused as
+ * one. A retry finds the database already made, before the table is read again: a newer server may read it otherwise.
+ */
+export async function createDatabase({ pool }: ToolDeps, caller: Caller, input: DatabaseInput & { /** The page it was first for, where a person moved it from there. */ from?: unknown; hash?: unknown; idempotencyKey?: unknown }): Promise<{ databaseId: string }> {
+  needs(caller, "write");
+  refuseGuest(caller);
+  const key = keyOf(input.idempotencyKey);
+  const title = databaseTitleOf(input.title);
+  const asked = createHash("sha256").update(canonical([caller.workspaceId, input.parentId ?? null, privateOf(input.private), title, input.csv ?? null])).digest("hex");
+  const databaseId = `p_${derived(caller, `${key}\u0000${asked}`, "database")}`;
+  const made = async () => ((await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2", [databaseId, caller.workspaceId])).rowCount ?? 0) > 0;
+  if (await made()) return { databaseId };
+  const { parent, scope } = await whereTo(pool, caller, "database", input);
+  await refuseFromPrivate(pool, caller, scope, input.from, "table");
+  const table = tableFrom(input.csv, scope);
+  if (input.hash !== undefined && input.hash !== hashOfTable(table)) throw new ToolError("changed", "the table is read differently now than when it was shown; ask for it again");
+  const sortKey = await endOf(pool, caller, parent?.id ?? null, scope, key, databaseId, false);
+  try {
+    await upload(pool, caller, key, databaseWrites(caller, databaseId, { parentId: parent?.id ?? null, scope, sortKey }, title, table), {
+      action: "create_database",
+      pageId: databaseId,
+      detail: { rows: table.rows.length, columns: table.columns.length },
+    });
+  } catch (error) {
+    // The same call sent twice at once: the other one made it, at a place this one had not seen taken.
+    if (!(error instanceof ToolError) || !(await made())) throw error;
+  }
+  return { databaseId };
 }
 
 /**
@@ -817,18 +924,58 @@ export async function previewPage({ pool }: ToolDeps, caller: Caller, input: { p
   needs(caller, "write");
   const title = titleOf(input.title ?? "");
   const markdown = markdownOf(input.markdown ?? "");
-  const wantsPrivate = privateOf(input.private);
-  if (wantsPrivate && (!caller.privateAllowed || caller.role === "guest")) throw new ToolError("invalid", "a page can't be made in Private here");
-  const parent = input.parentId === undefined || input.parentId === null ? null : await reach(pool, caller, input.parentId, "edit");
-  if (parent !== null && parent.kind !== "page") throw new ToolError("invalid", "pages go under pages; rows go in a database");
-  if (wantsPrivate && parent?.scope === "workspace") throw SEEN_THERE();
+  const { parent, scope } = await whereTo(pool, caller, "page", input);
   const read = await readMarkdown(pool, caller, null, null, markdown);
   return {
     parent: parent === null ? null : { id: parent.id, title: parent.title },
-    private: (parent?.scope ?? (wantsPrivate ? "private" : "workspace")) === "private",
+    private: scope === "private",
     title,
     markdown: markdown.trim() === "" ? "" : await asMarkdown(pool, caller, read.blocks),
     changed: read.changed,
+  };
+}
+
+/** At most this much of a long value is shown on a card. */
+const MAX_SHOWN = 300;
+/** At most this many of a new database's rows are shown on its card. */
+export const SHOWN_ROWS = 5;
+export type DatabasePreview = {
+  parent: { id: string; title: string } | null;
+  private: boolean;
+  title: string;
+  table: {
+    /** The heading of the column that names the rows. */
+    titleColumn: string;
+    columns: Array<Pick<TableColumn, "name" | "type" | "format">>;
+    /** The first few rows, as the table holds them; a select's value is its option's name. */
+    rows: Array<{ title: string; values: Array<string | number | boolean | null> }>;
+    /** How many rows it makes. */
+    count: number;
+  };
+};
+
+/** A new database, checked as `createDatabase` checks it, without making it; with the hash that Apply sends back. */
+export async function previewDatabase({ pool }: ToolDeps, caller: Caller, input: DatabaseInput): Promise<{ preview: DatabasePreview; hash: string }> {
+  needs(caller, "write");
+  refuseGuest(caller);
+  const title = databaseTitleOf(input.title);
+  // Before the table is read: one refused must be known to be for Private.
+  const { parent, scope } = await whereTo(pool, caller, "database", input);
+  const table = tableFrom(input.csv, scope);
+  const short = <T>(value: T): T | string => (typeof value === "string" && value.length > MAX_SHOWN ? `${value.slice(0, MAX_SHOWN - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : value);
+  return {
+    preview: {
+      parent: parent === null ? null : { id: parent.id, title: parent.title },
+      private: scope === "private",
+      title,
+      table: {
+        titleColumn: table.titleColumn,
+        columns: table.columns.map(({ name, type, format }) => ({ name, type, ...(format === undefined ? {} : { format }) })),
+        rows: table.rows.slice(0, SHOWN_ROWS).map((r) => ({ title: short(r.title), values: r.values.map(short) })),
+        count: table.rows.length,
+      },
+    },
+    hash: hashOfTable(table),
   };
 }
 

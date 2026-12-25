@@ -5,7 +5,7 @@ import type { ToolCall } from "./types.ts";
  * words given back, a model reads that an answer to "rename this" is a sentence, and the next time writes the sentence
  * and calls nothing.
  */
-export const EARLIER_TOOLS = ["edit_page", "create_page", "rename_page", "create_row", "update_row"] as const;
+export const EARLIER_TOOLS = ["edit_page", "create_page", "create_database", "rename_page", "create_row", "update_row"] as const;
 /** What became of a proposal, as the person's tab knows it. */
 export const EARLIER_STATES = ["open", "applying", "applied", "discarded", "changed", "failed"] as const;
 export type EarlierState = (typeof EARLIER_STATES)[number];
@@ -71,11 +71,11 @@ export function earlierCall({ tool, input, state, made: madeId, cut = false }: E
   const whole = shortInput(input);
   if (whole === null) return null;
   const short = whole.input;
-  const made = (name: string, from: Record<string, unknown>) => ({ call: { id, name, input: from }, result: `${RESULT[state]}${state === "applied" && madeId !== undefined && (tool === "create_page" || tool === "create_row") ? ` Its id: ${madeId}.` : ""}${cut || whole.cut ? CUT : ""}` });
+  const made = (name: string, from: Record<string, unknown>) => ({ call: { id, name, input: from }, result: `${RESULT[state]}${state === "applied" && madeId !== undefined && (tool === "create_page" || tool === "create_database" || tool === "create_row") ? ` Its id: ${madeId}.` : ""}${cut || whole.cut ? CUT : ""}` });
   if (tool === "rename_page") return made(tool, { pageId: short["pageId"], title: short["title"] });
-  if (tool === "create_page") {
-    // Where the person moved it from is the card's to know: the tool takes no such field.
-    const { from: _, ...asked } = short;
+  if (tool === "create_page" || tool === "create_database") {
+    // Where the person moved it from, and the hash of a table, are the card's to know: the tool takes no such field.
+    const { from: _from, hash: _hash, ...asked } = short;
     return made(tool, asked);
   }
   if (tool !== "edit_page") return made(tool, short);

@@ -1,0 +1,357 @@
+import { CHAT_SYSTEM_PROMPT, OLDER_CHAT_SYSTEM_PROMPT, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn } from "@workspace/ai";
+import { testDatabase } from "@workspace/db/testing";
+import { TERMS_VERSION } from "@workspace/schema/terms";
+import { memberAccess } from "@workspace/sync/access";
+import { startPageServer, type PageServer } from "@workspace/sync/server";
+import { DEV_SECRET } from "@workspace/tokens";
+import type { FastifyInstance, LightMyRequestResponse } from "fastify";
+import { randomBytes } from "node:crypto";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { CHAT_TOOLS, OLDER_CHAT_TOOLS } from "../agent/specs.ts";
+import { callerOf, createPage, getDatabase, getRows, type DatabasePreview, type ToolDeps } from "../agent/tools.ts";
+import { AI_OFF, buildApp } from "../app.ts";
+import { syncBodies } from "../imports/bodies.ts";
+import { createInvite } from "../invites.ts";
+import { memoryTransport } from "../mail.ts";
+import { ensureWorkspaceOn } from "../plans/testing.ts";
+import { applyUpload } from "../upload/apply.ts";
+import { hashOp, type Op } from "../upload/parse.ts";
+import { ONE_COLUMN, PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_TABLE_ONLY } from "./chat.ts";
+
+/**
+ * A database asked for in chat (decision 0158), over the real routes with a scripted model: one card, nothing written
+ * before Apply, and everything then. What was asked for in Private is never offered where others see it, in any form.
+ */
+const db = await testDatabase();
+const pool = db.pool;
+const ORIGIN = "http://localhost:5173";
+const mail = memoryTransport();
+const WS = "w_chat_db";
+const config = { ...AI_OFF, managedKey: "sk-managed-test-0000000000", keyKey: randomBytes(32) };
+const USAGE = [{ model: "claude-opus-5-5", input: 300, output: 50, cacheRead: 0, cacheWrite: 0 }];
+
+/** The model's turns, in order: each request takes the next; past the end, it answers "done". */
+let script: Array<(request: StreamRequest) => readonly Step[]> = [];
+const asked: StreamRequest[] = [];
+const providerFor = (): Provider => {
+  return scriptedProvider((r) => {
+    asked.push(r);
+    const next = script.shift();
+    return next ? next(r) : [{ text: "done" }, { stop: "end", usage: USAGE }];
+  }, ["claude-opus-5-5", "claude-haiku-5-5"]);
+};
+const say = (text: string): ((r: StreamRequest) => readonly Step[]) => () => [{ text }, { stop: "end", usage: USAGE }];
+let calls = 0;
+const call = (name: string, input: unknown): ToolCall => ({ id: `call_${++calls}`, name, input });
+const use = (...called: ToolCall[]): ((r: StreamRequest) => readonly Step[]) => () => [{ stop: "end", usage: USAGE, calls: called }];
+
+let sync: PageServer;
+let app: FastifyInstance;
+let tools: ToolDeps;
+let bodies: ReturnType<typeof syncBodies>;
+
+type Person = { id: string; cookie: () => string; call: (method: "GET" | "POST" | "PUT" | "DELETE", url: string, body?: unknown, headers?: Record<string, string>) => Promise<LightMyRequestResponse> };
+let count = 0;
+async function signedIn(role: "owner" | "admin" | "member" | "guest"): Promise<Person> {
+  const n = ++count;
+  const email = `chatdb${n}@example.test`;
+  const jar = new Map<string, string>();
+  const raw = async (method: string, url: string, payload: unknown, headers: Record<string, string> = {}) => {
+    const h: Record<string, string> = { "x-real-ip": `10.9.0.${n}`, origin: ORIGIN, ...headers };
+    if (jar.size > 0) h["cookie"] = [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
+    const res = await app.inject({ method: method as "GET", url, headers: h, ...(payload === undefined ? {} : { payload: payload as object }) });
+    for (const c of res.cookies as Array<{ name: string; value: string }>) jar.set(c.name, encodeURIComponent(c.value));
+    return res;
+  };
+  const { secret } = await createInvite(pool, WS, { role });
+  await raw("POST", "/api/invites/start", { invite: secret });
+  await raw("POST", "/api/auth/email-otp/send-verification-otp", { email, type: "sign-in" });
+  const code = /is (\d{8})/.exec(mail.sent.filter((m) => m.to === email).at(-1)!.text)![1]!;
+  await raw("POST", "/api/auth/sign-in/email-otp", { email, otp: code });
+  expect((await raw("POST", "/api/invites/redeem", { terms: TERMS_VERSION, name: `Person ${n}` })).statusCode).toBe(200);
+  const id = (await pool.query<{ id: string }>(`SELECT id FROM auth."user" WHERE email = $1`, [email])).rows[0]!.id;
+  return { id, cookie: () => [...jar].map(([k, v]) => `${k}=${v}`).join("; "), call: (method, url, body, headers = {}) => raw(method, url, body, { "x-workspace-id": WS, ...headers }) };
+}
+
+let owner: Person;
+let member: Person;
+const lines = (res: LightMyRequestResponse) =>
+  res.body
+    .split("\n")
+    .filter((l) => l !== "")
+    .map((l) => JSON.parse(l) as Record<string, unknown> & { type: string });
+const of = (events: ReturnType<typeof lines>, type: string) => events.filter((e) => e.type === type);
+let chats = 0;
+const chatId = () => `chat_${++chats}_xxxxxxxx`;
+const SHOWS = { "x-chat-shows": "database" };
+/** Asks as a tab of this release does; `headers` for another. */
+const ask = (who: Person, text: string, over: Record<string, unknown> = {}, headers: Record<string, string> = SHOWS) => who.call("POST", "/api/ai/chat", { chatId: chatId(), pageId: null, messages: [{ role: "user", text }], ...over }, headers);
+let keys = 0;
+const key = () => `key_${++keys}_kkkkkkkk`;
+/** A page made by someone through the tools, with text. */
+const page = async (who: Person, markdown = "One\n\nTwo", over: { private?: boolean; title?: string } = {}) =>
+  (await createPage(tools, await callerOf(pool, { userId: who.id, workspaceId: WS, level: "write", agent: { via: "chat", key: "seed" }, privateAllowed: true }), { title: over.title ?? "Plan", markdown, idempotencyKey: key(), ...over })).pageId;
+/** A database that is there already, made through the upload path: the workspace's, or someone's own. */
+let seeds = 0;
+async function seeded(isPrivate = false, who: Person = member): Promise<{ databaseId: string }> {
+  const databaseId = `p_seed_${++seeds}`;
+  const op = { op: "PUT", table: "page", id: databaseId, data: { workspace_id: WS, parent_id: null, scope: isPrivate ? "private" : "workspace", title: "Seeded", sort_key: `m${seeds}`, kind: "database" } } as const;
+  expect((await applyUpload(pool, who.id, { installId: "seed", ops: [{ ...op, opId: `seed.${seeds}`, createdAt: Date.now(), hash: hashOp(op) } as Op] })).results.map((r) => r.status)).toEqual(["applied"]);
+  return { databaseId };
+}
+/** The tool results the model was given in its last request. */
+const resultsSent = () => (asked.at(-1)!.turns.filter((t) => t.role === "tool") as Array<Extract<Turn, { role: "tool" }>>).flatMap((t) => t.results);
+
+beforeAll(async () => {
+  sync = await startPageServer({ pool, tokenSecret: DEV_SECRET, access: memberAccess(pool), retryBaseMs: 5 });
+  bodies = syncBodies({ url: sync.url, secret: DEV_SECRET, timeoutMs: 10_000 });
+  tools = { pool, bodies };
+  app = buildApp({ pool, tokenSecret: DEV_SECRET, production: false, publicUrl: ORIGIN, mail, bodies, ai: { config, providerFor } });
+  await ensureWorkspaceOn(pool, WS, "Acme");
+  owner = await signedIn("owner");
+  member = await signedIn("member");
+}, 120_000);
+afterAll(async () => {
+  await app.close();
+  await sync.stop();
+  await db.drop();
+});
+beforeEach(async () => {
+  await pool.query("DELETE FROM app.ai_usage");
+  await pool.query("DELETE FROM app.ai_month_total");
+  await pool.query("DELETE FROM app.ai_setting");
+  await pool.query("DELETE FROM app.ai_person_setting");
+  await pool.query("DELETE FROM app.notification WHERE kind = 'ai_limit'");
+  await pool.query("DELETE FROM app.ai_notice");
+  script = [];
+  asked.length = 0;
+});
+
+const CSV = "Name,City\nAda,Oslo\nBo,\"Bergen, Vest\"";
+/** Its last row's quote is never closed. */
+const BAD = 'Name,City\nAda,Oslo\nBo,"Bergen';
+const table = (over: Record<string, unknown> = {}) => call("create_database", { title: "People", csv: CSV, ...over });
+type Card = { id: string; tool: string; input: Record<string, unknown>; preview: DatabasePreview & Record<string, unknown> };
+const cardsOf = (res: LightMyRequestResponse) => of(lines(res), "proposal").map((e) => e["proposal"] as Card);
+const said = () => resultsSent().map((r) => (r.error ? r.content : "ok"));
+const apply = (who: Person, card: Pick<Card, "tool" | "input">, idempotencyKey = key()) => who.call("POST", "/api/ai/apply", { chatId: chatId(), tool: card.tool, input: card.input, idempotencyKey });
+const count_ = async () => (await pool.query<{ n: number }>("SELECT count(*)::int AS n FROM app.page WHERE workspace_id = $1", [WS])).rows[0]!.n;
+const readBack = async (who: Person, databaseId: string) => {
+  const caller = await callerOf(pool, { userId: who.id, workspaceId: WS, level: "read", agent: { via: "chat", key: "seed" }, privateAllowed: true });
+  return { ...(await getDatabase(tools, caller, { databaseId })), ...(await getRows(tools, caller, { databaseId })) };
+};
+/** The workspace's own AI service, which reads Private pages only of those who allow it. */
+const ownAi = () => pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
+
+describe("positive", () => {
+  it("is shown as one card, makes nothing before Apply, then all of it, and can be added to in the next answer", async () => {
+    const pageId = await page(member);
+    const before = await count_();
+    script = [use(table({ parentId: pageId })), say("I've proposed it.")];
+    const events = lines(await ask(member, "a table of people under this page", { pageId }));
+    expect(events.map((e) => e.type)).toEqual(["step", "proposal", "text", "done"]);
+    const card = events[1]!["proposal"] as Card;
+    expect(card).toEqual({
+      id: expect.stringMatching(/^pr_/),
+      tool: "create_database",
+      input: { parentId: pageId, title: "People", csv: CSV, hash: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      preview: { parent: { id: pageId, title: "Plan" }, private: false, title: "People", table: { titleColumn: "Name", columns: [{ name: "City", type: "text" }], rows: [{ title: "Ada", values: ["Oslo"] }, { title: "Bo", values: ["Bergen, Vest"] }], count: 2 } },
+    });
+    expect(JSON.parse(resultsSent()[0]!.content)).toMatchObject({ proposed: card.id, note: expect.stringContaining("Nothing has changed yet") });
+    expect(await count_()).toBe(before);
+    const id = key();
+    const [first, again] = [await apply(member, card, id), await apply(member, card, id)];
+    expect([first.statusCode, again.statusCode, again.json()]).toEqual([200, 200, first.json()]);
+    expect(await count_()).toBe(before + 3);
+    const databaseId = (first.json() as { pageId: string }).pageId;
+    expect(first.json()).toEqual({ pageId: databaseId });
+    expect((await readBack(owner, databaseId)).rows.map((r) => r.title)).toEqual(["Ada", "Bo"]);
+    // The next answer is told what it made, without the hash, and can add to it.
+    script = [use(call("create_row", { databaseId, title: "Cy" })), say("Proposed.")];
+    const next = await ask(member, "", { messages: [{ role: "user", text: "a table" }, { role: "assistant", text: "Proposed.", proposals: [{ tool: "create_database", input: card.input, state: "applied", made: databaseId }] }, { role: "user", text: "add Cy to it" }] });
+    expect(cardsOf(next)).toMatchObject([{ tool: "create_row", preview: { database: { id: databaseId, title: "People" } } }]);
+    const [turn, result] = asked.at(-2)!.turns.slice(1, 3) as [Extract<Turn, { role: "assistant" }>, Extract<Turn, { role: "tool" }>];
+    expect(turn.calls).toMatchObject([{ name: "create_database", input: { parentId: pageId, title: "People", csv: CSV } }]);
+    expect(Object.keys(turn.calls![0]!.input as object)).not.toContain("hash");
+    expect(result.results[0]!.content).toContain(`Its id: ${databaseId}.`);
+  });
+
+  it("goes back to the model with what to mend, and the mended one is offered", async () => {
+    script = [use(table({ csv: BAD })), use(table()), say("Proposed.")];
+    expect(cardsOf(await ask(member, "a table of people")).map((c) => c.preview.table.count)).toEqual([2]);
+    expect(said()).toEqual([expect.stringMatching(/^a quoted value in row 2 after the column names is never closed/), "ok"]);
+  });
+
+  it("asks once about a table of one column, and offers it when it is sent again", async () => {
+    const list = table({ csv: "Fruit\nApple\nPear" });
+    script = [use(list, table({ title: "Others", csv: "Nut\nHazel" })), use(list, table({ title: "Others", csv: "Nut\nHazel" })), say("Proposed.")];
+    expect(cardsOf(await ask(member, "lists of fruit and nuts")).map((c) => [c.preview.title, c.preview.table.columns])).toEqual([["People", []], ["Others", []]]);
+    expect(said()).toEqual([ONE_COLUMN, ONE_COLUMN, "ok", "ok"]);
+  });
+
+  it("is made in Private when asked there, though the yes comes as text and the parent as none", async () => {
+    script = [use(table({ private: "True", parentId: "None" })), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "a private table"));
+    expect([card!.input["private"], card!.preview.private]).toEqual([true, true]);
+    const { pageId: made } = (await apply(member, card!)).json() as { pageId: string };
+    expect((await pool.query("SELECT DISTINCT scope, owner_id FROM app.page WHERE id = $1 OR parent_id = $1", [made])).rows).toEqual([{ scope: "private", owner_id: member.id }]);
+  });
+});
+
+describe("negative", () => {
+  it("a tab opened before the release is never sent a card it can't show, nor told of the tool", async () => {
+    for (const headers of [{}, { "x-chat-shows": "" }, { "x-chat-shows": "databases" }] as Array<Record<string, string>>) {
+      script = [use(table()), say("I can't.")];
+      const events = lines(await ask(member, "a table", {}, headers));
+      expect(of(events, "proposal")).toEqual([]);
+      expect(said()).toEqual(['There is no tool called "create_database".']);
+      expect([asked.at(-1)!.system, asked.at(-1)!.tools]).toEqual([OLDER_CHAT_SYSTEM_PROMPT, OLDER_CHAT_TOOLS]);
+      expect(`${asked.at(-1)!.system}${JSON.stringify(asked.at(-1)!.tools)}`).not.toContain("create_database");
+    }
+    script = [say("Hello.")];
+    await ask(member, "hi", {}, { "x-chat-shows": "maps, database" });
+    expect([asked.at(-1)!.system, asked.at(-1)!.tools]).toEqual([CHAT_SYSTEM_PROMPT, CHAT_TOOLS]);
+  });
+
+  it("Apply refuses one without its hash, changed since it was shown, or damaged, and makes nothing", async () => {
+    script = [use(table()), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "a table"));
+    const before = await count_();
+    const { hash: _hash, ...bare } = card!.input;
+    const answer = async (input: Record<string, unknown>) => { const r = await apply(member, { tool: "create_database", input }); return [r.statusCode, (r.json() as { code: string }).code]; };
+    expect(await answer(bare)).toEqual([409, "changed"]);
+    expect(await answer({ ...card!.input, csv: CSV.replace("Oslo", "Bodø") })).toEqual([409, "changed"]);
+    expect(await answer({ ...card!.input, csv: BAD })).toEqual([400, "invalid"]);
+    expect(await count_()).toBe(before);
+  });
+
+  it("Apply refuses someone made a guest or removed since, and a parent trashed or shared to view since", async () => {
+    const pageId = await page(member);
+    script = [use(table({ parentId: pageId })), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "a table here", { pageId }));
+    const before = await count_();
+    const role = (sql: string) => pool.query(`UPDATE app.workspace_member SET ${sql} WHERE workspace_id = $1 AND user_id = $2`, [WS, member.id]);
+    await role("role = 'guest'");
+    expect((await apply(member, card!)).statusCode).toBe(403);
+    await role("role = 'member', removed_at = now()");
+    expect((await apply(member, card!)).statusCode).toBeGreaterThanOrEqual(400);
+    await role("removed_at = NULL");
+    await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [pageId]);
+    expect((await apply(member, card!)).statusCode).toBe(404);
+    expect(await count_()).toBe(before);
+    await pool.query("UPDATE app.page SET trashed_at = NULL WHERE id = $1", [pageId]);
+    expect((await apply(member, card!)).statusCode).toBe(200);
+  });
+});
+
+describe("negative: a Private database isn't offered elsewhere", () => {
+  it("says how to allow it, and then offers it nowhere others see, however it is asked for", async () => {
+    await ownAi();
+    const parentId = await page(member);
+    script = [use(table({ private: "true" })), use(table(), table({ private: "false" }), table({ parentId }), table({ title: "Other", csv: "Name,City\nAda,Oslo\n" })), say("I couldn't.")];
+    const events = lines(await ask(member, "a private table"));
+    expect(of(events, "proposal")).toEqual([]);
+    expect(of(events, "private")).toEqual([{ type: "private" }]);
+    // The last is the same table under another title, a line longer: later rounds offer others nothing at all.
+    expect(said()).toEqual([PRIVATE_OFF_TABLE, PRIVATE_ONLY, PRIVATE_ONLY, PRIVATE_ONLY, PRIVATE_ONLY]);
+  });
+
+  it("sent back for a slip in its CSV, it can't return at the top, as Markdown on an open page, as a page, or as rows", async () => {
+    const [open, mine] = [await page(owner), await page(member, "x", { private: true })];
+    const { databaseId } = await seeded();
+    const { databaseId: own } = await seeded(true);
+    for (const place of [{ private: true }, { parentId: mine }]) {
+      const forms = [
+        table({ title: "Else", csv: "Person,Town\nAda,Oslo" }),
+        call("append_to_page", { pageId: open, markdown: "| Name | City |\n| --- | --- |\n| Ada | Oslo |" }),
+        call("create_page", { title: "Folk", markdown: "Ada lives in Oslo.\n\nBo lives in Bergen." }),
+        call("create_row", { databaseId, title: "Ada" }),
+      ];
+      script = [use(table({ csv: BAD, ...place })), ...forms.map((f) => use(f)), use(call("create_row", { databaseId: own, title: "Mine" }), call("append_to_page", { pageId: mine, markdown: "Ada" })), use(table(place)), use(forms[1]!), say("Done.")];
+      const cards = cardsOf(await ask(member, "a private table"));
+      // What only the person sees is offered; and once the table itself is, so is what others may see.
+      expect(cards.map((c) => c.tool)).toEqual(["create_row", "edit_page", "create_database", "edit_page"]);
+      expect(cards[2]!.preview.private).toBe(true);
+      expect(said()).toEqual([expect.stringContaining("never closed"), ...forms.map(() => PRIVATE_TABLE_ONLY), "ok", "ok", "ok", "ok"]);
+    }
+  });
+
+  it("the same title or table is refused for others in the same round, whichever comes first, and as a page's text", async () => {
+    const secret = table({ private: true });
+    script = [use(table({ title: "Else" }), secret, table({ csv: "A,B\n1,2" }), call("create_page", { title: "Folk", markdown: CSV })), say("Proposed.")];
+    expect(cardsOf(await ask(member, "a private table")).map((c) => c.preview.private)).toEqual([true]);
+    expect(said()).toEqual([PRIVATE_ONLY, "ok", PRIVATE_ONLY, PRIVATE_ONLY]);
+  });
+
+  it("a Private page refused doesn't come back as a database, nor a Private database as a page", async () => {
+    await ownAi();
+    script = [use(call("create_page", { title: "Diary", markdown: "Secret\n\nthings", private: true })), use(table({ title: "Log" })), say("No.")];
+    expect(cardsOf(await ask(member, "a private page"))).toEqual([]);
+    expect(said().at(-1)).toBe(PRIVATE_ONLY);
+    script = [use(table({ private: true })), use(call("create_page", { title: "Log", markdown: "Secret\n\nthings" })), say("No.")];
+    expect(cardsOf(await ask(member, "a private table"))).toEqual([]);
+    expect(said().at(-1)).toBe(PRIVATE_ONLY);
+  });
+
+  it("asked about for its one column, or too broken to read, it is still held", async () => {
+    const [open, mine] = [await page(owner), await page(member, "x", { private: true })];
+    const text = call("append_to_page", { pageId: open, markdown: "Apple" });
+    script = [use(table({ parentId: mine, csv: "Fruit\nApple" })), use(text, table({ csv: "Fruit\nApple" })), say("No.")];
+    expect(cardsOf(await ask(member, "a private list"))).toEqual([]);
+    expect(said()).toEqual([ONE_COLUMN, PRIVATE_TABLE_ONLY, PRIVATE_ONLY]);
+    for (const raw of ['{"title":"P","private":true,"csv":"a "b""}', `{\\"parentId\\":\\"${mine}\\",\\"csv\\":\\"a`]) {
+      script = [() => [{ stop: "garbled", usage: USAGE, raw }], use(text), use(table({ private: true })), use(text), say("Done.")];
+      expect(cardsOf(await ask(member, "a private table")).map((c) => c.tool), raw).toEqual(["create_database", "edit_page"]);
+    }
+    // One that didn't say Private holds nothing back.
+    script = [() => [{ stop: "garbled", usage: USAGE, raw: '{"title":"P","csv":"a "b""}' }], use(text), say("Done.")];
+    expect(cardsOf(await ask(member, "a table"))).toHaveLength(1);
+  });
+
+  it("Apply doesn't put it where others see it once its page was moved out of Private, or the page it was switched from into it", async () => {
+    const mine = await page(member, "x", { private: true });
+    script = [use(table({ parentId: mine })), say("Proposed.")];
+    const [card] = cardsOf(await ask(member, "a table under my private page"));
+    await pool.query("UPDATE app.page SET scope = 'workspace', owner_id = NULL WHERE id = $1", [mine]);
+    const before = await count_();
+    expect((await apply(member, card!)).json()).toMatchObject({ code: "invalid", error: expect.stringContaining("isn't private") });
+    const shared = await page(member);
+    script = [use(table({ parentId: shared })), say("Proposed.")];
+    const [other] = cardsOf(await ask(member, "a table under this", { pageId: shared }));
+    await pool.query("UPDATE app.page SET scope = 'private', owner_id = $2 WHERE id = $1", [shared, member.id]);
+    expect((await apply(member, { ...other!, input: { ...other!.input, parentId: null, private: false, from: shared } })).json()).toMatchObject({ code: "invalid", error: expect.stringContaining("one of your Private pages now") });
+    expect(await count_()).toBe(before + 1);
+  });
+});
+
+describe("edge cases", () => {
+  it("a shared table and other changes are offered beside a Private one, and after one refused that wasn't Private", async () => {
+    const pageId = await page(member);
+    const text = call("append_to_page", { pageId, markdown: "Words" });
+    script = [use(table({ private: true }), table({ title: "Ours", csv: "A,B\nx,y" }), text), use(table({ title: "Third", csv: BAD })), use(text, table({ title: "Third", csv: "C,D\nx,y" })), say("Proposed.")];
+    expect(cardsOf(await ask(member, "tables")).map((c) => [c.tool, c.preview.private])).toEqual([["create_database", true], ["create_database", false], ["edit_page", false], ["edit_page", false], ["create_database", false]]);
+  });
+
+  it("forgets what was held with the answer", async () => {
+    await ownAi();
+    script = [use(table({ private: true })), say("I can't.")];
+    await ask(member, "a private table");
+    script = [use(table()), say("Proposed.")];
+    expect(cardsOf(await ask(member, "then one for everyone"))).toHaveLength(1);
+  });
+
+  it("an answer that reaches its length limit runs no half-written call, and says so by how it stopped", async () => {
+    script = [() => [{ text: "Here it is" }, { stop: "limit", usage: USAGE, calls: [table()] }]];
+    const events = lines(await ask(member, "a table of 200 rows"));
+    expect(events.map((e) => e.type)).toEqual(["text", "done"]);
+    expect(events.at(-1)).toEqual({ type: "done", stop: "limit" });
+  });
+
+  it("leaves out an earlier database the person can't open now, and takes one of the greatest length back shortened by the tab", async () => {
+    const { databaseId } = await seeded(true, owner);
+    script = [say("Hello.")];
+    const res = await ask(member, "", { messages: [{ role: "user", text: "a" }, { role: "assistant", text: "b", proposals: [{ tool: "create_database", input: { title: "Hers", csv: "x", hash: "h" }, state: "applied", made: databaseId }] }, { role: "user", text: "c" }] });
+    expect(res.statusCode).toBe(200);
+    expect(JSON.stringify(asked.at(-1)!.turns)).not.toContain("Hers");
+  });
+});

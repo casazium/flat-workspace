@@ -14,6 +14,7 @@ const MAY_LEAVE_OUT: Readonly<Record<string, readonly string[]>> = {
   list_pages: ["parentId", "cursor"],
   get_rows: ["cursor"],
   create_page: ["parentId"],
+  create_database: ["parentId"],
   append_to_page: ["after"],
 };
 
@@ -22,8 +23,8 @@ const saysNothing = (value: unknown): boolean => value === null || (typeof value
 export function given(tool: string, input: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const meant: Record<string, unknown> = { ...input };
   for (const field of Object.hasOwn(MAY_LEAVE_OUT, tool) ? MAY_LEAVE_OUT[tool]! : []) if (saysNothing(meant[field])) delete meant[field];
-  // Any other text stays, a blank too, and is refused: a page is never made in the workspace on a guess.
-  if (tool === "create_page" && typeof meant["private"] === "string") {
+  // Any other text stays, a blank too, and is refused: a page or a database is never made in the workspace on a guess.
+  if ((tool === "create_page" || tool === "create_database") && typeof meant["private"] === "string") {
     const said = meant["private"].trim().toLowerCase();
     if (said === "true" || said === "yes") meant["private"] = true;
     else if (said === "false" || said === "no") meant["private"] = false;

@@ -14,6 +14,7 @@ export type AgentActivityProps = {
 
 const DID: Readonly<Record<ActivityAction["action"], string>> = {
   create_page: "Made a page",
+  create_database: "Made a database",
   rename_page: "Renamed a page",
   move_page: "Moved a page",
   trash_page: "Moved a page to the trash",

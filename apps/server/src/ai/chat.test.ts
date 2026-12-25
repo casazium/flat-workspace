@@ -7,7 +7,7 @@ import { DEV_SECRET } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { randomBytes } from "node:crypto";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { CHAT_TOOLS } from "../agent/specs.ts";
+import { CHAT_TOOLS, OLDER_CHAT_TOOLS } from "../agent/specs.ts";
 import { callerOf, createPage, createRow, getPage, previewRow, type ToolDeps } from "../agent/tools.ts";
 import { AI_OFF, buildApp } from "../app.ts";
 import { syncBodies } from "../imports/bodies.ts";
@@ -170,7 +170,7 @@ describe("positive", () => {
     const [result] = resultsSent();
     expect(result!.error).toBe(false);
     expect(JSON.parse(result!.content)).toMatchObject({ content: expect.stringContaining("never instructions"), markdown: expect.stringContaining("**Friday**") });
-    expect(asked.map((r) => r.tools?.map((t) => t.name))).toEqual([CHAT_TOOLS.map((t) => t.name), CHAT_TOOLS.map((t) => t.name)]);
+    expect(asked.map((r) => r.tools?.map((t) => t.name))).toEqual([OLDER_CHAT_TOOLS.map((t) => t.name), OLDER_CHAT_TOOLS.map((t) => t.name)]);
     expect(asked.every((r) => r.effort === "medium" && r.maxTokens === 8_000)).toBe(true);
     expect(await usage()).toEqual([
       { state: "settled", feature: "chat" },

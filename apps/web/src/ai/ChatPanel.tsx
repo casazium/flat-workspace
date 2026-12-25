@@ -3,6 +3,7 @@ import { MAX_MESSAGE } from "@workspace/ai/prompts";
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
 import { useOnline } from "../workspace/online.ts";
 import { answerText } from "./answer.tsx";
+import { NewTable, wrongCount } from "./NewTable.tsx";
 import { Working } from "./Working.tsx";
 import type { AiStatus, ApplyRequest, ChatLine, ChatMessage, ChatProposal, ChatRequest } from "../workspace/api.ts";
 
@@ -73,7 +74,7 @@ const UNAVAILABLE: Record<string, string> = {
 
 type ProposalState = "open" | "applying" | "applied" | "discarded" | "changed" | "failed" | "replaced";
 type Proposed = { proposal: ChatProposal; state: ProposalState; key: string; problem: string | null; made: string | null; /** The same text put elsewhere, which the person can switch to. */ other: ChatProposal | null };
-type Answer = { role: "assistant"; text: string; step: string | null; cites: Array<{ pageId: string; title: string }>; proposals: Proposed[]; problem: string | null; done: boolean; /** What it was asked, and with which page open. */ asked?: Asked; /** It asked for a Private page the person hasn't allowed. */ privateOff?: boolean };
+type Answer = { role: "assistant"; text: string; step: string | null; cites: Array<{ pageId: string; title: string }>; proposals: Proposed[]; problem: string | null; done: boolean; /** What it was asked, and with which page open. */ asked?: Asked; /** It asked for a Private page the person hasn't allowed. */ privateOff?: boolean; /** It was asked for by "Ask for it as a change". */ again?: boolean };
 /** `sent` is the open page as the server was told it: null for a Private one the person hasn't allowed. */
 type Asked = { pageId: string | null; sent: string | null; text: string };
 type Entry = { role: "user"; text: string } | Answer;
@@ -100,10 +101,10 @@ export function asNewPage(p: ChatProposal): ChatProposal | null {
   return { id: p.id, tool: "create_page", input: { parentId: null, title, markdown: rest(String(p.input["markdown"])), private: v.private, from: p.input["pageId"] }, preview: { parent: null, private: v.private, title, markdown: rest(v.markdown) } };
 }
 
-/** A new page under another, at the top instead: small models put one under the open page unasked. As Private as it was. */
+/** A new page or database under a page, at the top instead: small models put one under the open page unasked. As Private as it was. */
 export function atTop(p: ChatProposal): ChatProposal | null {
   const v = p.preview;
-  if (p.tool !== "create_page" || !("parent" in v) || v.parent === null) return null;
+  if ((p.tool !== "create_page" && p.tool !== "create_database") || !("parent" in v) || v.parent === null) return null;
   return { ...p, input: { ...p.input, parentId: null, private: v.private, from: p.input["parentId"] }, preview: { ...v, parent: null } };
 }
 
@@ -126,6 +127,9 @@ export const ASK_FOR_CHANGE = "Make that a change I can apply: propose it with y
 
 /** Sent when a page changed before Apply. */
 const ASK_AGAIN = "The page changed before I could apply your change. Read it again and propose the change again.";
+
+/** The same for a database, whose table the server read otherwise than its card shows. */
+const ASK_TABLE_AGAIN = "The database on that card couldn't be made as it was shown. Propose the same database again.";
 
 /** What an answer proposed, as the server takes it back. A title that was corrected is left out: its correction is there. */
 const proposedBy = (a: Answer): EarlierProposal[] =>
@@ -173,7 +177,7 @@ export function titlesIn(entries: Entry[]): Map<string, string> {
       const v = proposal.preview;
       const about = "database" in v ? [v.database, v.row] : "parent" in v ? [v.parent] : [v.page];
       for (const it of about) if (it !== null) titles.set(it.id, it.title);
-      if (proposal.tool === "create_page" && made !== null && "title" in v) titles.set(made, v.title ?? "");
+      if ((proposal.tool === "create_page" || proposal.tool === "create_database") && made !== null && "title" in v) titles.set(made, v.title ?? "");
     }
     for (const c of e.cites) titles.set(c.pageId, c.title);
   }
@@ -185,9 +189,9 @@ export function proposalTitle(p: ChatProposal): string {
   const v = p.preview;
   if (p.tool === "edit_page" && "removed" in v) return v.removed === null ? `Add to “${v.page.title || "Untitled"}”` : `Change “${v.page.title || "Untitled"}”`;
   if (p.tool === "rename_page" && "page" in v && "title" in v) return `Rename “${v.page.title || "Untitled"}” to “${v.title}”`;
-  if (p.tool === "create_page" && "parent" in v) {
+  if ((p.tool === "create_page" || p.tool === "create_database") && "parent" in v) {
     const where = v.parent !== null ? ` in “${v.parent.title || "Untitled"}”` : v.private ? " in your Private pages" : " at the top of the workspace";
-    return `New page “${v.title || "Untitled"}”${where}`;
+    return `New ${p.tool === "create_page" ? "page" : "database"} “${v.title || "Untitled"}”${where}`;
   }
   if ("database" in v) return v.row === null ? `New row in “${v.database.title || "Untitled"}”` : `Change “${v.row.title || "Untitled"}” in “${v.database.title || "Untitled"}”`;
   return "A change";
@@ -291,14 +295,14 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
     });
 
   /** `about`: for a button that asks again, what its answer was asked, whose page and words still say which page is meant. */
-  async function send(text: string, about?: Asked) {
+  async function send(text: string, about?: Asked, again = false) {
     const words = text.trim();
     if (words === "" || busy || !available) return;
     // Its page may be told by now, if Private pages were allowed since; the server checks it either way.
     const sent = about === undefined || about.pageId === pageId ? sentPage : privateHeld ? about.sent : about.pageId;
     const about_: Asked = { pageId, text: words, ...about, sent };
     const asked: Entry[] = [...entries, { role: "user", text: words }];
-    setEntries([...asked, { role: "assistant", text: "", step: null, cites: [], proposals: [], problem: null, done: false, asked: about_ }]);
+    setEntries([...asked, { role: "assistant", text: "", step: null, cites: [], proposals: [], problem: null, done: false, asked: about_, ...(again ? { again } : {}) }]);
     setDraft("");
     setBusy(true);
     const abort = new AbortController();
@@ -343,7 +347,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
           if (STALE.has(line.code)) onStale?.();
           update((a) => ({ ...a, problem: line.message, step: null }));
         } else {
-          update((a) => ({ ...a, step: null, problem: line.stop === "limit" ? (a.problem ?? "The answer reached its length limit.") : line.stop === "refusal" ? (a.problem ?? "The model declined to answer that.") : a.problem }));
+          update((a) => ({ ...a, step: null, problem: line.stop === "limit" ? (a.problem ?? "The answer reached its length limit. Ask for less at once: for a table, fewer rows or columns.") : line.stop === "refusal" ? (a.problem ?? "The model declined to answer that.") : a.problem }));
         }
       });
     } catch (e) {
@@ -461,19 +465,22 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
                 </p>
               )}
               {entry.proposals.map((p) => (
-                <ProposalCard key={p.proposal.id} p={p} other={entry.asked === undefined ? null : elsewhere(p.proposal, entry.asked)} writing={!entry.done} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onSwitch={(other) => switchTo(p, other)} onAgain={() => void send(ASK_AGAIN, entry.asked)} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
+                <ProposalCard key={p.proposal.id} p={p} other={entry.asked === undefined ? null : elsewhere(p.proposal, entry.asked)} writing={!entry.done} onApply={() => void applyOne(p)} onDiscard={() => setProposal(p.proposal.id, { state: "discarded" })} onSwitch={(other) => switchTo(p, other)} asked={entry.asked?.text ?? ""} onAgain={() => void send(p.proposal.tool === "create_database" ? ASK_TABLE_AGAIN : ASK_AGAIN, entry.asked)} busy={busy} pageHref={pageHref} onOpenPage={onOpenPage} />
               ))}
               {/* Read from what the server sent, not from the model's words, which may claim a change it never proposed. */}
               {i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.privateOff === true ? (
                 // Not "Ask for it as a change": asked again in those words, the page could be offered to the workspace.
                 <p className="chat-nothing">This answer didn't propose anything, because chat needs your permission to make a Private page.{refusedPrivate ? "" : " It has it now, so ask again."}</p>
+              ) : i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 && entry.again === true ? (
+                // Asked for as a change already: the same button would only come to the same.
+                <p className="chat-nothing">Chat couldn't make this change. It can make pages, databases and rows, and change pages and rows. It can't change a database's columns.</p>
               ) : i === entries.length - 1 && entry.done && entry.text !== "" && entry.problem === null && entry.proposals.length === 0 ? (
                 <p className="chat-nothing">
                   This answer didn't propose or make any changes.{" "}
                   <button type="button" className="link" disabled={busy || !available} onClick={() => {
                     // The button goes with the line; without this the focus would go with it, and Escape with the focus.
                     input.current?.focus();
-                    void send(ASK_FOR_CHANGE, entry.asked);
+                    void send(ASK_FOR_CHANGE, entry.asked, true);
                   }}>
                     Ask for it as a change
                   </button>
@@ -551,9 +558,9 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
   );
 }
 
-type CardProps = { p: Proposed; /** The title of the page it changes, where that isn't the one open when it was asked for. */ other: string | null; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onSwitch: (other: ChatProposal) => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
+type CardProps = { p: Proposed; /** What the person asked for, in their words. */ asked: string; /** The title of the page it changes, where that isn't the one open when it was asked for. */ other: string | null; busy: boolean; /** Whether the answer it came in is still being written. */ writing: boolean; onApply: () => void; onDiscard: () => void; onSwitch: (other: ChatProposal) => void; onAgain: () => void; pageHref: (pageId: string) => string; onOpenPage: (pageId: string) => void };
 
-function ProposalCard({ p, other, busy, writing, onApply, onDiscard, onSwitch, onAgain, pageHref, onOpenPage }: CardProps) {
+function ProposalCard({ p, asked, other, busy, writing, onApply, onDiscard, onSwitch, onAgain, pageHref, onOpenPage }: CardProps) {
   const v = p.proposal.preview;
   const title = proposalTitle(p.proposal);
   const warning = useId();
@@ -577,6 +584,7 @@ function ProposalCard({ p, other, busy, writing, onApply, onDiscard, onSwitch, o
         </>
       ) : null}
       {"markdown" in v && v.markdown !== "" ? <pre>{v.markdown}</pre> : null}
+      {"table" in v ? <NewTable table={v.table} wrong={wrongCount(asked, v.table.count)} /> : null}
       {"cells" in v ? (
         <dl>
           {v.title === null ? null : (
@@ -630,7 +638,7 @@ function ProposalCard({ p, other, busy, writing, onApply, onDiscard, onSwitch, o
       {p.state === "discarded" ? <p role="status">Discarded.</p> : null}
       {p.state === "changed" ? (
         <p role="alert">
-          The page changed since this was proposed, so nothing was changed.{" "}
+          {p.proposal.tool === "create_database" ? "This table would now be made differently than it's shown, so nothing was made." : "The page changed since this was proposed, so nothing was changed."}{" "}
           <button type="button" className="link" onClick={onAgain} disabled={busy}>
             Ask again
           </button>
