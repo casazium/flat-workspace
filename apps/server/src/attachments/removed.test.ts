@@ -699,19 +699,21 @@ describe("edge cases", () => {
     }
   });
 
-  it("never deletes a file the app would show, whatever is edited, copied, merged and restored", async () => {
-    let deleted = 0;
-    let back = 0;
-    for (let seed = 1; seed <= 10; seed++) {
-      const run = await randomDays(seed);
-      deleted += run.deleted;
-      back += run.back;
-      await pool.query("DELETE FROM app.workspace WHERE id = $1", [ws.id]);
-      ws = await TestWorkspace.create(pool, root);
-    }
-    // The runs mean something only if files did go, and some came back.
-    expect(deleted).toBeGreaterThan(10);
-    expect(back).toBeGreaterThan(5);
+  // A test for each, since a slow machine takes over 20 seconds for ten.
+  // The counts are what each run's days come to: files did go, and some came back, or the runs would mean nothing.
+  it.each([
+    [1, 2, 2],
+    [2, 1, 2],
+    [3, 0, 0],
+    [4, 2, 0],
+    [5, 4, 0],
+    [6, 0, 1],
+    [7, 4, 0],
+    [8, 1, 0],
+    [9, 1, 3],
+    [10, 1, 0],
+  ])("never deletes a file the app would show, whatever is edited, copied, merged and restored (run %i)", async (seed, deleted, back) => {
+    expect(await randomDays(seed)).toEqual({ deleted, back });
   });
 });
 

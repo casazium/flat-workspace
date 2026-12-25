@@ -19,7 +19,7 @@ const text = (s: string) => new TextEncoder().encode(s);
 const zip = (words: string) =>
   Buffer.from(
     writeZip([
-      { name: "Plan.md", data: text(`# Plan\n\n${words}\n\n[brief](brief.txt)\n\n![logo](logo.png)\n`) },
+      { name: "Plan.md", data: text(`# Plan\n\n${words}\n\n[brief](brief.txt)\n\n![logo](logo.png)\n\nThe end.\n`) },
       { name: "brief.txt", data: text(`the brief, ${words}`) },
       { name: "logo.png", data: PIXEL },
       { name: "Other.md", data: text("# Other\n\nMore.") },
@@ -69,10 +69,14 @@ async function versionsRunOut(workspaceId: string): Promise<void> {
   await query("DELETE FROM page_bodies.page_history WHERE page_id IN (SELECT id FROM app.page WHERE workspace_id = $1)", [workspaceId]);
   await query("UPDATE page_bodies.page_body SET unkept_authors = NULL WHERE page_id IN (SELECT id FROM app.page WHERE workspace_id = $1)", [workspaceId]);
 }
-/** Everything on the page taken off it, as one does with the keyboard. */
+/**
+ * Everything on the page taken off it. Selected without the keyboard: on Linux, a browser imitating an iPhone is one to
+ * the editor, where Control+A goes to the start of the line, though the keys it's sent are a PC's. The page ends in
+ * text, since a selection made this way stops before an image that ends it.
+ */
 async function clearPage(page: Page): Promise<void> {
   await editor(page).locator("p", { hasText: "words" }).click();
-  await page.keyboard.press("ControlOrMeta+a");
+  await editor(page).selectText();
   await page.keyboard.press("Backspace");
   await expect(fileBlock(page)).toHaveCount(0);
   await expect(image(page)).toHaveCount(0);
