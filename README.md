@@ -15,3 +15,9 @@ corepack enable
 pnpm install
 pnpm clean-room && pnpm license-audit && pnpm test-policy && pnpm typecheck && pnpm test
 ```
+
+## License
+
+Copyright © 2026 Bob Casazza, doing business as Casazium. All rights reserved.
+
+The code is public to read, but it isn't open source. You may read it and review its security; anything else needs written permission. See [LICENSE](LICENSE), and [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.

@@ -1,6 +1,7 @@
 {
   "name": "@workspace/sync",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "exports": {
     "./client": "./src/client.ts",

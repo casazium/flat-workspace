@@ -1,6 +1,7 @@
 {
   "name": "@tools/license-audit",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {

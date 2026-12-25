@@ -1,0 +1,32 @@
+Copyright (c) 2026 Bob Casazza, doing business as Casazium.
+All rights reserved.
+
+This repository is public so that people can read it. It is not open source.
+
+1. What you may do. You may read this code, and make the copies you need in
+   order to read it or to review its security, for yourself or your
+   organization. On GitHub you may also view and fork it, as GitHub's Terms of
+   Service allow.
+
+2. What needs written permission. Anything else, including using this code or
+   parts of it in another product or service, running it for yourself or for
+   others, changing it other than in a fork on GitHub, publishing or passing on
+   copies, and selling it. To ask, write to support@decklepad.com.
+
+3. Other people's work. Some files here, and the packages this code depends on,
+   belong to others and come under their own licenses. Those licenses apply to
+   that work, and nothing here limits what they allow. They include the Figtree
+   font (apps/web/site/public/fonts/figtree/OFL.txt) and tables made from the
+   Unicode Character Database
+   (packages/formula/src/eval/unicode-v1.LICENSE.txt).
+
+4. Names. Nothing here gives permission to use the names Decklepad or Casazium,
+   or their logos, except to say truthfully what this code is and where it came
+   from.
+
+5. The service. Using Decklepad as a customer is covered by its own terms, not
+   by this file. What customers write in Decklepad is not covered by it either.
+
+6. No warranty. This code is provided as is, without warranty of any kind, as
+   far as the law allows. The owner is not liable for any damage that comes from
+   it or from its use, as far as the law allows.

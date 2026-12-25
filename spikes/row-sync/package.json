@@ -1,6 +1,7 @@
 {
   "name": "@spikes/row-sync",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "db:up": "docker compose up -d --wait postgres",
