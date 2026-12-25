@@ -224,7 +224,7 @@ async function guarded(pool: pg.Pool, batch: Batch, outcomes: ReadonlyMap<string
     } else if (guard.kind === "replaced") {
       const outcome = outcomes.get(guard.pageId)?.outcome;
       if (outcome !== "replaced" && outcome !== "same") continue;
-      // Renamed since this was planned; or already retitled, by a try at this batch that didn't finish.
+      // Renamed since this was planned, unless to the very name the export has.
       const now = titles.get(guard.pageId);
       if (now === guard.from || now === op.data["title"]) ops.push(op);
       else left.push({ path: guard.path, what: "page", why: TITLE_KEPT });

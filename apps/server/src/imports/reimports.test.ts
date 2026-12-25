@@ -509,7 +509,7 @@ describe("negative", () => {
     expect((await page(w.id, "Atlas")).id).toBe(plan.id);
   });
 
-  it("keeps a name given here while the import is running, after it was planned", async () => {
+  it.each([["Mine", ["Notes/plan.md: its name here differs from the one in the export; it's kept as it is here"]], ["Roadmap", []]])("keeps a name given here while the import is running, after it was planned: %s", async (given, said) => {
     const w = await workspace();
     await imported(w.member, V1);
     const plan = await page(w.id, "Plan");
@@ -520,14 +520,14 @@ describe("negative", () => {
     const spy = vi.spyOn(pool, "query").mockImplementation((async (...args: unknown[]) => {
       if (!renamed && typeof args[0] === "string" && args[0].startsWith("SELECT id, title FROM app.page WHERE id = ANY")) {
         renamed = true;
-        await query("UPDATE app.page SET title = 'Mine' WHERE id = $1", [plan.id]);
+        await query("UPDATE app.page SET title = $2 WHERE id = $1", [plan.id, given]);
       }
       return query(...args);
     }) as never);
     const view = await start(w.member, id).finally(() => spy.mockRestore());
     expect(renamed).toBe(true);
-    expect(whys(view)).toEqual(["Notes/plan.md: its name here differs from the one in the export; it's kept as it is here"]);
-    expect((await page(w.id, "Mine")).id).toBe(plan.id);
+    expect(whys(view)).toEqual(said);
+    expect((await page(w.id, given)).id).toBe(plan.id);
     expect(await textOf(plan.id)).toBe("Roadmap\nShip it later.");
   });
 
