@@ -70,7 +70,7 @@ describe("positive", () => {
       return text;
     };
     for (const note of ["%%secret%%", "%%(secret)%%", "%%*secret* thing%%", "%%\"secret\"%%", "%%@bob secret%%", "%%#todo secret%%", "%%🚀 secret%%", "%%A secret%%", "%%a secret%%", "%%secret [[Plan]].%%", "%%secret 2026-12-24%%"]) expect(await shown(`foo ${note} bar`), note).toBe("foo  bar");
-    for (const block of ["%%\nsecret %%", "%%\nsecret\n\n- secret\n%%", "%% secret 50%%", "%% secret\nsecret %%", "# %% secret %%"]) expect(await shown(`a\n\n${block}\n\nb`), block).toBe("a\nb");
+    for (const block of ["%%\nsecret %%", "%%\nsecret\n\n- secret\n%%", "%% secret 50%%", "%% secret\nsecret %%", "# %% secret %%", "%%\nsecret 50%%\nsecret\n%%"]) expect(await shown(`a\n\n${block}\n\nb`), block).toBe("a\nb");
     expect(await shown("> a\n>\n> %%\n> secret\n>\n> secret\n> %%\n>\n> b")).toBe("quote(a/b)");
     expect(await shown("- a\n\n  %%\n  secret\n  %%\n\n  b\n- c")).toBe("bulletList(listItem(a/b)/listItem(c))");
     expect(await shown("# Title %%secret%%\n\nx")).toBe("Title \nx");
@@ -138,7 +138,7 @@ describe("negative", () => {
   it("leaves ordinary prose alone", async () => {
     for (const source of [
       "if a == b and c == d", "a==b && c==d", "x ==", "== title ==", "==", "a === b === c",
-      "100%% of 50%%", "100 %% of 50 %%", "use %%d or %%s", "for %%i in (%%j)", "Use %% to print %", "Use %%d for a percent, as in 50%%.", "Write %%s to print %s, and 100%% for 100%.", "if x[0]==\"a\" or x[1]==\"b\" then", "f(x)==\"a\" and g(y)==\"b\"", "(a)==(b) and (c)==(d)", "x ==3 || y== 4", "The $$ place and the $$ one", "see https://x.com/%%abc%%/y ok", "[a](https://x.com/%%20b%%)", "<https://x.com/(==abc==)/y>",
+      "100%% of 50%%", "100 %% of 50 %%", "use %%d or %%s", "for %%i in (%%j)", "Use %% to print %", "Use %%d for a percent, as in 50%%.", "Write %%s to print %s, and 100%% for 100%.", "if x[0]==\"a\" or x[1]==\"b\" then", "f(x)==\"a\" and g(y)==\"b\"", "(a)==(b) and (c)==(d)", "x ==3 || y== 4", "The $$ place and the $$ one", "see https://x.com/%%abc%%/y ok", "[a](https://x.com/%%20b%%)", "<https://x.com/(==abc==)/y>", "[a](/u/(==b==))", "![a ==b== c](pic.png)", "ahttps://x.com/(==abc==)/y", "a %% b\n\nc %% d",
       "costs $$ here", "10 ^2", "it's [![x]] odd", "[[]] [[ ]] [[a]", "[[a\nb]]", "[ [Plan] ]",
     ]) {
       const { text, codes } = await beside(source);
@@ -335,6 +335,12 @@ describe("edge cases", () => {
     expect([hidden.links, hidden.codes, hidden.text]).toEqual([{ working: 0, broken: 0 }, ["hidden-note"], "a  b"]);
   });
 
+  it("reads a highlight in quotation marks, and reports several doubtful signs of a paragraph once", async () => {
+    expect((await beside("say \"==this==\" now")).text).toBe("say \"*this*\" now");
+    const { bundle } = await beside("a %% b %% c %% d %% e\n\nf %% g %% h");
+    expect(bundle.report.items.find((i) => i.code === "hidden-note-kept")).toMatchObject({ count: 2, sampleLines: [1, 3] });
+  });
+
   it("finds what's inside a highlight it can't make, and reports the highlight", async () => {
     const { text, codes } = await beside("*a ==b* [[Plan]] c==");
     expect(text).toContain("<Plan.md>");
@@ -355,6 +361,7 @@ describe("edge cases", () => {
     expect(cutPlaces("a &amp; b", 0, "a & b", [7, 9], decode)).toEqual([3, 5]);
     expect(cutPlaces("a b", 0, "a c", [3], decode)).toBeNull();
     expect(cutPlaces("a &amp; b", 0, "a & b", [4], decode)).toBeNull();
+    expect(cutPlaces("a &amp; b", 0, "a & b", [9], () => null)).toBeNull();
     expect(cutPlaces("\\*a", 0, "xa", [3], decode)).toBeNull();
     expect(cutPlaces("a  \n > b", 0, "a\nb", [7, 8], decode)).toEqual([2, 3]);
   });
