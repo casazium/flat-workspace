@@ -6,7 +6,7 @@
 
 {$SITE_ADDRESS} {
 	# www and any other name attached to the site lead to the one address. Only for a site told what that is.
-	@otherName expression `"{$SITE_HOST}" != "" && {http.request.host} != "{$SITE_HOST}"`
+	@otherName expression `"{$SITE_HOST}" != "" && {http.request.host}.lowerAscii() != "{$SITE_HOST}".lowerAscii()`
 	redir @otherName https://{$SITE_HOST:decklepad.com}{uri} 308
 
 	encode zstd gzip
@@ -29,10 +29,17 @@
 	root * /srv
 
 	# Each page has one address: without ".html", and without a slash at its end.
-	redir /index.html / 308
 	@written path_regexp page ^/(pricing|security|help|terms|privacy)(\.html|/)$
-	redir @written /{re.page.1} 308
-	redir /check /check/ 308
+	redir @written /{re.page.1}{?query} 308
+	@home path /index /index.html
+	redir @home /{?query} 308
+	@check path /check /check/index /check/index.html
+	redir @check /check/{?query} 308
+	# The page for an address that isn't there has none either.
+	@none path /404 /404.html
+	handle @none {
+		error 404
+	}
 
 	# Files named by what they hold can be kept; the rest is asked for again, so a new version shows at once.
 	@named path /assets/* /check/assets/*

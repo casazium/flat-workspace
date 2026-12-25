@@ -83,7 +83,7 @@ describe("edge cases", () => {
   it("the app sends on only the addresses the site has, and only once it's told where the site is", () => {
     const app = repo("deploy/staging/Caddyfile");
     const moved = app.split("@moved {")[1]!.split("\n\t}")[0]!;
-    expect(moved).toContain('expression `"{$PUBLIC_SITE_URL}" != ""`');
+    expect(moved).toContain('expression `"{$PUBLIC_SITE_URL}".matches("^https://[^/ ]+$")`');
     expect(moved.match(/path (.*)/)![1]!.split(" ")).toEqual(["/pricing", "/check", "/check/"]);
     for (const file of ["deploy/staging/docker-compose.yml", "deploy/coolify/docker-compose.yml"]) expect(repo(file)).toContain("PUBLIC_SITE_URL: ${PUBLIC_SITE_URL:-}");
   });

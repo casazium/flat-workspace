@@ -36,7 +36,7 @@ Here `example.com` stands for the site's address.
 
 ## Send the old addresses on
 
-The app still has its own copies of `/pricing` and `/check/`. Once the site is up, set `PUBLIC_SITE_URL` to `https://example.com` on the app's resource and redeploy it: both then lead to the site. Empty it to bring them back.
+The app still has its own copies of `/pricing` and `/check/`. Once the site is up, set `PUBLIC_SITE_URL` to `https://example.com` on the app's resource and redeploy it: both then lead to the site. Empty it to bring them back. It must be the site's https address alone, without a slash at its end, and never the app's own, which would send people round in a circle.
 
 The app keeps its own `/terms` and `/privacy`, because people accept them there. Both are the same files.
 

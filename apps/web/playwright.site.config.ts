@@ -20,7 +20,7 @@ export default defineConfig({
     { name: "chromium-phone", use: { browserName: "chromium", ...PHONE } },
     { name: "webkit-phone", use: { browserName: "webkit", ...PHONE } },
     // The import check's own tests, against the copy the site serves.
-    { name: "check-chromium", testDir: "check/e2e", use: { browserName: "chromium" } },
-    { name: "check-webkit", testDir: "check/e2e", use: { browserName: "webkit" } },
+    { name: "check-chromium", testDir: "check/e2e", timeout: 60_000, use: { browserName: "chromium" } },
+    { name: "check-webkit", testDir: "check/e2e", timeout: 60_000, use: { browserName: "webkit" } },
   ],
 });

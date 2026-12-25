@@ -50,8 +50,9 @@ describe("positive", () => {
   });
 
   it("fills the calculator in from a link, once it's taken over", async () => {
-    window.history.replaceState(null, "", "/pricing?members=40&seat=15");
+    // Written without the link, as the build does.
     load("/pricing");
+    window.history.replaceState(null, "", "/pricing?members=40&seat=15");
     const root = await takeOverChanged();
     expect([shown("current"), shown("ours")]).toEqual(["$600", "$99"]);
     act(() => root.unmount());
@@ -86,8 +87,9 @@ describe("edge cases", () => {
   });
 
   it("says what's wrong with a link's figures instead of a result", async () => {
-    window.history.replaceState(null, "", "/pricing?members=0&seat=%3Cb%3E");
+    // Written without the link, as the build does.
     load("/pricing");
+    window.history.replaceState(null, "", "/pricing?members=0&seat=%3Cb%3E");
     const root = await takeOverChanged();
     expect(document.querySelector('[data-testid="current"]')).toBeNull();
     expect(document.querySelector("#members-error")!.textContent).toContain("Members must be");

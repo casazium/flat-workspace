@@ -157,7 +157,7 @@ test.describe("positive: every page", () => {
 
 test.describe("negative: addresses", () => {
   test("an address with no page says so, as a 404 nobody keeps, and leads on", async ({ page }) => {
-    for (const path of ["/no-such-page", "/no-such-page.html", "/check/no-such-file.js", "/fonts/", "/assets/gone.js"]) {
+    for (const path of ["/no-such-page", "/no-such-page.html", "/404", "/404.html", "/check/no-such-file.js", "/fonts/", "/assets/gone.js"]) {
       const response = await page.goto(path);
       expect([response!.status(), response!.headers()["cache-control"], response!.headers()["content-security-policy"]], path).toEqual([404, "no-store", CHECK_CSP]);
       await expect(page.getByRole("heading", { level: 1 })).toHaveText("There's no page here");
@@ -165,6 +165,7 @@ test.describe("negative: addresses", () => {
   });
 
   test("another name for the site leads to its own, with the same page asked for", async ({ page }) => {
+    test.skip(process.env["SITE_URL"] !== undefined, "a server elsewhere has a name of its own");
     expect(await answer(page, "/help?a=1", { Host: "www.localhost" })).toEqual([308, "https://localhost/help?a=1"]);
   });
 
@@ -180,7 +181,7 @@ test.describe("negative: addresses", () => {
 
 test.describe("edge cases: addresses", () => {
   test("each page has one address: others for it lead there", async ({ page }) => {
-    for (const [from, to] of [["/index.html", "/"], ["/pricing.html", "/pricing"], ["/privacy/", "/privacy"], ["/terms.html", "/terms"], ["/check", "/check/"]] as const) expect(await answer(page, from), from).toEqual([308, to]);
+    for (const [from, to] of [["/index.html", "/"], ["/index", "/"], ["/pricing.html", "/pricing"], ["/pricing/?members=4&seat=9", "/pricing?members=4&seat=9"], ["/check?a=1", "/check/?a=1"], ["/check/index.html", "/check/"], ["/privacy/", "/privacy"], ["/terms.html", "/terms"], ["/check", "/check/"]] as const) expect(await answer(page, from), from).toEqual([308, to]);
   });
 
   test("what's named by what it holds is kept, and the rest is asked for again", async ({ page }) => {

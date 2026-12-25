@@ -91,6 +91,8 @@ describe("negative", () => {
     expect(main()).toContain("It isn't an outside audit or a penetration test");
     expect(main()).toContain("Our targets, not promises");
     expect(main()).toContain("It isn't a warranty");
+    // What each of those sources says in the same breath.
+    for (const limit of ["not how long a full restore takes", "It doesn't clear what the device already kept", "up to 15 minutes", "Anyone with a read-only link", "can stay until the person signs out", "No scanner catches malware it doesn't know yet"]) expect(main(), limit).toContain(limit);
     expect(main()).not.toMatch(/\b(guarantee|certified|compliant|bank-grade|military|unhackable|100% secure)\b/i);
   });
 });

@@ -25,7 +25,8 @@ From your invite to your first week. If something here doesn't match what you se
 
 ## Work on pages
 
-- Type **/** on an empty line to add a heading, list, table, file or database.
+- Type **/** on an empty line to add a heading, list, table, image or file.
+- **For a database,** with a table, board or other views of its rows, open the menu beside **Pages** and choose **New database**.
 - **It works offline.** Pages you've opened stay on your device, and what you change is sent when you're back online.
 - **Private** pages are yours alone until you move them out.
 
