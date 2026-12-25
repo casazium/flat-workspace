@@ -1,6 +1,6 @@
 # Production at app.decklepad.com, and a public site
 
-- Status: part A built ([0137](../decisions/0137-production-and-releases.md)); part C's home page built ([0141](../decisions/0141-public-home-page.md)), not yet served anywhere; part B and the rest of part C proposed
+- Status: part A built ([0137](../decisions/0137-production-and-releases.md)); part C built and live at `decklepad.com` since 2026-12-24 ([0141](../decisions/0141-public-home-page.md), [0150](../decisions/0150-the-public-site.md)); part B proposed
 - Date: 2026-12-24
 - Follows: [0015](../decisions/0015-staging-host.md) ("Production hosting is a separate decision"), [0091](../decisions/0091-product-name.md) ("Moving the app to decklepad.com is separate work"), [the import check](import-check.md) (it moves "to the marketing domain")
 
@@ -20,7 +20,7 @@ Done when:
 | --- | --- | --- |
 | `app.decklepad.com` | The app, its API, sync, shared links (`/s/`) and `/mcp`, all on one origin as now | Production |
 | `staging.decklepad.com` | The same, for testing | Staging, as now |
-| `decklepad.com` | The public site | Either: static files only |
+| `decklepad.com` | The public site | Staging's: static files only |
 | `www.decklepad.com` | A redirect to `decklepad.com` | With the site |
 
 **Why the app isn't at `decklepad.com`:**
@@ -36,7 +36,7 @@ Done when:
 | --- | --- | --- |
 | 1 | Does anyone have work on staging they want to keep? | **Answered 2026-12-24: no.** Production starts empty |
 | 2 | A second server for production? It is a new monthly cost | Yes, before the first real team. At least staging's size (2 vCPU, 6 GB); 8 GB is safer, since Coolify builds the images on it |
-| 3 | The name on a public page before trademark clearance? 0091 says clearance is pending, and [the week-2 replan](replan-week-2.md) wants it before landing pages | The owner's call. The app can go live for invited teams first; only part C waits for this |
+| 3 | The name on a public page before trademark clearance? 0091 says clearance is pending, and [the week-2 replan](replan-week-2.md) wants it before landing pages | **Answered 2026-12-24: yes.** The search is still to be done |
 | 4 | Payments at launch? | Off. The beta terms say there are no fees, and live billing needs new terms and an answer on sales tax |
 | 5 | Who can make workspaces? Joining is by invite, but anyone in a workspace can make more and invite people to them ([0129](../decisions/0129-people-make-workspaces.md)) | `NEW_WORKSPACES=off` at first, so only teams we invite are on it; on again when that isn't needed |
 | 6 | Same hosting company and country? The privacy notice names both | Yes: then the notice stays true |
@@ -101,7 +101,7 @@ Production starts empty, and staging stays a test copy. If a team later has work
 
 ## Part C: the public site (one or two pull requests)
 
-**Built, not up:** every page below, and the settings that serve them ([0150](../decisions/0150-the-public-site.md); [deploy/site](../../deploy/site/README.md)). What is left is the owner's: question 3, a place to run it, and DNS.
+**Live since 2026-12-24,** on staging's server, as a Coolify resource of its own ([0150](../decisions/0150-the-public-site.md); [deploy/site](../../deploy/site/README.md)). "Sign in" is left out until part B is done.
 
 A static build beside the app's, in `apps/web`, as the import check is now. It reuses the pricing page and legal texts, needs no new dependency, and deploys as its own Coolify resource. No cookies, analytics or outside scripts.
 
@@ -117,7 +117,6 @@ A static build beside the app's, in `apps/web`, as the import check is now. It r
 - **After the move,** the app's `/pricing` and `/check/` redirect to the site.
 - **HTTPS-only** is sent for `decklepad.com` alone at first, without the names under it: other services may be added there.
 - **Words are ours,** and the first version names no other product.
-- **Until question 3 is settled,** `decklepad.com` can redirect to the app.
 
 **Tests:** each page opens at desktop and phone sizes without the app's code or any request to another site; every link works; the terms and privacy text match the app's; the import check's own browser tests run against the site; `www` and the old addresses redirect.
 
@@ -127,7 +126,7 @@ A static build beside the app's, in `apps/web`, as the import check is now. It r
 2. Part A. Meanwhile, the owner gets the server and asks for Postmark's approval, the one step that means waiting for someone else.
 3. Part B, up to the restore.
 4. The first team.
-5. Part C, once question 3 is answered. It can also run beside part B.
+5. Part C: done, ahead of part B.
 
 Don't reset staging before the iPhone's 8-day storage check there on 26 December.
 
