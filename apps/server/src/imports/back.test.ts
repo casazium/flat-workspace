@@ -5,6 +5,7 @@ import { TERMS_VERSION } from "@workspace/schema/terms";
 import { memberAccess } from "@workspace/sync/access";
 import { PageSocket, TEST_BACKOFF } from "@workspace/sync/client";
 import { startPageServer, type PageServer } from "@workspace/sync/server";
+import { acquire, compact } from "@workspace/sync/store";
 import { DEV_SECRET, issueToken } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -740,26 +741,18 @@ describe("edge cases", () => {
     const w = await workspace();
     const id = await imported(w.member, { "A.md": "# A", "B.md": "# B" });
     const { id: a } = await page(w.id, "A");
-    const service = await pool.connect();
-    let tidied: Promise<unknown> = Promise.resolve();
-    try {
-      // As the page service tidies a page (store.ts, compact): it holds the text, and changes its row twice. Postgres
-      // then checks the text's page again, which waits for anyone who holds that page.
-      await service.query("BEGIN");
-      await service.query("SELECT 1 FROM page_bodies.page_body WHERE page_id = $1 FOR UPDATE", [a]);
-      await service.query("UPDATE page_bodies.page_body SET unkept_title = NULL WHERE page_id = $1", [a]);
-      const busy = before("INSERT INTO app.write_ledger", async () => {
-        // Once taking back waits for the text.
-        tidied = new Promise((r) => setTimeout(r, 300)).then(() => service.query("UPDATE page_bodies.page_body SET compacted_at = now() WHERE page_id = $1", [a])).then(() => service.query("COMMIT"));
-        tidied.catch(() => {});
-      });
-      expect(await takeBack(busy, id, asker(w.member))).toMatchObject({ pages: 2, stayed: 0 });
-      await tidied;
-    } finally {
-      service.release(true);
-    }
+    const [epoch, stored] = [await acquire(pool, a), (await storedBody(pool, a))![0]!];
+    let taking: Promise<unknown> | undefined;
+    // As the page service does it: it changes the text's row twice, and the second time Postgres locks its page too.
+    const slow = before("SET snapshot = $2", async () => {
+      taking = takeBack(pool, id, asker(w.member));
+      taking.catch(() => {});
+      await expect.poll(async () => (await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rowCount, { timeout: 10_000 }).toBeGreaterThan(0);
+    });
+    await compact(slow, a, epoch, () => stored);
+    expect(await taking!).toMatchObject({ pages: 2, stayed: 0 });
     expect(await titles(w.id, true)).toEqual(["A", "B"]);
-  });
+  }, 20_000);
 
   it("sees a page's first words, saved while it takes hold of the pages, and keeps them out of the trash", async () => {
     const w = await workspace();
@@ -769,7 +762,7 @@ describe("edge cases", () => {
     const service = await pool.connect();
     let letGo: Promise<unknown> = Promise.resolve();
     try {
-      // Made after the texts there were had been locked, and in use: its words could be saved unseen.
+      // Made after it decided what goes, and in use: it waits, then sees the words.
       const busy = before("SELECT 1 FROM app.page WHERE id = ANY", async () => {
         await pool.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2)", [ada, words]);
         await service.query("BEGIN");

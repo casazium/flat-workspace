@@ -102,9 +102,19 @@ export async function load(pool: pg.Pool, pageId: string): Promise<Stored> {
   });
 }
 
-/** Check the caller still holds the page, locking the row in the given mode for the rest of the transaction. */
+/**
+ * Lock a page's body to change it, for the rest of the transaction. The page first (decision 0157): changing the body's
+ * row twice makes Postgres lock its page, and whoever deletes the page holds that and wants the body. A page can still
+ * be renamed, moved or trashed meanwhile.
+ */
+async function lockBody(c: pg.PoolClient, pageId: string) {
+  await c.query("SELECT 1 FROM app.page WHERE id = $1 FOR KEY SHARE", [pageId]);
+  return c.query<{ holder_epoch: string }>("SELECT holder_epoch FROM page_bodies.page_body WHERE page_id = $1 FOR UPDATE", [pageId]);
+}
+
+/** Check the caller still holds the page, locking its body in the given mode for the rest of the transaction. */
 export async function checkEpoch(c: pg.PoolClient, pageId: string, epoch: number, mode: "SHARE" | "UPDATE"): Promise<void> {
-  const res = await c.query<{ holder_epoch: string }>(`SELECT holder_epoch FROM page_bodies.page_body WHERE page_id = $1 FOR ${mode}`, [pageId]);
+  const res = mode === "UPDATE" ? await lockBody(c, pageId) : await c.query<{ holder_epoch: string }>("SELECT holder_epoch FROM page_bodies.page_body WHERE page_id = $1 FOR SHARE", [pageId]);
   if (res.rowCount !== 1) throw new PageNotFound(`page ${pageId} has no body`);
   if (Number(res.rows[0]!.holder_epoch) !== epoch) throw new Fenced(`page ${pageId} is held by epoch ${res.rows[0]!.holder_epoch}, not ${epoch}`);
 }
@@ -171,7 +181,7 @@ export async function compact(pool: pg.Pool, pageId: string, epoch: number, snap
 export async function recordRepair(pool: pg.Pool, pageId: string, original: Uint8Array, note: object, opts: KeepOptions = {}): Promise<void> {
   requireId(pageId);
   await tx(pool, "READ COMMITTED", async (c) => {
-    await c.query("SELECT 1 FROM page_bodies.page_body WHERE page_id = $1 FOR UPDATE", [pageId]);
+    await lockBody(c, pageId);
     await keepVersion(c, pageId, "repair", original, opts, note);
   });
 }
