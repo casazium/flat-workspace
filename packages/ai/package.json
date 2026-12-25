@@ -1,6 +1,7 @@
 {
   "name": "@workspace/ai",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",

@@ -1,6 +1,7 @@
 {
   "name": "@workspace/access",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {

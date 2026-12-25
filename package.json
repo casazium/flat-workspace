@@ -1,6 +1,7 @@
 {
   "name": "flat-workspace",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "engines": {
     "node": ">=24"

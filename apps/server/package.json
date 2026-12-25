@@ -1,6 +1,7 @@
 {
   "name": "@workspace/server",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "dev": "NODE_ENV=${NODE_ENV:-development} node src/bin.ts",

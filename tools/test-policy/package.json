@@ -1,6 +1,7 @@
 {
   "name": "@tools/test-policy",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "exports": "./src/index.ts",
   "scripts": {

@@ -1,6 +1,7 @@
 {
   "name": "@spikes/editor-bench",
   "private": true,
+  "license": "UNLICENSED",
   "type": "module",
   "scripts": {
     "dev": "vite",
