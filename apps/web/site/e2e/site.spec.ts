@@ -6,12 +6,14 @@ import { CHECK_CSP } from "../../src/check/csp.ts";
  * nothing outside its own origin, holds none of the app, and what there is to use works.
  */
 const PAGES = ["/", "/pricing", "/security", "/help", "/terms", "/privacy"];
+/** What Chromium on Linux, which has no Web Bluetooth, says of the header that turns it off. Any other name it doesn't know is a mistake. */
+const NO_BLUETOOTH = "Permissions-Policy header: Unrecognized feature: 'bluetooth'.";
 const phone = () => test.info().project.name.endsWith("-phone");
 /** Opens the page, keeping what went wrong and every address it asked for. */
 async function open(page: Page, path = "/") {
   const wrong: string[] = [];
   const asked: string[] = [];
-  page.on("console", (m) => void (["error", "warning"].includes(m.type()) && !m.text().includes("frame-ancestors") && wrong.push(m.text())));
+  page.on("console", (m) => void (["error", "warning"].includes(m.type()) && !m.text().includes("frame-ancestors") && !m.text().endsWith(NO_BLUETOOTH) && wrong.push(m.text())));
   page.on("pageerror", (e) => void wrong.push(e.message));
   page.on("request", (r) => void asked.push(r.url()));
   page.on("response", (r) => void (r.status() >= 400 && !r.url().endsWith("/favicon.ico") && wrong.push(`${r.status()} ${r.url()}`)));
