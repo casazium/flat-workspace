@@ -23,6 +23,7 @@ The copy of the app real teams work in ([decision 0137](../docs/decisions/0137-p
 | --- | --- |
 | `PUBLIC_URL` | `https://app.example.com`. It must be right from the first deploy: links in emails, sign-in and installed apps all belong to it |
 | `ENVIRONMENT_NOTICE` | Empty |
+| `REMOVED_FILES` | Empty, which is on: files no page has shown for 30 days, nor page history shows, are deleted ([decision 0151](../docs/decisions/0151-removed-files.md)). `off` while a restore is checked ([restore.md](restore.md)) |
 | `NEW_WORKSPACES` | `off` until anyone may make a workspace. It is `on` when empty |
 | `POSTMARK_SERVER_TOKEN`, `MAIL_FROM`, `POSTMARK_NOTIFICATION_STREAM` | A Postmark server of its own, with the 7-day retention add-on ([sign-in.md](sign-in.md)). Approval covers the whole Postmark account, so it isn't asked for twice |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` | A client of its own, published, with production's callback address |

@@ -114,6 +114,8 @@ docker compose run --rm --no-deps backups restore
 
 Files are named by their content, so a file already there has the same bytes. A snapshot other than the newest: `restore <id>`, with ids from `snapshots`.
 
+**If the moment chosen is more than a week back, restore two snapshots:** first the last one taken before the moment, then the newest, into the same volume. A file taken out of its page is deleted in the end ([decision 0151](../docs/decisions/0151-removed-files.md)), and its bytes a week later. The restored database may still name it, and the newest snapshot then no longer has it. Snapshots are kept 35 days.
+
 ## 4. PowerSync
 
 PowerSync isn't backed up. It fills again from the restored database, and every device downloads its data again. A restore brings back no replication slots, so the first command may drop none:
@@ -128,19 +130,21 @@ docker compose up -d powersync-setup powersync powersync-compact
 
 ## 5. Check, then open
 
-1. Start the rest: `docker compose up -d`.
+1. Set `REMOVED_FILES=off`, so no file is deleted by what the restored database remembers, then start the rest: `docker compose up -d`.
 2. In the `server` container:
-   - `node apps/server/src/admin/bin.ts check-files` lists attachments whose file is missing and files nothing names. A few files uploaded after the chosen moment are expected among the unused; the sweep deletes them a week from now. Missing files mean the attachments' snapshot is older than the database.
+   - `node apps/server/src/admin/bin.ts check-files` lists attachments whose file is missing and files nothing names. A few files uploaded after the chosen moment are expected among the unused; the sweep deletes them a week from now. Missing files mean the attachments' snapshot is older than the database, or over a week newer (step 3).
    - `node apps/server/src/admin/bin.ts backups`.
    - `node apps/server/src/admin/bin.ts rescan` marks every file's malware verdict due, so the nightly rescan checks them all again: a file the restored database calls clean may have been found infected after the chosen moment ([decision 0097](../docs/decisions/0097-malware-scanning.md)).
 3. Compare the counts with those written down. Sign in, open a page with history and an image, and a database with rows.
-4. On a new VM, set `BACKUP_MODE=on` (or remove it) once the old VM can't write to the bucket again, and redeploy.
-5. On the same VM or a new one, take a full backup at once, as the restored database is on a new timeline: `docker compose exec -u postgres postgres pg-backups.sh full`.
+4. Start the counts of removed files again, so devices that were offline have 30 days to send what they hold: `node apps/server/src/admin/bin.ts unused-files --reset` in the `server` container. Then empty `REMOVED_FILES` and run `docker compose up -d server`, which starts the server again with it.
+5. On a new VM, set `BACKUP_MODE=on` (or remove it) once the old VM can't write to the bucket again, and redeploy.
+6. On the same VM or a new one, take a full backup at once, as the restored database is on a new timeline: `docker compose exec -u postgres postgres pg-backups.sh full`.
 
 ## 6. Tell people
 
 - **What was lost:** writes after the moment chosen. That includes revocations: members removed, tokens revoked and links switched off in that window are back.
 - **Put back what you know of from outside the database,** before telling anyone:
+  - **files deleted with `admin delete-file` in the window** come back, and anyone who can read their page can open them. Delete each again: the command said to write down its workspace and id, and nothing else holds them;
   - **accounts deleted in the window** come back, since deleting one removes it outright. The deletion emails sent in the window (Postmark's activity) name them: delete each again (`admin` has no command for it yet; it's the account's own Delete, or a support request to do it for them);
   - **sessions ended in the window** come back, `admin sign-out --all` included. Run `admin sign-out <email>` for each account you know ended one, or `admin sign-out --all` to be sure, which signs everyone out once.
 - **Ask owners and admins to check who has access,** with one email each naming their workspaces (M7 PR 7; [decision 0099](../docs/decisions/0099-telling-owners-after-a-restore.md)). With `BACKUP_MODE=on` again (step 5's restore checked), first see who would be told and what it says, then send:

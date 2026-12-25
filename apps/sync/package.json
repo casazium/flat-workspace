@@ -7,6 +7,7 @@
     "./body": "./src/body.ts",
     "./history": "./src/history.ts",
     "./server": "./src/server.ts",
+    "./store": "./src/store.ts",
     "./access": "./src/access.ts"
   },
   "scripts": {

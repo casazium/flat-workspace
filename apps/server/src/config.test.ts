@@ -34,6 +34,7 @@ describe("positive", () => {
       ipHeader: DEFAULT_IP_HEADER,
       linkPreviews: true,
       newWorkspaces: true,
+      removedFiles: true,
       mail: { kind: "file", path: DEFAULT_MAIL_FILE },
       notificationStream: null,
       notificationMailEveryS: 60,
@@ -97,6 +98,7 @@ describe("positive, link previews (M1b PR 3)", () => {
     expect(readConfig({ ...prod, LINK_PREVIEWS: "off" }).linkPreviews).toBe(false);
     expect(readConfig({ LINK_PREVIEWS: "OFF" }).linkPreviews).toBe(false);
     expect([{}, prod, { NEW_WORKSPACES: "" }, { NEW_WORKSPACES: "Off" }].map((e) => readConfig(e).newWorkspaces)).toEqual([true, true, true, false]);
+    expect([{}, prod, { REMOVED_FILES: "" }, { REMOVED_FILES: "Off" }].map((e) => readConfig(e).removedFiles)).toEqual([true, true, true, false]);
   });
 });
 
@@ -104,6 +106,7 @@ describe("negative, link previews", () => {
   it("refuses anything but on or off, so a typo never leaves them on unnoticed", () => {
     for (const bad of ["no", "false", "0", "disabled", " off"]) expect(() => readConfig({ LINK_PREVIEWS: bad }), bad).toThrow(/LINK_PREVIEWS must be on or off/);
     for (const bad of ["no", "false", "2"]) expect(() => readConfig({ NEW_WORKSPACES: bad }), bad).toThrow(/NEW_WORKSPACES must be on or off/);
+    for (const bad of ["no", "0", "30"]) expect(() => readConfig({ REMOVED_FILES: bad }), bad).toThrow(/REMOVED_FILES must be on or off/);
   });
 });
 

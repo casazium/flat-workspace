@@ -38,7 +38,7 @@ export type Saved = Pick<Attachment, "id" | "size" | "mediaType" | "name">;
 const NOT_FOUND = () => new AttachmentError(404, "attachment not found");
 
 /** The page's workspace, if the person may edit the page; otherwise the refusal they get. */
-async function editablePage(pool: pg.Pool, userId: string, pageId: string): Promise<string> {
+async function editablePage(pool: pg.Pool | pg.PoolClient, userId: string, pageId: string): Promise<string> {
   const level = await loadPageAccess(pool, userId, pageId);
   if (level === "none") throw new AttachmentError(404, "page not found");
   if (level !== "edit") throw new AttachmentError(403, "you can only view this page");
@@ -89,7 +89,8 @@ export async function saveAttachment(
   let kept = false;
   try {
     // Again, now that the file is here: a share revoked during the upload stops it.
-    const workspaceId = await editablePage(pool, userId, pageId);
+    // By this connection: with each upload holding one and waiting for another, a few at once would stop the server.
+    const workspaceId = await editablePage(client, userId, pageId);
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [workspaceId]);
     const stored = await client.query<{ bytes: string; known: boolean }>(

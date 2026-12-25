@@ -183,7 +183,7 @@ export function fakeApi(start: Page[] = [], account: Account | null = ACCOUNT): 
           source: "comped",
           compedUntil: "2028-01-01T00:00:00.000Z",
           limits: { memberCap: null, fairUseMembers: 100, storageBytes: 250 * 1024 ** 3, historyDays: 365, managedAi: true },
-          usage: { members: 1, guests: 0, storageBytes: 0 },
+          usage: { members: 1, guests: 0, storageBytes: 0, removedBytes: 0 },
           seatsLeft: null,
           historyKeptDays: 365,
           over: [],

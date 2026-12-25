@@ -28,7 +28,7 @@ Our importer reads open formats: **Markdown** (with front matter), **CSV** and *
 2. **Import:** a member opens **Settings** at the end of the sidebar, chooses **Import**, drops the export, and reads the same report. For each CSV it shows the type each column was read as, with a few cells; they can choose another reading before starting. They choose where it goes and start. It runs on the server, can be left and come back to, and its result links what it made.
 3. **Databases:** a CSV becomes a database, one row a line, its columns properties. So does a folder of pages with the same front matter, one row a page. Relations, rollups and formulas don't travel in CSV: they rebuild those in the database afterwards.
 4. **Importing again** later (a second export from the same source) updates what changed there and is designed not to overwrite what someone changed here since: the preview says which pages are which.
-5. **Limits:** an export is at most 500 MB and 5,000 files. The uploaded export counts against storage only while the import runs; the images and files it brings in count after, as any upload does. Team holds 250 GB.
+5. **Limits:** an export is at most 500 MB and 5,000 files. The uploaded export counts against storage only while the import runs; the images and files it brings in count after, as any upload does. Team holds 250 GB. A file taken out of a page counts until it's deleted: after 30 days on no page, and once page history no longer shows it, which on Team can be a year.
 
 ## 4. Slack and AI (the owner, when they want them)
 

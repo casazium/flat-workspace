@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { databaseUrl, DEFAULT_DATABASE_URL, migrate, MigrationError, readMigrations, type Migration } from "./index.ts";
+import { databaseUrl, DEFAULT_DATABASE_URL, migrate, MigrationError, newPool, readMigrations, type Migration } from "./index.ts";
 import { testDatabase, type TestDatabase } from "./testing.ts";
 
 /** A folder of migration files, for testing the reader. */
@@ -52,6 +52,7 @@ describe("positive", () => {
       "database_view",
       "export_job",
       "favorite",
+      "file_check",
       "file_scan",
       "formula_definition",
       "formula_graph_status",
@@ -208,5 +209,30 @@ describe("edge cases", () => {
     await fresh.drop({ waitMs: 100 });
     expect((await db.pool.query("SELECT 1 FROM pg_database WHERE datname = $1", [fresh.name])).rowCount).toBe(0);
     await vi.waitFor(() => expect(errors[0]).toMatchObject({ code: "57P01" }));
+  });
+});
+
+describe("edge cases, a connection lost (decision 0151)", () => {
+  it("goes on after one is lost idle, or held with nothing asked of it, and says so without the process ending", async () => {
+    const own = await testDatabase();
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    const pool = newPool(own.url, 2);
+    try {
+      const pid = async (c: { query: pg.Pool["query"] }) => (await c.query<{ pid: number }>("SELECT pg_backend_pid() AS pid")).rows[0]!.pid;
+      const idle = await pid(pool);
+      await own.pool.query("SELECT pg_terminate_backend($1)", [idle]);
+      await vi.waitFor(() => expect(said).toHaveBeenCalledWith(expect.stringContaining("database: a connection was lost")));
+      const held = await pool.connect();
+      // Nothing here listens to it, as nothing does in a service.
+      await own.pool.query("SELECT pg_terminate_backend($1)", [await pid(held as never)]);
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      await expect(held.query("SELECT 1")).rejects.toThrow();
+      held.release(true);
+      expect(await pid(pool)).not.toBe(idle);
+    } finally {
+      said.mockRestore();
+      await pool.end();
+      await own.drop();
+    }
   });
 });

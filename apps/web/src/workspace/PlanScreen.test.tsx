@@ -4,7 +4,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, type PlanView } from "./api.ts";
 import { planNoticeText } from "./Inbox.tsx";
 import { seatsLeft } from "./Members.tsx";
-import { aiText, bytesText, overText, PAID_READS, PlanScreen, priceText, statusText, usdText } from "./PlanScreen.tsx";
+import { aiText, bytesText, overText, PAID_READS, PlanScreen, priceText, removedText, statusText, usdText } from "./PlanScreen.tsx";
 import { BILLING_OFF } from "./testing.ts";
 
 /**
@@ -26,7 +26,7 @@ const VIEW: PlanView = {
   source: "comped",
   compedUntil: "2028-02-03T00:00:00.000Z",
   limits: { memberCap: 10, fairUseMembers: null, storageBytes: 50 * GB, historyDays: 30, managedAi: true },
-  usage: { members: 4, guests: 2, storageBytes: 3 * GB + GB / 2 },
+  usage: { members: 4, guests: 2, storageBytes: 3 * GB + GB / 2, removedBytes: 0 },
   seatsLeft: 6,
   historyKeptDays: 30,
   over: [],
@@ -56,11 +56,11 @@ describe("positive", () => {
   });
 
   it("says what each limit passed means and how it's fixed, and that history is held after a drop", async () => {
-    show({ ...VIEW, plan: "free", name: "Free", source: "free", compedUntil: null, limits: { ...VIEW.limits, memberCap: 3, storageBytes: 2 * GB, historyDays: 7, managedAi: false }, usage: { members: 5, guests: 0, storageBytes: 3 * GB }, seatsLeft: 0, historyKeptDays: 365, over: ["members", "storage", "ai"] });
+    show({ ...VIEW, plan: "free", name: "Free", source: "free", compedUntil: null, limits: { ...VIEW.limits, memberCap: 3, storageBytes: 2 * GB, historyDays: 7, managedAi: false }, usage: { members: 5, guests: 0, storageBytes: 3 * GB, removedBytes: 0 }, seatsLeft: 0, historyKeptDays: 365, over: ["members", "storage", "ai"] });
     const over = await screen.findByRole("list", { name: "Over the plan's limits" });
     expect(within(over).getAllByRole("listitem").map((li) => li.textContent)).toEqual([
       "5 members is more than Free's 3. Nobody is removed, but nobody else can join as a member until there are fewer, or the plan changes. Guests can still join.",
-      "The workspace stores 3 GB, more than Free's 2 GB. Nothing is deleted, but uploads and imports are refused until files are removed or the plan changes.",
+      "The workspace stores 3 GB, more than Free's 2 GB. Nothing is deleted because of this, but uploads and imports are refused until the plan changes, or removed files are deleted, which takes at least 30 days.",
       "Free has no managed AI, so AI has stopped. An admin can set the workspace's own key or AI service in Settings, under AI, or the plan can change.",
     ]);
     expect(screen.getByText(/is on/).textContent).toBe("Studio is on Free.");
@@ -68,7 +68,7 @@ describe("positive", () => {
   });
 
   it("words each plan notice in the inbox from its excerpt", () => {
-    expect(planNoticeText("history:2027-04-10:7")).toBe("Page history older than 7 days will be deleted on April 10, 2027, as the plan now keeps. Change the plan before then to keep it.");
+    expect(planNoticeText("history:2027-04-10:7")).toBe("Page history older than 7 days will be deleted on April 10, 2027, as the plan now keeps, with removed files that only those versions show. Change the plan before then to keep them.");
     expect(planNoticeText("members:5:3")).toBe("The workspace has 5 members, more than its plan's 3: nobody else can join as a member until there are fewer, or the plan changes.");
     expect(planNoticeText("fair_use:104:100")).toBe("The workspace has 104 members, more than its plan's fair use of 100: a workspace this size moves to Business.");
     expect(planNoticeText("storage:free")).toMatch(/^The workspace stores more than its plan allows/);
@@ -96,7 +96,7 @@ describe("negative", () => {
 
 describe("edge cases", () => {
   it("shows a plan with no cap, fair use, a year of history, and a byte, a kilobyte and a terabyte", async () => {
-    show({ ...VIEW, plan: "team", name: "Team", compedUntil: null, source: "stripe", limits: { ...VIEW.limits, memberCap: null, fairUseMembers: 100, historyDays: 365 }, usage: { members: 104, guests: 0, storageBytes: 1 }, seatsLeft: null, over: ["fair_use"] });
+    show({ ...VIEW, plan: "team", name: "Team", compedUntil: null, source: "stripe", limits: { ...VIEW.limits, memberCap: null, fairUseMembers: 100, historyDays: 365 }, usage: { members: 104, guests: 0, storageBytes: 1, removedBytes: 0 }, seatsLeft: null, over: ["fair_use"] });
     expect(await details()).toMatchObject({ Members: "104, with fair use to 100", "Page history": "A year", Storage: "1 byte of 50 GB" });
     expect(screen.getByRole("listitem").textContent).toMatch(/^104 members is more than Team's fair use of 100/);
     cleanup();
@@ -319,5 +319,28 @@ describe("edge cases, billing", () => {
     expect(await screen.findByRole("list", { name: "Plans to buy" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Manage billing" })).toBeTruthy();
     expect(screen.getByText(/^The subscription has ended/)).toBeTruthy();
+  });
+});
+
+describe("positive, removed files (decision 0151)", () => {
+  it("says how much of the storage removed files hold, and when they go", async () => {
+    show({ ...VIEW, usage: { ...VIEW.usage, removedBytes: 310 * 1024 * 1024 } });
+    expect((await details())["Storage"]).toBe("3.5 GB of 50 GBIncludes 310 MB of removed files. Each is deleted once it has been off every page for 30 days and page history no longer shows it (30 days on this plan). Files are checked once a day, so one just removed or put back may not count yet.");
+  });
+});
+
+describe("negative, removed files (decision 0151)", () => {
+  it("says nothing of them when there are none, or when an older server doesn't say", async () => {
+    show(VIEW);
+    expect((await details())["Storage"]).toBe("3.5 GB of 50 GB");
+    expect(removedText({ ...VIEW, usage: { ...VIEW.usage, removedBytes: undefined as unknown as number } })).toBeNull();
+  });
+});
+
+describe("edge cases, removed files (decision 0151)", () => {
+  it("gives the days history is really kept: a year, and longer than the plan after it changed", () => {
+    const one = { ...VIEW, usage: { ...VIEW.usage, removedBytes: 1 } };
+    expect(removedText({ ...one, limits: { ...VIEW.limits, historyDays: 365 }, historyKeptDays: 365 })).toMatch(/^Includes 1 byte of .*\(a year on this plan\)\. Files are/);
+    expect(removedText({ ...one, limits: { ...VIEW.limits, historyDays: 7 }, historyKeptDays: 365 })).toMatch(/\(a year for now, since the plan changed\)\. Files are/);
   });
 });

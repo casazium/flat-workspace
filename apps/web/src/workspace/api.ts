@@ -161,7 +161,8 @@ export type PlanView = {
   source: "free" | "stripe" | "comped";
   compedUntil: string | null;
   limits: { memberCap: number | null; fairUseMembers: number | null; storageBytes: number; historyDays: number; managedAi: boolean };
-  usage: { members: number; guests: number; storageBytes: number };
+  /** `removedBytes`: the part of `storageBytes` only removed files hold, until they are deleted (decision 0151). */
+  usage: { members: number; guests: number; storageBytes: number; removedBytes: number };
   seatsLeft: number | null;
   historyKeptDays: number;
   over: PlanOver[];

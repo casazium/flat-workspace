@@ -51,7 +51,8 @@ export type PlanView = {
   source: Source;
   compedUntil: string | null;
   limits: { memberCap: number | null; fairUseMembers: number | null; storageBytes: number; historyDays: number; managedAi: boolean };
-  usage: { members: number; guests: number; storageBytes: number };
+  /** `removedBytes`: the part of `storageBytes` only removed files hold, which comes back once they are deleted (decision 0151). A total, never names: one may be from someone's Private page. */
+  usage: { members: number; guests: number; storageBytes: number; removedBytes: number };
   /** Members who can still join: null without a cap. */
   seatsLeft: number | null;
   /** Days of history kept now, which is longer than the plan's for 90 days after a drop (HISTORY_HOLD_DAYS). */
@@ -88,7 +89,7 @@ export async function planView(pool: pg.Pool, workspaceId: string, freeStorageBy
       historyDays: plan.limits.historyDays,
       managedAi: plan.limits.managedAi,
     },
-    usage: { members: usage.members, guests: usage.guests, storageBytes: usage.storageBytes },
+    usage: { members: usage.members, guests: usage.guests, storageBytes: usage.storageBytes, removedBytes: usage.removedBytes },
     seatsLeft: cap === null ? null : Math.max(0, cap - usage.members),
     historyKeptDays: Math.max(plan.limits.historyDays, await historyDays(pool, workspaceId, now)),
     over,

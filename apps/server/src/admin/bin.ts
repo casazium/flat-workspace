@@ -25,7 +25,7 @@ try {
   const uncounted = config.mail.kind === "postmark" ? postmarkTransport(config.mail) : config.mail.kind === "file" ? fileTransport(config.mail.path) : null;
   const transport = uncounted === null ? null : counted(uncounted, "other", counts);
   const tell = { transport, restoreOnly: config.backups.restoreOnly };
-  process.exitCode = await runAdmin(process.argv.slice(2), pool, config.publicUrl, (line) => console.log(line), config.storageQuotaBytes, billing, backups, tell, { scanned: config.clamd !== null, signal: stop.signal });
+  process.exitCode = await runAdmin(process.argv.slice(2), pool, config.publicUrl, (line) => console.log(line), config.storageQuotaBytes, billing, backups, tell, { scanned: config.clamd !== null, signal: stop.signal }, config.removedFiles && !config.backups.restoreOnly);
 } finally {
   await Promise.all([pool.end(), counts.end()]);
 }

@@ -137,6 +137,7 @@ services:
       WORKSPACE_STORAGE_GB: ${WORKSPACE_STORAGE_GB:-2}
       # Whether people may make workspaces of their own, two on Free each (decision 0129): on or off.
       NEW_WORKSPACES: ${NEW_WORKSPACES:-on}
+      REMOVED_FILES: ${REMOVED_FILES:-on}
       LINK_PREVIEWS: ${LINK_PREVIEWS:-on}
       # Where to report a security problem, served as /.well-known/security.txt (decision 0101): an email address or an
       # https URL. Empty serves none.
