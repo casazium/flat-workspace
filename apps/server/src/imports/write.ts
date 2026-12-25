@@ -259,6 +259,7 @@ async function replaceBodies(deps: WriteDeps, actor: string, batch: Batch, left:
         ? { outcome: "refused", reason: "the page service isn't set up for imports" }
         : await deps.bodies.replace({ pageId: r.pageId, userId: actor, expected: r.expected, doc: r.doc, hash: r.hash });
     outcomes.set(r.pageId, outcome);
+    if (r.titleKept && (outcome.outcome === "replaced" || outcome.outcome === "same")) left.push({ path: r.path, what: "page", why: TITLE_KEPT });
     if (outcome.outcome === "edited") left.push({ path: r.path, what: "page", why: "it was changed here and in the export; it's left as it is" });
     if (outcome.outcome === "refused") left.push({ path: r.path, what: "page", why: `it couldn't be updated: ${outcome.reason}` });
   }
@@ -453,5 +454,8 @@ export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
   // Attachments the batches couldn't store aren't counted as imported.
   const counts = { ...plan.counts, attachments: plan.counts.attachments - during.filter((l) => l.what === "attachment").length };
   const updated = done.rows[0]?.result?.updated ?? { pages: 0, rows: 0 };
-  await transition(pool, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during], top: plan.top, updated, unchanged: plan.changes.unchanged } });
+  // What it made is named as it is now: a page renamed here kept its name.
+  const names = new Map((await pool.query<{ id: string; title: string }>("SELECT id, title FROM app.page WHERE id = ANY($1)", [plan.top.map((t) => t.id)])).rows.map((r) => [r.id, r.title]));
+  const top = plan.top.map((t) => ({ ...t, title: names.get(t.id) ?? t.title }));
+  await transition(pool, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during], top, updated, unchanged: plan.changes.unchanged } });
 }

@@ -85,11 +85,12 @@ export type ItemWrite = { path: string; kind: "page" | "database"; pageId: strin
 export const TITLE_KEPT = "its name here differs from the one in the export; it's kept as it is here";
 /** A row's record: its database's path, its place in the export, and its cells as the export has them now. */
 export type RowWrite = { path: string; pageId: string; position: number; title: string; cells: Record<string, JsonValue> };
-/** A page written before whose body the export changed: replaced if it still reads as `expected` (what was written). */
-export type ReplaceWrite = { pageId: string; path: string; title: string; expected: string | null; doc: ProseMirrorJson; hash: string };
+/** A page written before whose body the export changed: replaced if it still reads as `expected` (what was written). `titleKept`: its name here stays, though the export's differs. */
+export type ReplaceWrite = { pageId: string; path: string; title: string; expected: string | null; doc: ProseMirrorJson; hash: string; titleKept?: true };
 /**
  * Operations written only if what they change wasn't changed in the workspace since: a title, only if the page's body
- * was replaced and it still has the title it had when this was planned (`from`); a cell, only if it still holds what the import wrote (`written`, by property).
+ * was replaced and it still has the title it had when this was planned (`from`); a cell, only if it still holds what
+ * the import wrote (`written`, by property).
  */
 export type Guard =
   | { opId: string; kind: "replaced"; pageId: string; path: string; from: string }
@@ -434,14 +435,13 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
    */
   const replace = (page: ImportPage, item: EarlierItem, doc: ProseMirrorJson) => {
     const hash = bodyHashOf(doc);
-    batch.replaces.push({ pageId: item.pageId, path: page.path, title: page.title, expected: item.bodyHash, doc, hash });
     const title = cut(page.title, MAX_TITLE);
+    const titleKept = title !== item.title && item.writtenTitle !== item.title && title !== item.writtenTitle;
+    batch.replaces.push({ pageId: item.pageId, path: page.path, title: page.title, expected: item.bodyHash, doc, hash, ...(titleKept ? { titleKept } : {}) });
     if (title !== item.title && item.writtenTitle === item.title) {
       const retitle = op("page", item.pageId, { title }, `title.${item.pageId}`, "PATCH");
       batch.ops.push(retitle);
       batch.guards.push({ opId: retitle.opId, kind: "replaced", pageId: item.pageId, path: page.path, from: item.title });
-    } else if (title !== item.title && title !== item.writtenTitle) {
-      left.push({ path: page.path, what: "page", why: TITLE_KEPT });
     }
     batch.items.push({ path: page.path, kind: "page", pageId: item.pageId, sourceHash: page.sourceHash, outputHash: page.outputHash, bodyHash: null, title });
     changes.pages++;

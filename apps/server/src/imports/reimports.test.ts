@@ -500,13 +500,30 @@ describe("negative", () => {
     expect(second["result"]).toMatchObject({ updated: { pages: 1 }, left: [] });
     expect((await page(w.id, "Our plan")).id).toBe(plan.id);
     expect(await textOf(plan.id)).toBe("Plan\nShip it later.");
-    const third = await imported(w.member, { ...V1, "Notes/plan.md": "# Roadmap\n\nShip it never." });
+    const roadmap = { ...V1, "Notes/plan.md": "# Roadmap\n\nShip it never." };
+    const { id, preview } = await ready(w.member, roadmap);
+    expect(preview["reimport"]["left"]).toEqual([{ path: "Notes/plan.md", what: "page", why: "its name here differs from the one in the export; it's kept as it is here" }]);
+    const third = await start(w.member, id);
     expect(whys(third)).toEqual(["Notes/plan.md: its name here differs from the one in the export; it's kept as it is here"]);
     expect((await page(w.id, "Our plan")).id).toBe(plan.id);
     // Given its imported name back, it follows the export again.
     await rename(w.other, plan.id, "Roadmap");
     await imported(w.member, { ...V1, "Notes/plan.md": "# Atlas\n\nShip it." });
     expect((await page(w.id, "Atlas")).id).toBe(plan.id);
+  });
+
+  it("says once that a page renamed and edited here is left alone, and names it as it is here in the result", async () => {
+    const w = await workspace();
+    const files = { "Plan.md": "# Plan\n\nOne.", "Other.md": "# Other" };
+    await imported(w.member, files);
+    const plan = await page(w.id, "Plan");
+    await rename(w.other, plan.id, "Our plan");
+    const second = await imported(w.member, { ...files, "Plan.md": "# Plan\n\nTwo." });
+    expect((second["result"]["top"] as { title: string }[]).map((t) => t.title).sort()).toEqual(["Other", "Our plan"]);
+    await editBody(w.other, plan.id, "Mine.");
+    const { id, preview } = await ready(w.member, { ...files, "Plan.md": "# Roadmap\n\nThree." });
+    expect(preview["reimport"]).toMatchObject({ left: [], edited: [{ path: "Plan.md" }] });
+    expect(whys(await start(w.member, id))).toEqual(["Plan.md: it was changed here and in the export; it's left as it is"]);
   });
 
   it.each([["Mine", ["Notes/plan.md: its name here differs from the one in the export; it's kept as it is here"]], ["Roadmap", []]])("keeps a name given here while the import is running, after it was planned: %s", async (given, said) => {
