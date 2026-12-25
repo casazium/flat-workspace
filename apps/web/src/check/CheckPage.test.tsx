@@ -140,6 +140,19 @@ describe("positive", () => {
   });
 });
 
+describe("positive", () => {
+  it("says first how many links between pages work, and names those that don't", async () => {
+    const { s } = services();
+    render(<CheckPage services={s} />);
+    pick([new File(["# Home\n\nSee [[Plan]], [[Nowhere]] and [[Plan|words]]."], "Home.md"), new File(["# Plan"], "Plan.md")]);
+    const shown = await report();
+    const line = screen.getByTestId("headline-links");
+    expect(line.textContent).toBe("2 of 3 links between pages work. 1 doesn't: what it points to isn't here, or isn't clear.");
+    expect(line.compareDocumentPosition(screen.getByTestId("headline-exact")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(shown.querySelector('[data-group="approximate"]')!.textContent).toContain("For example: [[Nowhere]]");
+  });
+});
+
 describe("negative", () => {
   it("cancels a running check, keeps nothing, and is ready for the next", async () => {
     const h = held();

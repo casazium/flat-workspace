@@ -1,0 +1,108 @@
+{
+  "pages": {
+    "Archive": {
+      "title": "Archive",
+      "parent": null,
+      "outline": [
+        "p"
+      ]
+    },
+    "Home.md": {
+      "title": "Home",
+      "parent": null,
+      "outline": [
+        "h1 Home",
+        "p See @Projects/Launch plan.md, @Projects/Launch plan.md, @Projects/Launch plan.md and [[Nowhere]].",
+        "pagelink Projects/Launch plan.md",
+        "image files/logo.png alt=",
+        "image files/logo.png alt=A logo",
+        "pagelink Projects/Launch plan.md",
+        "file report.pdf",
+        "ul",
+        "  li",
+        "    p @People.csv and @Projects",
+        "  li",
+        "    p [[Notes]] could be either",
+        "callout 💡",
+        "  p **Read **@Projects/Launch plan.md",
+        "  p Then @People.csv.",
+        "table",
+        "  tr",
+        "    th",
+        "      p Page",
+        "    th",
+        "      p Owner",
+        "  tr",
+        "    td",
+        "      p @Projects/Launch plan.md",
+        "    td",
+        "      p Ann",
+        "p In code `[[Launch plan]]`, and in prose [[1, 2]].",
+        "p Some **marked** words, and a  note.",
+        "p A line to point at. ^first-line",
+        "p $$ a + b $$"
+      ]
+    },
+    "Projects": {
+      "title": "Projects",
+      "parent": null,
+      "outline": [
+        "p"
+      ]
+    },
+    "Archive/Notes.md": {
+      "title": "Old notes",
+      "parent": "Archive",
+      "outline": [
+        "h1 Old notes",
+        "p See @Archive/Notes.md."
+      ]
+    },
+    "Projects/Launch plan.md": {
+      "title": "Launch plan",
+      "parent": "Projects",
+      "outline": [
+        "h1 Launch plan",
+        "h2 Dates",
+        "p Back to @Home.md and @People.csv."
+      ]
+    },
+    "Projects/Notes.md": {
+      "title": "Notes here",
+      "parent": "Projects",
+      "outline": [
+        "h1 Notes here"
+      ]
+    }
+  },
+  "approximate": {
+    "block-label": 1,
+    "blockquote": 1,
+    "csv-brackets": 2,
+    "image": 1,
+    "link": 7,
+    "mark": 1,
+    "math": 1
+  },
+  "skipped": {
+    "attachment": 1,
+    "hidden-note": 2
+  },
+  "databases": {
+    "People.csv": {
+      "columns": [
+        {
+          "name": "Name",
+          "type": "text",
+          "confidence": "certain"
+        },
+        {
+          "name": "Page",
+          "type": "text",
+          "confidence": "certain"
+        }
+      ],
+      "rows": 2
+    }
+  }
+}

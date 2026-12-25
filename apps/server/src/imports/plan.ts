@@ -1,5 +1,5 @@
 import { parseDoc } from "@workspace/editor";
-import { folderDatabases, NULL_TOKEN, readCell, readingType, type ImportBundle, type ImportColumn, type ImportDatabase, type ImportPage, type JsonValue, type ProseMirrorJson, type ReadingKey } from "@workspace/import";
+import { bracketedCell, folderDatabases, NULL_TOKEN, readCell, readingType, type ImportBundle, type ImportColumn, type ImportDatabase, type ImportPage, type JsonValue, type ProseMirrorJson, type ReadingKey } from "@workspace/import";
 import type { Property, View } from "@workspace/schema";
 import { MAX_TEXT } from "@workspace/schema/cells";
 import { keyAfter } from "@workspace/schema/order";
@@ -284,9 +284,11 @@ export function chosenFolders(bundle: ImportBundle, choices: Pick<Choices, "data
 /**
  * Which earlier row each of the export's rows updates: for a table, the row at the same position with the same title,
  * else the first not yet matched with that title; for a folder, the row its page was. Unmatched rows are new.
+ * A title imported as `[[Dune]]` before such cells were read as names (decision 0152) is the same row as "Dune".
  */
 function matchRows(database: ImportDatabase, earlierRows: readonly EarlierRow[], titles: readonly string[], folderRow: (r: number) => string | undefined): (EarlierRow | undefined)[] {
   const used = new Set<string>();
+  const titled = (row: EarlierRow, title: string | undefined) => row.title === title || bracketedCell(row.title) === title;
   const byPage = new Map(earlierRows.map((r) => [r.pageId, r]));
   const byPosition = new Map(earlierRows.map((r) => [r.position, r]));
   const out: (EarlierRow | undefined)[] = database.rows.map((_, r) => {
@@ -297,7 +299,7 @@ function matchRows(database: ImportDatabase, earlierRows: readonly EarlierRow[],
       return found;
     }
     const at = byPosition.get(r);
-    if (at !== undefined && at.title === titles[r] && !used.has(at.pageId)) {
+    if (at !== undefined && titled(at, titles[r]) && !used.has(at.pageId)) {
       used.add(at.pageId);
       return at;
     }
@@ -305,7 +307,7 @@ function matchRows(database: ImportDatabase, earlierRows: readonly EarlierRow[],
   });
   database.rows.forEach((_, r) => {
     if (out[r] !== undefined || folderRow(r) !== undefined) return;
-    const found = earlierRows.find((e) => !used.has(e.pageId) && e.title === titles[r]);
+    const found = earlierRows.find((e) => !used.has(e.pageId) && titled(e, titles[r]));
     if (found !== undefined) {
       used.add(found.pageId);
       out[r] = found;

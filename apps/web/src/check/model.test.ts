@@ -6,7 +6,7 @@ const PUBLISHED = { formats: { markdown: { score: 0.85, fixtures: 8 }, html: { s
 
 describe("positive", () => {
   it("heads the report with what was found and the share that carries over exactly", () => {
-    expect(headline(sampleReport())).toEqual({ found: "2 pages, 1 table and 1 other file", exact: "60% carries over exactly" });
+    expect(headline(sampleReport())).toEqual({ found: "2 pages, 1 table and 1 other file", exact: "60% carries over exactly", links: null });
   });
 
   it("groups not carried over (unreadable and left out), changed, and exact, with totals", () => {
@@ -74,6 +74,19 @@ describe("edge cases", () => {
     const clean = sampleReport({ changes: [], exact: [], summary: { ...sampleReport().summary, exactShare: 1, outcomes: { exact: 0, approximate: 0, skipped: 0, failed: 0 } } });
     expect(headline(clean).exact).toBe("100% carries over exactly");
     expect(groupsOf(clean).map((g) => [g.total, g.items.length])).toEqual([[0, 0], [0, 0], [0, 0]]);
+  });
+
+  it("puts links first only when the report counted some, and shows a few that don't work", () => {
+    const base = sampleReport();
+    const line = (links?: { working: number; broken: number }) => headline(sampleReport({ summary: { ...base.summary, ...(links ? { links } : {}) } })).links;
+    // A report kept before links were counted has no line.
+    expect([line(), line({ working: 0, broken: 0 }), line({ working: 0, broken: 1 })]).toEqual([null, null, "The one link between pages doesn't work: what it points to isn't here, or isn't clear."]);
+    expect(line({ working: 412, broken: 18 })).toMatch(/^412 of 430 links between pages work\. 18 don't/);
+    const excerpts = ["[[A]]", "[[A]]", ...Array.from({ length: 12 }, (_, i) => `[[${i}]]`)];
+    const change = base.changes[2]!;
+    const items = groupsOf(sampleReport({ changes: [{ ...change, label: "links", excerpts }, { ...change, label: "links" }, { ...change, excerpts }] }))[1]!.items;
+    expect(items.map((i) => i.examples?.length)).toEqual([10, undefined, undefined]);
+    expect(items[0]!.examples!.slice(0, 2)).toEqual(["[[A]]", "[[0]]"]);
   });
 
   it("rounds scores down to a whole percent, without floating-point slips", () => {

@@ -1,5 +1,5 @@
 import { plainReason } from "../reasons.ts";
-import type { ImportBundle, Outcome, ReportItem } from "../types.ts";
+import type { ImportBundle, LinkCount, Outcome, ReportItem } from "../types.ts";
 
 /**
  * The import check's report (docs/design/partner-demo.md, 1b): what a team reads after running an export through the
@@ -13,6 +13,8 @@ export type Summary = {
   folders: number;
   databases: { name: string; path: string; rows: number; columns: number }[];
   attachments: number;
+  /** Links between pages: those that work, and those that point to nothing here. Absent from older reports. */
+  links?: LinkCount;
   /** Occurrences by outcome, summed over every report item. */
   outcomes: Record<Outcome, number>;
   /** The share of occurrences that carried over exactly, from 0 to 1; 1 when there are none. */
@@ -91,6 +93,11 @@ const LABELS: Record<string, string> = {
   "formula-text": "spreadsheet formulas",
   styling: "colors and styling",
   hidden: "hidden content",
+  "hidden-note": "hidden notes",
+  math: "math",
+  "block-label": "line labels",
+  attachment: "files",
+  "csv-brackets": "linked cells",
   comment: "HTML comments",
   cdata: "raw data sections",
 };
@@ -134,6 +141,7 @@ function summarize(bundle: ImportBundle): Summary {
     folders: bundle.pages.filter((page) => page.sourceHash === null).length,
     databases: bundle.databases.map((db) => ({ name: db.name, path: db.path, rows: db.rows.length, columns: db.columns.length })),
     attachments: bundle.attachments.length,
+    ...(bundle.report.links === undefined ? {} : { links: bundle.report.links }),
     outcomes,
     exactShare: total === 0 ? 1 : outcomes.exact / total,
   };

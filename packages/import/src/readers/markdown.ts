@@ -9,6 +9,7 @@ import { stem } from "../paths.ts";
 import { Reporter } from "../report.ts";
 import { clean } from "../text.ts";
 import { ReaderLimit, type Block, type FrontMatterValue, type Inline, type LinkRef, type MarkName, type ParsedPage, type TableCell } from "../types.ts";
+import { Signs, withoutHiddenBlocks, type SignNode } from "./signs.ts";
 import { readFrontMatter } from "./frontmatter.ts";
 import { htmlFragmentBlocks } from "./html.ts";
 
@@ -28,12 +29,26 @@ type Md = {
   identifier?: string;
   label?: string | null;
   align?: (string | null)[] | null;
-  position?: { start: { line: number; offset?: number } };
+  position?: SignNode["position"];
+  cut?: boolean;
+  piece?: boolean;
+  sign?: SignNode["sign"];
 };
 
 const processor = unified().use(remarkParse).use(remarkGfm).use(remarkFrontmatter, ["yaml"]);
 /** For a file whose opening `---` block turned out not to be front matter. */
 const bodyProcessor = unified().use(remarkParse).use(remarkGfm);
+
+const decoded = new Map<string, string>();
+/** What a character reference stands for, asked of the parser itself, once each. */
+function decodeReference(reference: string): string {
+  let value = decoded.get(reference);
+  if (value === undefined) {
+    value = nodeText(bodyProcessor.parse(`x${reference}x`) as unknown as Md).slice(1, -1);
+    if (decoded.size < 5_000) decoded.set(reference, value);
+  }
+  return value;
+}
 
 /** Inline HTML tags that pair up around Markdown text and mean a mark, as the HTML reader reads them. */
 const HTML_MARKS: Record<string, MarkName> = { b: "bold", strong: "bold", i: "italic", em: "italic", u: "underline", s: "strike", del: "strike", strike: "strike", code: "inlineCode" };
@@ -53,6 +68,16 @@ const ALERT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\][ \t]*(?:\r?\n|$)/i;
  * icon or none. Only for what a model wrote; the import screen never reads them.
  */
 const AGENT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION|TOGGLE|CALLOUT)(?: ([^\s\]]+))?\][ \t]*(?:\r?\n|$)/i;
+
+/** Callouts with a title, a fold or another common kind: `[!tip] Read this`, `[!info]-`. The icon is the nearest of the five. */
+const TITLED = /^\[!([a-z][a-z0-9_-]{0,40})\]([-+]?)[ \t]*/i;
+const CALLOUT_KINDS: Record<string, keyof typeof ALERT_ICONS> = {
+  NOTE: "NOTE", INFO: "NOTE", ABSTRACT: "NOTE", SUMMARY: "NOTE", TLDR: "NOTE", TODO: "NOTE", QUESTION: "NOTE", HELP: "NOTE", FAQ: "NOTE", EXAMPLE: "NOTE", QUOTE: "NOTE", CITE: "NOTE",
+  TIP: "TIP", HINT: "TIP", SUCCESS: "TIP", CHECK: "TIP", DONE: "TIP",
+  IMPORTANT: "IMPORTANT",
+  WARNING: "WARNING", ATTENTION: "WARNING",
+  CAUTION: "CAUTION", DANGER: "CAUTION", ERROR: "CAUTION", BUG: "CAUTION", FAILURE: "CAUTION", FAIL: "CAUTION", MISSING: "CAUTION",
+};
 
 /** The longest callout icon the dialect carries, as packages/export writes them. */
 export const ICON_MAX = 64;
@@ -124,8 +149,12 @@ class MarkdownReader {
   private readonly noteNumbers = new Map<string, number>();
   private readonly duplicates: Md[] = [];
   private expanded = 0;
+  /** Signs CommonMark doesn't know; none in the dialect, where they are text. */
+  private readonly signs: Signs | null;
+  private hiddenNotes = 0;
 
-  constructor(report: Reporter, agentSource: string | null = null) {
+  constructor(report: Reporter, agentSource: string | null = null, signs: Signs | null = null) {
+    this.signs = signs;
     this.report = report;
     this.agentSource = agentSource;
   }
@@ -158,7 +187,8 @@ class MarkdownReader {
     this.report.add(node.type, outcome, { reason, line: node.position?.start.line, preserved });
   }
 
-  inlines(nodes: readonly Md[], marks: readonly MarkName[], link: LinkRef | undefined, depth: number): Inline[] {
+  inlines(from: readonly Md[], marks: readonly MarkName[], link: LinkRef | undefined, depth: number): Inline[] {
+    const nodes = this.split(from);
     const out: Inline[] = [];
     const withLink = <T extends Inline>(item: T): T => (link ? { ...item, link } : item);
     for (let i = 0; i < nodes.length; i++) {
@@ -173,8 +203,27 @@ class MarkdownReader {
         continue;
       }
       switch (node.type) {
+        case "sign:hidden":
+          this.hiddenNotes++;
+          this.report.add("hidden-note", "skipped", { reason: because("hidden-note"), line: node.position?.start.line });
+          break;
+        case "sign:highlight":
+          this.report.add("mark", "approximate", { reason: because("highlight-as-bold"), line: node.position?.start.line });
+          out.push(...this.inlines(node.children ?? [], marks.includes("bold") ? marks : [...marks, "bold"], link, depth + 1));
+          break;
+        case "sign:link": {
+          const ordinary = this.inlines(node.children ?? [], marks, link, depth);
+          // Inside another link's words, it can't be a link of its own.
+          if (link !== undefined) {
+            this.report.add("link", "approximate", { reason: because("bracket-link-not-read"), line: node.position?.start.line, preserved: `[[${node.sign!.raw}]]` });
+            out.push(...ordinary);
+          } else {
+            out.push({ k: "bracket", raw: node.sign!.raw, embed: node.sign!.embed, ordinary, line: node.position?.start.line });
+          }
+          break;
+        }
         case "text":
-          this.add(node);
+          if (!node.piece) this.add(node);
           out.push(withLink({ k: "text", text: node.value ?? "", marks: [...marks] }));
           break;
         case "strong":
@@ -239,6 +288,11 @@ class MarkdownReader {
       }
     }
     return out;
+  }
+
+  /** Nodes with the signs among them as nodes of their own (signs.ts). */
+  private split(nodes: readonly Md[]): readonly Md[] {
+    return this.signs === null ? nodes : this.signs.split(nodes);
   }
 
   /**
@@ -346,9 +400,14 @@ class MarkdownReader {
         this.add(node, source <= 3 ? "exact" : "approximate", source <= 3 ? undefined : because("heading-level", { level: source }));
         return [{ k: "heading", level: Math.min(source, 3) as 1 | 2 | 3, children: this.inlines(node.children ?? [], [], undefined, depth + 1) }];
       }
-      case "paragraph":
+      case "paragraph": {
         this.add(node);
-        return [{ k: "paragraph", children: this.inlines(node.children ?? [], [], undefined, depth + 1) }];
+        const hidden = this.hiddenNotes;
+        const children = this.inlines(node.children ?? [], [], undefined, depth + 1);
+        // A paragraph that was only a hidden note goes with it.
+        if (this.hiddenNotes > hidden && children.every((i) => i.k === "text" && i.text.trim() === "")) return [];
+        return [{ k: "paragraph", children }];
+      }
       case "list":
         return this.list(node, depth);
       case "blockquote":
@@ -416,14 +475,23 @@ class MarkdownReader {
 
   /** A quote, or a callout when it starts with an alert marker such as `[!NOTE]` (and in the agent dialect, a toggle). */
   private quote(node: Md, depth: number): Block[] {
-    const first = node.children?.[0];
+    const opening = node.children?.[0];
+    // Cut before the marker is taken off: a text's place in the source says where its signs are.
+    const first = opening?.type === "paragraph" && opening.children ? { ...opening, children: [...this.split(opening.children)] } : opening;
     const lead = first?.type === "paragraph" ? first.children?.[0] : undefined;
     const alert = lead?.type === "text" ? (this.agentSource === null ? ALERT : AGENT_MARKER).exec(lead.value ?? "") : null;
+    if (!alert && this.agentSource === null && first && lead?.type === "text") {
+      const titled = this.titledCallout(node, first, lead, depth);
+      if (titled !== null) return titled;
+    }
     this.add(node);
     // In the dialect, a marker counts only as written: `\[!NOTE]` is the text "[!NOTE]", as escaping says.
     // A bare address in the line splits its text after parsing, losing the text's place: the paragraph starts there too.
     const literal = this.agentSource === null || this.agentSource[(lead?.position ?? first?.position)?.start.offset ?? -1] === "[";
-    if (!alert || !first || !lead || !literal) return [{ k: "quote", children: this.blocks(node.children ?? [], depth + 1) }];
+    if (!alert || !first || !lead || !literal) {
+      // The paragraph as cut above: its signs are found once.
+      return [{ k: "quote", children: this.blocks([...(first ? [first] : []), ...(node.children ?? []).slice(1)], depth + 1) }];
+    }
     const rest = (lead.value ?? "").slice(alert[0].length);
     const firstChildren = [...(rest === "" ? [] : [{ ...lead, value: rest }]), ...(first.children ?? []).slice(1)];
     // A soft break right after the marker is part of the marker line.
@@ -437,6 +505,43 @@ class MarkdownReader {
       return [icon === null ? { k: "callout", children: blocks } : { k: "callout", icon, children: blocks }];
     }
     return [{ k: "callout", icon: ALERT_ICONS[kind]!, children: blocks }];
+  }
+
+  /** A callout whose marker has a title, a fold or a kind beyond the five; null for a quote with no marker. */
+  private titledCallout(node: Md, first: Md, lead: Md, depth: number): Block[] | null {
+    const marker = TITLED.exec(lead.value ?? "");
+    if (!marker) return null;
+    const kind = CALLOUT_KINDS[marker[1]!.toUpperCase()];
+    if (kind === undefined) {
+      this.report.add("callout", "approximate", { reason: because("callout-unknown"), line: node.position?.start.line, preserved: marker[0].trim() });
+      return null;
+    }
+    // The title is the rest of the marker's line, whatever is in it; the text starts on the next.
+    const title: Md[] = [];
+    const rest: Md[] = [];
+    let titleDone = false;
+    for (const [i, child] of (first.children ?? []).entries()) {
+      const value = child.type === "text" ? (child.value ?? "").slice(i === 0 ? marker[0].length : 0) : null;
+      if (titleDone) rest.push(child);
+      else if (child.type === "break") titleDone = true;
+      else if (value === null) title.push(child);
+      else {
+        const end = /\r?\n/.exec(value);
+        const words = end ? value.slice(0, end.index) : value;
+        if (words !== "") title.push({ ...child, value: words, cut: true });
+        if (end) {
+          titleDone = true;
+          const after = value.slice(end.index + end[0].length);
+          if (after !== "") rest.push({ ...child, value: after, cut: true, ...(words === "" ? {} : { piece: true }) });
+        }
+      }
+    }
+    const heading = this.inlines(title, ["bold"], undefined, depth + 2);
+    const titled = heading.some((i) => i.k !== "text" || i.text.trim() !== "");
+    if (titled || marker[2] !== "") this.add(node, "approximate", because("callout-title"));
+    else this.add(node);
+    const body = [...(rest.length > 0 ? [{ ...first, children: rest }] : []), ...(node.children ?? []).slice(1)];
+    return [{ k: "callout", icon: ALERT_ICONS[kind]!, children: [...(titled ? [{ k: "paragraph" as const, children: heading }] : []), ...this.blocks(body, depth + 1)] }];
   }
 
   private list(node: Md, depth: number): Block[] {
@@ -541,10 +646,18 @@ class MarkdownReader {
   }
 }
 
-export function readMarkdown(text: string, path: string): ParsedPage {
-  preCheckMarkdown(text);
+/** `plain` reads only CommonMark and GFM, without the signs signs.ts adds; the tests compare the two. */
+export function readMarkdown(source: string, path: string, plain = false): ParsedPage {
+  preCheckMarkdown(source);
   const report = new Reporter(path);
+  let text = source;
   let root = processor.parse(text) as unknown as Md;
+  const hidden = plain ? null : withoutHiddenBlocks(text, root);
+  if (hidden !== null) {
+    text = hidden.text;
+    root = processor.parse(text) as unknown as Md;
+    for (const line of hidden.at) report.add("hidden-note", "skipped", { reason: because("hidden-note"), line });
+  }
   let children = root.children ?? [];
   let properties = Object.create(null) as Record<string, FrontMatterValue>;
   const head: Block[] = [];
@@ -567,9 +680,11 @@ export function readMarkdown(text: string, path: string): ParsedPage {
       head.push({ k: "code", language: "yaml", text: matter.text });
     }
   }
-  const reader = new MarkdownReader(report);
+  const signs = plain ? null : new Signs(text, root, decodeReference);
+  const reader = new MarkdownReader(report, null, signs);
   reader.collect(root);
   const blocks = [...head, ...reader.blocks(children, 1), ...reader.tail(1)];
+  signs?.finish(report);
   const titleProperty = properties["title"]?.value;
   const firstBlock = children[0]?.type === "heading" && children[0].depth === 1 ? blocks[head.length] : undefined;
   const headingTitle = firstBlock?.k === "heading" ? textOf(firstBlock.children).trim() : "";

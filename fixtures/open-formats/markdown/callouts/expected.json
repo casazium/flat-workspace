@@ -25,5 +25,8 @@
         "  p Just a quote with [!NOTE] later."
       ]
     }
+  },
+  "approximate": {
+    "callout": 1
   }
 }

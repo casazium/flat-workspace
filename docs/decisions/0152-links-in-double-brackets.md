@@ -1,0 +1,35 @@
+# 0152: Links in double brackets, and a report that says what wasn't understood
+
+- Status: accepted
+- Date: 2026-12-24
+- Evidence: `packages/import/src/readers/signs.ts`, `packages/import/src/brackets.ts`, `packages/import/src/signs.test.ts`, `fixtures/open-formats/markdown/brackets`
+- Plan: [A guided import](../design/guided-import.md), parts 1 and 2
+
+## Context
+
+`[[Name]]` arrived as text with its brackets, and the report said nothing about it. Nor did it mention highlights, hidden notes, titled callouts, math or labels. A folder whose every such link was broken was said to carry over 94% exactly.
+
+## Decision
+
+**No new package, and the parser isn't extended.** The page is parsed as before. Our signs are found in its source by their places, and the parsed text is cut there. Text that turns out to be none of them is therefore read exactly as it was, which a test compares over thousands of random texts. The cost is matching a text to its source, past escapes and references like `&amp;`. Where the two can't be matched, nothing is cut.
+
+**A link is settled once every file is read,** by path, then name, then alias. One that fits several files isn't guessed at: its text stays, and the report names the files. The page's own title is shown, as for any page link; other words are left out and reported.
+
+**Highlights** become bold. **Hidden notes** are left out, since showing one could reveal something private. **A callout with a title** has it as its first line, in bold. Kinds beyond the five we had take the nearest one's icon. **Math and labels** stay as text. Each is reported.
+
+**A line that starts with `%%` and isn't a note we recognize is kept and reported,** because it may be one its writer thinks is hidden.
+
+**Only for people's files.** What Chat and AI tools write, and our own export, are read as before.
+
+**A CSV cell holding only `[[Name]]` is the name.** A row imported earlier with brackets in its title is still matched to its row when the file is imported again.
+
+**The report counts links between pages,** and says how many work before it gives any percentage. Web addresses, parts of a page and missing files aren't counted. A report kept from before has no such line.
+
+**A file no page shows is "left out".** It always was: the import only brings files that pages use.
+
+## Consequences
+
+- Our published scores fall, since the new test folder is made of things that change: Markdown from 0.85 to 0.78, CSV from 0.83 to 0.82. No construct in an existing test folder scores lower, apart from callouts of an unknown kind, which are now reported.
+- The count is made before a member leaves a table out. Links to it then become text saying it wasn't imported.
+- A page already imported keeps its brackets until links can be mended on a later import (part 5 of the plan).
+- In a Markdown table, `[[Name|words]]` must be written `[[Name\|words]]`. The other form is split by the table's own rules, and reported.

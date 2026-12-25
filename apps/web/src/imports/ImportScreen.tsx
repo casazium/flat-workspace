@@ -390,6 +390,7 @@ function Report({ report }: { report: CheckReport }) {
   return (
     <section className="check-report" aria-label="What we found">
       <h2>What we found</h2>
+      {head.links === null ? null : <p className="links-line">{head.links}</p>}
       <p className="amount">{head.exact}</p>
       <p>Found {head.found}.</p>
       {groupsOf(report).map((group) => (

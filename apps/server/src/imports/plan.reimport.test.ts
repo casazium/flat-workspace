@@ -281,6 +281,19 @@ describe("edge cases", () => {
     expect(left(gone.plan2)).toEqual(["Notes/people.csv: the row Grace is no longer in the export; it's kept"]);
   });
 
+  it("keeps the rows whose titles were imported with their double brackets, before those were read as names", async () => {
+    const files = { "Books.csv": "Title,Year\n[[Dune]],1965\n[[Shelf/Emma|Emma]],1815\n" };
+    const { plan2, earlier } = await twice(files, { "Books.csv": "Title,Year\n[[Shelf/Emma|Emma]],1816\n[[Dune]],1965\n" }, (e) => {
+      const [dune, emma] = e.rows["Books.csv"]!;
+      dune!.title = "[[Dune]]";
+      emma!.title = "[[Shelf/Emma|Emma]]";
+    });
+    const rows = earlier.rows["Books.csv"]!;
+    expect(plan2.counts.rows).toBe(0);
+    expect(plan2.batches.flatMap((b) => b.rowRecords).map((r) => r.pageId)).toEqual([rows[1]!.pageId, rows[0]!.pageId]);
+    expect(left(plan2)).toEqual([]);
+  });
+
   it("reports what's no longer in the export, but not what's in the trash", async () => {
     const { plan2 } = await twice(BASE, { "Welcome.md": "# Welcome", "Other.md": "# Other" }, (e) => {
       e.items["Notes/plan.md"] = { ...e.items["Notes/plan.md"]!, trashed: true };
