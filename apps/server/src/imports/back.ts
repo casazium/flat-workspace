@@ -87,7 +87,7 @@ async function find(db: pg.Pool | pg.ClientBase, jobId: string, stamp: Date | nu
      UNION ALL
      SELECT p.id, p.kind, p.parent_id, '', false, p.trashed_at IS NOT NULL AND p.trashed_at IS DISTINCT FROM $2, false, false, false, false, 'same', NULL, false, NULL
      FROM app.page p JOIN app.import_made m ON m.job_id = $1 AND m.page_id = p.parent_id
-     WHERE NOT EXISTS (SELECT 1 FROM app.import_made x WHERE x.job_id = $1 AND x.page_id = p.id)`,
+     WHERE p.workspace_id = (SELECT workspace_id FROM app.import_job WHERE id = $1) AND NOT EXISTS (SELECT 1 FROM app.import_made x WHERE x.job_id = $1 AND x.page_id = p.id)`,
     [jobId, stamp],
   );
   return rows;
@@ -180,7 +180,8 @@ export async function refusal(db: pg.Pool | pg.ClientBase, job: Job, asker: Aske
   if (job.takenBack !== null) return "This import was already taken back.";
   if (job.createdBy !== asker.userId && job.choices?.destination.scope === "private") return "Only the member whose Private pages these are can take this import back.";
   if (job.preview?.export !== undefined) return "An import of a whole workspace can't be taken back in one go.";
-  if (job.changedEarlier) return "This import changed pages an earlier import made, so it can't be taken back.";
+  if (job.changedEarlier) return "This import may have changed pages an earlier import made, so it can't be taken back.";
+  if (job.recorded < job.cursor) return "This import is from before imports could be taken back.";
   const { rows } = await db.query<{ made: boolean; later: boolean }>(
     `SELECT EXISTS (SELECT 1 FROM app.import_made WHERE job_id = $1) AS made,
        EXISTS (SELECT 1 FROM app.import_made m JOIN app.import_item i ON i.page_id = m.page_id WHERE m.job_id = $1 AND i.job_id <> $1) AS later`,
@@ -218,6 +219,12 @@ class ChangedMeanwhile extends Error {
 }
 const TRIES = 3;
 
+/** Changes whenever an import in the workspace is taken back. */
+export async function lastTakenBack(db: pg.Pool | pg.ClientBase, workspaceId: string): Promise<string> {
+  const { rows } = await db.query<{ last: string }>("SELECT concat(count(taken_back), ' ', max(taken_back ->> 'at')) AS last FROM app.import_job WHERE workspace_id = $1", [workspaceId]);
+  return rows[0]!.last;
+}
+
 /** Takes the import back, as the asker, in one transaction. Asked again, answers what the first time did. */
 export async function takeBack(pool: pg.Pool, jobId: string, asker: Asker, now: () => number = Date.now): Promise<TakenBack> {
   for (let tried = 1; ; tried++) {
@@ -253,12 +260,17 @@ export async function takeBack(pool: pg.Pool, jobId: string, asker: Asker, now: 
           if (refused.length > 0) throw new ChangedMeanwhile();
           const open = await db.query("SELECT 1 FROM app.import_job WHERE workspace_id = $1 AND state = 'writing' LIMIT 1", [job.workspaceId]);
           if (open.rows.length > 0) throw new ImportError(409, "Another import is being written. Take this one back when it's done.");
-          // Again, now that nobody else can change these pages: an edit saved since would go to the trash unseen.
+          // Again, now that nobody else can change these pages: an edit saved since would go to the trash unseen. The
+          // workspace's lock holds off uploads but not the page service, which saves words a page at a time. Pages
+          // first, so none gets its first body; then the bodies there are. It takes neither after the other.
+          const going = planned.goes.map((f) => f.id);
+          await db.query("SELECT 1 FROM app.page WHERE id = ANY($1) ORDER BY id FOR UPDATE", [going]);
+          await db.query("SELECT 1 FROM page_bodies.page_body WHERE page_id = ANY($1) ORDER BY page_id FOR UPDATE", [going]);
           const after = await decide(db, jobId, stamp);
           const same = after.goes.length === planned.goes.length && after.goes.every((f) => !planned.stays.has(f.id));
           if (!same || (await refusal(db, held, asker)) !== null) throw new ChangedMeanwhile();
           await db.query(
-            `UPDATE app.import_item i SET taken_back = true FROM app.import_made m JOIN app.page p ON p.id = m.page_id
+            `UPDATE app.import_item i SET taken_back_at = p.trashed_at FROM app.import_made m JOIN app.page p ON p.id = m.page_id
              WHERE m.job_id = $1 AND i.page_id = m.page_id AND p.trashed_at IS NOT NULL`,
             [jobId],
           );

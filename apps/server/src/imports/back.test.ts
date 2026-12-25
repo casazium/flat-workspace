@@ -1,5 +1,5 @@
 import { testDatabase } from "@workspace/db/testing";
-import { replaceBody } from "@workspace/editor";
+import { decodeDoc, replaceBody, yDocToDoc } from "@workspace/editor";
 import { inlineHost } from "@workspace/import/testing/host";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { memberAccess } from "@workspace/sync/access";
@@ -18,6 +18,7 @@ import { createInvite, ensureWorkspace } from "../invites.ts";
 import { memoryTransport } from "../mail.ts";
 import { lookBack, takeBack } from "./back.ts";
 import { syncBodies, type Bodies } from "./bodies.ts";
+import { storedBody } from "./earlier.ts";
 import { loadJob } from "./jobs.ts";
 import { RawFiles } from "./raw.ts";
 import { ImportRunner } from "./runner.ts";
@@ -125,12 +126,15 @@ async function ready(b: Browser, exported: Files, to: object = { destination: "t
 async function imported(b: Browser, exported: Files, to?: object, body: object = {}): Promise<string> {
   const { id, preview } = await ready(b, exported, to);
   const databases = Object.fromEntries((preview["databases"] as { id: string; path: string; folder?: boolean; fixed?: boolean }[]).filter((d) => d.folder === true && d.path === "Books" && d.fixed !== true).map((d) => [d.id, { as: "database" }]));
-  const started = await b.call("POST", `/api/imports/${id}/start`, { databases, ...body });
+  await start(b, id, { databases, ...body });
+  return id;
+}
+async function start(b: Browser, id: string, body: object = {}): Promise<void> {
+  const started = await b.call("POST", `/api/imports/${id}/start`, body);
   expect(started.statusCode, started.body).toBe(200);
   await runner.kick();
   const view = json(await b.call("GET", `/api/imports/${id}`));
   expect(view["state"], JSON.stringify(view["problem"])).toBe("done");
-  return id;
 }
 
 type Row = { id: string; parent_id: string | null; title: string; kind: string; trashed: string | null };
@@ -374,14 +378,14 @@ describe("negative", () => {
     const w = await workspace();
     const first = await imported(w.member, V1);
     const second = await imported(w.member, { ...V1, "Notes/plan.md": "# Plan\n\nShip it twice.", "Notes/later.md": "# Later" });
-    await refused(w.member, second, /changed pages an earlier import made/);
+    await refused(w.member, second, /may have changed pages an earlier import made/);
     await refused(w.member, first, /later import changed/);
   });
 
   it("refuses an import that only added rows to an earlier one's table", async () => {
     const w = await workspace();
     await imported(w.member, V1);
-    await refused(w.member, await imported(w.member, { ...V1, "Notes/people.csv": `${V1["Notes/people.csv"]}Alan,41,Core\n` }), /changed pages an earlier import made/);
+    await refused(w.member, await imported(w.member, { ...V1, "Notes/people.csv": `${V1["Notes/people.csv"]}Alan,41,Core\n` }), /may have changed pages an earlier import made/);
   });
 
   it("refuses an import from before what was made was recorded, and a whole workspace's", async () => {
@@ -561,10 +565,84 @@ describe("edge cases", () => {
     expect(await takeBack(pool, id, asker(w.member))).toMatchObject({ pages: 1, stayed: 3 });
   });
 
+  it("holds words typed on an open page, and a row's first ones, until it's done, and loses none", async () => {
+    const w = await workspace();
+    const id = await imported(w.member, V1);
+    const [{ id: plan }, { id: ada }] = [await page(w.id, "Plan"), await page(w.id, "Ada")];
+    const socket = new PageSocket(sync.url, TEST_BACKOFF);
+    try {
+      const handle = socket.open(plan, issueToken({ sub: w.other.userId, name: "Editor" }, { secret: DEV_SECRET }));
+      await waitFor(() => handle.status === "open", "the page to open");
+      const saved = async () => (await pool.query("SELECT 1 FROM page_bodies.page_update WHERE page_id = $1", [plan])).rows.length;
+      const empty = (await storedBody(pool, plan))![0]!;
+      let first: Promise<unknown> = Promise.resolve();
+      // Just after the pages were looked at the second time: too late to be seen, so too early to be saved.
+      const slow = before("SET taken_back_at =", async () => {
+        replaceBody(handle.doc, { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: "Late words" }] }] }, "test");
+        first = pool.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2)", [ada, empty]);
+        await new Promise((r) => setTimeout(r, 400));
+        expect(await saved()).toBe(0);
+        expect((await pool.query("SELECT 1 FROM page_bodies.page_body WHERE page_id = $1", [ada])).rows).toEqual([]);
+      });
+      expect(await takeBack(slow, id, asker(w.member))).toMatchObject({ pages: 3, stayed: 0 });
+      await first;
+      const until = Date.now() + 3_000;
+      while ((await saved()) === 0 && Date.now() < until) await new Promise((r) => setTimeout(r, 20));
+      expect(yDocToDoc(decodeDoc(...((await storedBody(pool, plan)) as [Uint8Array, ...Uint8Array[]]))).textContent).toBe("Late words");
+    } finally {
+      socket.destroy();
+    }
+  });
+
+  it("doesn't take back an import that a server from before wrote a part of", async () => {
+    const w = await workspace();
+    const { id } = await ready(w.member, V1);
+    target = () => manual;
+    try {
+      expect((await w.member.call("POST", `/api/imports/${id}/start`, {})).statusCode).toBe(200);
+      let batches = 0;
+      await writeJob({ pool, raw, files, quotaBytes: QUOTA, stopping: () => batches++ >= 2 }, (await loadJob(pool, id))!);
+      // As if the first batch had been written before the update.
+      await pool.query("UPDATE app.import_job SET recorded = recorded - 1 WHERE id = $1", [id]);
+      await writeJob({ pool, raw, files, quotaBytes: QUOTA }, (await loadJob(pool, id))!);
+    } finally {
+      target = () => app;
+    }
+    expect((await loadJob(pool, id))!).toMatchObject({ state: "done" });
+    await refused(w.member, id, /from before imports could be taken back/);
+  });
+
+  it("doesn't let another import start on pages that are being taken back", async () => {
+    const w = await workspace();
+    const first = await imported(w.member, V1);
+    const { id } = await ready(w.member, V1);
+    let starting: Promise<LightMyRequestResponse> | undefined;
+    const slow = before("SET taken_back_at =", async () => {
+      starting = w.member.call("POST", `/api/imports/${id}/start`, {});
+      await new Promise((r) => setTimeout(r, 300));
+    });
+    expect(await takeBack(slow, first, asker(w.member))).toMatchObject({ pages: 3 });
+    const refusal = await starting!;
+    expect(refusal.statusCode).toBe(409);
+    expect(json(refusal)["error"]).toMatch(/taken back just now/);
+    // Started again, it makes them all anew.
+    await start(w.member, id);
+    expect(sorted(await titles(w.id, false))).toEqual(ALL);
+  });
+
+  it("leaves in the trash a page restored since and then trashed by hand", async () => {
+    const w = await workspace();
+    await taken(w.member, await imported(w.member, { "A.md": "# A", "B.md": "# B" }));
+    for (const t of ["A", "B"]) await restore(w.member, (await page(w.id, t)).id);
+    await trash(w.member, (await page(w.id, "A")).id);
+    await imported(w.member, { "A.md": "# A", "B.md": "# B" });
+    expect((await pagesOf(w.id)).map((p) => [p.title, p.trashed !== null])).toEqual([["A", true], ["B", false]]);
+  });
+
   it("does all of it or nothing when the server goes down on the way", async () => {
     const w = await workspace();
     const id = await imported(w.member, V1);
-    const dying = before("SET taken_back = true", () => Promise.reject(new Error("gone")));
+    const dying = before("SET taken_back_at =", () => Promise.reject(new Error("gone")));
     await expect(takeBack(dying, id, asker(w.member))).rejects.toThrow("gone");
     expect(await titles(w.id, true)).toEqual([]);
     expect(await look(w.member, id)).toMatchObject({ stayed: 0, trashed: 0 });

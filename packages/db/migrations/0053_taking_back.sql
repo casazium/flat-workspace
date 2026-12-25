@@ -15,13 +15,16 @@ CREATE TABLE app.import_made (
   body_hash text,
   PRIMARY KEY (job_id, page_id)
 );
-CREATE INDEX import_made_page ON app.import_made (page_id);
 
 ALTER TABLE app.import_job
+  -- How many of its batches recorded what they made. Fewer than were written, and a server from before this wrote some
+  -- of it, so what it made isn't known and it can't be taken back.
+  ADD COLUMN recorded integer NOT NULL DEFAULT 0,
   -- It changed something an earlier import made, so it can't be taken back.
   ADD COLUMN changed_earlier boolean NOT NULL DEFAULT false,
   -- When it was taken back and what went: {at, pages, databases, rows, stayed}.
   ADD COLUMN taken_back jsonb CHECK (taken_back IS NULL OR jsonb_typeof(taken_back) = 'object');
 
--- Went to the trash with its import: importing the export again makes the page anew, unless it was restored.
-ALTER TABLE app.import_item ADD COLUMN taken_back boolean NOT NULL DEFAULT false;
+-- When the page went to the trash, for one there when its import was taken back. While that's when it did, importing the
+-- export again makes the page anew; restored, or trashed again by hand since, it's a page like any other.
+ALTER TABLE app.import_item ADD COLUMN taken_back_at timestamptz;

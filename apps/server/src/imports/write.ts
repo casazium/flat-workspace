@@ -306,12 +306,13 @@ async function recordFiles({ files, quotaBytes }: WriteDeps, db: pg.ClientBase, 
   }
 }
 
-async function inTransaction(pool: pg.Pool, work: (db: pg.PoolClient) => Promise<void>): Promise<void> {
+export async function inTransaction<T>(pool: pg.Pool, work: (db: pg.PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    await work(client);
+    const done = await work(client);
     await client.query("COMMIT");
+    return done;
   } catch (error) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
@@ -413,7 +414,7 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
       await db.query(
         `INSERT INTO app.import_item (workspace_id, source_key, path, kind, page_id, job_id, source_hash, output_hash, body_hash, columns, title) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
          ON CONFLICT (workspace_id, source_key, path) DO UPDATE SET kind = EXCLUDED.kind, page_id = EXCLUDED.page_id, job_id = EXCLUDED.job_id, source_hash = EXCLUDED.source_hash,
-           output_hash = EXCLUDED.output_hash, body_hash = EXCLUDED.body_hash, columns = EXCLUDED.columns, title = EXCLUDED.title, taken_back = false`,
+           output_hash = EXCLUDED.output_hash, body_hash = EXCLUDED.body_hash, columns = EXCLUDED.columns, title = EXCLUDED.title, taken_back_at = NULL`,
         [job.workspaceId, key, item.path, item.kind, item.pageId, job.id, item.sourceHash, item.outputHash, bodyHashes.get(item.pageId) ?? item.bodyHash, item.columns ?? null, item.title ?? null],
       );
     }
@@ -436,7 +437,7 @@ async function writeBatch(deps: WriteDeps, job: Job, plan: Plan, index: number, 
       left: [...(before?.left ?? []), ...left],
       updated: { pages: (before?.updated?.pages ?? 0) + replaced, rows: (before?.updated?.rows ?? 0) + patched },
     };
-    await db.query("UPDATE app.import_job SET cursor = cursor + 1, result = $2, updated_at = now(), scanner_waiting_since = NULL WHERE id = $1", [job.id, result]);
+    await db.query("UPDATE app.import_job SET cursor = cursor + 1, recorded = recorded + 1, result = $2, updated_at = now(), scanner_waiting_since = NULL WHERE id = $1", [job.id, result]);
   };
   try {
     if (ops.length === 0) {

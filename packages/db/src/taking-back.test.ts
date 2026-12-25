@@ -38,8 +38,8 @@ describe("negative", () => {
 
 describe("edge cases", () => {
   it("leaves imports from before as they were: nothing recorded, nothing taken back", async () => {
-    expect((await q("SELECT changed_earlier, taken_back FROM app.import_job")).rows).toEqual([{ changed_earlier: false, taken_back: null }]);
-    expect((await q("SELECT path, taken_back FROM app.import_item")).rows).toEqual([{ path: "old.md", taken_back: false }]);
+    expect((await q("SELECT changed_earlier, recorded, taken_back FROM app.import_job")).rows).toEqual([{ changed_earlier: false, recorded: 0, taken_back: null }]);
+    expect((await q("SELECT path, taken_back_at FROM app.import_item")).rows).toEqual([{ path: "old.md", taken_back_at: null }]);
     expect((await q("SELECT 1 FROM app.import_made")).rows).toEqual([]);
   });
 

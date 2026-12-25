@@ -26,6 +26,7 @@ exports[`edge cases > sorts every table and column of the database into what is 
     "app.import_file",
     "app.import_item",
     "app.import_job",
+    "app.import_made",
     "app.import_row",
     "app.invite",
     "app.invite_redemption",

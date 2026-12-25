@@ -112,13 +112,15 @@ export type Job = {
   finishedAt: string | null;
   /** It changed something an earlier import made (decision 0154). */
   changedEarlier: boolean;
+  /** How many of its batches recorded what they made: all of `cursor`, unless a server from before wrote some. */
+  recorded: number;
   /** When it was taken back, and what went to the trash; null when it wasn't. */
   takenBack: { at: string; pages: number; databases: number; rows: number; stayed: number } | null;
 };
 
 const COLUMNS = `id, workspace_id AS "workspaceId", created_by AS "createdBy", destination, parent_id AS "parentId", source_key AS "sourceKey", state,
   problem, preview, choices, cursor, batches, result, created_at AS "createdAt", finished_at AS "finishedAt",
-  changed_earlier AS "changedEarlier", taken_back AS "takenBack"`;
+  changed_earlier AS "changedEarlier", recorded, taken_back AS "takenBack"`;
 
 export async function loadJob(db: pg.Pool | pg.ClientBase, id: string, lock = false): Promise<Job | null> {
   const found = await db.query<Job>(`SELECT ${COLUMNS} FROM app.import_job WHERE id = $1${lock ? " FOR UPDATE" : ""}`, [id]);

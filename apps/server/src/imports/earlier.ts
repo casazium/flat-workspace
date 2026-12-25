@@ -61,7 +61,7 @@ export async function loadEarlier(db: pg.Pool | pg.ClientBase, workspaceId: stri
   }>(
     `SELECT i.path, i.kind, i.page_id, i.source_hash, i.output_hash, i.body_hash, i.columns, i.title AS written_title, p.parent_id, p.title, p.trashed_at IS NOT NULL AS trashed
      FROM app.import_item i JOIN app.page p ON p.id = i.page_id WHERE i.workspace_id = $1 AND i.source_key = $2 AND ${VISIBLE_TO_IMPORTER}
-       AND NOT (i.taken_back AND p.trashed_at IS NOT NULL)`,
+       AND (i.taken_back_at = p.trashed_at) IS NOT TRUE`,
     [workspaceId, sourceKey, importer],
   );
   const items: Record<string, EarlierItem> = {};

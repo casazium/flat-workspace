@@ -3,7 +3,8 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
 import type pg from "pg";
 import { memberSession } from "../accounts.ts";
-import { lookBack, refusal, takeBack } from "./back.ts";
+import { lockWorkspaces } from "../upload/store.ts";
+import { lastTakenBack, lookBack, refusal, takeBack } from "./back.ts";
 import { loadEarlier, recordKey } from "./earlier.ts";
 import {
   confirmBeside,
@@ -28,6 +29,7 @@ import {
 import { planExport } from "./ours.ts";
 import { NO_EARLIER, planImport, type Choices } from "./plan.ts";
 import { JOB_ID, type RawFiles } from "./raw.ts";
+import { inTransaction } from "./write.ts";
 import { removeIfIdle, type ImportRunner } from "./runner.ts";
 
 /**
@@ -188,12 +190,19 @@ export function registerImports(app: FastifyInstance, { pool, raw, runner, quota
         void runner?.kick();
         return show((await loadJob(pool, job.id))!, asker.userId);
       }
+      const last = await lastTakenBack(pool, job.workspaceId);
       // What's in the workspace from earlier imports of the export, read once: the writer plans against the same.
       const earlier = await loadEarlier(pool, job.workspaceId, recordKey(job.sourceKey, choices.destination.scope, job.createdBy), job.createdBy);
       await files.saveEarlier(job.id, earlier);
       // Planned now to count the batches, as the writer will plan it again from the same bundle, choices and earlier.
       const plan = planImport(job.id, await files.loadBundle(job.id), choices, earlier);
-      if (!(await transition(pool, job.id, ["ready"], "writing", { choices, batches: plan.batches.length }))) throw new ImportError(409, "this import has already started or been cancelled");
+      const moved = await inTransaction(pool, async (db) => {
+        // One import isn't taken back while another is written, nor planned against pages on their way to the trash.
+        await lockWorkspaces(db, [job.workspaceId]);
+        if ((await lastTakenBack(db, job.workspaceId)) !== last) throw new ImportError(409, "An import was taken back just now. Start this one again.");
+        return transition(db, job.id, ["ready"], "writing", { choices, batches: plan.batches.length });
+      });
+      if (!moved) throw new ImportError(409, "this import has already started or been cancelled");
       void runner?.kick();
       return show((await loadJob(pool, job.id))!, asker.userId);
     },
