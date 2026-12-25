@@ -256,11 +256,16 @@ export async function takeBack(pool: pg.Pool, jobId: string, asker: Asker, now: 
           const open = await db.query("SELECT 1 FROM app.import_job WHERE workspace_id = $1 AND state = 'writing' LIMIT 1", [job.workspaceId]);
           if (open.rows.length > 0) throw new ImportError(409, "Another import is still running. Take this one back when it's done.");
           // Again, now that nobody else can change these pages: an edit saved since would go to the trash unseen. The
-          // workspace's lock holds off uploads but not the page service, which saves words a page at a time. Pages
-          // first, so none gets its first body; then the bodies there are. It takes neither after the other.
+          // workspace's lock holds off uploads but not the page service, which saves words a page at a time. Bodies
+          // first, as it does: tidying one, it holds the body and then needs the page. Then the pages, so none gets its
+          // first body; then a body made in between, without waiting, since whoever holds it may be waiting for the page.
           const going = planned.goes.map((f) => f.id);
+          const bodies = "SELECT 1 FROM page_bodies.page_body WHERE page_id = ANY($1) ORDER BY page_id FOR UPDATE";
+          await db.query(bodies, [going]);
           await db.query("SELECT 1 FROM app.page WHERE id = ANY($1) ORDER BY id FOR UPDATE", [going]);
-          await db.query("SELECT 1 FROM page_bodies.page_body WHERE page_id = ANY($1) ORDER BY page_id FOR UPDATE", [going]);
+          await db.query(`${bodies} NOWAIT`, [going]).catch((error: { code?: string }) => {
+            throw error.code === "55P03" ? new ChangedMeanwhile() : error;
+          });
           const after = await decide(db, jobId, stamp);
           const same = after.goes.length === planned.goes.length && after.goes.every((f) => !planned.stays.has(f.id));
           if (!same || (await refusal(db, held, asker)) !== null) throw new ChangedMeanwhile();
