@@ -52,6 +52,7 @@ describe("positive", () => {
       "database_view",
       "export_job",
       "favorite",
+      "file_check",
       "file_scan",
       "formula_definition",
       "formula_graph_status",

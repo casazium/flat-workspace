@@ -26,20 +26,24 @@ export type AttachmentSource = {
   onError?: (message: string, file: File) => void;
   /**
    * Whether the server found malware in an attachment (M7 PR 6c), so the page can say why it isn't shown: the refusal
-   * itself can't be read from an image or a download link. Absent, or failing, says nothing.
+   * itself can't be read from an image or a download link. `missing`: the server has no such file for this reader
+   * (decision 0151), deleted or not theirs to open. Absent, or failing, says nothing.
    */
-  state?: (id: string) => Promise<{ malware: boolean }>;
+  state?: (id: string) => Promise<{ malware: boolean; missing?: boolean }>;
 };
 
 export const MALWARE_IMAGE_TEXT = "This image was found to hold malware, so it isn't shown.";
 export const MALWARE_FILE_TEXT = "Found to hold malware: it can't be downloaded.";
+/** Not that it was deleted: the server answers the same for a file this reader may not open. */
+export const MISSING_FILE_TEXT = "This file isn't available.";
 
-/** Calls `found` if the source says the attachment holds malware and the view still shows it. */
-function checkMalware(source: AttachmentSource, id: string, current: () => boolean, found: () => void): void {
+/** Calls `found` with why an attachment can't be opened, if the source says so and the view still shows it. */
+function checkState(source: AttachmentSource, id: string, current: () => boolean, found: (why: "malware" | "missing") => void): void {
   if (source.state === undefined) return;
   source.state(id).then(
     (s) => {
-      if (s.malware && current()) found();
+      const why = s.malware ? "malware" : s.missing === true ? "missing" : null;
+      if (why !== null && current()) found(why);
     },
     () => {},
   );
@@ -132,7 +136,9 @@ export function imageView(initial: PMNode, source: AttachmentSource = NO_SOURCE)
       note.textContent = alt === "" ? "Image unavailable" : `Image unavailable: ${alt}`;
       dom.replaceChildren(note);
       if (attachment !== null)
-        checkMalware(source, attachment, () => shown === key, () => {
+        checkState(source, attachment, () => shown === key, (why) => {
+          // Missing is what the words already say.
+          if (why === "missing") return;
           dom.dataset["malware"] = "true";
           note.textContent = MALWARE_IMAGE_TEXT;
         });
@@ -201,26 +207,26 @@ export function fileView(initial: PMNode, source: AttachmentSource = NO_SOURCE):
       a.append(bytes);
     }
     dom.replaceChildren(a);
-    let infected = false;
+    let closed = false;
     resolve(
       source,
       id,
       () => shown === key,
-      // Never given back to a file found infected, whichever answer comes first.
+      // Never given back to a file found infected or missing, whichever answer comes first.
       (href) => {
-        if (!infected) a.href = href;
+        if (!closed) a.href = href;
       },
       () => (dom.dataset["missing"] = "true"),
     );
     // Asked at once, as a failed download isn't something the page can see.
-    checkMalware(source, id, () => shown === key, () => {
-      infected = true;
-      dom.dataset["malware"] = "true";
+    checkState(source, id, () => shown === key, (why) => {
+      closed = true;
+      dom.dataset[why] = "true";
       a.removeAttribute("href");
       a.removeAttribute("download");
       const note = document.createElement("span");
-      note.className = "file-malware";
-      note.textContent = MALWARE_FILE_TEXT;
+      note.className = `file-${why}`;
+      note.textContent = why === "malware" ? MALWARE_FILE_TEXT : MISSING_FILE_TEXT;
       a.append(note);
     });
   };

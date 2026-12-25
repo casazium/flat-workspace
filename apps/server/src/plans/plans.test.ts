@@ -276,7 +276,7 @@ describe("positive", () => {
       source: "comped",
       compedUntil: days(1000).toISOString(),
       limits: { memberCap: 10, fairUseMembers: null, storageBytes: 50 * 1024 ** 3, historyDays: 30, managedAi: true },
-      usage: { members: 3, guests: 1, storageBytes: 0 },
+      usage: { members: 3, guests: 1, storageBytes: 0, removedBytes: 0 },
       seatsLeft: 7,
       historyKeptDays: 30,
       over: [],
@@ -644,7 +644,7 @@ describe("edge cases", () => {
     expect(addMonths(new Date("2027-12-15T00:00:00Z"), 12)).toEqual(new Date("2028-12-15T00:00:00Z"));
     const free: WorkspacePlan = { plan: "free", source: "free", compedUntil: null, limits: PLAN_LIMITS.free, stripeStatus: null };
     const team: WorkspacePlan = { plan: "team", source: "comped", compedUntil: NOW, limits: PLAN_LIMITS.team, stripeStatus: null };
-    const usage = { members: 104, guests: 0, storageBytes: 0, managedAi: true };
+    const usage = { members: 104, guests: 0, storageBytes: 0, removedBytes: 0, managedAi: true };
     expect(noticeExcerpt("members", free, usage)).toBe("members:104:3");
     expect(noticeExcerpt("fair_use", team, usage)).toBe("fair_use:104:100");
     expect(noticeExcerpt("members", free)).toBe("members:0:3");

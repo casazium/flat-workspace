@@ -3,7 +3,8 @@ import { ROLES, type Role } from "@workspace/access";
 import { isPlanId, PLAN_IDS, PLAN_LIMITS, type PlanId } from "@workspace/schema/plans";
 import type pg from "pg";
 import { createInvite, ensureWorkspace, revokeInvite } from "../invites.ts";
-import { DEFAULT_QUOTA_BYTES } from "../attachments/attachments.ts";
+import { DEFAULT_QUOTA_BYTES, UNUSED_KEEP_DAYS } from "../attachments/attachments.ts";
+import { canGoFrom, deleteFile, filesWaiting, filesWaitingIn, resetCounts, usesOf } from "../attachments/removed.ts";
 import { COMP_MONTHS, planNotices, planOf, PlanError, setPlan } from "../plans/plans.ts";
 import type { StripeApi } from "../stripe/api.ts";
 import { BillingError, lookupKey, type Billing } from "../stripe/billing.ts";
@@ -51,6 +52,13 @@ import { tellOwners, type TellOptions } from "./restore-notice.ts";
  *       each backup's last success and failure, and what the server would email the operator about now (M7 PR 5)
  *   check-files
  *       after a restore (deploy/restore.md): attachments whose file is missing, and files no attachment names
+ *   unused-files [workspace-id] | unused-files --reset
+ *       removed files waiting to be deleted (decision 0151): how many, their size and when the next can go, by
+ *       workspace; or one workspace's, by id. It never says which page a file is from. --reset starts every count
+ *       again, after a restore (deploy/restore.md).
+ *   delete-file <workspace-id> <file-id> [--delete]
+ *       say which pages and versions show a file and, with --delete, delete it now: for someone who must have it gone.
+ *       It can't be undone.
  *   rescan
  *       after a restore: mark every file's malware verdict due, for tonight's rescan (M7 PR 6c)
  *   sign-out <email> | sign-out --all
@@ -65,7 +73,7 @@ import { tellOwners, type TellOptions } from "./restore-notice.ts";
  * The link carries the secret after `#`, so it never reaches a server log. Returns the process exit code.
  */
 export const USAGE =
-  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force] | admin backups | admin check-files | admin rescan | admin sign-out <email> | admin sign-out --all | admin tell-owners --restored-to <time> [--send] | admin export --as <account id or email> --by <your name> <workspace-id> <path>";
+  "usage: admin invite <workspace-id> <workspace name…> --role owner|admin|member|guest [--days N] [--uses N] | admin revoke <invite-id> | admin legacy <workspace-id> | admin link-legacy <legacy-id> <account id or email> | admin seed-database <workspace-id> | admin plan <workspace-id> [free|starter|team|business] [--comped-until YYYY-MM-DD] | admin checkout <workspace-id> starter|team|business | admin stripe-setup | admin delete-workspace <workspace-id> | admin restore-workspace <workspace-id> [--force] | admin backups | admin check-files | admin unused-files [<workspace-id> | --reset] | admin delete-file <workspace-id> <file-id> [--delete] | admin rescan | admin sign-out <email> | admin sign-out --all | admin tell-owners --restored-to <time> [--send] | admin export --as <account id or email> --by <your name> <workspace-id> <path>";
 
 /** Stripe, for `checkout` and `stripe-setup`; null when the server has no STRIPE_SECRET_KEY. */
 export type AdminBilling = { stripe: StripeApi; billing: Billing } | null;
@@ -104,6 +112,8 @@ export async function runAdmin(
     print(`${marked} file${marked === 1 ? "" : "s"} marked for the malware rescan; tonight's run takes files never scanned first, then these`);
     return 0;
   }
+  if (command === "unused-files" && rest.length <= 1) return unusedFiles(rest[0], pool, print);
+  if (command === "delete-file" && (rest.length === 2 || (rest.length === 3 && rest[2] === "--delete"))) return removeFile(rest[0]!, rest[1]!, rest.length === 3, pool, print);
   if (command === "check-files" && rest.length === 0) {
     if (backups.files === null) {
       print("no attachments folder: set ATTACHMENTS_DIR");
@@ -246,6 +256,58 @@ export async function runAdmin(
   }
   print(USAGE);
   return 2;
+}
+
+const day = (at: Date) => at.toISOString().slice(0, 10);
+const some = (n: number, what: string) => `${n} ${what}${n === 1 ? "" : "s"}`;
+
+async function unusedFiles(which: string | undefined, pool: pg.Pool, print: (line: string) => void): Promise<number> {
+  if (which === "--reset") {
+    print(`${some(await resetCounts(pool), "file")} set back to 0 days; the next check of each workspace starts its counts`);
+    return 0;
+  }
+  if (which === undefined) {
+    const all = await filesWaiting(pool);
+    if (all.length === 0) print("no removed files are waiting");
+    for (const w of all) {
+      const waiting = w.files - w.keptByHistory;
+      const next = waiting === 0 ? "page history shows all of them" : `the next can go from ${day(canGoFrom(w.mostDays, w.checkedAt))}, unless page history shows it`;
+      print(`${w.workspaceId}: ${some(w.files, "file")}, ${some(w.bytes, "byte")} to come back; ${next}; checked ${w.checkedAt.toISOString()}`);
+    }
+    return 0;
+  }
+  if ((await pool.query("SELECT 1 FROM app.workspace WHERE id = $1", [which])).rowCount === 0) {
+    print(`no workspace ${which}`);
+    return 1;
+  }
+  const files = await filesWaitingIn(pool, which);
+  if (files.length === 0) print(`no removed files are waiting in ${which}`);
+  for (const f of files) {
+    print(`${f.id}  ${some(f.size, "byte")}, on no page at ${some(f.days, "check")}; ${f.keptByHistory ? "page history shows it" : `can go from ${day(canGoFrom(f.days, f.checkedAt))}, unless page history shows it`}`);
+  }
+  return 0;
+}
+
+async function removeFile(workspaceId: string, id: string, sure: boolean, pool: pg.Pool, print: (line: string) => void): Promise<number> {
+  const uses = await usesOf(pool, workspaceId, id);
+  if (uses === null) {
+    print(`no file ${id} in ${workspaceId}`);
+    return 1;
+  }
+  print(`${id}: ${some(uses.size, "byte")}, shown by ${some(uses.pages.length, "page")}${uses.pages.length === 0 ? "" : ` (${uses.pages.join(", ")})`} and ${some(uses.versions, "version")} in page history`);
+  // The same bytes uploaded twice are kept once, so deleting this use leaves them for the other.
+  if (uses.sameBytes > 0) print(`the same bytes are also ${uses.sameBytes === 1 ? "another file" : `${uses.sameBytes} other files`} here (${uses.sameBytes === 1 ? "find it" : "find them"} by content_hash in app.attachment): they stay until every one is deleted`);
+  if (!sure) {
+    print("nothing deleted: run it again with --delete to delete it now, which can't be undone. Wherever it is shown, the page will say it isn't available");
+    return 0;
+  }
+  if (!(await deleteFile(pool, workspaceId, id))) {
+    print("it was deleted meanwhile");
+    return 1;
+  }
+  print("deleted: nobody can open it any more");
+  if (uses.sameBytes === 0) print(`its bytes leave the disk ${UNUSED_KEEP_DAYS} days after tonight's sweep, and the backups up to 35 days after that`);
+  return 0;
 }
 
 async function checkout([workspaceId, planName]: [string, string], pool: pg.Pool, print: (line: string) => void, { billing }: NonNullable<AdminBilling>): Promise<number> {

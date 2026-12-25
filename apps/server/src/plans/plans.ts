@@ -170,18 +170,19 @@ export async function historyDays(db: Db, workspaceId: string, at: Date): Promis
 }
 
 /** What a workspace uses of its plan, for the plan screen and the nightly check. */
-export type Usage = { readonly members: number; readonly guests: number; readonly storageBytes: number; readonly managedAi: boolean };
+export type Usage = { readonly members: number; readonly guests: number; /** What files store, removed ones included until they are deleted. */ readonly storageBytes: number; /** Of that, what only removed files hold (decision 0151). */ readonly removedBytes: number; readonly managedAi: boolean };
 
 export async function usageOf(db: Db, workspaceId: string): Promise<Usage> {
-  const { rows } = await db.query<{ members: number; guests: number; bytes: string; managed: boolean }>(
+  const { rows } = await db.query<{ members: number; guests: number; bytes: string; removed: string; managed: boolean }>(
     `SELECT count(*) FILTER (WHERE m.role <> 'guest')::int AS members, count(*) FILTER (WHERE m.role = 'guest')::int AS guests,
             (app.workspace_attachment_bytes($1) + app.workspace_import_bytes($1))::text AS bytes,
+            app.workspace_removed_bytes($1)::text AS removed,
             COALESCE((SELECT s.ai_enabled AND s.mode = 'managed' FROM app.ai_setting s WHERE s.workspace_id = $1), true) AS managed
        FROM app.workspace_member m WHERE m.workspace_id = $1 AND m.removed_at IS NULL`,
     [workspaceId],
   );
   const r = rows[0]!;
-  return { members: r.members, guests: r.guests, storageBytes: Number(r.bytes), managedAi: r.managed };
+  return { members: r.members, guests: r.guests, storageBytes: Number(r.bytes), removedBytes: Number(r.removed), managedAi: r.managed };
 }
 
 /** A limit a workspace has passed, as its notice names it. */
@@ -378,7 +379,7 @@ export function historyMail(to: string, workspace: string, drop: HistoryDrop, pu
     text: [
       `${workspace}'s plan keeps ${drop.keptDays} days of page history now. Older versions were kept for ${HISTORY_HOLD_DAYS} days after the plan changed; that ends on ${day(drop.at)}, and versions older than ${drop.keptDays} days will be deleted then.`,
       "",
-      "Pages themselves aren't affected, only their earlier versions. To keep them, an owner can change the workspace's plan before then.",
+      "Pages themselves aren't affected, only their earlier versions, and removed files that only those versions show. To keep them, an owner can change the workspace's plan before then.",
       "",
       `The workspace's plan: ${publicUrl}/plan`,
     ].join("\n"),

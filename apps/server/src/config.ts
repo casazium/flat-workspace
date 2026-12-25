@@ -97,6 +97,8 @@ export type Config = {
   storageQuotaBytes: number;
   /** Whether people make workspaces of their own (NEW_WORKSPACES; decision 0129). */
   newWorkspaces: boolean;
+  /** Whether files no page shows any more are counted and deleted (REMOVED_FILES; decision 0151). */
+  removedFiles: boolean;
   /** Whether link cards may ask this server for a page's title (M1b PR 3); LINK_PREVIEWS=off turns it off. */
   linkPreviews: boolean;
   /** Watching the backups (M7 PR 5; decision 0093): without BACKUP_ALERT_EMAIL, nobody is emailed and nothing watches. */
@@ -191,8 +193,11 @@ export function readConfig(env: Record<string, string | undefined>): Config {
   if (previews !== "on" && previews !== "off") throw new RangeError(`LINK_PREVIEWS must be on or off, not ${JSON.stringify(env["LINK_PREVIEWS"])}`);
   const makes = (env["NEW_WORKSPACES"] || "on").toLowerCase();
   if (makes !== "on" && makes !== "off") throw new RangeError(`NEW_WORKSPACES must be on or off, not ${JSON.stringify(env["NEW_WORKSPACES"])}`);
+  const removed = (env["REMOVED_FILES"] || "on").toLowerCase();
+  if (removed !== "on" && removed !== "off") throw new RangeError(`REMOVED_FILES must be on or off, not ${JSON.stringify(env["REMOVED_FILES"])}`);
   return {
     newWorkspaces: makes === "on",
+    removedFiles: removed === "on",
     backups: readBackups(env),
     ...readMailLimit(env),
     clamd: readClamd(env, production),

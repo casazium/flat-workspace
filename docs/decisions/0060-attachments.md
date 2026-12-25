@@ -34,6 +34,7 @@ Two things make files harder than rows. Anyone who can read a page must be able 
 
 ## Consequences
 
+- Since [0151](0151-removed-files.md), a file taken out of its page is deleted after 30 days on no page, once page history no longer shows it. Before, it stayed as long as its page.
 - Copying an image block to another page keeps its attachment on the original page: it shows to readers of the original, and disappears if that page is deleted for good. Re-uploading on paste across pages is left to a later PR.
 - Images of pages shared with a guest are readable by the guest, and through a read-only link by anyone holding it, exactly as the page's text is.
 - An attachment copy kept for offline use stays on the device after access to its page is revoked, until sign-out or the budget pushes it out, though the page's own copy is deleted then. Only the person who could read it before has it.

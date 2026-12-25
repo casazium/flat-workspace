@@ -18,12 +18,16 @@ export const attachmentUrl = (id: string) => `/api/attachments/${encodeURICompon
 export const SCANNER_DOWN_TEXT = "Files can't be checked for malware right now, so none can be added. Try again in a minute.";
 export const SCANNING_BUSY_TEXT = "Your other files are still being checked. Add this one in a moment.";
 
-/** Reads whether the server found malware in an attachment (M7 PR 6c); anything but a clear answer is an error. */
-async function stateOf(response: Response): Promise<{ malware: boolean }> {
+/**
+ * Reads whether the server found malware in an attachment (M7 PR 6c), or has no such file for this reader (decision
+ * 0151); anything but a clear answer is an error, as when offline or signed out.
+ */
+async function stateOf(response: Response): Promise<{ malware: boolean; missing: boolean }> {
+  if (response.status === 404) return { malware: false, missing: true };
   if (!response.ok) throw new Error(`the server answered ${response.status}`);
   const data = (await response.json()) as { malware?: unknown };
   if (typeof data.malware !== "boolean") throw new Error("the server's answer is unclear");
-  return { malware: data.malware };
+  return { malware: data.malware, missing: false };
 }
 
 const isStored = (v: unknown): v is StoredFile => {

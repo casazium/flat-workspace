@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it } from "vitest";
 import { jsonToYDoc } from "../index.ts";
-import { formatSize, insertFiles, MALWARE_FILE_TEXT, MALWARE_IMAGE_TEXT, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
+import { formatSize, insertFiles, MALWARE_FILE_TEXT, MALWARE_IMAGE_TEXT, MISSING_FILE_TEXT, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
 import { editingExtensions } from "./editing.ts";
 import { mountEditor } from "./mount.ts";
 import { filterSlashItems, runSlashItem, SLASH_ITEMS, slashState } from "./slash.ts";
@@ -382,5 +382,56 @@ describe("edge cases, malware (M7 PR 6c)", () => {
     const block = document.querySelector<HTMLElement>('[data-type="file"]')!;
     expect(block.dataset["malware"]).toBeUndefined();
     expect(block.querySelector("a")!.getAttribute("href")).toBe("/a/a_file00000000000109");
+  });
+});
+
+/** A file the server no longer has, or won't show this reader (decision 0151). */
+const missing = (url: AttachmentSource["url"] = (id) => `/a/${id}`): AttachmentSource => ({ url, state: async () => ({ malware: false, missing: true }) });
+const block = () => document.querySelector<HTMLElement>('[data-type="file"]')!;
+
+describe("positive, missing files (decision 0151)", () => {
+  it("says a file isn't available, keeps its name, and takes away its link", async () => {
+    mount([file({ attachmentId: "a_file00000000000201" })], missing());
+    expect(block().querySelector("a")!.getAttribute("href")).toBe("/a/a_file00000000000201");
+    await tick();
+    const a = block().querySelector("a.file-block")!;
+    expect(block().dataset["missing"]).toBe("true");
+    expect(block().dataset["malware"]).toBeUndefined();
+    expect([a.getAttribute("href"), a.hasAttribute("download")]).toEqual([null, false]);
+    expect(a.querySelector(".file-missing")!.textContent).toBe(MISSING_FILE_TEXT);
+    expect(a.querySelector(".file-name")!.textContent).toBe("notes.pdf");
+  });
+});
+
+describe("negative, missing files (decision 0151)", () => {
+  it("says nothing when the source can't tell, as when offline or when the server fails", async () => {
+    mount([file({ attachmentId: "a_file00000000000202" })], stating("fail"));
+    await tick();
+    expect(block().dataset["missing"]).toBeUndefined();
+    expect(block().querySelector("a")!.getAttribute("href")).toBe("/a/a_file00000000000202");
+    expect(block().textContent).not.toContain(MISSING_FILE_TEXT);
+  });
+});
+
+describe("edge cases, missing files (decision 0151)", () => {
+  it("keeps the link away when the URL comes after the answer, and says malware when both are true", async () => {
+    let giveUrl: (u: string) => void = () => {};
+    mount([file({ attachmentId: "a_file00000000000203" })], missing(() => new Promise((r) => (giveUrl = r))));
+    await tick();
+    giveUrl("blob:late");
+    await tick();
+    expect(block().querySelector("a")!.getAttribute("href")).toBeNull();
+    document.body.innerHTML = "";
+    mount([file({ id: "b_f204", attachmentId: "a_file00000000000204" })], { url: () => "/a", state: async () => ({ malware: true, missing: true }) });
+    await tick();
+    expect(block().dataset["missing"]).toBeUndefined();
+    expect(block().textContent).toContain(MALWARE_FILE_TEXT);
+  });
+
+  it("leaves an image that is missing saying it is unavailable, with its description", async () => {
+    mount([image({ attachmentId: "a_img0000000000000205", alt: "chart" })], missing());
+    document.querySelector("img")!.dispatchEvent(new Event("error"));
+    await tick();
+    expect(document.querySelector<HTMLElement>('[data-type="image"]')!.textContent).toBe("Image unavailable: chart");
   });
 });
