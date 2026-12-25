@@ -63,10 +63,30 @@ describe("positive", () => {
     expect(JSON.stringify((await beside("a %%secret%%")).bundle)).not.toContain("secret");
   });
 
+  it("leaves out a note in each form it's written in, wherever it stands", async () => {
+    const shown = async (source: string) => {
+      const { text, bundle } = await beside(source);
+      expect(JSON.stringify(bundle), source).not.toContain("secret");
+      return text;
+    };
+    for (const note of ["%%secret%%", "%%(secret)%%", "%%*secret* thing%%", "%%\"secret\"%%", "%%@bob secret%%", "%%#todo secret%%", "%%🚀 secret%%", "%%A secret%%", "%%a secret%%", "%%secret [[Plan]].%%", "%%secret 2026-12-24%%"]) expect(await shown(`foo ${note} bar`), note).toBe("foo  bar");
+    for (const block of ["%%\nsecret %%", "%%\nsecret\n\n- secret\n%%", "%% secret 50%%", "%% secret\nsecret %%", "# %% secret %%"]) expect(await shown(`a\n\n${block}\n\nb`), block).toBe("a\nb");
+    expect(await shown("> a\n>\n> %%\n> secret\n>\n> secret\n> %%\n>\n> b")).toBe("quote(a/b)");
+    expect(await shown("- a\n\n  %%\n  secret\n  %%\n\n  b\n- c")).toBe("bulletList(listItem(a/b)/listItem(c))");
+    expect(await shown("# Title %%secret%%\n\nx")).toBe("Title \nx");
+  });
+
   it("makes a callout of a titled or folding quote, its title first", async () => {
     const { text, codes } = await beside("> [!warning] Mind **the** [[Plan]]\n> Then [[Ideas]].\n\n> [!info]-\n> Folded.\n\n> [!bug]\n> Plain.\n\n> [!tip] Only a title");
     expect(text).toBe("callout(*Mind the *<Plan.md>/Then <Notes/Ideas.md>.)\ncallout(Folded.)\ncallout(Plain.)\ncallout(*Only a title*)");
     expect(codes).toContain("callout-title");
+    // A title may start with anything: its line is still the title.
+    for (const [title, seen] of [["**Do not** deploy", "*Do not deploy*"], ["`code` x", "*code x*"], ["[[Plan]] news", "<Plan.md>* news*"], ["==Hot== title", "*Hot title*"]]) {
+      const got = await beside(`> [!warning] ${title}\n> Ask first.`);
+      expect(got.text.replaceAll("**", ""), title).toBe(`callout(${seen}/Ask first.)`);
+      expect(got.codes, title).toContain("callout-title");
+    }
+    expect((await beside("> [!NOTE]\\\n> **x** y")).text).toBe("callout(*x* y)");
   });
 
   it("puts the links in the report, ahead of the rest", async () => {
@@ -118,12 +138,43 @@ describe("negative", () => {
   it("leaves ordinary prose alone", async () => {
     for (const source of [
       "if a == b and c == d", "a==b && c==d", "x ==", "== title ==", "==", "a === b === c",
-      "100%% of 50%%", "100 %% of 50 %%", "use %%d or %%s", "for %%i in (%%j)", "Use %% to print % and %% again",
+      "100%% of 50%%", "100 %% of 50 %%", "use %%d or %%s", "for %%i in (%%j)", "Use %% to print %", "Use %%d for a percent, as in 50%%.", "Write %%s to print %s, and 100%% for 100%.", "if x[0]==\"a\" or x[1]==\"b\" then", "f(x)==\"a\" and g(y)==\"b\"", "(a)==(b) and (c)==(d)", "x ==3 || y== 4", "The $$ place and the $$ one", "see https://x.com/%%abc%%/y ok", "[a](https://x.com/%%20b%%)", "<https://x.com/(==abc==)/y>",
       "costs $$ here", "10 ^2", "it's [![x]] odd", "[[]] [[ ]] [[a]", "[[a\nb]]", "[ [Plan] ]",
     ]) {
       const { text, codes } = await beside(source);
       expect(text, source).toBe(pageOf(source, true));
       expect(codes, source).toEqual([]);
+    }
+  });
+
+  it("hides nothing between two notes, and nothing that may not be one", async () => {
+    // Two notes that each start with words and end on their own line: the page between them stays.
+    expect((await beside("%% note a\nprivate b\n%%\n\nVISIBLE\n\n%% note c\nprivate d\n%%")).text).toBe("VISIBLE");
+    for (const source of [
+      "%% note a\n\nprivate b\n%%\n\nVISIBLE\n\n%% note c\n\nprivate d\n%%",
+      "%% a sign\n\nVISIBLE\n\n%%\nx\n%%",
+      "%%\na\n%% VISIBLE\n\n%%",
+      "> %%\n> a\n\nVISIBLE\n\n%%",
+      "%% Rates\nGrowth was 50%%\nVISIBLE",
+      "%% a %% VISIBLE\nb %%",
+      "In a batch file, %%i%% is VISIBLE",
+      "Progress: 100%% (was %%50) VISIBLE 20%% ok",
+    ]) {
+      const { text, codes } = await beside(source);
+      expect(text, source).toContain("VISIBLE");
+      expect(codes, source).toContain("hidden-note-kept");
+      expect(text.match(/%%/g)?.length, source).toBe(source.match(/%%/g)!.length);
+    }
+  });
+
+  it("never shows what may be a hidden note without saying so", async () => {
+    for (const source of [
+      "%%\nsecret, never closed", "foo %% secret %% bar", "word%%secret%%word", "| a |\n|---|\n| %% secret %% |", "> [!note] %% secret %%", "%%\n```\nsecret\n%%",
+      "%%see https://a.b/c%%", "%% secret\n\nmore", "Use %% to print % and %% again", "x %%secret *a%% b*", "x %%-secret%% y",
+    ]) {
+      const { codes } = await beside(source);
+      expect(codes.filter((c) => c === "hidden-note-kept"), source).toHaveLength(1);
+      expect(codes, source).not.toContain("hidden-note");
     }
   });
 
@@ -284,6 +335,21 @@ describe("edge cases", () => {
     expect([hidden.links, hidden.codes, hidden.text]).toEqual([{ working: 0, broken: 0 }, ["hidden-note"], "a  b"]);
   });
 
+  it("finds what's inside a highlight it can't make, and reports the highlight", async () => {
+    const { text, codes } = await beside("*a ==b* [[Plan]] c==");
+    expect(text).toContain("<Plan.md>");
+    expect(codes).toEqual(["highlight-kept"]);
+    expect((await beside("==a [[Plan]] <b>b</b>==")).text).toContain("<Plan.md>");
+  });
+
+  it("reads nothing in code written as HTML", async () => {
+    for (const source of ["<pre>\n%%\nrule\n%%\n</pre>", "a <code>==x== [[Plan]] %%y%%</code> b", "a <kbd>==x==</kbd> ==y=="]) {
+      const { text, codes } = await beside(source);
+      expect(codes, source).not.toContain("hidden-note");
+      expect(text, source).toMatch(/rule|==x==/);
+    }
+  });
+
   it("gives up on a text that doesn't match its source, instead of cutting it wrongly", () => {
     const decode = (r: string) => (r === "&amp;" ? "&" : r);
     expect(cutPlaces("a &amp; b", 0, "a & b", [7, 9], decode)).toEqual([3, 5]);
@@ -318,7 +384,7 @@ describe("edge cases", () => {
 
   it("finds signs quickly in files made of them", () => {
     const paragraph = "[[a]] ".repeat(4_000);
-    const files = [paragraph, "==a".repeat(100_000), "%%a ".repeat(100_000), "%%\n".repeat(100_000), "[[".repeat(200_000), `[[${"a".repeat(500_000)}`, "$$ ^abc\n".repeat(50_000), "\\".repeat(300_000), "\n> ".repeat(100_000)];
+    const files = [paragraph, "==a".repeat(100_000), "%%a ".repeat(100_000), "%%\n".repeat(100_000), "[[".repeat(200_000), `[[${"a".repeat(500_000)}`, "$$ ^abc\n".repeat(50_000), "\\".repeat(300_000), "\n> ".repeat(100_000), "*==a* ".repeat(50_000), "*==a [[b]]* ==".repeat(20_000)];
     for (const source of files) {
       const position = { start: { line: 1, offset: 0 }, end: { offset: source.length } };
       const root = { type: "root", children: [{ type: "text", value: source, position }] };
@@ -330,6 +396,15 @@ describe("edge cases", () => {
       withoutHiddenBlocks(source, root);
       expect(performance.now() - from, source.slice(0, 20)).toBeLessThan(1_500);
     }
+    const spaces = `a${" ".repeat(500_000)}[[x]]`;
+    const from = performance.now();
+    expect(cutPlaces(spaces, 0, spaces, [500_001], (r) => r)).toEqual([500_001]);
+    expect(performance.now() - from).toBeLessThan(1_000);
+    // Unknown references, each its own: asked of the parser only so often, then left as text.
+    const many = `${Array.from({ length: 30_000 }, (_, i) => `&q${i};`).join(" ")} [[x]]`;
+    const before = performance.now();
+    expect(readMarkdown(many, "p.md").blocks).toHaveLength(1);
+    expect(performance.now() - before).toBeLessThan(3_000);
     // And a paragraph with thousands of links, references and escapes, read whole.
     expect(readMarkdown(`${"x &amp; \\* ".repeat(4_000)}${paragraph}`, "p.md").blocks).toHaveLength(1);
   });

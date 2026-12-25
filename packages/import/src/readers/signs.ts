@@ -56,56 +56,78 @@ function blankLines(text: string): number[] {
   return out;
 }
 
-/** Whether only a quote's or list's own signs stand before `at` on its line. */
+/** A line's signs for quotes, lists, to-dos and headings: what can stand before its words. */
+const PREFIX = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:\[[ xX]\][ \t]+|#{1,6}[ \t]+)?$/;
 function startsLine(text: string, at: number): boolean {
   // A look back of a fixed length, so one long line full of signs stays quick.
   const before = text.slice(Math.max(0, at - 200), at);
   const line = before.lastIndexOf("\n");
-  return (line !== -1 || at <= 200) && /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)?$/.test(before.slice(line + 1));
+  return (line !== -1 || at <= 200) && PREFIX.test(before.slice(line + 1));
 }
 const endsLine = (text: string, at: number): boolean => /^[ \t]*(?:\r?\n|$)/.test(text.slice(at, at + 200));
 
+/**
+ * What tells a hidden note's `%%` from a percentage (`50%%`), a format (`%%s`) or a batch file's variable (`%%i`).
+ * Hiding text people can see is the worst mistake here, so a note is left out only where it is surely one; anything
+ * that may be one is kept and reported.
+ */
+const afterNumber = (text: string, at: number): boolean => /(?:^|[\s(])[\d.,]*\d ?$/.test(text.slice(Math.max(0, at - 24), at));
+const isFormat = (text: string, at: number): boolean => /^(?!a )[a-z0-9](?![\p{L}\p{N}_])/u.test(text.slice(at + 2, at + 5));
+const noteOpens = (text: string, at: number): boolean => !isWord(text.charAt(at - 1)) && /^[\p{L}\p{N}\p{S}\p{Ps}\p{Pi}"'*_#@&~<\ud800-\udbff]/u.test(text.slice(at + 2, at + 4)) && !isFormat(text, at);
+
+/**
+ * What tells a highlight's `==` from a comparison: `x[0]=="a"` has something it compares on its left. A quotation mark
+ * can be either, so what's beyond it decides.
+ */
+function highlightOpens(text: string, at: number): boolean {
+  let before = text.charAt(at - 1);
+  if (before === '"' || before === "'") before = text.charAt(at - 2);
+  return !isSpace(text.charAt(at + 2)) && (isSpace(before) || UNSPACED.test(before) || /[\p{Ps}\p{Pi}\p{Pd}\p{So}<>*_~|/\ude00-\udfff]/u.test(before));
+}
+function highlightCloses(text: string, at: number): boolean {
+  let after = text.charAt(at + 2);
+  if (after === '"' || after === "'") after = text.charAt(at + 3);
+  return !isSpace(text.charAt(at - 1)) && !isWord(after) && !/["'\p{Ps}]/u.test(after.replace("[", ""));
+}
+
 type Opening = { at: number; tight: boolean; line: boolean };
 
-/** Highlights and hidden notes: an opening pair and the next one that closes it, within one paragraph. */
-function between(text: string, kind: "highlight" | "hidden", skip: (at: number) => boolean, unclosed: number[]): Sign[] {
+/** Highlights and hidden notes: an opening pair and the very next one, when that closes it, within one paragraph. */
+function between(text: string, kind: "highlight" | "hidden", skip: (at: number) => boolean): Sign[] {
   const out: Sign[] = [];
   const blanks = blankLines(text);
   let blank = 0;
   let open: Opening | null = null;
-  const drop = () => {
-    if (open?.line && kind === "hidden") unclosed.push(open.at);
-    open = null;
-  };
   for (const at of pairs(text, kind === "highlight" ? "=" : "%")) {
     if (skip(at)) continue;
-    let crossed = false;
-    while (blank < blanks.length && blanks[blank]! < at) if (blanks[blank++]! > (open?.at ?? 0)) crossed = true;
-    if (crossed) drop();
-    const before = text.charAt(at - 1);
-    const after = text.charAt(at + 2);
+    while (blank < blanks.length && blanks[blank]! < at) if (blanks[blank++]! > (open?.at ?? 0)) open = null;
     const now = open as Opening | null;
-    // Tight: the sign touches its words, and nothing outside touches the sign. A line: the note has its line to itself.
-    const closesTight = now?.tight === true && !isSpace(before) && !isWord(after);
-    const closesLine = kind === "hidden" && now?.line === true && endsLine(text, at + 2);
-    if (now !== null && at > now.at + 2 && (closesTight || closesLine)) {
-      out.push({ kind, start: now.at, end: at + 2, used: false, embed: false, raw: "" });
-      open = null;
-      continue;
+    open = null;
+    if (now !== null && at > now.at + 2) {
+      const inner = text.slice(now.at + 2, at);
+      const closes =
+        kind === "highlight"
+          ? highlightCloses(text, at) && !/&&|\|\|/.test(inner)
+          : (now.tight && !isSpace(text.charAt(at - 1)) && !isWord(text.charAt(at + 2)) && !afterNumber(text, at)) ||
+            // A note with its line to itself. Over several lines, "50%%" at the end of one may be a percentage.
+            (now.line && endsLine(text, at + 2) && (!inner.includes("\n") || !afterNumber(text, at)));
+      if (closes) {
+        out.push({ kind, start: now.at, end: at + 2, used: false, embed: false, raw: "" });
+        continue;
+      }
     }
-    const tight = !isWord(before) && (kind === "highlight" ? !isSpace(after) : /[\p{L}\p{N}[]/u.test(after));
-    const line = kind === "hidden" && startsLine(text, at) && !endsLine(text, at + 2);
-    if (tight || line) {
-      drop();
-      open = { at, tight, line };
+    if (kind === "highlight") open = highlightOpens(text, at) ? { at, tight: true, line: false } : null;
+    else {
+      const tight = noteOpens(text, at);
+      const line = startsLine(text, at) && !endsLine(text, at + 2) && !isFormat(text, at);
+      if (tight || line) open = { at, tight, line };
     }
   }
-  drop();
   return out;
 }
 
-/** What a character reference such as `&amp;` stands for, as the parser reads it; itself when it's none. */
-export type Decode = (reference: string) => string;
+/** What a character reference such as `&amp;` stands for, as the parser reads it; itself when it's none, null when not known. */
+export type Decode = (reference: string) => string | null;
 
 /**
  * Where each source offset in `cuts` falls in a text node's value. The two differ by escapes, character references,
@@ -116,6 +138,8 @@ export function cutPlaces(source: string, start: number, value: string, cuts: re
   const out: number[] = [];
   let s = start;
   let v = 0;
+  /** Where a run of spaces already found not to end its line stops: each is looked at once. */
+  let spaces = start;
   for (const cut of cuts) {
     while (s < cut) {
       const c = source.charAt(s);
@@ -126,19 +150,21 @@ export function cutPlaces(source: string, start: number, value: string, cuts: re
         continue;
       }
       if (c === "&") {
-        const reference = /^&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z0-9]{1,31});/.exec(source.slice(s, s + 40))?.[0];
+        const reference = /^&(?:#\d{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]{1,30});/.exec(source.slice(s, s + 40))?.[0];
         const decoded = reference === undefined ? undefined : decode(reference);
+        if (decoded === null) return null;
         if (reference !== undefined && decoded !== undefined && value.startsWith(decoded, v)) {
           s += reference.length;
           v += decoded.length;
           continue;
         }
       }
-      if (c === " " || c === "\t") {
+      if ((c === " " || c === "\t") && s >= spaces) {
         // Spaces before a line end aren't in the value.
-        const run = /^[ \t]+(?=\r?\n|\r)/.exec(source.slice(s, s + 1000))?.[0];
-        if (run !== undefined) {
-          s += run.length;
+        spaces = s;
+        while (/[ \t]/.test(source.charAt(spaces))) spaces++;
+        if (/[\r\n]/.test(source.charAt(spaces))) {
+          s = spaces;
           continue;
         }
       }
@@ -159,17 +185,42 @@ const offsets = (node: SignNode): Range | null => {
   return start === undefined || end === undefined ? null : { start, end };
 };
 
-const CODE = new Set(["code", "inlineCode", "yaml"]);
-function codeRanges(root: SignNode): Range[] {
-  const out: Range[] = [];
+const CODE = new Set(["code", "inlineCode", "yaml", "definition", "image", "imageReference"]);
+const VERBATIM = /<(pre|code|kbd|samp|textarea|script|style)\b/i;
+/** Where no sign is one: code, web addresses, and what a link points to. Sorted, and none overlaps another. */
+function skipRanges(root: SignNode, source: string): Range[] {
+  const found: Range[] = [];
   const stack: SignNode[] = [root];
   while (stack.length > 0) {
     const node = stack.pop()!;
-    const at = CODE.has(node.type) ? offsets(node) : null;
-    if (at !== null) out.push(at);
+    const at = offsets(node);
+    if (at !== null) {
+      if (CODE.has(node.type) || (node.type === "html" && VERBATIM.test(node.value ?? ""))) found.push(at);
+      // `<https://…>` whole; of `[words](address)`, all after the words.
+      else if (node.type === "link") found.push(source.charAt(at.start) === "[" ? { start: offsets(node.children?.at(-1) ?? node)?.end ?? at.start, end: at.end } : at);
+    }
+    // `<code>` and what follows it, up to `</code>`, are siblings.
+    let open: { tag: string; start: number } | null = null;
+    for (const child of node.children ?? []) {
+      const place = child.type === "html" ? offsets(child) : null;
+      if (place !== null && open === null) {
+        const tag = VERBATIM.exec(child.value ?? "")?.[1]?.toLowerCase();
+        if (tag !== undefined) open = { tag, start: place.start };
+      } else if (place !== null && open !== null && (child.value ?? "").toLowerCase().startsWith(`</${open.tag}`)) {
+        found.push({ start: open.start, end: place.end });
+        open = null;
+      }
+    }
     if (node.children) for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
   }
-  return out.sort((a, b) => a.start - b.start);
+  for (const m of source.matchAll(/(?:https?:\/\/|www\.)[^\s<>]+/gi)) found.push({ start: m.index, end: m.index + m[0].length });
+  const out: Range[] = [];
+  for (const range of found.sort((a, b) => a.start - b.start || b.end - a.end)) {
+    const last = out.at(-1);
+    if (last !== undefined && range.start < last.end) last.end = Math.max(last.end, range.end);
+    else if (range.end > range.start) out.push({ ...range });
+  }
+  return out;
 }
 
 /** Whether an offset is in one of the sorted ranges. */
@@ -184,26 +235,64 @@ function inside(ranges: readonly Range[], at: number): boolean {
   return low > 0 && at < ranges[low - 1]!.end;
 }
 
+/** How deep in quotes a line is. */
+const quoted = (line: string): number => /^[ \t>]*/.exec(line)![0].replace(/[^>]/g, "").length;
+
 /**
- * Notes between two lines holding only `%%`, blanked out with every line kept, so the parser never sees them and the
- * places of everything else stay. Null when there are none; `at` has each note's line.
+ * Notes that start on a line holding only `%%`, and end with the next such line or a line's last words (`… %%`). They
+ * are blanked out with every line kept, so the parser never sees them and the places of everything else stay. Null
+ * when there are none; `at` has each note's line.
+ *
+ * A line `%% some words` whose note isn't closed in its paragraph makes every later `%%` doubtful: it could close that
+ * one or open the next, and guessing wrong would hide what's between two notes. From there on nothing is taken out.
  */
 export function withoutHiddenBlocks(text: string, root: SignNode): { text: string; at: number[] } | null {
-  if (!text.includes("%%")) return null;
-  const code = codeRanges(root);
-  const marks = [...text.matchAll(/^ {0,3}%%[ \t]*$/gm)].filter((m) => !inside(code, m.index + m[0].indexOf("%")));
-  if (marks.length < 2) return null;
+  if (!/^[ \t>\-*+\d.)]*%%[ \t]*\r?$/m.test(text)) return null;
+  const skip = skipRanges(root, text);
+  const blanks = blankLines(text);
+  const blocks: Range[] = [];
+  let block: number | null = null;
+  let line: number | null = null;
+  let b = 0;
+  const lineAt = (at: number) => text.slice(text.lastIndexOf("\n", at - 1) + 1, at);
+  /** A note in a quote ends in it: each of its lines is as deep, or deeper. */
+  const together = (from: number, to: number): boolean => {
+    const depth = quoted(lineAt(from));
+    const lines = text.slice(from, to).split("\n").slice(1);
+    return depth === 0 ? quoted(lineAt(to)) === 0 : lines.every((l) => quoted(l) >= depth);
+  };
+  for (const at of pairs(text, "%")) {
+    if (inside(skip, at)) continue;
+    let crossed = false;
+    while (b < blanks.length && blanks[b]! < at) if (blanks[b++]! > (line ?? at)) crossed = true;
+    if (line !== null && crossed) break;
+    const starts = startsLine(text, at);
+    const ends = endsLine(text, at + 2);
+    if (block !== null) {
+      if (starts && !ends) break;
+      if (!ends || (!starts && !isSpace(text.charAt(at - 1)))) continue;
+      if (!together(block, at)) break;
+      blocks.push({ start: block, end: at + 2 });
+      block = null;
+    } else if (line !== null) line = null;
+    else if (starts && ends) block = at;
+    else if (starts) line = at;
+  }
+  if (blocks.length === 0) return null;
   const parts: string[] = [];
   const at: number[] = [];
   let from = 0;
-  let line = 1;
+  let row = 1;
   let counted = 0;
-  for (let i = 0; i + 1 < marks.length; i += 2) {
-    const start = marks[i]!.index;
-    const end = marks[i + 1]!.index + marks[i + 1]![0].length;
-    for (; counted < start; counted++) if (text.charCodeAt(counted) === 10) line++;
-    at.push(line);
-    parts.push(text.slice(from, start), text.slice(start, end).replace(/[^\r\n]/g, " "));
+  for (const { start, end } of blocks) {
+    for (; counted < start; counted++) if (text.charCodeAt(counted) === 10) row++;
+    at.push(row);
+    const inQuote = quoted(lineAt(start)) > 0;
+    const hidden = text.slice(start, end).split("\n").map((l, i) => {
+      const keep = i > 0 && inQuote ? /^[ \t>]*/.exec(l)![0] : "";
+      return keep + l.slice(keep.length).replace(/[^\r]/g, " ");
+    });
+    parts.push(text.slice(from, start), hidden.join("\n"));
     from = end;
   }
   parts.push(text.slice(from));
@@ -213,10 +302,10 @@ export function withoutHiddenBlocks(text: string, root: SignNode): { text: strin
 export class Signs {
   private readonly source: string;
   private readonly decode: Decode;
-  private readonly code: Range[];
+  /** Where no sign is one. */
+  private readonly skipped: Range[];
   /** Every sign, by where it starts. */
   private readonly signs: Sign[];
-  private readonly unclosed: number[] = [];
   /** Where notes were left out: nothing in them is named in the report. */
   private readonly left: Range[] = [];
   private lineStarts: number[] | null = null;
@@ -224,12 +313,12 @@ export class Signs {
   constructor(source: string, root: SignNode, decode: Decode) {
     this.source = source;
     this.decode = decode;
-    this.code = codeRanges(root);
-    const inCode = (at: number) => inside(this.code, at);
+    this.skipped = skipRanges(root, source);
+    const skip = (at: number) => inside(this.skipped, at);
     const links: Sign[] = [];
     for (const m of source.matchAll(LINK)) {
       let start = m.index;
-      if (inCode(start) || m[1]!.trim() === "") continue;
+      if (skip(start) || m[1]!.trim() === "") continue;
       let embed = m[0].startsWith("!");
       if (escaped(source, start)) {
         // `\![[Name]]` is an exclamation mark, then a link; `\[[Name]]` is no link.
@@ -239,7 +328,7 @@ export class Signs {
       }
       links.push({ kind: "link", start, end: m.index + m[0].length, used: false, embed, raw: m[1]! });
     }
-    this.signs = [...links, ...between(source, "highlight", inCode, []), ...between(source, "hidden", inCode, this.unclosed)].sort((a, b) => a.start - b.start || b.end - a.end);
+    this.signs = [...links, ...between(source, "highlight", skip), ...between(source, "hidden", skip)].sort((a, b) => a.start - b.start || b.end - a.end);
   }
 
   private firstFrom(offset: number): number {
@@ -264,12 +353,45 @@ export class Signs {
     const low = places.find((p) => p !== null)?.start;
     const high = places.findLast((p) => p !== null)?.end;
     if (low === undefined || high === undefined) return nodes as N[];
-    const chosen: Sign[] = [];
+    /** Whether a sign is wholly inside one of these nodes: that node's own children are for it. */
+    const within = (sign: Sign): boolean => {
+      let a = 0;
+      let z = nodes.length;
+      while (a < z) {
+        const mid = (a + z) >> 1;
+        if ((places[mid]?.end ?? -1) <= sign.start) a = mid + 1;
+        else z = mid;
+      }
+      return nodes[a]?.type !== "text" && (places[a]?.start ?? Infinity) <= sign.start && sign.end <= places[a]!.end;
+    };
+    const here: Sign[] = [];
     for (let i = this.firstFrom(low); i < this.signs.length && this.signs[i]!.start < high; i++) {
       const sign = this.signs[i]!;
-      if (!sign.used && sign.end <= high && sign.start >= (chosen.at(-1)?.end ?? 0)) chosen.push(sign);
+      if (!sign.used && sign.end <= high && !within(sign)) here.push(sign);
     }
-    if (chosen.length === 0) return nodes as N[];
+    // A sign that can't be cut out here gives way to those inside it, a few times over at most.
+    let left = here;
+    for (let time = 0; time < 5 && left.length > 0; time++) {
+      const chosen: Sign[] = [];
+      for (const sign of left) if (sign.start >= (chosen.at(-1)?.end ?? 0)) chosen.push(sign);
+      const { out, failed } = this.cut(nodes, places, chosen);
+      if (time === 4 || failed.length === 0 || chosen.length === left.length) {
+        for (const sign of chosen) {
+          if (failed.includes(sign)) continue;
+          sign.used = true;
+          if (sign.kind === "hidden") this.left.push(sign);
+        }
+        return failed.length === chosen.length ? (nodes as N[]) : (out as N[]);
+      }
+      const no = new Set(failed);
+      left = left.filter((sign) => !no.has(sign));
+    }
+    return nodes as N[];
+  }
+
+  /** The nodes with these signs as nodes of their own, and the signs that couldn't be. */
+  private cut(nodes: readonly SignNode[], places: readonly (Range | null)[], chosen: readonly Sign[]): { out: SignNode[]; failed: Sign[] } {
+    const failed: Sign[] = [];
     const cuts = chosen.flatMap((s) => (s.kind === "highlight" ? [s.start, s.start + 2, s.end - 2, s.end] : [s.start, s.end]));
     const pieces: SignNode[] = [];
     let c = 0;
@@ -296,23 +418,27 @@ export class Signs {
       const covered = pieces.slice(p, end + 1);
       const first = covered[0] && offsets(covered[0]);
       const last = covered.at(-1) && offsets(covered.at(-1)!);
-      if (first?.start !== sign.start || last?.end !== sign.end || covered.some((n) => n.type === "html")) continue;
+      if (first?.start !== sign.start || last?.end !== sign.end) {
+        failed.push(sign);
+        continue;
+      }
       let children = covered;
       if (sign.kind === "highlight") {
         // Its own signs go; both are pieces of their own only when both were cut from text.
         const [opening, closing] = [covered[0]!, covered.at(-1)!];
-        if (covered.length < 3 || opening.value !== "==" || closing.value !== "==") continue;
+        if (covered.length < 3 || opening.value !== "==" || closing.value !== "==") {
+          failed.push(sign);
+          continue;
+        }
         children = covered.slice(1, -1);
       } else if (sign.kind === "link") {
         children = covered.map((n) => ({ ...n, cut: true }));
       }
-      sign.used = true;
-      if (sign.kind === "hidden") this.left.push(sign);
       out.push({ type: `sign:${sign.kind}`, sign, children, position: { start: { line: this.lineOf(sign.start), offset: sign.start }, end: { offset: sign.end } } });
       p = end + 1;
     }
     out.push(...pieces.slice(p));
-    return out.map((n) => ({ ...n, cut: true })) as N[];
+    return { out: out.map((n) => ({ ...n, cut: true })), failed };
   }
 
   private lineOf(offset: number): number {
@@ -332,18 +458,50 @@ export class Signs {
 
   /** After the page is read: what stayed as text with its signs, so nothing is lost without a word. */
   finish(report: Reporter): void {
+    const { source } = this;
     this.left.sort((a, b) => a.start - b.start);
-    const kept = (at: number) => !inside(this.code, at) && !inside(this.left, at);
+    const kept = (at: number) => !inside(this.skipped, at) && !inside(this.left, at);
     for (const sign of this.signs) {
       if (sign.used || inside(this.left, sign.start)) continue;
       const line = this.lineOf(sign.start);
       // `[[1]](address)` and `[[1]][name]` are ordinary links whose words have brackets.
-      if (sign.kind === "link" && !/[([]/.test(this.source.charAt(sign.end))) report.add("link", "approximate", { reason: because("bracket-link-not-read"), line, preserved: `[[${sign.raw}]]` });
-      if (sign.kind === "hidden") report.add("hidden-note", "approximate", { reason: because("hidden-note-kept"), line });
+      if (sign.kind === "link" && !/[([]/.test(source.charAt(sign.end))) report.add("link", "approximate", { reason: because("bracket-link-not-read"), line, preserved: `[[${sign.raw}]]` });
+      if (sign.kind === "highlight") report.add("mark", "approximate", { reason: because("highlight-kept"), line });
     }
-    for (const at of this.unclosed) if (kept(at)) report.add("hidden-note", "approximate", { reason: because("hidden-note-kept"), line: this.lineOf(at) });
-    const math = pairs(this.source, "$").filter(kept);
-    for (let i = 0; i + 1 < math.length; i += 2) report.add("math", "approximate", { reason: because("math-kept"), line: this.lineOf(math[i]!) });
-    for (const m of this.source.matchAll(/(?:^|[ \t])\^(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]{3,64}[ \t]*$/gm)) if (kept(m.index + m[0].indexOf("^"))) report.add("block-label", "approximate", { reason: because("block-label-kept"), line: this.lineOf(m.index) });
+    for (const at of this.doubtfulNotes(pairs(source, "%").filter(kept))) report.add("hidden-note", "approximate", { reason: because("hidden-note-kept"), line: this.lineOf(at) });
+    const math = pairs(source, "$").filter(kept);
+    for (let i = 0; i + 1 < math.length; i++) {
+      const at = math[i]!;
+      if (!startsLine(source, at) && (isSpace(source.charAt(at + 2)) || isWord(source.charAt(at - 1)))) continue;
+      report.add("math", "approximate", { reason: because("math-kept"), line: this.lineOf(at) });
+      i++;
+    }
+    for (const m of source.matchAll(/(?:^|[ \t])\^(?=[A-Za-z0-9-]*[A-Za-z])[A-Za-z0-9-]{3,64}[ \t]*$/gm)) if (kept(m.index + m[0].indexOf("^"))) report.add("block-label", "approximate", { reason: because("block-label-kept"), line: this.lineOf(m.index) });
+  }
+
+  /** Signs still in the text that may be a hidden note's, the first of each paragraph: people can read what's in it. */
+  private doubtfulNotes(at: readonly number[]): number[] {
+    const { source } = this;
+    const out: number[] = [];
+    const blanks = blankLines(source);
+    let blank = 0;
+    let loose: number | null = null;
+    let said = false;
+    for (const p of at) {
+      while (blank < blanks.length && blanks[blank]! < p) {
+        blank++;
+        loose = null;
+        said = false;
+      }
+      if (said || afterNumber(source, p)) continue;
+      const format = isFormat(source, p) && source.slice(p + 3, p + 5) !== "%%";
+      if (format) continue;
+      // Two loose ones may be a note's two ends; one alone is only a sign.
+      if (startsLine(source, p) || noteOpens(source, p) || loose !== null) {
+        out.push(loose ?? p);
+        said = true;
+      } else loose = p;
+    }
+    return out;
   }
 }

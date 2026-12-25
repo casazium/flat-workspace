@@ -95,6 +95,7 @@ export const REASONS = {
   "footnote-unused": fixed("footnote nothing refers to", "A footnote nothing in the text refers to was kept at the end of the page's notes."),
   "unknown-construct": fixed("unknown construct kept as text", "Something we don't recognize was kept as text."),
   "heading-level": { text: ({ level }: { level: number }) => `level ${level} became level 3`, plain: "Headings deeper than three levels became level-3 headings." },
+  "highlight-kept": fixed("highlight kept as text", "Highlighted text that starts and ends inside different formatting was kept with its signs."),
   "callout-title": fixed("callout title kept as its first line", "A callout's title became its first line, in bold. One that could fold is always open."),
   "callout-unknown": fixed("unknown callout kind kept as a quote", "A callout of a kind we don't recognize was kept as a quote."),
   "hidden-note": fixed("hidden note left out", "A hidden note (between %% signs) was left out, so it isn't shown to anyone."),

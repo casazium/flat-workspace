@@ -40,6 +40,15 @@ const processor = unified().use(remarkParse).use(remarkGfm).use(remarkFrontmatte
 const bodyProcessor = unified().use(remarkParse).use(remarkGfm);
 
 const decoded = new Map<string, string>();
+/** For one page. */
+function decodeReferences(): (reference: string) => string | null {
+  // Each unknown one costs a parse, so one page may ask only so many.
+  let left = 500;
+  return (reference) => {
+    if (!decoded.has(reference) && left-- <= 0) return null;
+    return decodeReference(reference);
+  };
+}
 /** What a character reference stands for, asked of the parser itself, once each. */
 function decodeReference(reference: string): string {
   let value = decoded.get(reference);
@@ -398,7 +407,10 @@ class MarkdownReader {
       case "heading": {
         const source = node.depth ?? 1;
         this.add(node, source <= 3 ? "exact" : "approximate", source <= 3 ? undefined : because("heading-level", { level: source }));
-        return [{ k: "heading", level: Math.min(source, 3) as 1 | 2 | 3, children: this.inlines(node.children ?? [], [], undefined, depth + 1) }];
+        const hidden = this.hiddenNotes;
+        const children = this.inlines(node.children ?? [], [], undefined, depth + 1);
+        if (this.hiddenNotes > hidden && children.every((i) => i.k === "text" && i.text.trim() === "")) return [];
+        return [{ k: "heading", level: Math.min(source, 3) as 1 | 2 | 3, children }];
       }
       case "paragraph": {
         this.add(node);
@@ -479,7 +491,10 @@ class MarkdownReader {
     // Cut before the marker is taken off: a text's place in the source says where its signs are.
     const first = opening?.type === "paragraph" && opening.children ? { ...opening, children: [...this.split(opening.children)] } : opening;
     const lead = first?.type === "paragraph" ? first.children?.[0] : undefined;
-    const alert = lead?.type === "text" ? (this.agentSource === null ? ALERT : AGENT_MARKER).exec(lead.value ?? "") : null;
+    const found = lead?.type === "text" ? (this.agentSource === null ? ALERT : AGENT_MARKER).exec(lead.value ?? "") : null;
+    // `[!note] **Words**`: the marker's text ends there, but its line doesn't.
+    const next = first?.children?.[1];
+    const alert = found && this.agentSource === null && !found[0].endsWith("\n") && next !== undefined && next.type !== "break" ? null : found;
     if (!alert && this.agentSource === null && first && lead?.type === "text") {
       const titled = this.titledCallout(node, first, lead, depth);
       if (titled !== null) return titled;
@@ -680,7 +695,7 @@ export function readMarkdown(source: string, path: string, plain = false): Parse
       head.push({ k: "code", language: "yaml", text: matter.text });
     }
   }
-  const signs = plain ? null : new Signs(text, root, decodeReference);
+  const signs = plain ? null : new Signs(text, root, decodeReferences());
   const reader = new MarkdownReader(report, null, signs);
   reader.collect(root);
   const blocks = [...head, ...reader.blocks(children, 1), ...reader.tail(1)];

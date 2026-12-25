@@ -15,15 +15,23 @@
 
 **A link is settled once every file is read,** by path, then name, then alias. One that fits several files isn't guessed at: its text stays, and the report names the files. The page's own title is shown, as for any page link; other words are left out and reported.
 
-**Highlights** become bold. **Hidden notes** are left out, since showing one could reveal something private. **A callout with a title** has it as its first line, in bold. Kinds beyond the five we had take the nearest one's icon. **Math and labels** stay as text. Each is reported.
+**Highlights** become bold. `==` counts only where a comparison couldn't stand, so `x[0]=="a"` is left alone. **Hidden notes** are left out, since showing one could reveal something private. **A callout with a title** has it as its first line, in bold. Kinds beyond the five we had take the nearest one's icon. **Math and labels** stay as text. Each is reported.
 
-**A line that starts with `%%` and isn't a note we recognize is kept and reported,** because it may be one its writer thinks is hidden.
+**Hiding what people can see is worse than showing a note,** so a note is left out only when it surely is one, and anything that may be one is kept and reported:
+
+- `%%words%%` in a sentence, with no space just inside and no letter or digit just outside; a note with its line to itself; and what's between two lines holding only `%%`, also in a quote or a list.
+- Percentages (`50%%`), formats (`%%s`) and a batch file's `%%i` are none.
+- After a line `%% some words` whose note isn't closed in its paragraph, no later block is taken out. Its `%%` could close that note or open the next, and guessing wrong would hide the page between two notes.
+
+**Nothing is read in code, web addresses or what a link points to.**
 
 **Only for people's files.** What Chat and AI tools write, and our own export, are read as before.
 
-**A CSV cell holding only `[[Name]]` is the name.** A row imported earlier with brackets in its title is still matched to its row when the file is imported again.
+**A CSV cell holding only `[[Name]]` is the name,** or its own words after a `|`. A folder or a `#` in it is kept, since one file can't tell `[[and/or]]` from a path. When the file is imported again, a row or a choice whose name was imported with its brackets is still matched.
 
-**The report counts links between pages,** and says how many work before it gives any percentage. Web addresses, parts of a page and missing files aren't counted. A report kept from before has no such line.
+**Elsewhere, brackets stay text and count as links that don't work:** in HTML, in the fields at the top of a page, among other words in a cell, and where a Markdown table's columns split them.
+
+**The report counts links between pages,** and says how many work before it gives any percentage. Web addresses, parts of a page and missing files aren't counted. Nor are links on a page that couldn't be made. A report kept from before has no such line.
 
 **A file no page shows is "left out".** It always was: the import only brings files that pages use.
 
@@ -31,5 +39,6 @@
 
 - Our published scores fall, since the new test folder is made of things that change: Markdown from 0.85 to 0.78, CSV from 0.83 to 0.82. No construct in an existing test folder scores lower, apart from callouts of an unknown kind, which are now reported.
 - The count is made before a member leaves a table out. Links to it then become text saying it wasn't imported.
+- Two rows whose titles differed only by their brackets now have one title, so a re-import tells them apart only by their order.
 - A page already imported keeps its brackets until links can be mended on a later import (part 5 of the plan).
 - In a Markdown table, `[[Name|words]]` must be written `[[Name\|words]]`. The other form is split by the table's own rules, and reported.

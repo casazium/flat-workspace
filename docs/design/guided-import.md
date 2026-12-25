@@ -76,7 +76,7 @@ Read in Markdown files, outside code. Everything else stays as it is.
 - **Read what we can:**
   - a callout with a title becomes a callout, with the title as its first line in bold;
   - `==words==` becomes bold, as highlighted text in HTML does today, only with no space just inside the signs, so `a == b and c == d` is left alone;
-  - hidden notes are **left out and reported**, as HTML comments are today, since showing one could reveal something private. Only clear forms count: `%%` around words, with no space just inside and no letter or digit just outside; a note with its line to itself; and a block between two lines holding only `%%`. So `100%% … 50%%` is left alone, and a line that starts with `%%` and is left alone is reported;
+  - hidden notes are **left out and reported**, as HTML comments are today, since showing one could reveal something private. Only clear forms count: `%%` around words, with no space just inside and no letter or digit just outside; a note with its line to itself; and a block between two lines holding only `%%`. So `100%% … 50%%` is left alone, and anything else that may be a note is kept and reported;
   - math and labels stay as text.
 - **A file no page uses** no longer counts as carried over. The report lists it as left out, which is what happens.
 - **Links get their own line at the top,** ahead of any percentage: "412 of 430 links between pages work. 18 don't", with up to ten of them named under "links".
