@@ -52,7 +52,7 @@ export const WRITE_TOOLS: readonly ToolSpec[] = [
   {
     name: "create_page",
     description: "Proposes a new page with a title and Markdown text, under a page, or at the top of the workspace when no parent is given; or, with `private`, at the top of the person's Private pages.",
-    schema: object({ title, markdown: markdown("The page's text."), parentId: id("The page to put it under."), private: { type: "boolean", description: "Make it in the person's Private pages, seen only by them." } }, [
+    schema: object({ title, markdown: markdown("The page's whole text, written out, not a note of what it will hold."), parentId: id("The page to put it under."), private: { type: "boolean", description: "Make it in the person's Private pages, seen only by them." } }, [
       "title",
       "markdown",
     ]),
@@ -65,7 +65,7 @@ export const WRITE_TOOLS: readonly ToolSpec[] = [
   {
     name: "append_to_page",
     description: "Proposes adding Markdown to a page: at its end, or after one of its top-level blocks, named by its id and hash from get_page.",
-    schema: object({ pageId: id("The page."), markdown: markdown("What to add."), after: id("The block it goes after; leave out for the end."), hash }, ["pageId", "markdown"]),
+    schema: object({ pageId: id("The page."), markdown: markdown("What to add, written out, not a note of what will go there."), after: id("The block it goes after; leave out for the end."), hash }, ["pageId", "markdown"]),
   },
   {
     name: "update_page",

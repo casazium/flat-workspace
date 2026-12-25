@@ -211,9 +211,8 @@ describe("negative", () => {
     ]);
   });
 
-  it("refuses calls whose input isn't JSON, without a name, past the number allowed, or offered no tools", async () => {
+  it("refuses calls without a name, past the number allowed, or offered no tools", async () => {
     const cases: Array<[unknown[], string]> = [
-      [[chunk({ tool_calls: [{ index: 0, id: "c", function: { name: "get_page", arguments: "{broken" } }] }, "tool_calls")], "isn't JSON"],
       [[chunk({ tool_calls: [{ index: 0, id: "c", function: { arguments: "{}" } }] }, "tool_calls")], "without a name"],
       [[chunk({ tool_calls: [{ index: 1, id: "c", function: { name: "get_page", arguments: "{}" } }] }, "tool_calls")], "without a name"],
       [[chunk({ tool_calls: [{ index: MAX_CALLS, id: "c", function: { name: "get_page" } }] })], "too many"],
@@ -506,5 +505,56 @@ describe("positive: the open page in a conversation that has gone on", () => {
     expect(chatTurn("Shorten this page", "p_1", [], true).text).toBe('Shorten this page\n\n(The page I have open: p_1. "This page" and "here" mean that one, even if we were talking about another.)');
     expect(chatTurn("Shorten this page", "p_1", [], false).text).toBe("Shorten this page\n\n(The page I have open: p_1)");
     expect(chatTurn("Shorten it", null, [], true).text).toBe("Shorten it");
+  });
+});
+
+/** A call whose input isn't JSON, which chat asks for again (decision 0149). */
+describe("a call that can't be read", () => {
+  const OLLAMA = `error parsing tool call: raw='{"title":"Tea","markdown":"a "quote""}', err=invalid character 'q' after object key:value pair`;
+  const call_ = (args: string, index = 0) => ({ index, id: `c${index}`, function: { name: "get_page", arguments: args } });
+  const run = (body: Parameters<typeof sse>[0], over: Partial<StreamRequest> = {}) => collect(endpoint(fakeFetch([sse(body)]).fetch).stream(request({ model: "local", ...over })));
+
+  it("positive: ends the turn as garbled, whether we find it or the server says so in its stream", async () => {
+    expect(await run([chunk({ tool_calls: [call_("{broken")] }, "tool_calls"), done])).toEqual([{ type: "done", stop: "garbled", usage: null, raw: "{broken" }]);
+    expect(await run([chunk({ content: "I'll read it." }), [null, { error: { message: OLLAMA, type: "api_error" } }]])).toEqual([
+      { type: "text", text: "I'll read it." },
+      { type: "done", stop: "garbled", usage: null, raw: `\n${OLLAMA}`.slice(1) },
+    ]);
+  });
+
+  it("negative: any other failure in the stream is still a failure, and so is this one where no tools were offered", async () => {
+    const body = (message: string) => [[null, { error: { message } }] as const];
+    expect(await failure(endpoint(fakeFetch([sse(body("model runner stopped"))]).fetch).stream(request({ model: "local" })))).toMatchObject({ code: "unavailable" });
+    // A message that only quotes it isn't it.
+    expect(await failure(endpoint(fakeFetch([sse(body(`out of memory after ${OLLAMA}`))]).fetch).stream(request({ model: "local" })))).toMatchObject({ code: "unavailable" });
+    expect(await failure(endpoint(fakeFetch([sse(body(OLLAMA))]).fetch).stream(request({ model: "local", tools: [] })))).toMatchObject({ code: "unavailable" });
+  });
+
+  it("edge case: one that can't be read beside one that can runs neither, and no input at all is an empty one", async () => {
+    expect(await run([chunk({ tool_calls: [call_('{"pageId":"p"}'), call_("{", 1)] }, "tool_calls"), done])).toEqual([{ type: "done", stop: "garbled", usage: null, raw: '{"pageId":"p"}\n{' }]);
+    const events = await run([chunk({ tool_calls: [call_(" ")] }, "tool_calls"), done]);
+    expect(events[0]).toMatchObject({ type: "tools", calls: [{ input: {} }] });
+  });
+
+  it("edge case: stopped by the person as it came, it is a stop", async () => {
+    const stop = new AbortController();
+    const { fetch } = fakeFetch([sse([chunk({ content: "Hi" }), [null, { error: { message: OLLAMA } }]])]);
+    const seen: string[] = [];
+    const error = await (async () => {
+      for await (const e of endpoint(fetch).stream(request({ model: "local", signal: stop.signal }))) {
+        seen.push(e.type);
+        stop.abort();
+      }
+    })().catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: "cancelled" });
+    expect(seen).toEqual(["text"]);
+  });
+
+  it("edge case: a long one that just stops was cut off at the reply limit; a short one, or a long one with a slip, is garbled", async () => {
+    const said = (length: number, err: string) => [[null, { error: { message: `error parsing tool call: raw='{"markdown":"${"x".repeat(length)}', err=${err}` } }] as const];
+    const stop = async (length: number, err: string) => (await run(said(length, err)).then((e) => e.at(-1))) as { stop: string };
+    expect((await stop(8_000, "unexpected end of JSON input")).stop).toBe("limit");
+    expect((await stop(1_500, "unexpected end of JSON input")).stop).toBe("garbled");
+    expect((await stop(8_000, "invalid character 'q'")).stop).toBe("garbled");
   });
 });

@@ -62,10 +62,10 @@ export type ModelUsage = { readonly model: string; readonly input: number; reado
 
 /**
  * Why the reply ended: it was finished, it reached the reply limit, every model that ran declined it, the model
- * called tools and waits for what they came to, or it wrote a call of a tool out as text, which is never run
- * (decision 0132).
+ * called tools and waits for what they came to, it wrote a call of a tool out as text, which is never run
+ * (decision 0132), or it called a tool with an input that isn't JSON (decision 0149).
  */
-export type StopReason = "end" | "limit" | "refusal" | "tools" | "written";
+export type StopReason = "end" | "limit" | "refusal" | "tools" | "written" | "garbled";
 
 export type StreamEvent =
   | { readonly type: "text"; readonly text: string }
@@ -75,9 +75,10 @@ export type StreamEvent =
   | { readonly type: "tools"; readonly calls: readonly ToolCall[]; readonly turn: AssistantTurn }
   /**
    * The end. `usage` lists each model that ran (a fallback adds one), or is null when the provider didn't say, which
-   * the server charges as the reservation.
+   * the server charges as the reservation. `raw`, with a garbled stop: what came of the calls, broken as it is. It holds a
+   * page's text, so it isn't logged.
    */
-  | { readonly type: "done"; readonly stop: StopReason; readonly usage: readonly ModelUsage[] | null };
+  | { readonly type: "done"; readonly stop: StopReason; readonly usage: readonly ModelUsage[] | null; readonly raw?: string };
 
 export interface Provider {
   /** Streams a reply. Throws an AiError for anything the provider refused or that failed on the way. */

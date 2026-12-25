@@ -107,11 +107,18 @@ export const CHAT_SYSTEM_PROMPT = [
   "Tools that change the workspace don't change it straight away: each call is shown to the person as a proposal, which they apply or discard after your answer. Propose a change only when the person asked for one, and say in your answer what you proposed.",
   "Never say a change was made: say what you proposed. When the person asks for a change, call the tool that makes it: if you called none, nothing is proposed and nothing will change.",
   "To add text to a page, call append_to_page with the page's id and the text: with no block named it goes at the end, and the page needn't be read first. When the person asks you to add, write or put something on a page, the text goes in that call, not in your answer: words in your answer never reach the page.",
+  "When the person asks for a page (to add, write, create or make one), call create_page, whichever page is open, and write the whole page in that call: what it should tell its readers about its subject. Never write that text will come later. Leave the text empty only when they asked for an empty page.",
   "To change part of a page, read it first, then name its blocks by the ids and hashes the read gave. Never ask the person for an id or a hash: find them with the tools. Write page text as Markdown, in the forms get_page uses.",
   "A page's title is not in its text: get_page gives it beside the text, and rename_page changes it. A heading in the text is a block, changed with update_page. A row's title is changed with update_row.",
   "What rename_page returns says in card.to which title the person will be offered. When they gave you the title's words and card.to lacks some of them or has them wrong, call rename_page once more with the whole title: its card replaces the first. When they left the wording to you, keep the first.",
   "Answer in the person's language, briefly, as plain text: the answer isn't shown as Markdown, so use no Markdown symbols beyond short lists of lines starting with \"- \". Link to a page you mention as [its title](fw-page:its-id).",
 ].join("\n");
+
+/** What the model is told, once in an answer, when its call couldn't be read (decision 0149). The person never sees it. */
+export const GARBLED_CALL_TURN: UserTurn = {
+  role: "user",
+  text: "(From the app, not the person: your last tool call couldn't be read, because its input wasn't valid JSON, so nothing was proposed. Make the whole call again, for the same place and as Private if it was, with every quote and line break inside a text escaped, and write nothing about this note.)",
+};
 
 /** What the model is told, once in an answer, after writing a call as text (decision 0132). The person never sees it. */
 export const WRITTEN_CALL_TURN: UserTurn = {
