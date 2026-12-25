@@ -18,10 +18,14 @@ const MAY_LEAVE_OUT: Readonly<Record<string, readonly string[]>> = {
   append_to_page: ["after"],
 };
 
+const IDS = ["parentId", "pageId", "databaseId", "rowId"] as const;
+
 const saysNothing = (value: unknown): boolean => value === null || (typeof value === "string" && /^(none|null)?$/i.test(value.trim()));
 
 export function given(tool: string, input: Readonly<Record<string, unknown>>): Record<string, unknown> {
   const meant: Record<string, unknown> = { ...input };
+  // An id as it is written in a link, which is how answers name pages.
+  for (const field of IDS) if (typeof meant[field] === "string") meant[field] = (/^(?:\[[^\]]*\]\()?fw-page:([\w-]+)\)?$/.exec(meant[field].trim())?.[1] ?? meant[field]).trim();
   for (const field of Object.hasOwn(MAY_LEAVE_OUT, tool) ? MAY_LEAVE_OUT[tool]! : []) if (saysNothing(meant[field])) delete meant[field];
   // Any other text stays, a blank too, and is refused: a page or a database is never made in the workspace on a guess.
   if ((tool === "create_page" || tool === "create_database") && typeof meant["private"] === "string") {

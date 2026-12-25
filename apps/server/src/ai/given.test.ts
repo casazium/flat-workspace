@@ -118,3 +118,14 @@ describe("a new page's text that starts with its title again (decision 0146)", (
     expect(performance.now() - from).toBeLessThan(2_000);
   });
 });
+
+describe("edge cases: ids written as links", () => {
+  it("are the id alone, whatever is around it, and nothing else is touched", () => {
+    for (const id of ["p_1", " p_1 ", "fw-page:p_1", "[Plan](fw-page:p_1)", " fw-page:p_1\n"]) {
+      expect(given("create_database", { parentId: id, title: " fw-page:p_1 " })).toEqual({ parentId: "p_1", title: " fw-page:p_1 " });
+      expect(given("get_page", { pageId: id })).toEqual({ pageId: "p_1" });
+    }
+    expect(given("get_page", { pageId: "see fw-page:p_1" })).toEqual({ pageId: "see fw-page:p_1" });
+    expect(given("get_page", { pageId: 5 })).toEqual({ pageId: 5 });
+  });
+});

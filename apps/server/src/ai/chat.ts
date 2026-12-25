@@ -165,11 +165,27 @@ const inputOf = (call: ToolCall): Record<string, unknown> => given(call.name, (t
 const textsOf = (call: ToolCall): string[] => [inputOf(call), call.input as Record<string, unknown> | null].flatMap((input) => [textKey(input?.["markdown"]), textKey(input?.["csv"])]).filter((text) => text !== null);
 /** A table's first line, to know it by when it comes back under another title or mended. */
 const headingOf = (csv: unknown): string | null => (typeof csv === "string" ? textKey(csv.replace(/^\s*```[^\n`]*\n/, "").trimStart().split(/[\r\n]/, 1)[0]) : null);
-/** Takes a table that is now offered in Private off the list: the one of its title or first line, and any that can't be told apart. */
-const withoutOffered = (tables: readonly Held[], title: string | null, heading: string | null, round: number): Held[] =>
-  tables.filter((t) => !((t.title !== null && t.title === title) || (t.heading !== null && t.heading === heading) || (t.title === null && t.heading === null && t.round < round)));
-/** Whether a call that couldn't be read was for a database, or, when nothing says, may have been. */
-const garbledTable = (raw: string): "table" | "unknown" | null => (/create_database|\bcsv\\*["']?\s*[:=]/i.test(raw) ? "table" : raw.includes("{") && !/create_page|markdown/i.test(raw) ? "unknown" : null);
+/**
+ * The list without the table that is now offered in Private: the one of its title and first line, or else of either, or
+ * else one from a call that couldn't be read. Never one refused in this same round, which another can't be a second try at.
+ */
+function withoutOffered(tables: readonly Held[], title: string | null, heading: string | null, round: number): Held[] {
+  const [titled, headed] = [(t: Held) => t.title !== null && t.title === title, (t: Held) => t.heading !== null && t.heading === heading];
+  const before = tables.filter((t) => t.round < round);
+  const it = before.find((t) => titled(t) && headed(t)) ?? before.find(titled) ?? before.find(headed) ?? before.find((t) => t.title === null && t.heading === null);
+  return tables.filter((t) => t !== it);
+}
+/** The calls of a round that couldn't be read, as well as they can be told apart: each is written on lines of its own. */
+const garbledCalls = (raw: string): string[] => raw.split(/\n(?=\s*\{)/);
+/** What such a call would have made, by the first of its fields that tells; "unknown" when it may be either, null for neither. */
+function garbledKind(raw: string): "table" | "page" | "unknown" | null {
+  if (!raw.includes("{")) return "page";
+  const field = /(?:^|[^\w])(csv|markdown)\\*["']?\s*[:=]/i.exec(raw)?.[1]?.toLowerCase();
+  if (field !== undefined) return field === "csv" ? "table" : "page";
+  return /(?:^|[^\w])(?:title|private)\\*["']?\s*[:=]/i.test(raw) ? "unknown" : null;
+}
+/** Ways of saying no to Private, or nothing about it, beyond those the tools take. */
+const NOT_PRIVATE = /^\W*(?:(?:none|null|0|n\/a|undefined|optional|false|no|public|workspace|shared)\W*)?$/i;
 /** The tools that make a page of some kind, which may be asked for in Private. */
 const MAKES: ReadonlySet<string> = new Set(["create_page", "create_database"]);
 /** What a tab says it can show, in a header on its request: the kinds of card added since chat began. */
@@ -490,11 +506,11 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           if (garbled) return line({ type: "error", code: "garbled", message: proposed ? GARBLED_AFTER : GARBLED_AGAIN });
           garbled = true;
           // One that may have asked for Private is kept as refused: made again without saying so, it isn't offered where
-          // others see it.
-          if (await mayBePrivate(pool, caller, raw_)) {
-            // A table may come back as text on an open page, or as rows, which nothing else would tell.
-            const kind = garbledTable(raw_);
-            if (kind !== null) keep.tables.push({ round: renames.round, title: null, heading: null, unknown: kind === "unknown" });
+          // others see it. A table may come back as text on an open page, or as rows, which nothing else would tell.
+          for (const one of garbledCalls(raw_)) {
+            const kind = databases ? garbledKind(one) : "page";
+            if (kind === null || !(await mayBePrivate(pool, caller, one))) continue;
+            if (kind !== "page") keep.tables.push({ round: renames.round, title: null, heading: null, unknown: kind === "unknown" });
             if (kind !== "table") {
               if (keep.refused === null) keep.onlyAsked = true;
               keep.refused ??= renames.round;
@@ -527,8 +543,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           // The page whose text was asked for is back, so another beside it isn't that page put elsewhere. The same goes
           // for a call that couldn't be read, whichever of the two it was.
           const unread = keep.tables.some((t) => t.unknown);
-          if (keep.onlyAsked && asked["private"] === true && (call.name === "create_page" || unread)) keep.refused = null;
-          if (unread && asked["private"] === true) keep.tables = keep.tables.filter((t) => !t.unknown);
+          if (keep.onlyAsked && (unread || (call.name === "create_page" && asked["private"] === true))) keep.refused = null;
+          if (unread) keep.tables = keep.tables.filter((t) => !t.unknown);
           const title = textKey(asked["title"]);
           if (title !== null) keep.titles.add(title);
           for (const text of textsOf(call)) keep.texts.add(text);
@@ -699,7 +715,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
    */
   async function meansPrivate(caller: Caller, input: Record<string, unknown>): Promise<boolean> {
     const said = input["private"];
-    if (said !== undefined && said !== null && said !== false && !(typeof said === "string" && /^(?:none|null|0)?$/i.test(said.trim())) && said !== 0) return true;
+    const no = said === undefined || said === null || said === false || said === 0 || (typeof said === "string" ? NOT_PRIVATE.test(said) : typeof said === "object" && Object.keys(said).length === 0);
+    if (!no) return true;
     if (typeof input["parentId"] !== "string") return false;
     const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'private' AND owner_id = $3", [input["parentId"].replaceAll("\0", ""), caller.workspaceId, caller.userId]);
     return (rowCount ?? 0) > 0;

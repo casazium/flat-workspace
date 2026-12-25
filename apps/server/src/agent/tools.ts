@@ -541,7 +541,11 @@ async function whereTo(pool: pg.Pool, caller: Caller, what: "page" | "database",
   const wantsPrivate = privateOf(input.private);
   if (wantsPrivate && (!caller.privateAllowed || caller.role === "guest")) throw new ToolError("invalid", `a ${what} can't be made in Private here`);
   const parent = input.parentId === undefined || input.parentId === null ? null : await reach(pool, caller, input.parentId, "edit");
-  if (parent !== null && parent.kind !== "page") throw new ToolError("invalid", what === "page" ? "pages go under pages; rows go in a database" : "a database goes under a page, or at the top");
+  if (parent !== null && parent.kind !== "page") {
+    const said = what === "page" ? "pages go under pages; rows go in a database" : "a database goes under a page, or at the top";
+    // Said here, since at the top without it others would see what was to go among the person's own.
+    throw new ToolError("invalid", parent.scope === "private" ? `${said}. This one is Private: leave out parentId, with private true` : said);
+  }
   if (wantsPrivate && parent?.scope === "workspace") throw SEEN_THERE(what);
   return { parent, scope: parent?.scope ?? (wantsPrivate ? "private" : "workspace") };
 }

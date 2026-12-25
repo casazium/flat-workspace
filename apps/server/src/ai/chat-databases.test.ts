@@ -371,7 +371,7 @@ describe("negative: a Private table refused for anything", () => {
     const { text } = await elsewhere();
     const mine = await page(member, "x", { private: true });
     const { databaseId } = await seeded(true);
-    for (const slip of [{ parentId: databaseId }, { parentId: mine, title: "" }, { private: "only me" }, { private: 1 }, { private: true, parentId: "p_nothing" }]) {
+    for (const slip of [{ parentId: databaseId }, { parentId: ` ${mine} `, title: "" }, { parentId: `fw-page:${mine}`, title: "" }, { parentId: mine, title: "" }, { private: "only me" }, { private: 1 }, { private: true, parentId: "p_nothing" }]) {
       script = [use(table(slip)), use(table(), text, table({ title: "Else", csv: "Q,R\nx,y" })), say("No.")];
       expect(cardsOf(await ask(member, "a private table")), JSON.stringify(slip)).toEqual([]);
       expect(said()).toEqual([expect.any(String), PRIVATE_ONLY, PRIVATE_TABLE_ONLY, PRIVATE_TABLE_ONLY]);
@@ -410,6 +410,14 @@ describe("negative: a Private table refused for anything", () => {
       script = [use(...both), use(text), use(table({ title: "Salaries", private: true })), use(text), say("Done.")];
       expect(cardsOf(await ask(member, "two private tables")).map((c) => c.preview.title ?? c.tool)).toEqual(["Other", "Salaries", "edit_page"]);
     }
+    // Two of one shape, or of one title, asked for at once.
+    for (const [a, b] of [[{ title: "Pay 2024", csv: 'Name,Pay\nAda,"9' }, { title: "Pay 2025", csv: "Name,Pay\nBo,1" }], [{ title: "Team", csv: 'Name,Pay\nAda,"9' }, { title: "Team", csv: "Name,City\nBo,Oslo" }]]) {
+      script = [use(table({ ...a, private: true }), table({ ...b, private: true })), use(text), use(table({ ...b, title: "Else", csv: "Q,R\n1,2", private: true })), use(text), say("No.")];
+      expect(cardsOf(await ask(member, "two private tables")).map((c) => c.tool)).toEqual(["create_database", "create_database"]);
+    }
+    // One offer frees one table, the nearest.
+    script = [use(table({ title: "Pay 2024", private: true, csv: 'Name,Pay\nAda,"9' }), table({ title: "Pay 2025", private: true, csv: 'Name,Pay\nBo,"9' })), use(table({ title: "Pay 2025", private: true, csv: "Name,Pay\nBo,9" })), use(text), use(table({ title: "Pay 2024", private: true, csv: "Name,Pay\nAda,9" })), use(text), say("Done.")];
+    expect(cardsOf(await ask(member, "two private tables")).map((c) => c.preview.title ?? c.tool)).toEqual(["Pay 2025", "Pay 2024", "edit_page"]);
     // Known by its columns, too, when it comes back under another title.
     script = [use(bad), use(table({ title: "Pay", private: true })), use(text), say("Done.")];
     expect(cardsOf(await ask(member, "a private table"))).toHaveLength(2);
@@ -424,13 +432,13 @@ describe("negative: a Private table refused for anything", () => {
 
   it("too broken to read, it is known by the tool's name or its table, quoted or not, or by not being a page", async () => {
     const { text } = await elsewhere();
-    for (const raw of ['{"name":"create_database","arguments":{"title":"P","private":true,', '{title:"P",private:true,csv:"Name,City', '{"title":"P","private":true,']) {
+    for (const raw of ['{"title":"Notes","markdown":"x"}\n{"title":"Salaries","private":true,', '{"title":"Markdown fans","private":true,"cs', '{"name":"create_database","arguments":{"title":"P","private":true,', '{title:"P",private:true,csv:"Name,City', '{"title":"P","private":true,']) {
       script = [() => [{ stop: "garbled", usage: USAGE, raw }], use(text), say("No.")];
       expect(cardsOf(await ask(member, "a private table")), raw).toEqual([]);
       expect(said()).toEqual([PRIVATE_TABLE_ONLY]);
     }
     // Known to be a database, it isn't what a Private page brings back.
-    script = [() => [{ stop: "garbled", usage: USAGE, raw: '{"name":"create_database","arguments":{"private":true,' }], use(call("create_page", { title: "Mine", markdown: "Some\n\nwords", private: true })), use(text), say("No.")];
+    script = [() => [{ stop: "garbled", usage: USAGE, raw: '{"private":true,"csv":"A' }], use(call("create_page", { title: "Mine", markdown: "Some\n\nwords", private: true })), use(text), say("No.")];
     expect(cardsOf(await ask(member, "a private table")).map((c) => c.tool)).toEqual(["create_page"]);
   });
 
@@ -454,9 +462,56 @@ describe("edge cases: what a Private table doesn't hold back", () => {
 
   it("no in any of its words isn't Private: a slip there holds nothing back", async () => {
     const pageId = await page(member);
-    for (const no of [false, "false", "No", null, "", "none", 0]) {
+    for (const no of [false, "false", "No", null, "", "none", 0, "n/a", "undefined", "public", "workspace", "False.", [], {}]) {
+      // Not the limit on questions a minute.
+      await pool.query("DELETE FROM app.ai_usage");
       script = [use(table({ private: no, csv: BAD })), use(call("append_to_page", { pageId, markdown: "Words" })), say("Done.")];
       expect(cardsOf(await ask(member, "a table")), String(no)).toHaveLength(1);
     }
+  });
+});
+
+describe("edge cases: calls too broken to read, that ask for no table", () => {
+  it("a reader, or a page that comes back whole under its Private page, holds nothing back after", async () => {
+    const [open, mine] = [await page(owner), await page(member, "x", { private: true })];
+    const shared = [call("append_to_page", { pageId: open, markdown: "Words" }), call("create_page", { title: "Ours", markdown: "Shared\n\nwords" })];
+    const diary = { title: "Diary", markdown: "csv: a\n\nsecret things" };
+    for (const [raw, again] of [
+      [`{"parentId":"${mine}","cursor":"a"b"}`, call("list_pages", { parentId: mine })],
+      [`{"parentId":"${mine}","title":"My "big" day"`, call("create_page", { ...diary, parentId: mine })],
+      ['{"private":true,"markdown":"csv: a "b""}', call("create_page", { ...diary, private: true })],
+      [`{"parentId":"${mine}","title":"My "big" table"`, table({ parentId: mine })],
+    ] as const) {
+      script = [() => [{ stop: "garbled", usage: USAGE, raw }], use(again), use(...shared), say("Done.")];
+      expect(cardsOf(await ask(member, "something")).slice(-2).map((c) => [c.tool, c.preview["title"]]), raw).toEqual([["edit_page", undefined], ["create_page", "Ours"]]);
+    }
+  });
+
+  it("an older tab's model is never told to make a database", async () => {
+    const { pageId } = { pageId: await page(owner) };
+    script = [() => [{ stop: "garbled", usage: USAGE, raw: '{"title":"P","private":true,"x' }], use(call("append_to_page", { pageId, markdown: "Words" })), say("Done.")];
+    await ask(member, "a private page", {}, {});
+    expect(said().join()).not.toContain("create_database");
+  });
+});
+
+describe("another's Private page as the place", () => {
+  it("negative: is answered just as one that doesn't exist, now and after", async () => {
+    const hers = await page(owner, "x", { private: true });
+    const answers = [];
+    for (const parentId of [hers, "p_nothing_at_all"]) {
+      script = [use(table({ parentId })), use(table()), say("Done.")];
+      const cards = cardsOf(await ask(member, "a table there"));
+      answers.push([said(), cards.length]);
+    }
+    expect(answers[0]).toEqual(answers[1]);
+    expect(answers[0]![1]).toBe(1);
+  });
+
+  it("positive: under one's own Private database, the way that works is said, and taken", async () => {
+    const { databaseId } = await seeded(true);
+    script = [use(table({ parentId: databaseId })), use(table({ private: true })), say("Done.")];
+    expect(cardsOf(await ask(member, "a table there")).map((c) => c.preview.private)).toEqual([true]);
+    expect(said()[0]).toContain("leave out parentId, with private true");
   });
 });

@@ -144,6 +144,12 @@ function namesOf(header: readonly string[]): string[] {
 
 /** The type finder's doubt that these numbers are really versions or codes, by the column's name. */
 const CODES = /^values under this name look like/;
+const CODE_NAMES = /\b(?:phone|mobile|account|invoice|order|serial|student|employee|customer|part|model)\s+(?:number|no\.?)$/i;
+/** 1.9 and 1.10 in one column: versions, or sections. As numbers, the second would be 1.1. */
+function versions(cells: readonly string[]): boolean {
+  const single = new Set(cells.filter((c) => /^\d+\.\d$/.test(c)).map((c) => c.split(".")[0]));
+  return cells.some((c) => /^\d+\.\d+0$/.test(c) && single.has(c.split(".")[0]));
+}
 
 const NOBODY: ReadonlySet<string> = new Set();
 
@@ -151,7 +157,7 @@ const NOBODY: ReadonlySet<string> = new Set();
 function columnOf(name: string, cells: readonly string[]): { column: TableColumn; values: Array<string | number | boolean | null>; /** Text only because its numbers are codes, which don't name the rows. */ codes?: boolean } {
   const found = inferColumn(name, cells);
   // An import asks about these. Here nobody is asked, and as numbers version 1.10 would be 1.1, and a code 90210 "90,210".
-  if (found.type === "number" && CODES.test(found.note ?? "")) return { column: { name, type: "text" }, values: cells.map((c) => (c === "" ? null : c)), codes: true };
+  if (found.type === "number" && (CODES.test(found.note ?? "") || CODE_NAMES.test(name.trim()) || versions(cells))) return { column: { name, type: "text" }, values: cells.map((c) => (c === "" ? null : c)), codes: true };
   const type = found.type as TableColumn["type"];
   const options = type === "select" ? found.options! : null;
   const column: TableColumn = { name, type, ...(type === "number" ? { format: found.format as "plain" | "percent" } : {}), ...(options === null ? {} : { options }) };

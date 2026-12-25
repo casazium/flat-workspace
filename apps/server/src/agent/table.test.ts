@@ -51,6 +51,9 @@ describe("positive", () => {
   it("keeps versions and codes as they are written, and never names the rows by them", () => {
     const table = readTable(lines("ID,Name,Version,Zip", "10001,a,1.9,90210", "10002,b,1.10,10001"));
     expect(table).toMatchObject({ titleColumn: "Name", columns: [{ name: "ID", type: "text" }, { name: "Version", type: "text" }, { name: "Zip", type: "text" }], rows: [{ title: "a", values: ["10001", "1.9", "90210"] }, { title: "b", values: ["10002", "1.10", "10001"] }] });
+    for (const name of ["Section", "Python", "Version Number"]) expect(readTable(lines(`Name,${name}`, "a,1.9", "b,1.10")).rows[1]!.values, name).toEqual(["1.10"]);
+    expect(readTable(lines("Name,Phone Number", "a,5551234567", "b,5559876543")).columns[0]!.type).toBe("text");
+    expect(types(lines("Name,Price,Weight", "a,1.50,12.5", "b,2.25,3.10"))).toEqual(["number", "number"]);
     // Amounts and ratings are still numbers, though they could be codes or versions by their look alone.
     expect(types(lines("Name,Income,Rating", "a,52000,4.5", "b,48000,3.8"))).toEqual(["number", "number"]);
   });
