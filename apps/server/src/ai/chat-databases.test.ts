@@ -388,9 +388,11 @@ describe("negative: a Private table refused for anything", () => {
   it("nor is a page put under one of the person's Private databases, and then at the top", async () => {
     const { databaseId } = await seeded(true);
     const it_ = { title: "Diary", markdown: "Secret\n\nthings" };
-    script = [use(call("create_page", { ...it_, parentId: databaseId })), use(call("create_page", it_)), say("No.")];
-    expect(cardsOf(await ask(member, "a page in there"))).toEqual([]);
-    expect(said()).toEqual([expect.stringContaining("pages go under pages"), PRIVATE_ONLY]);
+    for (const again of [it_, { title: "Notes", markdown: "Other words\n\nof the same" }]) {
+      script = [use(call("create_page", { ...it_, parentId: databaseId })), use(call("create_page", again)), say("No.")];
+      expect(cardsOf(await ask(member, "a page in there"))).toEqual([]);
+      expect(said()).toEqual([expect.stringContaining("pages go under pages"), PRIVATE_ONLY]);
+    }
   });
 
   it("nor as a shared page's new title, while the person's own page can be renamed", async () => {
@@ -427,6 +429,9 @@ describe("negative: a Private table refused for anything", () => {
       expect(cardsOf(await ask(member, "a private table")), raw).toEqual([]);
       expect(said()).toEqual([PRIVATE_TABLE_ONLY]);
     }
+    // Known to be a database, it isn't what a Private page brings back.
+    script = [() => [{ stop: "garbled", usage: USAGE, raw: '{"name":"create_database","arguments":{"private":true,' }], use(call("create_page", { title: "Mine", markdown: "Some\n\nwords", private: true })), use(text), say("No.")];
+    expect(cardsOf(await ask(member, "a private table")).map((c) => c.tool)).toEqual(["create_page"]);
   });
 
   it("the same table for others beside it in one round isn't offered, where only its page said Private", async () => {
