@@ -2,7 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-24
-- Follows: [0082](0082-chat.md), [0132](0132-chat-renames-and-calls-as-text.md) and [0142](0142-where-chat-puts-things.md)
+- Follows: [0082](0082-chat.md), [0132](0132-chat-rename-and-written-calls.md) and [0142](0142-where-chat-puts-things.md)
 - Evidence: "a new page with only one short line" and "a tool call that couldn't be read" in `apps/server/src/ai/chat.test.ts`; "a call that can't be read" in `packages/ai/src/tools.test.ts`
 
 ## What went wrong

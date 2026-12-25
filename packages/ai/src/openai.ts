@@ -216,7 +216,7 @@ export function openAiProvider(options: OpenAiOptions): Provider {
           if (choice.finish_reason) finish = choice.finish_reason;
         }
       } catch (error) {
-        if (tools.length > 0 && !request.signal.aborted && garbled(error)) return yield { type: "done", stop: "garbled", usage: usage === null ? null : [usage] };
+        if (tools.length > 0 && garbled(error)) return yield { type: "done", stop: "garbled", usage: usage === null ? null : [usage] };
         yield* rest();
         throw fail(error, request.signal);
       }
