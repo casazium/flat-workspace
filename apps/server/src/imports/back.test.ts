@@ -735,4 +735,53 @@ describe("edge cases", () => {
     expect((await pool.query("SELECT 1 FROM app.import_made WHERE job_id = $1", [id])).rows).toEqual([]);
     await refused(w.member, id, /not found/, 404);
   });
+
+  it("waits for a page's text being tidied at that moment, and neither stops the other", async () => {
+    const w = await workspace();
+    const id = await imported(w.member, { "A.md": "# A", "B.md": "# B" });
+    const { id: a } = await page(w.id, "A");
+    const service = await pool.connect();
+    let tidied: Promise<unknown> = Promise.resolve();
+    try {
+      // As the page service tidies a page (store.ts, compact): it holds the text, and changes its row twice. Postgres
+      // then checks the text's page again, which waits for anyone who holds that page.
+      await service.query("BEGIN");
+      await service.query("SELECT 1 FROM page_bodies.page_body WHERE page_id = $1 FOR UPDATE", [a]);
+      await service.query("UPDATE page_bodies.page_body SET unkept_title = NULL WHERE page_id = $1", [a]);
+      const busy = before("INSERT INTO app.write_ledger", async () => {
+        // Once taking back waits for the text.
+        tidied = new Promise((r) => setTimeout(r, 300)).then(() => service.query("UPDATE page_bodies.page_body SET compacted_at = now() WHERE page_id = $1", [a])).then(() => service.query("COMMIT"));
+        tidied.catch(() => {});
+      });
+      expect(await takeBack(busy, id, asker(w.member))).toMatchObject({ pages: 2, stayed: 0 });
+      await tidied;
+    } finally {
+      service.release(true);
+    }
+    expect(await titles(w.id, true)).toEqual(["A", "B"]);
+  });
+
+  it("sees a page's first words, saved while it takes hold of the pages, and keeps them out of the trash", async () => {
+    const w = await workspace();
+    const id = await imported(w.member, V1);
+    const [{ id: ada }, { id: plan }] = [await page(w.id, "Ada"), await page(w.id, "Plan")];
+    const words = (await storedBody(pool, plan))![0]!;
+    const service = await pool.connect();
+    let letGo: Promise<unknown> = Promise.resolve();
+    try {
+      // Made after the texts there were had been locked, and in use: its words could be saved unseen.
+      const busy = before("SELECT 1 FROM app.page WHERE id = ANY", async () => {
+        await pool.query("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2)", [ada, words]);
+        await service.query("BEGIN");
+        await service.query("SELECT 1 FROM page_bodies.page_body WHERE page_id = $1 FOR UPDATE", [ada]);
+        letGo = new Promise((r) => setTimeout(r, 100)).then(() => service.query("COMMIT"));
+      });
+      expect(await takeBack(busy, id, asker(w.member))).toMatchObject({ pages: 2, stayed: 2 });
+    } finally {
+      await letGo;
+      service.release(true);
+    }
+    // Ada's table stays with her words, and so does the page that holds it.
+    expect(sorted(await titles(w.id, true))).toEqual(["Books", "Dune", "Emma", "Plan", "Welcome"]);
+  });
 });
