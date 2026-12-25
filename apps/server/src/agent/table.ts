@@ -117,6 +117,9 @@ function scan(csv: string): string[][] {
   if (width > MAX_TABLE_COLUMNS) throw new TableProblem(`the table has ${width} columns: at most ${MAX_TABLE_COLUMNS}`);
   if (rows.length - 1 > MAX_TABLE_ROWS) throw new TableProblem(`the table has ${rows.length - 1} rows: at most ${MAX_TABLE_ROWS} at once`);
   const uneven = rows.findIndex((r) => r.length !== width);
+  // "... (97 more rows)" in place of the rows themselves, as small models write; in a table of one column, too.
+  const stand = rows.findIndex((r, i) => i > 0 && r.slice(1).every((c) => c.trim() === "") && /^(?:\.{3}|…)|^\(?(?:and )?\d+ more rows?\b/i.test(r[0]!.trim()));
+  if (stand !== -1) throw new TableProblem(`${whichRow(stand)} stands for rows that weren't written: write every row out. If there are too many, write fewer and tell the person how many`);
   if (uneven !== -1) {
     const blank = rows[uneven]!.every((c) => c.trim() === "");
     throw new TableProblem(

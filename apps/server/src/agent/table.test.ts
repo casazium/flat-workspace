@@ -107,6 +107,13 @@ describe("negative", () => {
     expect(refusal(lines("Name,Address", "Ann,1 High St", "", "Bob,2 High St"))).toBe("row 2 after the column names is blank: leave out blank lines");
   });
 
+  it("refuses a line that stands for rows left out, however it is written", () => {
+    for (const line of ["...", "… and so on", "... (97 more rows)", "(97 more rows)", "and 97 more rows", '"...",""', "...,"]) expect(refusal(lines("Name,City", "Ann,Oslo", line)), line).toMatch(/^row 2 after the column names stands for rows that weren't written: write every row out/);
+    expect(refusal(lines("Fruit", "Fig", "..."))).toMatch(/stands for rows/);
+    // With values beside it, or as a value, it is the person's own.
+    expect(readTable(lines("Name,City", "...,Oslo", "Bob,...")).rows).toEqual([{ title: "...", values: ["Oslo"] }, { title: "Bob", values: ["..."] }]);
+  });
+
   it("refuses line breaks written as two characters, and other separators", () => {
     expect(refusal("Name,City\\nAnn,Oslo\\nBob,Bergen")).toMatch(/real line breaks/);
     for (const d of [";", "\t", "|"]) expect(refusal(lines(`Name${d}City`, `Ann${d}Oslo`)), d).toMatch(/put commas between/);
