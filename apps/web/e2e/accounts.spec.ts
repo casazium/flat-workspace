@@ -110,7 +110,7 @@ test.describe("edge cases", () => {
     await page.goto("/");
     await page.getByRole("link", { name: "Open-source licenses" }).click();
     // The database's worker is built on its own, and SQLite is inside a package's files.
-    for (const name of ["react-dom", "yjs", "@powersync/web", "SQLite", "Unicode Character Database"]) await expect(page.locator("body")).toContainText(new RegExp(`^${name} (\\d|\\()`, "m"));
+    for (const name of ["react-dom", "yjs", "@powersync/web", "SQLite", "PowerSync SQLite core", "Unicode Character Database"]) await expect(page.locator("body")).toContainText(new RegExp(`^${name} (\\d|\\()`, "m"));
     // By now the service worker answers for the app: it must not put the app's page in the file's place.
     await page.goto("/");
     await page.evaluate(() => navigator.serviceWorker.ready.then(() => undefined));

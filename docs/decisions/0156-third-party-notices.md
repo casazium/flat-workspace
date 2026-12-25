@@ -13,7 +13,7 @@ What we send to browsers holds about 30 libraries in the app and 65 in the impor
 
 1. **The build writes `licenses.txt` from the files that went into it,** not from a list of dependencies, which would name what isn't shipped and miss what is. It covers web workers, which Vite builds on their own, `.wasm` files, and the bundler's own helpers.
 2. **A library without a license file stops the build,** and so does code whose owner the build can't tell. One library today has none: `format` names the MIT license and its owner in its code, so its text is kept in `src/notices/packed/`.
-3. **Libraries packed inside another package's files are listed by hand,** in `src/notices/packed.ts`: five in PowerSync's websocket file, and SQLite, Emscripten's parts and the Rust libraries in its database files. The list is tied to the version it was checked for, so upgrading that package stops the build until someone checks again.
+3. **Libraries packed inside another package's files are listed by hand,** in `src/notices/packed.ts`: five in PowerSync's websocket file, and, in its database files, SQLite, the encryption version's parts (we never load it, but we serve it), PowerSync's own core with its notice, Emscripten's parts and the Rust libraries. The list is tied to the version it was checked for, so upgrading that package stops the build until someone checks again.
 4. **A plain text file,** linked as "Open-source licenses" from the sign-in and legal pages, the import check and the public site's foot. It isn't among the files kept for use offline, so it costs visitors nothing until they open it.
 5. **No new dependency.** Existing plugins would have needed the same hand-made list, and don't see into Vite's workers without extra work.
 
@@ -24,4 +24,5 @@ Two Rust libraries inside PowerSync's database files, `const_format` and `konst`
 ## Limits
 
 - The Rust libraries come from PowerSync's published lock file for the version wa-sqlite names, not from reading the `.wasm`. Emscripten's exact version isn't published, so none is given.
-- The server's images hold `node_modules` as installed, with each library's own license files. The other images (Postgres, Caddy, PowerSync, ClamAV) carry what their makers put in them.
+- Two pieces of the database files have no license statement we could find: `extension-functions.c`, from SQLite's own site, and the project PowerSync's `sqlite_nostd` was forked from. PowerSync publishes its fork under Apache-2.0, and we rely on that.
+- The server's images aren't covered. They run on our own server and we give them to nobody. They hold `node_modules` as installed, which has most libraries' license files but not all: `format` has none, and `@modelcontextprotocol/server` has others packed inside that it doesn't list. This has to be settled before anyone else is given an image.

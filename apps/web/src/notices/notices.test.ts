@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -67,12 +67,23 @@ describe("positive", () => {
     expect(text).toMatch(/alpha 2\.0\.0 \(MIT\)\nzeta 1\.0\.0 \(MIT\)\n\nSame\n\n-+\nBeta \(ISC\)\n\nOther\n/);
   });
 
-  it("names a license and an owner for everything packed inside what we ship", () => {
-    for (const { file, name } of [...PACKED.flatMap((p) => p.parts), ...Object.entries(WITHOUT_FILE).map(([name, known]) => ({ name, ...known }))]) {
-      expect(packedText(file).length, name).toBeGreaterThan(100);
+  it("has the text and the owner of everything known to be packed inside what we ship", () => {
+    const parts = [...PACKED.flatMap((p) => p.parts), ...Object.entries(WITHOUT_FILE).map(([name, known]) => ({ name, ...known }))];
+    /** Whose each text is. Several Rust libraries by one author name nobody in theirs. */
+    const owners: Record<string, string> = {
+      "base64-js.txt": "Jameson Little", "buffer.txt": "Feross Aboukhadijeh", "ieee754.txt": "Fair Oaks Labs", "rsocket.txt": "Apache License",
+      "sqlite.txt": "public domain", "sqlite3-multiple-ciphers.txt": "Ulrich Telle", "sha2.txt": "Olivier Gay", "libaegis.txt": "Frank Denis",
+      "powersync-sqlite-core.txt": "Copyright 2023 Journey Mobile, Inc.", "sqlite-wasm.txt": "Ryusei Yamaguchi", "emscripten.txt": "Emscripten authors", "musl.txt": "Rich Felker",
+      "rust.txt": "The Rust Project Contributors", "bytes.txt": "Carl Lerche", "const-format.txt": "Matias Rodriguez", "konst.txt": "Matias Rodriguez", "memchr.txt": "Andrew Gallant",
+      "num-traits.txt": "The Rust Project Developers", "serde-with.txt": "Copyright (c) 2015", "uuid.txt": "Ashley Mannix", "format.txt": "Sami Samhuri", "mit-no-names.txt": "Permission is hereby granted",
+    };
+    expect(new Set(parts.map((p) => p.file))).toEqual(new Set(Object.keys(owners)));
+    expect(readdirSync(join(WEB, "src/notices/packed")).sort()).toEqual(Object.keys(owners).sort());
+    const terms: Record<string, RegExp> = { MIT: /Permission is hereby granted/i, "BSD-3-Clause": /Redistributions in binary form must reproduce/, "Apache-2.0": /TERMS AND CONDITIONS FOR USE, REPRODUCTION/, Zlib: /provided 'as-is'/, "Public domain": /public domain/ };
+    for (const { file, name, license } of parts) {
+      expect(packedText(file), name).toContain(owners[file]);
+      expect(packedText(file), name).toMatch(terms[license]!);
     }
-    expect(packedText("ieee754.txt")).toContain("Fair Oaks Labs");
-    expect(packedText("format.txt")).toMatch(/Sami Samhuri[^]*Permission is hereby granted/);
   });
 });
 
@@ -81,7 +92,7 @@ describe("positive: the packages installed", () => {
     const internals = realpathSync(join(WEB, "node_modules/@powersync/shared-internals"));
     const sqlite = realpathSync(join(realpathSync(join(WEB, "node_modules/@powersync/web")), "../../@journeyapps/wa-sqlite"));
     const names = noticesFor([`${internals}/dist/websockets.mjs`, `${sqlite}/dist/wa-sqlite.wasm`], WEB).map((n) => n.name);
-    expect(names).toEqual(expect.arrayContaining(["@powersync/shared-internals", "rsocket-core", "ieee754", "@journeyapps/wa-sqlite", "SQLite", "serde (Rust)"]));
+    expect(names).toEqual(expect.arrayContaining(["@powersync/shared-internals", "rsocket-core", "ieee754", "@journeyapps/wa-sqlite", "SQLite", "PowerSync SQLite core", "serde (Rust)"]));
   });
 });
 
@@ -99,7 +110,9 @@ describe("negative", () => {
 
   it("stops the build for code whose owner it can't tell", () => {
     expect(() => noticesFor(["\0mystery/helper.js"], WEB)).toThrow(/mystery\/helper\.js" is in the build, and whose it is isn't known/);
-    expect(() => noticesFor(["\0rolldown/runtime.js"], root)).toThrow();
+    // Vite is there, and the bundler it brings isn't.
+    pack("vite");
+    expect(() => noticesFor(["\0rolldown/runtime.js"], root)).toThrow("notices: rolldown is in the build but isn't installed");
   });
 
   it("knows a package without its text only by the version that was looked at", () => {
@@ -121,7 +134,7 @@ describe("edge cases", () => {
 
   it("counts a style that leaves no code and a file copied as it is, and not code that was dropped", () => {
     const chunk = { type: "chunk" as const, modules: { "/a.js": { renderedLength: 5 }, "/gone.js": { renderedLength: 0 }, "/b.css": { renderedLength: 0 }, "/c.css?inline": { renderedLength: 0 } } };
-    expect(filesIn({ c: chunk, w: { type: "asset", originalFileNames: ["/x.wasm"] }, h: { type: "asset" } })).toEqual(["/a.js", "/b.css", "/c.css?inline", "/x.wasm"]);
+    expect(filesIn({ c: chunk, w: { type: "asset", originalFileNames: ["/x.wasm", "../y.wasm"] }, h: { type: "asset" } }, "/r/site")).toEqual(["/a.js", "/b.css", "/c.css?inline", "/x.wasm", "/r/y.wasm"]);
   });
 
   it("reads every license and notice a package has, whatever they're called, and only those", () => {

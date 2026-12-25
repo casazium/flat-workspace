@@ -3,7 +3,8 @@ import { readFileSync } from "node:fs";
 /**
  * Libraries packed inside a package's own files, where a build can't see them (decision 0156). Looked up by hand for the
  * version named: `websockets.mjs.map` in @powersync/shared-internals lists its sources, and wa-sqlite's Makefile and
- * PowerSync's Cargo.lock say what is compiled into its .wasm files. A build with another version of the host stops until
+ * acknowledgments, the sources of SQLite3 Multiple Ciphers and PowerSync's Cargo.lock say what is compiled into its
+ * .wasm files. A build with another version of the host stops until
  * this list has been checked against it.
  *
  * Only what ends up in the file: Rust's build-time crates (macros, `syn`) aren't in it, nor crates whose features are off.
@@ -29,6 +30,10 @@ export const PACKED: readonly Packed[] = [
     parts: [
       { name: "SQLite", version: "3.53.0", license: "Public domain", file: "sqlite.txt" },
       { name: "SQLite3 Multiple Ciphers", version: "2.3.3", license: "MIT", file: "sqlite3-multiple-ciphers.txt" },
+      { name: "sha2, in SQLite3 Multiple Ciphers", license: "BSD-3-Clause", file: "sha2.txt" },
+      { name: "libaegis, in SQLite3 Multiple Ciphers", license: "MIT", file: "libaegis.txt" },
+      { name: "PowerSync SQLite core", version: "0.5.4", license: "Apache-2.0", file: "powersync-sqlite-core.txt" },
+      { name: "sqlite-wasm", license: "MIT", file: "sqlite-wasm.txt" },
       { name: "Emscripten", license: "MIT", file: "emscripten.txt" },
       { name: "musl", license: "MIT", file: "musl.txt" },
       { name: "Rust standard library", license: "MIT", file: "rust.txt" },
