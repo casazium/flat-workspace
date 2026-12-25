@@ -1,4 +1,5 @@
 import type { Property } from "@workspace/schema";
+import { inferColumn, propertyFor } from "@workspace/import";
 import { cellProblem, MAX_TEXT } from "@workspace/schema/cells";
 import { describe, expect, it } from "vitest";
 import { newProperty } from "../rows/databases.ts";
@@ -176,5 +177,15 @@ describe("edge cases", () => {
 
   it("names every type", () => {
     expect(Object.keys(TYPE_NAMES).sort()).toEqual(["checkbox", "date", "formula", "multiSelect", "number", "person", "relation", "rollup", "select", "text", "url"]);
+  });
+});
+
+describe("an imported percentage", () => {
+  it("positive: shows as it was written in the file, and typing it again changes nothing", () => {
+    const cells = ["45%", "7%", "28.7%", "0.1%", "100%", "250%", "-12.5%", "0%", "33.3333%"];
+    const read = inferColumn("Share", cells);
+    const property = propertyFor("p_share", "Share", read, String);
+    expect(cells.map((c) => cellText(property, read.convert(c), PEOPLE))).toEqual(cells);
+    for (const cell of cells) expect(value(property, cell), cell).toBeCloseTo(read.convert(cell) as number, 12);
   });
 });

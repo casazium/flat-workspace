@@ -24,5 +24,5 @@ export { constructScores, formatScore } from "./fidelity/scores.ts";
 // A table a model wrote (decision 0158): the scanner and the type finder. What it does with damage is apps/server's own.
 export { ReaderLimit } from "./types.ts";
 export { propertyFor, scanCsv } from "./readers/csv.ts";
-export { inferColumn } from "./readers/infer.ts";
+export { inferColumn, parsePercent } from "./readers/infer.ts";
 export { sanitizeName, withSuffix } from "./readers/names.ts";

@@ -12,7 +12,7 @@ import type { JobResult } from "./worker/handler.ts";
 import type { Block, Format, FrontMatterValue, ImportAttachment, ImportBundle, ImportDatabase, ImportInput, ImportPage, InputFile, ParsedFile, ParsedPage, ProseMirrorJson, ReportItem } from "./types.ts";
 
 /** Bumped whenever a mapping changes, so a later re-import knows the output may differ. */
-export const READER_VERSION = "4";
+export const READER_VERSION = "5";
 
 const INDEX_NAMES = ["index.md", "index.markdown", "index.html", "index.htm", "readme.md", "readme.markdown"];
 

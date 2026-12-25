@@ -21,7 +21,7 @@ const EXPORT = Buffer.from(
     { name: "Team/index.md", data: text("# Team\n\nSee [the plan](plan.md).\n\n![logo](logo.png)\n") },
     { name: "Team/plan.md", data: text("# Plan\n\n- ship it\n") },
     { name: "Team/logo.png", data: new Uint8Array(PIXEL) },
-    { name: "Team/costs.csv", data: text('Item,Price,Paid\nTea,"1.234,50 €",25/12/2024\nCake,n/a,01/02/2024\n') },
+    { name: "Team/costs.csv", data: text('Item,Price,Paid,Share\nTea,"1.234,50 €",25/12/2024,45%\nCake,n/a,01/02/2024,7.5%\n') },
   ]),
 );
 
@@ -64,6 +64,8 @@ test.describe("positive", () => {
     await expect(grid(page).getByRole("gridcell", { name: "Price, Tea" })).toHaveText("1,234.5", { timeout: 30_000 });
     await expect(grid(page).getByRole("gridcell", { name: "Paid, Tea" })).toHaveText("Dec 25, 2024");
     await expect(grid(page).getByRole("gridcell", { name: "Price, Cake" })).toHaveText("");
+    await expect(grid(page).getByRole("gridcell", { name: "Share, Tea" })).toHaveText("45%");
+    await expect(grid(page).getByRole("gridcell", { name: "Share, Cake" })).toHaveText("7.5%");
   });
 });
 
@@ -73,7 +75,7 @@ const CHANGED = Buffer.from(
     { name: "Team/index.md", data: text("# Team\n\nSee [the plan](plan.md).\n\n![logo](logo.png)\n") },
     { name: "Team/plan.md", data: text("# Plan\n\n- ship it twice\n") },
     { name: "Team/logo.png", data: new Uint8Array(PIXEL) },
-    { name: "Team/costs.csv", data: text('Item,Price,Paid\nTea,"2.000,00 €",25/12/2024\nCake,n/a,01/02/2024\nPie,"3,00 €",03/02/2024\n') },
+    { name: "Team/costs.csv", data: text('Item,Price,Paid,Share\nTea,"2.000,00 €",25/12/2024,50%\nCake,n/a,01/02/2024,7.5%\nPie,"3,00 €",03/02/2024,5%\n') },
   ]),
 );
 
@@ -107,6 +109,8 @@ test.describe("positive", () => {
     await expect(grid(page).getByRole("gridcell", { name: "Price, Tea" })).toHaveText("2,000", { timeout: 30_000 });
     await expect(grid(page).getByRole("gridcell", { name: "Price, Pie" })).toHaveText("3");
     await expect(grid(page).getByRole("gridcell", { name: "Paid, Pie" })).toHaveText("Feb 3, 2024");
+    await expect(grid(page).getByRole("gridcell", { name: "Share, Tea" })).toHaveText("50%");
+    await expect(grid(page).getByRole("gridcell", { name: "Share, Pie" })).toHaveText("5%");
   });
 
   test("a page edited here is left alone, its export imported beside it; a folder sharing fields becomes a database", async ({ browser }) => {

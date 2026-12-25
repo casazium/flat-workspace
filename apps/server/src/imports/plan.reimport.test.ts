@@ -383,3 +383,73 @@ describe("edge cases", () => {
     expect(planImport("j1", bundle, choose(bundle), { items: {}, rows: {}, lastKeys: {}, lastPositions: {}, properties: {} })).toEqual(planImport("j1", bundle, choose(bundle)));
   });
 });
+
+describe("percentages, imported again", () => {
+  const shares = (...cells: string[]) => ({ "t.csv": `Name,Share\n${cells.map((c, i) => `r${i},${c}`).join("\n")}\n` });
+  const column = (e: Earlier) => e.items["t.csv"]!.columns!.columns[0]!;
+  const written = (plan: Plan) => plan.batches.flatMap((b) => b.items).find((i) => i.kind === "database")!.columns!.columns[0]!;
+  const patched = (plan: Plan) => cellOps(plan).filter((o) => o.op === "PATCH").map((o) => Object.values(o.data["cells"] as object)[0]);
+  const format = (e: Earlier, to: "plain" | "percent") => void (e.properties[column(e).property] = { ...e.properties[column(e).property]!, format: to } as Property);
+  /** The record and cells of an import made before percentages were a share of one: 45, and no note of the sign. */
+  const old = (e: Earlier) => {
+    const { percent: _, ...rest } = column(e);
+    e.items["t.csv"]!.columns!.columns[0] = rest;
+    for (const row of e.rows["t.csv"]!) row.cells = Object.fromEntries(Object.entries(row.cells).map(([k, v]) => [k, (v as number) * 100]));
+  };
+  const UNREAD = (n: number) => `t.csv: ${n} cells no longer read as their columns did; they're left as they were`;
+
+  it("positive: only the cells that changed are written, as shares, and the column is still known by its sign", async () => {
+    const { plan1, plan2, earlier } = await twice(shares("45%", "7%"), shares("45%", "8%", "9%"));
+    expect(cellOps(plan1).map((o) => Object.values(o.data["cells"] as object))).toEqual([[0.45], [0.07]]);
+    expect(column(earlier).percent).toBe(true);
+    expect(patched(plan2)).toEqual([0.08]);
+    expect(cellOps(plan2).filter((o) => o.op === "PUT").map((o) => Object.values(o.data["cells"] as object))).toEqual([[0.09]]);
+    expect(written(plan2).percent).toBe(true);
+    expect(left(plan2)).toEqual([]);
+    // A plain column has no such note.
+    expect(column((await twice(shares("45", "7"), shares("45", "7"))).earlier)).not.toHaveProperty("percent");
+  });
+
+  it("positive: a file that changed puts right what an import stored 100 times too big, each cell under its guard", async () => {
+    const { plan2, earlier } = await twice(shares("45%", "50%"), shares("45%", "50%", "9%"), old);
+    expect(earlier.rows["t.csv"]!.map((r) => Object.values(r.cells)[0])).toEqual([45, 50]);
+    expect(patched(plan2)).toEqual([0.45, 0.5]);
+    // One changed here since isn't what the import wrote, so the writer leaves it.
+    expect(plan2.batches.flatMap((b) => b.guards).map((g) => (g.kind === "cells" ? Object.values(g.written)[0] : null))).toEqual([45, 50]);
+    expect(written(plan2).percent).toBe(true);
+  });
+
+  it("negative: a column written with the sign doesn't take a number without one, nor the other way about", async () => {
+    for (const [before, after, unread] of [[["45%", "7%"], ["45", "8"], 2], [["45%", "7%"], ["45%", "8"], 1], [["45", "7"], ["45%", "8%"], 2], [["45", "7"], ["45%", "8"], 1]] as const) {
+      const { plan2, earlier } = await twice(shares(...before), shares(...after));
+      expect(left(plan2), after.join()).toEqual([UNREAD(unread)]);
+      expect(patched(plan2), after.join()).toEqual(before[0] === "45" && unread === 1 ? [8] : []);
+      expect(written(plan2).percent, after.join()).toBe(column(earlier).percent);
+    }
+  });
+
+  it("edge cases: the column's look changed here changes nothing about its numbers", async () => {
+    const plain = await twice(shares("45%", "7%"), shares("45%", "8%"), (e) => format(e, "plain"));
+    expect([patched(plain.plan2), left(plain.plan2), written(plain.plan2).percent]).toEqual([[0.08], [], true]);
+    const percent = await twice(shares("0.45", "0.7"), shares("0.45", "0.8"), (e) => format(e, "percent"));
+    expect([patched(percent.plan2), left(percent.plan2), written(percent.plan2).percent]).toEqual([[0.8], [], undefined]);
+  });
+
+  it("edge cases: a cell emptied or marked as nothing is cleared, and one that is words is left", async () => {
+    const { plan2 } = await twice(shares("45%", "7%", "9%", "10%"), shares("", "n/a", "soon", "11%"));
+    expect(patched(plan2)).toEqual([null, null, 0.11]);
+    expect(left(plan2)).toEqual([UNREAD(1)]);
+    expect(written(plan2).percent).toBe(true);
+  });
+
+  it("edge cases: a column read as text stays text, sign and all", async () => {
+    const first = shares("45%", "7%");
+    const { plan2 } = await twice(first, shares("46%", "7%"), (e) => {
+      const c = column(e);
+      e.items["t.csv"]!.columns!.columns[0] = { name: c.name, property: c.property, choice: "text", type: "text" };
+      e.properties[c.property] = { id: c.property, name: "Share", version: 0, deletedAt: null, type: "text" };
+    });
+    expect(patched(plan2)).toEqual(["46%", "7%"]);
+    expect(written(plan2)).not.toHaveProperty("percent");
+  });
+});

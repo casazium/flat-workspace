@@ -162,9 +162,7 @@ function columnOf(name: string, cells: readonly string[]): { column: TableColumn
   const type = found.type as TableColumn["type"];
   const options = type === "select" ? found.options! : null;
   const column: TableColumn = { name, type, ...(type === "number" ? { format: found.format as "plain" | "percent" } : {}), ...(options === null ? {} : { options }) };
-  // A share of one, as the app stores and shows a percentage: 45% is 0.45, by the digits as written.
-  const valueOf = (c: string) => (found.format === "percent" ? Number(`${c.slice(0, -1)}e-2`) : (found.convert(c) as string | number | boolean));
-  const values = cells.map((c) => (c === "" ? null : valueOf(c)));
+  const values = cells.map((c) => (c === "" ? null : (found.convert(c) as string | number | boolean)));
   if (type !== "text") {
     // A value that looks like a date to the reader and isn't one to storage, such as "2026-01-05 10:00": text, as written.
     const property = propertyOf(`p_${"0".repeat(22)}`, column, (option) => option);
