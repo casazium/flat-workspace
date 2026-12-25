@@ -138,7 +138,7 @@ describe("negative", () => {
   it("leaves ordinary prose alone", async () => {
     for (const source of [
       "if a == b and c == d", "a==b && c==d", "x ==", "== title ==", "==", "a === b === c",
-      "100%% of 50%%", "100 %% of 50 %%", "use %%d or %%s", "for %%i in (%%j)", "Use %% to print %", "Use %%d for a percent, as in 50%%.", "Write %%s to print %s, and 100%% for 100%.", "if x[0]==\"a\" or x[1]==\"b\" then", "f(x)==\"a\" and g(y)==\"b\"", "(a)==(b) and (c)==(d)", "x ==3 || y== 4", "Use \"==\" for equality, not \"==\" twice", "Use '==' or '=='", "The (==) operator differs from (===); (==) coerces.", "The $$ place and the $$ one", "see https://x.com/%%abc%%/y ok", "[a](https://x.com/%%20b%%)", "<https://x.com/(==abc==)/y>", "ahttps://x.com/(==abc==)/y", "a %% b\n\nc %% d",
+      "100%% of 50%%", "100 %% of 50 %%", "use %%d or %%s", "for %%i in (%%j)", "Use %% to print %", "Use %%d for a percent, as in 50%%.", "Write %%s to print %s, and 100%% for 100%.", "if x[0]==\"a\" or x[1]==\"b\" then", "f(x)==\"a\" and g(y)==\"b\"", "(a)==(b) and (c)==(d)", "x ==3 || y== 4", "Use \"==\" for equality, not \"==\" twice", "Use '==' or '=='", "The \"==\" sign, as in x==.", "an ==odd \"==\" sign", "The (==) operator differs from (===); (==) coerces.", "The $$ place and the $$ one", "see https://x.com/%%abc%%/y ok", "[a](https://x.com/%%20b%%)", "<https://x.com/(==abc==)/y>", "ahttps://x.com/(==abc==)/y", "a %% b\n\nc %% d",
       "costs $$ here", "10 ^2", "it's [![x]] odd", "[[]] [[ ]] [[a]", "[[a\nb]]", "[ [Plan] ]",
     ]) {
       const { text, codes } = await beside(source);
