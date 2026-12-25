@@ -1,4 +1,4 @@
-import { AiError, CHAT_SYSTEM_PROMPT, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, WRITTEN_CALL_TURN, THIS_PAGE } from "@workspace/ai";
+import { AiError, CHAT_SYSTEM_PROMPT, MAX_EARLIER, scriptedProvider, type Provider, type Step, type StreamRequest, type ToolCall, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN, THIS_PAGE } from "@workspace/ai";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { testDatabase } from "@workspace/db/testing";
 import { memberAccess } from "@workspace/sync/access";
@@ -16,7 +16,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
-import { fit, historyOf, MAX_CALLS, MAX_RESULT, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET } from "./chat.ts";
+import { fit, historyOf, MAX_CALLS, MAX_RESULT, PRIVATE_OFF, PRIVATE_ONLY, RENAME_AGAIN, RENAME_PROPOSED, RENAME_SETTLED, resultText, WRITTEN_AFTER, WRITTEN_AGAIN, NO_TEXT_YET, GARBLED_AFTER, GARBLED_AGAIN, ONE_LINE, SHORT_LINE } from "./chat.ts";
 
 /**
  * Chat (M6 PR 2c, decision 0082) against Postgres and a real page service, with a scripted model: the model reads the
@@ -272,7 +272,7 @@ describe("positive", () => {
   it("proposes a new page, made only on Apply, once for one key", async () => {
     const parent = await page(owner, "Parent", { title: "Projects" });
     script = [use(call("create_page", { title: "Notes", markdown: "# Hello", parentId: parent }))];
-    const [proposal] = of(lines(await ask(member, "Make a page")), "proposal").map((e) => e["proposal"] as { tool: string; input: object; preview: object });
+    const [proposal] = of(lines(await ask(member, "Make a page saying # Hello")), "proposal").map((e) => e["proposal"] as { tool: string; input: object; preview: object });
     expect(proposal).toMatchObject({ tool: "create_page", preview: { parent: { id: parent, title: "Projects" }, private: false, title: "Notes", markdown: "# Hello" } });
     expect((await pool.query("SELECT 1 FROM app.page WHERE title = 'Notes'")).rows).toHaveLength(0);
     const k = key();
@@ -979,7 +979,7 @@ describe("edge cases: fields a model means to leave out", () => {
   it("puts a private page under the person's own Private page, and an ordinary one where a no as text says", async () => {
     const parentId = await page(member, "x", { private: true });
     script = [use(call("create_page", { title: "Sub", markdown: "Sub words", parentId, private: "true" }), call("create_page", { title: "Open", markdown: "Open words", parentId: "None", private: "False" }))];
-    const made = of(lines(await ask(member, "two pages")), "proposal").map((e) => (e["proposal"] as { preview: object }).preview);
+    const made = of(lines(await ask(member, "two pages, one with Open words")), "proposal").map((e) => (e["proposal"] as { preview: object }).preview);
     expect(made).toMatchObject([{ title: "Sub", private: true, parent: { id: parentId } }, { title: "Open", private: false, parent: null }]);
   });
 
@@ -1035,7 +1035,7 @@ describe("edge cases: a Private page refused", () => {
   it("still offers a workspace page asked for beside it, before the refusal was read", async () => {
     await ownAi(false);
     script = [use(call("create_page", { title: "Mine", markdown: "Mine words", private: true }), call("create_page", { title: "Ours", markdown: "Ours words" })), say("One of two.")];
-    expect(pages(lines(await ask(member, "a private page and a shared one")))).toEqual([["Ours", false]]);
+    expect(pages(lines(await ask(member, "a private page and a shared one with Ours words")))).toEqual([["Ours", false]]);
   });
 
   it("makes it once the person allows it, and forgets the refusal with the answer", async () => {
@@ -1043,7 +1043,7 @@ describe("edge cases: a Private page refused", () => {
     script = [use(call("create_page", { title: "Mine", markdown: "Mine words", private: true })), say("I can't.")];
     expect(pages(lines(await ask(member, "a private page")))).toEqual([]);
     script = [use(call("create_page", { title: "Ours", markdown: "Ours words" })), say("Proposed.")];
-    expect(pages(lines(await ask(member, "then a shared one")))).toEqual([["Ours", false]]);
+    expect(pages(lines(await ask(member, "then a shared one with Ours words")))).toEqual([["Ours", false]]);
     await pool.query("UPDATE app.ai_person_setting SET private_allowed = true WHERE user_id = $1", [member.id]);
     script = [use(call("create_page", { title: "Mine", markdown: "Mine words", private: "True" })), say("Proposed.")];
     expect(pages(lines(await ask(member, "a private page")))).toEqual([["Mine", true]]);
@@ -1052,7 +1052,7 @@ describe("edge cases: a Private page refused", () => {
   it("doesn't take a refused page that was never asked for in Private for one", async () => {
     const { dbId } = await database();
     script = [use(call("create_page", { title: "A", markdown: "A words", parentId: dbId, private: "False" })), use(call("create_page", { title: "A", markdown: "A words" })), say("Proposed.")];
-    expect(pages(lines(await ask(member, "a page")))).toEqual([["A", false]]);
+    expect(pages(lines(await ask(member, "a page with A words")))).toEqual([["A", false]]);
   });
 });
 
@@ -1115,12 +1115,12 @@ describe("edge cases: after a corrected Private page", () => {
       use(call("create_page", { title: "Mine", markdown: "Mine words", private: true })),
       use(call("create_page", { title: "Ours", markdown: "Ours words" })),
     ];
-    expect(await made("a private page and a shared one")).toEqual([["Mine", true], ["Ours", false]]);
+    expect(await made("a private page and a shared one with Ours words")).toEqual([["Mine", true], ["Ours", false]]);
   });
 
   it("doesn't take one untitled page for another", async () => {
     script = [use(call("create_page", { title: "", markdown: "Mine", private: true }), call("create_page", { title: "", markdown: "Ours" }))];
-    expect(await made("a private page and a shared one, no titles")).toEqual([["", true], ["", false]]);
+    expect(await made("a private page and a shared one, Ours, no titles")).toEqual([["", true], ["", false]]);
   });
 });
 
@@ -1141,7 +1141,7 @@ describe("positive: where chat puts pages and text", () => {
   it("proposes a new page under the open one, saying so on the card", async () => {
     const pageId = await page(member);
     script = [use(call("create_page", { title: "Party", markdown: "Cake", parentId: pageId })), say("Proposed.")];
-    expect(cardsOf(await ask(member, "a page under this one", { pageId })).map((c) => c.preview)).toMatchObject([{ title: "Party", parent: { id: pageId, title: "Plan" }, private: false }]);
+    expect(cardsOf(await ask(member, "a page under this one that says Cake", { pageId })).map((c) => c.preview)).toMatchObject([{ title: "Party", parent: { id: pageId, title: "Plan" }, private: false }]);
   });
 
   it("asks once for a new page's text, and proposes the page with it", async () => {
@@ -1319,5 +1319,95 @@ describe("a new page whose text starts with its title", () => {
   it("edge case: a title alone is a page with no text, so the model is asked for some", async () => {
     script = [use(call("create_page", { title: "Ferries", markdown: "# Ferries" })), use(call("create_page", { title: "Ferries", markdown: "# Ferries\nBoats" })), say("Proposed.")];
     expect(cardsOf(await ask(member, "add a page about ferries")).map((c) => c.preview)).toMatchObject([{ markdown: "Boats" }]);
+  });
+});
+
+/** A page others see, offered with one short line, is asked for in full once (decision 0149). */
+describe("a new page with only one short line", () => {
+  const NOTE = "This page will contain information about lighthouses.";
+  const FULL = `Lighthouses warn ships of rocks.\n\n${"They stand on headlands. ".repeat(10).trim()}`;
+  const markdowns = async (question: string) => cardsOf(await ask(member, question)).map((c) => c.preview["markdown"]);
+
+  it("positive: is asked for in full, and offered with what comes back", async () => {
+    script = [use(call("create_page", { title: "Lighthouses", markdown: NOTE })), use(call("create_page", { title: "Lighthouses", markdown: FULL })), say("Proposed.")];
+    expect(await markdowns("add a page about lighthouses")).toEqual([FULL]);
+    expect(resultsSent()[0]).toMatchObject({ error: true, content: ONE_LINE });
+  });
+
+  it("positive: is offered as it is when the model sends the line again", async () => {
+    script = [use(call("create_page", { title: "Lighthouses", markdown: NOTE })), use(call("create_page", { title: "Lighthouses", markdown: NOTE })), say("Proposed.")];
+    expect(await markdowns("add a page about lighthouses, one line is enough")).toEqual([NOTE]);
+    expect(asked).toHaveLength(3);
+  });
+
+  it("negative: isn't asked for more when the person gave the line, however they wrote its letters, or when it has two", async () => {
+    script = [use(call("create_page", { title: "Rota", markdown: "Ana opens on Monday." })), say("Proposed.")];
+    expect(await markdowns("make a page saying ana opens on monday.")).toEqual(["Ana opens on Monday."]);
+    expect(asked).toHaveLength(2);
+    script = [use(call("create_page", { title: "Tips", markdown: "- One\n- Two" })), say("Proposed.")];
+    expect(await markdowns("make a page with those")).toHaveLength(1);
+    expect(asked).toHaveLength(4);
+  });
+
+  it("negative: a Private one is offered as it is, and text added to a page too", async () => {
+    const pageId = await page(member);
+    script = [use(call("create_page", { title: "Mine", markdown: NOTE, private: true }), call("append_to_page", { pageId, markdown: "Another line." })), say("Proposed.")];
+    expect(await markdowns("a private page, and a line here")).toEqual([NOTE, "Another line."]);
+    expect(asked).toHaveLength(2);
+  });
+
+  it("negative: what was asked to be Private is refused where others see it, not asked for in full", async () => {
+    script = [use(call("create_page", { title: "Mine", markdown: "", private: true })), use(call("create_page", { title: "Mine", markdown: NOTE })), say("No.")];
+    expect(await markdowns("a private page")).toEqual([]);
+    expect(resultsSent().map((r) => r.content)).toEqual([NO_TEXT_YET, PRIVATE_ONLY]);
+  });
+
+  it("edge case: a line as long as the limit passes, one shorter doesn't, and spaces round it don't count", async () => {
+    const line = "x".repeat(SHORT_LINE);
+    script = [use(call("create_page", { title: "Long", markdown: line })), say("Proposed.")];
+    expect(await markdowns("a page")).toEqual([line]);
+    script = [use(call("create_page", { title: "Short", markdown: `\n ${line.slice(1)} \n` })), say("No.")];
+    expect(await markdowns("a page")).toEqual([]);
+    expect(resultsSent()[0]).toMatchObject({ error: true, content: ONE_LINE });
+  });
+
+  it("edge case: is asked for once in an answer, whether for no text or for one line, and every one of a round", async () => {
+    const both = (text: string) => use(call("create_page", { title: "One", markdown: text }), call("create_page", { title: "Two", markdown: `${text} 2` }));
+    script = [both(NOTE), both(NOTE), say("Proposed.")];
+    expect(await markdowns("two pages")).toEqual([NOTE, `${NOTE} 2`]);
+    script = [use(call("create_page", { title: "One", markdown: "" })), use(call("create_page", { title: "One", markdown: NOTE })), say("Proposed.")];
+    expect(await markdowns("a page")).toEqual([NOTE]);
+  });
+});
+
+/** A call whose input isn't JSON is asked for again, once in an answer (decision 0149). */
+describe("a tool call that couldn't be read", () => {
+  const garbles: (r: StreamRequest) => readonly Step[] = () => [{ text: "I'll rename it. " }, { stop: "garbled", usage: USAGE }];
+
+  it("positive: is asked for again, its words dropped, and the answer goes on", async () => {
+    const pageId = await page(member);
+    script = [garbles, use(call("rename_page", { pageId, title: "New" })), say("Proposed.")];
+    const events = lines(await ask(member, "Rename it", { pageId }));
+    expect(events.map((e) => e.type)).toEqual(["text", "restart", "step", "proposal", "text", "done"]);
+    const told = asked.at(-2)!.turns;
+    expect(told.at(-1)).toEqual(GARBLED_CALL_TURN);
+    expect(told.map((t) => t.role)).toEqual(["user", "assistant", "user"]);
+    expect(await usage()).toHaveLength(3);
+  });
+
+  it("negative: ends the answer the second time, saying nothing was changed, or that a proposal still can be applied", async () => {
+    script = [garbles, garbles, say("never reached")];
+    expect(lines(await ask(member, "Rename it")).at(-1)).toEqual({ type: "error", code: "garbled", message: GARBLED_AGAIN });
+    expect(script).toHaveLength(1);
+    const pageId = await page(member);
+    script = [garbles, use(call("rename_page", { pageId, title: "New" })), garbles];
+    expect(lines(await ask(member, "Rename it", { pageId })).at(-1)).toEqual({ type: "error", code: "garbled", message: GARBLED_AFTER });
+  });
+
+  it("edge case: and a call written as text each have their one try, and the workspace's own service needn't say what it used", async () => {
+    await pool.query("INSERT INTO app.ai_setting (workspace_id, mode, model, endpoint_url, updated_by) VALUES ($1, 'endpoint', 'small', 'https://ai.example.test/v1', $2)", [WS, owner.id]);
+    script = [() => [{ stop: "garbled", usage: null }], writes, say("Done.")];
+    expect(lines(await ask(member, "Rename it")).at(-1)).toEqual({ type: "done", stop: "end" });
+    expect((await usage()).map((u) => u.state)).toEqual(["charged", "settled", "settled"]);
   });
 });

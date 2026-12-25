@@ -1,5 +1,5 @@
 import { may, type Role } from "@workspace/access";
-import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type Turn, WRITTEN_CALL_TURN } from "@workspace/ai";
+import { AiError, bytesOf, CHAT_SYSTEM_PROMPT, chatTurn, costOf, EARLIER_STATES, EARLIER_TOOLS, earlierCall, managedCharge, MAX_EARLIER, MAX_MESSAGE, PromptError, worstCase, type AssistantTurn, type ModelUsage, type EarlierProposal, type NamedPage, type ToolCall, type ToolResult, type Turn, GARBLED_CALL_TURN, WRITTEN_CALL_TURN } from "@workspace/ai";
 import { randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import type pg from "pg";
@@ -59,6 +59,13 @@ export const PRIVATE_OFF = "Nothing was proposed: the person hasn't allowed this
 export const PRIVATE_ONLY = "Nothing was proposed: a Private page was asked for in this answer, and others would see this one. Don't put it anywhere else. Say what wasn't proposed; if the person also wants a page others can see, they can ask for that on its own.";
 /** What the model reads the first time it makes a page with no text, which small models leave out (decision 0142). */
 export const NO_TEXT_YET = "Nothing was proposed yet: this page would have no text. Make the call again with the page's whole text in markdown, written out. If the person asked for an empty page, make the same call again.";
+/** The same for one whose text is a single short line, often only a note of what the page will hold (decision 0149). */
+export const ONE_LINE = "Nothing was proposed yet: this page would have only one short line. Make the call again with the whole page written out, telling its readers about its subject. If the person gave you that line or wants no more, make the same call again.";
+/** A line shorter than this is short. */
+export const SHORT_LINE = 150;
+/** Shown when the model's calls couldn't be read, asked once to make the call again. */
+export const GARBLED_AGAIN = "this model prepared a change that couldn't be read, so nothing was changed. Ask again, perhaps for less at once";
+export const GARBLED_AFTER = "this model prepared a change that couldn't be read, so the rest of the answer couldn't be finished. What it proposed can still be applied";
 /** At most this many tool calls in one answer (question 7's limits: 20 calls, 3 minutes, the answer's spending limit). */
 export const MAX_CALLS = 20;
 export const ANSWER_MS = 180_000;
@@ -119,10 +126,12 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
  * text, and the titles and texts of them all.
  */
 type KeepPrivate = { refused: number | null; onlyAsked: boolean; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
-/** The round in which an answer's new pages without text were asked about. */
-type Asked = { noText: number | null };
+/** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
+type Asked = { noText: number | null; readonly said: string };
 /** A title or text to compare by; one with no words matches nothing. */
 const textKey = (value: unknown): string | null => (typeof value === "string" && value.trim() !== "" ? value.trim().toLowerCase() : null);
+/** Text that is one short line, and not one the person gave. */
+const oneLine = (key: string, said: string): boolean => key.length < SHORT_LINE && !key.includes("\n") && !said.includes(key);
 /** A call's input, as the model meant it; nothing when it isn't an object. */
 const inputOf = (call: ToolCall): Record<string, unknown> => given(call.name, (typeof call.input === "object" && call.input !== null && !Array.isArray(call.input) ? call.input : {}) as Record<string, unknown>);
 
@@ -327,13 +336,13 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       const provider = providerOf(providerDeps, caller.workspaceId, settings);
       if (provider === null) throw new AiRefusal(403, "key-broken", "the workspace's AI key can't be read on this server: an admin must save it again");
-      await answer(request, reply, { caller, settings, provider, turns });
+      await answer(request, reply, { caller, settings, provider, turns, said: body.messages.at(-1)!.text });
     },
   );
 
-  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[] };
+  type Answering = { caller: Caller; settings: AiSettings; provider: NonNullable<ReturnType<typeof providerOf>>; turns: Turn[]; /** The person's message, as they wrote it. */ said: string };
 
-  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns }: Answering): Promise<void> {
+  async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said }: Answering): Promise<void> {
     const controller = new AbortController();
     const timeout = AbortSignal.timeout(deps.answerMs ?? ANSWER_MS);
     const signal = AbortSignal.any([controller.signal, timeout]);
@@ -354,12 +363,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const cited = new Set<string>();
     const renames: Renames = { round: 0, of: new Map() };
     const keep: KeepPrivate = { refused: null, onlyAsked: false, titles: new Set(), texts: new Set() };
-    const asked: Asked = { noText: null };
+    const asked: Asked = { noText: null, said: said.toLowerCase() };
     let calls = 0;
     let spent = 0;
     let warned = false;
     // Whether the model was told, in this answer, that it wrote a call as text.
     let told = false;
+    /** Whether it was told, in this answer, that its call couldn't be read. */
+    let garbled = false;
     // What the model wrote in earlier rounds, thinking included: thinking goes back to it with only a signature, but is
     // billed as the input it was, so the reservation counts it (one token as at least one byte).
     let thought = 0;
@@ -429,6 +440,14 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         } finally {
           if (!settled) await chargeReserved(pool, id, now(), usage).catch(() => {});
           await noticeFor(pool, config, caller.workspaceId, current, now()).catch((error) => request.log.warn(`AI notices: ${String(error)}`));
+        }
+        if (stop === "garbled") {
+          // Its words go too: it says them again with the call.
+          line({ type: "restart" });
+          if (garbled) return line({ type: "error", code: "garbled", message: proposed ? GARBLED_AFTER : GARBLED_AGAIN });
+          garbled = true;
+          turns = [...turns, { role: "assistant", text: "(A tool call that couldn't be read, left out.)" }, GARBLED_CALL_TURN];
+          continue;
         }
         if (stop === "written") {
           // Its words go, the call among them; it is told once to use the tools, and then the answer ends (decision 0132).
@@ -578,7 +597,8 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     }
     const made = tool === "create_page" ? (proposal.preview as PagePreview) : null;
     // Every one in the first round that has any; made again in a later round, an empty page is what was wanted.
-    if (made !== null && textKey(input["markdown"]) === null && (asked.noText ?? round) === round) {
+    const text = textKey(input["markdown"]);
+    if (made !== null && text === null && (asked.noText ?? round) === round) {
       asked.noText = round;
       if (made.private) {
         // It may come back without its parent, or without saying Private: not where others see it.
@@ -596,6 +616,12 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     }
     const refusedBefore = made !== null && keep.refused !== null && keep.refused < round;
     if (refusedBefore || texts.some((text) => keep.texts.has(text)) || (made !== null && keep.titles.has(textKey(input["title"])))) throw new ToolError("invalid", PRIVATE_ONLY);
+    // After the check above, so what belongs in Private is refused rather than asked for in full. A Private page is
+    // offered as it is: asked about, it might come back where others see it.
+    if (made !== null && text !== null && oneLine(text, asked.said) && (asked.noText ?? round) === round) {
+      asked.noText = round;
+      throw new ToolError("invalid", ONE_LINE);
+    }
     return proposal;
   }
 

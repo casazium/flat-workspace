@@ -51,6 +51,15 @@ export function messagesOf(turn: Turn): OpenAI.Chat.Completions.ChatCompletionMe
   ];
 }
 
+const isJson = (text: string): boolean => {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
 /** Where a call written as text may begin: a brace, a code fence or a call's marker. */
 const MAY_CALL = /\{|```|<\|?tool_call|\[TOOL_CALLS\]|<function=|<\|python_tag/i;
 
@@ -106,6 +115,13 @@ export function looksLikeCall(text: string, names: readonly string[]): boolean {
   for (const m of text.matchAll(/(?:<\|?tool_call\|?>|\[TOOL_CALLS\]|<function=|<\|python_tag\|>)\s{0,20}([\w-]{1,100})/gi)) if (offered.has(m[1]!)) return true;
   return holdsCall(text, offered);
 }
+
+/**
+ * What Ollama ends a stream with when a model's call isn't JSON, the call's input after it. Told by its words, there
+ * being no code for it: the connection is fine, and the model can be asked for the call again (decision 0149).
+ */
+const GARBLED = /^error parsing tool call\b/i;
+const garbled = (error: unknown): boolean => error instanceof APIError && GARBLED.test(error.message.replace(/^\d{3} /, ""));
 
 type Partial = { id: string; name: string; arguments: string };
 
@@ -200,6 +216,7 @@ export function openAiProvider(options: OpenAiOptions): Provider {
           if (choice.finish_reason) finish = choice.finish_reason;
         }
       } catch (error) {
+        if (tools.length > 0 && !request.signal.aborted && garbled(error)) return yield { type: "done", stop: "garbled", usage: usage === null ? null : [usage] };
         yield* rest();
         throw fail(error, request.signal);
       }
@@ -224,18 +241,14 @@ export function openAiProvider(options: OpenAiOptions): Provider {
       const written = tools.length > 0 && looksLikeCall(text, tools.map((t) => t.name));
       if (written && partial.length === 0 && stop !== "refusal") return yield { type: "done", stop: "written", usage: usage === null ? null : [usage] };
       if (written) text = text.slice(0, shown);
+      const finished = stop === "end" || stop === "tools";
+      if (finished && partial.some((p) => p !== undefined && p.arguments.trim() !== "" && !isJson(p.arguments))) return yield { type: "done", stop: "garbled", usage: usage === null ? null : [usage] };
       yield* rest();
       // A turn cut off at the reply limit, or declined, may hold a call cut short: none is run.
-      const finished = stop === "end" || stop === "tools";
       // Array.from, so a call missing from the middle (index 2 without 1) is seen, not skipped as a hole.
       const calls: ToolCall[] = Array.from(finished ? partial : [], (p, i) => {
         if (p === undefined || p.name === "") throw new AiError("invalid", `${name} answered with a tool call without a name`);
-        let input: unknown;
-        try {
-          input = p.arguments.trim() === "" ? {} : JSON.parse(p.arguments);
-        } catch {
-          throw new AiError("invalid", `${name} answered with a tool call whose input isn't JSON`);
-        }
+        const input: unknown = p.arguments.trim() === "" ? {} : JSON.parse(p.arguments);
         return { id: p.id === "" ? `call_${i}` : p.id, name: p.name, input };
       });
       // Some servers end a turn of calls with "stop": the calls decide.

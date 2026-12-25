@@ -62,10 +62,10 @@ export type ModelUsage = { readonly model: string; readonly input: number; reado
 
 /**
  * Why the reply ended: it was finished, it reached the reply limit, every model that ran declined it, the model
- * called tools and waits for what they came to, or it wrote a call of a tool out as text, which is never run
- * (decision 0132).
+ * called tools and waits for what they came to, it wrote a call of a tool out as text, which is never run
+ * (decision 0132), or it called a tool with an input that isn't JSON (decision 0149).
  */
-export type StopReason = "end" | "limit" | "refusal" | "tools" | "written";
+export type StopReason = "end" | "limit" | "refusal" | "tools" | "written" | "garbled";
 
 export type StreamEvent =
   | { readonly type: "text"; readonly text: string }
