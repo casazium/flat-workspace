@@ -1067,8 +1067,9 @@ describe("positive: titles for ids in answers", () => {
     const at = (proposal: ChatProposal, made: string | null = null) => ({ proposal, made, state: "open" as const, key: "k", problem: null, other: null });
     const page: ChatProposal = { id: "a", tool: "create_page", input: {}, preview: { parent: { id: "p_up", title: "Up" }, private: false, title: "New", markdown: "" } };
     const row: ChatProposal = { id: "b", tool: "update_row", input: {}, preview: { database: { id: "p_db", title: "Tasks" }, row: { id: "p_row", title: "Ship" }, title: null, cells: [] } };
-    const entry = { role: "assistant" as const, text: "", step: null, cites: [], proposals: [at(page, "p_new"), at({ ...page, preview: { ...page.preview, parent: null } as ChatProposal["preview"] }), at(row), at(EDIT)], problem: null, done: true };
-    expect([...titlesIn([{ role: "user", text: "q" }, entry])]).toEqual([["p_up", "Up"], ["p_new", "New"], ["p_db", "Tasks"], ["p_row", "Ship"], ["p_1", "Plan"]]);
+    const table: ChatProposal = { id: "c", tool: "create_database", input: {}, preview: { parent: null, private: false, title: "People", table: { titleColumn: "Name", columns: [], rows: [], count: 0 } } };
+    const entry = { role: "assistant" as const, text: "", step: null, cites: [], proposals: [at(page, "p_new"), at({ ...page, preview: { ...page.preview, parent: null } as ChatProposal["preview"] }), at(row), at(EDIT), at(table, "p_made")], problem: null, done: true };
+    expect([...titlesIn([{ role: "user", text: "q" }, entry])]).toEqual([["p_up", "Up"], ["p_new", "New"], ["p_db", "Tasks"], ["p_row", "Ship"], ["p_1", "Plan"], ["p_made", "People"]]);
   });
 });
 
@@ -1262,11 +1263,21 @@ describe("a new database", () => {
     fireEvent.click(people().getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(people().getByText(/Applied/)).toBeTruthy());
     expect(t.applied).toMatchObject([{ tool: "create_database", input: PEOPLE.input }]);
+    fireEvent.click(people().getByRole("link", { name: "Open it" }));
+    expect(t.calls).toEqual(["open p_made"]);
     t.send("add Bo to it");
     expect(t.asked[1]!.messages[1]).toMatchObject({ proposals: [{ tool: "create_database", state: "applied", made: "p_made" }] });
   });
 
-  it("positive: can go at the top instead, as Private as it was, and be switched back", () => {
+  it("positive: can be put at the top from its card, and back", async () => {
+    await asked("a table of people");
+    fireEvent.click(people().getByRole("button", { name: "Put it at the top of the workspace instead" }));
+    const top = within(screen.getByRole("region", { name: "Proposed: New database “People” at the top of the workspace" }));
+    fireEvent.click(top.getByRole("button", { name: "Put it in “Plan” instead" }));
+    expect(people().getByRole("button", { name: "Apply" })).toBeTruthy();
+  });
+
+  it("positive: goes to the top as Private as it was", () => {
     const top = atTop(PEOPLE)!;
     expect(top.input).toEqual({ ...PEOPLE.input, parentId: null, private: false, from: "p_open" });
     expect(proposalTitle(top)).toBe("New database “People” at the top of the workspace");
@@ -1278,7 +1289,8 @@ describe("a new database", () => {
 
   it("negative: says the count is off, before and after Apply, and only where it is", async () => {
     await asked("a table of people. make 100 rows.");
-    expect(people().getByText("You asked for 100 rows. This has 1.")).toBeTruthy();
+    const said = people().getByText("You asked for 100 rows. This has 1.");
+    expect(people().getByRole("button", { name: "Apply" }).getAttribute("aria-describedby")).toBe(said.id);
     fireEvent.click(people().getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(people().getByText(/Applied/)).toBeTruthy());
     expect(people().getByText("You asked for 100 rows. This has 1.")).toBeTruthy();
@@ -1291,9 +1303,9 @@ describe("a new database", () => {
     const t = await asked("a table of people. make 100 rows.");
     t.setApply(() => Promise.reject(new ApiError(409, "changed", "the table would be read differently now")));
     fireEvent.click(people().getByRole("button", { name: "Apply" }));
-    await waitFor(() => expect(people().getByText(/This table would now be made differently than it's shown, so nothing was made\./)).toBeTruthy());
+    await waitFor(() => expect(people().getByText(/This table would now be made differently than it's shown, so nothing was made\. Asking again may bring different rows\./)).toBeTruthy());
     fireEvent.click(people().getByRole("button", { name: "Ask again" }));
-    expect(t.asked[1]!.messages.at(-1)!.text).toBe("The database on that card couldn't be made as it was shown. Propose the same database again.");
+    expect(t.asked[1]!.messages.at(-1)!.text).toBe("The database on that card couldn't be made as it was shown. Propose it again, with the same columns and as many rows.");
   });
 
   it("edge case: the length limit says what to ask for less of", async () => {
@@ -1302,7 +1314,12 @@ describe("a new database", () => {
     t.line({ type: "text", text: "Here" });
     t.line({ type: "done", stop: "limit" });
     await t.end();
-    expect(screen.getByText(/The answer reached its length limit\. Ask for less at once: for a table, fewer rows or columns\./)).toBeTruthy();
+    expect(screen.getByText("The answer reached its length limit. Ask for fewer rows or columns.")).toBeTruthy();
+    t.send("write an essay");
+    t.line({ type: "text", text: "Here" });
+    t.line({ type: "done", stop: "limit" });
+    await t.end();
+    expect(screen.getByText("The answer reached its length limit.")).toBeTruthy();
   });
 });
 

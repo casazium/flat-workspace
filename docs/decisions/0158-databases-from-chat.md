@@ -19,7 +19,7 @@ Chat could make pages and rows, but not a database. Asked for one, it wrote a ta
 
 **A slip is mended only where its meaning is plain** (a code fence, blank lines at either end, spaces around quoted values). Anything else goes back to the model with the row it is in. No row or value is ever dropped or cut to make a table fit.
 
-**The card says when the number of rows isn't what was asked for.** It looks for one number followed by "rows" in the person's message, and ignores limits such as "at most 100 rows".
+**The card says when the number of rows isn't what was asked for.** It looks for one number plainly asked for ("make 100 rows"), and says nothing of ranges, limits or rows the person has already: a wrong warning is worse than none.
 
 **A table meant for Private is offered nowhere else.** Refused for a slip, it could come back as text on a shared page or as rows, which nothing would recognise. So from then until the table is offered in Private, that answer proposes nothing others would see. This adds to the rules for Private pages in [decision 0140](0140-fields-left-out.md).
 
@@ -38,6 +38,10 @@ Chat could make pages and rows, but not a database. Asked for one, it wrote a ta
 - **An empty database, then rows one card at a time.** A hundred cards to press.
 - **Making up rows on the server.** They would look like the person's data and be ours.
 - **Changing a database's columns from chat.** A separate step, with its own risks to what is already there.
+
+## Going back a release
+
+A server from before this one doesn't know `create_database`. A tab that had such a card would get its next question refused until **New chat** is pressed.
 
 ## Cost
 

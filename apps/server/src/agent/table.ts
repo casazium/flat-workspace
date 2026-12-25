@@ -1,5 +1,5 @@
 import { inferColumn, propertyFor, ReaderLimit, sanitizeName, scanCsv, withSuffix } from "@workspace/import";
-import type { Property } from "@workspace/schema";
+import { MAX_PROPERTY_NAME_UNITS, type Property } from "@workspace/schema";
 import { cellProblem, MAX_TEXT } from "@workspace/schema/cells";
 
 /**
@@ -47,12 +47,15 @@ export function propertyOf(id: string, column: TableColumn, optionId: (name: str
   return propertyFor(id, column.name, { type: column.type, format: column.format ?? "plain", confidence: "certain", candidates: [], options: [...(column.options ?? [])], convert: (c) => c }, optionId);
 }
 
-/** The text without a code fence around all of it, and without blank lines before and after it. */
+/** The text without a code fence around it, and without blank lines before and after it. */
 function bare(csv: string): string {
   const trimmed = csv.replace(/^\uFEFF/, "").trim();
-  const inside = /^```[^\n`]*\n([\s\S]*)\n[ \t]*```$/.exec(trimmed)?.[1];
-  // Spaces at either end belong to the first and last cells, which are trimmed anyway.
-  return (inside ?? trimmed).trim();
+  const opening = /^```[^\n`]*\n/.exec(trimmed)?.[0];
+  if (opening === undefined) return trimmed;
+  const inside = trimmed.slice(opening.length);
+  // Its end may be missing. Spaces at either end belong to the first and last cells, which are trimmed anyway.
+  const last = inside.lastIndexOf("\n") + 1;
+  return (inside.slice(last).trim() === "```" ? inside.slice(0, last) : inside).trim();
 }
 
 /**
@@ -136,11 +139,16 @@ function namesOf(header: readonly string[]): string[] {
   });
 }
 
+/** The type finder's doubt that these numbers are really versions or codes, by the column's name. */
+const CODES = /^values under this name look like/;
+
 const NOBODY: ReadonlySet<string> = new Set();
 
 /** A column's type and its values, each one that storage takes. */
-function columnOf(name: string, cells: readonly string[]): { column: TableColumn; values: Array<string | number | boolean | null> } {
+function columnOf(name: string, cells: readonly string[]): { column: TableColumn; values: Array<string | number | boolean | null>; /** Text only because its numbers are codes, which don't name the rows. */ codes?: boolean } {
   const found = inferColumn(name, cells);
+  // An import asks about these. Here nobody is asked, and as numbers version 1.10 would be 1.1, and a code 90210 "90,210".
+  if (found.type === "number" && CODES.test(found.note ?? "")) return { column: { name, type: "text" }, values: cells.map((c) => (c === "" ? null : c)), codes: true };
   const type = found.type as TableColumn["type"];
   const options = type === "select" ? found.options! : null;
   const column: TableColumn = { name, type, ...(type === "number" ? { format: found.format as "plain" | "percent" } : {}), ...(options === null ? {} : { options }) };
@@ -162,10 +170,11 @@ function columnOf(name: string, cells: readonly string[]): { column: TableColumn
  * The column that names the rows. The model is told to put it first, so words there are the names, though they repeat
  * enough to look like a select; unless its heading says it is a stage. Otherwise the first column of text, or the first.
  */
-function titleAt(columns: readonly TableColumn[]): number {
-  const first = columns[0]!;
-  if (first.type === "text" || (first.type === "select" && !STAGES.test(first.name))) return 0;
-  return Math.max(0, columns.findIndex((c) => c.type === "text"));
+function titleAt(read: ReadonlyArray<{ column: TableColumn; codes?: boolean }>): number {
+  const first = read[0]!.column;
+  if (read[0]!.codes !== true && first.type === "text") return 0;
+  if (first.type === "select" && !STAGES.test(first.name)) return 0;
+  return Math.max(0, read.findIndex((r) => r.codes !== true && r.column.type === "text"));
 }
 
 /** Reads the whole table, or throws a TableProblem. */
@@ -174,6 +183,8 @@ export function readTable(csv: unknown): Table {
   if (csv.length > MAX_CSV) throw new TableProblem(`the table is too long: at most ${MAX_CSV} characters`);
   if (!csv.isWellFormed() || csv.includes("\0")) throw new TableProblem("the table has characters that can't be kept");
   const [header, ...body] = scan(csv);
+  const long = header!.find((name) => name.trim().length > MAX_PROPERTY_NAME_UNITS);
+  if (long !== undefined) throw new TableProblem(`a column's name has ${long.trim().length} characters: at most ${MAX_PROPERTY_NAME_UNITS}`);
   const names = namesOf(header!);
   const cells = body.map((row) => row.map((c) => c.trim()));
   cells.forEach((row, r) =>
@@ -182,7 +193,7 @@ export function readTable(csv: unknown): Table {
     }),
   );
   const read = names.map((name, i) => columnOf(name, cells.map((row) => row[i]!)));
-  const at = titleAt(read.map((r) => r.column));
+  const at = titleAt(read);
   const titles = cells.map((row, r) => {
     // A title is one line.
     const title = row[at]!.replace(/[\u0000-\u001f\u007f]+/g, " ").trim();

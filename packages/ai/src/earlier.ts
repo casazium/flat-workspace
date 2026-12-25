@@ -33,6 +33,12 @@ const RESULT: Record<EarlierState, string> = {
   failed: "Shown to the person as a card. Applying it failed, and it may or may not have been made: read the page to see.",
 };
 
+/** The same for a database, which has no page to have changed. */
+const TABLE_RESULT: Partial<Record<EarlierState, string>> = {
+  changed: "Shown to the person as a card. It couldn't be made as the card showed it: nothing was made.",
+  failed: "Shown to the person as a card. Applying it failed, and it may or may not have been made: list the pages to see.",
+};
+
 /** Added to what became of a proposal that isn't given back whole, so its shortened text isn't taken for all of it. */
 const CUT = " (Its input is shortened here: the card had all of it. Don't copy it from here.)";
 /** Names a JSON parser guarding against prototype pollution refuses: one in a model's input would stop the whole request. */
@@ -71,7 +77,7 @@ export function earlierCall({ tool, input, state, made: madeId, cut = false }: E
   const whole = shortInput(input);
   if (whole === null) return null;
   const short = whole.input;
-  const made = (name: string, from: Record<string, unknown>) => ({ call: { id, name, input: from }, result: `${RESULT[state]}${state === "applied" && madeId !== undefined && (tool === "create_page" || tool === "create_database" || tool === "create_row") ? ` Its id: ${madeId}.` : ""}${cut || whole.cut ? CUT : ""}` });
+  const made = (name: string, from: Record<string, unknown>) => ({ call: { id, name, input: from }, result: `${(tool === "create_database" ? TABLE_RESULT[state] : undefined) ?? RESULT[state]}${state === "applied" && madeId !== undefined && (tool === "create_page" || tool === "create_database" || tool === "create_row") ? ` Its id: ${madeId}.` : ""}${cut || whole.cut ? CUT : ""}` });
   if (tool === "rename_page") return made(tool, { pageId: short["pageId"], title: short["title"] });
   if (tool === "create_page" || tool === "create_database") {
     // Where the person moved it from, and the hash of a table, are the card's to know: the tool takes no such field.

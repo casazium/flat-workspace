@@ -255,11 +255,22 @@ test.describe("a new database", () => {
     await expect(card(owner.page)).toContainText("You asked for 10 rows. This has 6.");
     await expect(card(owner.page).getByRole("rowheader")).toHaveText(["Ada", "Bo", "Cy", "Di", "Ed"]);
     // A wide table scrolls within its card; the panel doesn't.
-    expect(await chat(owner.page).evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+    const over = (el: Element) => el.scrollWidth - el.clientWidth;
+    const rows = card(owner.page).locator(".new-table-scroll");
+    await rows.locator("td").first().evaluate((el) => (el.style.minWidth = "900px"));
+    await rows.locator("td").first().evaluate((el) => (el.style.maxWidth = "none"));
+    expect(await rows.evaluate(over)).toBeGreaterThan(100);
+    expect(await chat(owner.page).locator(".chat-log").evaluate(over)).toBeLessThanOrEqual(1);
+    // With the keyboard, too.
+    await rows.focus();
+    await owner.page.keyboard.press("ArrowRight");
+    await expect.poll(() => rows.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
     expect(await pages(workspaceId)).toBe(before);
     await card(owner.page).getByRole("button", { name: "Apply" }).click();
     await expect(card(owner.page)).toContainText("Applied.", { timeout: 30_000 });
     expect(await pages(workspaceId)).toBe(before + 7);
+    await card(owner.page).getByRole("link", { name: "Open it" }).click();
+    await expect(owner.page.getByText("Flo")).toBeVisible({ timeout: 30_000 });
     await (await openSidebar(mel.page)).getByRole("link", { name: "People from the stand-in" }).click({ timeout: 30_000 });
     await expect(mel.page.getByText("Flo")).toBeVisible({ timeout: 30_000 });
     await expect(mel.page.getByText("Bergen, Vest")).toBeVisible();

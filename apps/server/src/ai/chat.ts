@@ -23,7 +23,6 @@ import {
   reachPage,
   renamePage,
   search,
-  TableRefusal,
   ToolError,
   updateRow,
   type Caller,
@@ -66,7 +65,7 @@ export const PRIVATE_ONLY = "Nothing was proposed: a Private page was asked for 
 /** The same for a database. */
 export const PRIVATE_OFF_TABLE = "Nothing was proposed: the person hasn't allowed this AI to use their Private pages, so it can't make a database there. Don't make it anywhere else, or put its rows on a page. Tell them so, and that the button shown below allows it.";
 /** What the model reads when a table meant for Private was refused, and it then proposes something others would see. */
-export const PRIVATE_TABLE_ONLY = "Nothing was proposed: a Private database was asked for in this answer and hasn't been proposed yet, and others would see this. Make that database first, with create_database, in the same place as before. Don't put its rows anywhere else.";
+export const PRIVATE_TABLE_ONLY = "Nothing was proposed: a Private database was asked for in this answer and hasn't been proposed yet, and others would see this. Make that database first, with create_database, private true and no parentId. Don't put its rows anywhere else.";
 /** What the model reads the first time a table comes to a single column, which is often a table whose commas were lost. */
 export const ONE_COLUMN = "Nothing was proposed yet: this table has only one column. If it should have more, make the call again with the whole table, with commas between the values on every line. If one column is what the person wants, make the same call again.";
 /** What the model reads the first time it makes a page with no text, which small models leave out (decision 0142). */
@@ -137,7 +136,8 @@ type Renames = { round: number; readonly of: Map<string, Renamed> };
  * What calls in this answer asked to keep Private: the round one was first refused in, whether it was only asked for its
  * text, and the titles and texts of them all.
  */
-type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** The round a table meant for Private was first refused or sent back in; null once it is offered there. */ table: number | null; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
+type Held = { /** The first round it was refused in: later ones wait for it. */ readonly round: number; readonly title: string | null; readonly heading: string | null; /** From a call too broken to tell what it was: a Private page may be what comes back, too. */ readonly unknown: boolean };
+type KeepPrivate = { refused: number | null; onlyAsked: boolean; /** Tables meant for Private that were refused or sent back, until each is offered there. */ tables: Held[]; /** This round's calls that ask for Private, or for a place under the person's own Private pages. */ meant: ReadonlySet<ToolCall>; readonly titles: Set<string | null>; readonly texts: Set<string | null> };
 /** The round in which an answer's new pages without text, or with a line of it, were asked about; and the person's message. */
 type Asked = { noText: number | null; /** The same for tables of one column. */ oneColumn: number | null; readonly said: string };
 /** A title or text to compare by; one with no words matches nothing. */
@@ -163,6 +163,13 @@ const inputOf = (call: ToolCall): Record<string, unknown> => given(call.name, (t
 
 /** A call's text to compare, as it was meant and as it was written: the same text may come with its page's title above it, or without (decision 0146). */
 const textsOf = (call: ToolCall): string[] => [inputOf(call), call.input as Record<string, unknown> | null].flatMap((input) => [textKey(input?.["markdown"]), textKey(input?.["csv"])]).filter((text) => text !== null);
+/** A table's first line, to know it by when it comes back under another title or mended. */
+const headingOf = (csv: unknown): string | null => (typeof csv === "string" ? textKey(csv.replace(/^\s*```[^\n`]*\n/, "").trimStart().split(/[\r\n]/, 1)[0]) : null);
+/** Takes a table that is now offered in Private off the list: the one of its title or first line, and any that can't be told apart. */
+const withoutOffered = (tables: readonly Held[], title: string | null, heading: string | null, round: number): Held[] =>
+  tables.filter((t) => !((t.title !== null && t.title === title) || (t.heading !== null && t.heading === heading) || (t.title === null && t.heading === null && t.round < round)));
+/** Whether a call that couldn't be read was for a database, or, when nothing says, may have been. */
+const garbledTable = (raw: string): "table" | "unknown" | null => (/create_database|\bcsv\\*["']?\s*[:=]/i.test(raw) ? "table" : raw.includes("{") && !/create_page|markdown/i.test(raw) ? "unknown" : null);
 /** The tools that make a page of some kind, which may be asked for in Private. */
 const MAKES: ReadonlySet<string> = new Set(["create_page", "create_database"]);
 /** What a tab says it can show, in a header on its request: the kinds of card added since chat began. */
@@ -375,6 +382,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
 
   async function answer(request: FastifyRequest, reply: FastifyReply, { caller, settings, provider, turns, said, databases }: Answering): Promise<void> {
     const system = databases ? CHAT_SYSTEM_PROMPT : OLDER_CHAT_SYSTEM_PROMPT;
+    const tooSlow: ChatEvent = { type: "error", code: "time", message: `the answer took longer than three minutes: ask again, perhaps for ${/\b(?:tables?|databases?|rows?|columns?)\b/i.test(said) ? "fewer rows or columns" : "less at once"}` };
     const offered = databases ? CHAT_TOOLS : OLDER_CHAT_TOOLS;
     const controller = new AbortController();
     const timeout = AbortSignal.timeout(deps.answerMs ?? ANSWER_MS);
@@ -395,7 +403,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     const managed = settings.mode === "managed";
     const cited = new Set<string>();
     const renames: Renames = { round: 0, of: new Map() };
-    const keep: KeepPrivate = { refused: null, onlyAsked: false, table: null, titles: new Set(), texts: new Set() };
+    const keep: KeepPrivate = { refused: null, onlyAsked: false, tables: [], meant: new Set(), titles: new Set(), texts: new Set() };
     const asked: Asked = { noText: null, oneColumn: null, said: said.toLowerCase() };
     let calls = 0;
     let spent = 0;
@@ -409,7 +417,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     let thought = 0;
     try {
       for (;;) {
-        if (timeout.aborted) return line({ type: "error", code: "time", message: "the answer took longer than three minutes: ask again, perhaps for less at once (for a table, fewer rows or columns)" });
+        if (timeout.aborted) return line(tooSlow);
         if (controller.signal.aborted) return;
         if (spent >= config.answerMicros) return line({ type: "error", code: "answer-cap", message: "this answer reached its spending limit: ask again, perhaps for less at once" });
         // Every round acts as the person now: AI turned off, the settings changed or the person removed stops it.
@@ -470,7 +478,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           }
           if (failure.code === "key" && managed) request.log.error("managed AI: the provider refused AI_ANTHROPIC_KEY");
           else if (failure.code !== "cancelled") request.log.warn(`AI chat failed: ${failure.code}`);
-          if (failure.code === "cancelled" && timeout.aborted && !controller.signal.aborted) return line({ type: "error", code: "time", message: "the answer took longer than three minutes: ask again, perhaps for less at once (for a table, fewer rows or columns)" });
+          if (failure.code === "cancelled" && timeout.aborted && !controller.signal.aborted) return line(tooSlow);
           return line({ type: "error", code: failure.code, message: messageFor(failure, managed), ...(failure.retryAfterS === null ? {} : { retryAfterS: failure.retryAfterS }) });
         } finally {
           if (!settled) await chargeReserved(pool, id, now(), usage).catch(() => {});
@@ -485,8 +493,9 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           // others see it.
           if (await mayBePrivate(pool, caller, raw_)) {
             // A table may come back as text on an open page, or as rows, which nothing else would tell.
-            if (/["']csv\\*["']\s*:/i.test(raw_)) keep.table ??= renames.round;
-            else {
+            const kind = garbledTable(raw_);
+            if (kind !== null) keep.tables.push({ round: renames.round, title: null, heading: null, unknown: kind === "unknown" });
+            if (kind !== "table") {
               if (keep.refused === null) keep.onlyAsked = true;
               keep.refused ??= renames.round;
             }
@@ -510,11 +519,16 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
         const results: ToolResult[] = [];
         renames.round++;
         // Before any runs: the page others would see may be the first of the two.
-        for (const call of called.calls) {
-          const asked = MAKES.has(call.name) ? inputOf(call) : {};
-          if (asked["private"] !== true) continue;
-          // The page whose text was asked for is back, so another beside it isn't that page put elsewhere.
-          if (keep.onlyAsked && call.name === "create_page") keep.refused = null;
+        const meant = new Set<ToolCall>();
+        for (const call of called.calls) if (MAKES.has(call.name) && (await meansPrivate(caller, inputOf(call)))) meant.add(call);
+        keep.meant = meant;
+        for (const call of meant) {
+          const asked = inputOf(call);
+          // The page whose text was asked for is back, so another beside it isn't that page put elsewhere. The same goes
+          // for a call that couldn't be read, whichever of the two it was.
+          const unread = keep.tables.some((t) => t.unknown);
+          if (keep.onlyAsked && asked["private"] === true && (call.name === "create_page" || unread)) keep.refused = null;
+          if (unread && asked["private"] === true) keep.tables = keep.tables.filter((t) => !t.unknown);
           const title = textKey(asked["title"]);
           if (title !== null) keep.titles.add(title);
           for (const text of textsOf(call)) keep.texts.add(text);
@@ -580,18 +594,19 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           break;
         }
         case "rename_page":
+          if (waiting(keep, renames.round) && (await reachPage(pool, caller, input["pageId"], "view")).scope !== "private") throw tableFirst(caller);
           value = await proposeTitle(caller, input, line, renames);
           break;
         default: {
           if (!WRITE_NAMES.has(call.name) || !offered.some((t) => t.name === call.name)) return { callId: call.id, content: `There is no tool called ${JSON.stringify(call.name).slice(0, 100)}.`, error: true };
           const [round, texts] = [renames.round, textsOf(call)];
           const proposal = await (call.name === "create_database"
-            ? proposeDatabase(caller, input, texts, line, keep, round, asked)
+            ? proposeDatabase(caller, input, keep.meant.has(call), texts, line, keep, round, asked)
             : call.name === "create_row" || call.name === "update_row"
               ? propose(caller, call.name, input)
-              : proposeText(caller, call.name, input, texts, line, keep, round, asked));
+              : proposeText(caller, call.name, input, keep.meant.has(call), texts, line, keep, round, asked));
           // While a table meant for Private hasn't been offered there, its rows may come back in any form.
-          if (keep.table !== null && keep.table < round && (await seenByOthers(caller, proposal))) throw new ToolError("invalid", caller.privateAllowed ? PRIVATE_TABLE_ONLY : PRIVATE_ONLY);
+          if (waiting(keep, round) && (await seenByOthers(caller, proposal))) throw tableFirst(caller);
           line({ type: "proposal", proposal });
           value = { proposed: proposal.id, note: "Shown to the person as a proposal. Nothing has changed yet: they apply it or discard it after your answer. Don't propose it again." };
         }
@@ -631,7 +646,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
    * sees it, and still call it private. So, until a Private page is proposed, a later round may propose no page others
    * see, and none of what a call asked to keep Private is proposed for them, in the same round either.
    */
-  async function proposeText(caller: Caller, tool: string, input: Record<string, unknown>, texts: readonly string[], line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked): Promise<Proposal> {
+  async function proposeText(caller: Caller, tool: string, input: Record<string, unknown>, meant: boolean, texts: readonly string[], line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked): Promise<Proposal> {
     const wanted = tool === "create_page" && input["private"] === true;
     let proposal: Proposal;
     try {
@@ -641,7 +656,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       proposal = await propose(caller, tool, input);
     } catch (error) {
-      if (wanted && error instanceof ToolError) {
+      if (meant && error instanceof ToolError) {
         keep.refused ??= round;
         keep.onlyAsked = false;
       }
@@ -678,6 +693,22 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
     return proposal;
   }
 
+  /**
+   * Whether a call for a new page or database is meant for Private: it says so, in any words but a no, or names one of
+   * the person's own Private pages to go under. A model may be refused for something else, and leave that out next time.
+   */
+  async function meansPrivate(caller: Caller, input: Record<string, unknown>): Promise<boolean> {
+    const said = input["private"];
+    if (said !== undefined && said !== null && said !== false && !(typeof said === "string" && /^(?:none|null|0)?$/i.test(said.trim())) && said !== 0) return true;
+    if (typeof input["parentId"] !== "string") return false;
+    const { rowCount } = await pool.query("SELECT 1 FROM app.page WHERE id = $1 AND workspace_id = $2 AND scope = 'private' AND owner_id = $3", [input["parentId"].replaceAll("\0", ""), caller.workspaceId, caller.userId]);
+    return (rowCount ?? 0) > 0;
+  }
+
+  /** Whether a table meant for Private was refused in an earlier round, and hasn't been offered there since. */
+  const waiting = (keep: KeepPrivate, round: number) => keep.tables.some((t) => t.round < round);
+  const tableFirst = (caller: Caller) => new ToolError("invalid", caller.privateAllowed ? PRIVATE_TABLE_ONLY : PRIVATE_ONLY);
+
   /** Whether others would see what a proposal makes or changes. A row is seen by those who see its database. */
   async function seenByOthers(caller: Caller, { preview }: Proposal): Promise<boolean> {
     const p = preview as PagePreview | DatabasePreview | EditPreview | RowPreview;
@@ -690,12 +721,11 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
    * slip in its CSV, and may come back as text or rows that nothing would know for the same: so from its refusal until
    * it is offered in Private, later rounds propose nothing others see (`run`).
    */
-  async function proposeDatabase(caller: Caller, input: Record<string, unknown>, texts: readonly string[], line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked): Promise<Proposal> {
-    const title = textKey(input["title"]);
+  async function proposeDatabase(caller: Caller, input: Record<string, unknown>, meant: boolean, texts: readonly string[], line: (event: ChatEvent) => void, keep: KeepPrivate, round: number, asked: Asked): Promise<Proposal> {
+    const [title, heading] = [textKey(input["title"]), headingOf(input["csv"])];
     const held = () => {
-      keep.table ??= round;
-      if (title !== null) keep.titles.add(title);
-      for (const text of texts) keep.texts.add(text);
+      // Refused again, it still waits from the first time.
+      if (!keep.tables.some((t) => t.title === title && t.heading === heading)) keep.tables.push({ round, title, heading, unknown: false });
     };
     const wanted = input["private"] === true;
     const applied = { parentId: input["parentId"] ?? null, title: input["title"], csv: input["csv"], ...(input["private"] === undefined ? {} : { private: input["private"] }) };
@@ -707,7 +737,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       }
       made = await previewDatabase(tools, caller, applied);
     } catch (error) {
-      if ((wanted && error instanceof ToolError) || (error instanceof TableRefusal && error.private)) held();
+      if (meant && error instanceof ToolError) held();
       throw error;
     }
     const { preview, hash } = made;
@@ -718,7 +748,7 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
       if (preview.private) held();
       throw new ToolError("invalid", ONE_COLUMN);
     }
-    if (preview.private) keep.table = null;
+    if (preview.private) keep.tables = withoutOffered(keep.tables, title, heading, round);
     // As shown: Apply refuses it if the page it goes under is no longer Private by then.
     return { id: `pr_${randomUUID()}`, tool: "create_database", input: { ...applied, ...(preview.private ? { private: true } : {}), hash }, preview };
   }

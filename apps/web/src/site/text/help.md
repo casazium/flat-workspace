@@ -27,14 +27,14 @@ From your invite to your first week. If something here doesn't match what you se
 ## Work on pages
 
 - Type **/** on an empty line to add a heading, list, table, image or file.
-- **For a database,** with a table, board or other views of its rows, open the menu beside **Pages** and choose **New database**.
+- **For a database,** with a table, board or other views of its rows, open the menu beside **Pages** and choose **New database**. Or ask Chat for one, with its rows.
 - **A file or image you take out** can be put back from the page's history while a version there still shows it. It's deleted once no page has shown it for 30 days and page history no longer does.
 - **It works offline.** Pages you've opened stay on your device, and what you change is sent when you're back online.
 - **Private** pages are yours alone until you move them out.
 
 ## Ask AI
 
-- **Chat** answers questions about your pages and proposes changes to them. Nothing changes until you press **Apply**.
+- **Chat** answers questions about your pages and proposes changes to them. It can also make pages and databases: "make a table of 20 sample customers with name, city and plan" shows you the columns and the first rows. Nothing changes until you press **Apply**.
 - Owners and admins turn AI on, and choose which one to use, in **Settings** under **AI**. It can be ours, at cost plus 10%, your own account, or a model on a server of yours.
 - AI makes mistakes. Read what it proposes before you apply it.
 

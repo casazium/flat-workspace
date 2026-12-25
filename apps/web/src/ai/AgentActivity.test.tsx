@@ -197,3 +197,12 @@ describe("edge cases", () => {
     await screen.findByText("Made a page");
   });
 });
+
+describe("positive: a database made from chat", () => {
+  it("is said to be one", async () => {
+    const s = server({ mine: [{ actions: [action({ via: "chat", tokenName: null, action: "create_database" })], next: null }] });
+    render(<AgentActivity activity={s.activity} everyone={false} />);
+    await screen.findByRole("list", { name: "What your AI tools did" });
+    expect(lines()).toEqual([expect.stringMatching(/^Made a database “Plan”.*Chat$/)]);
+  });
+});

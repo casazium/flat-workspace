@@ -6,7 +6,7 @@ import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
 import { listActivity } from "./activity.ts";
 import { MAX_TABLE_COLUMNS, MAX_TABLE_ROWS } from "./table.ts";
-import { callerOf, createDatabase, createPage, createRow, getDatabase, getRows, listPages, previewDatabase, SHOWN_ROWS, TableRefusal, ToolError, trashPage, type Caller, type ToolDeps } from "./tools.ts";
+import { callerOf, createDatabase, createPage, createRow, getDatabase, getRows, listPages, previewDatabase, SHOWN_ROWS, ToolError, trashPage, type Caller, type ToolDeps } from "./tools.ts";
 
 /**
  * A database made whole from a title and a CSV (decision 0158), through the real upload path and read back with the
@@ -159,7 +159,7 @@ describe("negative", () => {
       await refused(run(deps, await w.caller(w.ben, { level: "read" }), good), "level");
       await refused(run(deps, await w.caller(w.gus), good), "invalid", /guests can't make databases/);
       for (const title of ["", "  ", undefined, 5, "two\nlines"]) await refused(run(deps, ben, { ...good, title }), "invalid", /title/);
-      for (const csv of ["", undefined, "Name,City\nAnn,1,2"]) expect(await refused(run(deps, ben, { ...good, csv }), "invalid")).toBeInstanceOf(TableRefusal);
+      for (const csv of ["", undefined, "Name,City\nAnn,1,2"]) await refused(run(deps, ben, { ...good, csv }), "invalid");
     }
     await refused(createDatabase(deps, ben, { ...good, idempotencyKey: "short" }), "invalid", /idempotency key/);
     expect(await counts(w.ws)).toEqual({ pages: 0, properties: 0, views: 0, values: 0, actions: 0 });
@@ -186,14 +186,6 @@ describe("negative", () => {
     // The same words for all, so none tells which pages exist.
     expect(new Set(said).size).toBe(1);
     expect(await counts(w.ws)).toEqual(before);
-  });
-
-  it("says whether a table it can't read was for Private, by what was asked or by the page it goes under", async () => {
-    const w = await world();
-    const ben = await w.caller(w.ben);
-    const [mine, shared] = [await w.page(w.ben, { private: true }), await w.page(w.ben)];
-    const bad = async (place: object) => ((await refused(previewDatabase(deps, ben, { title: "T", csv: 'a,b\n"c,d', ...place }), "invalid", /never closed/)) as TableRefusal).private;
-    expect([await bad({ private: true }), await bad({ parentId: mine }), await bad({}), await bad({ parentId: shared })]).toEqual([true, true, false, false]);
   });
 
   it("refuses a table read otherwise than it was shown, and a hash of anything else", async () => {
@@ -262,6 +254,28 @@ describe("edge cases", () => {
     expect(await counts(w.ws)).toEqual({ pages: once.pages * 2, properties: 8, views: 2, values: 8, actions: 3 });
   });
 
+  it("sent twice at once, with a page added between: the second finds the first's", async () => {
+    const w = await world();
+    const ben = await w.caller(w.ben);
+    const asked = { title: "T", csv: CSV, idempotencyKey: key() };
+    const query = pool.query.bind(pool) as (...args: unknown[]) => Promise<unknown>;
+    let first: { databaseId: string } | null = null;
+    let raced = false;
+    const spy = vi.spyOn(pool, "query").mockImplementation((async (...args: unknown[]) => {
+      // As the second looks for its place, the first is made whole, and then another page goes in.
+      if (!raced && typeof args[0] === "string" && args[0].includes("max(sort_key")) {
+        raced = true;
+        first = await createDatabase(deps, ben, asked);
+        await query("INSERT INTO app.page (id, workspace_id, sort_key, title) VALUES ($1, $2, 'zzzz', 'Between')", [`p_between_${n}`, w.ws]);
+      }
+      return query(...args);
+    }) as unknown as typeof pool.query);
+    const second = await createDatabase(deps, ben, asked).finally(() => spy.mockRestore());
+    expect(raced).toBe(true);
+    expect(second).toEqual(first);
+    expect((await counts(w.ws)).pages).toBe(6);
+  });
+
   it("a retry finds the first though the table would be read otherwise now, or its page is gone", async () => {
     const w = await world();
     const ben = await w.caller(w.ben);
@@ -319,7 +333,7 @@ describe("edge cases", () => {
       fc.asyncProperty(fc.array(column, { minLength: 1, maxLength: 4 }), async (columns) => {
         const csv = [columns.map((c) => q(c.name)).join(","), ...[0, 1, 2, 3, 4].map((r) => columns.map((c) => q(c.values[r]!)).join(","))].join("\n");
         const shown = await previewDatabase(deps, ben, { title: "Any", csv }).catch((error: unknown) => {
-          expect(error).toBeInstanceOf(TableRefusal);
+          expect(error).toBeInstanceOf(ToolError);
           return null;
         });
         if (shown === null) return;

@@ -100,3 +100,12 @@ describe("edge cases: a database made on its card", () => {
     expect((call.input as { csv: string }).csv.length).toBeLessThan(csv.length);
   });
 });
+
+describe("negative: a database that wasn't made", () => {
+  it("isn't said to be a page that changed, and a failed one is looked for in the list", () => {
+    const result = (tool: "create_database" | "edit_page", state: "changed" | "failed") => earlierCall({ tool, state, input: tool === "edit_page" ? { pageId: "p", place: "end", markdown: "x" } : { title: "T", csv: "A,B" } }, "c")!.result;
+    expect(result("create_database", "changed")).toMatch(/couldn't be made as the card showed it: nothing was made\./);
+    expect(result("create_database", "failed")).toContain("list the pages to see");
+    expect(result("edit_page", "changed")).toContain("the page had changed since");
+  });
+});

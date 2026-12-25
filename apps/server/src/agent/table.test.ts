@@ -48,16 +48,23 @@ describe("positive", () => {
     expect(types(lines("Task,Owner", "A,Ann", "B,Bob"))).toEqual(["text"]);
   });
 
+  it("keeps versions and codes as they are written, and never names the rows by them", () => {
+    const table = readTable(lines("ID,Name,Version,Zip", "10001,a,1.9,90210", "10002,b,1.10,10001"));
+    expect(table).toMatchObject({ titleColumn: "Name", columns: [{ name: "ID", type: "text" }, { name: "Version", type: "text" }, { name: "Zip", type: "text" }], rows: [{ title: "a", values: ["10001", "1.9", "90210"] }, { title: "b", values: ["10002", "1.10", "10001"] }] });
+    // Amounts and ratings are still numbers, though they could be codes or versions by their look alone.
+    expect(types(lines("Name,Income,Rating", "a,52000,4.5", "b,48000,3.8"))).toEqual(["number", "number"]);
+  });
+
   it("mends a code fence, a byte order mark, blank lines at either end and spaces around quotes", () => {
     const plain = readTable(lines("Name,Address", 'Ann,"12 Main St, Springfield"', 'Bob,"Say ""hi"""'));
     expect(plain.rows[0]).toEqual({ title: "Ann", values: ["12 Main St, Springfield"] });
     expect(plain.rows[1]).toEqual({ title: "Bob", values: ['Say "hi"'] });
     const spaced = lines("Name, Address", 'Ann, "12 Main St, Springfield" ', '"Bob" ,\t"Say ""hi"""');
-    for (const csv of [spaced, `\n\n${spaced}\n \n\n`, `\`\`\`csv\n${spaced}\n\`\`\``, `\`\`\`\n${spaced}\n\`\`\`\n`, `\uFEFF${spaced}`, spaced.replaceAll("\n", "\r\n"), spaced.replaceAll("\n", "\r")]) expect(readTable(csv), JSON.stringify(csv)).toEqual(plain);
+    for (const csv of [spaced, `\n\n${spaced}\n \n\n`, `\`\`\`csv\n${spaced}\n\`\`\``, `\`\`\`\n${spaced}\n\`\`\`\n`, `\`\`\`csv\n${spaced}`, `\uFEFF${spaced}`, spaced.replaceAll("\n", "\r\n"), spaced.replaceAll("\n", "\r")]) expect(readTable(csv), JSON.stringify(csv)).toEqual(plain);
   });
 
   it("names the rows by the first column of text where the first column isn't words", () => {
-    expect(readTable(lines("ID,Name,City", "1,Ann,Oslo", "2,Bob,Bergen"))).toMatchObject({ titleColumn: "Name", columns: [{ name: "ID" }, { name: "City" }], rows: [{ title: "Ann", values: [1, "Oslo"] }, { title: "Bob", values: [2, "Bergen"] }] });
+    expect(readTable(lines("ID,Name,City", "1,Ann,Oslo", "2,Bob,Bergen"))).toMatchObject({ titleColumn: "Name", columns: [{ name: "ID" }, { name: "City" }], rows: [{ title: "Ann", values: ["1", "Oslo"] }, { title: "Bob", values: ["2", "Bergen"] }] });
     // Names that repeat enough to look like choices are still the names; a stage in front of them isn't.
     const again = lines("Name,Address", ...["Ann", "Bob", "Ann", "Bob"].map((n, i) => `${n},${i} Main Street`));
     expect(readTable(again)).toMatchObject({ titleColumn: "Name", columns: [{ name: "Address", type: "text" }] });
@@ -103,6 +110,12 @@ describe("negative", () => {
   it("refuses line breaks written as two characters, and other separators", () => {
     expect(refusal("Name,City\\nAnn,Oslo\\nBob,Bergen")).toMatch(/real line breaks/);
     for (const d of [";", "\t", "|"]) expect(refusal(lines(`Name${d}City`, `Ann${d}Oslo`)), d).toMatch(/put commas between/);
+  });
+
+  it("refuses a column's name that would be cut", () => {
+    const max = 256;
+    expect(readTable(`Name,${"c".repeat(max)}`).columns[0]!.name).toHaveLength(max);
+    expect(refusal(`Name,${"c".repeat(max + 1)}`)).toBe(`a column's name has ${max + 1} characters: at most ${max}`);
   });
 
   it("refuses a value too long for a cell, and a name too long for a title", () => {

@@ -596,21 +596,11 @@ const refuseGuest = (caller: Caller) => {
   if (caller.role === "guest") throw new ToolError("invalid", "guests can't make databases");
 };
 
-/** A table that can't be used as written. `private` says whether it was for Private, so that chat never offers it elsewhere. */
-export class TableRefusal extends ToolError {
-  override name = "TableRefusal";
-  readonly private: boolean;
-  constructor(message: string, isPrivate: boolean) {
-    super("invalid", message);
-    this.private = isPrivate;
-  }
-}
-
-function tableFrom(csv: unknown, scope: "workspace" | "private"): ReadTable {
+function tableFrom(csv: unknown): ReadTable {
   try {
     return readTable(csv);
   } catch (error) {
-    if (error instanceof TableProblem) throw new TableRefusal(error.message, scope === "private");
+    if (error instanceof TableProblem) throw new ToolError("invalid", error.message);
     throw error;
   }
 }
@@ -664,7 +654,7 @@ export async function createDatabase({ pool }: ToolDeps, caller: Caller, input: 
   if (await made()) return { databaseId };
   const { parent, scope } = await whereTo(pool, caller, "database", input);
   await refuseFromPrivate(pool, caller, scope, input.from, "table");
-  const table = tableFrom(input.csv, scope);
+  const table = tableFrom(input.csv);
   if (input.hash !== undefined && input.hash !== hashOfTable(table)) throw new ToolError("changed", "the table is read differently now than when it was shown; ask for it again");
   const sortKey = await endOf(pool, caller, parent?.id ?? null, scope, key, databaseId, false);
   try {
@@ -959,9 +949,8 @@ export async function previewDatabase({ pool }: ToolDeps, caller: Caller, input:
   needs(caller, "write");
   refuseGuest(caller);
   const title = databaseTitleOf(input.title);
-  // Before the table is read: one refused must be known to be for Private.
   const { parent, scope } = await whereTo(pool, caller, "database", input);
-  const table = tableFrom(input.csv, scope);
+  const table = tableFrom(input.csv);
   const short = <T>(value: T): T | string => (typeof value === "string" && value.length > MAX_SHOWN ? `${value.slice(0, MAX_SHOWN - 1).replace(/[\uD800-\uDBFF]$/, "")}…` : value);
   return {
     preview: {

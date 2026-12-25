@@ -129,7 +129,10 @@ export const ASK_FOR_CHANGE = "Make that a change I can apply: propose it with y
 const ASK_AGAIN = "The page changed before I could apply your change. Read it again and propose the change again.";
 
 /** The same for a database, whose table the server read otherwise than its card shows. */
-const ASK_TABLE_AGAIN = "The database on that card couldn't be made as it was shown. Propose the same database again.";
+const ASK_TABLE_AGAIN = "The database on that card couldn't be made as it was shown. Propose it again, with the same columns and as many rows.";
+
+/** A question about a table, whose answer may be too long for having too many rows. */
+const ABOUT_TABLE = /\b(?:tables?|databases?|rows?|columns?)\b/i;
 
 /** What an answer proposed, as the server takes it back. A title that was corrected is left out: its correction is there. */
 const proposedBy = (a: Answer): EarlierProposal[] =>
@@ -347,7 +350,7 @@ export function ChatPanel({ hidden = false, status, online: given, pageId, priva
           if (STALE.has(line.code)) onStale?.();
           update((a) => ({ ...a, problem: line.message, step: null }));
         } else {
-          update((a) => ({ ...a, step: null, problem: line.stop === "limit" ? (a.problem ?? "The answer reached its length limit. Ask for less at once: for a table, fewer rows or columns.") : line.stop === "refusal" ? (a.problem ?? "The model declined to answer that.") : a.problem }));
+          update((a) => ({ ...a, step: null, problem: line.stop === "limit" ? (a.problem ?? `The answer reached its length limit.${ABOUT_TABLE.test(about_.text) ? " Ask for fewer rows or columns." : ""}`) : line.stop === "refusal" ? (a.problem ?? "The model declined to answer that.") : a.problem }));
         }
       });
     } catch (e) {
@@ -564,6 +567,8 @@ function ProposalCard({ p, asked, other, busy, writing, onApply, onDiscard, onSw
   const v = p.proposal.preview;
   const title = proposalTitle(p.proposal);
   const warning = useId();
+  const wrong = "table" in v ? wrongCount(asked, v.table.count) : null;
+  const wrongId = useId();
   const warns = other !== null && (p.state === "open" || p.state === "applying" || p.state === "failed");
   // Until its answer is finished, a new title may still be replaced by a corrected one, whose Apply can land just where
   // this one's was: neither can be pressed before then (decision 0133).
@@ -584,7 +589,7 @@ function ProposalCard({ p, asked, other, busy, writing, onApply, onDiscard, onSw
         </>
       ) : null}
       {"markdown" in v && v.markdown !== "" ? <pre>{v.markdown}</pre> : null}
-      {"table" in v ? <NewTable table={v.table} wrong={wrongCount(asked, v.table.count)} /> : null}
+      {"table" in v ? <NewTable table={v.table} wrong={wrong} wrongId={wrongId} /> : null}
       {"cells" in v ? (
         <dl>
           {v.title === null ? null : (
@@ -605,7 +610,7 @@ function ProposalCard({ p, asked, other, busy, writing, onApply, onDiscard, onSw
       {p.state === "open" ? <p className="hint">{held ? "Nothing has changed. You can apply this once the answer is finished." : "Nothing changes until you press Apply."}</p> : null}
       {p.state === "open" || p.state === "failed" || p.state === "applying" ? (
         <div className="actions">
-          <button type="button" onClick={onApply} disabled={held || p.state === "applying"} aria-describedby={warns ? warning : undefined}>
+          <button type="button" onClick={onApply} disabled={held || p.state === "applying"} aria-describedby={[warns ? warning : "", wrong === null ? "" : wrongId].join(" ").trim() || undefined}>
             {p.state === "applying" ? "Applying…" : "Apply"}
           </button>
           <button type="button" className="link" onClick={onDiscard} disabled={held || p.state === "applying"}>
@@ -638,7 +643,7 @@ function ProposalCard({ p, asked, other, busy, writing, onApply, onDiscard, onSw
       {p.state === "discarded" ? <p role="status">Discarded.</p> : null}
       {p.state === "changed" ? (
         <p role="alert">
-          {p.proposal.tool === "create_database" ? "This table would now be made differently than it's shown, so nothing was made." : "The page changed since this was proposed, so nothing was changed."}{" "}
+          {p.proposal.tool === "create_database" ? "This table would now be made differently than it's shown, so nothing was made. Asking again may bring different rows." : "The page changed since this was proposed, so nothing was changed."}{" "}
           <button type="button" className="link" onClick={onAgain} disabled={busy}>
             Ask again
           </button>
