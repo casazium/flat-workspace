@@ -1,6 +1,6 @@
 # Plan: cleaning up removed files
 
-Status: **proposed 2026-12-24,** and changed the same day after independent reviews ("The reviews"). Nothing is built. The questions at the end are for the product owner.
+Status: **approved 2026-12-24 with the recommended answers** (questions at the end), after independent reviews changed it the same day ("The reviews"). Nothing is built yet.
 
 ## Goal
 
@@ -160,6 +160,8 @@ Two reviewers read the first draft on 2026-12-24: one looked for lost files, the
 - the promise is limited to this job, since deleting a page for good still takes its files.
 
 ## Questions
+
+Answered 2026-12-24: the product owner took every recommendation.
 
 | # | Question | Recommendation |
 | --- | --- | --- |
