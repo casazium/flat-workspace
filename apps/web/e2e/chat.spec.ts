@@ -261,10 +261,12 @@ test.describe("a new database", () => {
     await rows.locator("td").first().evaluate((el) => (el.style.maxWidth = "none"));
     expect(await rows.evaluate(over)).toBeGreaterThan(100);
     expect(await chat(owner.page).locator(".chat-log").evaluate(over)).toBeLessThanOrEqual(1);
-    // With the keyboard, too.
-    await rows.focus();
-    await owner.page.keyboard.press("ArrowRight");
-    await expect.poll(() => rows.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    // With the keyboard, too, where there is one.
+    if (!phone()) {
+      await rows.focus();
+      await owner.page.keyboard.press("ArrowRight");
+      await expect.poll(() => rows.evaluate((el) => el.scrollLeft)).toBeGreaterThan(0);
+    }
     expect(await pages(workspaceId)).toBe(before);
     await card(owner.page).getByRole("button", { name: "Apply" }).click();
     await expect(card(owner.page)).toContainText("Applied.", { timeout: 30_000 });
@@ -293,10 +295,17 @@ test.describe("a new database", () => {
     const { workspaceId, invite } = newWorkspace(false, "E2E Studio", "owner");
     const owner = await signIn(browser, invite, "Olu");
     await planWith(owner.page, "launch on monday");
-    await owner.page.route("**/api/ai/chat", async (route) => {
-      const { "x-chat-shows": _, ...headers } = route.request().headers();
-      await route.continue({ headers });
+    // Without a word of databases, as an older app asks. In the page, since WebKit keeps a header that a route takes out.
+    await owner.page.addInitScript(() => {
+      const send = window.fetch.bind(window);
+      window.fetch = (input, init) => {
+        const headers = new Headers(init?.headers);
+        headers.delete("x-chat-shows");
+        return send(input, { ...init, headers });
+      };
     });
+    await owner.page.reload();
+    await expect(editor(owner.page)).toContainText("launch on monday", { timeout: 30_000 });
     const before = await pages(workspaceId);
     await say(owner.page, "A table of people [[table]]");
     await expect(chat(owner.page).locator(".chat-text").last()).toContainText("I proposed a change", { timeout: 30_000 });
