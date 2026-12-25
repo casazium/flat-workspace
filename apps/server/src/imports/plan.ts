@@ -263,7 +263,7 @@ function cellAgain(database: ImportDatabase, row: number, column: number, choice
   if (property.type === "number" && choice === "inferred" && raw !== "" && !NULL_TOKEN.test(raw)) {
     // 45% and 45 aren't the same number: a column written from one doesn't take the other.
     const share = parsePercent(raw);
-    if (share !== null) return percent || property.format === "percent" ? share : undefined;
+    if (share !== null) return percent ? share : undefined;
     if (percent) return undefined;
   }
   if (choice !== "inferred" || found.type === property.type) {
@@ -524,7 +524,7 @@ export function planImport(jobId: string, bundle: ImportBundle, choices: Choices
           left.push({ path: database.path, what: "database", why: `the column ${column.property.name} was changed to another type in the workspace; its cells are left as they are` });
           leftOut.push(was);
         } else {
-          columns.push({ c, column, property: was.property, pick: was.choice, type: was.type, now, percent: was.percent === true || (was.choice === "inferred" && isPercent(column.property) && isPercent(now)) });
+          columns.push({ c, column, property: was.property, pick: was.choice, type: was.type, now, percent: was.percent === true || (was.choice === "inferred" && isPercent(now) && database.rows.some((r) => parsePercent((r.raw[c] ?? "").trim()) !== null)) });
         }
         return;
       }

@@ -417,6 +417,9 @@ describe("percentages, imported again", () => {
     // One changed here since isn't what the import wrote, so the writer leaves it.
     expect(plan2.batches.flatMap((b) => b.guards).map((g) => (g.kind === "cells" ? Object.values(g.written)[0] : null))).toEqual([45, 50]);
     expect(written(plan2).percent).toBe(true);
+    // One without its sign there is left: as 8 it would show as 800%.
+    const mixed = await twice(shares("45%", "50%"), shares("45%", "8"), old);
+    expect([patched(mixed.plan2), left(mixed.plan2), written(mixed.plan2).percent]).toEqual([[0.45], [UNREAD(1)], true]);
   });
 
   it("negative: a column written with the sign doesn't take a number without one, nor the other way about", async () => {
