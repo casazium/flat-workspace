@@ -31,7 +31,7 @@ function setup() {
   return { draws: () => draws, unmount, show: (rows: readonly string[], on = false) => rerender(<List rows={rows} on={on} />) };
 }
 const shown = () => screen.getByRole("status").textContent;
-const send = (type: string, on: Element | Window = screen.getByRole("button"), more: PointerEventInit = {}) => act(() => void on.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, ...more })));
+const send = (type: string, on: Element | Window = screen.getByRole("button"), more: PointerEventInit = {}) => act(() => void on.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true, ...more })));
 const pass = (ms: number) => act(() => void vi.advanceTimersByTime(ms));
 
 describe("positive", () => {
@@ -45,6 +45,8 @@ describe("positive", () => {
     send("pointerup");
     expect(shown()).toBe("a b");
     fireEvent.click(screen.getByRole("button"));
+    // Not in the middle of the click: what was pressed answers first.
+    expect(shown()).toBe("a b");
     pass(0);
     expect(shown()).toBe("a b c chat");
   });
@@ -97,11 +99,33 @@ describe("edge cases", () => {
     expect(shown()).toBe("b");
   });
 
-  it.each(["pointercancel", "contextmenu", "blur"])("lets go on %s, which leaves no click to come", (lost) => {
+  it.each(["pointercancel", "dragstart", "contextmenu", "blur"])("lets go on %s, which leaves no click to come", (lost) => {
     const { show } = setup();
     send("pointerdown");
     show(["b"]);
     send(lost, lost === "blur" ? window : undefined);
+    expect(shown()).toBe("b");
+  });
+
+  it("takes no notice of a second finger, in the list or out of it", () => {
+    const { show } = setup();
+    send("pointerdown");
+    show(["b"]);
+    send("pointerdown", screen.getByText("Elsewhere"), { isPrimary: false });
+    send("pointerup", screen.getByText("Elsewhere"), { isPrimary: false });
+    pass(CLICK_MS);
+    expect(shown()).toBe("a");
+    send("pointerup");
+    pass(CLICK_MS);
+    send("pointerdown", undefined, { isPrimary: false });
+    show(["c"]);
+    expect(shown()).toBe("c");
+  });
+
+  it("holds nothing for the list's own scrollbar, whose release may never be told", () => {
+    const { show } = setup();
+    send("pointerdown", screen.getByRole("navigation"));
+    show(["b"]);
     expect(shown()).toBe("b");
   });
 
@@ -124,7 +148,9 @@ describe("edge cases", () => {
     show(["b"]);
     send("pointerup");
     const before = draws();
+    expect(vi.getTimerCount()).toBeGreaterThan(0);
     unmount();
+    expect(vi.getTimerCount()).toBe(0);
     pass(CLICK_MS);
     window.dispatchEvent(new PointerEvent("pointerup"));
     expect(draws()).toBe(before);

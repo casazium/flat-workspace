@@ -1,19 +1,34 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { FakeRows } from "../rows/testing.ts";
 import { ApiError, type Account, type AiStatus } from "./api.ts";
 import { fakeConnector, fakeWorld, page, ACCOUNT } from "./testing.ts";
 import { LIST_WAIT_MS, Workspace } from "./Workspace.tsx";
 
 /** The page list doesn't move under a press as a workspace opens: Chat and Favorites stand over "New" and the pages. */
-beforeEach(() => localStorage.clear());
-afterEach(cleanup);
+// How long the list waits is passed by the tests, so a slow machine can't.
+let waits: Array<() => void> = [];
+const waitedLong = () => act(async () => waits.splice(0).forEach((done) => done()));
+beforeEach(() => {
+  localStorage.clear();
+  waits = [];
+  const real = globalThis.setTimeout;
+  vi.spyOn(globalThis, "setTimeout").mockImplementation(((done: () => void, ms?: number, ...rest: unknown[]) => {
+    if (ms !== LIST_WAIT_MS) return real(done, ms, ...rest);
+    waits.push(done);
+    return 0;
+  }) as typeof setTimeout);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
 const ON: AiStatus = { available: true, reason: null, where: null, privateAsked: false, privateAllowed: false, mcpEnabled: false };
 type Answer = { give: (status: AiStatus) => Promise<void>; refuse: (status: number) => Promise<void> };
 async function setup(role: Account["workspaces"][number]["role"] = "member") {
-  const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })], { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role }] });
+  const { api, rows } = fakeWorld([page({ id: "p_a", title: "Alpha" })], { ...ACCOUNT, workspaces: [{ id: "w_1", name: "Studio", role }, { id: "w_2", name: "Lab", role }] });
   const asked: Answer[] = [];
   api.aiStatus = () =>
     new Promise((resolve, reject) => {
@@ -27,7 +42,7 @@ async function setup(role: Account["workspaces"][number]["role"] = "member") {
 }
 const list = () => screen.getByRole("navigation", { name: "Pages" });
 const inList = (name: string) => within(list()).queryByRole("button", { name });
-const press = (type: string) => act(() => void inList("New")!.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0 })));
+const press = (type: string) => act(() => void inList("New")!.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true })));
 
 describe("positive", () => {
   it("draws New and the pages with the Chat row that stands over them, not before it", async () => {
@@ -79,11 +94,45 @@ describe("edge cases", () => {
   it("waits only so long for a slow server", async () => {
     const { asked } = await setup();
     expect(inList("New")).toBeNull();
-    await waitFor(() => expect(inList("New")).not.toBeNull(), { timeout: LIST_WAIT_MS * 3 });
+    await waitedLong();
+    expect(inList("New")).not.toBeNull();
     expect(inList("Chat")).toBeNull();
     await asked[0]!.give(ON);
     expect(inList("Chat")).not.toBeNull();
     expect(inList("New")).not.toBeNull();
+  });
+
+  it("waits again for a workspace come back to, which it had waited too long for before", async () => {
+    const { asked } = await setup();
+    await waitedLong();
+    expect(inList("New")).not.toBeNull();
+    const to = async (name: string) => {
+      fireEvent.click(document.querySelector(".workspace-menu")!);
+      await act(async () => void fireEvent.click(screen.getByRole("menuitemradio", { name })));
+    };
+    await to("Lab");
+    expect(inList("New")).toBeNull();
+    await asked[1]!.give(ON);
+    await waitFor(() => expect(inList("New")).not.toBeNull());
+    await to("Studio");
+    await act(async () => await new Promise((done) => setTimeout(done, 20)));
+    expect(inList("New")).toBeNull();
+    await asked[2]!.give(ON);
+    expect(inList("New")).not.toBeNull();
+    expect(within(list()).getByRole("link", { name: "Alpha" })).toBeTruthy();
+  });
+
+  it("doesn't come while something else in the list is pressed", async () => {
+    const { asked } = await setup();
+    const trash = within(list()).getByRole("link", { name: "Trash" });
+    const send = (type: string) => act(() => void trash.dispatchEvent(new PointerEvent(type, { bubbles: true, button: 0, isPrimary: true })));
+    send("pointerdown");
+    await asked[0]!.give(ON);
+    expect(inList("New")).toBeNull();
+    expect(inList("Chat")).toBeNull();
+    send("pointercancel");
+    expect(inList("New")).not.toBeNull();
+    expect(inList("Chat")).not.toBeNull();
   });
 
   it("keeps the list when it asks about AI again", async () => {

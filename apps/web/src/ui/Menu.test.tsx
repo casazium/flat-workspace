@@ -2,7 +2,7 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Menu, placeMenu, type MenuItem } from "./Menu.tsx";
+import { Menu, placeMenu, withoutArrivals, type MenuItem } from "./Menu.tsx";
 
 /** The shared menu (decision 0128). */
 afterEach(cleanup);
@@ -245,14 +245,27 @@ describe("negative", () => {
     expect(items().map((i) => i.textContent)).toEqual(["History", "Move", "Trash"]);
   });
 
-  it("follows an item that is renamed while it's open, and one that goes and comes back", () => {
+  it("tells an item that arrives from one renamed, whatever is called the same", () => {
+    const of = (...labels: string[]) => labels.map((label) => ({ label, onSelect: () => {} }));
+    const after = (had: string[], now: string[]) => withoutArrivals(of(...now), had).map((i) => i.label);
+    const pages = ["Untitled", "Untitled", "Plan"];
+    expect(after(pages, pages)).toEqual(pages);
+    expect(after(pages, ["Untitled", "Untitled", "Plan 2"])).toEqual(["Untitled", "Untitled", "Plan 2"]);
+    expect(after(pages, ["New", ...pages])).toEqual(pages);
+    expect(after(pages, ["Untitled", ...pages])).toEqual(pages);
+    expect(after(pages, ["Plan"])).toEqual(["Plan"]);
+    expect(after(pages, [])).toEqual([]);
+    expect(after(["A", "B"], ["B", "A"])).toEqual(["B", "A"]);
+  });
+
+  it("follows an item that is renamed while it's open, and drops one that goes until the next time", () => {
     const { list, show } = setup();
     fireEvent.click(button());
     show([{ ...list[0]!, label: "Close history" }, ...list.slice(1)]);
     expect(items().map((i) => i.textContent)).toEqual(["Close history", "Move", "Trash"]);
     show(list.slice(1));
     show(list);
-    expect(items().map((i) => i.textContent)).toEqual(["History", "Move", "Trash"]);
+    expect(items().map((i) => i.textContent)).toEqual(["Move", "Trash"]);
   });
 
   it("shows what comes when it was opened with nothing to show", () => {

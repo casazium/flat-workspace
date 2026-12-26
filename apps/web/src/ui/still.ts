@@ -2,6 +2,8 @@ import { useEffect, useReducer, useRef, type RefObject } from "react";
 
 /** A click comes with the release that made it. A touch's can come a moment after; one that never comes is waited for no longer. */
 export const CLICK_MS = 350;
+/** A drag, a scroll, a menu of the browser's or another window took the press: it makes no click. */
+const LOST = ["pointercancel", "dragstart", "contextmenu", "blur"] as const;
 
 /**
  * `values` as they were when `area` was pressed, until it's let go. What is drawn in a list from things that arrive by
@@ -24,12 +26,15 @@ export function useStill<const T extends readonly unknown[]>(values: T, area: Re
       if (latest.current.some((value, n) => !Object.is(value, shown.current[n]))) redraw();
     };
     const down = (e: PointerEvent) => {
+      // A second finger neither starts a press nor ends one.
+      if (!e.isPrimary) return;
       clearTimeout(timer);
-      if (e.button === 0 && e.target instanceof Node && area.current?.contains(e.target)) held.current = true;
+      // The area itself is its scrollbar, or the space between things: nothing there to miss.
+      if (e.button === 0 && e.target instanceof Node && e.target !== area.current && area.current?.contains(e.target)) held.current = true;
       else letGo();
     };
-    const soon = (ms: number) => () => {
-      if (!held.current) return;
+    const soon = (ms: number) => (e: Event) => {
+      if (!held.current || (e instanceof PointerEvent && e.type !== "click" && !e.isPrimary)) return;
       clearTimeout(timer);
       timer = setTimeout(letGo, ms);
     };
@@ -39,15 +44,14 @@ export function useStill<const T extends readonly unknown[]>(values: T, area: Re
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("pointerup", up, true);
     window.addEventListener("click", clicked, true);
-    // A drag, a scroll, a menu of the browser's or another window took the press: it makes no click.
-    for (const lost of ["pointercancel", "contextmenu", "blur"]) window.addEventListener(lost, letGo);
+    for (const lost of LOST) window.addEventListener(lost, letGo);
     return () => {
       clearTimeout(timer);
       held.current = false;
       window.removeEventListener("pointerdown", down, true);
       window.removeEventListener("pointerup", up, true);
       window.removeEventListener("click", clicked, true);
-      for (const lost of ["pointercancel", "contextmenu", "blur"]) window.removeEventListener(lost, letGo);
+      for (const lost of LOST) window.removeEventListener(lost, letGo);
     };
   }, [area]);
   return shown.current;

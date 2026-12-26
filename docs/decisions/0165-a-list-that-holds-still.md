@@ -13,9 +13,9 @@ A menu had the same fault. On a page just made, "History" joins the Page actions
 
 ## Decision
 
-1. **As a workspace opens**, what stands under the Inbox is drawn once its rows are read and the server has said whether there is a Chat row. It waits 500 ms at most, so a slow server doesn't hold up the pages. Offline, the question fails at once and nothing waits.
-2. **Afterwards**, favorites, the Chat row and the pages stay as they are while the list is pressed, until the click has been answered (`apps/web/src/ui/still.ts`).
-3. **An open menu** keeps the items it opened with. One that arrives waits for the next time. One that goes, goes at once, as it can no longer be done.
+1. **As a workspace opens**, what stands under the Inbox is drawn once its rows are read and the server has said whether there is a Chat row. It waits 500 ms at most, so a slow server doesn't hold up the pages. Offline, the question fails at once and nothing waits. A workspace switched to waits for its own answers, one come back to as well.
+2. **Afterwards**, the list, its favorites, the Chat row and the pages stay as they are while something in it is pressed, until the click has been answered (`apps/web/src/ui/still.ts`).
+3. **An open menu** keeps the items it opened with. One that arrives waits for the next time. One that goes, goes at once, as it can no longer be done. A new name where another has gone is taken for that item renamed.
 
 Not chosen: opening a menu as it's pressed, which would mend "New" and leave the rest of the list; a Chat row kept empty until the server answers, which moves everything for those without AI; and longer waits in the tests, which would hide it.
 

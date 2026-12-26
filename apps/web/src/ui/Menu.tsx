@@ -60,6 +60,21 @@ function runs(items: readonly MenuItem[]): Array<[string | undefined, number, Me
 }
 
 /**
+ * `items` without those that came since a menu showed `labels`: they wait for the next time, or they would push the
+ * others from under a pointer. A new name where another has gone is that one renamed.
+ */
+export function withoutArrivals(items: readonly MenuItem[], labels: readonly string[]): readonly MenuItem[] {
+  if (items.length <= labels.length && items.every((item, n) => item.label === labels[n])) return items;
+  const left = [...labels];
+  const known = items.map(({ label }) => {
+    const at = left.indexOf(label);
+    if (at !== -1) left.splice(at, 1);
+    return at !== -1;
+  });
+  return known.filter((k) => !k).length <= left.length ? items : items.filter((_, n) => known[n]);
+}
+
+/**
  * The second click of a double-click on an item lands on whatever the closed menu was over: it does nothing there.
  */
 export function swallowSecondClick(): void {
@@ -90,12 +105,10 @@ export function Menu({ items: given, label, className, align = "start", buttonRe
   const [open, setOpen] = useState<"first" | "last" | "none" | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const list = useRef<HTMLDivElement>(null);
-  // What it opened with. One that arrives later waits for the next time, or it would push the others from under a pointer.
-  const openedWith = useRef<ReadonlySet<string> | null>(null);
-  if (open === null || given.length === 0) openedWith.current = null;
-  else openedWith.current ??= new Set(given.map((item) => item.label));
-  const had = openedWith.current;
-  const items = had !== null && given.length > had.size ? given.filter((item) => had.has(item.label)) : given;
+  // What it shows while open, by name.
+  const showing = useRef<readonly string[] | null>(null);
+  const items = open === null || showing.current === null ? given : withoutArrivals(given, showing.current);
+  showing.current = open === null || items.length === 0 ? null : items.map((item) => item.label);
   const id = useId();
   const shown = open !== null && items.length > 0;
   const setButton = useCallback(

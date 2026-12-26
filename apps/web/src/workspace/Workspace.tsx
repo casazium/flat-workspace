@@ -365,14 +365,24 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [aiToldFor, setAiToldFor] = useState<string | null>(null);
   const [readFor, setReadFor] = useState<string | null>(null);
   const [lateFor, setLateFor] = useState<string | null>(null);
+  // Each opening waits for its own, one come back to as well.
+  useEffect(
+    () => () => {
+      setAiToldFor(null);
+      setReadFor(null);
+      setLateFor(null);
+    },
+    [workspaceId],
+  );
   const listReady = lateFor === workspaceId || (readFor === workspaceId && aiToldFor === workspaceId);
   useEffect(() => {
     if (workspaceId === null || listReady) return;
     const timer = setTimeout(() => setLateFor(workspaceId), LIST_WAIT_MS);
     return () => clearTimeout(timer);
   }, [workspaceId, listReady]);
-  // Later ones, as from a first sync or an admin turning AI on, move nothing that is being pressed.
-  const [listFavorites, chatOffered, listPages, listPrivate] = useStill([favorites, aiStatus?.available === true, pages, privatePages], sidebar);
+  // Nothing that is being pressed is moved by the list, or by what comes later, as from a first sync or an admin turning
+  // AI on. The list is of the workspace it was ready for: a switch takes it away at once.
+  const [listFor, listFavorites, chatOffered, listPages, listPrivate] = useStill([listReady ? workspaceId : null, favorites, aiStatus?.available === true, pages, privatePages], sidebar);
   const showingTrash = path === TRASH_PATH;
   useEffect(() => {
     if (!showingTrash) setTrash(null);
@@ -1555,7 +1565,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             ) : null}
           </button>
         )}
-        {!listReady ? null : (
+        {listFor !== workspaceId ? null : (
           <>
             <Favorites
               favorites={listFavorites}
