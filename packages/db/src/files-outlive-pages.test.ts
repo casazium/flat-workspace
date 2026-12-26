@@ -223,11 +223,15 @@ describe("edge cases, many files at once", () => {
       await client.query("DELETE FROM app.page WHERE id = $1", [pages[2]]);
       await client.query("COMMIT");
       expect(await asked(other)).not.toBeNull();
-      // The next transaction on the same connection asks again.
-      const later = await page();
-      await file(later);
-      await client.query("DELETE FROM app.page WHERE id = $1", [later]);
-      expect(Number(await stamp())).toBeGreaterThan(Number(first));
+      // The next transactions on the same connection ask again, though the workspace is the last one's.
+      let last = Number(first);
+      for (const later of [await page(), await page()]) {
+        await file(later);
+        await client.query("DELETE FROM app.page WHERE id = $1", [later]);
+        const now = Number(await stamp());
+        expect(now).toBeGreaterThan(last);
+        last = now;
+      }
     } finally {
       client.release();
     }

@@ -753,6 +753,33 @@ describe("positive, several servers and long deletions", () => {
     expect(await shownOn(id)).toHaveLength(1);
   });
 
+  it("leaves a workspace another server finished since it asked what is due", async () => {
+    const { a, id } = await copied();
+    await trash(a);
+    let [rounds, readings] = [0, 0];
+    const slow = new Proxy(pool, {
+      get(target, key) {
+        if (key === "query")
+          return async (sql: string, values?: unknown[]) => {
+            if (sql.startsWith("SELECT id FROM app.attachment") && values?.[0] === ws.id) readings++;
+            const result = await target.query(sql, values);
+            if (sql.startsWith("SELECT w.id FROM app.file_look") && ++rounds === 1) await look();
+            return result;
+          };
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const said: string[] = [];
+    const looks = startLooks({ pool: slow, log: (m) => said.push(m) }, 5);
+    try {
+      await vi.waitFor(() => expect(rounds).toBeGreaterThan(2));
+    } finally {
+      await looks.stop();
+    }
+    expect({ readings, said, shown: (await shownOn(id)).length }).toEqual({ readings: 0, said: [], shown: 1 });
+  });
+
   it("answers a reader at once while a page is being deleted in the same workspace", async () => {
     const { a, b, id } = await copied();
     await ws.body(b, encodeDoc(jsonToYDoc(showing())));
