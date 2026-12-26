@@ -184,7 +184,7 @@ export async function goldenWorkspace(): Promise<Workspace> {
       { propertyId: pid("usesold"), languageVersion: 1, source: `[#${pid("old")}] + 1`, disabled: true },
     ],
     views: [
-      { position: "a0", view: { id: "v_table", databaseId: "db_tasks", name: "All", type: "table", filters: [{ propertyId: pid("person"), operator: "equals", value: "u_ada" }], sorts: [{ propertyId: "title", direction: "asc" }], hiddenPropertyIds: [pid("url")] } },
+      { position: "a0", view: { id: "v_table", databaseId: "db_tasks", name: "All", type: "table", filters: [{ propertyId: pid("person"), operator: "equals", value: "u_ada" }], sorts: [{ propertyId: "title", direction: "asc" }], hiddenPropertyIds: [pid("url")], columnWidths: { title: 340, [pid("text")]: 420, [pid("rel")]: 90 } } },
       { position: "a1", view: { id: "v_board", databaseId: "db_tasks", name: "Board", type: "board", filters: [], sorts: [], groupByPropertyId: pid("select"), hiddenPropertyIds: [] } },
     ],
     rows: [

@@ -33,6 +33,8 @@ type Props = {
   onDelete: () => void;
   /** Hides the property in the view it was opened from (M3 PR 4). */
   onHide?: () => void;
+  /** Its column's width in this view (decision 0161). */
+  width?: WidthProps;
   /** Opens a formula's editor (M3 PR 5b). */
   onEditFormula?: () => void;
   /** What it opens beside. */
@@ -46,7 +48,7 @@ type Props = {
  * rest until the type changes back. Relations, formulas and rollups keep their type (M3 PR 5): links and results don't
  * convert, and the server refuses the change (decision 0047).
  */
-export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onEdit, onMove, onDelete, onHide, onEditFormula, anchor, onClose }: Props) {
+export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onEdit, onMove, onDelete, onHide, width, onEditFormula, anchor, onClose }: Props) {
   const refused = useRef(new Set<string>());
   const typeFixed = !isWritable(property);
   return (
@@ -92,6 +94,7 @@ export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onEd
           Edit formula
         </button>
       ) : null}
+      {width === undefined ? null : <WidthLine {...width} />}
       <div className="actions">
         <button type="button" className="link" disabled={!canMoveLeft} onClick={() => onMove(-1)}>
           Move left
@@ -107,6 +110,61 @@ export function PropertyMenu({ property, others, canMoveLeft, canMoveRight, onEd
         <button type="button" className="link danger" onClick={onDelete}>
           Delete property
         </button>
+        <button type="button" className="link" onClick={() => onClose("done")}>
+          Close
+        </button>
+      </div>
+    </Popover>
+  );
+}
+
+export type WidthProps = {
+  /** As it is drawn, in pixels. */
+  width: number;
+  canNarrow: boolean;
+  canWiden: boolean;
+  /** Whether it has a width of its own to give up. */
+  canReset: boolean;
+  onStep: (direction: -1 | 1) => void;
+  onFit: () => void;
+  onReset: () => void;
+};
+
+/** A column's width by buttons, for a finger, which can't hold a column's edge, and for the keyboard (decision 0161). */
+function WidthLine({ width, canNarrow, canWiden, canReset, onStep, onFit, onReset }: WidthProps) {
+  return (
+    <div className="width-line" role="group" aria-label="Width">
+      <span>
+        Width <output>{width} px</output>
+      </span>
+      <div className="actions">
+        <button type="button" className="link" aria-disabled={!canNarrow} onClick={() => canNarrow && onStep(-1)}>
+          Narrower
+        </button>
+        <button type="button" className="link" aria-disabled={!canWiden} onClick={() => canWiden && onStep(1)}>
+          Wider
+        </button>
+        <button type="button" className="link" onClick={onFit}>
+          Fit to values
+        </button>
+        <button type="button" className="link" aria-disabled={!canReset} onClick={() => canReset && onReset()}>
+          Reset
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** A column's width alone: for the names' column, which has no other settings, and for someone who can only view. */
+export function WidthMenu({ name, width, anchor, onClose }: { name: string; width: WidthProps; anchor: () => Element | null; onClose: (how: Closing) => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => box.current?.querySelector<HTMLElement>('button[aria-disabled="false"]')?.focus(), []);
+  return (
+    <Popover className="property-menu" label={`Column ${name}`} anchor={anchor} onClose={onClose}>
+      <div ref={box}>
+        <WidthLine {...width} />
+      </div>
+      <div className="actions">
         <button type="button" className="link" onClick={() => onClose("done")}>
           Close
         </button>

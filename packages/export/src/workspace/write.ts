@@ -1,6 +1,7 @@
 import { parseDoc } from "@workspace/editor";
 import { displayText, toDisplay } from "@workspace/formula";
 import type { Property } from "@workspace/schema";
+import { mapWidths } from "@workspace/schema/view-parts";
 import { formulaReferences } from "@workspace/schema/title";
 import { stringify } from "yaml";
 import { writeMarkdown, type Loss, type Names } from "../markdown.ts";
@@ -437,7 +438,7 @@ export function keepExported(database: ExportDatabase, pages: ReadonlyMap<string
   const named = (ref: string) => ref === "title" || kept.has(ref);
   const views = database.views.map(({ position: at, view }) => {
     const filters = view.filters.filter((f) => named(f.propertyId)).map((f) => (typeOf.get(f.propertyId) === "relation" && f.value !== undefined ? { ...f, value: (Array.isArray(f.value) ? f.value : [f.value]).filter((v) => typeof v === "string" && exported(v)) } : f));
-    const { groupByPropertyId, ...rest } = view;
+    const { groupByPropertyId, ...rest } = mapWidths(view, (c) => (named(c) ? c : undefined));
     return { position: at, view: { ...rest, filters, sorts: view.sorts.filter((s) => named(s.propertyId)), hiddenPropertyIds: view.hiddenPropertyIds.filter((h) => kept.has(h)), ...(groupByPropertyId !== undefined && kept.has(groupByPropertyId) ? { groupByPropertyId } : {}) } as typeof view };
   });
   return {

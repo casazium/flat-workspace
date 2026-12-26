@@ -1,4 +1,5 @@
 import { FormulaDefinition, Property, View, isValidPropertyName, MAX_PROPERTY_NAME_UNITS, type PropertyType } from "@workspace/schema";
+import { viewParts } from "@workspace/schema/view-parts";
 import type { GraphStatus } from "@workspace/formula";
 import type { Unconverted } from "@workspace/schema/cells";
 import { keyAfter } from "@workspace/schema/order";
@@ -352,8 +353,11 @@ export type DatabaseWrites = {
   swap: (a: string, b: string) => Promise<void>;
   /** A new view, last. Returns its id. */
   addView: (databaseId: string, view: Omit<View, "id" | "databaseId">) => Promise<string>;
-  /** Replaces a view's definition: its name, filters, sorts, grouping or hidden properties. */
-  setView: (view: View) => Promise<void>;
+  /**
+   * Changes a view: its name, filters, sorts, grouping, hidden properties or widths, given it as the device holds it when
+   * the change is written. Only the parts that differ are sent as changed (decision 0161); none, and nothing is written.
+   */
+  editView: (viewId: string, change: (view: View) => View) => Promise<void>;
   deleteView: (viewId: string) => Promise<void>;
   /**
    * Rows moved by hand: each placement is a row's new place in the manual order (views.ts's `placement`). `cells`
@@ -377,7 +381,7 @@ export type DatabaseWriteOptions = MakerOptions & {
 export const randomPropertyId = (random: (bytes: Uint8Array) => Uint8Array = (b) => crypto.getRandomValues(b)): string =>
   randomId("p", () => random(new Uint8Array(18)));
 
-/** The metadata of a cell edit: the properties it changed ride in it, since PowerSync's PATCH carries the whole object. */
+/** The metadata of an edit to cells or to a view: what it changed rides in it, since PowerSync's PATCH carries the whole object. */
 export const cellMetadata = (opId: string, createdAt: number, props: readonly string[]): string => JSON.stringify({ opId, createdAt, props: [...props] });
 
 export function databaseWrites(db: WriteDb, { userId, now = Date.now, newId = randomId, newPropertyId = randomPropertyId }: DatabaseWriteOptions): DatabaseWrites {
@@ -637,11 +641,15 @@ export function databaseWrites(db: WriteDb, { userId, now = Date.now, newId = ra
         ]);
         return id;
       }),
-    setView: (view) =>
+    editView: (viewId, change) =>
       db.writeTransaction(async (tx) => {
-        const [found] = await tx.getAll<{ id: string }>("SELECT id FROM database_view WHERE id = ?", [view.id]);
-        if (found === undefined) throw new Error("This view isn't on this device.");
-        await tx.execute("UPDATE database_view SET view = ?, _metadata = ? WHERE id = ?", [JSON.stringify(view), stamp(), view.id]);
+        const [found] = await tx.getAll<{ view: string }>("SELECT view FROM database_view WHERE id = ?", [viewId]);
+        const view = found === undefined ? undefined : parsed<View>(View, found.view);
+        if (view === undefined) throw new Error("This view isn't on this device.");
+        const next = change(view);
+        const parts = viewParts(view, next);
+        if (parts.length === 0) return;
+        await tx.execute("UPDATE database_view SET view = ?, _metadata = ? WHERE id = ?", [JSON.stringify(next), cellMetadata(newId("o"), now(), parts), viewId]);
       }),
     // A delete carries its opId in `_metadata`, like every write: one without would never be sent (upload.ts).
     deleteView: (viewId) => db.writeTransaction(async (tx) => void (await tx.execute("UPDATE database_view SET _deleted = TRUE, _metadata = ? WHERE id = ?", [stamp(), viewId]))),

@@ -688,4 +688,108 @@ describe("edge cases", () => {
     expect(await upload(member, [moveTo(w2, "private")])).toMatchObject([{ status: "rejected:invalid", reason: expect.stringContaining("a database outside it") }]);
   });
 
+  it("applies only the parts of a view a change names, so two people's changes both stay (decision 0161)", async () => {
+    const d = await setup();
+    const { v, stored, edit } = await withView(d);
+    // Both changed the view as it was: one widened a column offline, one renamed it and added a filter.
+    const filters = [{ propertyId: d.text, operator: "isEmpty" }];
+    expect(statuses(await upload(d.owner, [edit({ ...v, name: "Open", filters }, ["name", "filters"])]))).toEqual(["applied"]);
+    expect(statuses(await upload(await person(d.ws), [edit({ ...v, columnWidths: { [d.text]: 420 } }, [`width:${d.text}`])]))).toEqual(["applied"]);
+    expect(await stored()).toEqual({ ...v, name: "Open", filters, columnWidths: { [d.text]: 420 } });
+    // Each column is its own part, and one may be put back to the usual width: with the last, there are none.
+    expect(statuses(await upload(d.owner, [edit({ ...v, columnWidths: { title: 300 } }, ["width:title"]), edit(v, [`width:${d.text}`])]))).toEqual(["applied", "applied"]);
+    expect(await stored()).toEqual({ ...v, name: "Open", filters, columnWidths: { title: 300 } });
+    expect(statuses(await upload(d.owner, [edit(v, ["width:title", "filters"])]))).toEqual(["applied"]);
+    expect(await stored()).toEqual({ ...v, name: "Open" });
+  });
+
+  it("keeps a view's widths when an app that doesn't know them changes it, and a deleted column's", async () => {
+    const d = await setup();
+    const { v, stored, edit } = await withView(d);
+    await upload(d.owner, [edit({ ...v, columnWidths: { [d.text]: 420, title: 300 } }, [`width:${d.text}`, "width:title"])]);
+    const whole = (view: object): RawOp => ({ op: "PATCH", table: "database_view", id: v.id, data: { view: JSON.stringify(view) } });
+    expect(statuses(await upload(d.owner, [whole({ ...v, name: "Old app" })]))).toEqual(["applied"]);
+    expect(await stored()).toEqual({ ...v, name: "Old app", columnWidths: { [d.text]: 420, title: 300 } });
+    // A view sent whole with widths has them as sent.
+    expect(statuses(await upload(d.owner, [whole({ ...v, columnWidths: { title: 200 } }), whole({ ...v, columnWidths: { [d.text]: 90 } })]))).toEqual(["applied", "applied"]);
+    expect((await stored())["columnWidths"]).toEqual({ [d.text]: 90 });
+    // Deleted, a property keeps its width for when it is restored, and other changes to the view still go through.
+    const gone = { ...prop(d.text, "text"), deletedAt: "2026-12-01T00:00:00.000Z" };
+    expect(statuses(await upload(d.owner, [setProp(gone), edit({ ...v, name: "After" }, ["name"])]))).toEqual(["applied", "applied"]);
+    expect(await stored()).toEqual({ ...v, name: "After", columnWidths: { [d.text]: 90 } });
+  });
+
+  it("refuses parts and widths a view can't have, changing nothing, and only from those who may edit", async () => {
+    const d = await setup();
+    const { v, stored, edit } = await withView(d);
+    const none = pid("zz");
+    const cases: Array<[RawOp, string, RegExp]> = [
+      [edit({ ...v, columnWidths: { [none]: 200 } }, [`width:${none}`]), "rejected:invalid", /doesn't have/],
+      [edit({ ...v, columnWidths: { [d.text]: 0 } }, [`width:${d.text}`]), "rejected:invalid", /not a view/],
+      [edit({ ...v, columnWidths: { [d.text]: 10_001 } }, [`width:${d.text}`]), "rejected:invalid", /not a view/],
+      [edit({ ...v, columnWidths: { [d.text]: "wide" } }, [`width:${d.text}`]), "rejected:invalid", /not a view/],
+      [edit({ ...v, columnWidths: null }, [`width:${d.text}`]), "rejected:invalid", /widths are by column/],
+      [edit({ ...v, columnWidths: 5 }, [`width:${d.text}`]), "rejected:invalid", /widths are by column/],
+      [edit({ ...v, id: "v_other" }, ["name"]), "rejected:invalid", /id and database/],
+      [edit({ ...v, databaseId: "d_other" }, ["name"]), "rejected:invalid", /id and database/],
+      [edit({ ...v, name: " " }, ["name"]), "rejected:invalid", /not a view/],
+      [edit(v, ["colour"]), "rejected:invalid", /a view has no colour/],
+      [edit(v, ["name", "id"]), "rejected:invalid", /a view has no id/],
+      [edit([v], ["name"]), "rejected:invalid", /not a view/],
+      [edit(null, ["name"]), "rejected:invalid", /not a view/],
+      [edit("words", ["name"]), "rejected:invalid", /not a view/],
+      [{ op: "PATCH", table: "database_view", id: v.id, data: { position: "z" }, meta: { props: ["name"] } }, "rejected:invalid", /sends the view/],
+      [{ op: "PATCH", table: "database_view", id: v.id, data: { view: "{" }, meta: { props: ["name"] } }, "rejected:invalid", /./],
+      [edit(v, ["name"], "v_none"), "rejected:not_found", /./],
+    ];
+    const wrong: string[] = [];
+    for (const [i, [o, status, reason]] of cases.entries()) {
+      const [result] = await upload(d.owner, [o]);
+      if (result!.status !== status || !reason.test(result!.reason ?? "")) wrong.push(`case ${i}: ${result!.status} ${result!.reason ?? ""}`);
+    }
+    expect(wrong).toEqual([]);
+    expect(await stored()).toEqual(v);
+    // Someone who can only view, and someone who can see nothing, change nobody's widths.
+    const wide = edit({ ...v, columnWidths: { title: 500 } }, ["width:title"]);
+    const viewer = await person(d.ws, "guest");
+    expect(statuses(await upload(viewer, [wide]))).toEqual(["rejected:not_found"]);
+    await upload(d.owner, [{ op: "PUT", table: "page_share" as Table, id: `${viewer}:${d.database}`, data: { user_id: viewer, page_id: d.database, level: "view" } }]);
+    expect(statuses(await upload(viewer, [wide]))).toEqual(["rejected:forbidden"]);
+    expect(await stored()).toEqual(v);
+  });
+
+  it("doesn't hold back a view's other changes for one refused, and does a later one to the same part", async () => {
+    const d = await setup();
+    const { v, stored, edit } = await withView(d);
+    const results = await upload(d.owner, [
+      edit({ ...v, columnWidths: { [d.text]: 0 } }, [`width:${d.text}`]),
+      edit({ ...v, columnWidths: { [d.num]: 200 } }, [`width:${d.num}`]),
+      edit({ ...v, name: "Kept" }, ["name"]),
+    ]);
+    expect(statuses(results)).toEqual(["rejected:invalid", "applied", "applied"]);
+    expect(await stored()).toEqual({ ...v, name: "Kept", columnWidths: { [d.num]: 200 } });
+  });
+
+  it("answers a repeated change from its record, and refuses the same change saying it changed something else", async () => {
+    const d = await setup();
+    const { v, stored, edit } = await withView(d);
+    const wide = { ...edit({ ...v, name: "x", columnWidths: { title: 500 } }, ["width:title"]), opId: "op_wide" };
+    expect(statuses(await upload(d.owner, [wide]))).toEqual(["applied"]);
+    await upload(d.owner, [edit({ ...v, columnWidths: { title: 300 } }, ["width:title"])]);
+    expect(statuses(await upload(d.owner, [wide]))).toEqual(["duplicate"]);
+    expect(await stored()).toEqual({ ...v, columnWidths: { title: 300 } });
+    expect(statuses(await upload(d.owner, [{ ...wide, meta: { props: ["name"] } }]))[0]).not.toBe("applied");
+    expect((await stored())["name"]).toBe("All");
+  });
 });
+
+/** A table view in `d`'s database, what is stored of it, and a change to it naming its parts, as a device sends one. */
+async function withView(d: Db) {
+  const v = { id: id("v"), databaseId: d.database, name: "All", type: "table", filters: [], sorts: [], hiddenPropertyIds: [] };
+  expect(statuses(await upload(d.owner, [{ op: "PUT", table: "database_view", id: v.id, data: { database_id: d.database, position: "a", view: JSON.stringify(v) } }]))).toEqual(["applied"]);
+  return {
+    v,
+    stored: async () => (await pool.query<{ view: Record<string, unknown> }>("SELECT view FROM app.database_view WHERE id = $1", [v.id])).rows[0]!.view,
+    edit: (view: unknown, props: string[], viewId = v.id): RawOp => ({ op: "PATCH", table: "database_view", id: viewId, data: { view: JSON.stringify(view) }, meta: { props } }),
+  };
+}

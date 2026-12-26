@@ -1,6 +1,6 @@
 # Column widths
 
-**Status:** draft, 26 December 2026. Checked against the code by an independent reviewer, whose points are in it. Three questions at the end wait for an answer.
+**Status:** built, 26 December 2026 ([decision 0161](../decisions/0161-column-widths.md)). The plan was checked against the code by an independent reviewer. The three questions at the end were answered as recommended.
 
 ## What it fixes
 
@@ -49,7 +49,7 @@ Fitting measures text without drawing it, for the first 2,000 rows of the view a
 - **Widths and scrolling** (`grid.test.ts`): no columns, one, 200; all narrow, all wide, mixed; scrolled to each end and past it; the same answers as today when no width is set.
 - **The table:** dragging, letting go outside the window, Escape, a second finger, double-click, keys, the menu, a viewer switching views, the names' column in a small window, a cancelled touch, a column removed or hidden during a drag, a cell open for typing while a column changes, a phone.
 - **The server:** a width for another database's property, text, zero, negative and fractions refused; a view from each older app keeps the widths; Reset clears them; a width and a filter changed by two people both stay.
-- **Together:** a copy, a template, an export and its import keep widths; an import is undone after a column was widened; two people at once; offline and back.
+- **Together:** an export and its import keep widths (templates make their views afresh, so they have none); an import is undone after a column was widened; two people at once; offline and back.
 - **In four browsers:** widen, reload on a second device, fit, and scroll a wide database to its end.
 - Scrolling time on a wide database, before and after.
 

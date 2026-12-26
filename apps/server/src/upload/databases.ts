@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { pageAccess, type AccessView, type Page } from "@workspace/access";
 import { validateStored, type PropertyContext } from "@workspace/formula";
 import { Property, PropertyNameInput, TITLE_REF, View } from "@workspace/schema";
+import { isViewPart, withViewParts } from "@workspace/schema/view-parts";
 import type pg from "pg";
 import { cellProblem, convertOne, isWritable, type Unconverted } from "@workspace/schema/cells";
 import { formulaReferences } from "@workspace/schema/title";
@@ -306,10 +307,32 @@ function parseView(raw: unknown, id: string, database: Page, props: Map<string, 
     ...v.sorts.map((s) => s.propertyId),
     ...(v.groupByPropertyId === undefined ? [] : [v.groupByPropertyId]),
     ...v.hiddenPropertyIds,
+    ...Object.keys(v.columnWidths ?? {}),
   ].filter((p) => p !== TITLE_REF);
   for (const p of named) if (!props.has(p)) throw invalid(`the view names property ${p}, which this database doesn't have`);
   if (v.type === "board" && props.get(v.groupByPropertyId!)?.type !== "select") throw invalid("a board groups by a select property");
   return v;
+}
+
+/**
+ * A view as this write leaves it: only the parts it names changed (decision 0161). An app from before that sends the view
+ * whole, without widths, which it doesn't know of: those stay.
+ */
+async function changedView(db: pg.ClientBase, op: Op, database: Page): Promise<View> {
+  const { rows } = await db.query<{ view: View }>("SELECT view FROM app.database_view WHERE id = $1", [op.id]);
+  const current = rows[0]!.view;
+  const props = await propertiesOf(db, database.id);
+  if (op.props === undefined) {
+    const v = parseView(op.data["view"], op.id, database, props);
+    return v.columnWidths === undefined && current.columnWidths !== undefined ? { ...v, columnWidths: current.columnWidths } : v;
+  }
+  const unknown = op.props.find((p) => !isViewPart(p));
+  if (unknown !== undefined) throw invalid(`a view has no ${unknown}`);
+  const given = json(op.data["view"], "view") as Partial<View> | null;
+  if (given === null || typeof given !== "object" || Array.isArray(given)) throw invalid("not a view");
+  if (given.id !== op.id || given.databaseId !== database.id) throw invalid("a view's id and database are its row's");
+  if (given.columnWidths !== undefined && (typeof given.columnWidths !== "object" || given.columnWidths === null)) throw invalid("not a view: widths are by column");
+  return parseView(JSON.stringify(withViewParts(current, given, op.props)), op.id, database, props);
 }
 
 async function view(ctx: Ctx, op: Op): Promise<Outcome> {
@@ -339,9 +362,10 @@ async function view(ctx: Ctx, op: Op): Promise<Outcome> {
     return { status: "applied" };
   }
   only(op.data, ["position", "view"]);
+  if (op.props !== undefined && !("view" in op.data)) throw invalid("a change to a view's parts sends the view");
   const database = editableDatabase(ctx.view, actor, await databaseOf(db, "database_view", op.id));
   if ("view" in op.data) {
-    const v = parseView(op.data["view"], op.id, database, await propertiesOf(db, database.id));
+    const v = await changedView(db, op, database);
     await db.query("UPDATE app.database_view SET view = $2, updated_at = now() WHERE id = $1", [op.id, JSON.stringify(v)]);
   }
   if ("position" in op.data) await db.query("UPDATE app.database_view SET position = $2, updated_at = now() WHERE id = $1", [op.id, position(op.data["position"])]);

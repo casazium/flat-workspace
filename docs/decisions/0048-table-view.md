@@ -15,7 +15,7 @@
 ## Decision
 
 **Virtualization is ours, with no new dependency.**
-- Rows are 34 px and columns 180 px (the title column 280 px). With fixed sizes, the visible window is arithmetic (`grid.ts`, about 60 lines).
+- Rows are 34 px and columns 180 px (the title column 280 px), unless the view gives a column a width of its own ([decision 0161](0161-column-widths.md)). The visible window is arithmetic (`grid.ts`, about 60 lines).
 - The table draws the rows and columns in view, plus six either side. Each is placed absolutely, inside a box as tall as the whole table.
 - The header and the title column are sticky.
 - A general virtualizer would add measuring and variable sizes that the table doesn't use, and it would need its own license review. If views with wrapped text need variable heights (M3 PR 5), revisit this then.
