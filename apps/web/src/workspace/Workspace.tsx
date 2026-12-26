@@ -175,7 +175,10 @@ export async function reconcile(rows: Rows, local: LocalServices | undefined, us
   // Words the server never had go with the copy: the person is told, before they do (decision 0164).
   const lost = new Set(unsentOf(local, userId).filter(gone).flatMap((name) => pageOfName(name) ?? []));
   if (lost.size > 0) await rows.recordLost([...lost].map((pageId) => ({ pageId, title: titles.get(pageId) ?? null })));
-  return purgeCopies(local, gone);
+  const purged = await purgeCopies(local, gone);
+  // A mark whose copy isn't there, or can't be listed, would be found, and told of, again after every sync.
+  for (const name of unsentOf(local, userId).filter(gone)) local.markUnsent(name, false);
+  return purged;
 }
 
 /** The ids of this user's pages with text on this device that the server hasn't saved. */
@@ -293,6 +296,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // The pages a guest may comment on (M5 PR 1); members comment on every page they see.
   const [commentable, setCommentable] = useState<ReadonlySet<string>>(new Set());
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
+  // What pages with words waiting are called, by id.
   const waitingTitles = useRef(new Map<string, string>());
   // Signing out would delete this many changes that haven't reached the server; null when not asked.
   const [unsent, setUnsent] = useState<Unsent | null>(null);
@@ -929,6 +933,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const [restored, setRestored] = useState<ReadonlyMap<string, string | null>>(new Map());
   // Those deleted for good since: gone from the trash at once, before the device's rows are.
   const [deleted, setDeleted] = useState<ReadonlySet<string>>(new Set());
+  // The trash asks before it deletes: on a phone, over the whole screen.
+  const [trashAsking, setTrashAsking] = useState(false);
+  // Typing changes no row, so what the page is called is kept as its words are marked, for when it's gone.
+  const markWaiting = (page: { id: string; title: string }) => (name: string, unsent: boolean) => {
+    if (unsent) waitingTitles.current.set(page.id, page.title);
+    local?.markUnsent(name, unsent);
+  };
   const forgetDeleted = (ids: readonly string[]) => {
     setDeleted((all) => new Set([...all, ...ids]));
     // It may be the page the notice offers back, or hold it.
@@ -1431,7 +1442,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // Shown exactly when they're drawn below: a Move whose page tree failed to load leaves nothing over the page.
   const moveShown = open !== undefined && moving === open.id && subtree !== null && canEdit(open.id);
   const shareShown = open !== undefined && sharing === open.id && open !== openPrivate && writer;
-  const dialogUp = narrow && ((picking && writer) || moveShown || shareShown || making || unsent !== null);
+  const dialogUp = narrow && (trashAsking || (picking && writer) || moveShown || shareShown || making || unsent !== null);
   // What the closed drawer holds that the reader should know of on a page: said on its button.
   const drawerNews = [unread === 0 ? null : `${unread > 99 ? "99+" : unread} unread`, unsaved.length === 0 ? null : "couldn't save"].filter((n) => n !== null);
   const mark = (ids: string[], read: boolean) => act(async () => void (await rows?.notificationWrites.mark(ids, read)))();
@@ -1716,7 +1727,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             canRestore={(page) => canEdit(page.id)}
             restore={restore}
             canDelete={(page) => page.private || load.role === "owner" || load.role === "admin"}
+            onAsking={setTrashAsking}
             deleting={{
+              refused: async () => (rows === null ? 0 : (await rows.unsaved()).length),
               unsent: async () => (rows === null ? 0 : rows.unsent()),
               onChange: (listener) => rows?.onChange(listener) ?? (() => {}),
               look: api.lookAtTrashed,
@@ -1889,10 +1902,12 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             steps={stepsTo(open)}
             target={targetOf(hash)}
             openPage={(id) => navigate(pagePath(id))}
-            onNoAccess={() => {
-              if (rows !== null) void reconcile(rows, local, load.me.user.id, waitingTitles.current).catch(() => {});
+            onNoAccess={(lost) => {
+              if (rows === null) return;
+              const told = lost ? rows.recordLost([{ pageId: open.id, title: open.title }]) : Promise.resolve();
+              void told.then(() => reconcile(rows, local, load.me.user.id, waitingTitles.current)).catch(() => {});
             }}
-            {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: local.markUnsent, older: (name: string) => olderUnsent(local, load.me.user.id, name), unsent: (name: string) => local.unsentCopies().has(name) } })}
+            {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: markWaiting(open), older: (name: string) => olderUnsent(local, load.me.user.id, name), unsent: (name: string) => local.unsentCopies().has(name) } })}
             {...(open.kind === "database" ? { body: databaseBody(open) } : {})}
             {...(rows === null || open.kind === "database"
               ? {}
@@ -2151,7 +2166,7 @@ type PageViewProps = {
   section: string;
   steps: readonly PathStep[];
   openPage: (id: string) => void;
-  onNoAccess: () => void;
+  onNoAccess: (lost: boolean) => void;
   local?: LocalOption;
   /** Opens the share dialog; absent where this person can't share the page. */
   onShare?: () => void;

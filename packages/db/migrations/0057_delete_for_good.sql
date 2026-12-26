@@ -8,6 +8,11 @@ CREATE INDEX relation_edge_from ON app.relation_edge (from_row);
 CREATE INDEX page_parent ON app.page (parent_id, id) WHERE parent_id IS NOT NULL;
 CREATE INDEX import_job_parent ON app.import_job (parent_id) WHERE parent_id IS NOT NULL;
 
+-- What an import read before it started, with names and a few cells of each table, isn't kept once it has ended: they
+-- would outlive a page deleted for good. Whether it was a whole export stays, which taking it back asks.
+UPDATE app.import_job SET preview = CASE WHEN preview ? 'export' THEN jsonb_build_object('export', preview -> 'export') END
+  WHERE state IN ('done', 'failed', 'cancelled') AND preview IS NOT NULL;
+
 -- Who deleted which page for good, when, and how many pages went with it: kept 90 days, for a team that asks us. No
 -- title, which would keep what they wanted gone. No reference to the page, which is gone. Not in the powersync
 -- publication, and no screen shows it.

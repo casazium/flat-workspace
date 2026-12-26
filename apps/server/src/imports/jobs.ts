@@ -240,11 +240,18 @@ export async function recordReceived(pool: pg.Pool, jobId: string, path: string,
 }
 
 /** Moves a job from one state to another, if it is still in `from`; returns whether it moved. */
+/**
+ * What an ended job keeps of its preview. The rest is read only while it waits to start, and holds names and a few cells
+ * of each table, which would outlive the page they are in now (decision 0164).
+ */
+export const ENDED_PREVIEW_SQL = "(CASE WHEN preview ? 'export' THEN jsonb_build_object('export', preview -> 'export') END)";
+
 export async function transition(db: pg.Pool | pg.ClientBase, jobId: string, from: readonly State[], to: State, set: { problem?: string; preview?: Preview; choices?: Choices; batches?: number; result?: Result } = {}): Promise<boolean> {
   const ended = to === "done" || to === "failed" || to === "cancelled";
   const moved = await db.query(
     `UPDATE app.import_job SET state = $3, updated_at = now(), lease_until = NULL,
-       problem = coalesce($4, problem), preview = coalesce($5, preview), choices = coalesce($6, choices), batches = coalesce($7, batches),
+       problem = coalesce($4, problem),
+       preview = CASE WHEN $9 THEN ${ENDED_PREVIEW_SQL} ELSE coalesce($5, preview) END, choices = coalesce($6, choices), batches = coalesce($7, batches),
        result = coalesce($8, result), finished_at = CASE WHEN $9 THEN now() ELSE finished_at END
      WHERE id = $1 AND state = ANY($2)`,
     [jobId, from, to, set.problem ?? null, set.preview ?? null, set.choices ?? null, set.batches ?? null, set.result ?? null, ended],

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type MouseEvent } from "react";
 import type { TrashedPage } from "../rows/queries.ts";
 import { Icon } from "../ui/Icon.tsx";
-import { DeletePage, EmptyTrash, type DeletingApi } from "./DeleteForGood.tsx";
+import { DeletePage, EmptyTrash, goneWords, type DeletingApi } from "./DeleteForGood.tsx";
 import { useOnline } from "./online.ts";
 import { insideWords, type TrashLine } from "./trashLines.ts";
 import { pageTitle } from "./tree.ts";
@@ -15,6 +15,8 @@ export type TrashScreenProps = {
   /** Whether the reader may delete it for good: owners and admins, and anyone their own Private pages. */
   canDelete: (page: TrashedPage) => boolean;
   deleting: DeletingApi;
+  /** Told while a question covers the screen, as a phone's does the bar over it. */
+  onAsking?: (on: boolean) => void;
   /** They're gone on the server, so their lines go now. */
   onDeleted: (ids: readonly string[]) => void;
   hrefOf: (id: string) => string;
@@ -26,11 +28,11 @@ const day = (at: string | null) => {
   return Number.isNaN(date.getTime()) ? null : date.toLocaleDateString(undefined, { dateStyle: "medium" });
 };
 
-type Said = { what: "back" | "deleted"; id: string; title: string } | { what: "emptied"; n: number };
+type Said = { what: "back" | "deleted" | "gone"; id: string; title: string } | { what: "emptied"; n: number; gone: number };
 type Asking = { page: TrashedPage; at: number } | { all: "workspace" | "private" };
 
 /** The trash (decision 0131): what is in it, latest first, each to be put back where it was, or deleted for good (0164). */
-export function TrashScreen({ lines, canRestore, restore, canDelete, deleting, onDeleted, hrefOf, openPage }: TrashScreenProps) {
+export function TrashScreen({ lines, canRestore, restore, canDelete, deleting, onAsking, onDeleted, hrefOf, openPage }: TrashScreenProps) {
   const [said, setSaid] = useState<Said | null>(null);
   const [asking, setAsking] = useState<Asking | null>(null);
   const online = useOnline();
@@ -55,6 +57,18 @@ export function TrashScreen({ lines, canRestore, restore, canDelete, deleting, o
     const buttons = [...(screen.current?.querySelectorAll<HTMLElement>("li") ?? [])].slice(from.at).map((li) => li.querySelector<HTMLElement>("button:not(:disabled)"));
     (buttons.find((b) => b !== null) ?? heading.current)?.focus();
   }, [lines]);
+  const covered = asking !== null;
+  const telling = useRef(onAsking);
+  telling.current = onAsking;
+  useEffect(() => {
+    if (!covered) return;
+    telling.current?.(true);
+    return () => {
+      telling.current?.(false);
+      // What opened it may have gone, with nothing next to take the keyboard.
+      if (leaving.current === null && (document.activeElement === null || document.activeElement === document.body)) heading.current?.focus();
+    };
+  }, [covered]);
   const putBack = async (page: TrashedPage, at: number) => {
     // A second press would be a second change, which the server refuses.
     if (busy.current) return;
@@ -119,7 +133,9 @@ export function TrashScreen({ lines, canRestore, restore, canDelete, deleting, o
       </h1>
       <p role="status">
         {said === null ? null : said.what === "emptied" ? (
-          said.n === 1 ? "1 item was deleted for good." : `${said.n.toLocaleString("en-US")} items were deleted for good.`
+          `${said.n === 0 ? "Nothing was deleted." : said.n === 1 ? "1 item was deleted for good." : `${said.n.toLocaleString("en-US")} items were deleted for good.`}${goneWords(said.gone)}`
+        ) : said.what === "gone" ? (
+          <>“{said.title}” had already gone, or you can no longer open it.</>
         ) : said.what === "deleted" ? (
           <>“{said.title}” was deleted for good.</>
         ) : again ? (
@@ -139,7 +155,7 @@ export function TrashScreen({ lines, canRestore, restore, canDelete, deleting, o
       ) : lines.length === 0 ? (
         <p className="empty">The trash is empty.</p>
       ) : (
-        <>
+        <div inert={covered}>
           {shared.length === 0 ? null : (
             <>
               {list("Pages in the trash", shared, 0)}
@@ -160,10 +176,12 @@ export function TrashScreen({ lines, canRestore, restore, canDelete, deleting, o
               </button>
             </>
           )}
-        </>
+        </div>
       )}
       {asking === null ? null : "all" in asking ? (
+        // Each question is its own: what one trash or page was counted to hold is never asked of another.
         <EmptyTrash
+          key={asking.all}
           section={asking.all}
           api={deleting}
           onClose={() => {
@@ -172,21 +190,22 @@ export function TrashScreen({ lines, canRestore, restore, canDelete, deleting, o
             leaving.current = null;
           }}
           onDeleted={(id) => onDeleted([id])}
-          onEmptied={(n) => {
+          onEmptied={(n, gone) => {
             setAsking(null);
-            setSaid({ what: "emptied", n });
+            setSaid({ what: "emptied", n, gone });
             heading.current?.focus();
           }}
         />
       ) : (
         <DeletePage
+          key={asking.page.id}
           page={{ id: asking.page.id, title: pageTitle(asking.page) }}
           api={deleting}
           onClose={() => setAsking(null)}
-          onDeleted={() => {
+          onDeleted={(here) => {
             leaving.current = { id: asking.page.id, at: asking.at };
             setAsking(null);
-            setSaid({ what: "deleted", id: asking.page.id, title: pageTitle(asking.page) });
+            setSaid({ what: here ? "deleted" : "gone", id: asking.page.id, title: pageTitle(asking.page) });
             onDeleted([asking.page.id]);
           }}
         />

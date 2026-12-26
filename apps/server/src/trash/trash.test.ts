@@ -221,6 +221,16 @@ describe("negative", () => {
     expect(await deleteForGood(pool, w.me, w.top, await mark())).toEqual({ deleted: 5 });
   });
 
+  it("doesn't name, or count, a table in someone else's Private section that links to one that goes", async () => {
+    const w = await launch();
+    const other = await person(w.ws, "member");
+    const theirs = await page(w.ws, { kind: "database", owner: other, title: "Salaries" });
+    // As an older move could leave it; one can't be made across sections now.
+    await relation(w.ws, theirs, w.table);
+    expect(await lookAtPage(pool, w.me, w.top)).toMatchObject({ breaks: [], moreBreaks: 0 });
+    expect(await lookAtTrash(pool, w.me, "workspace")).toMatchObject({ breaks: [], moreBreaks: 0 });
+  });
+
   it("refuses a tree shared with too many guests, says what to do, and leaves it whole", async () => {
     const ws = await workspace();
     const me = { userId: await person(ws, "owner"), workspaceId: ws };
@@ -287,6 +297,7 @@ describe("edge cases", () => {
     await client.query("BEGIN");
     await lockWorkspaces(client, [w.ws]);
     const deleting = refused(deleteForGood(pool, w.me, w.top, mark));
+    await expect.poll(async () => (await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rowCount, { timeout: 4_000 }).toBeGreaterThan(0);
     await client.query("UPDATE app.page SET trashed_at = NULL WHERE id = ANY($1)", [w.all]);
     await client.query("COMMIT");
     client.release();

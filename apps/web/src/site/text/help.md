@@ -30,7 +30,7 @@ From your invite to your first week. If something here doesn't match what you se
 - **For a database,** with a table, board or other views of its rows, open the menu beside **Pages** and choose **New database**. Or ask Chat for one, with its rows.
 - **A file or image you take out** can be put back from the page's history while a version there still shows it. It's deleted once no page has shown it for 30 days and page history no longer does.
 - **A file or image two pages use** stays on one when the other goes to the trash. Everyone who can open the page that's left can then see it there.
-- **To delete a page for good,** open **Trash** and choose **Delete for good**, or **Empty trash** for everything in it. It says what goes first. Everything inside the page goes too, and it can't be undone, not even by us. Owners and admins can delete the workspace's pages, and everyone their own Private ones. It needs a connection.
+- **To delete a page for good,** open **Trash** and choose **Delete for good**. **Empty trash** takes every page of the workspace's in it, and **Empty Private trash** your Private ones. It says what goes first. Everything inside the page goes too, and it can't be undone, not even by us. Owners and admins can delete the workspace's pages, and everyone their own Private ones. It needs a connection.
 - **An import can bring a deleted page back:** importing the same folder again makes the page again. While the page is only in the trash, an import leaves it there and says so.
 - **It works offline.** Pages you've opened stay on your device, and what you change is sent when you're back online.
 - **Private** pages are yours alone until you move them out.

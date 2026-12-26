@@ -768,7 +768,7 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   /* min-width 0: an input is otherwise as wide as 20 of its characters, which in a wide font is wider than a phone. */
   .page-view > header .title { flex: 1 0 100%; min-width: 0; width: 100%; font-size: 26px; }
   /* Sheets: the page's comments and history, and the dialogs, over the whole screen. */
-  .sheet, .share-dialog, .move-dialog, .sign-out-dialog, .template-picker.dialog, .property-menu {
+  .sheet, .share-dialog, .move-dialog, .sign-out-dialog, .delete-dialog, .template-picker.dialog, .property-menu {
     position: fixed; inset: 0; z-index: 40; box-sizing: border-box; max-width: none; margin: 0; border: 0; border-radius: 0;
     overflow-y: auto; overscroll-behavior: contain; background: var(--paper); color: var(--ink);
     padding: max(12px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
@@ -786,7 +786,7 @@ button.link.danger, button.link.danger:hover { color: var(--warn); }
   .notice-up .trashed-status { bottom: 136px; }
   .update-notice { left: 16px; right: 16px; bottom: max(16px, env(safe-area-inset-bottom)); max-width: none; z-index: 45; }
   /* The notice is over everything: what scrolls under it can be scrolled past it. */
-  .notice-up .sidebar.drawer, .notice-up .sheet, .notice-up .share-dialog, .notice-up .move-dialog, .notice-up .template-picker.dialog, .notice-up .property-menu, .notice-up .main { padding-bottom: 120px; }
+  .notice-up .sidebar.drawer, .notice-up .sheet, .notice-up .share-dialog, .notice-up .move-dialog, .notice-up .delete-dialog, .notice-up .template-picker.dialog, .notice-up .property-menu, .notice-up .main { padding-bottom: 120px; }
   /* The editor's lists: inside the window, rows a finger can pick. menuPlace.ts keeps them above the keyboard. */
   .slash-menu { box-sizing: border-box; max-width: calc(100vw - 16px); }
   /* Search is a full-height sheet too; its results scroll above the keyboard. */

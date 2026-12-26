@@ -146,7 +146,8 @@ export const lookAtTrash = (pool: pg.Pool, actor: Actor, section: Section, now =
 
 /**
  * Deletes the page and everything in it for good, if it's still what was looked at. Answers how many pages went, itself
- * included: none when it had gone already, as after an answer that was lost.
+ * included: none when it had gone already, as after an answer that was lost. One the person can no longer open answers
+ * the same, which would otherwise say that it's there: the app says it's one or the other.
  */
 export async function deleteForGood(pool: pg.Pool, actor: Actor, pageId: string, mark: string, now = Date.now()): Promise<{ deleted: number }> {
   const op = { op: "DELETE" as const, table: "page" as const, id: pageId, data: {} };

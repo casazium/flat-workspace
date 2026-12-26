@@ -20,6 +20,7 @@ function device(waiting = 0) {
       listeners.add(l);
       return () => void listeners.delete(l);
     },
+    refused: vi.fn(async () => 0),
     look: vi.fn(async (_page: string) => lookOf()),
     lookAll: vi.fn(async (_all: "workspace" | "private") => allOf(["A", "B", "C"])),
     remove: vi.fn(async (_page: string, _mark: string) => ({ deleted: 1 })),
@@ -109,7 +110,7 @@ describe("positive", () => {
     await answers[2]!.give({ deleted: 1 });
     expect(api.remove.mock.calls).toEqual([["A", "m-A"], ["B", "m-B"], ["C", "m-C"]]);
     expect(onDeleted.mock.calls).toEqual([["A"], ["B"], ["C"]]);
-    expect(onEmptied).toHaveBeenCalledWith(3);
+    expect(onEmptied).toHaveBeenCalledWith(3, 0);
   });
 });
 
@@ -249,9 +250,81 @@ describe("edge cases", () => {
     await press("Delete for good");
     expect(api.remove).not.toHaveBeenCalled();
     expect(said()).toEqual(["Saving this device's changes first…"]);
+    api.look.mockResolvedValue(lookOf({ rows: 2, mark: "m2" }));
     await queue(0);
     expect(api.look).toHaveBeenCalledTimes(2);
     expect(said()[0]).toBe("Something changed since you looked. This is what would go now.");
+  });
+
+  it("says that something changed only when it did, and holds Delete then too, as after a time offline", async () => {
+    const { api } = device();
+    await page(api);
+    await goOnline(false);
+    await goOnline(true);
+    expect(said()[0]).toBe("Its comments and history go too.");
+    expect(button("Delete for good").disabled).toBe(false);
+    await goOnline(false);
+    api.look.mockResolvedValue(lookOf({ pages: 40, mark: "m2" }));
+    await goOnline(true);
+    expect(said()[0]).toBe("Something changed since you looked. This is what would go now.");
+    expect(button("Delete for good").disabled).toBe(true);
+    await act(async () => void vi.advanceTimersByTime(CHANGED_HOLD_MS));
+    expect(button("Delete for good").disabled).toBe(false);
+  });
+
+  it("takes the word only once the counts are there, and again for new ones", async () => {
+    const { api } = device();
+    const first = later<TrashLook>();
+    api.lookAll.mockReturnValueOnce(first.promise);
+    await trash(api);
+    expect(screen.queryByRole("textbox")).toBeNull();
+    await first.give(allOf(["A"]));
+    expect(document.activeElement).toBe(screen.getByRole("textbox"));
+    type("empty");
+    await goOnline(false);
+    api.lookAll.mockResolvedValue(allOf(["A", "B"]));
+    await goOnline(true);
+    expect(said()[0]).toBe("Something changed since you looked. This is what would go now.");
+    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("");
+    expect(button("Empty trash").disabled).toBe(true);
+    await act(async () => void fireEvent.submit(screen.getByRole("textbox").closest("form")!));
+    expect(api.remove).not.toHaveBeenCalled();
+  });
+
+  it("says when a change sent first was refused, and not for one refused before it opened", async () => {
+    const { api, queue } = device(1);
+    api.refused.mockResolvedValue(2);
+    await page(api);
+    api.refused.mockResolvedValue(3);
+    await queue(0);
+    expect(said()[0]).toBe("A change made on this device couldn't be saved, so it isn't counted here. The page list says which.");
+    cleanup();
+    await page(api);
+    expect(said()[0]).toBe("Its comments and history go too.");
+  });
+
+  it("tells a page that wasn't there from one it deleted", async () => {
+    const { api } = device();
+    const one = await page(api);
+    await press("Delete for good");
+    expect(one.onDeleted.mock.calls).toEqual([[true]]);
+    cleanup();
+    api.remove.mockResolvedValue({ deleted: 0 });
+    const two = await page(api);
+    await press("Delete for good");
+    expect(two.onDeleted.mock.calls).toEqual([[false]]);
+    cleanup();
+    api.remove.mockResolvedValueOnce({ deleted: 4 });
+    const all = await trash(api);
+    type("empty");
+    await press("Empty trash");
+    expect(all.onEmptied.mock.calls).toEqual([[1, 2]]);
+    cleanup();
+    api.remove.mockResolvedValueOnce({ deleted: 4 }).mockRejectedValueOnce(changed());
+    await trash(api);
+    type("empty");
+    await press("Empty trash");
+    expect(said()[0]).toBe("Deleted 1 of 3. 1 had already gone, or you can no longer open it.");
   });
 
   it("deletes once for two quick presses, and can't be closed meanwhile", async () => {
@@ -290,12 +363,27 @@ describe("edge cases", () => {
     await goOnline(true);
   });
 
+  it("shows the newest count when an older one comes in after it", async () => {
+    const { api } = device();
+    const [first, second] = [later<PageLook>(), later<PageLook>()];
+    api.look.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    await page(api);
+    await goOnline(false);
+    await goOnline(true);
+    expect(api.look).toHaveBeenCalledTimes(2);
+    await second.give(lookOf({ pages: 2, mark: "new" }));
+    await first.give(lookOf({ pages: 9, mark: "old" }));
+    expect(said()[0]).toBe("2 pages inside it go too, with their comments and history.");
+    await press("Delete for good");
+    expect(api.remove.mock.calls).toEqual([["p", "new"]]);
+  });
+
   it("uses other words for one of a thing, and for a page with nothing in it", async () => {
     const { api } = device();
     api.look.mockResolvedValue(lookOf({ rows: 1, files: 1, breaks: ["Tasks"] }));
     await page(api);
     expect(said().slice(0, 3)).toEqual([
-      "1 row inside it goes too, with their comments and history.",
+      "1 row inside it goes too, with its comments and history.",
       "1 picture or file is also on another page, and stays there. It may be on a page you can't open.",
       "Columns that link to a database deleted here stop working in “Tasks”.",
     ]);
@@ -352,6 +440,6 @@ describe("edge cases", () => {
     expect(api.remove).toHaveBeenCalledTimes(1);
     await queue(0);
     expect(api.remove).toHaveBeenCalledTimes(3);
-    expect(onEmptied).toHaveBeenCalledWith(3);
+    expect(onEmptied).toHaveBeenCalledWith(3, 0);
   });
 });

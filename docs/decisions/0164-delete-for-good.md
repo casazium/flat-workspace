@@ -22,11 +22,13 @@ The trash could only be added to. The server could delete a page for good, but n
 
 **Emptying takes the lines that were counted, one by one,** each in a transaction of its own, after the word "empty" is typed. One that changed is skipped and named. Leaving the screen stops it between two.
 
-**Words written offline in a page that's gone are accounted for.** Before a device deletes its copy of a page with words the server never had, it lists the page under "Couldn't save", by name. The words can't be saved or shown. It can't tell a deleted page from one the person lost access to, so it says it's one or the other.
+**Words written offline in a page that's gone are accounted for.** Before a device deletes its copy of a page with words the server never had, it lists the page under "Couldn't save", by name. The words can't be saved or shown. It can't tell a page in the trash or deleted from one the person lost access to, so it says it's one of these. That holds too when the page is open and the page service closes it first.
 
 **A record** in `app.page_deletion`: who, which page id, how many pages, when. Kept 90 days, without a title.
 
-**An import's result** no longer names a page deleted for good.
+**An import's record** no longer names a page deleted for good among what it made. And once an import has ended, it drops what it read before it started: each table's name, columns and a few cells, which nothing used any more. The migration does the same for past ones. What it lists as left out, by file name, stays with the record for its 30 days.
+
+**An answer of "none"** means the page had gone, or the person can no longer open it. The server doesn't say which, since that would tell them it's there, and the screen says both.
 
 **Formula results** are looked at again when a database is deleted, or changes section, with a page it's in. Before, that happened only when the database itself was the page changed.
 
@@ -49,4 +51,6 @@ The index on `parent_id` holds the page's `id` too. On the parent alone, it made
 - A page shared with so many guests that more than 20,000 of their rows would change can't be deleted until it's restored and no longer shared. The refusal says so.
 - An old tab's trash has no such button, and goes on working.
 - Importing the same folder again makes a deleted page again, since the record of the first goes with it.
-- Going back to the version before this one is safe: the table and indexes are left unused.
+- The migration builds three indexes, and changes to pages, links and imports wait while it does.
+- The version before this one won't start on a database with this migration, as with any other. Going back means restoring a backup.
+- Emptying a trash of many lines in a big workspace takes a while: each line is a change of its own, which reads the workspace's pages again (0.2 s for 50,000). Other people's changes get in between, and Stop ends it.

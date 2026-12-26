@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { localName } from "../offline/local.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import type { Account, Page, PageLook } from "./api.ts";
-import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
+import { ACCOUNT, fakeConnector, fakeWorld, page, typeInto } from "./testing.ts";
 import { reconcile, SCHEMA, TRASH_PATH, Workspace } from "./Workspace.tsx";
 
 /** Deleting for good in the whole app (decision 0164): who may, what goes from the screen, and words that go with a page. */
@@ -19,10 +19,10 @@ function setup({ role = "owner" as Account["workspaces"][number]["role"], path =
   const look = vi.fn(async (): Promise<PageLook> => ({ ...NONE, pages: 1, mark: "m" }));
   const remove = vi.fn(async () => ({ deleted: 2 }));
   Object.assign(api, { lookAtTrashed: look, deleteForGood: remove });
-  const { connect } = fakeConnector();
+  const { connect, made } = fakeConnector();
   const view = (at: string) => <Workspace api={api} connect={connect} rows={rows} path={at} navigate={() => {}} local={local} />;
   const rendered = render(view(path));
-  return { rows, look, remove, local, go: (at: string) => rendered.rerender(view(at)) };
+  return { rows, look, remove, local, made, go: (at: string) => rendered.rerender(view(at)) };
 }
 const copy = (id: string, user = "u_1") => localName(user, SCHEMA, id);
 const hold = (local: ReturnType<typeof memoryLocal>, id: string, unsent: boolean, user = "u_1") => {
@@ -70,12 +70,18 @@ describe("positive", () => {
     act(() => rows.latest().finishSync());
     await waitFor(() => expect(lost()).not.toBeNull());
     expect(within(lost()!).getAllByRole("listitem")).toHaveLength(1);
-    expect(lost()!.textContent).toContain("What you'd written offline in “Alpha”The page was deleted, or you can no longer open it.");
+    expect(lost()!.textContent).toContain("What you'd written offline in “Alpha”The page went to the trash or was deleted, or you can no longer open it.");
     await waitFor(() => expect([...local.stored.keys()]).toEqual([]));
     expect(local.unsentCopies().size).toBe(0);
     act(() => rows.latest().finishSync());
     fireEvent.click(within(lost()!).getByRole("button", { name: "Dismiss: What you'd written offline in “Alpha”" }));
     await waitFor(() => expect(lost()).toBeNull());
+  });
+
+  it("offers an admin the workspace's pages to delete, as it does an owner", async () => {
+    setup({ role: "admin" });
+    expect(await screen.findByRole("button", { name: "Delete for good Old" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Empty trash…" })).toBeTruthy();
   });
 });
 
@@ -120,6 +126,37 @@ describe("edge cases", () => {
     expect(lost()!.textContent).toContain("What you'd written offline in a page");
   });
 
+  it.each(["the page service closes it first", "its row goes first"])("names a page open here, whose words were typed since it opened, when %s", async (order) => {
+    const { rows, made, local } = setup({ path: "/p/p_a" });
+    await screen.findByLabelText("Page title");
+    await waitFor(() => expect(made.length).toBeGreaterThan(0));
+    act(() => made[0]!.set("connecting"));
+    act(() => {
+      made[0]!.saved = false;
+      typeInto(made[0]!.doc, "offline words");
+    });
+    expect(local.unsentCopies().size).toBe(1);
+    if (order === "its row goes first") {
+      act(() => rows.latest().remove("page", "p_a"));
+      act(() => rows.latest().finishSync());
+    } else act(() => made[0]!.set("revoked"));
+    await waitFor(() => expect(lost()?.textContent).toContain("What you'd written offline in “Alpha”"));
+    expect(within(lost()!).getAllByRole("listitem")).toHaveLength(1);
+    await waitFor(() => expect(local.unsentCopies().size).toBe(0));
+  });
+
+  it("tells once of words whose copy isn't there, and not again after each sync", async () => {
+    const local = memoryLocal();
+    local.markUnsent(copy("p_gone"), true);
+    const { rows } = setup({ path: "/", local });
+    await waitFor(() => expect(lost()).not.toBeNull());
+    fireEvent.click(within(lost()!).getByRole("button", { name: /^Dismiss/ }));
+    await waitFor(() => expect(lost()).toBeNull());
+    act(() => rows.latest().finishSync());
+    await act(async () => void (await reconcile(rows.latest(), local, "u_1")));
+    expect(await rows.latest().unsaved()).toEqual([]);
+  });
+
   it("keeps the words' copy when it can't record that they're going", async () => {
     const local = memoryLocal();
     hold(local, "p_gone", true);
@@ -133,7 +170,7 @@ describe("edge cases", () => {
   });
 
   it("takes away the offer to undo a trashing once something is deleted for good", async () => {
-    const { go } = setup({ path: "/p/p_a" });
+    const { go, rows, remove } = setup({ path: "/p/p_a" });
     await screen.findByLabelText("Page title");
     fireEvent.click(screen.getByRole("button", { name: "Page actions" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Move to trash" }));
@@ -143,5 +180,12 @@ describe("edge cases", () => {
     await act(async () => void fireEvent.click(del));
     // Its trashing is still to be sent, and goes first.
     expect(screen.getByText("Saving this device's changes first…")).toBeTruthy();
+    await act(async () => rows.latest().deliver());
+    const sure = within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Delete for good" }) as HTMLButtonElement;
+    await waitFor(() => expect(sure.disabled).toBe(false));
+    expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
+    await act(async () => void fireEvent.click(sure));
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
   });
 });

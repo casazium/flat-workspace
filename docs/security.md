@@ -307,7 +307,7 @@ Each is still capped by the request or update size above. These are known, and n
 - **Who can.** Owners and admins delete the workspace's pages, and each person their own Private ones, only from the trash ([decision 0164](decisions/0164-delete-for-good.md)). An owner can't delete, or see, someone else's Private page.
 - **Only from the app, signed in and online.** Access keys, connected apps and Chat can at most move a page to the trash. A device's queued changes can't delete one either: the upload endpoint refuses it, whoever sends it.
 - **Only what was shown.** The app asks what would go, and sends back a mark of it. The server compares it under the workspace's lock and refuses if anything in the page was restored, added or trashed anew since.
-- **What goes.** The page and everything in it: text, history, comments, rows, shares, links to it, and, a week later, files that no other page or version shows. Open pages close within seconds, and devices drop their copies when they next sync. Backups keep it until they expire, up to 35 days.
+- **What goes.** The page and everything in it: text, history, comments, rows, shares, links to it, and, a week later, files that no other page or version shows. An import's record, kept 30 days, can still list by file name what it left out. Open pages close within seconds, and devices drop their copies when they next sync. Backups keep it until they expire, up to 35 days.
 - **A record** of who deleted which page id, when, and how many pages went is kept for 90 days, with no title or text. No screen shows it; a workspace's owner can ask us for it.
 
 ## Uploads and imports

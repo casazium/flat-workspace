@@ -27,6 +27,7 @@ import { ImportRunner } from "./runner.ts";
 import { writeJob } from "./write.ts";
 import { applyUpload } from "../upload/apply.ts";
 import { hashOp, type Op } from "../upload/parse.ts";
+import { deleteForGood, lookAtPage } from "../trash/trash.ts";
 
 /**
  * Re-imports (M4 PR 4; docs/design/m4-import.md, "Re-imports"; decision 0063): an export imported again updates
@@ -194,7 +195,8 @@ async function waitFor(condition: () => boolean, label: string, timeoutMs = 10_0
 }
 /** Sets cells of a row as `b`, through an upload, as the table would. */
 async function setCell(b: Browser, databaseId: string, rowTitle: string, column: string, value: unknown): Promise<void> {
-  const row = (await pool.query<{ id: string }>("SELECT id FROM app.page WHERE parent_id = $1 AND title = $2", [databaseId, rowTitle])).rows[0]!;
+  // The first of that name, as the table shows them.
+  const row = (await pool.query<{ id: string }>('SELECT id FROM app.page WHERE parent_id = $1 AND title = $2 ORDER BY sort_key COLLATE "C", id', [databaseId, rowTitle])).rows[0]!;
   const prop = (await pool.query<{ id: string }>("SELECT id FROM app.database_property WHERE database_id = $1 AND property->>'name' = $2", [databaseId, column])).rows[0]!;
   const res = await b.call("POST", "/api/sync/upload", {
     installId: `test.${++count}`,
@@ -1004,6 +1006,23 @@ describe("edge cases, a re-imported page's files (decision 0151)", () => {
     const w = await workspace();
     expect(await racing(w, "INSERT INTO app.import_item", () => bodies)).toEqual({ wrote: "written", removed: "applied", state: "done" });
     expect(await pagesOf(w.id)).toEqual([]);
+  }, 20_000);
+
+  it("doesn't name a page that is deleted for good just as it finishes", async () => {
+    const w = await workspace();
+    const top = async () => (await pool.query("SELECT result -> 'top' AS top FROM app.import_job WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1", [w.id])).rows[0].top;
+    const me = { userId: (await signedIn("owner", w.id)).userId, workspaceId: w.id };
+    const { holder, id } = await again(w);
+    let removed: Promise<{ deleted: number }> | undefined;
+    const slow = before("SELECT id, title FROM app.page", async () => {
+      await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [holder]);
+      removed = lookAtPage(pool, me, holder).then(({ mark }) => deleteForGood(pool, me, holder, mark));
+      await expect.poll(async () => (await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rowCount, { timeout: 10_000 }).toBeGreaterThan(0);
+    });
+    await writeJob({ pool: slow, raw, files, quotaBytes: QUOTA, bodies }, (await loadJob(pool, id))!);
+    expect((await removed!).deleted).toBeGreaterThan(1);
+    expect(await stateOf(id)).toBe("done");
+    expect(await top()).toEqual([]);
   }, 20_000);
 
   it("ends when the page it goes to was deleted for good first", async () => {

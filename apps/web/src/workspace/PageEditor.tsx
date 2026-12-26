@@ -83,7 +83,10 @@ function stateOf(connection: PageConnection, online: boolean, local: boolean): E
  */
 export type LocalOption = { name: string; open: OpenLocal; mark?: (name: string, unsent: boolean) => void; older?: (name: string) => string[]; unsent?: (name: string) => boolean };
 
-/** `onNoAccess`: the server closed the page because access to it is gone (4403), so the app can reconcile (M2 PR 10a). */
+/**
+ * `onNoAccess`: the server closed the page because access to it is gone (4403), so the app can reconcile (M2 PR 10a).
+ * `lost`: it held words the server never had, which are gone from here now (decision 0164).
+ */
 /** `labels`: what each state says, where a page shown elsewhere (a read-only link's, M2 PR 12c) words it differently. */
 export type PageEditorProps = {
   pageId: string;
@@ -91,7 +94,7 @@ export type PageEditorProps = {
   refs?: RefStore;
   openPage?: (pageId: string) => void;
   local?: LocalOption;
-  onNoAccess?: () => void;
+  onNoAccess?: (lost: boolean) => void;
   labels?: Partial<Record<EditorState, string>>;
   /** Told how the page is saved, by someone who says so in a place of their own; without it, a line over the text does. */
   onState?: (state: EditorState) => void;
@@ -319,9 +322,12 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
         editor?.destroy();
         show(null);
         clearPreview();
+        // Asked before the mark goes, which is all that says so.
+        const lost = carried || connection.unsent || (localName !== undefined && marked.current?.(localName) === true);
+        carried = false;
         mark(false);
         void copy?.clear();
-        noAccess.current?.();
+        noAccess.current?.(lost);
       }
       editor?.setEditable(next !== "rejected" && next !== "blocked" && next !== "signed-out" && next !== "view-only");
       if (connection.saved) {

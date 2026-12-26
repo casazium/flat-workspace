@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { jsonToYDoc } from "@workspace/editor";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { memoryLocal } from "../offline/testing.ts";
 import { PageEditor } from "./PageEditor.tsx";
@@ -36,11 +36,12 @@ async function opened(withCopy = true) {
   };
   const { connect, made } = fakeConnector();
   const open = withCopy ? local.open : async () => null;
-  const view = render(<PageEditor pageId="p_1" connect={connect} local={{ name: NAME, open, mark }} />);
+  const noAccess = vi.fn();
+  const view = render(<PageEditor pageId="p_1" connect={connect} local={{ name: NAME, open, mark, unsent: (name) => local.unsentCopies().has(name) }} onNoAccess={noAccess} />);
   await waitFor(() => expect(made).toHaveLength(1));
   await frame();
   const marked = () => local.unsentCopies().get(NAME);
-  return { local, marks, made, c: made[0]!, view, marked, connect };
+  return { local, marks, made, c: made[0]!, view, marked, connect, noAccess };
 }
 
 describe("positive", () => {
@@ -87,6 +88,21 @@ describe("negative", () => {
     expect(marked()).toBe(T0);
     act(() => c.set("revoked"));
     expect(marked()).toBeUndefined();
+  });
+
+  it("says whether words went with it when access goes: those not saved, and not those that were (decision 0164)", async () => {
+    const first = await opened();
+    act(() => first.c.set("connecting"));
+    edit(first.c, "offline");
+    act(() => first.c.set("revoked"));
+    expect(first.noAccess.mock.calls[0]).toEqual([true]);
+    expect(first.marked()).toBeUndefined();
+    cleanup();
+    const second = await opened();
+    edit(second.c);
+    act(() => second.c.set("open", true));
+    act(() => second.c.set("revoked"));
+    expect(second.noAccess.mock.calls[0]).toEqual([false]);
   });
 
   it("clears the mark when the server refuses the copy, which is then deleted", async () => {

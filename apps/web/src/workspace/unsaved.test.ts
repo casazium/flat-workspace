@@ -24,7 +24,7 @@ describe("positive", () => {
       "What you'd written offline in “Untitled”",
       "What you'd written offline in a page",
     ]);
-    expect(unsavedReason(lost({}))).toBe("The page was deleted, or you can no longer open it.");
+    expect(unsavedReason(lost({}))).toBe("The page went to the trash or was deleted, or you can no longer open it.");
     expect(unsavedText(lost({ title: "x" }))).toBeNull();
   });
 

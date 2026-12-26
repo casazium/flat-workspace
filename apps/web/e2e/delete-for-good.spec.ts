@@ -104,6 +104,13 @@ test.describe("positive", () => {
     const ask = olive.getByRole("alertdialog", { name: "Empty the trash?" });
     await expect(ask).toContainText("2 pages would go", { timeout: 30_000 });
     await expect(ask.getByRole("button", { name: "Empty trash" })).toBeDisabled();
+    // Over everything, a phone's screen included: a press on another trash's button behind it can't be made.
+    const hit = await olive.getByRole("button", { name: "Empty trash…", includeHidden: true }).evaluate((b) => {
+      const { left, top, width, height } = b.getBoundingClientRect();
+      const at = document.elementFromPoint(left + width / 2, top + height / 2);
+      return { itself: b.contains(at), over: at?.closest(".dialog-backdrop") !== null };
+    });
+    expect(hit).toEqual({ itself: false, over: true });
     await ask.getByLabel("Type empty to confirm").fill("empty");
     await olive.screenshot({ path: info.outputPath("empty.png") });
     await ask.getByRole("button", { name: "Empty trash" }).click();

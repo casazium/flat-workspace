@@ -14,6 +14,8 @@ export type DeletingApi = {
   /** How many of this device's changes wait to be sent, and word of when that may have changed. */
   unsent: () => Promise<number>;
   onChange: (listener: () => void) => () => void;
+  /** How many of this device's changes the server has refused, in the "couldn't save" list. */
+  refused: () => Promise<number>;
   look: (page: string) => Promise<PageLook>;
   lookAll: (all: "workspace" | "private") => Promise<TrashLook>;
   remove: (page: string, mark: string) => Promise<{ deleted: number }>;
@@ -48,11 +50,13 @@ async function allSent({ unsent, onChange }: DeletingApi, alive: AbortSignal): P
 }
 
 /** What goes and what changes elsewhere, in the person's words. */
-function Effects({ first, look }: { first: ReactNode; look: TrashEffects }) {
+function Effects({ first, look, changed, refused }: { first: ReactNode; look: TrashEffects; changed: boolean; refused: boolean }) {
   const { files, breaks, moreBreaks } = look;
   const names = [...breaks.map((title) => quoted(title.trim() === "" ? "Untitled" : title)), ...(moreBreaks > 0 ? [`${moreBreaks.toLocaleString("en-US")} more`] : [])];
   return (
     <>
+      {refused ? <p>A change made on this device couldn't be saved, so it isn't counted here. The page list says which.</p> : null}
+      {changed ? <p>Something changed since you looked. This is what would go now.</p> : null}
       {first}
       {files === 0 ? null : <p>{files === 1 ? "1 picture or file is also on another page, and stays there. It may be on a page you can't open." : `${files.toLocaleString("en-US")} pictures or files are also on other pages, and stay there. Some may be on pages you can't open.`}</p>}
       {names.length === 0 ? null : (
@@ -68,25 +72,37 @@ function Effects({ first, look }: { first: ReactNode; look: TrashEffects }) {
   );
 }
 
-type Looked<L> = { at: "saving" } | { at: "looking" } | { at: "ready"; look: L; changed: boolean } | { at: "failed"; why: string; again: boolean };
+type Looked<L> = { at: "saving" } | { at: "looking" } | { at: "ready"; look: L; changed: boolean; refused: boolean } | { at: "failed"; why: string; again: boolean };
 
-/** Sends this device's changes, then asks what would go; again whenever the connection is back or `again` is called. */
+/**
+ * Sends this device's changes, then asks what would go; again whenever the connection is back or `again` is called.
+ * `changed`: it isn't what was shown before. `refused`: one of those changes was refused, so what goes may be more than
+ * this device shows.
+ */
 function useLook<L>(api: DeletingApi, ask: () => Promise<L>, online: boolean) {
   const [state, setState] = useState<Looked<L>>({ at: "saving" });
-  const [round, setRound] = useState({ n: 0, changed: false });
+  const [round, setRound] = useState(0);
+  const shown = useRef<string | null>(null);
+  const refusedAtFirst = useRef<number | null>(null);
   const latest = useRef({ api, ask });
   latest.current = { api, ask };
-  const again = useCallback((changed: boolean) => setRound(({ n }) => ({ n: n + 1, changed })), []);
+  const again = useCallback(() => setRound((n) => n + 1), []);
   useEffect(() => {
     if (!online) return;
     const alive = new AbortController();
     setState({ at: "saving" });
     void (async () => {
       try {
+        refusedAtFirst.current ??= await latest.current.api.refused();
         if (!(await allSent(latest.current.api, alive.signal))) return;
+        const refused = (await latest.current.api.refused()) > refusedAtFirst.current;
+        if (alive.signal.aborted) return;
         setState({ at: "looking" });
         const look = await latest.current.ask();
-        if (!alive.signal.aborted) setState({ at: "ready", look, changed: round.changed });
+        if (alive.signal.aborted) return;
+        const now = JSON.stringify(look);
+        setState({ at: "ready", look, changed: shown.current !== null && shown.current !== now, refused });
+        shown.current = now;
       } catch (error) {
         if (alive.signal.aborted) return;
         const gone = codeOf(error) === "restored" ? "It isn't in the trash any more, so nothing was deleted." : codeOf(error) === "missing" ? "It isn't in the workspace any more." : null;
@@ -117,8 +133,8 @@ export type DeletePageProps = {
   page: { id: string; title: string };
   api: DeletingApi;
   onClose: () => void;
-  /** It's gone, by this or before it. */
-  onDeleted: () => void;
+  /** `here`: this deleted it. Otherwise it had gone, or the person can no longer open it. */
+  onDeleted: (here: boolean) => void;
 };
 
 /** Asks before one page goes, with everything in it. */
@@ -139,11 +155,11 @@ export function DeletePage({ page, api, onClose, onDeleted }: DeletePageProps) {
     setProblem(null);
     try {
       // Changed here since it was counted, as in another tab: that goes first, and it's counted again.
-      if ((await api.unsent()) > 0) return again(true);
-      await api.remove(page.id, look.mark);
-      return onDeleted();
+      if ((await api.unsent()) > 0) return again();
+      const { deleted } = await api.remove(page.id, look.mark);
+      return onDeleted(deleted > 0);
     } catch (error) {
-      if (codeOf(error) === "changed" || codeOf(error) === "restored") again(true);
+      if (codeOf(error) === "changed" || codeOf(error) === "restored") again();
       else setProblem(codeOf(error) === "guests" ? `${(error as Error).message.replace(/^./, (c) => c.toUpperCase())}.` : reasonOf(error));
     } finally {
       pressed.current = false;
@@ -169,10 +185,7 @@ export function DeletePage({ page, api, onClose, onDeleted }: DeletePageProps) {
         ) : state.at !== "ready" ? (
           <p>{WAITING[state.at]}</p>
         ) : (
-          <>
-            {state.changed ? <p>Something changed since you looked. This is what would go now.</p> : null}
-            <Effects look={state.look} first={<p>{inside === null ? "Its comments and history go too." : `${inside} inside it ${one ? "goes" : "go"} too, with their comments and history.`}</p>} />
-          </>
+          <Effects {...state} first={<p>{inside === null ? "Its comments and history go too." : `${inside} inside it ${one ? "goes" : "go"} too, with ${one ? "its" : "their"} comments and history.`}</p>} />
         )}
       </div>
       {problem === null ? null : (
@@ -186,7 +199,7 @@ export function DeletePage({ page, api, onClose, onDeleted }: DeletePageProps) {
         </button>
         {state.at === "failed" ? (
           state.again && online ? (
-            <button type="button" onClick={() => again(false)}>
+            <button type="button" onClick={() => again()}>
               Try again
             </button>
           ) : null
@@ -200,8 +213,10 @@ export function DeletePage({ page, api, onClose, onDeleted }: DeletePageProps) {
   );
 }
 
-/** What came of emptying a trash. `left`: the lines that had changed, which stay. */
-type Emptied = { done: number; of: number; left: string[]; why: string | null };
+/** What came of emptying a trash. `gone`: lines already gone, or no longer the person's to open. `left`: those that had changed, which stay. */
+type Emptied = { done: number; gone: number; of: number; left: string[]; why: string | null };
+/** Said of lines that nothing was done to: they weren't there, for this person. */
+export const goneWords = (gone: number): string => (gone === 0 ? "" : gone === 1 ? " 1 had already gone, or you can no longer open it." : ` ${gone.toLocaleString("en-US")} had already gone, or you can no longer open them.`);
 
 export type EmptyTrashProps = {
   section: "workspace" | "private";
@@ -209,8 +224,8 @@ export type EmptyTrashProps = {
   onClose: () => void;
   /** Called with each page as it goes, so its line does too. */
   onDeleted: (id: string) => void;
-  /** All of them went: closes it, saying how many did. */
-  onEmptied: (pages: number) => void;
+  /** None is left: closes it, saying how many this deleted, and how many weren't there. */
+  onEmptied: (deleted: number, gone: number) => void;
 };
 
 /** Asks before a whole trash goes, for a word typed, then deletes the lines that were counted, one by one. */
@@ -228,6 +243,11 @@ export function EmptyTrash({ section, api, onClose, onDeleted, onEmptied }: Empt
     if (ended !== null) close.current?.focus();
   }, [ended]);
   const look = state.at === "ready" ? state.look : null;
+  // The word is for what is shown: gone from the screen, it's typed again.
+  const shown = look !== null;
+  useEffect(() => {
+    if (!shown) setTyped("");
+  }, [shown]);
   const matches = typed.trim().toLowerCase() === "empty";
   const nothing = look?.lines.length === 0;
 
@@ -237,14 +257,15 @@ export function EmptyTrash({ section, api, onClose, onDeleted, onEmptied }: Empt
     const of = lines.length;
     const left: string[] = [];
     let done = 0;
+    let gone = 0;
     let why: string | null = null;
     setGoing({ done, of });
     for (const line of lines) {
       try {
         // This device may have moved a page out of the next one meanwhile, in another tab.
         if (!(await allSent(api, alive.signal))) break;
-        await api.remove(line.id, line.mark);
-        done++;
+        if ((await api.remove(line.id, line.mark)).deleted > 0) done++;
+        else gone++;
         onDeleted(line.id);
       } catch (error) {
         if (!["changed", "restored", "guests"].includes(codeOf(error) ?? "")) {
@@ -256,9 +277,9 @@ export function EmptyTrash({ section, api, onClose, onDeleted, onEmptied }: Empt
       setGoing({ done, of });
     }
     stop.current = null;
-    if (done === of) return onEmptied(of);
+    if (done + gone === of) return onEmptied(done, gone);
     setGoing(null);
-    setEnded({ done, of, left, why });
+    setEnded({ done, gone, of, left, why });
   };
   const submit = (e: FormEvent) => {
     e.preventDefault();
@@ -274,7 +295,7 @@ export function EmptyTrash({ section, api, onClose, onDeleted, onEmptied }: Empt
         {ended !== null ? (
           <>
             <p>
-              Deleted {ended.done.toLocaleString("en-US")} of {ended.of.toLocaleString("en-US")}.{ended.why === null ? "" : ` ${ended.why}`}
+              Deleted {ended.done.toLocaleString("en-US")} of {ended.of.toLocaleString("en-US")}.{goneWords(ended.gone)}{ended.why === null ? "" : ` ${ended.why}`}
             </p>
             {ended.left.length === 0 ? null : (
               <>
@@ -289,7 +310,7 @@ export function EmptyTrash({ section, api, onClose, onDeleted, onEmptied }: Empt
           </>
         ) : going !== null ? (
           <p>
-            Deleted {going.done.toLocaleString("en-US")} of {going.of.toLocaleString("en-US")}…
+            Deleted {going.done.toLocaleString("en-US")} of {going.of.toLocaleString("en-US")}…{online ? "" : " You're offline: the rest go once you're back online."}
           </p>
         ) : !online ? (
           <p>{OFFLINE}</p>
@@ -304,10 +325,10 @@ export function EmptyTrash({ section, api, onClose, onDeleted, onEmptied }: Empt
             {state.look.recent === 0 ? null : (
               <p>
                 <strong>{state.look.lines.length === 1 ? "It was put here in the last 7 days." : `${many(state.look.recent, "was", "were")} put here in the last 7 days.`}</strong>
-                {section === "private" ? "" : " Check that nobody still needs them."}
+                {section === "private" ? "" : ` Check that nobody still needs ${state.look.lines.length === 1 ? "it" : "them"}.`}
               </p>
             )}
-            <Effects look={state.look} first={<p>{all} would go, with their comments and history.</p>} />
+            <Effects {...state} first={<p>{all} would go, with {state.look.pages + state.look.tables + state.look.rows === 1 ? "its" : "their"} comments and history.</p>} />
           </>
         )}
       </div>
@@ -319,13 +340,13 @@ export function EmptyTrash({ section, api, onClose, onDeleted, onEmptied }: Empt
         </div>
       ) : going !== null ? (
         <div className="actions">
-          <button type="button" onClick={() => stop.current?.abort()}>
+          <button type="button" onClick={() => stop.current?.abort()} autoFocus>
             Stop
           </button>
         </div>
       ) : (
         <form onSubmit={submit}>
-          {nothing || state.at === "failed" ? null : (
+          {look === null || nothing ? null : (
             <label>
               <span>
                 Type <strong>empty</strong> to confirm
@@ -339,7 +360,7 @@ export function EmptyTrash({ section, api, onClose, onDeleted, onEmptied }: Empt
             </button>
             {state.at === "failed" ? (
               online && state.again ? (
-                <button type="button" onClick={() => again(false)}>
+                <button type="button" onClick={() => again()}>
                   Try again
                 </button>
               ) : null

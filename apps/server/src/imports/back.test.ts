@@ -418,7 +418,7 @@ describe("negative", () => {
   it("refuses an import from before what was made was recorded, and a whole workspace's", async () => {
     const w = await workspace();
     const id = await imported(w.member, { "A.md": "# A" });
-    await pool.query("UPDATE app.import_job SET preview = preview || '{\"export\": {}}' WHERE id = $1", [id]);
+    await pool.query("UPDATE app.import_job SET preview = '{\"export\": {}}' WHERE id = $1", [id]);
     await refused(w.member, id, /whole workspace/);
     await pool.query("UPDATE app.import_job SET preview = preview - 'export' WHERE id = $1", [id]);
     await pool.query("DELETE FROM app.import_made WHERE job_id = $1", [id]);

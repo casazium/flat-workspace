@@ -20,6 +20,7 @@ function setup(lines: TrashScreenProps["lines"], over: Partial<TrashScreenProps>
   const deleting: DeletingApi = {
     unsent: async () => 0,
     onChange: () => () => {},
+    refused: async () => 0,
     look: vi.fn(async () => ({ ...EFFECTS, mark: "m" })),
     lookAll: vi.fn(async () => ({ ...EFFECTS, pages: 2, recent: 0, lines: [{ id: "A", title: "A", mark: "ma" }, { id: "B", title: "B", mark: "mb" }] })),
     remove: vi.fn(async () => ({ deleted: 1 })),
@@ -130,6 +131,53 @@ describe("negative", () => {
     expect(document.activeElement).toBe(del);
     expect(s.deleting.remove).not.toHaveBeenCalled();
     expect(s.onDeleted).not.toHaveBeenCalled();
+  });
+
+  it("asks of each trash and each page anew, and takes no press on what is behind", async () => {
+    const onAsking = vi.fn();
+    const s = setup([line("A"), line("B"), line("Mine", { private: true })], { canDelete: () => true, onAsking });
+    vi.mocked(s.deleting.lookAll).mockImplementation(async (all) => ({ ...EFFECTS, pages: 1, recent: 0, lines: [{ id: all, title: all, mark: all }] }));
+    vi.mocked(s.deleting.look).mockImplementation(async (id) => ({ ...EFFECTS, mark: id }));
+    const click = (name: string) => act(async () => void fireEvent.click(screen.getByRole("button", { name })));
+    const [workspace, mine, a, b] = ["Empty trash…", "Empty Private trash…", "Delete for good A", "Delete for good B"].map((name) => screen.getByRole("button", { name }));
+    await act(async () => void fireEvent.click(workspace!));
+    expect(onAsking.mock.calls).toEqual([[true]]);
+    for (const behind of [workspace, mine, a, b]) expect(behind!.closest("[inert]")).not.toBeNull();
+    expect(screen.getByRole("alertdialog").closest("[inert]")).toBeNull();
+    // However it's reached, the other trash is counted for itself: not the team's pages under the Private title.
+    await act(async () => void fireEvent.click(mine!));
+    expect(screen.getByRole("heading", { name: "Empty your Private trash?" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "empty" } });
+    await click("Empty trash");
+    expect(vi.mocked(s.deleting.remove).mock.calls).toEqual([["private", "private"]]);
+    expect(onAsking.mock.calls).toEqual([[true], [false]]);
+    await act(async () => void fireEvent.click(a!));
+    await act(async () => void fireEvent.click(b!));
+    await click("Delete for good");
+    expect(vi.mocked(s.deleting.remove).mock.calls.at(-1)).toEqual(["B", "B"]);
+  });
+
+  it("says when what it was to delete wasn't there", async () => {
+    const s = setup([line("A"), line("B")], { canDelete: () => true });
+    vi.mocked(s.deleting.remove).mockResolvedValue({ deleted: 0 });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Delete for good A" })));
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Delete for good" })));
+    expect(screen.getByRole("status").textContent).toBe("“A” had already gone, or you can no longer open it.");
+    expect(s.onDeleted).toHaveBeenCalledWith(["A"]);
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Empty trash…" })));
+    fireEvent.change(screen.getByRole("textbox"), { target: { value: "empty" } });
+    await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Empty trash" })));
+    expect(screen.getByRole("status").textContent).toBe("Nothing was deleted. 2 had already gone, or you can no longer open them.");
+  });
+
+  it("gives the keyboard to the heading when the line that asked has gone meanwhile", async () => {
+    const s = setup([line("A"), line("B")], { canDelete: () => true });
+    const del = screen.getByRole("button", { name: "Delete for good A" });
+    del.focus();
+    await act(async () => void fireEvent.click(del));
+    s.show([line("B")]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Trash" }));
   });
 
   it("offers no Restore on a page the reader can't change", () => {
