@@ -5,7 +5,8 @@ import { testDatabase, type TestDatabase } from "./testing.ts";
 /**
  * Migration 0027 (M1b PR 2, decision 0073): the triggers that write down which pages search must read again. Every way
  * text changes marks the page, nothing that leaves it the same does, no stamp is used twice, and no save waits on
- * another: the triggers only add to `page_text_changed`, which `page_text_fold()` makes into the pages due.
+ * another: the triggers only add to `page_text_changed`, which `page_text_fold()` makes into the pages due. Migration 0056
+ * (decision 0162) adds whose page each is.
  */
 
 let db: TestDatabase;
@@ -125,6 +126,45 @@ describe("positive", () => {
   });
 });
 
+describe("positive, each due page's team (decision 0162)", () => {
+  it("writes the team of a page as it's folded, and again when the page is in another", async () => {
+    await q("INSERT INTO app.workspace (id, name) VALUES ('w2', 'Two') ON CONFLICT DO NOTHING");
+    const teams = async () => (await fold(), await q("SELECT page_id, workspace_id FROM app.page_text_due ORDER BY page_id")).rows;
+    await q("INSERT INTO app.page (id, workspace_id, sort_key) VALUES ('new', 'w2', 'e')");
+    await q("UPDATE app.page SET title = 'Renamed' WHERE id = 'p2'");
+    expect(await teams()).toEqual([{ page_id: "new", workspace_id: "w2" }, { page_id: "p2", workspace_id: "w1" }]);
+    await q("UPDATE app.page SET workspace_id = 'w2' WHERE id = 'p2'");
+    expect(await teams()).toEqual([{ page_id: "new", workspace_id: "w2" }, { page_id: "p2", workspace_id: "w2" }]);
+  });
+
+  it("gives the pages already due when it's migrated their team, keeping when each is due", async () => {
+    const old = await testDatabase(undefined, { migrated: false });
+    try {
+      await migrate(old.pool, readMigrations().filter((m) => m.id < "0056"));
+      await old.pool.query("INSERT INTO app.workspace (id, name) VALUES ('w1', 'One'), ('w2', 'Two')");
+      await old.pool.query("INSERT INTO app.page (id, workspace_id, sort_key) VALUES ('a', 'w1', 'a'), ('b', 'w2', 'a'), ('gone', 'w2', 'b'), ('later', 'w2', 'c')");
+      await old.pool.query("DELETE FROM app.page_text_changed WHERE page_id = 'later'");
+      await old.pool.query("SELECT app.page_text_fold()");
+      await old.pool.query("DELETE FROM app.page WHERE id = 'gone'");
+      // Changed, not folded yet: the new fold gives it its team.
+      await old.pool.query("UPDATE app.page SET title = 'Later' WHERE id = 'later'");
+      const before = (await old.pool.query("SELECT page_id, stamp, due_at, first_at, fresh FROM app.page_text_due ORDER BY page_id")).rows;
+      expect(before).toHaveLength(3);
+      expect(await migrate(old.pool, readMigrations().filter((m) => m.id < "0057"))).toEqual(["0056_search_turns"]);
+      expect((await old.pool.query("SELECT page_id, stamp, due_at, first_at, fresh FROM app.page_text_due ORDER BY page_id")).rows).toEqual(before);
+      await old.pool.query("SELECT app.page_text_fold()");
+      expect((await old.pool.query("SELECT page_id, workspace_id FROM app.page_text_due ORDER BY page_id")).rows).toEqual([
+        { page_id: "a", workspace_id: "w1" },
+        { page_id: "b", workspace_id: "w2" },
+        { page_id: "gone", workspace_id: "" },
+        { page_id: "later", workspace_id: "w2" },
+      ]);
+    } finally {
+      await old.drop();
+    }
+  });
+});
+
 describe("negative", () => {
   it("marks nothing when a write leaves the text as it was", async () => {
     await q("INSERT INTO app.row_values (id, database_id, workspace_id, scope, cells) VALUES ('r1', 'db', 'w1', 'workspace', '{\"a\": \"x\"}')");
@@ -162,6 +202,13 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("folds a page deleted before its change was folded, under no team", async () => {
+    await q("UPDATE app.page SET title = 'Soon gone' WHERE id = 'p2'");
+    await q("DELETE FROM app.page WHERE id = 'p2'");
+    expect(await fold()).toBe(1);
+    expect((await q("SELECT page_id, workspace_id, fresh FROM app.page_text_due")).rows).toEqual([{ page_id: "p2", workspace_id: "", fresh: true }]);
+  });
+
   it("keeps a page typed in without a pause due at most 10 seconds after its first change", async () => {
     await q("INSERT INTO page_bodies.page_update (page_id, update) VALUES ('p1', '\\x02')");
     await fold();
