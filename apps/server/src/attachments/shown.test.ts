@@ -704,4 +704,15 @@ describe("edge cases, a page saved since the last look", () => {
     expect(await lookRow()).toMatchObject({ due: false });
     expect(await get(user(ben), id)).toBe(200);
   });
+
+  it("looks again ten seconds after a look during which a page went to the trash", async () => {
+    const { a, b } = await copied();
+    await trash(a);
+    await look();
+    const reading = await startReading(pool, ws.id);
+    await trash(b);
+    await writeShown(pool, ws.id, reading);
+    const { rows } = await pool.query("SELECT asked IS NOT NULL AS asked, due_at >= looked_at + interval '10 seconds' AS later FROM app.file_look WHERE workspace_id = $1", [ws.id]);
+    expect(rows).toEqual([{ asked: true, later: true }]);
+  });
 });
