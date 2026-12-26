@@ -36,7 +36,7 @@ Two things to know about us: Decklepad keeps your pages on our server and isn't 
 - **A note shown inside another** becomes a link to it.
 - **A link to a heading** in another note goes to the top of its page.
 - **A link that fits two notes** with the same name stays as text, and the report names them.
-- **Highlights** become bold, and **math** stays as text, not drawn.
+- **Highlights** become bold, and **math** stays as you wrote it, as text and not drawn.
 - **Tags** stay as words. They don't gather notes.
 - **Hidden notes** between %% signs are left out when they surely are that. One we can't be sure of stays, where everyone can read it, and the report counts it. Look for those before you invite anyone.
 - **What a plugin draws,** such as a list made by a query, arrives as the code that made it.
@@ -45,7 +45,7 @@ Two things to know about us: Decklepad keeps your pages on our server and isn't 
 
 ## How to move
 
-- **Start with one project.** Make a ZIP of that project's folder, not of the whole vault. Our import also reads hidden folders, so notes you deleted and your plugins' files could come too.
+- **Start with one project.** Make a ZIP of that project's folder. Our import leaves out hidden folders, so your settings, your plugins and the notes in the vault's trash don't come along.
 - **Check it.** Open the ZIP in the [import check](/check/). It reads the ZIP in your browser, uploads nothing, and lists what would change.
 - **Import it.** In Decklepad, open **Settings**, then **Import**, and drop the ZIP. You see the same list before anything is made. Your vault isn't touched.
 - **Changed your mind?** For 30 days you can take a first import back, except the pages your team has changed, commented on or shared since.

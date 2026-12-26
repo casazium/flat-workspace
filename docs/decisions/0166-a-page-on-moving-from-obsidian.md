@@ -16,7 +16,7 @@ The owner asked for a page on moving from Obsidian to a team workspace. The site
 - **Nothing negative is said of Obsidian,** as the owner asked. No table sets the two side by side, and no limit, cost or lack of theirs is named. The page says what Obsidian does well and that people may want both.
 - **It says what we lack:** our sync isn't end-to-end encrypted, and there are no plugins.
 - **What it says of our import is tested.** A small folder of ours goes through the importer, and each claim's words are held against what comes out.
-- **It says to bring one project's folder, not the whole vault.** The importer reads hidden folders, and a vault's hold deleted notes and plugins' files. It also says that a hidden note we can't be sure of stays readable ([0152](0152-links-in-double-brackets.md)).
+- **It says to start with one project's folder,** and that hidden folders are left out, so a vault's settings, plugins and deleted notes don't come along ([0167](0167-hidden-folders-and-math-on-import.md)). It also says that a hidden note we can't be sure of stays readable ([0152](0152-links-in-double-brackets.md)).
 - **What it says of Obsidian is from Obsidian's own pages,** which it links to, with the month they were read.
 - **The name only.** No logo, screenshot or wording of theirs, and a line saying we have no tie to them.
 
@@ -24,5 +24,5 @@ The owner asked for a page on moving from Obsidian to a team workspace. The site
 
 ## Consequences
 
-- If the importer starts to skip hidden folders, the test of that claim fails, and the page should change with it.
+- If the importer changes what it does with hidden folders, the test of that claim fails, and the page should change with it.
 - What the page says of Obsidian can go out of date, and no test notices. Read it against their pages when the site next changes, and at least twice a year.

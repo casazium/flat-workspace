@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { folderDatabases, importFiles, type ImportBundle } from "@workspace/import";
+import { folderDatabases, importFiles, openDrop, type Ignored, type ImportBundle } from "@workspace/import";
+import { writeZip } from "@workspace/import/testing/zip";
 import { beforeAll, describe, expect, it } from "vitest";
 import { text } from "./text.ts";
 
@@ -19,6 +20,7 @@ const FOLDER: Record<string, string | Uint8Array> = {
     "==Marked== and %%a hidden note%% stay apart. %% perhaps hidden %%",
     "- [ ] Open task\n- [x] Done task",
     "$$\nx^2\n$$",
+    "Here $a*b*c$ too.",
     '```dataview\nTABLE status FROM "Projects"\n```',
     "| A | B |\n|---|---|\n| 1 | 2 |",
     "One of two: [[Same]]. A file: [[terms.pdf]].",
@@ -34,8 +36,11 @@ const FOLDER: Record<string, string | Uint8Array> = {
   "Board.canvas": '{"nodes":[],"edges":[]}',
   "Books.base": "views:\n  - type: table\n",
   ".trash/Deleted.md": "Thrown away.",
+  ".obsidian/plugins/one/README.md": "How to use it.",
+  ".obsidian/app.json": "{}",
 };
 let bundle: ImportBundle;
+let ignored: Ignored[];
 const page = (path: string) => bundle.pages.find((p) => p.path === path)!;
 const home = () => JSON.stringify(page("Home.md").doc);
 /** Every node of the page of `type`, in order. */
@@ -50,7 +55,11 @@ function nodes(path: string, type: string): Array<{ attrs?: Record<string, unkno
 }
 const left = () => bundle.report.items.filter((i) => i.outcome === "skipped" && i.construct === "attachment").map((i) => i.file).sort();
 beforeAll(async () => {
-  bundle = await importFiles(Object.entries(FOLDER).map(([path, bytes]) => ({ path, bytes: typeof bytes === "string" ? new TextEncoder().encode(bytes) : new Uint8Array(bytes) })), { workers: 1 });
+  // As a ZIP, the way the page says to bring it.
+  const zip = writeZip(Object.entries(FOLDER).map(([name, data]) => ({ name, data })));
+  const opened = await openDrop([{ path: "Vault.zip", file: new Blob([new Uint8Array(zip)]) }]);
+  ignored = opened.ignored;
+  bundle = await importFiles(await Promise.all(opened.files.map(async (f) => ({ path: f.path, bytes: await f.read(f.size) }))), { workers: 1 });
 }, 30_000);
 
 const code = (code: string) => bundle.report.items.filter((i) => i.code === code).map((i) => i.file);
@@ -99,9 +108,15 @@ describe("negative", () => {
     expect(code("hidden-note-kept")).toEqual(["Home.md"]);
   });
 
-  it("warns against bringing a whole vault, whose hidden folders hold deleted notes that would come too", () => {
-    expect(said).toContain("not of the whole vault. Our import also reads hidden folders, so notes you deleted");
-    expect(page(".trash/Deleted.md")).toBeDefined();
+  it("leaves out hidden folders: settings, plugins and the notes in the trash", () => {
+    expect(said).toContain("Our import leaves out hidden folders, so your settings, your plugins and the notes in the vault's trash don't come along.");
+    expect(ignored.map((i) => [i.path.replace(/\/$/, ""), i.why]).sort()).toEqual([[".obsidian", "hidden folder"], [".trash", "hidden folder"]]);
+    expect(bundle.pages.length).toBeGreaterThan(4);
+    expect(bundle.pages.filter((p) => p.path.startsWith(".") || JSON.stringify(p.doc).includes("Thrown away"))).toEqual([]);
+  });
+
+  it("keeps math as it was written", () => {
+    expect(home()).toContain("Here $a*b*c$ too.");
   });
 
   it("claims no tie to Obsidian, and gives none of its prices, which would go out of date", () => {
@@ -131,7 +146,7 @@ describe("edge cases", () => {
     ["**A link to a heading** in another note goes to the top of its page.", "link-fragment"],
     ["**A link that fits two notes** with the same name stays as text", "bracket-link-several"],
     ["**Highlights** become bold", "highlight-as-bold"],
-    ["**math** stays as text, not drawn.", "math-kept"],
+    ["**math** stays as you wrote it, as text and not drawn.", "math-kept"],
   ])("changes what the page says changes, and reports it: %s", (words, why) => {
     expect(said).toContain(words);
     expect(code(why)).toContain("Home.md");
