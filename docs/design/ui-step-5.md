@@ -64,7 +64,7 @@ A property is still sent whole. If one person changes a colour offline while ano
 
 ## Not in this step
 
-Filters and sorts, column widths, wrapping, dragging columns, an undo for a removed option.
+Filters and sorts, column widths (since built, [decision 0161](../decisions/0161-column-widths.md)), wrapping, dragging columns, an undo for a removed option.
 
 ## Tests
 

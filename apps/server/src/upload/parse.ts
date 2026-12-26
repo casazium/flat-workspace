@@ -48,6 +48,7 @@ export type Op = {
   /**
    * A `row_values` PATCH: the properties whose cells it changed. PowerSync sends the whole `cells` object, so the
    * server applies only these keys, and two people's edits to different cells of a row both survive (decision 0046).
+   * A `database_view` PATCH: the parts of the view it changed (decision 0161), for the same reason.
    */
   props?: string[];
   /** A formula definition edit: the `rev` the device saw (formula-write-contract.md §3). */
@@ -171,7 +172,7 @@ export function parseUpload(body: unknown): Upload {
     const { opId, createdAt, ...extra } = metadata(o.metadata, at);
     if (seen.has(opId)) throw new BadRequest(`${at}: opId ${opId} appears twice`);
     seen.add(opId);
-    if (extra.props !== undefined && !(table === "row_values" && kind === "PATCH")) throw new BadRequest(`${at}: metadata.props is for cell edits`);
+    if (extra.props !== undefined && !((table === "row_values" || table === "database_view") && kind === "PATCH")) throw new BadRequest(`${at}: metadata.props is for edits of cells and views`);
     if ((extra.baseRev !== undefined || extra.afterOpId !== undefined) && !(table === "formula_definition" && kind === "PATCH")) {
       throw new BadRequest(`${at}: metadata.baseRev and afterOpId are for formula edits`);
     }

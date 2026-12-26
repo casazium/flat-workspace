@@ -149,6 +149,11 @@ export const MAX_VIEW_REFS = 200;
 export const MAX_VIEW_FILTERS = 50;
 export const MAX_VIEW_SORTS = 20;
 
+/** Columns with a width of their own: more than a database has properties, since deleted ones keep theirs. */
+export const MAX_COLUMN_WIDTHS = 1_000;
+/** Far wider than the app draws (decision 0161): an app leaves out a view it can't read, so raising its own bound later mustn't make one. */
+export const MAX_STORED_WIDTH = 10_000;
+
 /** What a view's filters and sorts name: a property, or `title`, the row's name, which every database has. */
 export const TITLE_REF = "title";
 const ViewRef = z.union([PropertyId, z.literal(TITLE_REF)]);
@@ -174,6 +179,15 @@ export const View = z
     groupByPropertyId: PropertyId.optional(),
     /** Properties this view doesn't show (M3 PR 4). The table shows the rest in the database's order. */
     hiddenPropertyIds: z.array(PropertyId).max(MAX_VIEW_REFS).default([]),
+    /**
+     * Columns' widths in pixels, by property, `title` for the names' column (decision 0161). Absent for none. Never given a
+     * default: a view from an app that doesn't know of widths is told from one that has none by its absence.
+     */
+    columnWidths: z
+      .record(z.string(), z.number().int().min(1).max(MAX_STORED_WIDTH))
+      .refine((widths) => Object.keys(widths).every((c) => ViewRef.safeParse(c).success), "a width is for a property or the title")
+      .refine((widths) => Object.keys(widths).length <= MAX_COLUMN_WIDTHS, `at most ${MAX_COLUMN_WIDTHS} widths`)
+      .optional(),
   })
   .superRefine((view, ctx) => {
     if (view.type === "board" && view.groupByPropertyId === undefined) {

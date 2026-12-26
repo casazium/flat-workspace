@@ -159,6 +159,9 @@ export async function openSidebar(page: Page) {
       // Open, not merely visible: closed, it's off the screen, which Playwright still counts as visible.
       await expect(list).toHaveClass(/\bopen\b/, { timeout: 2_000 });
     }).toPass({ timeout: 30_000 });
+    // And in its place: it slides in for 0.2 s. On a slow machine Playwright can take a button for still before the slide
+    // is drawn, press it, and let go once it has moved away, which is no click.
+    await list.evaluate((el) => Promise.allSettled(el.getAnimations().map((a) => a.finished)));
   }
   return list;
 }

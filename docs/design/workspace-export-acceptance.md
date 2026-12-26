@@ -23,7 +23,7 @@ Each acceptance item from [the plan](workspace-export.md), with the tests that s
 - **The role, checked throughout:** `apps/server/src/exports/runner.test.ts:157` removed or demoted while it is made; `:173` between the last check and the end; `:191` before a download.
 - **Restarts:** `apps/server/src/exports/runner.test.ts:105` a server that died, and one that closed in order; `:311` a server that lost its lease leaves the new one's work alone; `:145` a job that keeps failing is given up.
 - **Limits:** `apps/server/src/exports/runner.test.ts:221` two at once across servers; `:235` one at a time and three a day each; `:127` no room on the disk; `apps/server/src/exports/runner.test.ts:296` or too little left while it is made; `apps/server/src/exports/snapshot.test.ts:263` the size it is checked against.
-- **Memory:** `packages/export/src/workspace/write.test.ts:168` few databases' rows held at once, however many there are.
+- **Memory:** `packages/export/src/workspace/write.test.ts:169` few databases' rows held at once, however many there are.
 - **Cancelling:** `apps/server/src/exports/runner.test.ts:262` here and on another server; `apps/server/src/exports/archive.test.ts:77` the worker stops, and one out of memory fails only its export; `apps/server/src/exports/snapshot.test.ts:285` a query under way stops.
 
 ## Handing it over and deleting it

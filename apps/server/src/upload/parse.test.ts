@@ -102,4 +102,16 @@ describe("edge cases", () => {
     expect(canonical({ b: [1, { d: 2, c: "é" }], a: null })).toBe('{"a":null,"b":[1,{"c":"é","d":2}]}');
     expect(canonical(undefined)).toBe("null");
   });
+
+  it("takes the parts a change names for cells and views alone, in their edits, and tells two by them", () => {
+    const props = (table: string, kind: string, list: unknown) => op({ op: kind, table, ...(kind === "DELETE" ? {} : { data: { view: "{}" } }), metadata: JSON.stringify({ opId: "o", createdAt: 1, props: list }) });
+    for (const table of ["row_values", "database_view"]) {
+      expect(parseUpload({ installId: "i", ops: [props(table, "PATCH", ["name", "width:title"])] }).ops[0]!.props).toEqual(["name", "width:title"]);
+      for (const kind of ["PUT", "DELETE"]) expect(() => parseUpload({ installId: "i", ops: [props(table, kind, ["name"])] })).toThrow(/cells and views/);
+      for (const list of [[], "name", ["na me"], Array.from({ length: 201 }, (_, i) => `p${i}`)]) expect(() => parseUpload({ installId: "i", ops: [props(table, "PATCH", list)] })).toThrow(BadRequest);
+    }
+    for (const table of ["page", "database_property"]) expect(() => parseUpload({ installId: "i", ops: [props(table, "PATCH", ["name"])] })).toThrow(/cells and views/);
+    const hash = (list: string[]) => parseUpload({ installId: "i", ops: [props("database_view", "PATCH", list)] }).ops[0]!.hash;
+    expect(hash(["name"])).not.toBe(hash(["sorts"]));
+  });
 });

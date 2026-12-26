@@ -167,7 +167,13 @@ function Problem({ id, beside, text }: { id: string; beside: RefObject<HTMLEleme
     };
     place();
     window.addEventListener("scroll", place, true);
-    return () => window.removeEventListener("scroll", place, true);
+    // Its column may change width while it is open (decision 0161).
+    const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(place);
+    if (beside.current !== null) sized?.observe(beside.current);
+    return () => {
+      window.removeEventListener("scroll", place, true);
+      sized?.disconnect();
+    };
   }, [beside, text]);
   return (
     <span ref={note} className="problem" id={id} role="alert">

@@ -494,6 +494,10 @@ describe("edge cases", () => {
     await op(w.other, "PATCH", "page", plan.id, { title: "Plan" });
     await trash(w.other, plan.id);
     await restore(w.other, plan.id);
+    // A column widened (decision 0161), as a device sends it.
+    const v = (await pool.query<{ id: string; view: Data }>("SELECT id, view FROM app.database_view WHERE database_id = $1", [(await page(w.id, "people")).id])).rows[0]!;
+    await op(w.other, "PATCH", "database_view", v.id, { view: JSON.stringify({ ...v.view, columnWidths: { title: 400 } }) });
+    expect((await pool.query("SELECT view->'columnWidths' AS w FROM app.database_view WHERE id = $1", [v.id])).rows).toEqual([{ w: { title: 400 } }]);
     // A row's page opened, with nothing written on it.
     await editBody(w.other, ada.id, null);
     const link = `l_gone_${wsN}_0123456789`;

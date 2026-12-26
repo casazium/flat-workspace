@@ -131,7 +131,10 @@ await device("u_olu", held, async (db, opts, send) => {
     const view = await d.addView("d_tasks", { name: "Board", type: "board", filters: [], sorts: [], groupByPropertyId: STATUS, hiddenPropertyIds: [] });
     const spare = await d.addView("d_tasks", { name: "Spare", type: "table", filters: [], sorts: [], hiddenPropertyIds: [] });
     await d.deleteView(spare);
-    await d.setView({ ...table, id: view, name: "Kanban", type: "board", groupByPropertyId: STATUS });
+    const kanban = { name: "Kanban", type: "board", groupByPropertyId: STATUS };
+    // Before decision 0161, a view was written whole.
+    if (d.editView === undefined) await d.setView({ ...table, id: view, ...kanban });
+    else await d.editView(view, (v: object) => ({ ...v, ...kanban }));
     await d.moveRows([{ id: "r_first", sortKey: "m" }], { rowId: "r_first", cells: { [STATUS]: null } });
   }
   if (comments !== null) {

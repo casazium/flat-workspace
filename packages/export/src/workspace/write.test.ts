@@ -150,7 +150,7 @@ describe("negative", () => {
           ? {
               ...d,
               properties: [...d.properties, { position: "z0", property: { id: pid("hiddenrel"), name: "Secret link", version: 0, deletedAt: null, type: "relation", targetDatabaseId: "db_hidden" } }],
-              views: d.views.map((v, i) => (i === 0 ? { ...v, view: { ...v.view, filters: [...v.view.filters, { propertyId: pid("rel"), operator: "contains", value: ["pr_1", "pr_hidden"] }, { propertyId: pid("hiddenrel"), operator: "isEmpty" }], sorts: [...v.view.sorts, { propertyId: pid("hiddenrel"), direction: "asc" }], hiddenPropertyIds: [...v.view.hiddenPropertyIds, pid("hiddenrel")] } } : v)),
+              views: d.views.map((v, i) => (i === 0 ? { ...v, view: { ...v.view, filters: [...v.view.filters, { propertyId: pid("rel"), operator: "contains", value: ["pr_1", "pr_hidden"] }, { propertyId: pid("hiddenrel"), operator: "isEmpty" }], sorts: [...v.view.sorts, { propertyId: pid("hiddenrel"), direction: "asc" }], hiddenPropertyIds: [...v.view.hiddenPropertyIds, pid("hiddenrel")], columnWidths: { ...v.view.columnWidths, [pid("hiddenrel")]: 200 } } } : v)),
             }
           : // A rollup in Projects, through the backlink, onto the Tasks relation to the hidden database.
             { ...d, properties: [...d.properties, { position: "z0", property: { id: pid("rollhidden"), name: "Secret roll", version: 0, deletedAt: null, type: "rollup", relationPropertyId: pid("back"), targetPropertyId: pid("hiddenrel"), aggregate: "count" } }] },
@@ -160,6 +160,7 @@ describe("negative", () => {
     for (const secret of ["pr_hidden", pid("hiddenrel"), "Secret roll", pid("rollhidden")]) expect(all).not.toContain(secret);
     // What the view may name is kept.
     expect(text("Tasks/Tasks.schema.yaml")).toContain("- pr_1");
+    expect((parse(text("Tasks/Tasks.schema.yaml")) as { views: Array<{ columnWidths?: unknown }> }).views.map((v) => v.columnWidths)).toEqual([{ title: 340, [pid("text")]: 420, [pid("rel")]: 90 }, undefined]);
   });
 
 });
