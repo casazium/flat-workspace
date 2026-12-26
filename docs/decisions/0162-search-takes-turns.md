@@ -7,7 +7,7 @@
 
 ## Context
 
-One worker keeps search's index for every team on a server. It read changed pages in one line, the longest waiting first. An import makes thousands of pages due at once, so a page typed after it, in any team, waited for the whole import. A browser test that imports 6,000 pages was probably making the search test after it fail this way.
+One worker keeps search's index for every team on a server. It read changed pages in one line, the longest waiting first. An import makes thousands of pages due at once, so a page typed after it, in any team, waited for the whole import. A browser test that imports 6,000 pages was probably making a search test after it fail this way: it failed in two full runs without this change, and passed in one with it.
 
 Catch-ups had the same fault. Changing a property's type makes every row of its database due, and with the pauses between them 50,000 rows take about 20 minutes, during which another team's rows weren't read.
 
