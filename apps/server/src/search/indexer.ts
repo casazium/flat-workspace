@@ -20,7 +20,7 @@ import { bodyBlocks, cellsOf, pageWords, type Block, type Cell } from "./text.ts
  *   settling the due row are two transactions, so nothing that saves or deletes a page can wait on it in a circle.
  * - Pages changed by someone go before pages waiting for a catch-up, which are read one at a time with a pause.
  * - Teams take turns, a page each, in changes and in catch-ups alike (decision 0162): a page typed while another team's
- *   import of thousands is read waits for one page of each team, not for the import.
+ *   import of thousands is read waits for a page or two of each team, not for the import.
  */
 
 /** How long a server has to read one page before another may. */
@@ -208,7 +208,7 @@ export async function spreadDatabases(pool: pg.Pool): Promise<number> {
     const marked = await pool.query(
       `INSERT INTO app.page_text_due AS d (page_id, workspace_id, stamp, due_at, first_at, fresh)
        SELECT id, workspace_id, nextval('app.page_text_stamp'), now(), now(), false FROM app.page WHERE parent_id = $1 AND kind = 'row' ORDER BY id
-       ON CONFLICT (page_id) DO UPDATE SET stamp = EXCLUDED.stamp`,
+       ON CONFLICT (page_id) DO UPDATE SET workspace_id = EXCLUDED.workspace_id, stamp = EXCLUDED.stamp`,
       [database_id],
     );
     spread += marked.rowCount ?? 0;

@@ -273,6 +273,11 @@ describe("edge cases", () => {
     await q("INSERT INTO app.database_text_due (database_id, stamp) VALUES ('db', nextval('app.page_text_stamp'))");
     expect(await spreadDatabases(db.pool)).toBe(1);
     expect(await teamsDue(db.pool, false)).toEqual(["w2"]);
+    // Due already without its team, as from a server from before the turns: it's given it.
+    await q("UPDATE app.page_text_due SET workspace_id = ''");
+    await q("INSERT INTO app.database_text_due (database_id, stamp) VALUES ('db', nextval('app.page_text_stamp'))");
+    await spreadDatabases(db.pool);
+    expect(await teamsDue(db.pool, false)).toEqual(["w2"]);
     await q("DELETE FROM app.page_text_due");
     expect(await markOldRules(db.pool, WORD_RULES + 1)).toBe(2);
     expect(await teamsDue(db.pool, false)).toEqual(["w2"]);

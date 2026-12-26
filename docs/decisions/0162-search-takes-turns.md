@@ -15,13 +15,14 @@ Catch-ups had the same fault. Changing a property's type makes every row of its 
 
 **Teams take turns, a page each.** The worker lists the teams with a page due, reads the longest waiting page of each, and lists them again. Changes still go before catch-ups, and each kind has its own turns.
 
-**Each due page names its team** (`app.page_text_due.workspace_id`, written as changes are folded). The index on the table begins with it, so listing the teams skips from one to the next and costs by the number of teams waiting, not by their pages.
+**Each due page names its team** (`app.page_text_due.workspace_id`, written as changes are folded). The table's index is by change or catch-up, then team, then when each is due, so listing the teams skips from one to the next and costs by the number of teams waiting, not by their pages.
 
 **A page whose team isn't known is still read.** Its team is empty when the page was deleted before its change was folded, or when a server from before the migration made it due. Those pages take turns as one team.
 
 ## Consequences
 
 - **Measured** on an Apple-silicon laptop, Postgres 17.6 in Docker, with 30,000 pages of one team waiting: a page made in another team was searchable after 2.0 to 2.1 seconds, which is the 2 seconds it waits for more typing. Before, it wasn't after 40.
+- While the migration runs, a search waits for it: 0.46 seconds with 100,000 pages due. Saving a page doesn't.
 - Reading stays in one line, so the import itself is read no faster. It ran at 535 pages a second, against 611 before, in one run of 5 seconds each.
 - **A team still waits for its own import.** Someone who imports 6,000 pages and then types finds the typed page once the import is read. That could be mended the same way, by turns within a team, if it's ever noticed.
-- A new team waits for one page of each other team, so with hundreds of teams changing pages at once the wait grows with their number.
+- A team that joins waits for the rest of the round and then goes last in the next: at most two pages of each other team. With hundreds of teams changing pages at once, the wait grows with their number.
