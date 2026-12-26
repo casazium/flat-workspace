@@ -1,0 +1,58 @@
+# Column widths
+
+**Status:** draft, 26 December 2026. Three questions at the end wait for an answer.
+
+## What it fixes
+
+Every property's column is 180 px and the names' column is 280 (150 on a phone). A longer value is cut off, and nothing in the table shows the rest except opening the cell, which a viewer can't do.
+
+## What people get
+
+- **Drag a column's right edge** in the header to change its width, the names' column included. The column follows the pointer; letting go saves it once, and Escape puts it back. Near the table's right edge, the table scrolls as the drag goes on.
+- **Double-click the edge** to fit the longest value and the column's name.
+- **In the property's menu,** a Width line: Narrower, Wider, Fit to values, and Reset. That is the way by touch, where an edge is too thin to hold, and by keyboard.
+- **Shift+Alt with the left or right arrow** changes the selected cell's column by 20 px, the names' column too. Alt with up and down already moves rows. Alt with left alone is Back in some browsers.
+- **A value that is still cut off shows whole in a tooltip** when the mouse rests on it.
+- From 60 px to 800.
+
+## Where widths are kept
+
+**In the view,** beside its filters and hidden properties, as `columnWidths`: a width for each property that has one, and `title` for the names. A column without one is as wide as today, so nothing changes until someone drags.
+
+- Everyone sees the same table, on every device, and offline. Two views of one database can differ.
+- No migration and no new sync rule, so no device has to download anything again. Copies, templates, exports and imports carry views already; each must also renumber or leave out the ids in `columnWidths`.
+- **An older app doesn't know the field** and would send the view back without it. So a view that arrives without `columnWidths` keeps the widths the server holds. Reset sends an empty list, not a missing one.
+- **The bounds are the app's, not the schema's.** An app leaves out a view it can't read. If the schema refused 900 px, raising the maximum later would hide views from older apps. The schema takes any whole number from 1 to 10,000, and the app draws it between its own bounds.
+- A width for a property that was since deleted stays, and is used again if it's restored.
+
+**Who may change them:** whoever may edit the database, as with filters. A viewer can drag too, for themselves, until they leave the page: nothing is saved.
+
+**On a phone,** the names' column stays 150 px whatever is stored. Other columns use their width, up to what fits beside it, so a whole column can always be seen.
+
+## Drawing
+
+`grid.ts` finds a column by dividing by 180. It will use each column's left edge, added up once when widths or columns change, with a binary search for the first in view. Rows keep one height, so their arithmetic stays. While an edge is dragged only the header and the rows on screen are drawn again, as when scrolling.
+
+Fitting measures text without drawing it, for the first 2,000 rows of the view: a pause nobody notices, where 50,000 rows with formulas would freeze the page.
+
+## Limits
+
+- **A view is sent whole.** If one person widens a column offline while another changes that view's filter, the one that arrives last wins. It's so for every view setting today. Widths are changed more often, so it will happen more.
+- Rows stay one line high. Wrapping long text needs rows of different heights, which changes scrolling for every table.
+
+## Tests
+
+- **Widths and scrolling** (`grid.test.ts`): no columns, one, 200; all narrow, all wide, mixed; scrolled to each end and past it; the same answers as today when no width is set.
+- **The table:** dragging, letting go outside the window, Escape, a second finger, double-click, keys, the menu, a viewer, a column removed or hidden during a drag, a cell open for typing while a column changes, a phone.
+- **The server:** a width for another database's property, text, zero, negative and fractions refused; a view from each older app keeps the widths; Reset clears them.
+- **Together:** a copy, a template, an export and its import keep widths; two people at once; offline and back.
+- **In four browsers:** widen, reload on a second device, fit, and scroll a wide database to its end.
+- Scrolling time on a wide database, before and after.
+
+One pull request, with a decision record.
+
+## Questions
+
+1. **Shared or personal?** Recommended: shared, in the view, as above. Personal widths would let each person arrange their own, but everyone would have to widen the same column.
+2. **Can a viewer widen columns for themselves until they leave the page?** Recommended: yes.
+3. **Leave wrapping long text for later?** Recommended: yes. Widening, fitting and the tooltip cover most of it.
