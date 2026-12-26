@@ -963,17 +963,22 @@ describe("edge cases, a re-imported page's files (decision 0151)", () => {
     return results.at(-1)!.status;
   };
   /** A page with an export in it, and the export changed and ready to go there again, started but not run. */
+  /** Starts an import that nothing writes until the test does. */
+  async function startOnly(b: Browser, id: string): Promise<void> {
+    target = () => manual;
+    try {
+      expect((await b.call("POST", `/api/imports/${id}/start`, {})).statusCode).toBe(200);
+    } finally {
+      target = () => app;
+    }
+  }
+
   async function again(w: W): Promise<{ holder: string; id: string }> {
     const holder = `p_holder_${wsN}`;
     await pool.query("INSERT INTO app.page (id, workspace_id, title, sort_key, created_by) VALUES ($1, $2, 'Holder', 'a', $3)", [holder, w.id, w.member.userId]);
     await start(w.member, (await ready(w.member, withFiles("one"), "Export", { parentId: holder })).id);
     const { id } = await ready(w.member, withFiles("two"), "Export", { parentId: holder });
-    target = () => manual;
-    try {
-      expect((await w.member.call("POST", `/api/imports/${id}/start`, {})).statusCode).toBe(200);
-    } finally {
-      target = () => app;
-    }
+    await startOnly(w.member, id);
     return { holder, id };
   }
 
@@ -1010,19 +1015,22 @@ describe("edge cases, a re-imported page's files (decision 0151)", () => {
 
   it("doesn't name a page that is deleted for good just as it finishes", async () => {
     const w = await workspace();
-    const top = async () => (await pool.query("SELECT result -> 'top' AS top FROM app.import_job WHERE workspace_id = $1 ORDER BY created_at DESC LIMIT 1", [w.id])).rows[0].top;
     const me = { userId: (await signedIn("owner", w.id)).userId, workspaceId: w.id };
-    const { holder, id } = await again(w);
-    let removed: Promise<{ deleted: number }> | undefined;
-    const slow = before("SELECT id, title FROM app.page", async () => {
-      await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [holder]);
-      removed = lookAtPage(pool, me, holder).then(({ mark }) => deleteForGood(pool, me, holder, mark));
-      await expect.poll(async () => (await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rowCount, { timeout: 10_000 }).toBeGreaterThan(0);
+    const { id } = await ready(w.member, { "Plan.md": "# Plan", "Kept.md": "# Kept" });
+    await startOnly(w.member, id);
+    let removed: Promise<unknown> | undefined;
+    let settled = false;
+    // Between reading the names and saying what it made. The deletion waits for that, or it has nothing to take the name from.
+    const slow = before("UPDATE app.import_job SET state = $3", async () => {
+      const plan = (await page(w.id, "Plan")).id;
+      await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [plan]);
+      removed = lookAtPage(pool, me, plan).then(({ mark }) => deleteForGood(pool, me, plan, mark)).finally(() => (settled = true));
+      await expect.poll(async () => settled || (await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rowCount! > 0, { timeout: 10_000 }).toBe(true);
     });
     await writeJob({ pool: slow, raw, files, quotaBytes: QUOTA, bodies }, (await loadJob(pool, id))!);
-    expect((await removed!).deleted).toBeGreaterThan(1);
-    expect(await stateOf(id)).toBe("done");
-    expect(await top()).toEqual([]);
+    expect(await removed).toEqual({ deleted: 1 });
+    const { state, top } = (await pool.query("SELECT state, result -> 'top' AS top FROM app.import_job WHERE id = $1", [id])).rows[0];
+    expect([state, top.map((t: { title: string }) => t.title)]).toEqual(["done", ["Kept"]]);
   }, 20_000);
 
   it("ends when the page it goes to was deleted for good first", async () => {
