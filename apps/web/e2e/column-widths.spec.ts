@@ -74,7 +74,7 @@ test.describe("positive", () => {
     const lines = await grid(page).locator(".grid-row").evaluateAll((rows) =>
       rows.map((row) => {
         const [box, title] = [row.getBoundingClientRect(), row.querySelector(".title-cell")!.getBoundingClientRect()];
-        const drawn = document.elementFromPoint(title.x + title.width / 2, box.bottom - 0.5);
+        const drawn = document.elementFromPoint(title.x + title.width / 2, box.bottom - 1);
         return { height: box.height, line: drawn === row, width: getComputedStyle(row).borderBottomWidth };
       }),
     );
