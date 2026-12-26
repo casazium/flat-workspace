@@ -65,7 +65,7 @@ export const PAGES: readonly SitePage[] = [
     path: "/from-obsidian",
     file: "from-obsidian.html",
     title: "Moving from Obsidian to a team workspace | Decklepad",
-    description: "When to stay with Obsidian and when a team needs a shared workspace, what comes with you, what doesn't, and how to check first.",
+    description: "Keep Obsidian for your own notes and bring a project to a shared workspace: what a team gets, what comes with you, and how to check first.",
     Body: written("/from-obsidian", "./text/from-obsidian.md"),
   },
   // The same files the app shows, where people accept them (decision 0107).

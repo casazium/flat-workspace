@@ -67,7 +67,7 @@ describe("negative", () => {
 
   it("links only to pages that are there, each page's own places, our addresses and the few sites it names", () => {
     const known = new Set([...paths.filter((p) => p !== null), "/check/", "/licenses.txt", "#main", "/#try"]);
-    const outside = ["https://casazium.com/", "https://github.com/casazium/flat-workspace", `${APP}/`, ...["help/sync/collaborate", "help/sync/security", "pricing"].map((at) => `https://obsidian.md/${at}`)];
+    const outside = ["https://casazium.com/", "https://github.com/casazium/flat-workspace", `${APP}/`, ...["help/sync/security", "plugins", "license"].map((at) => `https://obsidian.md/${at}`)];
     for (const path of paths) {
       for (const a of show(path).querySelectorAll("a")) {
         const href = a.getAttribute("href")!;
