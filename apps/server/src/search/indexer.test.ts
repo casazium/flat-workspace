@@ -3,7 +3,7 @@ import { encodeDoc, jsonToYDoc } from "@workspace/editor";
 import { WORD_RULES } from "@workspace/search";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { claim, fold, FOLD_EVERY_MS, indexDue, LEASE_S, markOldRules, readClaimed, readPage, spreadDatabases, startIndexer, storeText } from "./indexer.ts";
+import { fold, FOLD_EVERY_MS, indexDue, LEASE_S, markOldRules, readClaimed, readPage, spreadDatabases, startIndexer, storeText, takeTurns, teamsDue } from "./indexer.ts";
 
 /**
  * Search's worker (M1b PR 2, decision 0073): pages are read as they fall due, changes before catch-ups, and old text
@@ -15,7 +15,7 @@ const run = () => indexDue({ pool: db.pool, pauseMs: 0 });
 
 beforeAll(async () => {
   db = await testDatabase();
-  await q("INSERT INTO app.workspace (id, name) VALUES ('w1', 'One')");
+  await q("INSERT INTO app.workspace (id, name) VALUES ('w1', 'One'), ('w2', 'Two'), ('w3', 'Three')");
 }, 60_000);
 afterAll(async () => {
   await db.drop();
@@ -31,6 +31,18 @@ const body = (...lines: string[]) => Buffer.from(encodeDoc(jsonToYDoc({ type: "d
 async function makePage(id: string, title: string, ...lines: string[]) {
   await q("INSERT INTO app.page (id, workspace_id, sort_key, title) VALUES ($1, 'w1', 'a', $2)", [id, title]);
   if (lines.length > 0) await q("INSERT INTO page_bodies.page_body (page_id, snapshot) VALUES ($1, $2)", [id, body(...lines)]);
+}
+/** Pages of a team due already, `from` seconds ago and later, the first longest: as an import leaves them, or a catch-up. */
+async function backlog(team: string, count: number, { from = 3600, fresh = true } = {}) {
+  await q("INSERT INTO app.page (id, workspace_id, sort_key, title) SELECT $1 || '-' || n, $1, 'a', 'Imported ' || n FROM generate_series(1, $2::int) n", [team, count]);
+  await fold(db.pool);
+  await q("UPDATE app.page_text_due SET fresh = $2, due_at = now() - make_interval(secs => $3 - split_part(page_id, '-', 2)::int * 0.01) WHERE workspace_id = $1", [team, fresh, from]);
+}
+/** The next `count` pages the worker takes, by id. */
+async function taken(next: ReturnType<typeof takeTurns>, count: number) {
+  const ids: Array<string | null> = [];
+  for (let i = 0; i < count; i++) ids.push((await next())?.page_id ?? null);
+  return ids;
 }
 /** Everything changed so far due now, as if its 2 seconds had passed. */
 const dueNow = async () => {
@@ -86,9 +98,9 @@ describe("positive", () => {
     await q("UPDATE app.page_text_due SET fresh = false, due_at = now() - interval '1 hour' WHERE page_id = 'old'");
     await dueNow();
     await q("UPDATE app.page_text_due SET due_at = now() - interval '1 hour' WHERE page_id = 'old'");
-    expect((await claim(db.pool))?.page_id).toBe("new");
-    expect((await claim(db.pool))?.page_id).toBe("old");
-    expect(await claim(db.pool)).toBeNull();
+    expect((await takeTurns(db.pool)())?.page_id).toBe("new");
+    expect((await takeTurns(db.pool)())?.page_id).toBe("old");
+    expect(await takeTurns(db.pool)()).toBeNull();
   });
 
   it("makes pages read with other word rules due for a catch-up, once", async () => {
@@ -126,6 +138,33 @@ describe("positive", () => {
     expect(await fold(db.pool, 2)).toBe(5);
     expect((await q("SELECT count(*)::int AS n FROM app.page_text_changed")).rows[0].n).toBe(0);
     expect(await fold(db.pool, 2)).toBe(0);
+  });
+
+  it("finds a page typed after another team's import of hundreds, long before the import is read", async () => {
+    await backlog("w1", 300);
+    await backlog("w2", 1, { from: 1 });
+    let read = 0;
+    // Stops after four pages: the import alone is three hundred, all due before the typed page.
+    await indexDue({ pool: db.pool, pauseMs: 0 }, () => read++ >= 4);
+    expect(await finds("w2-1", "imported")).toBe(true);
+    expect((await q("SELECT count(*)::int AS n FROM app.page_text_due WHERE workspace_id = 'w1'")).rows[0].n).toBe(297);
+    // And nothing of the import is lost.
+    expect(await run()).toEqual({ read: 297, failed: 0 });
+    expect(await dueIds()).toEqual([]);
+  });
+
+  it("gives each team a page in turn, each its longest waiting first, until none is left", async () => {
+    await backlog("w1", 4);
+    await backlog("w2", 2, { from: 60 });
+    await backlog("w3", 1, { from: 600 });
+    expect(await taken(takeTurns(db.pool), 8)).toEqual(["w1-1", "w3-1", "w2-1", "w1-2", "w2-2", "w1-3", "w1-4", null]);
+  });
+
+  it("takes turns in catch-ups too, and still reads every change first", async () => {
+    await backlog("w1", 3, { fresh: false });
+    await backlog("w2", 1, { from: 60, fresh: false });
+    await backlog("w3", 2, { from: 1 });
+    expect(await taken(takeTurns(db.pool), 7)).toEqual(["w3-1", "w3-2", "w1-1", "w2-1", "w1-2", "w1-3", null]);
   });
 
   it("runs on its own every interval and stops when told", async () => {
@@ -187,6 +226,58 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("lets a team that changes something mid-round in at the next round, and a change in ahead of the next catch-up", async () => {
+    await backlog("w1", 5);
+    const next = takeTurns(db.pool);
+    expect(await taken(next, 2)).toEqual(["w1-1", "w1-2"]);
+    await backlog("w2", 1, { from: 1 });
+    expect(await taken(next, 2)).toEqual(["w1-3", "w2-1"]);
+    await q("UPDATE app.page_text_due SET fresh = false WHERE workspace_id = 'w1'");
+    expect(await taken(next, 1)).toEqual(["w1-4"]);
+    await backlog("w3", 1, { from: 1 });
+    expect(await taken(next, 3)).toEqual(["w3-1", "w1-5", null]);
+  });
+
+  it("passes over a team whose pages other servers are reading, and one whose pages aren't due yet", async () => {
+    await backlog("w1", 2);
+    await backlog("w2", 1, { from: 60 });
+    await backlog("w3", 1);
+    await q("UPDATE app.page_text_due SET lease_until = now() + interval '1 minute' WHERE workspace_id = 'w1'");
+    await q("UPDATE app.page_text_due SET due_at = now() + interval '1 minute' WHERE workspace_id = 'w3'");
+    expect(await teamsDue(db.pool, true)).toEqual(["w1", "w2"]);
+    expect(await taken(takeTurns(db.pool), 2)).toEqual(["w2-1", null]);
+  });
+
+  it("names no team when nothing is due, and tells changes from catch-ups", async () => {
+    expect(await teamsDue(db.pool, true)).toEqual([]);
+    expect(await teamsDue(db.pool, false)).toEqual([]);
+    await backlog("w2", 2, { fresh: false });
+    expect(await teamsDue(db.pool, true)).toEqual([]);
+    expect(await teamsDue(db.pool, false)).toEqual(["w2"]);
+  });
+
+  it("reads a page made due without its team, as by a server from before the turns", async () => {
+    await makePage("p1", "Orphaned", "words");
+    await q("DELETE FROM app.page_text_changed");
+    await q("INSERT INTO app.page_text_due (page_id, stamp, due_at, first_at, fresh) VALUES ('p1', nextval('app.page_text_stamp'), now(), now(), true)");
+    expect(await run()).toEqual({ read: 1, failed: 0 });
+    expect(await finds("p1", "orphan")).toBe(true);
+    expect((await q("SELECT count(*)::int AS n FROM app.page_text_due")).rows[0].n).toBe(0);
+  });
+
+  it("writes the team of the pages a database's change, or new word rules, make due", async () => {
+    await q("INSERT INTO app.page (id, workspace_id, sort_key, kind) VALUES ('db', 'w2', 'a', 'database')");
+    await q("INSERT INTO app.page (id, workspace_id, sort_key, kind, parent_id, title) VALUES ('r1', 'w2', 'a', 'row', 'db', 'Row')");
+    await dueNow();
+    await run();
+    await q("INSERT INTO app.database_text_due (database_id, stamp) VALUES ('db', nextval('app.page_text_stamp'))");
+    expect(await spreadDatabases(db.pool)).toBe(1);
+    expect(await teamsDue(db.pool, false)).toEqual(["w2"]);
+    await q("DELETE FROM app.page_text_due");
+    expect(await markOldRules(db.pool, WORD_RULES + 1)).toBe(2);
+    expect(await teamsDue(db.pool, false)).toEqual(["w2"]);
+  });
+
   it("logs a page whose text Postgres won't store by id alone, leaves it off the list, and goes on", async () => {
     await makePage("odd", "Odd page", "words");
     await makePage("good", "Good page", "fine");
@@ -206,7 +297,7 @@ describe("edge cases", () => {
   it("keeps a page changed while it was read on the list, due 2 seconds on at the soonest", async () => {
     await makePage("p1", "Before");
     await dueNow();
-    const claimed = (await claim(db.pool))!;
+    const claimed = (await takeTurns(db.pool)())!;
     await q("UPDATE app.page SET title = 'After' WHERE id = 'p1'");
     await readClaimed(db.pool, claimed);
     // The change was written down while the page was read: the next fold makes it due again.
@@ -224,10 +315,10 @@ describe("edge cases", () => {
   it("doesn't give a leased page to anyone else until its lease ends", async () => {
     await makePage("p1", "Leased");
     await dueNow();
-    expect((await claim(db.pool))?.page_id).toBe("p1");
-    expect(await claim(db.pool)).toBeNull();
+    expect((await takeTurns(db.pool)())?.page_id).toBe("p1");
+    expect(await takeTurns(db.pool)()).toBeNull();
     await q("UPDATE app.page_text_due SET lease_until = now() - interval '1 second'");
-    expect((await claim(db.pool))?.page_id).toBe("p1");
+    expect((await takeTurns(db.pool)())?.page_id).toBe("p1");
     const { rows } = await q("SELECT extract(epoch FROM lease_until - clock_timestamp()) AS left FROM app.page_text_due");
     expect(Number(rows[0].left)).toBeGreaterThan(LEASE_S - 5);
   });
@@ -276,7 +367,7 @@ describe("edge cases", () => {
   it("leaves a page that isn't due yet alone", async () => {
     await makePage("p1", "Later");
     expect(await fold(db.pool)).toBe(1);
-    expect(await claim(db.pool)).toBeNull();
+    expect(await takeTurns(db.pool)()).toBeNull();
     expect(await spreadDatabases(db.pool)).toBe(0);
   });
 

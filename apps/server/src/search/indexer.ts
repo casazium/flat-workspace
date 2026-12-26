@@ -19,6 +19,8 @@ import { bodyBlocks, cellsOf, pageWords, type Block, type Cell } from "./text.ts
  * - It never holds a page and its due row at once: storing the text (which needs the page, for its foreign key) and
  *   settling the due row are two transactions, so nothing that saves or deletes a page can wait on it in a circle.
  * - Pages changed by someone go before pages waiting for a catch-up, which are read one at a time with a pause.
+ * - Teams take turns, a page each, in changes and in catch-ups alike (decision 0162): a page typed while another team's
+ *   import of thousands is read waits for one page of each team, not for the import.
  */
 
 /** How long a server has to read one page before another may. */
@@ -51,19 +53,57 @@ export async function fold(pool: pg.Pool, batch = FOLD_BATCH): Promise<number> {
   }
 }
 
-/** Leases the page that has waited longest, changes before catch-ups; null when none is due. */
-export async function claim(pool: pg.Pool): Promise<Claim | null> {
+/**
+ * The teams with a page due, the one that has waited longest first. It skips from each team's first entry in the index
+ * to the next team's, so it costs as much as there are teams waiting, however many pages each has.
+ */
+export async function teamsDue(pool: pg.Pool, fresh: boolean): Promise<string[]> {
+  const { rows } = await pool.query<{ workspace_id: string }>(
+    `WITH RECURSIVE team AS (
+       (SELECT workspace_id, due_at FROM app.page_text_due WHERE fresh = $1 ORDER BY workspace_id, due_at LIMIT 1)
+       UNION ALL
+       SELECT n.workspace_id, n.due_at FROM team t CROSS JOIN LATERAL (
+         SELECT d.workspace_id, d.due_at FROM app.page_text_due d WHERE d.fresh = $1 AND d.workspace_id > t.workspace_id ORDER BY d.workspace_id, d.due_at LIMIT 1
+       ) n
+     )
+     SELECT workspace_id FROM team WHERE due_at <= clock_timestamp() ORDER BY due_at, workspace_id`,
+    [fresh],
+  );
+  return rows.map((r) => r.workspace_id);
+}
+
+/** Leases the team's page that has waited longest; null when none is due, or other servers are reading those that are. */
+async function claimFrom(pool: pg.Pool, workspaceId: string, fresh: boolean): Promise<Claim | null> {
   const { rows } = await pool.query<Claim>(
     `UPDATE app.page_text_due d SET lease_until = clock_timestamp() + make_interval(secs => $1)
      WHERE d.page_id = (
        SELECT page_id FROM app.page_text_due
-       WHERE due_at <= clock_timestamp() AND (lease_until IS NULL OR lease_until <= clock_timestamp())
-       ORDER BY fresh DESC, due_at LIMIT 1 FOR UPDATE SKIP LOCKED
+       WHERE fresh = $2 AND workspace_id = $3 AND due_at <= clock_timestamp() AND (lease_until IS NULL OR lease_until <= clock_timestamp())
+       ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED
      )
      RETURNING d.page_id, d.stamp::text, d.fresh`,
-    [LEASE_S],
+    [LEASE_S, fresh, workspaceId],
   );
   return rows[0] ?? null;
+}
+
+/** Gives the next page to read at each call, leased, a team at a time, changes before catch-ups; null when none is due. */
+export function takeTurns(pool: pg.Pool): () => Promise<Claim | null> {
+  /** The teams still to have a page this round. */
+  const round = { changes: [] as string[], catchUps: [] as string[] };
+  const next = async (kind: "changes" | "catchUps"): Promise<Claim | null> => {
+    const fresh = kind === "changes";
+    // The rest of this round, then a new one, once: every team's pages may be with other servers.
+    for (const again of [true, false]) {
+      for (let team = round[kind].shift(); team !== undefined; team = round[kind].shift()) {
+        const claimed = await claimFrom(pool, team, fresh);
+        if (claimed !== null) return claimed;
+      }
+      if (again) round[kind] = await teamsDue(pool, fresh);
+    }
+    return null;
+  };
+  return async () => (await next("changes")) ?? (await next("catchUps"));
 }
 
 export type PageText = { workspaceId: string; title: string; cells: Cell[]; blocks: Block[] };
@@ -166,8 +206,8 @@ export async function spreadDatabases(pool: pg.Pool): Promise<number> {
   let spread = 0;
   for (const { database_id, stamp } of rows) {
     const marked = await pool.query(
-      `INSERT INTO app.page_text_due AS d (page_id, stamp, due_at, first_at, fresh)
-       SELECT id, nextval('app.page_text_stamp'), now(), now(), false FROM app.page WHERE parent_id = $1 AND kind = 'row' ORDER BY id
+      `INSERT INTO app.page_text_due AS d (page_id, workspace_id, stamp, due_at, first_at, fresh)
+       SELECT id, workspace_id, nextval('app.page_text_stamp'), now(), now(), false FROM app.page WHERE parent_id = $1 AND kind = 'row' ORDER BY id
        ON CONFLICT (page_id) DO UPDATE SET stamp = EXCLUDED.stamp`,
       [database_id],
     );
@@ -180,8 +220,8 @@ export async function spreadDatabases(pool: pg.Pool): Promise<number> {
 /** Makes every page whose text was read with other word rules due for a catch-up. Run at start. */
 export async function markOldRules(pool: pg.Pool, rules = WORD_RULES): Promise<number> {
   const { rowCount } = await pool.query(
-    `INSERT INTO app.page_text_due AS d (page_id, stamp, due_at, first_at, fresh)
-     SELECT page_id, nextval('app.page_text_stamp'), now(), now(), false FROM app.page_text WHERE rules <> $1 ORDER BY page_id
+    `INSERT INTO app.page_text_due AS d (page_id, workspace_id, stamp, due_at, first_at, fresh)
+     SELECT page_id, workspace_id, nextval('app.page_text_stamp'), now(), now(), false FROM app.page_text WHERE rules <> $1 ORDER BY page_id
      ON CONFLICT (page_id) DO NOTHING`,
     [rules],
   );
@@ -198,13 +238,14 @@ export async function indexDue({ pool, log = () => {}, pauseMs = CATCH_UP_PAUSE_
   await fold(pool);
   let folded = Date.now();
   await spreadDatabases(pool);
+  const claim = takeTurns(pool);
   while (!stopped()) {
     if (Date.now() - folded >= FOLD_EVERY_MS) {
       await fold(pool);
       folded = Date.now();
       await spreadDatabases(pool);
     }
-    const claimed = await claim(pool);
+    const claimed = await claim();
     if (claimed === null) break;
     if (await readClaimed(pool, claimed, log)) run.read++;
     else run.failed++;

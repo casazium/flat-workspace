@@ -30,7 +30,7 @@ The plan's "Search" sections say what a person sees, how text becomes words, how
 - **Compacting a page's body makes it due again,** though its text is the same: the trigger sees new bytes. That is one more read per compaction, which is cheap, and keeps the trigger simple.
 - **Mentions and page links are stored as markers** (`U+E000 kind U+E001 id U+E002`) and never become words. The client names them from what the device holds, or says "someone" and "a page".
 - Database property changes are folded into `app.database_text_due`, one row per database; the worker spreads them over the rows before each round, so one upload never writes 50,000 rows.
-- **Catch-up pauses 20 ms between pages,** so it never takes the database from people using it. Fresh changes go first.
+- **Catch-up pauses 20 ms between pages,** so it never takes the database from people using it. Fresh changes go first. Teams take turns, a page each, so one team's import doesn't hold up another's typing ([0162](0162-search-takes-turns.md)).
 
 ## Decision: the answer
 
