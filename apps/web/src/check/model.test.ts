@@ -45,6 +45,8 @@ describe("positive", () => {
   it("counts files left out before checking, by why, in the order met", () => {
     expect(ignoredLine([{ path: ".DS_Store", why: "system file" }, { path: "l", why: "link" }, { path: "x/Thumbs.db", why: "system file" }])).toBe("2 system files, 1 link");
     expect(ignoredLine([{ path: "big.bin", why: "too large" }, { path: "d", why: "not a file" }, { path: "e", why: "not a file" }])).toBe("1 file too large to read, 2 entries that aren't files");
+    expect(ignoredLine([{ path: ".a", why: "hidden folder" }])).toBe("1 hidden folder");
+    expect(ignoredLine([{ path: ".a", why: "hidden folder" }, { path: "b/.c", why: "hidden folder" }])).toBe("2 hidden folders");
   });
 });
 

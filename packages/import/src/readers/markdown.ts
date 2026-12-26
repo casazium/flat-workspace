@@ -9,6 +9,7 @@ import { stem } from "../paths.ts";
 import { Reporter } from "../report.ts";
 import { clean } from "../text.ts";
 import { ReaderLimit, type Block, type FrontMatterValue, type Inline, type LinkRef, type MarkName, type ParsedPage, type TableCell } from "../types.ts";
+import { coverMath, type CoveredMath } from "./math.ts";
 import { Signs, withoutHiddenBlocks, type SignNode } from "./signs.ts";
 import { readFrontMatter } from "./frontmatter.ts";
 import { htmlFragmentBlocks } from "./html.ts";
@@ -32,6 +33,7 @@ type Md = {
   position?: SignNode["position"];
   cut?: boolean;
   piece?: boolean;
+  run?: number;
   sign?: SignNode["sign"];
 };
 
@@ -136,12 +138,12 @@ export function preCheckMarkdown(text: string): void {
 }
 
 /** All text under a node, iteratively, for content past the depth limit. */
-function nodeText(root: Md): string {
+function nodeText(root: Md, math: CoveredMath | null = null): string {
   const parts: string[] = [];
   const stack: Md[] = [root];
   while (stack.length > 0) {
     const node = stack.pop()!;
-    if (typeof node.value === "string") parts.push(node.value);
+    if (typeof node.value === "string") parts.push(math === null ? node.value : math.restore(node));
     if (node.alt) parts.push(node.alt);
     if (node.children) for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
   }
@@ -160,9 +162,12 @@ class MarkdownReader {
   private expanded = 0;
   /** Signs CommonMark doesn't know; none in the dialect, where they are text. */
   private readonly signs: Signs | null;
+  /** Math covered while the page was parsed, to put back. */
+  private readonly math: CoveredMath | null;
   private hiddenNotes = 0;
 
-  constructor(report: Reporter, agentSource: string | null = null, signs: Signs | null = null) {
+  constructor(report: Reporter, agentSource: string | null = null, signs: Signs | null = null, math: CoveredMath | null = null) {
+    this.math = math;
     this.signs = signs;
     this.report = report;
     this.agentSource = agentSource;
@@ -204,7 +209,7 @@ class MarkdownReader {
       const node = nodes[i]!;
       if (depth > LIMITS.walkDepth) {
         this.addSubtree(node);
-        out.push(withLink({ k: "text", text: nodeText(node), marks: [...marks] }));
+        out.push(withLink({ k: "text", text: nodeText(node, this.math), marks: [...marks] }));
         continue;
       }
       if (node.type === "html") {
@@ -293,7 +298,7 @@ class MarkdownReader {
         }
         default:
           this.add(node, "approximate", because("unknown-construct"));
-          out.push(withLink({ k: "text", text: nodeText(node), marks: [...marks] }));
+          out.push(withLink({ k: "text", text: nodeText(node, this.math), marks: [...marks] }));
       }
     }
     return out;
@@ -301,7 +306,10 @@ class MarkdownReader {
 
   /** Nodes with the signs among them as nodes of their own (signs.ts). */
   private split(nodes: readonly Md[]): readonly Md[] {
-    return this.signs === null ? nodes : this.signs.split(nodes);
+    const cut = this.signs === null ? nodes : this.signs.split(nodes);
+    // Math goes back as soon as a text is cut: after this, a text's words may be sliced away from its place.
+    const math = this.math;
+    return math === null ? cut : cut.map((n) => (n.type === "text" ? { ...n, value: math.restore(n) } : n));
   }
 
   /**
@@ -393,7 +401,7 @@ class MarkdownReader {
       }
       if (depth > LIMITS.walkDepth) {
         this.addSubtree(node);
-        const text = nodeText(node);
+        const text = nodeText(node, this.math);
         if (text !== "") out.push({ k: "paragraph", children: [{ k: "text", text, marks: [] }] });
         continue;
       }
@@ -446,7 +454,7 @@ class MarkdownReader {
         return [];
       default: {
         this.add(node, "approximate", because("unknown-construct"));
-        const text = nodeText(node);
+        const text = nodeText(node, this.math);
         return text === "" ? [] : [{ k: "paragraph", children: [{ k: "text", text, marks: [] }] }];
       }
     }
@@ -673,6 +681,11 @@ export function readMarkdown(source: string, path: string, plain = false): Parse
     root = processor.parse(text) as unknown as Md;
     for (const line of hidden.at) report.add("hidden-note", "skipped", { reason: because("hidden-note"), line });
   }
+  const math = plain ? null : coverMath(text, root);
+  if (math !== null) {
+    text = math.text;
+    root = processor.parse(text) as unknown as Md;
+  }
   let children = root.children ?? [];
   let properties = Object.create(null) as Record<string, FrontMatterValue>;
   const head: Block[] = [];
@@ -695,8 +708,9 @@ export function readMarkdown(source: string, path: string, plain = false): Parse
       head.push({ k: "code", language: "yaml", text: matter.text });
     }
   }
-  const signs = plain ? null : new Signs(text, root, decodeReferences());
-  const reader = new MarkdownReader(report, null, signs);
+  const signs = plain ? null : new Signs(text, root, decodeReferences(), math?.inline);
+  math?.follow(root);
+  const reader = new MarkdownReader(report, null, signs, math);
   reader.collect(root);
   const blocks = [...head, ...reader.blocks(children, 1), ...reader.tail(1)];
   signs?.finish(report);

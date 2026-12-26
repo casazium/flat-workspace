@@ -18,11 +18,13 @@ export type SignNode = {
   cut?: boolean | undefined;
   /** A later piece of a text that was one: the report counts the text once. */
   piece?: boolean | undefined;
+  /** For a text with no place in the source: how many runs of covered math come before it (math.ts). */
+  run?: number | undefined;
   sign?: Sign | undefined;
 };
 
 export type Sign = { kind: "link" | "highlight" | "hidden"; start: number; end: number; used: boolean; embed: boolean; raw: string };
-type Range = { start: number; end: number };
+export type Range = { start: number; end: number };
 
 const LINK = /!?\[\[([^[\]\r\n]{1,1000})\]\]/g;
 /** Scripts written without spaces between words, where a sign can touch a letter. */
@@ -194,7 +196,7 @@ const offsets = (node: SignNode): Range | null => {
 const CODE = new Set(["code", "inlineCode", "yaml", "definition", "image", "imageReference"]);
 const VERBATIM = /<(pre|code|kbd|samp|textarea|script|style)\b/i;
 /** Where no sign is one: code, web addresses, and what a link points to. Sorted, and none overlaps another. */
-function skipRanges(root: SignNode, source: string): Range[] {
+export function skipRanges(root: SignNode, source: string): Range[] {
   const found: Range[] = [];
   const stack: SignNode[] = [root];
   while (stack.length > 0) {
@@ -220,8 +222,13 @@ function skipRanges(root: SignNode, source: string): Range[] {
     if (node.children) for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
   }
   for (const m of source.matchAll(/(?:https?:\/\/|www\.)[^\s<>]+/gi)) found.push({ start: m.index, end: m.index + m[0].length });
+  return merged(found);
+}
+
+/** Ranges sorted, with those that overlap made one, as `inside` needs them. */
+export function merged(ranges: Range[]): Range[] {
   const out: Range[] = [];
-  for (const range of found.sort((a, b) => a.start - b.start || b.end - a.end)) {
+  for (const range of ranges.sort((a, b) => a.start - b.start || b.end - a.end)) {
     const last = out.at(-1);
     if (last !== undefined && range.start < last.end) last.end = Math.max(last.end, range.end);
     else if (range.end > range.start) out.push({ ...range });
@@ -230,7 +237,7 @@ function skipRanges(root: SignNode, source: string): Range[] {
 }
 
 /** Whether an offset is in one of the sorted ranges. */
-function inside(ranges: readonly Range[], at: number): boolean {
+export function inside(ranges: readonly Range[], at: number): boolean {
   let low = 0;
   let high = ranges.length;
   while (low < high) {
@@ -319,6 +326,7 @@ export function withoutHiddenBlocks(text: string, root: SignNode): { text: strin
 export class Signs {
   private readonly source: string;
   private readonly decode: Decode;
+  private readonly inline: readonly number[];
   /** Where no sign is one. */
   private readonly skipped: Range[];
   /** Every sign, by where it starts. */
@@ -327,8 +335,10 @@ export class Signs {
   private readonly left: Range[] = [];
   private lineStarts: number[] | null = null;
 
-  constructor(source: string, root: SignNode, decode: Decode) {
+  /** `inline`: where math in a line starts (math.ts), which only the report needs. */
+  constructor(source: string, root: SignNode, decode: Decode, inline: readonly number[] = []) {
     this.source = source;
+    this.inline = inline;
     this.decode = decode;
     this.skipped = skipRanges(root, source);
     const skip = (at: number) => inside(this.skipped, at);
@@ -486,6 +496,7 @@ export class Signs {
       if (sign.kind === "highlight") report.add("mark", "approximate", { reason: because("highlight-kept"), line });
     }
     for (const at of this.doubtfulNotes(pairs(source, "%").filter(kept))) report.add("hidden-note", "approximate", { reason: because("hidden-note-kept"), line: this.lineOf(at) });
+    for (const at of this.inline) if (kept(at)) report.add("math", "approximate", { reason: because("math-kept"), line: this.lineOf(at) });
     const math = pairs(source, "$").filter(kept);
     for (let i = 0; i + 1 < math.length; i++) {
       const at = math[i]!;

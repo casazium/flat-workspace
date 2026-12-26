@@ -3,7 +3,7 @@ import { LIMITS } from "../limits.ts";
 import { because, type Reason } from "../reasons.ts";
 import { crc32 } from "./crc32.ts";
 import { decodeCp437 } from "./cp437.ts";
-import { isNoisePath, type Ignored } from "./noise.ts";
+import { HiddenFolders, isNoisePath, type Ignored } from "./noise.ts";
 import type { ByteSource } from "./source.ts";
 
 /**
@@ -129,10 +129,19 @@ export async function readZip(source: ByteSource, maxEntries: number = LIMITS.fi
   const end = await findEnd(source);
   if (end.directorySize > MAX_DIRECTORY) throw damaged("central directory too large");
   const directory = await readExactly(source, end.directoryOffset, end.directorySize);
+  const { listing, tops } = await list(source, directory, end.entries, maxEntries, false);
+  // A ZIP of one hidden folder is that folder, chosen: what is in it was meant to come.
+  return tops.size === 1 && [...tops][0]!.startsWith(".") ? (await list(source, directory, end.entries, maxEntries, true)).listing : listing;
+}
+
+/** `tops`: the first part of each path, "" for a file at the top. `chosen`: that part is a folder someone picked. */
+async function list(source: ByteSource, directory: Uint8Array, entries: number, maxEntries: number, chosen: boolean): Promise<{ listing: ZipListing; tops: Set<string> }> {
   const v = view(directory);
   const listing: ZipListing = { files: [], refused: [], ignored: [], truncated: false };
+  const hidden = new HiddenFolders(listing.ignored);
+  const tops = new Set<string>();
   let at = 0;
-  for (let index = 0; index < end.entries; index++) {
+  for (let index = 0; index < entries; index++) {
     if (index % BREATHE_EVERY === BREATHE_EVERY - 1) await breathe();
     if (at + 46 > directory.length || v.getUint32(at, true) !== SIG.central) throw damaged("central directory entry missing");
     const host = v.getUint16(at + 4, true) >> 8;
@@ -168,6 +177,12 @@ export async function readZip(source: ByteSource, maxEntries: number = LIMITS.fi
     }
     const path = decodeName(raw, extras);
     if (path.endsWith("/")) continue;
+    if (!isNoisePath(path)) {
+      const [top, more] = path.replace(/^\/+/, "").split("/", 2);
+      tops.add(more === undefined ? "" : top!);
+      // Before the count: a hidden folder of thousands of files doesn't use up what an import may hold.
+      if (hidden.leaves(path, chosen)) continue;
+    }
     if (listing.files.length + listing.refused.length >= maxEntries) {
       listing.truncated = true;
       break;
@@ -178,7 +193,7 @@ export async function readZip(source: ByteSource, maxEntries: number = LIMITS.fi
     else if (method !== 0 && method !== 8) listing.refused.push({ path, reason: because("archive-method", { method }) });
     else listing.files.push({ path, size, read: (limit) => readEntry(source, { method, crc, compressed, size, localOffset }, limit) });
   }
-  return listing;
+  return { listing, tops };
 }
 
 type EntryInfo = { method: number; crc: number; compressed: number; size: number; localOffset: number };

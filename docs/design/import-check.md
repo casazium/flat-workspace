@@ -61,7 +61,7 @@ Most tools export a ZIP. The reader trusts nothing the archive declares:
 - Each entry is inflated by a streaming inflater, with running per-entry and total byte counters checked against the size profile **as bytes are produced**, not against declared sizes. Tests include archives that under-declare sizes and use data descriptors.
 - Encrypted entries, symbolic links, and compression methods other than store and deflate are refused with a reason.
 - Names are decoded as UTF-8 if valid, otherwise as CP437, honouring the Info-ZIP Unicode path field. Raw names go to `importFiles`, whose path rules already report bad ones per file.
-- Archive noise is ignored and listed: `__MACOSX/`, `._*`, `.DS_Store`, `Thumbs.db`, `desktop.ini` (the same filter as the CLI).
+- Archive noise is ignored and listed: `__MACOSX/`, `._*`, `.DS_Store`, `Thumbs.db`, `desktop.ini` (the same filter as the CLI). So are folders whose name starts with a dot ([0167](../decisions/0167-hidden-folders-and-math-on-import.md)).
 - **One root rule** for ZIP, folder and loose files: strip a leading `/`, and strip one top-level folder when every entry shares it. Dropped folders are walked by looping `readEntries` until it returns nothing.
 - Library: **fflate** (MIT), if its streaming `Inflate` can be driven chunk by chunk with our counters rather than allocating from a declared size; checked in the first PR, with a decision record. If it can't, we write the ZIP container parsing ourselves (it is small) and use fflate only to inflate.
 

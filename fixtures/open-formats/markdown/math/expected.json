@@ -1,0 +1,32 @@
+{
+  "pages": {
+    "Area.md": {
+      "title": "Area",
+      "parent": null,
+      "outline": [
+        "h1 Area",
+        "p A circle of radius $r$ has area $A_c = \\pi*r^2$, and a ring $A_r = \\pi*(R^2 - r^2)$.",
+        "p $$ \\sum_{i=1}^{n} a_i*b_i - \\frac{1}{2} \\\\ = c $$",
+        "table",
+        "  tr",
+        "    th",
+        "      p Shape",
+        "    th",
+        "      p Area",
+        "  tr",
+        "    td",
+        "      p Square",
+        "    td",
+        "      p $s*s$",
+        "quote",
+        "  p A set $\\{a_1, a_2\\}$ in a quote.",
+        "p It costs $5 or $10, *not* US$20, and `$x*y$` is code."
+      ]
+    }
+  },
+  "approximate": {
+    "math": 6
+  },
+  "skipped": {},
+  "databases": {}
+}
