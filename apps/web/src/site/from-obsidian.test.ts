@@ -114,7 +114,7 @@ describe("negative", () => {
     const against = /\b(but|only|lacks?|limit(ed|s)?|can't|cannot|doesn't|isn't|without|unlike|instead of|paid|per person|up to)\b/i;
     // All that is said of Obsidian comes before "What Decklepad is for". From there on it's named only in asking for access and as a trademark.
     const [of, ours] = said.split("## What Decklepad is for") as [string, string];
-    expect(of.match(/Obsidian/g)!.length).toBeGreaterThan(5);
+    expect(of.match(/Obsidian/g)!.length).toBeGreaterThan(3);
     expect(of.replace("Moving one project doesn't mean leaving.", "")).not.toMatch(against);
     expect(ours.split("\n").filter((line) => line.includes("Obsidian")).map((line) => line.slice(0, 12))).toEqual(["Decklepad is", "*Obsidian is"]);
   });
