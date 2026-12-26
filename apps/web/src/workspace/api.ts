@@ -262,6 +262,16 @@ export const SIGN_OUT_PENDING_CODE = "SIGN_OUT_PENDING";
 /** Statuses that mean the server couldn't be reached: nothing answered, or the proxy in front of it did. */
 export const unreachable = (error: unknown): boolean => error instanceof ApiError && [0, 502, 503, 504].includes(error.status);
 
+/** What a refusal says when the server is away: the proxy in front answers and gives no reason, or the server is closing. */
+export const SERVER_AWAY = "the server can't be reached right now";
+/** Why a request was refused. Our routes answer { error }; Better Auth's answer { message }. */
+function reasonOf(status: number, data: { error?: unknown; message?: unknown } | null): string {
+  const away = [502, 503, 504].includes(status);
+  const said = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : null;
+  // A server that is closing says only this, which is no reason of ours.
+  return said !== null && !(away && said === "Service Unavailable") ? said : away ? SERVER_AWAY : `request failed (${status})`;
+}
+
 /** How a sign-out went: done on the server, or done on this device with the server still to be told. */
 export type SignedOut = "done" | "pending";
 
@@ -329,7 +339,7 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     const data = (await response.json().catch(() => null)) as { success?: unknown; error?: unknown; message?: unknown; code?: unknown } | null;
     if (response.ok && data?.success === true) return;
     if (response.ok) throw new ApiError(0, "can't reach the server");
-    const message = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : `request failed (${response.status})`;
+    const message = reasonOf(response.status, data);
     throw new ApiError(response.status, message, typeof data?.code === "string" ? data.code : null);
   }
   /**
@@ -406,7 +416,7 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     if (!response.ok) {
       // Our routes answer { error }; Better Auth's answer { message, code }.
       const data = (await response.json().catch(() => null)) as { error?: unknown; message?: unknown; code?: unknown } | null;
-      const message = typeof data?.error === "string" ? data.error : typeof data?.message === "string" ? data.message : `request failed (${response.status})`;
+      const message = reasonOf(response.status, data);
       throw new ApiError(response.status, message, typeof data?.code === "string" ? data.code : null);
     }
     return response;

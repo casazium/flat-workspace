@@ -109,7 +109,8 @@ describe("positive", () => {
     expect(document.querySelector(".version [contenteditable=true]")).toBeNull();
     act(() => replaceBody(ydoc, doc(p("a", "old text"), p("b", "same"), p("c", "dropped"))));
     await waitFor(() => expect(screen.getByRole("status").textContent).toContain("It's the same now."));
-    expect(marks()).toEqual([]);
+    // The marks are drawn again just after the line is.
+    await waitFor(() => expect(marks()).toEqual([]));
   });
 
   it("opens from the page, restores the version shown, and goes back to the page, for someone who can edit it", async () => {

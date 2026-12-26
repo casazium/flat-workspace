@@ -20,8 +20,10 @@ export type AnswerView = {
 const PROPOSAL = "pr_[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?![\\w-])";
 /** Bold that is a proposal's id and nothing else. */
 const ONLY_PROPOSAL = new RegExp(`^\`?${PROPOSAL}\`?$`, "i");
+/** A space of any kind on one line: models write narrow and unbroken ones too. */
+const SPACE = String.raw`[^\S\n]`;
 /** What may stand before an id in its brackets: "(page ID: p_…)". */
-const LABEL = String.raw`(?:(?:page|row|database|proposal)[ \t]+)?(?:id\b:?[ \t]*)?`;
+const LABEL = String.raw`(?:(?:page|row|database|proposal)${SPACE}+)?(?:id\b:?${SPACE}*)?`;
 /** In order: a block of code, a page link, bold, code, an id in brackets, a proposal's id, a page's id. */
 const PART = new RegExp(
   [
@@ -29,7 +31,7 @@ const PART = new RegExp(
     String.raw`\[([^\]\n]{1,500})\]\((?:fw-page:([\w-]{1,64})|(p_[\w-]{1,64}))\)`,
     String.raw`\*\*(?=[^\s*])([^\n]{0,1000}?[^\s*])\*\*(?!\*)`,
     "`(?!(?:pr?_|fw-page:)[\\w-]+`)[^`\\n]+`",
-    String.raw`[ \t]?[(（]${LABEL}${"`?"}(?:fw-page:)?(${PROPOSAL}|p_[\w-]{1,64})${"`?"}[)）]`,
+    String.raw`${SPACE}?[(（]${LABEL}${"`?"}(?:fw-page:)?(${PROPOSAL}|p_[\w-]{1,64})${"`?"}[)）]`,
     String.raw`${"`?"}(${PROPOSAL})${"`?"}`,
     String.raw`${"`?"}(?:fw-page:)?(p_[\w-]{1,64})${"`?"}`,
   ].join("|"),
@@ -59,7 +61,7 @@ function settled(text: string): string {
   const open = line.lastIndexOf("**");
   return line.split("**").length % 2 === 0 && open + 2 < line.length && startsBold(whole, from + open) ? `${whole.trimEnd()}**` : whole;
 }
-const UNFINISHED = new RegExp(String.raw`(^|[\s"“'*:(（])(?:[ \t]*[(（]${LABEL})?${"`?"}(?:fw-[page]{0,4}|fw-page:(?:p[\w-]*)?|pr?_[\w-]*)${"`?"}$`, "i");
+const UNFINISHED = new RegExp(String.raw`(^|[\s"“'*:(（])(?:${SPACE}*[(（]${LABEL})?${"`?"}(?:fw-[page]{0,4}|fw-page:(?:p[\w-]*)?|pr?_[\w-]*)${"`?"}$`, "i");
 
 export function answerText(text: string, view: AnswerView): ReactNode[] {
   return parts(view.writing === true ? settled(text) : text, view);
@@ -93,14 +95,19 @@ function parts(text: string, view: AnswerView): ReactNode[] {
   };
   const re = new RegExp(PART);
   let last = 0;
-  const saidBefore = (at: number) => /\bproposal[ \t]$/i.test(text.slice(Math.max(last, at - 20), at));
-  /** Writes the words up to a proposal's id at `at` without calling it one: "The proposal ID is pr_…" says "The proposal is". */
+  /** How much of the words before a proposal's id goes with it, where they said "proposal" or "proposal ID" already; 0 for none. */
+  const saidBefore = (at: number) => /\bproposal((?:[^\S\n]id)?[^\S\n])$/i.exec(text.slice(Math.max(last, at - 20), at))?.[1]!.length ?? 0;
+  /**
+   * Writes the words up to a proposal's id at `at` without calling it one: "The proposal ID is pr_…" says "The proposal
+   * is", and "(ID pr_…, below)" starts "(".
+   */
   const beforeId = (at: number) => {
-    const id = /\bproposal([ \t]id)(?::[ \t]?|[ \t]is:?[ \t])$/i.exec(text.slice(Math.max(last, at - 24), at));
+    const before = text.slice(Math.max(last, at - 24), at);
+    const id = /(\bproposal)([^\S\n]id)(?::[^\S\n]?|[^\S\n]is:?[^\S\n])$/i.exec(before) ?? /([(（])(id:?[^\S\n]*)$/i.exec(before);
     if (id === null) return;
-    const start = at - id[0].length + "proposal".length;
+    const start = at - id[0].length + id[1]!.length;
     if (start > last) out.push(text.slice(last, start));
-    last = start + id[1]!.length;
+    last = start + id[2]!.length;
   };
   for (let m = re.exec(text); m !== null; m = re.exec(text)) {
     const [whole, label, marked, plain, strong, bracketed, proposal, bare] = m;
@@ -115,7 +122,7 @@ function parts(text: string, view: AnswerView): ReactNode[] {
     } else if (strong !== undefined) {
       if (startsBold(text, at) && !/[\w*/]/.test(text[at + whole.length] ?? " ")) shown = [<strong key={at}>{parts(strong, view)}</strong>];
       if (shown !== null && ONLY_PROPOSAL.test(strong)) {
-        if (saidBefore(at)) [shown, from] = [[], at - 1];
+        if (saidBefore(at) > 0) [shown, from] = [[], at - saidBefore(at)];
         else beforeId(at);
       }
     } else if (proposal !== undefined) {
@@ -125,7 +132,7 @@ function parts(text: string, view: AnswerView): ReactNode[] {
         beforeId(at);
       }
       // "The proposal pr_… waits": said already, so the space before the id goes with it.
-      if (saidBefore(at)) [shown, from] = [[], at - 1];
+      if (saidBefore(at) > 0) [shown, from] = [[], at - saidBefore(at)];
     } else if (bracketed !== undefined) {
       const title = named(bracketed);
       const [open, close] = [whole.slice(0, whole.search(/[(（]/) + 1), whole.at(-1)!];
