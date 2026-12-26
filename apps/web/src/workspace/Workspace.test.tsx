@@ -447,7 +447,7 @@ describe("negative", () => {
 
   it("doesn't open an editor for a page that isn't in the rows", async () => {
     const { made } = setup(undefined, { path: "/p/p_missing" });
-    expect(await screen.findByText("This page isn't in the workspace. It may be in the trash.")).toBeTruthy();
+    expect(await screen.findByText("This page isn't in the workspace. It may be in the trash, or deleted for good.")).toBeTruthy();
     expect(made).toHaveLength(0);
   });
 

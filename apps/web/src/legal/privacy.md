@@ -30,6 +30,7 @@ This notice describes how Decklepad handles personal data today: what it collect
 - Rate-limit records, which include IP addresses, to stop people guessing sign-in codes or overloading the service.
 - AI usage records, for limits and billing: who asked, when, which feature and model, and the tokens and cost. Not the prompts or the answers.
 - A record of changes that connected tools and AI made in your workspace (agent activity): who, what and when, without the text.
+- A record of pages deleted for good: who, when, the page's ID and how many pages went with it, without its title or text.
 
 **Payments**
 - Payments are handled by Stripe, on Stripe's own pages. Card details are entered there; we don't receive or store them. We give Stripe the workspace's name. During the beta, billing runs in Stripe's test mode, so no real cards are charged.
@@ -73,7 +74,7 @@ This notice describes how Decklepad handles personal data today: what it collect
 
 | Data | Kept for |
 | --- | --- |
-| Your workspace's content | Until it's deleted |
+| Your workspace's content | Until it's deleted. A page in the trash stays there until someone deletes it for good |
 | Page history | 7 days on Free, 30 days on Starter, a year on Team and Business. After a plan's history gets shorter, nothing older is deleted for 90 days |
 | Files and images taken out of a page | Until no page has shown them for 30 days and page history no longer does, then about a week more on our server. Write to us if one must go sooner |
 | Files and images of a deleted page | While another page or page history shows them. Otherwise 7 days, then about a week more on our server |
@@ -81,7 +82,7 @@ This notice describes how Decklepad handles personal data today: what it collect
 | A deleted account | Removed when you delete it, with your Private pages, sessions and notifications. Files on those pages follow the row above on deleted pages. What you wrote in shared pages stays, without your name. Copies in backups, logs and providers' systems follow their own times below |
 | Sessions | Until the session is ended or your account is deleted; an expired session, with its IP address and browser details, is deleted about 30 days after it expired |
 | Your acceptance of the terms | Until your account is deleted |
-| Notifications, agent activity | 90 days |
+| Notifications, agent activity, the record of pages deleted for good | 90 days |
 | AI usage records | 13 months, or longer while still unbilled |
 | Sign-in codes | They stop working after 10 minutes at most, and are deleted within two days |
 | Rate-limit records | Up to two days |

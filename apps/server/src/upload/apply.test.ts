@@ -53,8 +53,8 @@ const raw = (o: RawOp) => ({
   metadata: JSON.stringify({ opId: o.opId ?? `op_${++opCount}`, createdAt: o.createdAt ?? NOW - 1000 }),
 });
 
-async function upload(actor: string, ops: RawOp[], { install = "i1", now = NOW } = {}): Promise<Result[]> {
-  return (await applyUpload(pool, actor, parseUpload({ installId: install, ops: ops.map(raw) }), { now })).results;
+async function upload(actor: string, ops: RawOp[], { install = "i1", now = NOW, forGood = true } = {}): Promise<Result[]> {
+  return (await applyUpload(pool, actor, parseUpload({ installId: install, ops: ops.map(raw) }), { now, forGood })).results;
 }
 const statuses = (results: Result[]) => results.map((r) => r.status);
 /** Each operation in its own upload, so one refusal doesn't make later operations on the same row skip. */
@@ -394,6 +394,19 @@ describe("negative", () => {
       const boss = await person(ws, owner);
       expect(statuses(await upload(boss, [{ op: "PATCH", id: theirs, data: { scope: "private" } }])), owner).toEqual(["rejected:forbidden"]);
     }
+  });
+
+  it("never deletes a page for good from a device's queue, whoever sends it, and goes on with the rest", async () => {
+    const ws = await workspace();
+    const owner = await person(ws, "owner");
+    const guest = await person(ws, "guest");
+    const [p, q, mine] = [await seed(ws, id("p")), await seed(ws, id("p")), id("p")];
+    await upload(owner, [create(mine, ws, { scope: "private" }), { op: "PATCH", id: p, data: { trashed_at: "x" } }, { op: "PATCH", id: mine, data: { trashed_at: "x" } }]);
+    const sent = await upload(owner, [{ op: "DELETE", id: p }, { op: "DELETE", id: mine }, { op: "PATCH", id: q, data: { title: "after" } }], { forGood: false });
+    expect(statuses(sent)).toEqual(["rejected:forbidden", "rejected:forbidden", "applied"]);
+    expect(sent[0]!.reason).toBe("pages are deleted for good from the trash, while online");
+    expect(statuses(await upload(guest, [{ op: "DELETE", table: "guest_page", id: `${guest}:${p}` }], { forGood: false }))).toEqual(["rejected:forbidden"]);
+    expect([(await pageOf(p))?.trashed, (await pageOf(mine))?.trashed, (await pageOf(q))?.title]).toEqual([true, true, "after"]);
   });
 
   it("refuses members deleting from the trash, deleting a page that isn't trashed, and a move that makes a cycle", async () => {

@@ -205,6 +205,8 @@ describe("positive", () => {
       { path: "Welcome.md", kind: "page" },
     ]);
     expect(await readdir(raw.root).catch(() => [])).not.toContain(result["id"]);
+    // Nor of the names and cells it showed before it started, which would outlive the pages (decision 0164).
+    expect(result["preview"]).toBeNull();
   });
 
   it("imports into the member's Private section, where nobody else sees it", async () => {
@@ -462,6 +464,32 @@ describe("negative", () => {
     await writeJob({ pool, raw, files, quotaBytes: QUOTA, renew }, (await loadJob(pool, id))!);
     expect((await loadJob(pool, id))!).toMatchObject({ state: "cancelled", cursor: 1 });
     expect((await pagesOf(w.id)).some((p) => p.kind === "database")).toBe(false);
+  });
+
+  it.each([
+    ["Team", "failed", ["Welcome"]],
+    ["people", "failed", ["Plan", "Team", "Welcome"]],
+    // Nothing still to write goes in it.
+    ["Plan", "done", ["Ada", "Grace", "Team", "Welcome", "people"]],
+  ])("ends, and keeps what's left, when “%s”, which it made, is deleted for good while it writes: %s", async (title, state, left) => {
+    const w = await workspace(manual);
+    const { id } = await ready(w.member, EXPORT);
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    let gone: Awaited<ReturnType<typeof pagesOf>>[number] | undefined;
+    const renew = async () => {
+      if (gone !== undefined) return;
+      const made = (await pagesOf(w.id)).find((p) => p.title === title);
+      if (made === undefined) return;
+      gone = made;
+      await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [made.id]);
+      const { mark } = json(await w.owner.call("POST", "/api/trash/look", { page: made.id }));
+      expect(json(await w.owner.call("POST", "/api/trash/delete", { page: made.id, mark }))["deleted"]).toBeGreaterThan(0);
+    };
+    await writeJob({ pool, raw, files, quotaBytes: QUOTA, renew }, (await loadJob(pool, id))!);
+    expect(gone).toBeDefined();
+    const problem = state === "done" ? null : expect.stringMatching(/^You can no longer add pages where this import was going\. \d of 3 parts were written and are kept\.$/);
+    expect(await loadJob(pool, id)).toMatchObject({ state, problem });
+    expect((await pagesOf(w.id)).map((p) => p.title).sort()).toEqual(left);
   });
 
   it("doesn't let a server with an old view of the job write a batch again, or skip the next", async () => {

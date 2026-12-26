@@ -36,7 +36,7 @@ test.describe("positive", () => {
     await pageAction(a.page, "Move to trash");
     // apps/sync closes the page (4403) and PowerSync takes it out of the sidebar; whichever comes first, it closes.
     await expect(editor(b.page)).toBeHidden();
-    await expect(b.page.getByText("This page isn't in the workspace. It may be in the trash.")).toBeVisible();
+    await expect(b.page.getByText("This page isn't in the workspace. It may be in the trash, or deleted for good.")).toBeVisible();
     // Its links to pages; the footer's link to the import screen stays.
     await expect(b.page.getByRole("navigation", { name: "Pages" }).locator('a[href^="/p/"]')).toHaveCount(0);
   });

@@ -508,13 +508,17 @@ export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
       throw error;
     }
   }
-  const done = await pool.query<{ result: Result | null }>("SELECT result FROM app.import_job WHERE id = $1", [job.id]);
-  const during = done.rows[0]?.result?.left ?? [];
-  // Attachments the batches couldn't store aren't counted as imported.
-  const counts = { ...plan.counts, attachments: plan.counts.attachments - during.filter((l) => l.what === "attachment").length };
-  const updated = done.rows[0]?.result?.updated ?? { pages: 0, rows: 0 };
-  // What it made is named as it is now: a page renamed here kept its name.
-  const names = new Map((await pool.query<{ id: string; title: string }>("SELECT id, title FROM app.page WHERE id = ANY($1)", [plan.top.map((t) => t.id)])).rows.map((r) => [r.id, r.title]));
-  const top = plan.top.map((t) => ({ ...t, title: names.get(t.id) ?? t.title }));
-  await transition(pool, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during], top, updated, unchanged: plan.changes.unchanged } });
+  await inTransaction(pool, async (db) => {
+    // Under the lock a deletion for good takes: it finds the result written, or has gone before the names are read.
+    await lockWorkspaces(db, [job.workspaceId]);
+    const done = await db.query<{ result: Result | null }>("SELECT result FROM app.import_job WHERE id = $1 FOR UPDATE", [job.id]);
+    const during = done.rows[0]?.result?.left ?? [];
+    // Attachments the batches couldn't store aren't counted as imported.
+    const counts = { ...plan.counts, attachments: plan.counts.attachments - during.filter((l) => l.what === "attachment").length };
+    const updated = done.rows[0]?.result?.updated ?? { pages: 0, rows: 0 };
+    // What it made is named as it is now: a page renamed here kept its name, and one deleted for good isn't named.
+    const names = new Map((await db.query<{ id: string; title: string }>("SELECT id, title FROM app.page WHERE id = ANY($1)", [plan.top.map((t) => t.id)])).rows.map((r) => [r.id, r.title]));
+    const top = plan.top.flatMap((t) => (names.has(t.id) ? [{ ...t, title: names.get(t.id)! }] : []));
+    await transition(db, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during], top, updated, unchanged: plan.changes.unchanged } });
+  });
 }

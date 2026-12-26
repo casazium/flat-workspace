@@ -102,15 +102,15 @@ describe("positive", () => {
     expect(rows.latest().state.closed).toBe(false);
   });
 
-  it("lists a trashed Private page as Private, and puts it back in the Private section on restore", async () => {
+  it("lists a trashed Private page apart, and puts it back in the Private section on restore", async () => {
     const { rows, visited, go } = setup();
     fireEvent.click(await screen.findByRole("link", { name: "Trash" }));
     expect(visited).toEqual([TRASH_PATH]);
     go(TRASH_PATH);
     expect(screen.getByRole("link", { name: "Trash" }).getAttribute("aria-current")).toBe("page");
     put(rows.latest(), "p_draft", { scope: "private", title: "Draft", trashed_at: "2026-12-08T00:00:00Z" });
-    const trash = await screen.findByRole("list", { name: "Pages in the trash" });
-    expect(within(trash).getByRole("listitem").textContent).toMatch(/^DraftPrivateMoved here .+Restore$/);
+    const trash = await screen.findByRole("list", { name: "Private pages in the trash" });
+    expect(within(trash).getByRole("listitem").textContent).toMatch(/^DraftMoved here .+RestoreDelete for good$/);
     fireEvent.click(within(within(trash).getByText("Draft").closest("li")!).getByRole("button", { name: "Restore Draft" }));
     await waitFor(() => expect(privateLinks()).toEqual(["Draft"]));
   });
@@ -151,7 +151,7 @@ describe("negative", () => {
     put(rows.latest(), "p_far", { workspace_id: "w_2", scope: "private", title: "Far" });
     expect(privateLinks()).toEqual([]);
     go("/p/p_far");
-    expect(await screen.findByText("This page isn't in the workspace. It may be in the trash.")).toBeTruthy();
+    expect(await screen.findByText("This page isn't in the workspace. It may be in the trash, or deleted for good.")).toBeTruthy();
   });
 
   it("opens the first workspace when the one remembered is no longer the account's, and the rows' role, not the old one, after a switch", async () => {

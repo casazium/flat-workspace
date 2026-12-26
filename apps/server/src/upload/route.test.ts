@@ -161,6 +161,17 @@ describe("negative", () => {
     expect((await pool.query("SELECT title, trashed_at FROM app.page WHERE id = 'r_private'")).rows[0]).toEqual({ title: "r_private", trashed_at: null });
   });
 
+  it("never deletes a page for good, an owner's upload included, and a guest's of a page shared with them (decision 0164)", async () => {
+    const [owner, member] = [await signedIn("owner"), await signedIn("member")];
+    await owner.call("POST", "/api/sync/upload", { installId: "del", ops: [newPage("p_kept"), op({ op: "PATCH", id: "p_kept", data: { trashed_at: new Date().toISOString() } })] });
+    const refused = { status: "rejected:forbidden", reason: "pages are deleted for good from the trash, while online" };
+    for (const who of [owner, member]) {
+      const res = await who.call("POST", "/api/sync/upload", { installId: "del2", ops: [op({ op: "DELETE", id: "p_kept" }), op({ op: "DELETE", table: "guest_page", id: `${who.userId}:p_kept` })] });
+      expect(res.json()).toEqual({ results: [expect.objectContaining(refused), expect.objectContaining(refused)] });
+    }
+    expect((await pool.query("SELECT trashed_at IS NOT NULL AS trashed FROM app.page WHERE id = 'p_kept'")).rows).toEqual([{ trashed: true }]);
+  });
+
   it("refuses with the reason an upload that would show a guest too many pages, and writes nothing", async () => {
     const owner = await signedIn("owner");
     const guest = await signedIn("member");

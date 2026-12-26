@@ -1,6 +1,6 @@
 # Plan: deleting pages in the trash for good
 
-Status: **approved 2026-12-25 with the recommended answers** (questions at the end), after two independent reviews changed it the same day ("The reviews").
+Status: **built.** Part 1 is [decision 0159](../decisions/0159-files-outlive-their-page.md), part 2 [0164](../decisions/0164-delete-for-good.md). Approved 2026-12-25 with the recommended answers (questions at the end), after two independent reviews changed it the same day ("The reviews").
 
 ## Goal
 

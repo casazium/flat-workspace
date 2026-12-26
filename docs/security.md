@@ -64,7 +64,7 @@ The table above says who sees what. These two say which columns of each table re
 <!-- written-columns: checked by apps/server/src/upload/fields.test.ts -->
 | Table | Columns a write may set | Who may write |
 | --- | --- | --- |
-| `page` | `workspace_id`, `parent_id`, `scope`, `title`, `icon`, `sort_key`, `trashed_at`, `kind` | Anyone who can edit the page; top-level and Private pages, members only; deleting from the trash, owners and admins (Private: the owner) |
+| `page` | `workspace_id`, `parent_id`, `scope`, `title`, `icon`, `sort_key`, `trashed_at`, `kind` | Anyone who can edit the page; top-level and Private pages, members only. A page is never deleted for good this way: see [the trash](#deleting-for-good) |
 | `guest_page` | `workspace_id`, `parent_id`, `scope`, `title`, `icon`, `sort_key`, `trashed_at`, `kind`, as for a page (the person, page and level are the server's, and ignored) | The guest, on pages shared with them to edit |
 | `page_share` | `level` | Members who can edit the page, outside Private; not a row alone |
 | `workspace_member` | `role` (and removal) | Owners and admins; only owners change owners, and a workspace keeps one ([the role rules](../packages/access/src/roles.ts)). Anyone may leave. People join only by invite |
@@ -301,6 +301,14 @@ Each is still capped by the request or update size above. These are known, and n
 - **Unit mismatch:** schema limits count code points while code limits count UTF-16 units, so the schema allows up to
   twice the units in a few places; each is caught by the code check after it (display and token names, AI selection,
   search).
+
+## Deleting for good
+
+- **Who can.** Owners and admins delete the workspace's pages, and each person their own Private ones, only from the trash ([decision 0164](decisions/0164-delete-for-good.md)). An owner can't delete, or see, someone else's Private page.
+- **Only from the app, signed in and online.** Access keys, connected apps and Chat can at most move a page to the trash. A device's queued changes can't delete one either: the upload endpoint refuses it, whoever sends it.
+- **Only what was shown.** The app asks what would go, and sends back a mark of it. The server compares it under the workspace's lock and refuses if anything in the page was restored, added or trashed anew since.
+- **What goes.** The page and everything in it: text, history, comments, rows, shares, links to it, and, a week later, files that no other page or version shows. An import's record, kept 30 days, can still list by file name what it left out. Open pages close within seconds, and devices drop their copies when they next sync. Backups keep it until they expire, up to 35 days.
+- **A record** of who deleted which page id, when, and how many pages went is kept for 90 days, with no title or text. No screen shows it; a workspace's owner can ask us for it.
 
 ## Uploads and imports
 

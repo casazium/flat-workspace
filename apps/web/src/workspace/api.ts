@@ -1,5 +1,6 @@
 import type { EarlierProposal } from "@workspace/ai/earlier";
 import { mayBeFor } from "../rows/token.ts";
+import { CHANGES_BY } from "../rows/upload.ts";
 
 /**
  * The web app's client for apps/server (M1 plan, PR 4; accounts in M2 PR 5b). Same-origin requests with the session
@@ -237,6 +238,11 @@ export const CHAT_SHOWS = { "x-chat-shows": "database" } as const;
 /** Digits in an emailed sign-in code (apps/server's CODE_DIGITS). */
 export const CODE_DIGITS = 8;
 
+/** What deleting pages for good takes and changes, as the server counts it. */
+export type TrashEffects = { pages: number; tables: number; rows: number; files: number; breaks: string[]; moreBreaks: number };
+export type PageLook = TrashEffects & { mark: string };
+export type TrashLook = TrashEffects & { lines: { id: string; title: string; mark: string }[]; recent: number };
+
 export class ApiError extends Error {
   override name = "ApiError";
   readonly status: number;
@@ -427,6 +433,9 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
   }
   const monthQuery = (month?: string) => (month === undefined ? "" : `?month=${encodeURIComponent(month)}`);
   const scoped = <T>(method: string, path: string, body?: unknown) => call<T>(method, path, body, true);
+  // As uploads do, it says who the app shows as signed in: someone else may have signed in on this browser since.
+  const trash = async <T>(what: string, body: unknown) =>
+    (await (await send("POST", `/api/trash/${what}`, body, true, undefined, person === null ? {} : { [CHANGES_BY]: encodeURIComponent(person) })).json()) as T;
   return {
     /**
      * The workspace that sync token requests are about, and the person whose pages they open; null until one is chosen.
@@ -496,6 +505,12 @@ export function createApi(fetcher: typeof fetch = (...args) => fetch(...args), b
     /** Slack's address to go to, to connect the workspace in use; it comes back to the members screen. */
     connectSlack: async () => (await scoped<{ url: string }>("POST", "/api/slack/connect", {})).url,
     disconnectSlack: async () => void (await scoped("DELETE", "/api/slack")),
+    /** What deleting a page in the trash for good would take, with a mark to delete just that by (decision 0164). */
+    lookAtTrashed: (page: string) => trash<PageLook>("look", { page }),
+    /** The same for a whole trash: the workspace's pages, or the reader's own Private ones. */
+    lookAtTrash: (all: "workspace" | "private") => trash<TrashLook>("look", { all }),
+    /** Deletes it if it's still what was looked at; none went when it was gone already. */
+    deleteForGood: (page: string, mark: string) => trash<{ deleted: number }>("delete", { page, mark }),
     /** The workspace searched by the words of its pages (M1b PR 2): the words go in the body, never the address. */
     search: (query: string, signal?: AbortSignal) => call<SearchAnswer>("POST", "/api/search", { query }, true, signal),
     /**

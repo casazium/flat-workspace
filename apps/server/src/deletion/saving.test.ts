@@ -73,7 +73,7 @@ const SAVES: Record<string, { last: string; save: (on: pg.Pool, s: Seeded) => Pr
 
 async function upload(s: Seeded, page: string): Promise<void> {
   const op = { op: "DELETE" as const, table: "page" as const, id: page, data: {} };
-  const { results } = await applyUpload(pool, s.user, { installId: id("i"), ops: [{ ...op, opId: id("o"), createdAt: Date.now(), hash: hashOp(op as Op) } as Op] });
+  const { results } = await applyUpload(pool, s.user, { installId: id("i"), ops: [{ ...op, opId: id("o"), createdAt: Date.now(), hash: hashOp(op as Op) } as Op] }, { forGood: true });
   expect(results).toMatchObject([{ status: "applied" }]);
 }
 const DELETIONS: [string, "workspace" | "private", (s: Seeded) => Promise<unknown>][] = [

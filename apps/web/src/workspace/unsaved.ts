@@ -107,6 +107,7 @@ const LETTING = { edit: "edit", comment: "comment on", view: "only view" } as co
 export function describeUnsaved(u: Unsaved, titleOf: (id: string) => string | undefined, nameOf: (userId: string) => string | undefined = () => undefined): string {
   if (u.table === "guest_page") return describeUnsaved(asPage(u), titleOf, nameOf);
   if (DATABASE_TABLES.has(u.table)) return describeDatabase(u);
+  if (u.table === "page_body") return `What you'd written offline in ${typeof u.data["title"] === "string" ? quoted(u.data["title"]) : "a page"}`;
   if (u.table === "comment_thread") {
     if (u.op === "PUT") return "Starting a comment thread";
     if (u.op === "DELETE") return "Deleting a comment thread";
@@ -205,6 +206,7 @@ const isRestore = (u: Unsaved): boolean => u.table === "page" && u.op === "PATCH
 /** Why the server refused it, in words; a status this app doesn't know says so. */
 export function unsavedReason(u: Unsaved): string {
   if (u.table === "guest_page") return unsavedReason(asPage(u));
+  if (u.table === "page_body") return "The page went to the trash or was deleted, or you can no longer open it.";
   // A database change is refused for a reason only the server's words say: which value, which limit (M3 PR 3).
   if (DATABASE_TABLES.has(u.table)) {
     if (u.status === "rejected:not_found") return "The database or row isn't here any more.";

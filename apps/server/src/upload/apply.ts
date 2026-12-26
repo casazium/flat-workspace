@@ -57,8 +57,11 @@ export const MAX_SKEW_MS = 5 * 60_000;
  * ledger records the results and the transaction commits. An import job (M4 PR 2) writes the bodies of the pages a
  * batch made this way, so a page never exists without its body. Throwing rolls everything back, the ledger included.
  * `quiet`: comments are written without telling anyone, as an import of an export writes them (decision 0119).
+ * `first`: run under the workspaces' locks, with what is there before any operation; throwing rolls everything back.
+ * `forGood`: pages may be deleted (decision 0164). Only the trash's own route asks for that: a device's queue can hold a
+ * change for weeks, and would delete a page restored and worked on since.
  */
-export type ApplyOptions = { now?: number; within?: (db: pg.ClientBase, results: readonly Result[]) => Promise<void>; quiet?: boolean };
+export type ApplyOptions = { now?: number; first?: (view: AccessView) => void; within?: (db: pg.ClientBase, results: readonly Result[]) => Promise<void>; quiet?: boolean; forGood?: boolean };
 
 /**
  * What an upload did, for the route's logs and the query-count test. `rowWrites`: operations applied to databases'
@@ -95,6 +98,8 @@ class Working {
   /** The token hashes of the links this upload makes, by link id. */
   readonly tokens = new Map<string, string>();
   guestWrites = 0;
+  /** Whether a database was deleted, or changed section, inside a page that was: formulas elsewhere may read it. */
+  reshaped = false;
   /** Workspaces' plans, read once per upload when a member joins (M7 PR 1). */
   readonly plans = new Map<string, WorkspacePlan>();
 
@@ -229,9 +234,13 @@ async function applyOne(db: pg.ClientBase, w: Working, actor: string, change: Ch
       w.guestAfter.set(guestRowId(row), row);
     }
   }
+  if ((change.kind === "deletePage" || (change.kind === "movePage" && change.scope !== undefined)) && affected.some((id) => w.view.page(id)?.kind === "database")) w.reshaped = true;
   w.world = next;
   w.view = nextView;
 }
+
+/** A page's own deletion, which the upload route never takes. */
+const deletesPage = (op: Op): boolean => op.op === "DELETE" && (op.table === "page" || op.table === "guest_page");
 
 /**
  * The plan's member cap (M7 PR 1; decision 0088), for a guest made a member or a removed member brought back. Counted
@@ -405,7 +414,7 @@ const touchesFailed = (op: Op, failed: ReadonlySet<string>): boolean => failed.h
  * Applies an upload for a user. Always returns one result per operation; throws only for errors the client should
  * retry (the transaction rolls back, the ledger with it).
  */
-export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, { now = Date.now(), within, quiet = false }: ApplyOptions = {}): Promise<Applied> {
+export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, { now = Date.now(), first, within, quiet = false, forGood = false }: ApplyOptions = {}): Promise<Applied> {
   const client = await pool.connect();
   const { db, count } = counting(client);
   try {
@@ -438,6 +447,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
     }
 
     const w = new Working(await loadWorld(db, workspaces));
+    first?.(w.view);
     // Pages that were databases before this upload: trashing, moving or deleting one changes formulas' graph status.
     const databasePages = new Set(upload.ops.flatMap((op) => namedPage(op) ?? []).filter((id) => w.view.page(id)?.kind === "database"));
     // Only an upload that makes links reads which link ids and tokens are taken, so others keep their query count.
@@ -462,6 +472,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
       if (op.createdAt > now + MAX_SKEW_MS) result = { opId: op.opId, status: "rejected:clock", reason: "the device's clock is ahead of the server's" };
       else if (now - op.createdAt > MAX_AGE_MS) result = { opId: op.opId, status: "expired" };
       else if (touchesFailed(op, failedRows)) result = { opId: op.opId, status: "skipped:dependency" };
+      else if (!forGood && deletesPage(op)) result = { opId: op.opId, status: "rejected:forbidden", reason: "pages are deleted for good from the trash, while online" };
       else if (isDatabaseTable(op.table)) result = await applyDatabase(db, w, actor, upload.installId, op as Op & { table: DatabaseTable }, earlier);
       else if (isCommentTable(op.table)) result = await applyComment(db, w, actor, op as Op & { table: CommentTable }, quiet);
       else if (isNotificationTable(op.table)) result = await applyNotification(db, actor, op);
@@ -477,7 +488,7 @@ export async function applyUpload(pool: pg.Pool, actor: string, upload: Upload, 
     // Formulas' graph status follows every change to a property, a definition or a database page (decision 0053).
     const reshapes = (op: Op) =>
       op.table === "database_property" || op.table === "formula_definition" || ((op.table === "page" || op.table === "guest_page") && (op.data["kind"] === "database" || databasePages.has(namedPage(op) ?? "")));
-    if (upload.ops.some((op, i) => (results[i]!.status === "applied" || results[i]!.status === "conflict") && reshapes(op))) await refreshGraphStatus(db, workspaces);
+    if (w.reshaped || upload.ops.some((op, i) => (results[i]!.status === "applied" || results[i]!.status === "conflict") && reshapes(op))) await refreshGraphStatus(db, workspaces);
     if (within !== undefined) await within(db, results);
     const settled = results.filter((r) => fresh.has(r.opId));
     if (settled.length > 0) {

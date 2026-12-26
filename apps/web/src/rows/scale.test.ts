@@ -151,7 +151,7 @@ describe("edge cases", () => {
       // As the server marks them: every page under the three.
       await db.execute("UPDATE ps_data__page SET data = json_set(data, '$.trashed_at', '2026-12-10T00:00:00Z') WHERE id LIKE 'a1\\_%' ESCAPE '\\' OR id LIKE 'a2\\_%' ESCAPE '\\' OR id LIKE 'a3\\_%' ESCAPE '\\'");
       const again = performance.now();
-      const trash = await db.getAll<{ inside: number }>(queries.TRASH_SQL, ["w"]);
+      const trash = await db.getAll<{ inside: number; tables: number; rows: number }>(queries.TRASH_SQL, ["w"]);
       expect(performance.now() - again).toBeLessThan(LIMIT_MS);
       expect(trash.map((t) => t.inside)).toEqual([PER_AREA, PER_AREA, PER_AREA]);
     } finally {
