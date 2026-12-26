@@ -783,3 +783,61 @@ describe("edge cases, files that outlive their page (decision 0159)", () => {
     for (const query of ["?version=", "?version=a&version=b"]) expect((await member.call("GET", `/api/attachments/${id}${query}`)).statusCode).toBe(200);
   });
 });
+
+/** A page's own copy of a pasted file, through the API (decision 0160); copies.test.ts has the rules. */
+const paste = (call: Call, id: string, pageId: unknown, headers: Record<string, string> = {}) => call("POST", `/api/attachments/${id}/copies`, { page: pageId } as object, headers);
+
+describe("positive, pasted files (decision 0160)", () => {
+  it("answers with the page's own copy, which opens as the file does", async () => {
+    const [from, to] = [await page(), await page()];
+    const { id } = (await upload(member.call, from, PNG, "x.png")).json<{ id: string }>();
+    const made = await paste(member.call, id, to);
+    expect(made.statusCode).toBe(200);
+    const copy = made.json<{ id: string }>();
+    expect(copy).toEqual({ id: expect.stringMatching(ATTACHMENT_ID), name: "x.png", size: PNG.length, mediaType: "image/png" });
+    expect(copy.id).not.toBe(id);
+    const got = await member.call("GET", `/api/attachments/${copy.id}`);
+    expect([got.statusCode, got.headers["content-type"], got.rawPayload.equals(PNG)]).toEqual([200, "image/png", true]);
+  });
+});
+
+describe("negative, pasted files (decision 0160)", () => {
+  it("refuses someone signed out, a link's viewer, another site's form, and a page that isn't given", async () => {
+    const [from, to] = [await page(), await page()];
+    const { id } = (await upload(member.call, from, fresh(), "x.bin")).json<{ id: string }>();
+    const url = `/api/attachments/${id}/copies`;
+    expect((await app.inject({ method: "POST", url, payload: { page: to } })).statusCode).toBe(401);
+    const viewer = await linkFor(from, member.userId);
+    expect((await app.inject({ method: "POST", url, payload: { page: to }, headers: { authorization: `Bearer ${viewer.token}` } })).statusCode).toBe(401);
+    for (const type of ["application/x-www-form-urlencoded", "text/plain", "multipart/form-data; boundary=x"]) {
+      expect((await member.call("POST", url, Buffer.from(`page=${to}`), { "content-type": type })).statusCode).toBeGreaterThanOrEqual(400);
+    }
+    for (const bad of [undefined, "", "x".repeat(201), 5]) expect((await paste(member.call, id, bad)).statusCode).toBe(400);
+    expect((await pool.query("SELECT 1 FROM app.attachment WHERE page_id = $1", [to])).rowCount).toBe(0);
+  });
+
+  it("answers 503 when the server has no file store, and 404 for a file or a page it won't tell of", async () => {
+    const on = await signedIn("member", WS, bare);
+    expect((await paste(on.call, "a_nothing0000000000000", "p_x")).statusCode).toBe(503);
+    const p = await page();
+    expect((await paste(member.call, "a_nothing0000000000000", p)).json()).toEqual({ error: "attachment not found" });
+    expect((await paste(member.call, "a_nothing0000000000000", "p_none")).json()).toEqual({ error: "page not found" });
+  });
+});
+
+describe("edge cases, pasted files (decision 0160)", () => {
+  it("copies into another workspace of the person's, within its storage", async () => {
+    const ws = "w_attach_paste";
+    await ensureWorkspace(pool, ws, "Paste");
+    await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, $2, 'member')", [ws, member.userId]);
+    const { id } = (await upload(member.call, await page(), fresh(900))).json<{ id: string }>();
+    const to = await page(ws);
+    expect((await paste(member.call, id, to)).statusCode).toBe(200);
+    expect(await stored(ws)).toBe(900);
+    expect(await filesOn(ws)).toHaveLength(1);
+    for (let i = 0; i < 3; i++) expect((await upload(member.call, to, fresh(1000))).statusCode).toBe(201);
+    const { id: more } = (await upload(member.call, await page(), fresh(900))).json<{ id: string }>();
+    expect((await paste(member.call, more, to)).statusCode).toBe(413);
+    expect(await temps()).toEqual([]);
+  });
+});

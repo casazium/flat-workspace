@@ -16,7 +16,7 @@ import { applyUpload } from "./upload/apply.ts";
 import { BadRequest, MAX_BODY_BYTES, parseUpload } from "./upload/parse.ts";
 import type { StorageSummary } from "./compaction.ts";
 import { LinkLimiter, openLink } from "./links.ts";
-import { ATTACHMENT_ID, AttachmentError, DEFAULT_QUOTA_BYTES, MAX_ATTACHMENT_BYTES, readAttachment, saveAttachment, type Reader } from "./attachments/attachments.ts";
+import { ATTACHMENT_ID, AttachmentError, DEFAULT_QUOTA_BYTES, MAX_ATTACHMENT_BYTES, readAttachment, copyAttachment, saveAttachment, type Reader } from "./attachments/attachments.ts";
 import { TooLarge, type FileStore } from "./attachments/files.ts";
 import { SCANNING_OFF, type Scanning } from "./scan/scanning.ts";
 import { disposition } from "./attachments/kind.ts";
@@ -710,6 +710,17 @@ export function buildApp({
     reply.type(attachment.mediaType).header("content-length", String(attachment.size));
     return reply.send(await open());
   });
+
+  /** A page's own copy of a file pasted on it (decision 0160). A JSON body, so no other site's form can ask. */
+  app.post<{ Params: { id: string }; Body: { page: string } }>(
+    "/api/attachments/:id/copies",
+    { schema: { body: { type: "object", additionalProperties: false, required: ["page"], properties: { page: text(200, 1) } } } },
+    async (request) => {
+      const store = fileStore();
+      const me = await accountOf(request);
+      return copyAttachment(pool, store, { id: request.params.id, userId: me.id, pageId: request.body.page, ...attachmentLimits, scanning, found: (f) => request.log.warn({ malware: f }, "a pasted file holds malware; refused") });
+    },
+  );
 
   /** Import jobs (M4 PR 2; docs/design/m4-import.md, "Jobs"; decision 0061). */
   registerImports(app, { pool, raw: imports?.raw ?? null, runner: imports?.runner ?? null, quotaBytes: attachmentLimits.quotaBytes, account: accountOf, session });

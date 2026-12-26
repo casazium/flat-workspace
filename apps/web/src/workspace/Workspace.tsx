@@ -37,7 +37,7 @@ import { ShareDialog } from "./ShareDialog.tsx";
 import { LinkSection } from "../links/LinkSection.tsx";
 import { linkUrl } from "../links/token.ts";
 import { WorkspaceLinks } from "../links/WorkspaceLinks.tsx";
-import { claimAttachmentCache, clearAttachmentCache } from "../attachments/cache.ts";
+import { claimAttachmentCache, clearAttachmentCache, dropAttachmentCopies } from "../attachments/cache.ts";
 import { memberAttachments, versionAttachments } from "../attachments/source.ts";
 import { createExports, type Exports } from "../exports/client.ts";
 import { ExportScreen } from "../exports/ExportScreen.tsx";
@@ -408,7 +408,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
           const unsentNames = local.unsentCopies();
           void purgeCopies(local, (name) => ofUser(last)(name) && !unsentNames.has(name)).catch(() => {});
         }
-        void clearAttachmentCache().catch(() => {});
+        void dropAttachmentCopies().catch(() => {});
       }
       // Whoever signs in next starts with nothing of theirs.
       setMaking(false);

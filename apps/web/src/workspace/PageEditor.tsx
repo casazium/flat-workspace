@@ -153,6 +153,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
   const [uploadProblem, setUploadProblem] = useState<string | null>(null);
   const hasSource = attachments !== undefined;
   const canUpload = attachments?.upload !== undefined;
+  const canCopy = attachments?.copy !== undefined;
   const hasState = attachments?.state !== undefined;
   const source = useMemo<AttachmentSource | undefined>(() => {
     if (!hasSource) return undefined;
@@ -166,6 +167,16 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
             },
           }
         : {}),
+      // A pasted file's own copy for this page (decision 0160): without this a pasted picture stays the other page's.
+      ...(canCopy
+        ? {
+            copy: (id: string) => {
+              const copy = files.current?.copy;
+              return copy === undefined ? Promise.reject(new Error("nobody to ask")) : copy(id);
+            },
+            unfinished: { list: () => files.current?.unfinished?.list() ?? [], add: (ids: readonly string[]) => files.current?.unfinished?.add(ids), done: (id: string) => files.current?.unfinished?.done(id) },
+          }
+        : {}),
       // Why a file can't be opened: without this a page never says so.
       ...(hasState
         ? {
@@ -176,11 +187,11 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
           }
         : {}),
       onError: (message, file) => {
-        setUploadProblem(`${file.name}: ${message}`);
+        setUploadProblem(file.name === "" ? message : `${file.name}: ${message}`);
         files.current?.onError?.(message, file);
       },
     };
-  }, [hasSource, canUpload, hasState]);
+  }, [hasSource, canUpload, canCopy, hasState]);
 
   const dismissRecovered = () => {
     for (const name of recovered?.copies ?? []) {

@@ -31,6 +31,9 @@ export function isSafeUrl(value: unknown): value is string {
   }
 }
 
+/** A safe URL that a browser fetches over the web: http or https, never mailto. */
+export const isWebUrl = (v: unknown): v is string => isSafeUrl(v) && /^https?:/i.test(v);
+
 /** A host with a dot in it and a part after the last dot, as people type a web address: "example.com", "docs.example.com/a". */
 const BARE_HOST = /^[^\s/?#@:]+\.[^\s/?#@:.]{2,}(?::\d{1,5})?(?:[/?#]\S*)?$/u;
 /** An email address as people type one. */

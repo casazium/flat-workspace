@@ -1,5 +1,6 @@
-import type { AttachmentSource, StoredFile } from "@workspace/editor/tiptap";
+import { CopiesBusy, NotCopied, type AttachmentSource, type StoredFile } from "@workspace/editor/tiptap";
 import { gatedFetch } from "../workspace/api.ts";
+import { pastedOn, type PastedFiles } from "./pasted.ts";
 
 /**
  * Where the app reads and stores attachments (M4 PR 1; decision 0060).
@@ -53,10 +54,14 @@ export function refusal(status: number, error: string | undefined): string {
   return `The file couldn't be stored (the server answered ${status}).`;
 }
 
-export type MemberSourceOptions = { fetcher?: typeof fetch; online?: () => boolean; onError?: (message: string, file: File) => void };
+export type MemberSourceOptions = { fetcher?: typeof fetch; online?: () => boolean; onError?: AttachmentSource["onError"]; pasted?: PastedFiles };
+
+export const NO_ROOM_TO_COPY_TEXT = "This workspace's storage is full, so not everyone here may be able to open the pasted copy.";
+
+export const TOO_LARGE_TO_COPY_TEXT = "This file is over the size limit here, so not everyone may be able to open the pasted copy.";
 
 /** Attachments for someone signed in, on a page they may be able to edit. */
-export function memberAttachments(pageId: string, { fetcher = gatedFetch, online = () => navigator.onLine !== false, onError }: MemberSourceOptions = {}): AttachmentSource {
+export function memberAttachments(pageId: string, { fetcher = gatedFetch, online = () => navigator.onLine !== false, onError, pasted = pastedOn(pageId) }: MemberSourceOptions = {}): AttachmentSource {
   return {
     url: attachmentUrl,
     upload: async (file) => {
@@ -73,6 +78,21 @@ export function memberAttachments(pageId: string, { fetcher = gatedFetch, online
       if (response.status !== 201 || !isStored(data)) throw new Error(refusal(response.status, (data as { error?: unknown } | null)?.error as string | undefined));
       return data;
     },
+    copy: async (id) => {
+      if (!online()) throw new Error(OFFLINE_TEXT);
+      const response = await fetcher(`${attachmentUrl(id)}/copies`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ page: pageId }) });
+      // Can't edit here any more, or malware: the block says what it can, and there's nothing to wait for.
+      if (response.status === 403 || response.status === 422) return id;
+      const data: unknown = await response.json().catch(() => null);
+      const said = String((data as { error?: unknown } | null)?.error);
+      // Another limit's 429 isn't the scanner's.
+      if (response.status === 429 && /being checked/i.test(said)) throw new CopiesBusy(SCANNING_BUSY_TEXT);
+      // Over the size limit when it isn't the storage: a server may have lowered it since the file was added.
+      if (response.status === 413) throw new NotCopied(/storage/i.test(said) ? NO_ROOM_TO_COPY_TEXT : TOO_LARGE_TO_COPY_TEXT);
+      if (!response.ok || !isStored(data)) throw new Error(`the server answered ${response.status}`);
+      return data.id;
+    },
+    unfinished: pasted,
     state: async (id) => stateOf(await fetcher(`${attachmentUrl(id)}/state`, { credentials: "same-origin" })),
     ...(onError === undefined ? {} : { onError }),
   };
