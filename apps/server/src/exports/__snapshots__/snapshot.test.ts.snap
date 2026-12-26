@@ -19,6 +19,7 @@ exports[`edge cases > sorts every table and column of the database into what is 
     "app.export_job",
     "app.favorite",
     "app.file_check",
+    "app.file_look",
     "app.formula_graph_status",
     "app.guest_comment",
     "app.guest_comment_thread",
@@ -71,6 +72,7 @@ exports[`edge cases > sorts every table and column of the database into what is 
   ],
   "unread": {
     "app.attachment": [
+      "after_page",
       "created_at",
       "created_by",
       "kept_by_taken",

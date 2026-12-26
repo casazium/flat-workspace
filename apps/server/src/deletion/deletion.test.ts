@@ -382,6 +382,7 @@ describe("edge cases", () => {
    * a workspace's purge leaves it.
    */
   const THROUGH: Record<string, string> = {
+    "app.attachment_shown": "app.attachment",
     "app.guest_comment": "app.guest_page",
     "app.guest_comment_thread": "app.guest_page",
     "app.import_file": "app.import_job",
@@ -412,6 +413,7 @@ describe("edge cases", () => {
     "app.page_text_due": "search's queue: an id whose page is gone is dropped when read",
     "app.database_text_due": "search's queue: an id whose database is gone is dropped when read",
     "app.page_text_changed": "search's queue, emptied every second",
+    "app.file_look": "when a workspace's files were looked for: a purged workspace's row is dropped as the server starts",
     "app.attachment_unused": "names a file and a moment, no person; a purged workspace's files are recorded too, and each row goes when the sweep deletes its file or a row uses it again (M7 PR 5)",
   };
 

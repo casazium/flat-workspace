@@ -78,6 +78,18 @@ export function memberAttachments(pageId: string, { fetcher = gatedFetch, online
   };
 }
 
+/**
+ * The attachments a version in page history shows, read as that version's (decision 0159): one whose own page was
+ * deleted may be on no page now, and whoever may see the version may see its files.
+ */
+export function versionAttachments(versionId: string, { fetcher = gatedFetch }: Pick<MemberSourceOptions, "fetcher"> = {}): AttachmentSource {
+  const query = `?${new URLSearchParams({ version: versionId })}`;
+  return {
+    url: (id) => `${attachmentUrl(id)}${query}`,
+    state: async (id) => stateOf(await fetcher(`${attachmentUrl(id)}/state${query}`, { credentials: "same-origin" })),
+  };
+}
+
 /** Attachments for a read-only link's viewer: fetched with the link's token, shown from blob URLs. */
 export function linkAttachments(tokens: (() => Promise<string>) & { refused?: () => void }, { fetcher = (...args) => fetch(...args), urls = URL }: { fetcher?: typeof fetch; urls?: Pick<typeof URL, "createObjectURL" | "revokeObjectURL"> } = {}): AttachmentSource & { dispose: () => void } {
   const held = new Map<string, Promise<string>>();

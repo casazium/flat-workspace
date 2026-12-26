@@ -9,6 +9,7 @@ import { buildApp } from "./app.ts";
 import { BACKUP_RUN_KEEP_DAYS, pruneBackupRuns, watchBackups } from "./backups/watch.ts";
 import { fileDeletable, MAX_ATTACHMENT_BYTES, UNUSED_KEEP_DAYS } from "./attachments/attachments.ts";
 import { startRemovedFiles } from "./attachments/removed.ts";
+import { startLooks } from "./attachments/shown.ts";
 import { DiskFiles } from "./attachments/files.ts";
 import { clamd } from "./scan/clamd.ts";
 import { startRescan } from "./scan/rescan.ts";
@@ -183,6 +184,9 @@ const notifiers = [
 ];
 // Search's index (M1b PR 2): pages read as they change, and caught up after an update.
 const indexer = startIndexer({ pool, log: (message) => console.error(`server: ${message}`) });
+// Which pages show the files whose own page is in the trash or gone (decision 0159). It deletes nothing, so it runs
+// whether or not removed files are deleted.
+const looks = startLooks({ pool, log: (message) => console.error(`server: ${message}`) });
 // Files no page or kept version shows any more (decision 0151). First an hour from now, so a restored database can be
 // looked at, or this turned off, before anything is counted.
 const removedFiles = removedFilesOn
@@ -322,7 +326,7 @@ const shutdown = async (signal: string) => {
   // A rescan running stops after the file it is checking, and lets its database connection go.
   await stopRescan();
   await Promise.all([backupWatch?.stop(), mailWatch?.stop()]);
-  await Promise.all([runner.stop(), exportRunner.stop(), removedFiles?.stop()]);
+  await Promise.all([runner.stop(), exportRunner.stop(), removedFiles?.stop(), looks.stop()]);
   await Promise.all([...notifiers.map((n) => n.stop()), indexer.stop()]);
   await app.close();
   await pool.end();

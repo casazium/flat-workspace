@@ -853,3 +853,62 @@ describe("negative: text moved from a page that is Private now", () => {
     expect((await createPage(deps, ben, { title: "T", markdown: "Words", from: await made(w), idempotencyKey: key() })).pageId).toBeTruthy();
   });
 });
+
+/** A page showing a picture and a file added to another page, as a copy between pages leaves them (decision 0159). */
+async function withCopies() {
+  const w = await world();
+  const from = await made(w, "from", { title: "From" });
+  const to = await made(w, "One", { title: "To" });
+  const ids = [`a_pic${"p".repeat(18)}${n}`, `a_doc${"d".repeat(18)}${n}`, `a_own${"o".repeat(18)}${n}`] as const;
+  for (const [i, id] of ids.entries())
+    await pool.query("INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name) VALUES ($1, $2, $3, $4, 7, 'image/png', $5)", [id, w.ws, i === 2 ? to : from, String(i).repeat(64), `f${i}.png`]);
+  const bodies = syncBodies({ url: sync.url, secret: DEV_SECRET, timeoutMs: 10_000 });
+  const read = await bodies.read({ pageId: to, userId: w.ann });
+  if (read.outcome !== "read") throw new Error("unreadable");
+  const doc = {
+    ...read.doc,
+    content: [...(read.doc.content ?? []), { type: "image", attrs: { id: "b_pic", attachmentId: ids[0], url: null, alt: "a view" } }, { type: "file", attrs: { id: "b_doc", attachmentId: ids[1], name: "deal.pdf", size: 7 } }],
+  };
+  expect((await bodies.restore({ pageId: to, userId: w.ann, doc, by: { via: "restore", key: "k" } as never })).outcome).toBe("restored");
+  const now = async () => {
+    const again = await bodies.read({ pageId: to, userId: w.ann });
+    return again.outcome === "read" ? (again.doc.content ?? []).map((b) => [b.type, b.attrs?.["attachmentId"] ?? null]) : [];
+  };
+  return { w, from, to, ids, now, caller: await w.caller(w.ann) };
+}
+/** Rewrites every block of a page with what a model would send back of it. */
+async function rewrite(caller: Caller, pageId: string, change: (markdown: string) => string) {
+  const read = await getPage(deps, caller, { pageId });
+  await editPage(deps, caller, { pageId, place: { from: read.blocks[0]!.id, to: read.blocks.at(-1)!.id, hashes: read.blocks.map((b) => b.hash) }, markdown: change(read.markdown) });
+}
+
+describe("positive: files copied from another page (decision 0159)", () => {
+  it("keeps a picture and a file the page shows already when it rewrites it, whether their own page is there or not", async () => {
+    const { w, from, to, ids, now, caller } = await withCopies();
+    await rewrite(caller, to, (m) => m.replace("One", "Two"));
+    expect(await now()).toEqual([["paragraph", null], ["image", ids[0]], ["file", ids[1]]]);
+    await pool.query("DELETE FROM app.page WHERE id = $1", [from]);
+    await rewrite(caller, to, (m) => m.replace("Two", "Three"));
+    expect(await now()).toEqual([["paragraph", null], ["image", ids[0]], ["file", ids[1]]]);
+    expect((await getPage(deps, await w.caller(w.ben), { pageId: to })).markdown).toContain("Three");
+  });
+});
+
+describe("negative: files copied from another page (decision 0159)", () => {
+  it("won't add another page's file that this page doesn't show", async () => {
+    const { w, caller, ids } = await withCopies();
+    const bare = await made(w, "Bare", { title: "Bare" });
+    await editPage(deps, caller, { pageId: bare, place: "end", markdown: `[deal](fw-file:${ids[1]})` });
+    const read = await deps.bodies!.read({ pageId: bare, userId: w.ann });
+    expect(JSON.stringify(read)).not.toContain(ids[1]);
+  });
+});
+
+describe("edge cases: files copied from another page (decision 0159)", () => {
+  it("keeps the words of a file whose record is gone, and still adds the page's own", async () => {
+    const { to, ids, now, caller } = await withCopies();
+    await pool.query("DELETE FROM app.attachment WHERE id = ANY($1)", [[ids[0], ids[1]]]);
+    await rewrite(caller, to, (m) => `${m}\n\n[mine](fw-file:${ids[2]})`);
+    expect(await now()).toEqual([["paragraph", null], ["image", ids[0]], ["file", ids[1]], ["file", ids[2]]]);
+  });
+});

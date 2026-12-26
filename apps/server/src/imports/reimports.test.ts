@@ -1005,10 +1005,13 @@ describe("edge cases, a re-imported page's files (decision 0151)", () => {
     const w = await workspace();
     const owner = await signedIn("owner", w.id);
     const { holder, id } = await again(w);
+    const files = () => pool.query("SELECT id, page_id FROM app.attachment WHERE workspace_id = $1 ORDER BY id", [w.id]);
+    const before = (await files()).rows.map((r: { id: string }) => ({ id: r.id, page_id: null }));
     expect(await remove(owner, holder)).toBe("applied");
     await runner.kick();
     expect(await stateOf(id)).toBe("failed");
-    expect((await pool.query("SELECT 1 FROM app.attachment a WHERE a.workspace_id = $1 AND NOT EXISTS (SELECT 1 FROM app.page p WHERE p.id = a.page_id)", [w.id])).rowCount).toBe(0);
+    // The files it had before are left without a page (decision 0159); the new ones were never recorded.
+    expect((await files()).rows).toEqual(before);
     expect(await pagesOf(w.id)).toEqual([]);
   });
 });

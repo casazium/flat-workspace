@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { attachmentUrl, linkAttachments, MAX_ATTACHMENT_BYTES, memberAttachments, OFFLINE_TEXT, refusal, SCANNER_DOWN_TEXT, SCANNING_BUSY_TEXT, TOO_LARGE_TEXT } from "./source.ts";
+import { attachmentUrl, linkAttachments, MAX_ATTACHMENT_BYTES, memberAttachments, OFFLINE_TEXT, refusal, SCANNER_DOWN_TEXT, SCANNING_BUSY_TEXT, TOO_LARGE_TEXT, versionAttachments } from "./source.ts";
 
 /** Where the app reads and stores attachments (M4 PR 1; decision 0060): members by cookie, link viewers by token. */
 
@@ -227,5 +227,29 @@ describe("edge cases, malware state (M7 PR 6c)", () => {
     expect(refusal(429, undefined)).toBe("The file couldn't be stored (the server answered 429).");
     expect(refusal(422, undefined)).toBe("The file couldn't be stored (the server answered 422).");
     expect(refusal(422, "malware")).toBe("Malware.");
+  });
+});
+
+describe("positive, a version's files (decision 0159)", () => {
+  it("reads them as that version's, and takes no uploads", async () => {
+    const { calls, fetcher } = fake(() => json(200, { malware: false }));
+    const source = versionAttachments("v 1", { fetcher });
+    expect(source.url("a_x0000000000000000001")).toBe("/api/attachments/a_x0000000000000000001?version=v+1");
+    expect(await source.state!("a_x0000000000000000001")).toEqual({ malware: false, missing: false });
+    expect(calls[0]).toMatchObject({ url: "/api/attachments/a_x0000000000000000001/state?version=v+1", init: { credentials: "same-origin" } });
+    expect(source.upload).toBeUndefined();
+  });
+});
+
+describe("negative, a version's files (decision 0159)", () => {
+  it("says a file is missing when the server has none, and nothing while it is being looked for", async () => {
+    expect(await versionAttachments("v", { fetcher: fake(() => json(404, { error: "attachment not found" })).fetcher }).state!("a")).toEqual({ malware: false, missing: true });
+    await expect(versionAttachments("v", { fetcher: fake(() => json(503, { error: "this file is being looked for" })).fetcher }).state!("a")).rejects.toThrow("503");
+  });
+});
+
+describe("edge cases, a version's files (decision 0159)", () => {
+  it("keeps an id or a version with odd characters in its place", () => {
+    expect(versionAttachments("a&b=c").url("x/y")).toBe("/api/attachments/x%2Fy?version=a%26b%3Dc");
   });
 });

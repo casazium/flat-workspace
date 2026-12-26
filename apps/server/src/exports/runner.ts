@@ -5,6 +5,7 @@ import { NO_ROOM, type ExportFiles } from "./files.ts";
 import { workerHost, type BuildHost } from "./host.ts";
 import { endExport, ENTITLED, ExportProblem, loadExport, MAX_ATTEMPTS, MAX_RUNNING, READY_HOURS, RECORD_DAYS, type ExportJob } from "./jobs.ts";
 import { takeSnapshot } from "./snapshot.ts";
+import { lookBeforeExport } from "../attachments/shown.ts";
 
 /**
  * Runs export jobs in the API process (docs/design/workspace-export.md, "Making the export"; decision 0120), at most
@@ -163,6 +164,7 @@ export class ExportRunner {
       if (job.attempts > MAX_ATTEMPTS) throw new ExportProblem(SERVER_PROBLEM);
       await exports.room(0);
       const dir = await exports.work(job.id, token);
+      await lookBeforeExport(pool, job.workspaceId, signal);
       await takeSnapshot(pool, { workspaceId: job.workspaceId, userId: job.createdBy, scope: job.scope }, dir, {
         scanned,
         has: (workspaceId, hash) => files.has(workspaceId, hash),

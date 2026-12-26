@@ -375,3 +375,42 @@ describe("edge cases, removed files (decision 0151)", () => {
     expect(lines[0]).toContain("aren't being checked or deleted here");
   });
 });
+
+describe("positive, files whose page was deleted (decision 0159)", () => {
+  it("says the week such a file has, that it isn't counted, and lists the first to go first", async () => {
+    const { ws, page, ids } = await withFiles(3, 20);
+    const other = await ws.page("Gone");
+    await pool.query("UPDATE app.attachment SET page_id = $2 WHERE id = $1", [ids[0], other]);
+    await pool.query("DELETE FROM app.page WHERE id = $1", [other]);
+    await pool.query("UPDATE app.attachment SET after_page = 'alone' WHERE id = $1", [ids[0]]);
+    expect((await run("unused-files")).lines.at(-1)).toBe(`${ws.id}: 2 files, 11 bytes to come back; the next can go from about ${dayAfter(5)}, unless page history shows it; checked ${CHECKED}`);
+    expect((await run("unused-files", ws.id)).lines).toEqual([
+      `${ids[0]}  10 bytes, on no page at 3 checks, its own page deleted, so not counted toward storage; can go from about ${dayAfter(5)}, unless page history shows it`,
+      `${ids[1]}  11 bytes, on no page at 20 checks; can go from about ${dayAfter(11)}, unless page history shows it`,
+    ]);
+    await ws.body(page, showing(ids[0]!));
+    expect((await run("delete-file", ws.id, ids[0]!, "--delete")).code).toBe(0);
+    expect(await there(ids[0]!)).toBe(0);
+  });
+});
+
+describe("negative, files whose page was deleted (decision 0159)", () => {
+  it("gives one its month after --reset, as devices may hold a copy the backup hasn't", async () => {
+    const { ws, page, ids } = await withFiles(3);
+    await pool.query("DELETE FROM app.page WHERE id = $1", [page]);
+    await pool.query("UPDATE app.attachment SET after_page = 'alone'");
+    expect((await run("unused-files", "--reset")).lines[0]).toMatch(/^1 file set back/);
+    expect((await pool.query("SELECT after_page, unused_days FROM app.attachment WHERE id = $1", [ids[0]])).rows).toEqual([{ after_page: "shown", unused_days: 0 }]);
+    expect((await run("unused-files", ws.id)).lines).toEqual([`no removed files are waiting in ${ws.id}`]);
+  });
+});
+
+describe("edge cases, files whose page was deleted (decision 0159)", () => {
+  it("says one overdue its week goes at the next check", async () => {
+    const { ws, page, ids } = await withFiles(8);
+    await pool.query("DELETE FROM app.page WHERE id = $1", [page]);
+    await pool.query("UPDATE app.attachment SET after_page = 'alone'");
+    expect((await run("unused-files", ws.id)).lines[0]).toContain(`${ids[0]}  10 bytes, on no page at 8 checks`);
+    expect((await run("unused-files", ws.id)).lines[0]).toContain(`from about ${dayAfter(1)},`);
+  });
+});
