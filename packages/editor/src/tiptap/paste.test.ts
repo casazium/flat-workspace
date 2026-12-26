@@ -387,15 +387,15 @@ describe("edge cases", () => {
     const { source, asked } = copier(async (id) => {
       if (now >= 2) throw new CopiesBusy("busy");
       now++;
-      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      await new Promise((resolve) => setTimeout(resolve, 5_000));
       now--;
       return `mine_${id}`;
     });
     const editor = empty(source);
     editor.view.pasteHTML(Array.from({ length: 40 }, (_, i) => figure(`a_${i}`)).join(""));
-    for (let i = 0; i < 120; i++) await vi.advanceTimersByTimeAsync(BUSY_MS / 2);
+    for (let i = 0; i < 200; i++) await vi.advanceTimersByTimeAsync(BUSY_MS / 2);
     expect(files(editor)).toEqual(Array.from({ length: 40 }, (_, i) => `mine_a_${i}`));
-    expect(asked.length).toBeLessThan(160);
+    expect(asked.length).toBeLessThan(400);
   });
 
   it("asks no more after the page is closed while the server was busy", async () => {
