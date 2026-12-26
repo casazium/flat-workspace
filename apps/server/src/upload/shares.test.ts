@@ -6,6 +6,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { applyUpload, type Result } from "./apply.ts";
 import { parseUpload } from "./parse.ts";
 import { guestRowsOf, loadWorld } from "./store.ts";
+import { deleteForGood, lookAtPage } from "../trash/trash.ts";
 
 /**
  * Shares, role changes and removals through the write endpoint, against Postgres (docs/design/m2-sync.md, "Writes";
@@ -394,7 +395,10 @@ describe("edge cases", () => {
       share(guest, page, "view"),
     ]);
     expect(statuses(results)).toEqual(["rejected:invalid", "skipped:dependency"]);
-    await upload(owner, [share(guest, page, "view"), { op: "PATCH", table: "page", id: page, data: { trashed_at: "x" } }, { op: "DELETE", table: "page", id: page }]);
+    await upload(owner, [share(guest, page, "view"), { op: "PATCH", table: "page", id: page, data: { trashed_at: "2026-12-10T00:00:00Z" } }]);
+    expect(await shares(page)).toHaveLength(1);
+    const me = { userId: owner, workspaceId: ws };
+    await deleteForGood(pool, me, page, (await lookAtPage(pool, me, page)).mark);
     expect(await shares(page)).toEqual([]);
     expect(await expectOracle(ws)).toEqual([]);
   });

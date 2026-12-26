@@ -135,7 +135,7 @@ test.describe("edge cases", () => {
     await openTasks(gus.page);
     await owner.page.getByRole("dialog", { name: "Share “Tasks”" }).getByRole("button", { name: "Stop sharing with Gus" }).click();
     await expect(sidebar(gus.page).getByRole("link", { name: "Tasks" })).toHaveCount(0, { timeout: 30_000 });
-    await expect(gus.page.getByText("This page isn't in the workspace. It may be in the trash.")).toBeVisible({ timeout: 30_000 });
+    await expect(gus.page.getByText("This page isn't in the workspace. It may be in the trash, or deleted for good.")).toBeVisible({ timeout: 30_000 });
     // Its rows went with it: opening the database again by its address finds nothing on the device.
     await visit(gus.page, `/p/${databaseId}`);
     await expect(grid(gus.page)).toHaveCount(0);

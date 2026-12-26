@@ -78,6 +78,22 @@ describe("positive", () => {
     expect((refused as ApiError).code).toBe("sign_in_again");
   });
 
+  it("looks at the trash and deletes from it for good, naming who the app shows as signed in", async () => {
+    const seen: Seen[] = [];
+    const api = server(200, { deleted: 3, mark: "m" }, seen);
+    api.useWorkspace("w_9", "u/ø");
+    expect(await api.lookAtTrashed("p_1")).toMatchObject({ mark: "m" });
+    await api.lookAtTrash("private");
+    expect(await api.deleteForGood("p_1", "m")).toMatchObject({ deleted: 3 });
+    expect(seen.map((s) => `${s.init.method} ${s.url.replace("https://app.test", "")} ${s.init.body ?? ""} ${headers(s)[WORKSPACE_HEADER]} ${headers(s)["x-changes-by"]}`)).toEqual([
+      'POST /api/trash/look {"page":"p_1"} w_9 u%2F%C3%B8',
+      'POST /api/trash/look {"all":"private"} w_9 u%2F%C3%B8',
+      'POST /api/trash/delete {"page":"p_1","mark":"m"} w_9 u%2F%C3%B8',
+    ]);
+    const refused = await server(409, { error: "it changed", code: "changed" }).deleteForGood("p_1", "m").catch((e: unknown) => e);
+    expect(refused).toMatchObject({ status: 409, code: "changed", message: "it changed" });
+  });
+
   it("asks about, connects and disconnects Slack for the workspace in use", async () => {
     const seen: Seen[] = [];
     const api = server(200, { available: true, connection: null, url: "https://slack.com/x" }, seen);

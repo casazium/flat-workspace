@@ -7,7 +7,7 @@ import { notificationWrites, readNotifications, type NotificationWrites } from "
 import { readRows, type GetAll, type RowReads } from "./queries.ts";
 import { SYNCED_TABLES } from "./schema.ts";
 import { mayBeFor } from "./token.ts";
-import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, shareWrites, workspaceWrites, type LinkWrites, type MemberWrites, type PageWrites, type ShareWrites, type Unsaved, type WorkspaceWrites, type WriteDb } from "./writes.ts";
+import { dismissUnsaved, linkWrites, lostEntries, memberWrites, pageWrites, readQueue, recordUnsaved, shareWrites, workspaceWrites, type LinkWrites, type LostWords, type MemberWrites, type PageWrites, type ShareWrites, type Unsaved, type WorkspaceWrites, type WriteDb } from "./writes.ts";
 
 /**
  * The device's synced rows for one signed-in user (M2 PR 10a; docs/design/m2-sync.md, "The client"). Pages are
@@ -52,6 +52,8 @@ export type Rows = RowReads &
   waiting: () => Promise<Unsaved[]>;
   /** Changes the server refused: the "couldn't save" list. */
   unsaved: () => Promise<Unsaved[]>;
+  /** Adds pages that are gone, with words nobody else has, to that list. */
+  recordLost: (lost: readonly LostWords[]) => Promise<void>;
   /** Takes one entry off the "couldn't save" list. */
   dismiss: (id: string) => Promise<void>;
   /** Disconnects and deletes this user's local database: for signing out. */
@@ -187,6 +189,7 @@ export function rowsOf(db: RowDb, connector: PowerSyncBackendConnector, userId: 
     commentWrites: commentWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     notificationWrites: notificationWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
     favoriteWrites: favoriteWrites({ writeTransaction: (work) => db.writeTransaction(work) }),
+    recordLost: (lost) => recordUnsaved((sql, params) => db.execute(sql, params), lostEntries(lost)),
     dismiss: (id) => dismissUnsaved((sql, params) => db.execute(sql, params), id),
     synced: () => db.currentStatus.hasSynced === true,
     onChange: subscribe(changed),

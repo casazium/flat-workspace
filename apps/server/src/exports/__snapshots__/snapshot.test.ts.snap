@@ -39,6 +39,7 @@ exports[`edge cases > sorts every table and column of the database into what is 
     "app.oauth_client",
     "app.oauth_code",
     "app.oauth_grant_token",
+    "app.page_deletion",
     "app.page_link",
     "app.page_link_token",
     "app.page_mention",

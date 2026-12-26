@@ -1,6 +1,6 @@
 import type { ImportHost } from "@workspace/import";
 import type pg from "pg";
-import { KEEP_DAYS, loadJob, OPEN_DAYS, OPEN_STATES, transition, type Job } from "./jobs.ts";
+import { ENDED_PREVIEW_SQL, KEEP_DAYS, loadJob, OPEN_DAYS, OPEN_STATES, transition, type Job } from "./jobs.ts";
 import { readJob } from "./read.ts";
 import type { RawFiles } from "./raw.ts";
 import { writeJob, type WriteDeps } from "./write.ts";
@@ -114,7 +114,7 @@ export async function removeIfIdle(pool: pg.Pool, raw: RawFiles, jobId: string):
  */
 export async function sweepImports(pool: pg.Pool, raw: RawFiles): Promise<{ expired: number; folders: number; records: number }> {
   const expired = await pool.query<{ id: string }>(
-    `UPDATE app.import_job SET state = 'cancelled', problem = $2, finished_at = now(), updated_at = now(), lease_until = NULL
+    `UPDATE app.import_job SET state = 'cancelled', preview = ${ENDED_PREVIEW_SQL}, problem = $2, finished_at = now(), updated_at = now(), lease_until = NULL
      WHERE state IN ('uploading', 'ready') AND updated_at < now() - make_interval(days => $1) RETURNING id`,
     [OPEN_DAYS, `Nothing happened to this import for ${OPEN_DAYS} days, so it was cancelled and its files deleted.`],
   );

@@ -371,6 +371,12 @@ function parseData(text: string | null): Record<string, unknown> {
 
 type Exec = (sql: string, params?: unknown[]) => Promise<unknown>;
 
+/** A page that is gone from the device with words in it the server never had. */
+export type LostWords = { pageId: string; title: string | null };
+/** The entries that say so in the "couldn't save" list, one for a page however often it's found. */
+export const lostEntries = (lost: readonly LostWords[], now = new Date()): Unsaved[] =>
+  lost.map(({ pageId, title }) => ({ id: `lost:${pageId}`, table: "page_body", rowId: pageId, op: "PATCH", data: title === null ? {} : { title }, status: "lost", reason: null, at: now.toISOString() }));
+
 /** Records refused changes; a change recorded twice (its upload retried) stays one entry, the latest. */
 export async function recordUnsaved(execute: Exec, entries: readonly Unsaved[]): Promise<void> {
   for (const e of entries) {

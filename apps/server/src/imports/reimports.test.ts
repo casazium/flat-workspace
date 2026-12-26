@@ -25,6 +25,9 @@ import { bodyHashOf } from "./plan.ts";
 import { RawFiles } from "./raw.ts";
 import { ImportRunner } from "./runner.ts";
 import { writeJob } from "./write.ts";
+import { applyUpload } from "../upload/apply.ts";
+import { hashOp, type Op } from "../upload/parse.ts";
+import { deleteForGood, lookAtPage } from "../trash/trash.ts";
 
 /**
  * Re-imports (M4 PR 4; docs/design/m4-import.md, "Re-imports"; decision 0063): an export imported again updates
@@ -192,7 +195,8 @@ async function waitFor(condition: () => boolean, label: string, timeoutMs = 10_0
 }
 /** Sets cells of a row as `b`, through an upload, as the table would. */
 async function setCell(b: Browser, databaseId: string, rowTitle: string, column: string, value: unknown): Promise<void> {
-  const row = (await pool.query<{ id: string }>("SELECT id FROM app.page WHERE parent_id = $1 AND title = $2", [databaseId, rowTitle])).rows[0]!;
+  // The first of that name, as the table shows them.
+  const row = (await pool.query<{ id: string }>('SELECT id FROM app.page WHERE parent_id = $1 AND title = $2 ORDER BY sort_key COLLATE "C", id', [databaseId, rowTitle])).rows[0]!;
   const prop = (await pool.query<{ id: string }>("SELECT id FROM app.database_property WHERE database_id = $1 AND property->>'name' = $2", [databaseId, column])).rows[0]!;
   const res = await b.call("POST", "/api/sync/upload", {
     installId: `test.${++count}`,
@@ -949,24 +953,32 @@ describe("edge cases, a re-imported page's files (decision 0151)", () => {
       });
     return wrap(pool);
   }
-  /** Puts a page in the trash and deletes it for good, in one upload; answers what became of the deletion. */
+  /** Puts a page in the trash and deletes it for good, under one lock; answers what became of the deletion. */
   const remove = async (b: Browser, id: string): Promise<string> => {
-    const op = (kind: string, data?: object) => ({ op: kind, table: "page", id, metadata: JSON.stringify({ opId: `${kind}.${id}`, createdAt: Date.now() }), ...(data === undefined ? {} : { data }) });
-    const res = await b.call("POST", "/api/sync/upload", { installId: `gone.${id}`, ops: [op("PATCH", { trashed_at: new Date().toISOString() }), op("DELETE")] });
-    return res.statusCode === 200 ? (json(res)["results"].at(-1).status as string) : `${res.statusCode} ${res.body}`;
+    const op = (kind: "PATCH" | "DELETE", data: Op["data"] = {}): Op => {
+      const said = { op: kind, table: "page" as const, id, data };
+      return { ...said, opId: `${kind}.${id}`, createdAt: Date.now(), hash: hashOp(said) };
+    };
+    const { results } = await applyUpload(pool, b.userId, { installId: `gone.${id}`, ops: [op("PATCH", { trashed_at: new Date().toISOString() }), op("DELETE")] }, { forGood: true });
+    return results.at(-1)!.status;
   };
   /** A page with an export in it, and the export changed and ready to go there again, started but not run. */
+  /** Starts an import that nothing writes until the test does. */
+  async function startOnly(b: Browser, id: string): Promise<void> {
+    target = () => manual;
+    try {
+      expect((await b.call("POST", `/api/imports/${id}/start`, {})).statusCode).toBe(200);
+    } finally {
+      target = () => app;
+    }
+  }
+
   async function again(w: W): Promise<{ holder: string; id: string }> {
     const holder = `p_holder_${wsN}`;
     await pool.query("INSERT INTO app.page (id, workspace_id, title, sort_key, created_by) VALUES ($1, $2, 'Holder', 'a', $3)", [holder, w.id, w.member.userId]);
     await start(w.member, (await ready(w.member, withFiles("one"), "Export", { parentId: holder })).id);
     const { id } = await ready(w.member, withFiles("two"), "Export", { parentId: holder });
-    target = () => manual;
-    try {
-      expect((await w.member.call("POST", `/api/imports/${id}/start`, {})).statusCode).toBe(200);
-    } finally {
-      target = () => app;
-    }
+    await startOnly(w.member, id);
     return { holder, id };
   }
 
@@ -999,6 +1011,26 @@ describe("edge cases, a re-imported page's files (decision 0151)", () => {
     const w = await workspace();
     expect(await racing(w, "INSERT INTO app.import_item", () => bodies)).toEqual({ wrote: "written", removed: "applied", state: "done" });
     expect(await pagesOf(w.id)).toEqual([]);
+  }, 20_000);
+
+  it("doesn't name a page that is deleted for good just as it finishes", async () => {
+    const w = await workspace();
+    const me = { userId: (await signedIn("owner", w.id)).userId, workspaceId: w.id };
+    const { id } = await ready(w.member, { "Plan.md": "# Plan", "Kept.md": "# Kept" });
+    await startOnly(w.member, id);
+    let removed: Promise<unknown> | undefined;
+    let settled = false;
+    // Between reading the names and saying what it made. The deletion waits for that, or it has nothing to take the name from.
+    const slow = before("UPDATE app.import_job SET state = $3", async () => {
+      const plan = (await page(w.id, "Plan")).id;
+      await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [plan]);
+      removed = lookAtPage(pool, me, plan).then(({ mark }) => deleteForGood(pool, me, plan, mark)).finally(() => (settled = true));
+      await expect.poll(async () => settled || (await pool.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'")).rowCount! > 0, { timeout: 10_000 }).toBe(true);
+    });
+    await writeJob({ pool: slow, raw, files, quotaBytes: QUOTA, bodies }, (await loadJob(pool, id))!);
+    expect(await removed).toEqual({ deleted: 1 });
+    const { state, top } = (await pool.query("SELECT state, result -> 'top' AS top FROM app.import_job WHERE id = $1", [id])).rows[0];
+    expect([state, top.map((t: { title: string }) => t.title)]).toEqual(["done", ["Kept"]]);
   }, 20_000);
 
   it("ends when the page it goes to was deleted for good first", async () => {

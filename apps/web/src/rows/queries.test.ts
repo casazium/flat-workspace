@@ -12,6 +12,9 @@ const member = (rows: FakeRows, workspace: string, user: string, role: string, n
   if (name !== null) rows.put("profile", { id: user, name });
 };
 
+/** What the trash counts inside a page. */
+const inside = (pages: number, tables = 0, rows = 0) => ({ pages, tables, rows });
+
 describe("positive", () => {
   it("lists the user's workspaces with their role, by name", async () => {
     const rows = sqliteRows();
@@ -75,7 +78,7 @@ describe("positive", () => {
     addGuestPage(rows, { id: "g", page_id: "p_g", trashed_at: at });
     addGuestPage(rows, { id: "g1", page_id: "p_g1", parent_id: "p_g", trashed_at: at });
     addGuestPage(rows, { id: "g2", page_id: "p_g2", parent_id: "p_g1", trashed_at: at });
-    expect((await rows.trash("w_1")).map((p) => [p.id, p.inside]).sort()).toEqual([["p_a", 3], ["p_b", 0], ["p_g", 2]]);
+    expect((await rows.trash("w_1")).map((p) => [p.id, p.inside]).sort()).toEqual([["p_a", inside(3)], ["p_b", inside(0)], ["p_g", inside(2)]]);
   });
 
   it("lists a guest's trashed database once, not its rows too, alone or inside a trashed page", async () => {
@@ -86,7 +89,8 @@ describe("positive", () => {
     addGuestPage(rows, { id: "g2", page_id: "p_in", parent_id: "p_g", kind: "database" });
     for (const [id, parent_id] of [["r_1", "p_db"], ["r_2", "p_db"], ["r_3", "p_in"]] as const) addPage(rows, { id, parent_id, kind: "row", trashed_at: parent_id === "p_db" || id === "r_3" ? at : null });
     expect((await rows.trash("w_1")).map((p) => p.id).sort()).toEqual(["p_db", "p_g"]);
-    expect((await rows.trash("w_1")).find((p) => p.id === "p_db")!.inside).toBe(2);
+    // Its own rows, and those of a table deeper in: a guest has the table as a guest's page, and its rows as pages.
+    expect(new Map((await rows.trash("w_1")).map((p) => [p.id, p.inside]))).toEqual(new Map([["p_db", inside(0, 0, 2)], ["p_g", inside(0, 1, 1)]]));
   });
 
   it("lists the reader's live Private pages apart from the workspace's, and marks Private pages in the trash (M2 PR 10c)", async () => {
@@ -232,24 +236,35 @@ describe("negative", () => {
     addGuestPage(rows, { id: "g2", page_id: "s_c", parent_id: "s_p", trashed_at: "2026-12-01T00:00:00Z" });
     expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["s_g", "p_c"]);
     await rows.writes.trash("p_g");
-    // Only what went at the same time is counted, and only the server marks that.
-    expect((await rows.trash("w_1")).map((p) => [p.id, p.inside])).toEqual([["p_g", 0], ["s_g", 0]]);
+    // All that's inside it is counted, whenever it went and whether or not the server has marked it yet.
+    expect((await rows.trash("w_1")).map((p) => [p.id, p.inside])).toEqual([["p_g", inside(2)], ["s_g", inside(2)]]);
     await rows.writes.restore("p_g");
     expect((await rows.trash("w_1")).map((p) => p.id)).toEqual(["s_g", "p_c"]);
   });
 
-  it("counts nothing trashed at another time or in another workspace", async () => {
+  it("counts what went at another time, by kind, and nothing in another workspace", async () => {
     const rows = sqliteRows();
     const at = "2026-12-07T00:00:00Z";
     addPage(rows, { id: "p_a", trashed_at: at });
     addPage(rows, { id: "p_old", parent_id: "p_a", trashed_at: "2026-12-01T00:00:00Z" });
-    addPage(rows, { id: "p_deep", parent_id: "p_old", trashed_at: at });
+    addPage(rows, { id: "p_deep", parent_id: "p_old", kind: "database", trashed_at: at });
+    addPage(rows, { id: "r_deep", parent_id: "p_deep", kind: "row" });
     addPage(rows, { id: "p_far", parent_id: "p_a", workspace_id: "w_2", trashed_at: at });
-    expect((await rows.trash("w_1")).map((p) => [p.id, p.inside])).toEqual([["p_a", 1]]);
+    expect((await rows.trash("w_1")).map((p) => [p.id, p.inside])).toEqual([["p_a", inside(1, 1, 1)]]);
   });
 });
 
 describe("edge cases", () => {
+  it("reads the titles of the pages asked for, trashed ones, rows and a guest's included, and none that isn't there", async () => {
+    const rows = sqliteRows();
+    addPage(rows, { id: "p_a", title: "Alpha", trashed_at: "2026-12-07T00:00:00Z" });
+    addPage(rows, { id: "r_1", title: "Row “1”", kind: "row", workspace_id: "w_2" });
+    addPage(rows, { id: "p_other", title: "Other" });
+    addGuestPage(rows, { id: "g", page_id: "p_g", title: "Shared" });
+    expect(await rows.titles(["p_a", "r_1", "p_g", "gone", "it's"])).toEqual(new Map([["p_a", "Alpha"], ["r_1", "Row “1”"], ["p_g", "Shared"]]));
+    expect(await rows.titles([])).toEqual(new Map());
+  });
+
   it("lists a member whose name hasn't arrived with an empty name, after the named ones of their role, and an empty workspace as empty", async () => {
     const rows = sqliteRows();
     expect(await rows.members("w_1")).toEqual([]);
