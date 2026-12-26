@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import type { AttachmentSource, StoredFile } from "@workspace/editor/tiptap";
+import { NotCopied, type AttachmentSource, type StoredFile } from "@workspace/editor/tiptap";
 import { afterEach, describe, expect, it } from "vitest";
 import { PageEditor } from "./PageEditor.tsx";
 import { fakeConnector, typeInto } from "./testing.ts";
@@ -99,5 +99,53 @@ describe("edge cases", () => {
     act(() => void fireEvent.click(screen.getByRole("button", { name: "Cancel" })));
     expect(document.querySelector(".file-picker")).toBeNull();
     expect(screen.getAllByRole("option")).toHaveLength(1);
+  });
+});
+
+/** A pasted image is given a copy of its file that belongs to the page (decision 0160). */
+const paste = (html: string) => act(() => void (editorOf() as unknown as { view: { pasteHTML: (html: string) => boolean } }).view.pasteHTML(html));
+const PASTED = '<figure data-type="image" data-attachment="a_theirs" data-alt="Logo"></figure>';
+const shown = () => document.querySelector<HTMLElement>('[data-type="image"]')?.dataset["attachment"];
+function openPage(attachments: AttachmentSource) {
+  const { connect, made } = fakeConnector();
+  const page = (source: AttachmentSource) => <PageEditor pageId="p_files" connect={connect} attachments={source} />;
+  const view = render(page(attachments));
+  act(() => made[0]!.set("open", true));
+  return { made, change: (source: AttachmentSource) => view.rerender(page(source)) };
+}
+
+describe("positive, pasted images (decision 0160)", () => {
+  it("shows the page's own copy of an image pasted on it", async () => {
+    openPage({ url: (id) => `/api/attachments/${id}`, copy: async (id) => `mine_${id}` });
+    paste(PASTED);
+    await waitFor(() => expect(shown()).toBe("mine_a_theirs"));
+    expect(document.querySelector('[data-type="image"] img')!.getAttribute("src")).toBe("/api/attachments/mine_a_theirs");
+  });
+});
+
+describe("negative, pasted images (decision 0160)", () => {
+  it("says why there can be no copy, naming the image when it has words", async () => {
+    openPage({ url: () => "", copy: () => Promise.reject(new NotCopied("No room.")) });
+    paste(PASTED);
+    expect((await screen.findByText(/No room/)).textContent).toContain("Logo: No room.");
+    expect(shown()).toBe("a_theirs");
+    act(() => void fireEvent.click(screen.getByRole("button", { name: "Dismiss" })));
+    act(() => void editorOf().commands.setTextSelection(1));
+    paste('<figure data-type="image" data-attachment="a_bare"></figure>');
+    expect((await screen.findByText(/No room/)).textContent).toMatch(/^No room\./);
+  });
+});
+
+describe("edge cases, pasted images (decision 0160)", () => {
+  it("asks through the latest source the app passed, without opening the page again", async () => {
+    const used: string[] = [];
+    const source = (name: string): AttachmentSource => ({ url: () => "", copy: async (id) => (used.push(name), `${name}_${id}`) });
+    const { made, change } = openPage(source("first"));
+    const before = editorOf();
+    change(source("second"));
+    expect([made.length, editorOf() === before]).toEqual([1, true]);
+    paste(PASTED);
+    await waitFor(() => expect(shown()).toBe("second_a_theirs"));
+    expect(used).toEqual(["second"]);
   });
 });

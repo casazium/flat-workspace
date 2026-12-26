@@ -1,5 +1,6 @@
+import { NotCopied } from "@workspace/editor/tiptap";
 import { describe, expect, it } from "vitest";
-import { attachmentUrl, linkAttachments, MAX_ATTACHMENT_BYTES, memberAttachments, OFFLINE_TEXT, refusal, SCANNER_DOWN_TEXT, SCANNING_BUSY_TEXT, TOO_LARGE_TEXT, versionAttachments } from "./source.ts";
+import { attachmentUrl, linkAttachments, MAX_ATTACHMENT_BYTES, memberAttachments, NO_ROOM_TO_COPY_TEXT, OFFLINE_TEXT, refusal, SCANNER_DOWN_TEXT, SCANNING_BUSY_TEXT, TOO_LARGE_TEXT, versionAttachments } from "./source.ts";
 
 /** Where the app reads and stores attachments (M4 PR 1; decision 0060): members by cookie, link viewers by token. */
 
@@ -251,5 +252,44 @@ describe("negative, a version's files (decision 0159)", () => {
 describe("edge cases, a version's files (decision 0159)", () => {
   it("keeps an id or a version with odd characters in its place", () => {
     expect(versionAttachments("a&b=c").url("x/y")).toBe("/api/attachments/x%2Fy?version=a%26b%3Dc");
+  });
+});
+
+describe("positive, a pasted file's copy (decision 0160)", () => {
+  it("asks for this page's own copy, and answers with its id", async () => {
+    const { calls, fetcher } = fake(() => json(200, { ...stored, id: "a_mine00000000000001" }));
+    expect(await memberAttachments("p_plan", { fetcher, online: () => true }).copy!("a/b")).toBe("a_mine00000000000001");
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ url: "/api/attachments/a%2Fb/copies", init: { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: '{"page":"p_plan"}' } });
+  });
+});
+
+describe("negative, a pasted file's copy (decision 0160)", () => {
+  it("says so when the workspace has no room for it", async () => {
+    const made = memberAttachments("p", { fetcher: fake(() => json(413, { error: "this workspace's storage is full: it holds 1 of 1 bytes" })).fetcher, online: () => true }).copy!("a_x");
+    await expect(made).rejects.toThrow(NO_ROOM_TO_COPY_TEXT);
+    await expect(made).rejects.toBeInstanceOf(NotCopied);
+  });
+
+  it("leaves the file as it is where the page can't be edited any more, or the file holds malware", async () => {
+    for (const status of [403, 422]) expect(await memberAttachments("p", { fetcher: fake(() => json(status, { error: "no" })).fetcher, online: () => true }).copy!("a_x")).toBe("a_x");
+  });
+
+  it("fails so that it is asked again after any other answer, and offline without asking", async () => {
+    const { calls, fetcher } = fake(() => json(200, stored));
+    await expect(memberAttachments("p", { fetcher, online: () => false }).copy!("a_x")).rejects.toThrow(OFFLINE_TEXT);
+    expect(calls).toEqual([]);
+    for (const answer of [json(401, {}), json(404, { error: "page not found" }), json(429, {}), json(503, {}), json(500, "oops"), new Response("<html>"), json(200, { id: 5 })]) {
+      const asked = memberAttachments("p", { fetcher: fake(() => answer).fetcher, online: () => true }).copy!("a_x");
+      await expect(asked).rejects.toThrow(`answered ${answer.status}`);
+      await expect(asked).rejects.not.toBeInstanceOf(NotCopied);
+    }
+  });
+});
+
+describe("edge cases, a pasted file's copy (decision 0160)", () => {
+  it("makes copies only for someone on a page they may be able to edit", () => {
+    expect(linkAttachments(async () => "t").copy).toBeUndefined();
+    expect(versionAttachments("v").copy).toBeUndefined();
   });
 });

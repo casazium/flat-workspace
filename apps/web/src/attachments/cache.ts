@@ -1,3 +1,5 @@
+import { PASTED_KEY } from "./pasted.ts";
+
 /**
  * The service worker's copies of attachments (M4 PR 1; decision 0060), so images on pages kept on this device show
  * offline. The worker asks the network first and keeps what the server sends; the app clears the copies when the
@@ -22,6 +24,7 @@ function browserStorage(): Store | null {
 /** Deletes every kept attachment. */
 export async function clearAttachmentCache(storage: Caches | null = browserCaches(), store: Store | null = browserStorage()): Promise<void> {
   store?.removeItem(OWNER_KEY);
+  store?.removeItem(PASTED_KEY);
   await storage?.delete(ATTACHMENT_CACHE);
 }
 
@@ -30,6 +33,7 @@ export async function claimAttachmentCache(userId: string, storage: Caches | nul
   const owner = store?.getItem(OWNER_KEY) ?? null;
   if (owner === userId) return false;
   await storage?.delete(ATTACHMENT_CACHE);
+  store?.removeItem(PASTED_KEY);
   store?.setItem(OWNER_KEY, userId);
   return true;
 }

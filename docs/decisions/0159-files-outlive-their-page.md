@@ -51,7 +51,7 @@ The bytes go a week later, as before. After a backup is restored, every file alr
 
 ## Consequences
 
-- **Pasting doesn't make a second use yet.** The editor drops an image or file block that is cut or copied and then pasted, on the same page too: the schema writes these blocks as HTML but has no rule to read them back. The plan took for granted that pasting worked. The browser test for this change found that it doesn't. It is a fault of its own, left out of this change.
+- **Pasting didn't make a second use when this was written.** The editor dropped an image or file block that was cut or copied and then pasted. Since [0160](0160-pasted-blocks.md) it comes back, with a copy that belongs to the page it's pasted on.
 - A look reads a whole workspace. One runs a few seconds after pages with files go to the trash, however many go at once.
 - A file no reader can find is looked for again only after something is saved.
 

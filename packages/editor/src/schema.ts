@@ -1,5 +1,5 @@
 import { Schema, type DOMOutputSpec, type Node as PMNode, type NodeSpec, type TagParseRule } from "prosemirror-model";
-import { isSafeUrl } from "./url.ts";
+import { isSafeUrl, isWebUrl } from "./url.ts";
 
 /**
  * Our document format (CLAUDE.md: "The document format is ours, not the editor's").
@@ -15,7 +15,20 @@ const attr = (dom: unknown, name: string): string | null => (dom as El).getAttri
 const blockId = { id: { default: null as string | null } };
 const withId = (node: PMNode, extra: Record<string, string> = {}): Record<string, string> =>
   node.attrs["id"] ? { "data-id": String(node.attrs["id"]), ...extra } : extra;
-const idFrom = (dom: unknown) => ({ id: attr(dom, "data-id") });
+/** An attribute that says something: a blank one counts as none, as parseDoc refuses it. */
+const said = (dom: unknown, name: string): string | null => {
+  const value = attr(dom, name);
+  return value === null || value.trim() === "" ? null : value;
+};
+const idFrom = (dom: unknown) => ({ id: said(dom, "data-id") });
+/** A size or width as we write it: digits only, and nothing for one too large to count. */
+const countFrom = (dom: unknown, name: string): number | null => {
+  const raw = attr(dom, name);
+  return raw !== null && /^\d{1,15}$/.test(raw) ? Number(raw) : null;
+};
+/** Attributes to write, without those that say nothing. */
+const written = (attrs: Record<string, unknown>): Record<string, string> =>
+  Object.fromEntries(Object.entries(attrs).filter(([, v]) => v !== null && v !== undefined && v !== "").map(([name, v]) => [name, String(v)]));
 
 /** Heading levels the MVP supports. */
 export const HEADING_LEVELS = [1, 2, 3] as const;
@@ -168,12 +181,25 @@ const nodes: Record<string, NodeSpec> = {
     group: "block",
     atom: true,
     attrs: { ...blockId, attachmentId: { default: null as string | null }, url: { default: null as string | null }, alt: { default: "" }, width: { default: null as number | null } },
+    // Read back when a block is cut or copied and pasted (decision 0160). One that parseDoc would refuse isn't read.
+    parseDOM: [
+      {
+        tag: "figure[data-type=image]",
+        getAttrs: (dom) => {
+          const url = attr(dom, "data-url");
+          const attachmentId = url === null ? said(dom, "data-attachment") : null;
+          if (url === null ? attachmentId === null : !isWebUrl(url)) return false;
+          return { ...idFrom(dom), attachmentId, url, alt: attr(dom, "data-alt") ?? "", width: countFrom(dom, "data-width") };
+        },
+      },
+    ],
     toDOM: (node): DOMOutputSpec => {
       const url = node.attrs["url"] as string | null;
-      if (url === null) return ["figure", withId(node, { "data-type": "image", "data-attachment": String(node.attrs["attachmentId"]) })];
+      const about = written({ "data-attachment": url === null ? node.attrs["attachmentId"] : null, "data-url": url, "data-alt": node.attrs["alt"], "data-width": node.attrs["width"] });
+      if (url === null) return ["figure", withId(node, { "data-type": "image", ...about })];
       const img: Record<string, string> = { src: url, alt: String(node.attrs["alt"]), referrerpolicy: "no-referrer", loading: "lazy", decoding: "async" };
       if (node.attrs["width"] !== null) img["width"] = String(node.attrs["width"]);
-      return ["figure", withId(node, { "data-type": "image", "data-url": url }), ["img", img]];
+      return ["figure", withId(node, { "data-type": "image", ...about }), ["img", img]];
     },
   },
 
@@ -181,9 +207,18 @@ const nodes: Record<string, NodeSpec> = {
     group: "block",
     atom: true,
     attrs: { ...blockId, attachmentId: {}, name: {}, size: { default: null as number | null } },
+    parseDOM: [
+      {
+        tag: "div[data-type=file]",
+        getAttrs: (dom) => {
+          const [attachmentId, name] = [said(dom, "data-attachment"), said(dom, "data-name")];
+          return attachmentId === null || name === null ? false : { ...idFrom(dom), attachmentId, name, size: countFrom(dom, "data-size") };
+        },
+      },
+    ],
     toDOM: (node): DOMOutputSpec => [
       "div",
-      withId(node, { "data-type": "file", "data-attachment": String(node.attrs["attachmentId"]) }),
+      withId(node, { "data-type": "file", ...written({ "data-attachment": node.attrs["attachmentId"], "data-name": node.attrs["name"], "data-size": node.attrs["size"] }) }),
       String(node.attrs["name"]),
     ],
   },
@@ -223,6 +258,15 @@ const nodes: Record<string, NodeSpec> = {
     group: "block",
     atom: true,
     attrs: { ...blockId, pageId: {} },
+    parseDOM: [
+      {
+        tag: "div[data-type=page-link]",
+        getAttrs: (dom) => {
+          const pageId = said(dom, "data-page");
+          return pageId === null ? false : { ...idFrom(dom), pageId };
+        },
+      },
+    ],
     toDOM: (node): DOMOutputSpec => [
       "div",
       withId(node, { "data-type": "page-link", "data-page": String(node.attrs["pageId"]) }),
@@ -233,9 +277,18 @@ const nodes: Record<string, NodeSpec> = {
     group: "block",
     atom: true,
     attrs: { ...blockId, url: {}, title: { default: null as string | null } },
+    parseDOM: [
+      {
+        tag: "div[data-type=link-card]",
+        getAttrs: (dom) => {
+          const url = attr(dom, "data-url");
+          return isSafeUrl(url) ? { ...idFrom(dom), url, title: attr(dom, "data-title") } : false;
+        },
+      },
+    ],
     toDOM: (node): DOMOutputSpec => [
       "div",
-      withId(node, { "data-type": "link-card", "data-url": String(node.attrs["url"]) }),
+      withId(node, { "data-type": "link-card", "data-url": String(node.attrs["url"]), ...written({ "data-title": node.attrs["title"] }) }),
     ],
   },
 
@@ -246,6 +299,15 @@ const nodes: Record<string, NodeSpec> = {
     inline: true,
     atom: true,
     attrs: { kind: {}, targetId: {} },
+    parseDOM: [
+      {
+        tag: "span[data-type=mention]",
+        getAttrs: (dom) => {
+          const [kind, targetId] = [attr(dom, "data-kind"), said(dom, "data-target")];
+          return targetId === null || !(MENTION_KINDS as readonly (string | null)[]).includes(kind) ? false : { kind, targetId };
+        },
+      },
+    ],
     toDOM: (node): DOMOutputSpec => [
       "span",
       { "data-type": "mention", "data-kind": String(node.attrs["kind"]), "data-target": String(node.attrs["targetId"]) },

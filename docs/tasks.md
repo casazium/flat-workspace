@@ -133,7 +133,8 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
   - [ ] Pages in the trash can be deleted for good ([plan](design/delete-for-good.md), approved 2026-12-25).
     - [x] First, files outlive their page ([decision 0159](decisions/0159-files-outlive-their-page.md)): a picture two pages use stays on one when the other goes to the trash or is deleted.
     - [ ] Then the Trash screen's Delete for good and Empty trash.
-  - [ ] Cutting or copying an image or file block and pasting it loses it, on the same page too. Found while building the item above. A pasted copy should have a file record of its own, so everyone who can open the page sees it.
+  - [x] Images, files, page links, link cards and mentions come back when cut or copied and pasted, and a pasted file has a copy of its own on the page, so everyone who can open the page sees it ([decision 0160](decisions/0160-pasted-blocks.md)).
+  - [ ] A pasted table with merged cells can have rows of different widths, which the page service refuses. Found while building the item above.
   - [ ] By January's end: compare `admin unused-files` on staging with a few real pages, before the first files can be deleted.
   - [x] Take one realistic database from an old migration to the newest in a test, and replay an older client's uploads.
   - [x] End to end: two tabs, one signing out while the other holds unsent edits; an email or Slack link into a workspace that isn't open.

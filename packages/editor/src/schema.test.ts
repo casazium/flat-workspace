@@ -53,7 +53,7 @@ describe("schema", () => {
       [{ type: "callout", attrs: { icon: "info" }, content: [p()] }, ["aside", { "data-icon": "info" }, 0]],
       [{ type: "divider" }, ["hr", {}]],
       [{ type: "image", attrs: { attachmentId: "a1" } }, ["figure", { "data-type": "image", "data-attachment": "a1" }]],
-      [{ type: "file", attrs: { attachmentId: "a2", name: "f.pdf" } }, ["div", { "data-type": "file", "data-attachment": "a2" }, "f.pdf"]],
+      [{ type: "file", attrs: { attachmentId: "a2", name: "f.pdf" } }, ["div", { "data-type": "file", "data-attachment": "a2", "data-name": "f.pdf" }, "f.pdf"]],
       [{ type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", content: [p()] }] }] }, ["table", {}, ["tbody", 0]]],
       [{ type: "tableRow", content: [{ type: "tableCell", content: [p()] }] }, ["tr", 0]],
       [{ type: "tableCell", content: [p()] }, ["td", 0]],
@@ -265,7 +265,7 @@ describe("schema", () => {
     it("renders Unicode and emoji file names and mention targets verbatim", () => {
       expect(toDOM({ type: "file", attrs: { attachmentId: "a", name: "📄 résumé.pdf" } })).toEqual([
         "div",
-        { "data-type": "file", "data-attachment": "a" },
+        { "data-type": "file", "data-attachment": "a", "data-name": "📄 résumé.pdf" },
         "📄 résumé.pdf",
       ]);
       expect(toDOM({ type: "mention", attrs: { kind: "page", targetId: "שלום" } })).toEqual([

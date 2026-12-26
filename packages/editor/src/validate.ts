@@ -1,8 +1,8 @@
 import type { Node as PMNode } from "prosemirror-model";
 import { HEADING_LEVELS, MAX_LIST_START, MENTION_KINDS, schema, TABLE_ALIGNS } from "./schema.ts";
-import { isSafeUrl } from "./url.ts";
+import { isSafeUrl, isWebUrl } from "./url.ts";
 
-export { isSafeUrl };
+export { isSafeUrl, isWebUrl };
 
 export class DocumentError extends Error {
   override name = "DocumentError";
@@ -10,8 +10,6 @@ export class DocumentError extends Error {
 
 /** Non-empty and not only whitespace: used for ids that other systems anchor to. */
 const nonBlank = (v: unknown): v is string => typeof v === "string" && v.trim().length > 0;
-/** A safe URL that a browser fetches over the web: http or https, never mailto. */
-export const isWebUrl = (v: unknown): v is string => isSafeUrl(v) && /^https?:/i.test(v);
 const nullOrString = (v: unknown): boolean => v === null || typeof v === "string";
 const nullOrCount = (v: unknown): boolean => v === null || (Number.isSafeInteger(v) && (v as number) >= 0);
 

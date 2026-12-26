@@ -35,7 +35,7 @@ export class AttachmentError extends Error {
   }
 }
 
-export type Attachment = { id: string; workspaceId: string; hash: string; size: number; mediaType: MediaType; name: string };
+export type Attachment = { id: string; workspaceId: string; /** Its own page; null once that was deleted for good. */ pageId: string | null; hash: string; size: number; mediaType: MediaType; name: string };
 export type Saved = Pick<Attachment, "id" | "size" | "mediaType" | "name">;
 
 const NOT_FOUND = () => new AttachmentError(404, "attachment not found");
@@ -61,6 +61,24 @@ export type UploadOptions = {
   /** Told of each file refused for malware, for the log: never the file's name or bytes. */
   found?: (finding: { workspaceId: string; hash: string; signature: string; userId: string }) => void;
 };
+
+const newId = () => `a_${randomBytes(18).toString("base64url")}`;
+
+/**
+ * Whether one more use of these bytes fits the workspace's plan, by the connection that holds the uploads' lock: bytes
+ * it already stores and counts cost nothing more. Refuses with 413 when it doesn't.
+ */
+async function checkRoom(client: pg.PoolClient, workspaceId: string, { hash, size }: { hash: string; size: number }, quotaBytes: number): Promise<void> {
+  const stored = await client.query<{ bytes: string; known: boolean }>(
+    // An open import's upload counts too (M4 PR 2), so the two can't both squeeze under the quota.
+    "SELECT app.workspace_attachment_bytes($1) + app.workspace_import_bytes($1) AS bytes, EXISTS (SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 AND after_page IS DISTINCT FROM 'alone') AS known",
+    [workspaceId, hash],
+  );
+  const { bytes, known } = stored.rows[0]!;
+  // The plan's quota (M7 PR 1); `quotaBytes` is Free's, as the server is set up.
+  const quota = await storageQuota(client, workspaceId, quotaBytes);
+  if (!known && Number(bytes) + size > quota) throw new AttachmentError(413, `this workspace's storage is full: it holds ${Number(bytes)} of ${quota} bytes`);
+}
 
 /**
  * Stores an upload and records it, or refuses it and keeps nothing. Access is checked before the body is read. The
@@ -96,18 +114,8 @@ export async function saveAttachment(
     const workspaceId = await editablePage(client, userId, pageId);
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [workspaceId]);
-    const stored = await client.query<{ bytes: string; known: boolean }>(
-      // An open import's upload counts too (M4 PR 2), so the two can't both squeeze under the quota.
-      "SELECT app.workspace_attachment_bytes($1) + app.workspace_import_bytes($1) AS bytes, EXISTS (SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 AND after_page IS DISTINCT FROM 'alone') AS known",
-      [workspaceId, received.hash],
-    );
-    const { bytes, known } = stored.rows[0]!;
-    // The plan's quota (M7 PR 1); `quotaBytes` is Free's, as the server is set up.
-    const quota = await storageQuota(client, workspaceId, quotaBytes);
-    if (!known && Number(bytes) + received.size > quota) {
-      throw new AttachmentError(413, `this workspace's storage is full: it holds ${Number(bytes)} of ${quota} bytes`);
-    }
-    const saved: Saved = { id: `a_${randomBytes(18).toString("base64url")}`, size: received.size, mediaType: mediaTypeOf(received.head), name: storedName(name, mediaTypeOf(received.head)) };
+    await checkRoom(client, workspaceId, received, quotaBytes);
+    const saved: Saved = { id: newId(), size: received.size, mediaType: mediaTypeOf(received.head), name: storedName(name, mediaTypeOf(received.head)) };
     // Kept before the row commits: a failed commit leaves an unrecorded file, which the sweep removes, never a row
     // without its file.
     await files.keep(received, workspaceId);
@@ -160,7 +168,7 @@ export async function readAttachment(
     if (await lookIsDue(pool, reader, row.workspace_id)) throw new AttachmentError(503, "this file is being looked for: ask again in a moment");
     throw NOT_FOUND();
   }
-  const attachment: Attachment = { id, workspaceId: row.workspace_id, hash: row.content_hash, size: Number(row.size), mediaType: row.media_type, name: row.name };
+  const attachment: Attachment = { id, workspaceId: row.workspace_id, pageId: row.page_id, hash: row.content_hash, size: Number(row.size), mediaType: row.media_type, name: row.name };
   return {
     attachment,
     malware: row.infected,
@@ -170,6 +178,61 @@ export async function readAttachment(
       return stream;
     },
   };
+}
+
+export type CopyOptions = Omit<UploadOptions, "name" | "body"> & { /** The file that was pasted. */ id: string };
+
+/**
+ * The page's own copy of a file pasted on it (decision 0160), so that whoever may open the page sees it, and it goes
+ * with the page. Needs what a download and an upload would need: read access to the file, and edit access to the page.
+ *
+ * In one workspace the copy is a row naming the same stored bytes. From another workspace the bytes are stored again,
+ * exactly as if the person had downloaded the file and uploaded it here, since workspaces never share files.
+ * A page has one copy of a file under one name, however often it is pasted; its own files are given back as they are.
+ */
+export async function copyAttachment(pool: pg.Pool, files: FileStore, { id, ...upload }: CopyOptions): Promise<Saved> {
+  const { userId, pageId, quotaBytes } = upload;
+  const workspaceId = await editablePage(pool, userId, pageId);
+  const { attachment, malware, open } = await readAttachment(pool, files, { kind: "user", userId }, id);
+  if (malware) throw new AttachmentError(422, "this file was found to hold malware, so it can't be copied");
+  const { hash, size, mediaType, name } = attachment;
+  if (attachment.pageId === pageId) return { id, size, mediaType, name };
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [workspaceId]);
+    // Under the lock the daily check deletes by: this one is in use again, though the page may not be saved yet.
+    const there = await client.query<{ id: string }>(
+      "UPDATE app.attachment SET unused_days = 0 WHERE id = (SELECT id FROM app.attachment WHERE page_id = $1 AND content_hash = $2 AND name = $3 ORDER BY id LIMIT 1) RETURNING id",
+      [pageId, hash, name],
+    );
+    let mine = there.rows[0]?.id;
+    if (mine === undefined && attachment.workspaceId === workspaceId) {
+      await checkRoom(client, workspaceId, attachment, quotaBytes);
+      // Only while the file is still recorded: then its bytes are still kept.
+      const made = await client.query<{ id: string }>(
+        `INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name, created_by)
+         SELECT $1, a.workspace_id, $3, a.content_hash, a.size, a.media_type, a.name, $4 FROM app.attachment a WHERE a.id = $2 RETURNING id`,
+        [newId(), id, pageId, userId],
+      );
+      mine = made.rows[0]?.id;
+      if (mine === undefined) throw NOT_FOUND();
+    }
+    await client.query("COMMIT");
+    if (mine !== undefined) return { id: mine, size, mediaType, name };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+  const body = await open();
+  try {
+    return await saveAttachment(pool, files, { ...upload, name, body });
+  } finally {
+    // Refused before it was read, it would stay open.
+    body.destroy();
+  }
 }
 
 /** Whether any attachment row still names this file. */

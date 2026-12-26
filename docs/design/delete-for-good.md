@@ -19,7 +19,7 @@ Done when:
 - **Pages are also deleted for good without the trash:** a removed member's Private pages after a time, and a deleted account's at once.
 - **A picture copied to another page still belongs to the first** ([0060](../decisions/0060-attachments.md)). The copy holds the same file id, and the file's one row names one page.
 
-  *Corrected while building part 1:* only an import makes such copies today, when several of its pages use one picture. The editor drops a picture that is cut or copied and pasted, on any page. That fault is separate ([0159](../decisions/0159-files-outlive-their-page.md)).
+  *Corrected while building part 1:* only an import makes such copies today, when several of its pages use one picture. The editor drops a picture that is cut or copied and pasted, on any page. That fault was separate, and is fixed in [0160](../decisions/0160-pasted-blocks.md).
 
 ### The copied picture breaks sooner than we thought
 
@@ -198,7 +198,7 @@ By hand on staging after each: copy a picture from one page to another, trash th
 
 ## Left out
 
-- **A copy that owns its file.** Pasting a picture on another page could ask the server for a file of its own, with the same bytes, which costs no storage. Then people who can open only page B would see it while A is live, which they can't now. Worth doing next. It can't replace part 1: copies already made, and those pasted offline, would still break.
+- **A copy that owns its file.** Pasting a picture on another page could ask the server for a file of its own, with the same bytes, which costs no storage. Then people who can open only page B would see it while A is live, which they can't now. Built since, in [0160](../decisions/0160-pasted-blocks.md). It can't replace part 1: copies already made, and those pasted offline, would still break.
 - **Offering back words written offline** in a page that is gone. It would also change what happens when someone loses access, where the device must keep nothing of the page.
 - **Remembering deleted pages for later imports.**
 - **Choosing several pages** to delete at once, and deleting one version from a page's history.

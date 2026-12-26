@@ -9,12 +9,16 @@ import { schema } from "../index.ts";
  * One difference is unavoidable: TipTap gives every attribute a default (null when none is set), so
  * TipTap's schema can't make attributes like image.attachmentId required. parseDoc enforces them instead,
  * and the editor only ever loads documents that passed parseDoc.
+ *
+ * Pasted HTML is read by our schema's own rules alone (decision 0160). Left to itself, TipTap also takes any HTML
+ * attribute named as one of ours, over what the rule said: a web page's `<td align="justify">` or `<blockquote id="12">`
+ * became a value the sync gate refuses, and the page stopped saving.
  */
 
 type AttrSpecs = Record<string, { default?: unknown }>;
 
 const attributes = (attrs: AttrSpecs | undefined) => () =>
-  Object.fromEntries(Object.entries(attrs ?? {}).map(([name, a]) => [name, { default: a.default ?? null, rendered: false }]));
+  Object.fromEntries(Object.entries(attrs ?? {}).map(([name, a]) => [name, { default: a.default ?? null, rendered: false, parseHTML: () => null }]));
 
 function nodeExtension(name: string, spec: NodeSpec): AnyExtension {
   const toDOM = spec.toDOM;
