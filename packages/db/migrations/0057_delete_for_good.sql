@@ -3,7 +3,9 @@
 -- Deleting a page looks for what names it. Without these, each page deleted read all of these tables: a table of 20,000
 -- rows took 34 seconds, holding its workspace's lock.
 CREATE INDEX relation_edge_from ON app.relation_edge (from_row);
-CREATE INDEX page_parent ON app.page (parent_id) WHERE parent_id IS NOT NULL;
+-- With the id: `row_values_row` and `relation_edge_rows` look a row up by its id and its parent, once for each row
+-- written. Were this on the parent alone, Postgres could choose it over the primary key, and read the whole table each time.
+CREATE INDEX page_parent ON app.page (parent_id, id) WHERE parent_id IS NOT NULL;
 CREATE INDEX import_job_parent ON app.import_job (parent_id) WHERE parent_id IS NOT NULL;
 
 -- Who deleted which page for good, when, and how many pages went with it: kept 90 days, for a team that asks us. No

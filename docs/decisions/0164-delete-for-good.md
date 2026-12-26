@@ -41,6 +41,8 @@ On a laptop, a table with 50,000 rows, each linked from a row in another table o
 
 With 5,000 rows in each table, deleting took 0.3 s. Without the new index on links' `from_row` it took 0.9 s, and without the one on pages' `parent_id`, 1.3 s. Both grow with the square of the size.
 
+The index on `parent_id` holds the page's `id` too. On the parent alone, it made writing 20,000 rows' values take 14 s in place of 1 s: a trigger looks each row up by its id and its parent, and until Postgres next counted the table it chose the new index over the primary key, and read every row of the table each time. A test for chat's totals found it, and `packages/db/src/page-deletion.test.ts` now counts what is read.
+
 ## Consequences
 
 - Nothing in the trash expires by itself.

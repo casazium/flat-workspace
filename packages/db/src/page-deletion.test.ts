@@ -29,7 +29,7 @@ describe("positive", () => {
 
   it("finds a page's children, links from a row and imports into a page through an index", async () => {
     const defs = (await q("SELECT indexdef FROM pg_indexes WHERE schemaname = 'app'")).rows.map((r: { indexdef: string }) => r.indexdef);
-    for (const wanted of [/ON app\.relation_edge .*\(from_row\)$/, /ON app\.page .*\(parent_id\)/, /ON app\.import_job .*\(parent_id\)/]) expect(defs.filter((d) => wanted.test(d)), String(wanted)).toHaveLength(1);
+    for (const wanted of [/ON app\.relation_edge .*\(from_row\)$/, /ON app\.page .*\(parent_id, id\)/, /ON app\.import_job .*\(parent_id\)/]) expect(defs.filter((d) => wanted.test(d)), String(wanted)).toHaveLength(1);
   });
 });
 
@@ -48,6 +48,30 @@ describe("negative", () => {
 });
 
 describe("edge cases", () => {
+  it("doesn't make writing a big table's rows read the whole table for each, when Postgres last counted it small", async () => {
+    const ROWS = 2_000;
+    const c = await db.pool.connect();
+    const fill = async (name: string, rows: number) => {
+      await c.query("INSERT INTO app.page (id, workspace_id, title, sort_key, kind) VALUES ($1, 'w', 'T', 'a', 'database')", [name]);
+      await c.query("INSERT INTO app.page (id, workspace_id, title, sort_key, kind, parent_id) SELECT $1 || '_' || i, 'w', 'R', 'a', 'row', $1 FROM generate_series(1, $2::int) i", [name, rows]);
+      await c.query("INSERT INTO app.row_values (id, database_id, workspace_id, cells) SELECT $1 || '_' || i, $1, 'w', '{}' FROM generate_series(1, $2::int) i", [name, rows]);
+    };
+    try {
+      await c.query("BEGIN");
+      for (let i = 0; i < 8; i++) await fill(`small${i}`, 3);
+      await c.query("ANALYZE app.page");
+      const read = async () => Number((await c.query("SELECT sum(pg_stat_get_xact_tuples_returned(indexrelid)) AS n FROM pg_index WHERE indrelid = 'app.page'::regclass")).rows[0].n);
+      const before = await read();
+      await fill("big", ROWS);
+      // A few for each row. With an index on the parent alone it was half the table for each: millions.
+      expect(await read() - before).toBeLessThan(ROWS * 20);
+      expect(await read() - before).toBeGreaterThan(ROWS);
+    } finally {
+      await c.query("ROLLBACK");
+      c.release();
+    }
+  });
+
   it("leaves what was in the trash before it there, and records nothing about it", async () => {
     expect((await q("SELECT id, trashed_at IS NOT NULL AS trashed FROM app.page")).rows).toEqual([{ id: "p_old", trashed: true }]);
     expect(await kept()).toEqual([]);

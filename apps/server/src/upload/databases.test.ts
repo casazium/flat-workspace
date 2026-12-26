@@ -5,6 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { applyUpload, type Result } from "./apply.ts";
 import { MAX_PROPS, MAX_ROWS, MAX_VIEWS, mirrorId } from "./databases.ts";
 import { BadRequest, parseUpload } from "./parse.ts";
+import { deleteForGood, lookAtPage } from "../trash/trash.ts";
 
 /**
  * Writes to databases through the upload endpoint (docs/design/m3-databases.md, "Writes"; decision 0046; M3 PR 2):
@@ -670,7 +671,9 @@ describe("edge cases", () => {
     // A relation to a database deleted for good holds nothing, and can still be deleted.
     const [gone, toGone] = [id("db"), pid("tg")];
     await upload(d.owner, [newPage(gone, d.ws, "database"), newProp(d.database, prop(toGone, "relation", { targetDatabaseId: gone }))]);
-    expect(statuses(await upload(d.owner, [{ op: "PATCH", table: "page", id: gone, data: { trashed_at: "2026-12-10T00:00:00Z" } }, { op: "DELETE", table: "page", id: gone }]))).toEqual(["applied", "applied"]);
+    expect(statuses(await upload(d.owner, [{ op: "PATCH", table: "page", id: gone, data: { trashed_at: "2026-12-10T00:00:00Z" } }]))).toEqual(["applied"]);
+    const me = { userId: d.owner, workspaceId: d.ws };
+    expect(await deleteForGood(pool, me, gone, (await lookAtPage(pool, me, gone)).mark)).toEqual({ deleted: 1 });
     // With its relation to the rejoined database deleted (no links), only the one to the deleted database is left.
     expect(statuses(await upload(d.owner, [setProp(deleted), moveTo(d.database, "private")]))).toEqual(["applied", "applied"]);
     expect(statuses(await upload(d.owner, [setProp({ ...prop(toGone, "relation", { targetDatabaseId: gone }), deletedAt: "2026-12-01T00:00:00.000Z" })]))).toEqual(["applied"]);

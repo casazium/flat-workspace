@@ -25,6 +25,8 @@ import { bodyHashOf } from "./plan.ts";
 import { RawFiles } from "./raw.ts";
 import { ImportRunner } from "./runner.ts";
 import { writeJob } from "./write.ts";
+import { applyUpload } from "../upload/apply.ts";
+import { hashOp, type Op } from "../upload/parse.ts";
 
 /**
  * Re-imports (M4 PR 4; docs/design/m4-import.md, "Re-imports"; decision 0063): an export imported again updates
@@ -949,11 +951,14 @@ describe("edge cases, a re-imported page's files (decision 0151)", () => {
       });
     return wrap(pool);
   }
-  /** Puts a page in the trash and deletes it for good, in one upload; answers what became of the deletion. */
+  /** Puts a page in the trash and deletes it for good, under one lock; answers what became of the deletion. */
   const remove = async (b: Browser, id: string): Promise<string> => {
-    const op = (kind: string, data?: object) => ({ op: kind, table: "page", id, metadata: JSON.stringify({ opId: `${kind}.${id}`, createdAt: Date.now() }), ...(data === undefined ? {} : { data }) });
-    const res = await b.call("POST", "/api/sync/upload", { installId: `gone.${id}`, ops: [op("PATCH", { trashed_at: new Date().toISOString() }), op("DELETE")] });
-    return res.statusCode === 200 ? (json(res)["results"].at(-1).status as string) : `${res.statusCode} ${res.body}`;
+    const op = (kind: "PATCH" | "DELETE", data: Op["data"] = {}): Op => {
+      const said = { op: kind, table: "page" as const, id, data };
+      return { ...said, opId: `${kind}.${id}`, createdAt: Date.now(), hash: hashOp(said) };
+    };
+    const { results } = await applyUpload(pool, b.userId, { installId: `gone.${id}`, ops: [op("PATCH", { trashed_at: new Date().toISOString() }), op("DELETE")] }, { forGood: true });
+    return results.at(-1)!.status;
   };
   /** A page with an export in it, and the export changed and ready to go there again, started but not run. */
   async function again(w: W): Promise<{ holder: string; id: string }> {
