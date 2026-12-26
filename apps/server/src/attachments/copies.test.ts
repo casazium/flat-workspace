@@ -198,6 +198,32 @@ describe("edge cases", () => {
     expect(await rows(to)).toHaveLength(1);
   });
 
+  it("waits for an upload under way in the workspace, so two pastes at once can't each make a copy", async () => {
+    const id = await ws.file(await ws.page("A"), "x.png", "x");
+    const to = await ws.page("B");
+    const holder = await pool.connect();
+    try {
+      await holder.query("BEGIN");
+      await holder.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [ws.id]);
+      let done = false;
+      const made = copy(ben, id, to).finally(() => (done = true));
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      expect([done, await rows(to)]).toEqual([false, []]);
+      await holder.query("COMMIT");
+      const { id: mine } = await made;
+      expect(await rows(to)).toMatchObject([{ id: mine }]);
+    } finally {
+      await holder.query("ROLLBACK");
+      holder.release();
+    }
+  });
+
+  it("gives each of a page's own files back as itself, two alike included", async () => {
+    const page = await ws.page("A");
+    const [one, two] = [await ws.file(page, "x.png", "same"), await ws.file(page, "x.png", "same")];
+    expect([(await copy(ben, one, page)).id, (await copy(ben, two, page)).id]).toEqual([one, two]);
+  });
+
   it("keeps two files with the same bytes and different names apart", async () => {
     const from = await ws.page("A");
     const [one, two] = [await ws.file(from, "one.txt", "same"), await ws.file(from, "two.txt", "same")];

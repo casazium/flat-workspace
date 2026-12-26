@@ -108,12 +108,18 @@ describe("positive", () => {
     expect(asked.sort()).toEqual(["a_one", "a_two"]);
   });
 
-  it("undoes the paste in one step, and brings the picture back on redo", async () => {
-    const { source } = copier();
+  it("undoes the paste in one step however late the copy came, and brings the picture back on redo", async () => {
+    let answer = (_: string) => {};
+    const { source } = copier(() => new Promise((resolve) => (answer = resolve)));
     const editor = empty(source);
     editor.view.pasteHTML(figure("a_one") + "<p>x</p>");
     await settle();
-    const { undoManager } = yUndoPluginKey.getState(editor.state)! as { undoManager: { undo(): unknown; redo(): unknown } };
+    const { undoManager } = yUndoPluginKey.getState(editor.state)! as { undoManager: { undo(): unknown; redo(): unknown; stopCapturing(): void } };
+    // As after the moment within which two changes are undone together.
+    undoManager.stopCapturing();
+    answer("mine_a_one");
+    await settle();
+    expect(files(editor)).toEqual(["mine_a_one"]);
     undoManager.undo();
     expect(files(editor)).toEqual([]);
     undoManager.redo();

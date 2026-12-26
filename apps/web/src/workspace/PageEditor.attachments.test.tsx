@@ -148,4 +148,17 @@ describe("edge cases, pasted images (decision 0160)", () => {
     await waitFor(() => expect(shown()).toBe("second_a_theirs"));
     expect(used).toEqual(["second"]);
   });
+
+  it("remembers what isn't copied yet until it is, through the app's source", async () => {
+    const kept: string[][] = [];
+    let answer = (_: string) => {};
+    openPage({ url: () => "", copy: () => new Promise((resolve) => (answer = resolve)), unfinished: { list: () => [], keep: (ids) => void kept.push([...ids]) } });
+    paste(PASTED);
+    expect(kept).toEqual([["a_theirs"]]);
+    // Asked once the image is in the page.
+    await act(async () => {});
+    await act(async () => answer("mine"));
+    await waitFor(() => expect(shown()).toBe("mine"));
+    expect(kept).toEqual([["a_theirs"], []]);
+  });
 });
