@@ -200,18 +200,31 @@ test.describe("positive, files that outlive their page (decision 0159)", () => {
       await (await openSidebar(who)).getByRole("link", { name: stays!, exact: true }).click({ timeout: 30_000 });
       await expect(editor(who)).toContainText("words", { timeout: 30_000 });
     };
+    // Opened again from another screen, not by loading the app again: on Linux CI, WebKit's later loads in a context can
+    // stall (decision 0026).
+    const reopen = async (who: Page) => {
+      await openScreen(who, "Import");
+      await expect(editor(who)).toHaveCount(0);
+      await open(who);
+    };
+    /** What the server answers someone asking for each file, past whatever the browser holds. */
+    const answers = (who: Page) => who.evaluate((ids) => Promise.all(ids.map(async (id) => (await fetch(`/api/attachments/${id}`, { cache: "no-store" })).status)), before.map((f) => f.id));
     await open(page);
     const { page: ben } = await signIn(browser, inviteTo(workspaceId), "Ben");
     await open(ben);
     await bothShown(ben);
     await query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [gone]);
-    // Opened at once, before the server has looked where else they are: it isn't told they're gone.
-    await ben.reload();
+    // Asked at once, before the server has looked where else they are: nobody is told they're gone.
+    expect(await answers(ben)).not.toContain(404);
+    await reopen(ben);
     await bothShown(ben);
+    await expect.poll(() => answers(ben), { timeout: 30_000 }).toEqual([200, 200]);
     await query("DELETE FROM app.page WHERE id = $1", [gone]);
-    await ben.reload();
+    expect(await answers(ben)).not.toContain(404);
+    await reopen(ben);
     await bothShown(ben);
-    await page.reload();
+    await expect.poll(() => answers(ben), { timeout: 30_000 }).toEqual([200, 200]);
+    await reopen(page);
     await bothShown(page);
     expect(await filesOf(workspaceId)).toEqual(before);
     await ben.screenshot({ path: info.outputPath("outlived.png") });
