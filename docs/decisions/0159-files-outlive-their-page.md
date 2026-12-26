@@ -57,4 +57,4 @@ The bytes go a week later, as before. After a backup is restored, every file alr
 
 ## Measured
 
-On a laptop, a made-up workspace of 5,000 pages (45 MB) and 2,000 files: a look took 2.1 s, finding whether a reader may open a file on 100 pages under 2 ms, and deleting a page that owned all 2,000 files 0.3 s. Putting 5,000 pages in the trash took about 50 ms with and without the new trigger.
+On a laptop, a made-up workspace of 5,000 pages (45 MB) and 2,000 files: a look took 2.1 s, finding whether a reader may open a file on 100 pages under 2 ms, and deleting a page that owned 2,000 files 0.04 s, and one with 32,000 0.7 s. Asking for a look at every file, as the first version did, took 54 s for 32,000: the review found it. Putting 5,000 pages in the trash took about 50 ms with and without the new trigger.
