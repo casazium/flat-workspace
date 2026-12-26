@@ -438,6 +438,16 @@ describe("negative, files that outlive their page (decision 0159)", () => {
 });
 
 describe("edge cases, files that outlive their page (decision 0159)", () => {
+  it("names the page it holds that shows a file, not someone's Private page that does too", async () => {
+    const { ws, ann, ben, to, id, trash } = await copied();
+    await trash();
+    await lookForFiles(pool, ws.id);
+    // Its id sorts first.
+    await pool.query("INSERT INTO app.page (id, workspace_id, title, sort_key, scope, owner_id) VALUES ('aaa_secret', $1, 'S', 'a', 'private', $2)", [ws.id, ben]);
+    await pool.query("INSERT INTO app.attachment_shown (attachment_id, page_id) VALUES ($1, 'aaa_secret')", [id]);
+    expect((await archive(ws, ann, "workspace")).index.attachments.map((f) => [f.id, f.pageId])).toEqual([[id, to]]);
+  });
+
   it("leaves out one that only a page in the trash shows, and one found to hold malware", async () => {
     const { ws, ann, to, id, trash } = await copied();
     await trash();
