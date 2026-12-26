@@ -130,7 +130,7 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [ ] **From those reviews, still to do:**
   - [x] Changes other than page text that wait to be sent outlive someone else's sign-in on the same browser, for 30 days, as page text does, and are only sent from the account that made them ([decision 0121](decisions/0121-changes-wait-for-their-owner.md))
   - [x] Files taken out of pages are deleted after 30 days on no page, once page history no longer shows them ([plan](design/removed-files.md), [decision 0151](decisions/0151-removed-files.md), [demo](demos/removed-files.md)).
-  - [ ] Pages in the trash can be deleted for good ([plan](design/delete-for-good.md), waiting for the product owner's answers). First, files outlive their page: a picture copied to another page stops loading as soon as the page it was added to goes to the trash.
+  - [ ] Pages in the trash can be deleted for good ([plan](design/delete-for-good.md), approved 2026-12-25). First, files outlive their page: a picture copied to another page stops loading as soon as the page it was added to goes to the trash.
   - [ ] By January's end: compare `admin unused-files` on staging with a few real pages, before the first files can be deleted.
   - [x] Take one realistic database from an old migration to the newest in a test, and replay an older client's uploads.
   - [x] End to end: two tabs, one signing out while the other holds unsent edits; an email or Slack link into a workspace that isn't open.

@@ -1,6 +1,6 @@
 # Plan: deleting pages in the trash for good
 
-Status: **proposed, 2026-12-25,** after two independent reviews changed it the same day ("The reviews"). The questions at the end are for the product owner. Nothing is built.
+Status: **approved 2026-12-25 with the recommended answers** (questions at the end), after two independent reviews changed it the same day ("The reviews").
 
 ## Goal
 
@@ -65,7 +65,7 @@ After a backup is restored, every count starts again and these files wait the fu
 
 ### Who could gain access
 
-**Trashing page A shows its copied pictures to everyone who can open B,** including guests and people with a read-only link to B. While A was live, those who couldn't open A saw "Image unavailable" there. This is most likely what the person who copied it meant, but trashing also reads as hiding, so it's question 1.
+**Trashing page A shows its copied pictures to everyone who can open B,** including guests and people with a read-only link to B. While A was live, those who couldn't open A saw "Image unavailable" there. This is most likely what the person who copied it meant, but trashing also reads as hiding, so it was question 1; the answer is yes.
 
 Someone who once had a file's id and kept it on a page of their own can open the file after A goes. Ids are 24 random characters, found only in pages that show the file. The server can't tell this from an honest copy. [security.md](../security.md) will say both things.
 
@@ -217,6 +217,8 @@ Two reviewers read the first draft against the code on 2026-12-25 and tried part
 - a lasting record in place of the server's log.
 
 ## Questions
+
+Answered 2026-12-25: the product owner took every recommendation.
 
 | # | Question | Recommendation |
 | --- | --- | --- |
