@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { moved, OVERSCAN, scrollTo, windowOf } from "./grid.ts";
+import { columnsIn, edgesOf, moved, OVERSCAN, scrollTo, scrollToSpan, windowOf } from "./grid.ts";
 
 /** Which rows and columns the table draws (M3 PR 3), and where keys move the active cell. */
 describe("positive", () => {
@@ -76,5 +76,41 @@ describe("edge cases", () => {
     expect(scrollTo(4, 0, 20, 34)).toBe(4 * 34 + 34 - 34);
     expect(scrollTo(0, 0, 34, 34)).toBe(0);
     expect(scrollTo(1, 34, 34, 34)).toBe(34);
+  });
+
+  it("finds the columns in view whatever their widths, and draws one either side", () => {
+    const edges = edgesOf([100, 300, 60, 60, 800, 100]);
+    expect(edges).toEqual([0, 100, 400, 460, 520, 1320, 1420]);
+    expect(edgesOf([])).toEqual([0]);
+    expect(columnsIn(0, 400, edges, 0)).toEqual({ start: 0, end: 2 });
+    // A column that starts just where the view ends isn't in it; one pixel more and it is.
+    expect(columnsIn(0, 401, edges, 0)).toEqual({ start: 0, end: 3 });
+    expect(columnsIn(99, 1, edges, 0)).toEqual({ start: 0, end: 1 });
+    expect(columnsIn(100, 1, edges, 0)).toEqual({ start: 1, end: 2 });
+    expect(columnsIn(600, 200, edges, 0)).toEqual({ start: 4, end: 5 });
+    expect(columnsIn(600, 200, edges, 1)).toEqual({ start: 3, end: 6 });
+    expect(columnsIn(5_000, 200, edges, 0)).toEqual({ start: 5, end: 6 });
+    for (const at of [-50, Number.NaN]) expect(columnsIn(at, 50, edges, 0)).toEqual({ start: 0, end: 1 });
+    expect(columnsIn(0, -10, edges, 0)).toEqual({ start: 0, end: 1 });
+    expect(columnsIn(0, 400, [0])).toEqual({ start: 0, end: 0 });
+  });
+
+  it("agrees with windowOf where every column is as wide, and never leaves out one that shows", () => {
+    const same = edgesOf(Array.from({ length: 40 }, () => 180));
+    for (let at = 0; at < 7_400; at += 37) expect(columnsIn(at, 900, same)).toEqual(windowOf(at, 900, 180, 40));
+    const widths = Array.from({ length: 200 }, (_, i) => 60 + ((i * 7919) % 741));
+    const edges = edgesOf(widths);
+    for (let at = 0; at < edges.at(-1)!; at += 997) {
+      const { start, end } = columnsIn(at, 900, edges, 0);
+      const shown = widths.flatMap((_, i) => (edges[i]! < at + 900 && edges[i + 1]! > at ? [i] : []));
+      expect([start, end], `at ${at}`).toEqual([shown[0], shown.at(-1)! + 1]);
+    }
+  });
+
+  it("shows a column wider than the view from its start, and leaves one in view where it is", () => {
+    expect(scrollToSpan(100, 1_000, 0, 500, 100)).toBe(100);
+    expect(scrollToSpan(100, 300, 0, 500, 100)).toBe(0);
+    expect(scrollToSpan(350, 450, 0, 500, 100)).toBe(50);
+    expect(scrollToSpan(100, 300, 250, 500, 100)).toBe(100);
   });
 });

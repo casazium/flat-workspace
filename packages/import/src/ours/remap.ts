@@ -1,6 +1,7 @@
 import type { ExportDatabase, ExportPage, ExportThread } from "@workspace/export/workspace";
 import { rewriteRefs } from "@workspace/formula";
 import type { Property, View } from "@workspace/schema";
+import { mapWidths } from "@workspace/schema/view-parts";
 import { titlePropertyId } from "@workspace/schema/title";
 import type { ReadNote, ReadWorkspace } from "./read.ts";
 
@@ -119,7 +120,7 @@ export function remapWorkspace(read: ReadWorkspace, options: RemapOptions): Read
     const views = database.views.map(({ position, view }) => ({
       position,
       view: {
-        ...view,
+        ...mapWidths(view, ref),
         id: options.newId("view", view.id),
         databaseId: page(database.id)!,
         filters: view.filters.flatMap((f) => {

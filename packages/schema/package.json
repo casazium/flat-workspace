@@ -10,6 +10,7 @@
     "./title": "./src/title.ts",
     "./plans": "./src/plans.ts",
     "./terms": "./src/terms.ts",
+    "./view-parts": "./src/view-parts.ts",
     "./workspace-name": "./src/workspace-name.ts"
   },
   "scripts": {

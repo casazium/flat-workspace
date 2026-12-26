@@ -39,7 +39,7 @@ Partners already use staging, so also: nothing that works today gets worse. **An
   - **Databases:**
     - `database_property`: a `Property` of each type, with `version`, `position` and a soft `deletedAt`, which exists so that formula references keep their meaning.
     - `formula_definition`: a stored form that names properties by id, with `language_version` and `disabled`.
-    - `database_view`: filters whose `value` may hold person or row ids, plus sorts, grouping and hidden properties.
+    - `database_view`: filters whose `value` may hold person or row ids, plus sorts, grouping, hidden properties and column widths.
     - Rows: pages of kind `row`, with `row_values.cells` and `unconverted`.
     - `relation_edge`: a relation's backlink edges are mirrors the server writes itself, under `mirrorId(id)`.
     - The title property's id is derived from the database id (`titlePropertyId`, `packages/schema/src/title.ts`).

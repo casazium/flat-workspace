@@ -3,6 +3,7 @@ import type { ExportDatabase, ExportPage, ExportThread } from "@workspace/export
 import { remapWorkspace, type IdKind, type ReadNote, type ReadWorkspace } from "@workspace/import";
 import { rewriteRefs } from "@workspace/formula";
 import type { Property } from "@workspace/schema";
+import { mapWidths } from "@workspace/schema/view-parts";
 import { keyAfter } from "@workspace/schema/order";
 import { createHash } from "node:crypto";
 import { MAX_COMMENTS_PER_THREAD, MAX_THREADS_PER_PAGE } from "../upload/comments.ts";
@@ -319,7 +320,7 @@ export function planExport(jobId: string, read: ReadWorkspace, choices: Choices)
       const sorts = (view.sorts ?? []).filter((s) => !droppedProps.has(s.propertyId));
       const hidden = view.hiddenPropertyIds === undefined ? {} : { hiddenPropertyIds: view.hiddenPropertyIds.filter((id) => !droppedProps.has(id)) };
       room(1);
-      batch.ops.push(op("database_view", view.id, { database_id: d.id, position: v.position, view: { ...view, filters, sorts, ...hidden } }, `view.${view.id}`));
+      batch.ops.push(op("database_view", view.id, { database_id: d.id, position: v.position, view: { ...mapWidths(view, (c) => (droppedProps.has(c) ? undefined : c)), filters, sorts, ...hidden } }, `view.${view.id}`));
     }
   }
   for (const { p } of properties) {

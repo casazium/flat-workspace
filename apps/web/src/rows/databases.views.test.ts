@@ -49,7 +49,7 @@ describe("positive", () => {
     const first = await writes().addView("d_1", board());
     const second = await writes().addView("d_1", { ...board(), name: "Second" });
     const view = (await reads().database("d_1"))!.views.find((v) => v.view.id === first)!.view;
-    await writes().setView({ ...view, sorts: [{ propertyId: "title", direction: "desc" }] });
+    await writes().editView(view.id, (v) => ({ ...v, sorts: [{ propertyId: "title", direction: "desc" }] }));
     await writes().deleteView(second);
     const entries = await queued();
     expect(entries.map((e) => [e.op, e.table, e.id])).toEqual([
@@ -102,7 +102,7 @@ describe("positive", () => {
 describe("negative", () => {
   it("refuses to change a view or move a row the device doesn't hold, and queues nothing of that transaction", async () => {
     await serverDatabase();
-    await expect(writes().setView({ id: "v_none", databaseId: "d_1", ...board() })).rejects.toThrow("This view isn't on this device.");
+    await expect(writes().editView("v_none", (v) => v)).rejects.toThrow("This view isn't on this device.");
     await expect(writes().moveRows([{ id: "r_1", sortKey: "b" }, { id: "r_none", sortKey: "c" }])).rejects.toThrow("This row isn't on this device.");
     await expect(writes().moveRows([{ id: "d_1", sortKey: "b" }])).rejects.toThrow("This row isn't on this device.");
     await expect(writes().moveRows([{ id: "r_1", sortKey: "b" }], { rowId: "r_none", cells: { [status.id]: "o_done" } })).rejects.toThrow("This row isn't on this device.");
@@ -122,5 +122,18 @@ describe("edge cases", () => {
     await writes().moveRows([{ id: "r_1", sortKey: "a0000" }]);
     await writes().moveRows([]);
     expect(await queued()).toEqual([]);
+  });
+
+  it("sends the parts of a view a change touched, made from the view as it is stored, and nothing when none did", async () => {
+    await serverDatabase();
+    const id = await writes().addView("d_1", board());
+    await queued();
+    await writes().editView(id, (v) => ({ ...v, columnWidths: { title: 300 } }));
+    // The second starts from what the first wrote, though its caller never read it.
+    await writes().editView(id, (v) => ({ ...v, name: "Mine", columnWidths: { ...v.columnWidths, [status.id]: 90 } }));
+    await writes().editView(id, (v) => ({ ...v, columnWidths: { [status.id]: 90, title: 300 } }));
+    const entries = await queued();
+    expect(entries.map((e) => [e.op, e.id, e.metadata!["props"]])).toEqual([["PATCH", id, ["width:title"]], ["PATCH", id, ["name", `width:${status.id}`]]]);
+    expect(JSON.parse(String(entries[1]!.data["view"]))).toEqual({ ...board(), id, databaseId: "d_1", name: "Mine", columnWidths: { title: 300, [status.id]: 90 } });
   });
 });

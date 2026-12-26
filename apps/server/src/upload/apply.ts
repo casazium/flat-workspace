@@ -395,9 +395,10 @@ type LinksTaken = { ids: ReadonlySet<string>; hashes: ReadonlySet<string> };
 const rowKey = (op: Op) => `${op.table}\u0000${op.id}`;
 /**
  * What an operation writes, so a later one that touches what an earlier one failed to write is skipped: a row, or
- * for a cell edit, each of its cells (decision 0046), so a refused cell doesn't hold back the row's other cells.
+ * for a cell edit, each of its cells (decision 0046), so a refused cell doesn't hold back the row's other cells; for a
+ * view, each part it changed (decision 0161).
  */
-const keysOf = (op: Op): string[] => (op.table === "row_values" && op.op === "PATCH" && op.props !== undefined ? op.props.map((p) => `${rowKey(op)}#${p}`) : [rowKey(op)]);
+const keysOf = (op: Op): string[] => ((op.table === "row_values" || op.table === "database_view") && op.op === "PATCH" && op.props !== undefined ? op.props.map((p) => `${rowKey(op)}#${p}`) : [rowKey(op)]);
 const touchesFailed = (op: Op, failed: ReadonlySet<string>): boolean => failed.has(rowKey(op)) || keysOf(op).some((k) => failed.has(k));
 
 /**

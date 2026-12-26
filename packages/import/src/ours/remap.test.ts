@@ -76,6 +76,7 @@ describe("positive", () => {
     expect(table.filters[0]).toEqual({ propertyId: newId("property", pid("person")), operator: "equals", value: "u_ada_here" });
     expect(table.sorts[0]!.propertyId).toBe("title");
     expect(table.hiddenPropertyIds).toEqual([newId("property", pid("url"))]);
+    expect(table.columnWidths).toEqual({ title: 340, [newId("property", pid("text"))]: 420, [newId("property", pid("rel"))]: 90 });
     expect(tasks.views.find((v) => v.view.type === "board")!.view.groupByPropertyId).toBe(newId("property", pid("select")));
     // Option ids are the property's own: they stay.
     expect(tasks.rows.find((r) => r.id === "n_rw_1")!.cells[newId("property", pid("select"))]).toBe("o_todo");

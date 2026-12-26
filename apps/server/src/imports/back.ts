@@ -26,11 +26,12 @@ export const MAX_NAMED = 50;
  * A page as an import wrote it, as one hash: its name, icon and place; a row's cells; a table's columns and views (a
  * formula is a column too, and imports make none). Changing this query makes everything imported before look changed, which only means it stays. `p` is the page.
  */
+// A view's widths aren't work anyone would miss (decision 0161), so widening a column doesn't keep a table.
 const MARK = `md5(jsonb_build_array(p.title, p.icon, p.parent_id, p.sort_key, p.scope, p.owner_id,
   (SELECT jsonb_build_array(v.cells, v.unconverted) FROM app.row_values v WHERE v.id = p.id),
   CASE WHEN p.kind = 'database' THEN jsonb_build_array(
     (SELECT jsonb_agg(jsonb_build_array(d.id, d.position, d.property) ORDER BY d.id) FROM app.database_property d WHERE d.database_id = p.id),
-    (SELECT jsonb_agg(jsonb_build_array(w.id, w.position, w.view) ORDER BY w.id) FROM app.database_view w WHERE w.database_id = p.id)) END)::text)`;
+    (SELECT jsonb_agg(jsonb_build_array(w.id, w.position, w.view - 'columnWidths') ORDER BY w.id) FROM app.database_view w WHERE w.database_id = p.id)) END)::text)`;
 
 /** Records the pages a batch made, as they are at its end, in its transaction. `hashes`: each body's, by page. */
 export async function recordMade(db: pg.ClientBase, jobId: string, pageIds: readonly string[], hashes: ReadonlyMap<string, string>): Promise<void> {

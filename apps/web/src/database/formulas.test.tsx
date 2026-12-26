@@ -144,7 +144,10 @@ describe("negative", () => {
   it("offers no editor to a viewer, and says when a formula hasn't arrived or needs a newer app", async () => {
     setup({ source: "1", editable: false });
     await waitFor(() => expect(cell("Row 1").textContent).toBe("1"));
-    expect(screen.queryByRole("button", { name: "Score" })?.hasAttribute("disabled")).toBe(true);
+    // A viewer's column opens its width alone (decision 0161).
+    fireEvent.click(screen.getByRole("button", { name: "Score" }));
+    expect(within(screen.getByRole("dialog", { name: "Column Score" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Narrower", "Wider", "Fit to values", "Reset", "Close"]);
+    expect(screen.queryByRole("button", { name: /formula/i })).toBeNull();
     cleanup();
     setup({ source: null });
     expect((await openEditor()).textContent).toContain("This formula hasn't reached this device yet.");
