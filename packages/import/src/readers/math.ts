@@ -1,42 +1,50 @@
-import { inside, merged, skipRanges, type Range, type SignNode } from "./signs.ts";
+import { blankLines, endsLine, escaped, inside, merged, pairs, quoted, skipRanges, startsLine, type Range, type SignNode } from "./signs.ts";
 
 /**
  * Math in a page of Markdown (decision 0167): `$a*b*c$` in a line and `$$ … $$`. The parser knows nothing of it, so its
  * `*`, `_` and `\` would be read as formatting and lost. What's between the signs is covered, character for character,
- * before the page is parsed, and put back after, so a formula arrives as it was written.
+ * before the page is parsed, and put back after, so a formula arrives as it was written. A formula whose cover ends up
+ * anywhere but in a text's words is left as it is read without this.
  */
 
 /** Characters no keyboard types, one of which stands in for math. A page that uses them all has its math read as before. */
 const COVERS = ["\ue000", "\ue5a5", "\uf123", "\uf8d0"];
 const MAX_INLINE = 1_000;
 const LETTER_OR_DIGIT = /[\p{L}\p{N}_]/u;
+/** Tries at covering a page, each without the formulas that went wrong in the last. */
+const TRIES = 4;
 
+/** `inner`: what's between its signs. */
+type Formula = { inner: Range; size: number };
+/** An unbroken run of covered characters: a line's share of a formula. `cell`: in a table, where `\|` is a `|`. */
+type Run = Range & { formula: Formula; cell: boolean };
 export type CoveredMath = {
-  /** The page with its math covered: every other character, and every place, is unchanged. */
+  /** The page parsed with its math covered: every other character, and every place, is unchanged. */
   readonly text: string;
-  /** Where each formula in a line starts, for the report. */
-  readonly inline: readonly number[];
+  readonly root: SignNode;
+  /** Where each formula is, with its signs. */
+  readonly places: readonly Range[];
   /** A text's words with its math put back. */
   restore(node: SignNode): string;
-  /** Notes where each text without a place of its own is, by the order they come in. */
-  follow(root: SignNode): void;
 };
 
-/** `$5 or $6`, `$HOME`, `US$`: words and money. Math has a formula, its words in braces or after a `\`. */
+/**
+ * Whether what's between two signs is more likely words, money or Markdown than a formula: `$5 or $10`, `$HOME`,
+ * `**$5** to **$6**`. A formula has its words in braces or after a `\`. Taking prose for math would lose its links and
+ * formatting, so anything that has them isn't math.
+ */
 function isProse(inner: string): boolean {
+  if (/\[\[|%%|`|<\/?[a-z][^<>]*>|\S@\S|https?:|www\./i.test(inner)) return true;
   const bare = inner.replace(/\{[^{}]*\}/g, " ").replace(/\\[A-Za-z]+/g, " ");
-  return /\p{L}{2,}\s+\p{L}{2,}/u.test(bare) || (/^\d/.test(inner) && /\p{L}{2,}/u.test(bare));
+  return /\*\*|~~|__/.test(bare) || /\p{L}{3,}[*_~]*\s+[*_~]*\p{L}{3,}/u.test(bare) || (/^\d/.test(inner) && /\p{L}{2,}/u.test(bare));
 }
 
-const escaped = (text: string, at: number): boolean => {
-  let n = 0;
-  while (at - n > 0 && text.charAt(at - n - 1) === "\\") n++;
-  return n % 2 === 1;
-};
+/** `skipped`: where no sign is one. `holds`: whether a link, a picture or a note's number starts or ends in a range. */
+type Around = { skipped: (at: number) => boolean; holds: (range: Range) => boolean };
 
-/** What's between the signs of each formula within one paragraph, heading or cell. */
-function within(text: string, { start, end }: Range, skipped: (at: number) => boolean): { inner: Range; inline: boolean }[] {
-  const out: { inner: Range; inline: boolean }[] = [];
+/** The formulas in one paragraph, heading or cell. */
+function within(text: string, { start, end }: Range, { skipped, holds }: Around): Formula[] {
+  const out: Formula[] = [];
   let open: { at: number; size: number } | null = null;
   for (let i = text.indexOf("$", start); i !== -1 && i < end; ) {
     let after = i;
@@ -48,122 +56,194 @@ function within(text: string, { start, end }: Range, skipped: (at: number) => bo
     if (size > 2 || skipped(at) || escaped(text, at)) continue;
     if (open !== null && open.size === size) {
       const inner = { start: open.at + size, end: at };
-      const words = text.slice(inner.start, inner.end);
-      const closes =
-        size === 2 ||
-        (words.length <= MAX_INLINE && !/\s$/.test(words) && !LETTER_OR_DIGIT.test(text.charAt(after)) && !/[\r\n]/.test(words) && !isProse(words));
-      if (closes && !words.includes("`")) {
-        out.push({ inner, inline: size === 1 });
+      const words = text.slice(inner.start, Math.min(inner.end, inner.start + MAX_INLINE + 1));
+      if (words.length <= MAX_INLINE && !/[\r\n]/.test(words) && (size === 2 || (!/\s$/.test(words) && !LETTER_OR_DIGIT.test(text.charAt(after)))) && !isProse(words) && !holds(inner)) {
+        out.push({ inner, size });
         open = null;
         continue;
       }
     }
     // A `$$` waits for its partner whatever single signs come between.
     if (open !== null && open.size === 2 && size === 1) continue;
-    const before = text.charAt(at - 1);
-    // "The $$ sign", "US$" and `**$**` are none. A `$$` with its line to itself was found above.
-    const opens: boolean = after < end && !/[\s*_]/.test(text.charAt(after)) && (at === start || !LETTER_OR_DIGIT.test(before));
+    // "The $$ sign", "US$", "($)" and `**$**` are none.
+    const opens: boolean = after < end && !/[\s*_)\]]/.test(text.charAt(after)) && (at === start || !LETTER_OR_DIGIT.test(text.charAt(at - 1)));
     open = opens ? { at, size } : null;
   }
   return out;
 }
 
-/** `$$` blocks: from one that starts its line to the next that ends its line, with no blank line between. */
-function blocks(text: string, skipped: (at: number) => boolean): Range[] {
-  const out: Range[] = [];
-  for (const m of text.matchAll(/^[ \t>]*\$\$(?!\$)((?:(?!\$\$|```|\n[ \t>]*\r?\n)[^])+)\$\$[ \t]*\r?$/gm)) {
-    const start = m.index + m[0].indexOf("$$") + 2;
-    if (!skipped(start - 2) && !skipped(start + m[1]!.length)) out.push({ start, end: start + m[1]!.length });
+/**
+ * `$$` blocks: from one that starts or ends its line to the very next, when that starts or ends its line, with no blank
+ * line between. Taken in order, so the end of one block and the start of the next are never a block.
+ */
+function blocks(text: string, { skipped, holds }: Around): Formula[] {
+  const out: Formula[] = [];
+  const blanks = blankLines(text);
+  let blank = 0;
+  let open: number | null = null;
+  for (const at of pairs(text, "$")) {
+    if (skipped(at)) continue;
+    while (blank < blanks.length && blanks[blank]! < at) if (blanks[blank++]! > (open ?? at)) open = null;
+    const edge = startsLine(text, at) || endsLine(text, at + 2);
+    if (open !== null && edge) {
+      const inner = { start: open + 2, end: at };
+      const words = text.slice(inner.start, inner.end);
+      if (words.trim() !== "" && !isProse(words) && !holds(inner)) {
+        out.push({ inner, size: 2 });
+        open = null;
+        continue;
+      }
+    }
+    open = edge ? at : null;
   }
   return out;
 }
 
-const LEAVES = new Set(["paragraph", "heading", "tableCell"]);
-/** Nodes whose text the reader takes from elsewhere than their words. */
-const NAMED = new Set(["html", "footnoteReference", "linkReference"]);
+const placeOf = ({ inner, size }: Formula): Range => ({ start: inner.start - size, end: inner.end + size });
+/** The first of `n` that passes, when those after it all do; `n` when none does. */
+function firstAt(n: number, passes: (i: number) => boolean): number {
+  let low = 0;
+  let high = n;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (passes(mid)) high = mid;
+    else low = mid + 1;
+  }
+  return low;
+}
 
-/** A page's math, or null when it has none. */
-export function coverMath(text: string, root: SignNode): CoveredMath | null {
-  if (!text.includes("$")) return null;
-  const cover = COVERS.find((c) => !text.includes(c));
-  if (cover === undefined) return null;
+/** Where the formulas in a parsed page are. */
+function find(text: string, root: SignNode): { found: Formula[]; cells: Range[] } {
   const leaves: Range[] = [];
+  const cells: Range[] = [];
   const named: Range[] = [];
+  /** Where links, pictures and notes' numbers start, and where they end. */
+  const held: number[] = [];
   const stack: SignNode[] = [root];
   while (stack.length > 0) {
     const node = stack.pop()!;
     const start = node.position?.start.offset;
     const end = node.position?.end?.offset;
     if (start !== undefined && end !== undefined) {
-      if (LEAVES.has(node.type)) leaves.push({ start, end });
-      if (NAMED.has(node.type)) named.push({ start, end });
+      if (node.type === "paragraph" || node.type === "heading" || node.type === "tableCell") leaves.push({ start, end });
+      if (node.type === "tableCell") cells.push({ start, end });
+      // Text the reader takes from elsewhere than the words between.
+      if (node.type === "html" || node.type === "footnoteReference") named.push({ start, end });
+      if (/^(?:link|image|footnote)/.test(node.type)) held.push(start, end - 1);
+      if (node.type === "linkReference") {
+        // Of `[words][name]`, the name. `[words]` alone is its own name.
+        const words = node.children?.at(-1)?.position?.end?.offset;
+        named.push({ start: words !== undefined && /^\]\[[^\]]/.test(text.slice(words, words + 3)) ? words : start, end });
+      }
     }
     for (const child of node.children ?? []) stack.push(child);
   }
   for (const m of text.matchAll(/\[\[[^[\]\r\n]{1,1000}\]\]/g)) named.push({ start: m.index, end: m.index + m[0].length });
   const skips = merged([...skipRanges(root, text), ...named]);
   const skipped = (at: number) => inside(skips, at);
-  const found: { inner: Range; inline: boolean }[] = blocks(text, skipped).map((inner) => ({ inner, inline: false }));
-  const whole = merged(found.map(({ inner }) => ({ start: inner.start - 2, end: inner.end + 2 })));
-  for (const leaf of leaves) found.push(...within(text, leaf, (at) => skipped(at) || inside(whole, at)));
-  if (found.length === 0) return null;
-  found.sort((a, b) => a.inner.start - b.inner.start);
+  held.sort((a, b) => a - b);
+  const holds = ({ start, end }: Range) => (held[firstAt(held.length, (i) => held[i]! >= start)] ?? Infinity) < end;
+  const found = blocks(text, { skipped, holds });
+  const whole = merged(found.map(placeOf));
+  for (const leaf of leaves) found.push(...within(text, leaf, { skipped: (at) => skipped(at) || inside(whole, at), holds }));
+  return { found: found.sort((a, b) => a.inner.start - b.inner.start), cells: merged(cells) };
+}
 
+/** The page with these formulas covered, and where each run of covered characters is. */
+function coverAll(text: string, formulas: readonly Formula[], cells: readonly Range[], cover: string): { text: string; runs: Run[] } {
   const parts: string[] = [];
-  /** Each unbroken run of covered characters: a line's share of a formula. */
-  const runs: Range[] = [];
+  const runs: Run[] = [];
   let from = 0;
-  for (const { inner } of found) {
-    parts.push(text.slice(from, inner.start));
-    let at = inner.start;
-    for (const [i, line] of text.slice(inner.start, inner.end).split("\n").entries()) {
-      // Line ends, and the quote signs and spaces a line starts with, are the parser's to take off.
-      const lead = i === 0 ? 0 : /^[ \t>]*/.exec(line)![0].length;
-      const size = Math.max(0, line.replace(/\r$/, "").length - lead);
-      if (size > 0) runs.push({ start: at + lead, end: at + lead + size });
-      parts.push(line.slice(0, lead), cover.repeat(size), line.slice(lead + size));
+  for (const formula of formulas) {
+    const { start, end } = formula.inner;
+    parts.push(text.slice(from, start));
+    // The quote signs its lines start with are the quote's, as many as there are before the formula. Others are math.
+    const lines = text.slice(start, end).split("\n");
+    const deep = lines.length === 1 ? 0 : quoted(text.slice(text.lastIndexOf("\n", start - 1) + 1, start));
+    const lead = new RegExp(`^(?:[ \\t]*>){0,${deep}}[ \\t]*`);
+    let at = start;
+    for (const [i, line] of lines.entries()) {
+      if (i > 0) parts.push("\n");
+      const before = i === 0 ? 0 : lead.exec(line)![0].length;
+      const words = line.replace(/\r$/, "").slice(before);
+      if (words !== "") runs.push({ start: at + before, end: at + before + words.length, formula, cell: inside(cells, start) });
+      parts.push(line.slice(0, before), cover.repeat(words.length), line.slice(before + words.length));
       at += line.length + 1;
-      if (at <= inner.end) parts.push("\n");
     }
-    from = inner.end;
+    from = end;
   }
   parts.push(text.slice(from));
+  return { text: parts.join(""), runs };
+}
 
-  const covered = new RegExp(`${cover}+`, "g");
-  const firstFrom = (offset: number) => {
-    let low = 0;
-    let high = runs.length;
-    while (low < high) {
-      const mid = (low + high) >> 1;
-      if (runs[mid]!.start < offset) low = mid + 1;
-      else high = mid;
+/** Where a parsed page keeps what was written, beside a text's words, in the order it was written. */
+const FIELDS = ["value", "alt", "label", "url", "title", "lang", "meta"] as const;
+type Fields = Partial<Record<(typeof FIELDS)[number], string | null>>;
+
+/**
+ * Follows the covered runs through a parsed page, noting for each text which run is its first. Every run must be in a
+ * text's words, whole and once, in the order they were covered: returns the formulas for which that isn't so, or null
+ * when it can't be told.
+ */
+function astray(root: SignNode, runs: readonly Run[], covered: RegExp): ReadonlySet<Formula> | null {
+  const wrong = new Set<Formula>();
+  let next = 0;
+  /** Nodes to enter, and to leave: a link's address is written after its words. */
+  const stack: { node: SignNode; leaving: boolean }[] = [{ node: root, leaving: false }];
+  while (stack.length > 0) {
+    const { node, leaving } = stack.pop()!;
+    if (!leaving) {
+      stack.push({ node, leaving: true });
+      for (let i = (node.children?.length ?? 0) - 1; i >= 0; i--) stack.push({ node: node.children![i]!, leaving: false });
+      continue;
     }
-    return low;
-  };
-  return {
-    text: parts.join(""),
-    inline: found.filter((f) => f.inline).map((f) => f.inner.start - 1),
-    restore(node) {
-      const value = node.value ?? "";
-      if (!value.includes(cover)) return value;
-      const offset = node.position?.start.offset;
-      let next = offset === undefined ? (node.run ?? runs.length) : firstFrom(offset);
-      return value.replace(covered, (run) => {
-        const place = runs[next++];
-        return place === undefined ? run : text.slice(place.start, place.end);
-      });
-    },
-    follow(tree) {
-      let seen = 0;
-      const walk: SignNode[] = [tree];
-      while (walk.length > 0) {
-        const node = walk.pop()!;
-        if (node.type === "text") {
-          if (node.position === undefined) node.run = seen;
-          seen += node.value?.match(covered)?.length ?? 0;
-        }
-        for (let i = (node.children?.length ?? 0) - 1; i >= 0; i--) walk.push(node.children![i]!);
+    if (node.type === "text") node.run = next;
+    for (const field of FIELDS) {
+      for (const run of (node as Fields)[field]?.match(covered) ?? []) {
+        const should = runs[next++];
+        if (should === undefined) return null;
+        const place = node.position?.start.offset;
+        if (node.type !== "text" || run.length !== should.end - should.start || (place !== undefined && should.start < place)) wrong.add(should.formula);
       }
-    },
-  };
+    }
+  }
+  for (; next < runs.length; next++) wrong.add(runs[next]!.formula);
+  return wrong;
+}
+
+/** A page with its math covered, or null when it has none that can be. `parse` reads a page as `root` was read. */
+export function coverMath(text: string, root: SignNode, parse: (text: string) => SignNode): CoveredMath | null {
+  // Old files with only `\r` between lines have none that the parts here would find the lines of.
+  if (!text.includes("$") || /\r(?!\n)/.test(text)) return null;
+  const cover = COVERS.find((c) => !text.includes(c));
+  if (cover === undefined) return null;
+  const { found, cells } = find(text, root);
+  const covered = new RegExp(`${cover}+`, "g");
+  let formulas = found;
+  for (let time = 0; time < TRIES && formulas.length > 0; time++) {
+    const page = coverAll(text, formulas, cells, cover);
+    const tree = parse(page.text);
+    const wrong = astray(tree, page.runs, covered);
+    if (wrong === null) return null;
+    if (wrong.size > 0) {
+      formulas = formulas.filter((f) => !wrong.has(f));
+      continue;
+    }
+    const { runs } = page;
+    return {
+      text: page.text,
+      root: tree,
+      places: formulas.map(placeOf),
+      restore(node) {
+        const offset = node.position?.start.offset;
+        let next = offset === undefined ? node.run! : firstAt(runs.length, (i) => runs[i]!.start >= offset);
+        return (node.value ?? "").replace(covered, () => {
+          const { start, end, cell } = runs[next++]!;
+          const words = text.slice(start, end);
+          return cell ? words.replaceAll("\\|", "|") : words;
+        });
+      },
+    };
+  }
+  return null;
 }

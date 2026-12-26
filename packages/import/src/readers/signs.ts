@@ -33,14 +33,14 @@ const isWord = (c: string) => c !== "" && /[\p{L}\p{N}_]/u.test(c) && !UNSPACED.
 const isSpace = (c: string) => c === "" || /\s/.test(c);
 
 /** Whether the character at `at` is escaped: an odd number of backslashes right before it. */
-function escaped(text: string, at: number): boolean {
+export function escaped(text: string, at: number): boolean {
   let n = 0;
   while (at - n > 0 && text.charCodeAt(at - n - 1) === 92) n++;
   return n % 2 === 1;
 }
 
 /** Places where exactly two of `sign` stand together. */
-function pairs(text: string, sign: string): number[] {
+export function pairs(text: string, sign: string): number[] {
   const out: number[] = [];
   for (let i = text.indexOf(sign + sign); i !== -1; i = text.indexOf(sign + sign, i)) {
     let end = i;
@@ -52,7 +52,7 @@ function pairs(text: string, sign: string): number[] {
 }
 
 /** Offsets of blank lines, which no sign reaches across. */
-function blankLines(text: string): number[] {
+export function blankLines(text: string): number[] {
   const out: number[] = [];
   for (const m of text.matchAll(/\n[ \t>]*(?=\r?\n)/g)) out.push(m.index);
   return out;
@@ -60,13 +60,13 @@ function blankLines(text: string): number[] {
 
 /** A line's signs for quotes, lists, to-dos and headings: what can stand before its words. */
 const PREFIX = /^[ \t>]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*(?:\[[ xX]\][ \t]+|#{1,6}[ \t]+)?$/;
-function startsLine(text: string, at: number): boolean {
+export function startsLine(text: string, at: number): boolean {
   // A look back of a fixed length, so one long line full of signs stays quick.
   const before = text.slice(Math.max(0, at - 200), at);
   const line = before.lastIndexOf("\n");
   return (line !== -1 || at <= 200) && PREFIX.test(before.slice(line + 1));
 }
-const endsLine = (text: string, at: number): boolean => /^[ \t]*(?:\r?\n|$)/.test(text.slice(at, at + 200));
+export const endsLine = (text: string, at: number): boolean => /^[ \t]*(?:\r?\n|$)/.test(text.slice(at, at + 200));
 
 /**
  * What tells a hidden note's `%%` from a percentage (`50%%`), a format (`%%s`) or a batch file's variable (`%%i`).
@@ -249,7 +249,7 @@ export function inside(ranges: readonly Range[], at: number): boolean {
 }
 
 /** How deep in quotes a line is. */
-const quoted = (line: string): number => /^[ \t>]*/.exec(line)![0].replace(/[^>]/g, "").length;
+export const quoted = (line: string): number => /^[ \t>]*/.exec(line)![0].replace(/[^>]/g, "").length;
 
 /**
  * Notes that start on a line holding only `%%`, and end with the next such line or a line's last words (`… %%`). They
@@ -326,7 +326,7 @@ export function withoutHiddenBlocks(text: string, root: SignNode): { text: strin
 export class Signs {
   private readonly source: string;
   private readonly decode: Decode;
-  private readonly inline: readonly number[];
+  private readonly math: readonly Range[];
   /** Where no sign is one. */
   private readonly skipped: Range[];
   /** Every sign, by where it starts. */
@@ -335,10 +335,10 @@ export class Signs {
   private readonly left: Range[] = [];
   private lineStarts: number[] | null = null;
 
-  /** `inline`: where math in a line starts (math.ts), which only the report needs. */
-  constructor(source: string, root: SignNode, decode: Decode, inline: readonly number[] = []) {
+  /** `math`: where math that was covered is (math.ts), which only the report needs. */
+  constructor(source: string, root: SignNode, decode: Decode, math: readonly Range[] = []) {
     this.source = source;
-    this.inline = inline;
+    this.math = math;
     this.decode = decode;
     this.skipped = skipRanges(root, source);
     const skip = (at: number) => inside(this.skipped, at);
@@ -496,8 +496,8 @@ export class Signs {
       if (sign.kind === "highlight") report.add("mark", "approximate", { reason: because("highlight-kept"), line });
     }
     for (const at of this.doubtfulNotes(pairs(source, "%").filter(kept))) report.add("hidden-note", "approximate", { reason: because("hidden-note-kept"), line: this.lineOf(at) });
-    for (const at of this.inline) if (kept(at)) report.add("math", "approximate", { reason: because("math-kept"), line: this.lineOf(at) });
-    const math = pairs(source, "$").filter(kept);
+    for (const { start } of this.math) if (kept(start)) report.add("math", "approximate", { reason: because("math-kept"), line: this.lineOf(start) });
+    const math = pairs(source, "$").filter((at) => kept(at) && !inside(this.math, at));
     for (let i = 0; i + 1 < math.length; i++) {
       const at = math[i]!;
       if (!startsLine(source, at) && (isSpace(source.charAt(at + 2)) || isWord(source.charAt(at - 1)))) continue;

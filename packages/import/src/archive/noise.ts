@@ -19,9 +19,15 @@ export function isNoisePath(path: string): boolean {
 
 /** What a page shows. Kept in a hidden folder too, so its page still has it; one no page shows is left out as any is. */
 const SHOWN = new Set(
-  "png jpg jpeg gif webp avif bmp svg heic tif tiff pdf mp3 m4a wav ogg flac aac mp4 m4v mov webm mkv doc docx xls xlsx ppt pptx odt ods odp".split(" "),
+  [
+    "png jpg jpeg gif webp avif bmp svg heic tif tiff ico psd eps",
+    "mp3 m4a wav ogg opus flac aac aif aiff wma mp4 m4v mov webm mkv avi mpg mpeg wmv",
+    "pdf txt rtf doc docx xls xlsx ppt pptx odt ods odp key pages numbers epub zip",
+  ].flatMap((some) => some.split(" ")),
 );
-const isHiddenName = (name: string) => name.startsWith(".") && name !== "." && name !== "..";
+/** A path's folders and file, as the importer will read it: some ZIPs are written with `\`, or start with `./`. */
+export const partsOf = (path: string): string[] => path.split(/[\\/]/).filter((p) => p !== "" && p !== ".");
+const isHiddenName = (name: string) => name.startsWith(".") && name !== "..";
 
 /**
  * The outermost hidden folder a file is in, or null (decision 0167). People don't see these folders, and one may hold
@@ -29,7 +35,7 @@ const isHiddenName = (name: string) => name.startsWith(".") && name !== "." && n
  * is theirs to bring whatever its name.
  */
 export function hiddenFolder(path: string, chosen: boolean): string | null {
-  const parts = path.split("/").filter((p) => p !== "");
+  const parts = partsOf(path);
   const at = parts.findIndex((part, i) => i < parts.length - 1 && i >= (chosen ? 1 : 0) && isHiddenName(part));
   return at === -1 ? null : parts.slice(0, at + 1).join("/");
 }

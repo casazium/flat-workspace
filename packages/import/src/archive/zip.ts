@@ -3,7 +3,7 @@ import { LIMITS } from "../limits.ts";
 import { because, type Reason } from "../reasons.ts";
 import { crc32 } from "./crc32.ts";
 import { decodeCp437 } from "./cp437.ts";
-import { HiddenFolders, isNoisePath, type Ignored } from "./noise.ts";
+import { HiddenFolders, isNoisePath, partsOf, type Ignored } from "./noise.ts";
 import type { ByteSource } from "./source.ts";
 
 /**
@@ -178,8 +178,8 @@ async function list(source: ByteSource, directory: Uint8Array, entries: number, 
     const path = decodeName(raw, extras);
     if (path.endsWith("/")) continue;
     if (!isNoisePath(path)) {
-      const [top, more] = path.replace(/^\/+/, "").split("/", 2);
-      tops.add(more === undefined ? "" : top!);
+      const parts = partsOf(path);
+      tops.add(parts.length > 1 ? parts[0]! : "");
       // Before the count: a hidden folder of thousands of files doesn't use up what an import may hold.
       if (hidden.leaves(path, chosen)) continue;
     }

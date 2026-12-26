@@ -111,6 +111,8 @@ describe("negative", () => {
   it("knows a hidden folder from a hidden file, a step and an ordinary name", () => {
     expect([".a/b.md", "x/.a/b.md", "x/.a/.b/c.md", ".a/.b"].map((p) => hiddenFolder(p, false))).toEqual([".a", "x/.a", "x/.a", ".a"]);
     expect([".env", "x/.note.md", "a.b/c.md", "../x.md", "./x.md", "x/../.y", "", "/"].map((p) => hiddenFolder(p, false))).toEqual(Array(8).fill(null));
+    // As the importer will read them.
+    expect(["N\\.trash\\old.md", "./.a/b.md", ".\\.a\\b.md"].map((p) => hiddenFolder(p, false))).toEqual(["N/.trash", ".a", ".a"]);
   });
 
   it("doesn't bring a picture no page shows from one: it's left out and named, as any is", async () => {
@@ -144,6 +146,7 @@ describe("edge cases", () => {
     expect(paths(files)).toEqual(["b.md"]);
     expect(hidden(ignored)).toEqual([".notes"]);
     // What a Mac adds to a ZIP doesn't count as beside it.
+    expect(paths((await openDrop(zipped({ "./.notes/a.md": "x" }))).files)).toEqual(["./.notes/a.md"]);
     expect(paths((await openDrop(zipped({ ".notes/a.md": "x", "__MACOSX/._a.md": "y" }))).files)).toEqual([".notes/a.md"]);
   });
 
@@ -158,7 +161,7 @@ describe("edge cases", () => {
   it("reads what a page can show by its ending, whatever its capitals", () => {
     const ignored: Ignored[] = [];
     const rule = new HiddenFolders(ignored);
-    expect([".a/x.PNG", ".a/x.pdf", ".a/x.md", ".a/x", ".a/png"].map((p) => rule.leaves(p, false))).toEqual([false, false, true, true, true]);
+    expect([".a/x.PNG", ".a/x.pdf", ".a/x.txt", ".a/x.zip", ".a/x.md", ".a/x", ".a/png", ".a/x.js"].map((p) => rule.leaves(p, false))).toEqual([false, false, false, false, true, true, true, true]);
     expect(ignored).toEqual([{ path: ".a", why: "hidden folder" }]);
   });
 });

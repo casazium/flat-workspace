@@ -681,10 +681,11 @@ export function readMarkdown(source: string, path: string, plain = false): Parse
     root = processor.parse(text) as unknown as Md;
     for (const line of hidden.at) report.add("hidden-note", "skipped", { reason: because("hidden-note"), line });
   }
-  const math = plain ? null : coverMath(text, root);
+  let math = plain ? null : coverMath(text, root, (page) => processor.parse(page) as unknown as Md);
+  const uncovered = text;
   if (math !== null) {
     text = math.text;
-    root = processor.parse(text) as unknown as Md;
+    root = math.root as Md;
   }
   let children = root.children ?? [];
   let properties = Object.create(null) as Record<string, FrontMatterValue>;
@@ -700,7 +701,10 @@ export function readMarkdown(source: string, path: string, plain = false): Parse
     } else if (matter.kind === "body") {
       // Not metadata: read the whole file as Markdown, so its dashes and headings mean what they say.
       report.add("yaml", "approximate", { reason: because("yaml-not-mapping"), line });
-      root = bodyProcessor.parse(text) as unknown as Md;
+      root = bodyProcessor.parse(uncovered) as unknown as Md;
+      math = plain ? null : coverMath(uncovered, root, (page) => bodyProcessor.parse(page) as unknown as Md);
+      text = math?.text ?? uncovered;
+      root = (math?.root as Md | undefined) ?? root;
       children = root.children ?? [];
     } else {
       children = children.slice(1);
@@ -708,8 +712,7 @@ export function readMarkdown(source: string, path: string, plain = false): Parse
       head.push({ k: "code", language: "yaml", text: matter.text });
     }
   }
-  const signs = plain ? null : new Signs(text, root, decodeReferences(), math?.inline);
-  math?.follow(root);
+  const signs = plain ? null : new Signs(text, root, decodeReferences(), math?.places);
   const reader = new MarkdownReader(report, null, signs, math);
   reader.collect(root);
   const blocks = [...head, ...reader.blocks(children, 1), ...reader.tail(1)];
