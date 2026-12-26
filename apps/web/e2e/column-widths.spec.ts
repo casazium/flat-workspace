@@ -66,6 +66,21 @@ test.describe("positive", () => {
     expect(await widthOf(page, "Notes")).toBeCloseTo(before + 150, 0);
   });
 
+  test("a line shows under every row, over the whole table", async ({ browser }) => {
+    const { invite } = newWorkspace();
+    const { page } = await signIn(browser, invite, "Ada");
+    await newDatabase(page, ["First", "Second", "Third"]);
+    // What is drawn in each row's lowest pixel, under its title: the row's own line, not the next row's cell over it.
+    const lines = await grid(page).locator(".grid-row").evaluateAll((rows) =>
+      rows.map((row) => {
+        const [box, title] = [row.getBoundingClientRect(), row.querySelector(".title-cell")!.getBoundingClientRect()];
+        const drawn = document.elementFromPoint(title.x + title.width / 2, box.bottom - 1);
+        return { height: box.height, line: drawn === row, width: getComputedStyle(row).borderBottomWidth };
+      }),
+    );
+    expect(lines).toEqual(Array.from({ length: 3 }, () => ({ height: 34, line: true, width: "1px" })));
+  });
+
   test("two quick presses on a column's edge show its longest value whole", async ({ browser }) => {
     test.skip(phone(), "a finger uses the column's menu, tested below");
     const { page } = await signIn(browser, newWorkspace().invite, "Ada");

@@ -26,7 +26,7 @@ GET and DELETE get 405 with `Allow: POST`. Requests are at most 1 MiB (a tool's 
 
 **The tools** are the shared ones (decision 0081), run as the token's person with the token's level:
 
-- read: `whoami`, `search`, `list_pages`, `get_page`, `get_database`, `get_rows`;
+- read: `whoami`, `search`, `list_pages`, `get_page`, `get_database`, `get_rows`, and `summarize_rows` since [0163](0163-totals-from-chat.md);
 - write: `create_page`, `rename_page` ([decision 0132](0132-chat-rename-and-written-calls.md)), `append_to_page`, `update_page`, `create_row`, `update_row`, `move_page`;
 - trash: `trash_page`, `trash_row`.
 

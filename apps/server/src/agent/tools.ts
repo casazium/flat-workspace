@@ -67,8 +67,17 @@ const UNCHANGEABLE = (what = "page") => new ToolError("not_found", `that ${what}
 const NO_TEXT = () => new ToolError("invalid", "that is a database, which has rows and no text: add a row with create_row, or change one with update_row");
 const NO_SERVICE = () => new ToolError("unavailable", "pages can't be read or changed right now; try again shortly");
 
-/** At most this many pages or rows in one list. */
+/** At most this many pages or rows in one list, and as many when the caller names no number. */
 export const MAX_LIST = 100;
+/** The most of one list, in characters of JSON: past it the list ends early, so chat never cuts one in the middle. */
+export const MAX_LIST_CHARS = 50_000;
+
+/** As much of a list as fits in MAX_LIST_CHARS: one always, or one longer than that could never be passed. */
+function fitting<T>(items: readonly T[]): T[] {
+  let chars = 0;
+  const shown = items.findIndex((item, i) => (chars += JSON.stringify(item).length + 1) > MAX_LIST_CHARS && i > 0);
+  return shown === -1 ? [...items] : items.slice(0, shown);
+}
 /** The longest Markdown a write takes, in UTF-16 units. */
 export const MAX_MARKDOWN = 200_000;
 /** An idempotency key: what the caller sends so a retry does nothing twice. */
@@ -306,7 +315,7 @@ function decodeCursor(value: unknown): Cursor | null {
   throw new ToolError("invalid", "that cursor isn't one this list gave");
 }
 const limitOf = (value: unknown, max = MAX_LIST): number => {
-  if (value === undefined || value === null) return Math.min(50, max);
+  if (value === undefined || value === null) return max;
   if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > max) throw new ToolError("invalid", `limit is a whole number from 1 to ${max}`);
   return value;
 };
@@ -315,7 +324,7 @@ const limitOf = (value: unknown, max = MAX_LIST): number => {
  * The pages under `parentId`, or, with none, those at the top of what the person can see: pages whose parent they
  * can't read, or that have none. Rows are listed by getRows.
  */
-export async function listPages(deps: ToolDeps, caller: Caller, input: { parentId?: unknown; cursor?: unknown; limit?: unknown }): Promise<{ pages: Listed[]; next: string | null }> {
+export async function listPages(deps: ToolDeps, caller: Caller, input: { parentId?: unknown; cursor?: unknown; limit?: unknown }): Promise<{ next: string | null; pages: Listed[] }> {
   const limit = limitOf(input.limit);
   const after = decodeCursor(input.cursor);
   const parent = input.parentId === undefined || input.parentId === null ? null : (await reach(deps.pool, caller, input.parentId, "view")).id;
@@ -333,13 +342,15 @@ export async function listPages(deps: ToolDeps, caller: Caller, input: { parentI
        FROM listed l ORDER BY l.sort_key COLLATE "C", l.id COLLATE "C"`,
     [caller.workspaceId, caller.userId, parent, after?.key ?? null, after?.id ?? null, limit + 1],
   );
-  const pages = rows.slice(0, limit).map((r) => ({ id: r.id, title: r.title, kind: r.kind as Listed["kind"], parentId: r.parent_id, private: r.scope === "private", children: r.children }));
-  const last = rows[limit - 1];
-  return { pages, next: rows.length > limit && last !== undefined ? encodeCursor({ key: last.sort_key, id: last.id }) : null };
+  const pages = fitting<Listed>(rows.slice(0, limit).map((r) => ({ id: r.id, title: r.title, kind: r.kind as Listed["kind"], parentId: r.parent_id, private: r.scope === "private", children: r.children })));
+  const last = rows[pages.length - 1];
+  return { next: rows.length > pages.length && last !== undefined ? encodeCursor({ key: last.sort_key, id: last.id }) : null, pages };
 }
 
 export type ReadPage = {
   page: { id: string; title: string; kind: "page" | "database" | "row"; parentId: string | null };
+  /** What to read instead, for a database, which has no text. */
+  note?: string;
   markdown: string;
   /** The page's top-level blocks: their ids and hashes name a place for a change. */
   blocks: Array<{ id: string | null; hash: string; type: string }>;
@@ -349,13 +360,15 @@ export type ReadPage = {
 
 export async function getPage(deps: ToolDeps, caller: Caller, input: { pageId?: unknown }): Promise<ReadPage> {
   const page = await reach(deps.pool, caller, input.pageId, "view");
+  const read = { id: page.id, title: page.title, kind: page.kind, parentId: page.parent_id };
+  if (page.kind === "database") return { page: read, note: "This is a database, which has rows and no text. Read its properties with get_database, its rows with get_rows, and totals and counts with summarize_rows.", markdown: "", blocks: [], lost: [] };
   const doc = await readBody(deps, caller, page.id);
   const named = namedIn(doc);
   const names = await namesFor(deps.pool, caller, [...named.users], [...named.pages]);
   const written = writeMarkdown(parseDoc(doc), { user: (id) => names.users.get(id) ?? null, page: (id) => names.pages.get(id) ?? null });
   const content = ((doc as { content?: Block[] }).content ?? []) as Block[];
   return {
-    page: { id: page.id, title: page.title, kind: page.kind, parentId: page.parent_id },
+    page: read,
     markdown: written.markdown,
     blocks: content.map((b, i) => ({ id: written.blocks[i]?.id ?? null, hash: blockHash(b), type: b.type })),
     lost: [...written.lost],
@@ -387,8 +400,16 @@ export async function getDatabase({ pool }: ToolDeps, caller: Caller, input: { d
 
 export type RowView = { id: string; title: string; cells: Record<string, unknown> };
 
+/** What a list of rows says when there are more: a small model took the first ones for all of them (decision 0163). */
+const MORE_ROWS = "These are only some of the rows: `total` says how many there are. Call get_rows again with cursor set to `next` for more. For a sum, an average, the lowest, the highest or a count, call summarize_rows, which reads every row.";
+const LAST_ROWS = "These are the last of the rows, and the lists before this one had the others: `total` says how many there are. Don't call get_rows again.";
+
 /** A database's rows with their stored values: formulas, rollups and relations are computed on devices, and aren't here. */
-export async function getRows({ pool }: ToolDeps, caller: Caller, input: { databaseId?: unknown; cursor?: unknown; limit?: unknown }): Promise<{ rows: RowView[]; next: string | null }> {
+export async function getRows(
+  { pool }: ToolDeps,
+  caller: Caller,
+  input: { databaseId?: unknown; cursor?: unknown; limit?: unknown },
+): Promise<{ total: number; next: string | null; note?: string; rows: RowView[] }> {
   const database = await databaseOf(pool, caller, input.databaseId, "view");
   const limit = limitOf(input.limit);
   const after = decodeCursor(input.cursor);
@@ -400,8 +421,168 @@ export async function getRows({ pool }: ToolDeps, caller: Caller, input: { datab
       ORDER BY p.sort_key COLLATE "C", p.id COLLATE "C" LIMIT $6`,
     [caller.workspaceId, caller.userId, database.id, after?.key ?? null, after?.id ?? null, limit + 1],
   );
-  const last = rows[limit - 1];
-  return { rows: rows.slice(0, limit).map((r) => ({ id: r.id, title: r.title, cells: r.cells ?? {} })), next: rows.length > limit && last !== undefined ? encodeCursor({ key: last.sort_key, id: last.id }) : null };
+  const counted = await pool.query<{ total: number }>(`WITH ${READABLE(caller)} SELECT count(*)::int AS total FROM app.page p JOIN readable r ON r.id = p.id WHERE p.parent_id = $3 AND p.kind = 'row'`, [
+    caller.workspaceId,
+    caller.userId,
+    database.id,
+  ]);
+  const shown = fitting<RowView>(rows.slice(0, limit).map((r) => ({ id: r.id, title: r.title, cells: r.cells ?? {} })));
+  const last = rows[shown.length - 1];
+  const more = rows.length > shown.length && last !== undefined;
+  return { total: counted.rows[0]!.total, next: more ? encodeCursor({ key: last.sort_key, id: last.id }) : null, ...(more ? { note: MORE_ROWS } : after !== null ? { note: LAST_ROWS } : {}), rows: shown };
+}
+
+/** At most this many groups in one summary, the largest first. */
+export const MAX_GROUPS = 50;
+/** The most of a group's value that is shown. */
+const MAX_GROUP_VALUE = 200;
+/** Past this a summary is given up, so that no call holds the database for long. */
+const SUMMARY_TIMEOUT_MS = 5_000;
+/** What a group can be made by: values a row has one of, and that read as themselves. */
+const GROUPABLE: ReadonlySet<string> = new Set(["text", "url", "number", "date", "checkbox", "select"]);
+
+/** What the rows of a summary, or of one of its groups, come to. Which figures there are depends on the property's type. */
+export type Figures = {
+  rows: number;
+  /** Rows with a value there, and rows without. */
+  filled?: number;
+  empty?: number;
+  sum?: number | string;
+  average?: number | string | null;
+  lowest?: number | string | null;
+  highest?: number | string | null;
+  earliest?: string | null;
+  latest?: string | null;
+  checked?: number;
+  unchecked?: number;
+};
+type NamedProperty = { id: string; name: string; type: string; format?: string };
+export type Summary = {
+  database: { id: string; title: string };
+  /** What the figures are of, as a model must not take them for some of the rows. */
+  covers: string;
+  property?: NamedProperty;
+  note?: string;
+  all: Figures;
+  groupedBy?: NamedProperty;
+  groups?: Array<{ value: string | number | boolean | null } & Figures>;
+  /** Groups left out, past MAX_GROUPS. */
+  moreGroups?: number;
+};
+
+/** Of a value the table shows in grey: one a change of type, or of a select's options, couldn't keep. */
+const SET_ASIDE = "still show an old one in grey, from before the property's type or options were changed, which isn't counted.";
+
+/** One reading statement, given up after SUMMARY_TIMEOUT_MS. */
+async function timed<R extends pg.QueryResultRow>(pool: pg.Pool, sql: string, values: unknown[]): Promise<pg.QueryResult<R>> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN READ ONLY");
+    await client.query(`SET LOCAL statement_timeout = ${SUMMARY_TIMEOUT_MS}`);
+    const found = await client.query<R>(sql, values);
+    await client.query("COMMIT");
+    return found;
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    if ((e as { code?: string }).code === "57014") throw new ToolError("unavailable", "working that out took too long, so there are no figures: say so, and don't work them out yourself");
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+/** A property by its id, or by its name in any letter case. */
+function propertyNamed(properties: ReadonlyArray<{ id: string; property: Property }>, asked: unknown): { id: string; property: Property } {
+  if (typeof asked !== "string") throw new ToolError("invalid", "name the property by its id or its name");
+  const byId = properties.find((p) => p.id === asked.trim());
+  if (byId !== undefined) return byId;
+  const same = (name: string) => name.normalize("NFC").trim().toLowerCase();
+  const found = properties.filter((p) => same(p.property.name) === same(asked));
+  if (found.length === 0) throw new ToolError("invalid", "this database has no property called that: get_database lists them. A row's title isn't a property");
+  if (found.length > 1) throw new ToolError("invalid", "more than one property of this database has that name: give the id of the one you mean, from get_database");
+  return found[0]!;
+}
+
+const COMPUTED: ReadonlySet<string> = new Set(["formula", "rollup", "relation"]);
+const describe = ({ id, property }: { id: string; property: Property }): NamedProperty => ({ id, name: property.name, type: property.type, ...(property.type === "number" ? { format: property.format } : {}) });
+/** Postgres's exact number as JSON's, or as text when it's past what JSON's holds exactly. */
+const figure = (n: string | null): number | string | null => (n === null ? null : Math.abs(Number(n)) <= Number.MAX_SAFE_INTEGER ? Number(n) : n);
+/** A date as an instant that sorts as text, then as it was written: one with a time zone can be earlier than one that reads earlier. */
+const AS_INSTANT = `CASE WHEN $8::boolean AND jsonb_typeof(cell) = 'string' AND pg_input_is_valid(cell #>> '{}', 'timestamptz')
+                   THEN to_char(CASE WHEN cell #>> '{}' LIKE '%T%' THEN (cell #>> '{}')::timestamptz AT TIME ZONE 'UTC' ELSE (cell #>> '{}')::timestamp END, 'YYYY-MM-DD HH24:MI:SS.US') || (cell #>> '{}') END`;
+const INSTANT_LENGTH = "2026-01-01 00:00:00.000000".length;
+
+/**
+ * What a database's rows come to: how many there are, and a property's sum, average, lowest and highest (or a date's
+ * first and last, or how many boxes are ticked), over every row the person may read; and the same for each group of
+ * rows with one value of another property (decision 0163). A model that is given rows to add up gets it wrong.
+ */
+export async function summarizeRows({ pool }: ToolDeps, caller: Caller, input: { databaseId?: unknown; property?: unknown; groupBy?: unknown }): Promise<Summary> {
+  const database = await databaseOf(pool, caller, input.databaseId, "view");
+  const properties = await propertiesOf(pool, database.id);
+  const of = input.property === undefined ? null : propertyNamed(properties, input.property);
+  const by = input.groupBy === undefined ? null : propertyNamed(properties, input.groupBy);
+  if (of !== null && COMPUTED.has(of.property.type)) {
+    throw new ToolError("invalid", "formulas, rollups and relations are worked out on people's devices, so this can't be summarized here. Tell the person that you can't read this column, that its values show in the table itself, and don't work it out yourself");
+  }
+  if (by !== null && !GROUPABLE.has(by.property.type)) throw new ToolError("invalid", "rows can be grouped by a text, link, number, date, checkbox or select property only");
+  type Figured = { grouped: boolean; value: unknown; cut: boolean; groups: number; rows: number; filled: number; kept: number; keptBy: number; sum: string | null; average: string | null; lowest: string | null; highest: string | null; earliest: string | null; latest: string | null; checked: number };
+  // Postgres's own numbers are exact, so 0.1 and 0.2 make 0.3. One statement, so the groups add up to the whole.
+  const figures = `count(*)::int AS rows, (count(*) FILTER (WHERE filled))::int AS filled, (count(*) FILTER (WHERE kept))::int AS kept, (count(*) FILTER (WHERE kept_by))::int AS "keptBy",
+    sum(num)::text AS sum, avg(num)::text AS average, min(num)::text AS lowest, max(num)::text AS highest,
+    substr(min(day), ${INSTANT_LENGTH + 1}) AS earliest, substr(max(day), ${INSTANT_LENGTH + 1}) AS latest, (count(*) FILTER (WHERE cell = 'true'::jsonb))::int AS checked`;
+  const { rows } = await timed<Figured>(
+    pool,
+    `WITH ${READABLE(caller)},
+     cells AS (
+       SELECT v.cells->$4::text AS cell, COALESCE(v.unconverted ? $4::text, false) AS kept, COALESCE(v.unconverted ? $5::text, false) AS kept_by,
+              CASE WHEN $6::boolean THEN to_jsonb(COALESCE(v.cells->$5::text = 'true'::jsonb, false)) ELSE NULLIF(NULLIF(v.cells->$5::text, 'null'::jsonb), '""'::jsonb) END AS value
+         FROM app.page p JOIN readable r ON r.id = p.id LEFT JOIN app.row_values v ON v.id = p.id
+        WHERE p.parent_id = $3 AND p.kind = 'row'
+     ),
+     -- A long text is grouped by its start and a hash of all of it, so sorting many of them stays small; a date by its day.
+     read AS MATERIALIZED (
+       SELECT CASE WHEN $9::boolean THEN to_jsonb(left(value #>> '{}', 10)) WHEN length(value #>> '{}') > ${MAX_GROUP_VALUE} THEN to_jsonb(left(value #>> '{}', ${MAX_GROUP_VALUE - 1})) ELSE value END AS value,
+              CASE WHEN length(value #>> '{}') > ${MAX_GROUP_VALUE} THEN md5(value #>> '{}') END AS whole,
+              cell, kept, kept_by, COALESCE(cell NOT IN ('null'::jsonb, '""'::jsonb, '[]'::jsonb), false) AS filled,
+              CASE WHEN jsonb_typeof(cell) = 'number' THEN (cell #>> '{}')::numeric END AS num,
+              (${AS_INSTANT}) COLLATE "C" AS day
+         FROM cells
+     )
+     SELECT false AS grouped, NULL::jsonb AS value, false AS cut, 0 AS groups, ${figures} FROM read
+     UNION ALL
+     (SELECT true, value, whole IS NOT NULL, (count(*) OVER ())::int, ${figures} FROM read WHERE $7::boolean GROUP BY value, whole ORDER BY count(*) DESC, value, whole LIMIT ${MAX_GROUPS})`,
+    [caller.workspaceId, caller.userId, database.id, of?.id ?? null, by?.id ?? null, by?.property.type === "checkbox", by !== null, of?.property.type === "date", by?.property.type === "date"],
+  );
+  const type = of?.property.type;
+  const figuresOf = (f: Figured): Figures => ({
+    rows: f.rows,
+    ...(type === undefined ? {} : type === "checkbox" ? { checked: f.checked, unchecked: f.rows - f.checked } : { filled: f.filled, empty: f.rows - f.filled }),
+    ...(type === "number" ? { sum: figure(f.sum) ?? 0, average: figure(f.average), lowest: figure(f.lowest), highest: figure(f.highest) } : {}),
+    ...(type === "date" ? { earliest: f.earliest, latest: f.latest } : {}),
+  });
+  const valueOf = ({ value, cut }: Figured): string | number | boolean | null => {
+    if (value === null || typeof value === "number" || typeof value === "boolean") return value;
+    const said = String(value);
+    if (by!.property.type === "select") return by!.property.options.find((o) => o.id === said)?.name ?? "(an option that was deleted)";
+    return cut ? `${said}…` : said;
+  };
+  const all = rows.find((r) => !r.grouped)!;
+  const groups = rows.filter((r) => r.grouped);
+  const notes = [
+    ...(of?.property.type === "number" && of.property.format === "percent" ? ["These are parts of one: 0.25 is 25%."] : []),
+    ...(all.kept > 0 ? [`${all.kept} of the rows without a value ${SET_ASIDE}`] : []),
+    ...(by !== null && by.id !== of?.id && all.keptBy > 0 ? [`${all.keptBy} of the rows grouped under no value ${SET_ASIDE}`] : []),
+  ];
+  return {
+    database: { id: database.id, title: database.title },
+    covers: "Every row of the database that this person may read, whatever filter they have on. Give these figures as they are.",
+    ...(of === null ? {} : { property: describe(of) }),
+    ...(notes.length === 0 ? {} : { note: notes.join(" ") }),
+    all: figuresOf(all),
+    ...(by === null ? {} : { groupedBy: describe(by), groups: groups.map((g) => ({ value: valueOf(g), ...figuresOf(g) })) }),
+    ...(groups.length > 0 && groups[0]!.groups > groups.length ? { moreGroups: groups[0]!.groups - groups.length } : {}),
+  };
 }
 
 // ---- Writing -------------------------------------------------------------------------------------------------------

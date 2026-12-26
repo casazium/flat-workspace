@@ -23,6 +23,7 @@ import {
   reachPage,
   renamePage,
   search,
+  summarizeRows,
   ToolError,
   updateRow,
   type Caller,
@@ -610,6 +611,12 @@ export function registerChat(app: FastifyInstance, deps: ChatDeps): void {
           const database = await getDatabase(tools, caller, { databaseId: input["databaseId"] });
           cite(database.database.id, database.database.title);
           value = await getRows(tools, caller, { databaseId: input["databaseId"], cursor: input["cursor"] });
+          break;
+        }
+        case "summarize_rows": {
+          const read = await summarizeRows(tools, caller, { databaseId: input["databaseId"], property: input["property"], groupBy: input["groupBy"] });
+          cite(read.database.id, read.database.title);
+          value = read;
           break;
         }
         case "rename_page":

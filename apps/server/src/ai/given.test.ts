@@ -21,6 +21,8 @@ describe("positive", () => {
     ["list_pages", "parentId"],
     ["list_pages", "cursor"],
     ["get_rows", "cursor"],
+    ["summarize_rows", "property"],
+    ["summarize_rows", "groupBy"],
   ])("%s: a blank %s is one left out", (tool, field) => {
     for (const blank of ["", "  ", "\n", "None", "none", "null", " NULL ", null]) expect(given(tool, { keep: "x", [field]: blank })).toEqual({ keep: "x" });
   });

@@ -79,6 +79,13 @@ function setup(over: Partial<ChatPanelProps> = {}) {
 }
 
 describe("positive", () => {
+  it("says when figures were worked out, and not that a change is on its way", () => {
+    const t = setup();
+    t.send("What is the total income?");
+    t.line({ type: "step", tool: "summarize_rows" });
+    expect(screen.getByText("Worked out the figures. Thinking…")).toBeTruthy();
+  });
+
   it("asks with the open page, streams the answer with the step and the pages it read, and opens a cited page", async () => {
     const t = setup();
     t.send("When is the launch?");
