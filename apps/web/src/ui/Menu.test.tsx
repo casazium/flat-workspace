@@ -232,10 +232,32 @@ describe("negative", () => {
     }
   });
 
-  it("moves nothing under a pointer for an item that arrives while it's open: that one is there next time", () => {
+  it("shows an item that arrives while it's open, until a pointer is on it", () => {
+    const { list, show } = setup();
+    show(list.slice(1));
+    fireEvent.click(button());
+    show(list);
+    expect(items().map((i) => i.textContent)).toEqual(["History", "Move", "Trash"]);
+  });
+
+  it("shows what a pointer on it held back once that has gone, though not for a finger, whose click is still to come", () => {
+    const { list, show } = setup();
+    show(list.slice(1));
+    fireEvent.click(button());
+    const menu = screen.getByRole("menu");
+    fireEvent.pointerEnter(menu);
+    show(list);
+    fireEvent.pointerLeave(menu, { pointerType: "touch" });
+    expect(items()).toHaveLength(2);
+    fireEvent.pointerLeave(menu, { pointerType: "mouse" });
+    expect(items().map((i) => i.textContent)).toEqual(["History", "Move", "Trash"]);
+  });
+
+  it("moves nothing under a pointer for an item that arrives: that one is there next time", () => {
     const { chosen, list, show } = setup();
     show(list.slice(1));
     fireEvent.click(button());
+    fireEvent.pointerEnter(screen.getByRole("menu"));
     const second = items()[1]!;
     show(list);
     expect(items().map((i) => i.textContent)).toEqual(["Move", "Trash"]);
@@ -258,9 +280,10 @@ describe("negative", () => {
     expect(after(["A", "B"], ["B", "A"])).toEqual(["B", "A"]);
   });
 
-  it("follows an item that is renamed while it's open, and drops one that goes until the next time", () => {
+  it("with a pointer on it, follows an item that is renamed, and drops one that goes until the next time", () => {
     const { list, show } = setup();
     fireEvent.click(button());
+    fireEvent.pointerEnter(screen.getByRole("menu"));
     show([{ ...list[0]!, label: "Close history" }, ...list.slice(1)]);
     expect(items().map((i) => i.textContent)).toEqual(["Close history", "Move", "Trash"]);
     show(list.slice(1));
