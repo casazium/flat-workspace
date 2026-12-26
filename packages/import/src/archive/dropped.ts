@@ -1,5 +1,5 @@
 import { LIMITS } from "../limits.ts";
-import { isSystem, type Ignored } from "./noise.ts";
+import { HiddenFolders, isSystem, type Ignored } from "./noise.ts";
 import type { BlobLike } from "./source.ts";
 
 /**
@@ -22,6 +22,7 @@ const batchOf = (reader: ReturnType<NonNullable<EntryLike["createReader"]>>) => 
 
 export async function walkDropped(roots: readonly EntryLike[]): Promise<Dropped> {
   const out: Dropped = { files: [], ignored: [], truncated: false };
+  const hidden = new HiddenFolders(out.ignored);
   // Depth first, in name order within each folder, so the result doesn't depend on the browser's batch order.
   const stack: { entry: EntryLike; path: string }[] = [...roots].sort((a, b) => (a.name < b.name ? 1 : -1)).map((entry) => ({ entry, path: entry.name }));
   while (stack.length > 0) {
@@ -35,6 +36,7 @@ export async function walkDropped(roots: readonly EntryLike[]): Promise<Dropped>
       children.sort((a, b) => (a.name < b.name ? 1 : -1));
       for (const child of children) stack.push({ entry: child, path: `${path}/${child.name}` });
     } else if (entry.isFile && entry.file) {
+      if (hidden.leaves(path, true)) continue;
       // One past the importer's limit, so it reports the overflow itself.
       if (out.files.length > LIMITS.files) {
         out.truncated = true;
@@ -51,10 +53,12 @@ export async function walkDropped(roots: readonly EntryLike[]): Promise<Dropped>
 /** Files from a picker: a folder picker gives each file's path inside the folder, a file picker only names. */
 export function pickedFiles(files: Iterable<FileLike>): Dropped {
   const out: Dropped = { files: [], ignored: [], truncated: false };
+  const hidden = new HiddenFolders(out.ignored);
   for (const file of files) {
     const path = file.webkitRelativePath || file.name;
     const parts = path.split("/");
     if (parts.some((part, i) => isSystem(part, i < parts.length - 1))) out.ignored.push({ path, why: "system file" });
+    else if (hidden.leaves(path, true)) continue;
     else if (out.files.length > LIMITS.files) out.truncated = true;
     else out.files.push({ path, file });
   }

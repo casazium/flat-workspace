@@ -92,6 +92,18 @@
     "paragraph": 1,
     "text": 1
   },
+  "markdown/math": {
+    "blockquote": 1,
+    "emphasis": 1,
+    "heading": 1,
+    "inlineCode": 1,
+    "math": 0.5,
+    "paragraph": 1,
+    "table": 1,
+    "tableCell": 1,
+    "tableRow": 1,
+    "text": 1
+  },
   "markdown/raw-and-notes": {
     "code": 0.5,
     "footnoteDefinition": 1,
