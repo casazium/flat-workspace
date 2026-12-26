@@ -7,6 +7,9 @@ import { storageQuota } from "../plans/plans.ts";
 import { Malware, recordVerdict, ScannerDown, SCANNING_OFF, TooManyScans, type Scanning } from "../scan/scanning.ts";
 import type { FileStore } from "./files.ts";
 import { mediaTypeOf, storedName, type MediaType } from "./kind.ts";
+import { lookIsDue, maySeeVersionShowing, mayOpenAPageShowing, type Reader } from "./shown.ts";
+
+export type { Reader } from "./shown.ts";
 
 /**
  * Attachments (M4 PR 1; docs/design/m4-import.md, "Attachments"; decision 0060): files uploaded to a page, read by
@@ -32,7 +35,7 @@ export class AttachmentError extends Error {
   }
 }
 
-export type Attachment = { id: string; workspaceId: string; pageId: string; hash: string; size: number; mediaType: MediaType; name: string };
+export type Attachment = { id: string; workspaceId: string; hash: string; size: number; mediaType: MediaType; name: string };
 export type Saved = Pick<Attachment, "id" | "size" | "mediaType" | "name">;
 
 const NOT_FOUND = () => new AttachmentError(404, "attachment not found");
@@ -95,7 +98,7 @@ export async function saveAttachment(
     await client.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [workspaceId]);
     const stored = await client.query<{ bytes: string; known: boolean }>(
       // An open import's upload counts too (M4 PR 2), so the two can't both squeeze under the quota.
-      "SELECT app.workspace_attachment_bytes($1) + app.workspace_import_bytes($1) AS bytes, EXISTS (SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2) AS known",
+      "SELECT app.workspace_attachment_bytes($1) + app.workspace_import_bytes($1) AS bytes, EXISTS (SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 AND after_page IS DISTINCT FROM 'alone') AS known",
       [workspaceId, received.hash],
     );
     const { bytes, known } = stored.rows[0]!;
@@ -125,32 +128,39 @@ export async function saveAttachment(
   }
 }
 
-/** Who is asking to read: a signed-in person, or a read-only link's viewer. */
-export type Reader = { kind: "user"; userId: string } | { kind: "link"; linkId: string };
-
 /**
- * The attachment and its bytes, if the reader may read its page. A missing attachment, a missing file and one the
+ * The attachment and its bytes, if the reader may read its page; or, once that page is in the trash or gone, a page that
+ * shows it, or `version`, a version in page history that does (decision 0159). A missing attachment, a missing file and one the
  * reader may not read all get the same 404, so the answer says nothing about what exists. `malware` says the scanner
  * found malware in it (M7 PR 6c): the caller refuses it before anything else, an ETag's 304 included.
+ *
+ * While the workspace's files are due a look, the answer to someone in it is 503 rather than 404: the page asks again,
+ * and a device keeps the copy it has for offline use.
  */
 export async function readAttachment(
   pool: pg.Pool,
   files: FileStore,
   reader: Reader,
   id: string,
+  version: string | null = null,
 ): Promise<{ attachment: Attachment; malware: boolean; open: () => Promise<ReadStream> }> {
   if (!ATTACHMENT_ID.test(id)) throw NOT_FOUND();
-  const found = await pool.query<{ workspace_id: string; page_id: string; content_hash: string; size: string; media_type: MediaType; name: string; infected: boolean }>(
-    `SELECT a.workspace_id, a.page_id, a.content_hash, a.size, a.media_type, a.name, coalesce(s.verdict = 'infected', false) AS infected
-     FROM app.attachment a LEFT JOIN app.file_scan s ON s.workspace_id = a.workspace_id AND s.content_hash = a.content_hash
+  const found = await pool.query<{ workspace_id: string; page_id: string | null; live: boolean; content_hash: string; size: string; media_type: MediaType; name: string; infected: boolean }>(
+    `SELECT a.workspace_id, a.page_id, p.id IS NOT NULL AND p.trashed_at IS NULL AS live, a.content_hash, a.size, a.media_type, a.name, coalesce(s.verdict = 'infected', false) AS infected
+     FROM app.attachment a LEFT JOIN app.page p ON p.id = a.page_id LEFT JOIN app.file_scan s ON s.workspace_id = a.workspace_id AND s.content_hash = a.content_hash
      WHERE a.id = $1`,
     [id],
   );
   const row = found.rows[0];
   if (row === undefined) throw NOT_FOUND();
-  const level = reader.kind === "user" ? await loadPageAccess(pool, reader.userId, row.page_id) : (await loadLinkAccess(pool, reader.linkId, row.page_id)).level;
-  if (level === "none") throw NOT_FOUND();
-  const attachment: Attachment = { id, workspaceId: row.workspace_id, pageId: row.page_id, hash: row.content_hash, size: Number(row.size), mediaType: row.media_type, name: row.name };
+  if (row.live && row.page_id !== null) {
+    const level = reader.kind === "user" ? await loadPageAccess(pool, reader.userId, row.page_id) : (await loadLinkAccess(pool, reader.linkId, row.page_id)).level;
+    if (level === "none") throw NOT_FOUND();
+  } else if (!(await mayOpenAPageShowing(pool, reader, row.workspace_id, id)) && (version === null || !(await maySeeVersionShowing(pool, reader, row.workspace_id, id, version)))) {
+    if (await lookIsDue(pool, reader, row.workspace_id)) throw new AttachmentError(503, "this file is being looked for: ask again in a moment");
+    throw NOT_FOUND();
+  }
+  const attachment: Attachment = { id, workspaceId: row.workspace_id, hash: row.content_hash, size: Number(row.size), mediaType: row.media_type, name: row.name };
   return {
     attachment,
     malware: row.infected,

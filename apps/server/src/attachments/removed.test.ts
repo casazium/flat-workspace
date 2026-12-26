@@ -585,7 +585,7 @@ describe("edge cases", () => {
     await removeWithoutTrace(other.page);
     await counted(id, 3);
     await counted(other.id, 3);
-    // The page is listed, then deleted with its file before it is read.
+    // The page is listed, then deleted before it is read, leaving its file without one.
     let listed = false;
     const meanwhile = new Proxy(pool, {
       get(target, key) {
@@ -603,7 +603,7 @@ describe("edge cases", () => {
       },
     });
     expect(await check(0, { pool: meanwhile })).toMatchObject({ workspaces: 1, failed: 0 });
-    expect(await count(id)).toBeUndefined();
+    expect(await count(id)).toBe(1);
     expect(await count(other.id)).toBe(4);
     const holder = await pool.connect();
     try {
@@ -852,7 +852,7 @@ describe("negative, how the checks are going (decision 0151)", () => {
   it("says how many went when a later batch fails, and by Postgres's code why, never in its words", async () => {
     const ids = await dueFiles(DELETE_AT_ONCE * 2 + 50);
     const said: string[] = [];
-    const broken = failingAt("DELETE FROM app.attachment", 2, "57014");
+    const broken = failingAt("DELETE FROM app.attachment WHERE", 2, "57014");
     expect(await check(0, { pool: broken, log: (m) => said.push(m) })).toMatchObject({ workspaces: 0, deleted: DELETE_AT_ONCE, failed: 1 });
     expect(await rows(...ids)).toBe(ids.length - DELETE_AT_ONCE);
     expect(said).toEqual([
@@ -890,7 +890,7 @@ describe("edge cases, rows held and work cut short (decision 0151)", () => {
             const client = await target.connect();
             return new Proxy(client, {
               get(c, k) {
-                if (k === "query") return async (q: string, v?: unknown[]) => (q.includes("DELETE FROM app.attachment") && gone++, c.query(q, v));
+                if (k === "query") return async (q: string, v?: unknown[]) => (q.includes("DELETE FROM app.attachment WHERE") && gone++, c.query(q, v));
                 const value = Reflect.get(c, k) as unknown;
                 return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(c) : value;
               },

@@ -186,6 +186,7 @@ function namedIn(doc: unknown) {
   const users = new Set<string>();
   const pages = new Set<string>();
   const images = new Set<string>();
+  const files = new Map<string, { name: string; size: number | null }>();
   const walk = (node: unknown) => {
     if (node === null || typeof node !== "object") return;
     const { type, attrs, content } = node as { type?: unknown; attrs?: Record<string, unknown>; content?: unknown };
@@ -195,10 +196,14 @@ function namedIn(doc: unknown) {
     }
     if (type === "pageLink" && typeof attrs?.["pageId"] === "string") pages.add(attrs["pageId"]);
     if (type === "image" && typeof attrs?.["url"] === "string") images.add(attrs["url"]);
+    if ((type === "image" || type === "file") && typeof attrs?.["attachmentId"] === "string") {
+      const name = attrs[type === "file" ? "name" : "alt"];
+      files.set(attrs["attachmentId"], { name: typeof name === "string" ? name : "", size: typeof attrs["size"] === "number" ? attrs["size"] : null });
+    }
     if (Array.isArray(content)) content.forEach(walk);
   };
   walk(doc);
-  return { users, pages, images };
+  return { users, pages, images, files };
 }
 
 /**
@@ -222,7 +227,7 @@ async function readMarkdown(pool: pg.Pool, caller: Caller, pageId: string | null
     ids,
   ]);
   const mentionable = new Set([...members.rows.map((r) => r.user_id), ...names.users.keys()]);
-  const files =
+  const own =
     pageId === null || asked.files.size === 0
       ? new Map<string, { name: string; size: number | null }>()
       : new Map(
@@ -231,11 +236,12 @@ async function readMarkdown(pool: pg.Pool, caller: Caller, pageId: string | null
             { name: r.name, size: Number(r.size) },
           ]),
         );
-  const images = namedIn(current).images;
+  // A file the page shows already stays, whichever page it was added to (decision 0159).
+  const { images, files } = namedIn(current);
   const lookup: AgentLookup = {
     page: (id) => names.pages.get(id) ?? null,
     user: (id) => mentionable.has(id),
-    attachment: (id) => files.get(id) ?? null,
+    attachment: (id) => own.get(id) ?? files.get(id) ?? null,
     image: (url) => images.has(url),
   };
   return readAgentMarkdown(markdown, lookup);

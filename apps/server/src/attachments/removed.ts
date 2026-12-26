@@ -1,5 +1,6 @@
 import { decodeDoc, encodeDoc } from "@workspace/editor";
 import type pg from "pg";
+import { readInto, startReading, writeShown } from "./shown.ts";
 
 /**
  * Cleaning up removed files (docs/design/removed-files.md; decision 0151). A file's row is deleted once the daily check
@@ -18,6 +19,14 @@ import type pg from "pg";
 export const REMOVED_KEEP_DAYS = 30;
 /** The daily checks in a row that takes: the first and the last of 31, a day apart each, are 30 whole days apart. */
 export const CHECKS_TO_DELETE = REMOVED_KEEP_DAYS + 1;
+/**
+ * How many days a file is kept whose page was deleted for good and that nothing else has shown since (decision 0159):
+ * time for a copy cut and not pasted yet, or pasted on a device that is offline, to turn up.
+ */
+export const ALONE_KEEP_DAYS = 7;
+const CHECKS_ALONE = ALONE_KEEP_DAYS + 1;
+/** SQL: how many checks in a row a file `a` has to be found unused on. */
+const ENOUGH = `(CASE WHEN a.after_page = 'alone' THEN ${CHECKS_ALONE} ELSE ${CHECKS_TO_DELETE} END)`;
 const HOUR_MS = 60 * 60 * 1000;
 /** A workspace's files are counted once a day at most. */
 export const COUNT_EVERY_MS = 24 * HOUR_MS;
@@ -45,12 +54,12 @@ export function idFinder(ids: Iterable<string>): (bytes: Uint8Array, into: Set<s
 
 /** SQL: a page's stored copy and what is waiting to be merged into it, in one statement: the page service merges updates
  * into the copy and deletes them in one transaction, and between two statements that would show neither. */
-const PAGE = `SELECT b.snapshot, b.compacted_at::text, b.unkept_authors IS NOT NULL AS unkept,
+export const PAGE = `SELECT b.snapshot, b.compacted_at::text, b.unkept_authors IS NOT NULL AS unkept,
          ARRAY(SELECT u.update FROM page_bodies.page_update u WHERE u.page_id = b.page_id ORDER BY u.seq) AS updates,
          ARRAY(SELECT u.seq::text FROM page_bodies.page_update u WHERE u.page_id = b.page_id ORDER BY u.seq) AS seqs
     FROM page_bodies.page_body b WHERE b.page_id = $1`;
-type PageRow = { snapshot: Buffer; compacted_at: string; unkept: boolean; updates: Buffer[]; seqs: string[] };
-const PAGES = "SELECT b.page_id AS id FROM page_bodies.page_body b JOIN app.page p ON p.id = b.page_id WHERE p.workspace_id = $1 ORDER BY b.page_id";
+export type PageRow = { snapshot: Buffer; compacted_at: string; unkept: boolean; updates: Buffer[]; seqs: string[] };
+export const PAGES = "SELECT b.page_id AS id FROM page_bodies.page_body b JOIN app.page p ON p.id = b.page_id WHERE p.workspace_id = $1 ORDER BY b.page_id";
 
 /** A page as stored: its copy, the updates not yet merged into it, and whether history is still owed that copy. */
 export type StoredPage = { snapshot: Uint8Array; updates: readonly Uint8Array[]; unkept: boolean };
@@ -148,7 +157,7 @@ export async function cleanRemovedFiles(options: CleanOptions): Promise<Cleaned>
         }
         total.deleted += gone.deleted;
         total.bytes += gone.bytes;
-        if (gone.deleted > 0) log(`deleted ${gone.deleted} removed files, ${gone.bytes} bytes, in workspace ${id}: no page has shown them for ${REMOVED_KEEP_DAYS} days, and no version shows them`);
+        if (gone.deleted > 0) log(`deleted ${gone.deleted} removed files, ${gone.bytes} bytes, in workspace ${id}: no page has shown them for ${REMOVED_KEEP_DAYS} days, or for ${ALONE_KEEP_DAYS} once their page was deleted, and no version shows them`);
         if (stop) break;
       }
     } finally {
@@ -174,10 +183,10 @@ async function checkWorkspace({ pool, now = () => new Date(), stopped = () => fa
     if (stopped()) throw new Stopped();
   };
   // Only the files here before the reading are counted: one uploaded during it may be on a page already read.
-  const files = (await pool.query<{ id: string }>("SELECT id FROM app.attachment WHERE workspace_id = $1", [workspaceId])).rows.map((r) => r.id);
+  const reading = await startReading(pool, workspaceId);
+  const { files, named } = reading;
   const find = idFinder(files);
   const seen: Seen = { pages: new Map(), updates: [], versions: new Map() };
-  const named = new Set<string>();
 
   // 1. Every page, Private ones and the trash included.
   const pages = await pool.query<{ id: string }>(PAGES, [workspaceId]);
@@ -188,10 +197,13 @@ async function checkWorkspace({ pool, now = () => new Date(), stopped = () => fa
     if (page === undefined) continue; // Deleted since it was listed.
     seen.pages.set(id, page.compacted_at);
     for (const seq of page.seqs) seen.updates.push(seq);
-    for (const file of filesNamed(page, find)) named.add(file);
+    readInto(reading, id, page, find);
   }
   await between("read");
   goOn();
+
+  // Where each file is, for the readers of a file whose own page is in the trash or gone.
+  await writeShown(pool, workspaceId, reading);
 
   // 2. The count, with when it was made.
   const counts = await countDay(pool, workspaceId, files, [...named], now());
@@ -202,10 +214,10 @@ async function checkWorkspace({ pool, now = () => new Date(), stopped = () => fa
   // 3. Files due, but for those a version already known still shows.
   const { rows: due } = await pool.query<{ id: string }>(
     `SELECT a.id FROM app.attachment a
-      WHERE a.workspace_id = $1 AND a.unused_days >= $2 AND NOT a.id = ANY($3)
+      WHERE a.workspace_id = $1 AND a.unused_days >= ${ENOUGH} AND NOT a.id = ANY($2)
         AND NOT EXISTS (SELECT 1 FROM page_bodies.page_history h WHERE h.id = a.kept_by_version AND h.taken_at = a.kept_by_taken)
       ORDER BY a.id`,
-    [workspaceId, CHECKS_TO_DELETE, [...named]],
+    [workspaceId, [...named]],
   );
   const left = new Set(due.map((r) => r.id));
   if (left.size === 0) return false;
@@ -222,7 +234,7 @@ async function checkWorkspace({ pool, now = () => new Date(), stopped = () => fa
     const shown = new Set<string>();
     idFinder(left)(rows[0].snapshot, shown);
     if (shown.size === 0) continue;
-    await pool.query("UPDATE app.attachment SET kept_by_version = $2, kept_by_taken = $3::timestamptz WHERE id IN (SELECT id FROM app.attachment WHERE id = ANY($1) ORDER BY id FOR UPDATE SKIP LOCKED)", [[...shown], v.id, rows[0].taken_at]);
+    await pool.query("UPDATE app.attachment SET kept_by_version = $2, kept_by_taken = $3::timestamptz, after_page = CASE WHEN after_page = 'alone' THEN 'shown' ELSE after_page END WHERE id IN (SELECT id FROM app.attachment WHERE id = ANY($1) ORDER BY id FOR UPDATE SKIP LOCKED)", [[...shown], v.id, rows[0].taken_at]);
     for (const id of shown) left.delete(id);
   }
   await between("versions");
@@ -290,8 +302,8 @@ async function deleteUnlessChanged(pool: pg.Pool, workspaceId: string, due: read
     );
     const found = new Set(back.map((r) => r.id));
     const gone = await db.query<{ size: string }>(
-      `DELETE FROM app.attachment WHERE id IN (SELECT id FROM app.attachment WHERE id = ANY($1) AND unused_days >= $2 ORDER BY id FOR UPDATE SKIP LOCKED) RETURNING size`,
-      [due.filter((id) => !found.has(id)), CHECKS_TO_DELETE],
+      `DELETE FROM app.attachment WHERE id IN (SELECT a.id FROM app.attachment a WHERE a.id = ANY($1) AND a.unused_days >= ${ENOUGH} ORDER BY a.id FOR UPDATE SKIP LOCKED) RETURNING size`,
+      [due.filter((id) => !found.has(id))],
     );
     return { deleted: gone.rows.length, bytes: gone.rows.reduce((n, r) => n + Number(r.size), 0) };
   });
@@ -313,37 +325,41 @@ export async function checkStatus(pool: pg.Pool, now = new Date()): Promise<Chec
 }
 
 /** The files waiting in each workspace, for `admin unused-files`: totals, so nobody's Private page is given away. */
-export type Waiting = { workspaceId: string; files: number; bytes: number; checkedAt: Date; keptByHistory: number; mostDays: number };
+export type Waiting = { workspaceId: string; files: number; bytes: number; checkedAt: Date; keptByHistory: number; /** The checks the next to go has left. */ checksLeft: number };
 export async function filesWaiting(pool: pg.Pool): Promise<Waiting[]> {
-  const { rows } = await pool.query<{ id: string; files: number; bytes: string; checked_at: Date; kept: number; most: number | null }>(
+  const { rows } = await pool.query<{ id: string; files: number; bytes: string; checked_at: Date; kept: number; left: number | null }>(
     `SELECT a.workspace_id AS id, count(*)::int AS files, app.workspace_removed_bytes(a.workspace_id)::text AS bytes, c.checked_at,
-            count(v.id)::int AS kept, max(a.unused_days) FILTER (WHERE v.id IS NULL)::int AS most
+            count(v.id)::int AS kept, min(${ENOUGH} - a.unused_days) FILTER (WHERE v.id IS NULL)::int AS left
        FROM app.attachment a JOIN app.file_check c USING (workspace_id) JOIN app.workspace w ON w.id = a.workspace_id
        LEFT JOIN page_bodies.page_history v ON v.id = a.kept_by_version AND v.taken_at = a.kept_by_taken
       WHERE a.unused_days > 0 AND w.deleted_at IS NULL GROUP BY a.workspace_id, c.checked_at ORDER BY a.workspace_id`,
   );
-  return rows.map((r) => ({ workspaceId: r.id, files: r.files, bytes: Number(r.bytes), checkedAt: r.checked_at, keptByHistory: r.kept, mostDays: r.most ?? 0 }));
+  return rows.map((r) => ({ workspaceId: r.id, files: r.files, bytes: Number(r.bytes), checkedAt: r.checked_at, keptByHistory: r.kept, checksLeft: r.left ?? CHECKS_TO_DELETE }));
 }
 
-/** The first day a file found unused on `days` checks can go, if every check until then finds it so. */
-export const canGoFrom = (days: number, checkedAt: Date): Date => new Date(checkedAt.getTime() + Math.max(1, CHECKS_TO_DELETE - days) * COUNT_EVERY_MS);
+/** The first day a file can go that has so many checks left, if every one until then finds it unused. */
+export const canGoFrom = (checksLeft: number, checkedAt: Date): Date => new Date(checkedAt.getTime() + Math.max(1, checksLeft) * COUNT_EVERY_MS);
 
 /** One workspace's waiting files, those nearest to going first. */
-export type WaitingFile = { id: string; size: number; days: number; keptByHistory: boolean; checkedAt: Date };
+export type WaitingFile = { id: string; size: number; days: number; checksLeft: number; /** Its page was deleted, and nothing has shown it since: it doesn't count toward storage. */ alone: boolean; keptByHistory: boolean; checkedAt: Date };
 export async function filesWaitingIn(pool: pg.Pool, workspaceId: string): Promise<WaitingFile[]> {
-  const { rows } = await pool.query<{ id: string; size: string; days: number; kept: boolean; checked_at: Date }>(
-    `SELECT a.id, a.size::text, a.unused_days AS days, v.id IS NOT NULL AS kept, c.checked_at
+  const { rows } = await pool.query<{ id: string; size: string; days: number; left: number; alone: boolean; kept: boolean; checked_at: Date }>(
+    `SELECT a.id, a.size::text, a.unused_days AS days, ${ENOUGH} - a.unused_days AS left, a.after_page IS NOT DISTINCT FROM 'alone' AS alone, v.id IS NOT NULL AS kept, c.checked_at
        FROM app.attachment a JOIN app.file_check c USING (workspace_id) LEFT JOIN page_bodies.page_history v ON v.id = a.kept_by_version AND v.taken_at = a.kept_by_taken
-      WHERE a.workspace_id = $1 AND a.unused_days > 0 ORDER BY a.unused_days DESC, a.id`,
+      WHERE a.workspace_id = $1 AND a.unused_days > 0 ORDER BY ${ENOUGH} - a.unused_days, a.id`,
     [workspaceId],
   );
-  return rows.map((r) => ({ id: r.id, size: Number(r.size), days: r.days, keptByHistory: r.kept, checkedAt: r.checked_at }));
+  return rows.map((r) => ({ id: r.id, size: Number(r.size), days: r.days, checksLeft: r.left, alone: r.alone, keptByHistory: r.kept, checkedAt: r.checked_at }));
 }
 
-/** Starts every count again, after a backup is restored: devices then have the whole time to send what they hold. */
+/**
+ * Starts every count again, after a backup is restored: devices then have the whole time to send what they hold, for a
+ * file whose page was deleted too.
+ */
 export async function resetCounts(pool: pg.Pool): Promise<number> {
   return inTransaction(pool, async (db) => {
     const { rowCount } = await db.query("UPDATE app.attachment SET unused_days = 0 WHERE unused_days > 0");
+    await db.query("UPDATE app.attachment SET after_page = 'shown' WHERE page_id IS NULL AND after_page IS DISTINCT FROM 'shown'");
     await db.query("DELETE FROM app.file_check");
     return rowCount ?? 0;
   });

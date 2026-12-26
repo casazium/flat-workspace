@@ -104,6 +104,10 @@ export async function loadLinkAccess(pool: pg.Pool, linkId: string, pageId: stri
   return { level: linkAccess(viewOf(world), link, pageId), root: row.page_id, maker: row.created_by };
 }
 
+/** The page a read-only link is to; null when there's no such link. What the link may open is loadLinkAccess's to say. */
+export async function linkedPage(pool: Queryable, linkId: string): Promise<string | null> {
+  return (await pool.query<{ page_id: string }>("SELECT page_id FROM app.page_link WHERE id = $1", [linkId])).rows[0]?.page_id ?? null;
+}
 
 /**
  * `bodyAccess` for every page of a workspace at once, as SQL (M1b PR 2; docs/design/m1b-workspace.md, "Search: the

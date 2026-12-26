@@ -8,6 +8,7 @@ import { join } from "node:path";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { DiskFiles } from "../attachments/files.ts";
+import { lookForFiles } from "../attachments/shown.ts";
 import { createInvite } from "../invites.ts";
 import { mirrorId } from "../upload/databases.ts";
 import { buildArchive } from "./archive.ts";
@@ -393,5 +394,59 @@ describe("edge cases", () => {
     // A migration that adds a table or a column changes this, so what an export holds is decided each time.
     expect({ unread, tables: [...all.keys()].filter((t) => !Object.hasOwn(SNAPSHOT_TABLES, t)) }).toMatchSnapshot();
     expect(READABLE_PAGES_SQL).toContain("guest_page");
+  });
+});
+
+/** Pictures copied from a page that is in the trash or gone (decision 0159). */
+const picture = (id: string) => docOf(paragraph("t", "words"), { type: "image", attrs: { id: "i", attachmentId: id, url: null, alt: "x" } });
+async function copied(owner?: string) {
+  const ws = await TestWorkspace.create(pool, root);
+  const ann = await ws.person("Ann", "owner");
+  const ben = await ws.person("Ben", "member");
+  const from = await ws.page("From");
+  const id = await ws.file(from, "copied.png", `KEEP picture ${++n}`);
+  const to = await ws.page("To", { doc: picture(id), ...(owner === "ann" ? { owner: ann } : {}) });
+  return { ws, ann, ben, from, to, id, trash: () => pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [from]) };
+}
+
+describe("positive, files that outlive their page (decision 0159)", () => {
+  it("holds a picture copied out of a page that is in the trash, or deleted, once, with the page that shows it", async () => {
+    const { ws, ann, from, to, id, trash } = await copied();
+    const second = await ws.page("Too", { doc: picture(id) });
+    await trash();
+    await lookForFiles(pool, ws.id);
+    const { index, all } = await archive(ws, ann, "workspace");
+    expect(index.attachments.map((f) => ({ id: f.id, on: f.pageId }))).toEqual([{ id, on: [to, second].sort()[0] }]);
+    expect(all).toContain("KEEP picture");
+    await pool.query("DELETE FROM app.page WHERE id = $1", [from]);
+    expect((await archive(ws, ann, "workspace")).index.attachments.map((f) => f.id)).toEqual([id]);
+  });
+});
+
+describe("negative, files that outlive their page (decision 0159)", () => {
+  it("leaves out one shown only on someone else's Private page, and one whose own page is another's and is there", async () => {
+    const mine = await copied("ann");
+    await mine.trash();
+    await lookForFiles(pool, mine.ws.id);
+    expect((await archive(mine.ws, mine.ben, "private")).index.attachments).toEqual([]);
+    expect((await archive(mine.ws, mine.ann, "private")).index.attachments.map((f) => f.id)).toEqual([mine.id]);
+    const theirs = await copied();
+    await pool.query("UPDATE app.page SET scope = 'private', owner_id = $2 WHERE id = $1", [theirs.from, theirs.ben]);
+    await lookForFiles(pool, theirs.ws.id);
+    expect((await archive(theirs.ws, theirs.ann, "workspace")).index.attachments).toEqual([]);
+  });
+});
+
+describe("edge cases, files that outlive their page (decision 0159)", () => {
+  it("leaves out one that only a page in the trash shows, and one found to hold malware", async () => {
+    const { ws, ann, to, id, trash } = await copied();
+    await trash();
+    await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [to]);
+    await lookForFiles(pool, ws.id);
+    expect((await archive(ws, ann, "workspace")).index.attachments).toEqual([]);
+    await pool.query("UPDATE app.page SET trashed_at = NULL WHERE id = $1", [to]);
+    await pool.query("INSERT INTO app.file_scan (workspace_id, content_hash, verdict, signature, scanned_at) SELECT workspace_id, content_hash, 'infected', 'Test.Sig', now() FROM app.attachment WHERE id = $1", [id]);
+    const { index } = await archive(ws, ann, "workspace");
+    expect([index.attachments, index.filesLeftOut]).toEqual([[], ["copied.png: found to hold malware"]]);
   });
 });

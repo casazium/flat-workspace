@@ -19,6 +19,8 @@ Done when:
 - **Pages are also deleted for good without the trash:** a removed member's Private pages after a time, and a deleted account's at once.
 - **A picture copied to another page still belongs to the first** ([0060](../decisions/0060-attachments.md)). The copy holds the same file id, and the file's one row names one page.
 
+  *Corrected while building part 1:* only an import makes such copies today, when several of its pages use one picture. The editor drops a picture that is cut or copied and pasted, on any page. That fault is separate ([0159](../decisions/0159-files-outlive-their-page.md)).
+
 ### The copied picture breaks sooner than we thought
 
 Reading a file asks who may open *its own* page, and nobody may open a page in the trash. So a picture copied from page A to page B stops loading on B **as soon as A goes to the trash**, not only when A is deleted for good. Restoring A mends it; deleting A would make it permanent. A reviewer saw this happen in a test.
@@ -49,7 +51,7 @@ It needs no new button to happen, so it's the first thing to fix.
 - The table is written in a short transaction after the reading, under the workspace's access lock and only for pages that still exist. A reviewer made a deletion and a look deadlock without that.
 - `REMOVED_FILES=off` and `BACKUP_MODE=restore-only` stop deletions only. Looks always run.
 
-**Files only page history shows** aren't put in the table. History is for people who can edit a page, and the table would let its viewers in. For those, the version that keeps the file says which page's editors may open it.
+**Files only page history shows** aren't put in the table. History is for people who can edit a page, and the table would let its viewers in. For those, the app says which version it's showing, and the server checks that it shows the file and that the reader may edit its page.
 
 ### When a file of a deleted page goes
 
