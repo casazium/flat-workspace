@@ -32,6 +32,7 @@ describe("positive", () => {
     ["$\\text{if } x*y*z$", 1],
     ["$2x*3y*z$", 1],
     ["$$a*b*c$$ in a line", 1],
+    ["a $$a*b $x c*d$$ with a dollar in it", 1],
   ])("keeps every character of %s, and says it isn't drawn", async (source, count) => {
     const got = await read(source);
     expect(got.text).toBe(source);
@@ -72,6 +73,10 @@ describe("negative", () => {
     ["$a *b*\n*c* d$", "$a <italic:b>\n<italic:c> d$"],
     ["The $$ *place* and the $$ one", "The $$ <italic:place> and the $$ one"],
     ["$alone *x* y", "$alone <italic:x> y"],
+    ["$x *a* $ y", "$x <italic:a> $ y"],
+    ["$a*b*c$d and $a*b*$5", "$a<italic:b>c$d and $a<italic:b>$5"],
+    ['<span title="$a">b *c* d$</span>', '<span title="$a">b <italic:c> d$</span>'],
+    ["[x](https://e.com/$a$) *b* c$", "<link:x> <italic:b> c$"],
     ["$$$a*b*c$$$", "$$$a<italic:b>c$$$"],
   ])("leaves money, names and stray signs alone: %s", async (source, text) => {
     expect(await read(source)).toMatchObject({ text, math: 0 });
@@ -107,8 +112,9 @@ describe("edge cases", () => {
 
   it("never lets a covering character through, even from a page past the depth limit or full of them", async () => {
     const covers = "\ue000\ue5a5\uf123\uf8d0";
-    const deep = `${"> ".repeat(60)}$a*b*c$`;
-    expect(/[\ue000\ue5a5\uf123\uf8d0]/.test(JSON.stringify(readMarkdown(deep, "p.md").blocks))).toBe(false);
+    const deep = JSON.stringify(readMarkdown(`${"> ".repeat(150)}$a*b*c$`, "p.md").blocks);
+    expect(deep).toContain("$a*b*c$");
+    expect(deep).not.toMatch(/[\ue000\ue5a5\uf123\uf8d0]/);
     expect((await read(`\ue000 $a*b*c$`)).text).toBe("\ue000 $a*b*c$");
     // With none left to use, the page is read as it was before.
     expect(await read(`${covers} $a*b*c$`)).toMatchObject({ text: `${covers} $a<italic:b>c$`, math: 0 });
