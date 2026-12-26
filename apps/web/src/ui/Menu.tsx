@@ -85,11 +85,17 @@ export function swallowSecondClick(): void {
  * that scrolls or slides, such as a phone's page list, can't cut it off. Choosing gives the keyboard back to the button
  * before anything happens: a dialog opened from here then gives it back to the button too.
  */
-export function Menu({ items, label, className, align = "start", buttonRef, children }: MenuProps) {
+export function Menu({ items: given, label, className, align = "start", buttonRef, children }: MenuProps) {
   // Which item takes the keyboard as it opens; "none" when it was opened with a pointer, so nothing looks chosen.
   const [open, setOpen] = useState<"first" | "last" | "none" | null>(null);
   const button = useRef<HTMLButtonElement | null>(null);
   const list = useRef<HTMLDivElement>(null);
+  // What it opened with. One that arrives later waits for the next time, or it would push the others from under a pointer.
+  const openedWith = useRef<ReadonlySet<string> | null>(null);
+  if (open === null || given.length === 0) openedWith.current = null;
+  else openedWith.current ??= new Set(given.map((item) => item.label));
+  const had = openedWith.current;
+  const items = had !== null && given.length > had.size ? given.filter((item) => had.has(item.label)) : given;
   const id = useId();
   const shown = open !== null && items.length > 0;
   const setButton = useCallback(

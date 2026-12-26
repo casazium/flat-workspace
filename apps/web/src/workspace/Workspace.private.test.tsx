@@ -89,7 +89,7 @@ describe("positive", () => {
     pickNow("Lab");
     // Nothing of Studio shows while Lab's rows are read.
     expect(workspaceLinks()).toEqual([]);
-    expect(privateLinks()).toEqual([]);
+    expect(screen.queryByRole("region", { name: "Private" })).toBeNull();
     await waitFor(() => expect(workspaceLinks()).toEqual(["Lab notes"]));
     expect(privateLinks()).toEqual(["Lab draft"]);
     expect(workspaceInUse()).toBe("Lab");

@@ -232,6 +232,38 @@ describe("negative", () => {
     }
   });
 
+  it("moves nothing under a pointer for an item that arrives while it's open: that one is there next time", () => {
+    const { chosen, list, show } = setup();
+    show(list.slice(1));
+    fireEvent.click(button());
+    const second = items()[1]!;
+    show(list);
+    expect(items().map((i) => i.textContent)).toEqual(["Move", "Trash"]);
+    fireEvent.click(second);
+    expect(chosen).toEqual(["Trash"]);
+    fireEvent.click(button());
+    expect(items().map((i) => i.textContent)).toEqual(["History", "Move", "Trash"]);
+  });
+
+  it("follows an item that is renamed while it's open, and one that goes and comes back", () => {
+    const { list, show } = setup();
+    fireEvent.click(button());
+    show([{ ...list[0]!, label: "Close history" }, ...list.slice(1)]);
+    expect(items().map((i) => i.textContent)).toEqual(["Close history", "Move", "Trash"]);
+    show(list.slice(1));
+    show(list);
+    expect(items().map((i) => i.textContent)).toEqual(["History", "Move", "Trash"]);
+  });
+
+  it("shows what comes when it was opened with nothing to show", () => {
+    const { list, show } = setup();
+    show([]);
+    fireEvent.click(button());
+    expect(screen.queryByRole("menu")).toBeNull();
+    show(list);
+    expect(items()).toHaveLength(3);
+  });
+
   it("goes, choosing nothing, when its button is put out of reach", () => {
     const view = (inert: boolean) => (
       <div inert={inert}>

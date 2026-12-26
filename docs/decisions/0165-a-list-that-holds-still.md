@@ -1,0 +1,26 @@
+# 0165: The page list holds still while it's pressed
+
+- Status: accepted
+- Date: 2026-12-26
+- Evidence: `apps/web/src/ui/still.ts`, `apps/web/src/ui/Menu.tsx`, `apps/web/src/workspace/Workspace.tsx`, their tests, and `apps/web/e2e/steady.spec.ts`
+- Changes: [0128](0128-one-sidebar-one-settings.md), what an open menu shows
+
+## Context
+
+A click on **New** just after a workspace opened was sometimes lost. The list was drawn before the app knew whether there is a Chat row, which the server says a moment later, and which favorites there are. Both stand over "New" and the pages, so these moved down as people pressed them: the press landed on the button, its release beside it, and the browser made no click for either. Browser tests failed at random this way, about once in 100 openings on a busy machine.
+
+A menu had the same fault. On a page just made, "History" joins the Page actions menu once the server knows the page, and pushes the other items down: a press meant for "Move to trash" could land on "Move".
+
+## Decision
+
+1. **As a workspace opens**, what stands under the Inbox is drawn once its rows are read and the server has said whether there is a Chat row. It waits 500 ms at most, so a slow server doesn't hold up the pages. Offline, the question fails at once and nothing waits.
+2. **Afterwards**, favorites, the Chat row and the pages stay as they are while the list is pressed, until the click has been answered (`apps/web/src/ui/still.ts`).
+3. **An open menu** keeps the items it opened with. One that arrives waits for the next time. One that goes, goes at once, as it can no longer be done.
+
+Not chosen: opening a menu as it's pressed, which would mend "New" and leave the rest of the list; a Chat row kept empty until the server answers, which moves everything for those without AI; and longer waits in the tests, which would hide it.
+
+## Consequences
+
+- The pages can appear up to half a second later than before when the server is slow. Normally the two answers come together.
+- An answer that takes longer than that still moves the list, but never during a press.
+- On a device that has never synced the workspace, favorites arrive with the first sync and move the list then, again not during a press.
