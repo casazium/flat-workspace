@@ -169,9 +169,13 @@ export function pageIdOf(path: string): string | null {
  * Deletes this user's page copies whose page is no longer anywhere in their synced rows (M2 PR 10a). Only after a full
  * sync: before one, an empty database would mean deleting everything.
  */
-export async function reconcile(rows: Rows, local: LocalServices | undefined, userId: string): Promise<string[]> {
+export async function reconcile(rows: Rows, local: LocalServices | undefined, userId: string, titles: ReadonlyMap<string, string> = new Map()): Promise<string[]> {
   if (local === undefined || !rows.synced()) return [];
-  return purgeCopies(local, ofUserNotIn(userId, await rows.pageIds()));
+  const gone = ofUserNotIn(userId, await rows.pageIds());
+  // Words the server never had go with the copy: the person is told, before they do (decision 0164).
+  const lost = new Set(unsentOf(local, userId).filter(gone).flatMap((name) => pageOfName(name) ?? []));
+  if (lost.size > 0) await rows.recordLost([...lost].map((pageId) => ({ pageId, title: titles.get(pageId) ?? null })));
+  return purgeCopies(local, gone);
 }
 
 /** The ids of this user's pages with text on this device that the server hasn't saved. */
@@ -289,6 +293,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   // The pages a guest may comment on (M5 PR 1); members comment on every page they see.
   const [commentable, setCommentable] = useState<ReadonlySet<string>>(new Set());
   const [unsaved, setUnsaved] = useState<Unsaved[]>([]);
+  const waitingTitles = useRef(new Map<string, string>());
   // Signing out would delete this many changes that haven't reached the server; null when not asked.
   const [unsent, setUnsent] = useState<Unsent | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -557,8 +562,16 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     let live = true;
     let started = 0;
     let shown = 0;
+    // What the pages with words waiting are called, for when one is gone: read while the device still has its row.
+    const learnTitles = async () => {
+      const waiting = unsentPagesOf(local, userId);
+      if (waiting.length === 0) return;
+      for (const [id, title] of await rows.titles(waiting)) waitingTitles.current.set(id, title);
+    };
+    const settle = () => void reconcile(rows, local, userId, waitingTitles.current).catch(() => {});
     const read = async () => {
       const order = ++started;
+      await learnTitles();
       // Asked before the rows are read. A first sync that ends while they are being read would otherwise make rows from
       // before it look like the whole answer, and a workspace that hadn't arrived yet look like one they were removed from.
       const done = rows.synced();
@@ -621,9 +634,9 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
     const offChange = rows.onChange(reread);
     const offSynced = rows.onSynced(() => {
       reread();
-      void reconcile(rows, local, userId).catch(() => {});
+      settle();
     });
-    void reconcile(rows, local, userId).catch(() => {});
+    settle();
     return () => {
       live = false;
       offChange();
@@ -914,6 +927,13 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
   const earlyTexts = useRef(new Map<string, string>());
   // The pages put back since the app opened, with when each had gone: the trash leaves out what comes back with them.
   const [restored, setRestored] = useState<ReadonlyMap<string, string | null>>(new Map());
+  // Those deleted for good since: gone from the trash at once, before the device's rows are.
+  const [deleted, setDeleted] = useState<ReadonlySet<string>>(new Set());
+  const forgetDeleted = (ids: readonly string[]) => {
+    setDeleted((all) => new Set([...all, ...ids]));
+    // It may be the page the notice offers back, or hold it.
+    setTrashed(null);
+  };
   const bringBack = async (id: string) => {
     const page = trash?.find((p) => p.id === id);
     if (page !== undefined) setRestored((all) => new Map(all).set(id, page.trashedAt));
@@ -1692,9 +1712,18 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         ) : showingTrash ? (
           <TrashScreen
             key={load.me.workspace.id}
-            lines={trash === null ? null : trashLines(trash, [...pages, ...privatePages], restoring, restored)}
+            lines={trash === null ? null : trashLines(trash, [...pages, ...privatePages], restoring, restored, deleted)}
             canRestore={(page) => canEdit(page.id)}
             restore={restore}
+            canDelete={(page) => page.private || load.role === "owner" || load.role === "admin"}
+            deleting={{
+              unsent: async () => (rows === null ? 0 : rows.unsent()),
+              onChange: (listener) => rows?.onChange(listener) ?? (() => {}),
+              look: api.lookAtTrashed,
+              lookAll: api.lookAtTrash,
+              remove: api.deleteForGood,
+            }}
+            onDeleted={forgetDeleted}
             hrefOf={pagePath}
             openPage={(id) => navigate(pagePath(id))}
           />
@@ -1842,7 +1871,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
         ) : waiting ? (
           <p className="empty">Opening…</p>
         ) : open === undefined ? (
-          <p className="empty">This page isn't in the workspace. It may be in the trash.</p>
+          <p className="empty">This page isn't in the workspace. It may be in the trash, or deleted for good.</p>
         ) : (
           <PageView
             key={open.id}
@@ -1861,7 +1890,7 @@ export function Workspace({ api, connect, rows: rowService, path, hash = "", wan
             target={targetOf(hash)}
             openPage={(id) => navigate(pagePath(id))}
             onNoAccess={() => {
-              if (rows !== null) void reconcile(rows, local, load.me.user.id).catch(() => {});
+              if (rows !== null) void reconcile(rows, local, load.me.user.id, waitingTitles.current).catch(() => {});
             }}
             {...(local === undefined ? {} : { local: { name: localName(load.me.user.id, SCHEMA, open.id), open: local.open, mark: local.markUnsent, older: (name: string) => olderUnsent(local, load.me.user.id, name), unsent: (name: string) => local.unsentCopies().has(name) } })}
             {...(open.kind === "database" ? { body: databaseBody(open) } : {})}

@@ -23,7 +23,7 @@ type RawOp = { op: "PUT" | "PATCH" | "DELETE"; table: string; id: string; data?:
 let ops = 0;
 async function upload(actor: string, list: RawOp[]): Promise<Result[]> {
   const raw = list.map((o) => ({ op: o.op, table: o.table, id: o.id, ...(o.data === undefined ? {} : { data: o.data }), metadata: JSON.stringify({ opId: `op_${++ops}`, createdAt: NOW - 1000, ...o.meta }) }));
-  return (await applyUpload(pool, actor, parseUpload({ installId: "i1", ops: raw }), { now: NOW })).results;
+  return (await applyUpload(pool, actor, parseUpload({ installId: "i1", ops: raw }), { now: NOW, forGood: true })).results;
 }
 const prop = (p: string, type: string, extra: Record<string, unknown> = {}) => ({ id: p, name: `N ${p.slice(2, 12)}`, version: 0, deletedAt: null as string | null, type, ...extra });
 const newPage = (page: string, ws: string, scope = "workspace"): RawOp => ({ op: "PUT", table: "page", id: page, data: { workspace_id: ws, parent_id: null, sort_key: "a", title: page, kind: "database", scope } });
@@ -161,6 +161,31 @@ describe("edge cases", () => {
     expect(removed[0]!.status).toBe("applied");
     expect((await statusOf(ws))[p.sum]).toEqual({ ...ok(a), state: "deleted" });
     expect((await statusOf(ws))[p.latest]).toEqual({ ...ok(a), state: "deleted" });
+  });
+
+  it("follows a database deleted, or made Private, with the page it's in", async () => {
+    const { ws, owner, a, b, p } = await workspace();
+    const [folder, inner] = [id("pg"), id("pg")];
+    await upload(owner, [
+      { op: "PUT", table: "page", id: folder, data: { workspace_id: ws, parent_id: null, sort_key: "a", title: folder, scope: "workspace" } },
+      { op: "PUT", table: "page", id: inner, data: { workspace_id: ws, parent_id: folder, sort_key: "a", title: inner, scope: "workspace" } },
+      { op: "PATCH", table: "page", id: b, data: { parent_id: inner } },
+      { op: "PATCH", table: "page", id: folder, data: { trashed_at: "2026-12-10T00:00:00Z" } },
+    ]);
+    expect((await statusOf(ws))[p.sum]?.state).toBe("ok");
+    expect((await upload(owner, [{ op: "DELETE", table: "page", id: folder }]))[0]!.status).toBe("applied");
+    expect((await statusOf(ws))[p.sum]).toEqual({ ...ok(a), state: "deleted" });
+
+    const w = await workspace();
+    const home = id("pg");
+    await upload(w.owner, [
+      { op: "PUT", table: "page", id: home, data: { workspace_id: w.ws, parent_id: null, sort_key: "a", title: home, scope: "workspace" } },
+      { op: "PATCH", table: "page", id: w.a, data: { parent_id: home } },
+      { op: "PATCH", table: "page", id: w.b, data: { parent_id: home } },
+    ]);
+    expect(Object.keys(await statusOf(w.ws))).not.toEqual([]);
+    expect((await upload(w.owner, [{ op: "PATCH", table: "page", id: home, data: { scope: "private" } }]))[0]!.status).toBe("applied");
+    expect(await statusOf(w.ws)).toEqual({});
   });
 
   it("drops a property's status with the property, and computes nothing for a workspace with no databases", async () => {

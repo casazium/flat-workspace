@@ -1,0 +1,24 @@
+-- Deleting pages in the trash for good (docs/design/delete-for-good.md, part 2; decision 0164).
+
+-- Deleting a page looks for what names it. Without these, each page deleted read all of these tables: a table of 20,000
+-- rows took 34 seconds, holding its workspace's lock.
+CREATE INDEX relation_edge_from ON app.relation_edge (from_row);
+CREATE INDEX page_parent ON app.page (parent_id) WHERE parent_id IS NOT NULL;
+CREATE INDEX import_job_parent ON app.import_job (parent_id) WHERE parent_id IS NOT NULL;
+
+-- Who deleted which page for good, when, and how many pages went with it: kept 90 days, for a team that asks us. No
+-- title, which would keep what they wanted gone. No reference to the page, which is gone. Not in the powersync
+-- publication, and no screen shows it.
+CREATE TABLE app.page_deletion (
+  id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  workspace_id text NOT NULL REFERENCES app.workspace (id) ON DELETE CASCADE,
+  -- Null once the person's account is deleted.
+  user_id      text REFERENCES auth."user" (id) ON DELETE SET NULL,
+  page_id      text NOT NULL,
+  -- With everything inside it, itself included.
+  pages        integer NOT NULL CHECK (pages > 0),
+  at           timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX page_deletion_at ON app.page_deletion (at);
+CREATE INDEX page_deletion_workspace ON app.page_deletion (workspace_id);
+CREATE INDEX page_deletion_user ON app.page_deletion (user_id) WHERE user_id IS NOT NULL;

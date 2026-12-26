@@ -2,7 +2,7 @@ import type { PowerSyncDatabase } from "@powersync/node";
 import { FIRST_KEY } from "@workspace/schema/order";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { queueDb } from "./queue-testing.ts";
-import { dismissUnsaved, memberWrites, metadata, pageWrites, randomId, readQueue, recordUnsaved, shareId, shareWrites, WAITING_MAX, type Unsaved } from "./writes.ts";
+import { dismissUnsaved, memberWrites, metadata, pageWrites, randomId, readQueue, recordUnsaved, lostEntries, shareId, shareWrites, WAITING_MAX, type Unsaved } from "./writes.ts";
 
 /** Page writes on PowerSync's real queue (M2 PR 10b): what each write queues, with what metadata, and nothing else. */
 let q: Awaited<ReturnType<typeof queueDb>>;
@@ -260,6 +260,16 @@ describe("edge cases", () => {
     await recordUnsaved(execute, [refusal({ status: "rejected:forbidden" })]);
     await recordUnsaved(execute, [refusal({ status: "skipped:dependency" })]);
     await recordUnsaved(execute, []);
+    // The same page found gone twice is one entry, and one without a title says so by leaving it out.
+    const at = new Date("2026-12-26T10:00:00Z");
+    await recordUnsaved(execute, lostEntries([{ pageId: "p_x", title: "Plan" }, { pageId: "p_y", title: null }], at));
+    await recordUnsaved(execute, lostEntries([{ pageId: "p_x", title: "Plan" }], at));
+    const lost = (await queue().unsaved()).filter((u) => u.table === "page_body");
+    expect(lost.map((u) => [u.id, u.rowId, u.data, u.status, u.at])).toEqual([
+      ["lost:p_x", "p_x", { title: "Plan" }, "lost", "2026-12-26T10:00:00.000Z"],
+      ["lost:p_y", "p_y", {}, "lost", "2026-12-26T10:00:00.000Z"],
+    ]);
+    for (const u of lost) await dismissUnsaved(execute, u.id);
     expect((await queue().unsaved()).map((u) => u.status)).toEqual(["skipped:dependency"]);
     await dismissUnsaved(execute, "o_missing");
     expect(await queue().unsaved()).toHaveLength(1);

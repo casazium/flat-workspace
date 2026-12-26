@@ -56,6 +56,8 @@ import { registerChat, type ChatDeps } from "./ai/chat.ts";
 import { registerSearch, SearchError } from "./search/route.ts";
 import { TemplateRequestError } from "./templates/copy.ts";
 import { registerTemplates } from "./templates/route.ts";
+import { registerTrash } from "./trash/route.ts";
+import { TrashError } from "./trash/trash.ts";
 
 /**
  * The API (docs/design/m2-sync.md): accounts and invites, sync tokens for `apps/sync` and PowerSync, the upload
@@ -236,6 +238,7 @@ export function buildApp({
     if (error instanceof PreviewError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof TemplateRequestError) return reply.status(error.status).send({ error: error.message });
     if (error instanceof AiRefusal) return reply.status(error.status).send({ error: error.message, code: error.code });
+    if (error instanceof TrashError) return reply.status(error.status).send({ error: error.message, code: error.code });
     if (error instanceof TokenRefusal) return reply.status(error.status).send({ error: error.message });
     if (error instanceof ConsentRefusal) return reply.status(error.status).send({ error: error.message });
     if (error instanceof OutOfOrder) return reply.status(409).send({ error: error.message, received: error.received });
@@ -749,6 +752,8 @@ export function buildApp({
 
   /** Starting a page from a template (M1b PR 4; decision 0075). */
   registerTemplates(app, { pool, session, onRowsWritten, ...(templateLimiter === undefined ? {} : { limiter: templateLimiter }) });
+  /** Deleting pages in the trash for good (decision 0164). */
+  registerTrash(app, { pool, session, onRowsWritten });
   /** Search (M1b PR 2; decision 0073): words in the body, access checked in the statement that matches. */
   registerSearch(app, { pool, session, ...(searchLimiter === undefined ? {} : { limiter: searchLimiter }) });
   // Never our own site: a card linking to it is a card, not a request to ourselves.

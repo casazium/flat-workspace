@@ -513,8 +513,8 @@ export async function writeJob(deps: WriteDeps, job: Job): Promise<void> {
   // Attachments the batches couldn't store aren't counted as imported.
   const counts = { ...plan.counts, attachments: plan.counts.attachments - during.filter((l) => l.what === "attachment").length };
   const updated = done.rows[0]?.result?.updated ?? { pages: 0, rows: 0 };
-  // What it made is named as it is now: a page renamed here kept its name.
+  // What it made is named as it is now: a page renamed here kept its name, and one deleted for good isn't named.
   const names = new Map((await pool.query<{ id: string; title: string }>("SELECT id, title FROM app.page WHERE id = ANY($1)", [plan.top.map((t) => t.id)])).rows.map((r) => [r.id, r.title]));
-  const top = plan.top.map((t) => ({ ...t, title: names.get(t.id) ?? t.title }));
+  const top = plan.top.flatMap((t) => (names.has(t.id) ? [{ ...t, title: names.get(t.id)! }] : []));
   await transition(pool, job.id, ["writing"], "done", { result: { counts, left: [...plan.left, ...during], top, updated, unchanged: plan.changes.unchanged } });
 }

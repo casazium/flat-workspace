@@ -78,6 +78,7 @@ describe("positive", () => {
       "oauth_code",
       "oauth_grant_token",
       "page",
+      "page_deletion",
       "page_link",
       "page_link_token",
       "page_mention",

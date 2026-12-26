@@ -36,6 +36,7 @@ import { pruneHistory } from "@workspace/sync/history";
 import { endComps, planNotices } from "./plans/plans.ts";
 import { stripeApi } from "./stripe/api.ts";
 import { createBilling, pruneStripeEvents } from "./stripe/billing.ts";
+import { DELETION_DAYS, pruneDeletions } from "./trash/trash.ts";
 import { pruneLedger } from "./upload/apply.ts";
 import { pruneNotifications } from "./upload/notifications.ts";
 import { join } from "node:path";
@@ -268,6 +269,11 @@ const prune = () =>
     pruneAgentActions(pool).then(
       (n) => n > 0 && console.log(`server: deleted ${n} agent actions past ${AGENT_ACTION_DAYS} days`),
       (error: unknown) => console.error("server: deleting old agent actions failed", error),
+    ),
+    // Who deleted which page for good, after 90 days (decision 0164).
+    pruneDeletions(pool).then(
+      (n) => n > 0 && console.log(`server: forgot ${n} deletions of pages past ${DELETION_DAYS} days`),
+      (error: unknown) => console.error("server: forgetting old deletions failed", error),
     ),
     // Rate-limit counts older than an hour, and tokens that stopped working 90 days ago (decision 0083).
     pruneTokens(pool).then(

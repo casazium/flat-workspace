@@ -16,7 +16,9 @@ export type WorkspaceRow = { id: string; name: string; role: Role };
 /** `pickable: false` for M1's members, whose existing mentions resolve but whom a new mention can't name. */
 export type Person = { id: string; name: string; pickable?: false };
 /** A page in the trash: `private` when it was in the reader's Private section, where a restore puts it back. */
-export type TrashedPage = Page & { private: boolean; /** How many pages inside it went with it, and come back with it. */ inside: number };
+/** What is inside a page, by kind. */
+export type Inside = { pages: number; tables: number; rows: number };
+export type TrashedPage = Page & { private: boolean; /** Everything inside it, whenever it went to the trash. */ inside: Inside };
 
 /** The workspaces this user is in, by their own membership row, which arrives in their own bucket. */
 export const WORKSPACES_SQL = `SELECT w.id AS id, w.name AS name, m.role AS role
@@ -86,7 +88,7 @@ export const PRIVATE_SQL = `${GONE}
  *
  * A page anywhere under a trashed one is left out (decision 0131): the server refuses to bring it back first. The page
  * itself may not be marked, or may be marked while one between them isn't: the device marks only what was trashed on
- * it. `inside` counts those the server marked with it, at the same time, which are the ones it brings back with it.
+ * it. What is inside it is counted whole, by kind: all of it goes if the page is deleted for good (decision 0164).
  */
 export const TRASH_SQL = `WITH RECURSIVE guest_below(id) AS (
     SELECT p.page_id FROM guest_page g CROSS JOIN guest_page p ON p.workspace_id = ?1 AND p.parent_id = g.page_id WHERE g.workspace_id = ?1 AND g.trashed_at IS NOT NULL
@@ -105,18 +107,19 @@ export const TRASH_SQL = `WITH RECURSIVE guest_below(id) AS (
     SELECT ${GUEST_COLUMNS}, 0 AS private FROM guest_page WHERE workspace_id = ?1 AND trashed_at IS NOT NULL
       AND page_id NOT IN (SELECT id FROM page) AND page_id NOT IN (SELECT id FROM guest_below)
   ),
-  held(top, stamp, id, at) AS (
-    SELECT t.id, t.trashedAt, p.id, p.trashed_at FROM top t CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = t.id
-    UNION SELECT h.top, h.stamp, p.id, p.trashed_at FROM held h CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = h.id
+  guest_held(top, id, kind) AS (
+    SELECT t.id, p.page_id, p.kind FROM top t CROSS JOIN guest_page p ON p.workspace_id = ?1 AND p.parent_id = t.id
+    UNION SELECT h.top, p.page_id, p.kind FROM guest_held h CROSS JOIN guest_page p ON p.workspace_id = ?1 AND p.parent_id = h.id
   ),
-  guest_held(top, stamp, id, at) AS (
-    SELECT t.id, t.trashedAt, p.page_id, p.trashed_at FROM top t CROSS JOIN guest_page p ON p.workspace_id = ?1 AND p.parent_id = t.id
-    UNION SELECT h.top, h.stamp, p.page_id, p.trashed_at FROM guest_held h CROSS JOIN guest_page p ON p.workspace_id = ?1 AND p.parent_id = h.id
+  held(top, id, kind) AS (
+    SELECT t.id, p.id, p.kind FROM top t CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = t.id
+    UNION SELECT h.top, p.id, p.kind FROM guest_held h CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = h.id
+    UNION SELECT h.top, p.id, p.kind FROM held h CROSS JOIN page p ON p.workspace_id = ?1 AND p.parent_id = h.id
   ),
-  went(top, n) AS (
-    SELECT top, count(*) FROM (SELECT top, id FROM held WHERE at = stamp UNION SELECT top, id FROM guest_held WHERE at = stamp) GROUP BY top
+  inner(top, n, tables, rows) AS (
+    SELECT top, count(*), sum(kind IS 'database'), sum(kind IS 'row') FROM (SELECT top, id, kind FROM held UNION SELECT top, id, kind FROM guest_held) GROUP BY top
   )
-  SELECT top.*, ifnull(went.n, 0) AS inside FROM top LEFT JOIN went ON went.top = top.id
+  SELECT top.*, ifnull(i.n, 0) AS inside, ifnull(i.tables, 0) AS tables, ifnull(i.rows, 0) AS rows FROM top LEFT JOIN inner i ON i.top = top.id
   ORDER BY trashedAt DESC, sortKey, id`;
 
 /**
@@ -237,6 +240,10 @@ export const LINKS_ENABLED_SQL = `SELECT links_enabled AS enabled FROM workspace
 export type RowTitle = { id: string; title: string; icon: string | null; parentId: string };
 export const ROW_TITLES_SQL = `SELECT id, title, icon, parent_id AS parentId FROM page WHERE workspace_id = ?1 AND kind = 'row' AND trashed_at IS NULL`;
 
+/** Pages by their ids, a JSON list: a guest's are in a table of their own. */
+const TITLES_SQL = `SELECT id, title FROM page WHERE id IN (SELECT value FROM json_each(?1))
+  UNION SELECT page_id AS id, title FROM guest_page WHERE page_id IN (SELECT value FROM json_each(?1))`;
+
 /** Every page this device may hold anything of, in any workspace, trashed or not: what reconciliation keeps. */
 export const PAGE_IDS_SQL = `SELECT id FROM page UNION SELECT page_id AS id FROM guest_page`;
 
@@ -261,10 +268,10 @@ export function readRows(getAll: GetAll) {
     pages: (workspaceId: string) => pages(PAGES_SQL, workspaceId),
     privatePages: (workspaceId: string) => pages(PRIVATE_SQL, workspaceId),
     trash: async (workspaceId: string): Promise<TrashedPage[]> =>
-      (await getAll<Page & { private: number | boolean | null; inside: number }>(TRASH_SQL, [workspaceId])).map((p) => ({
+      (await getAll<Page & { private: number | boolean | null; inside: number; tables: number; rows: number }>(TRASH_SQL, [workspaceId])).map((p) => ({
         ...page(p),
         private: p.private === 1 || p.private === true,
-        inside: Number(p.inside),
+        inside: { pages: Number(p.inside) - Number(p.tables) - Number(p.rows), tables: Number(p.tables), rows: Number(p.rows) },
       })),
     people: async (workspaceId: string): Promise<Person[]> =>
       (await getAll<{ id: string; name: string | null; pickable: number | boolean }>(PEOPLE_SQL, [workspaceId]))
@@ -298,6 +305,9 @@ export function readRows(getAll: GetAll) {
       (await getAll<{ id: string; title: string | null; icon: string | null; parentId: string | null }>(ROW_TITLES_SQL, [workspaceId]))
         .filter((r): r is { id: string; title: string | null; icon: string | null; parentId: string } => typeof r.parentId === "string")
         .map((r) => ({ id: r.id, title: r.title ?? "", icon: r.icon ?? null, parentId: r.parentId })),
+    /** The titles of these pages and rows, of those the device has, trashed ones too. */
+    titles: async (ids: readonly string[]): Promise<Map<string, string>> =>
+      new Map((await getAll<{ id: string; title: string | null }>(TITLES_SQL, [JSON.stringify(ids)])).map((r) => [r.id, r.title ?? ""])),
     pageIds: async (): Promise<Set<string>> => new Set((await getAll<{ id: string }>(PAGE_IDS_SQL)).map((r) => r.id)),
   };
 }

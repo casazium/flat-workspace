@@ -175,10 +175,10 @@ describe("negative", () => {
   it("says a row the device doesn't hold, or one in a trashed database, isn't in the workspace", async () => {
     const { seeded, go } = setup("/p/r_none");
     const rows = await seeded;
-    expect(await screen.findByText("This page isn't in the workspace. It may be in the trash.")).toBeTruthy();
+    expect(await screen.findByText("This page isn't in the workspace. It may be in the trash, or deleted for good.")).toBeTruthy();
     rows.db.prepare("UPDATE page SET trashed_at = '2026-12-10T00:00:00Z' WHERE id = 'd_1'").run();
     go("/p/r_00001");
-    expect(await screen.findByText("This page isn't in the workspace. It may be in the trash.")).toBeTruthy();
+    expect(await screen.findByText("This page isn't in the workspace. It may be in the trash, or deleted for good.")).toBeTruthy();
   });
 
   it("says when it can't read the database or the row from the device", async () => {

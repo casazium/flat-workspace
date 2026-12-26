@@ -103,7 +103,7 @@ test.describe("negative", () => {
     await expect(sidebar(b.page).getByRole("link", { name: "Diary" })).toHaveCount(0);
     await expect(privateSection(b.page).getByRole("link")).toHaveCount(0);
     await visit(b.page, `/p/${encodeURIComponent(id)}`);
-    await expect(b.page.getByText("This page isn't in the workspace. It may be in the trash.")).toBeVisible();
+    await expect(b.page.getByText("This page isn't in the workspace. It may be in the trash, or deleted for good.")).toBeVisible();
     await expect(editor(b.page)).toHaveCount(0);
   });
 });
@@ -146,7 +146,7 @@ test.describe("negative, owners, admins and guests (M2 PR 14a)", () => {
     const { diaryId } = await miasDiary(browser, await inviteFrom(owner.page, "member"));
     for (const viewer of [owner.page, admin.page]) {
       await noDiary(viewer, diaryId);
-      await expect(viewer.getByText("This page isn't in the workspace. It may be in the trash.")).toBeVisible();
+      await expect(viewer.getByText("This page isn't in the workspace. It may be in the trash, or deleted for good.")).toBeVisible();
     }
     // The admin can see the members screen, and so everyone in the workspace, but not Mia's Private pages.
     await expect((await openSettings(admin.page)).getByRole("link", { name: "Members" })).toBeVisible();

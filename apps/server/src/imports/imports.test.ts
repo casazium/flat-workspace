@@ -464,6 +464,26 @@ describe("negative", () => {
     expect((await pagesOf(w.id)).some((p) => p.kind === "database")).toBe(false);
   });
 
+  it.each(["page", "database"] as const)("ends, and keeps what's left, when a %s it made is deleted for good while it writes", async (kind) => {
+    const w = await workspace(manual);
+    const { id } = await ready(w.member, EXPORT);
+    await w.member.call("POST", `/api/imports/${id}/start`, {});
+    let gone: Awaited<ReturnType<typeof pagesOf>>[number] | undefined;
+    const renew = async () => {
+      if (gone !== undefined) return;
+      const made = (await pagesOf(w.id)).find((p) => p.kind === kind);
+      if (made === undefined) return;
+      gone = made;
+      await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [made.id]);
+      const { mark } = json(await w.owner.call("POST", "/api/trash/look", { page: made.id }));
+      expect(json(await w.owner.call("POST", "/api/trash/delete", { page: made.id, mark }))["deleted"]).toBeGreaterThan(0);
+    };
+    await writeJob({ pool, raw, files, quotaBytes: QUOTA, renew }, (await loadJob(pool, id))!);
+    expect(gone).toBeDefined();
+    expect(await loadJob(pool, id)).toMatchObject({ state: "failed", problem: expect.stringMatching(/^You can no longer add pages where this import was going\. \d of 3 parts were written and are kept\.$/) });
+    expect((await pagesOf(w.id)).map((p) => p.title).sort()).toEqual(kind === "page" ? ["Welcome"] : ["Plan", "Team", "Welcome"]);
+  });
+
   it("doesn't let a server with an old view of the job write a batch again, or skip the next", async () => {
     const w = await workspace(manual);
     const { id } = await ready(w.member, EXPORT);

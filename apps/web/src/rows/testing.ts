@@ -31,7 +31,7 @@ const TRACKED = new Set([
 /** A change queued on the device: its row, and for a database write (M3 PR 3) its table and a cell edit's properties. */
 export type Queued = { op: "PUT" | "PATCH" | "DELETE"; id: string; keepLinks?: string[]; table?: string; props?: string[]; baseRev?: number; afterOpId?: string };
 import type { OnSignedOut, OpenRows, Rows, RowService } from "./store.ts";
-import { dismissUnsaved, linkWrites, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, workspaceWrites, type Unsaved, WAITING_MAX, type WriteTx } from "./writes.ts";
+import { dismissUnsaved, linkWrites, lostEntries, memberWrites, pageWrites, readQueue, recordUnsaved, shareId, shareWrites, workspaceWrites, type Unsaved, WAITING_MAX, type WriteTx } from "./writes.ts";
 
 /**
  * Synced rows for tests (M2 PR 10a): the app's real queries on node:sqlite, in tables shaped as PowerSync's views are
@@ -302,6 +302,10 @@ export function sqliteRows({ synced = true, userId = "u_1" }: { synced?: boolean
         if (live) queue.push({ op: "PATCH", id });
         emit();
       },
+    },
+    recordLost: async (lost) => {
+      await recordUnsaved(execute, lostEntries(lost));
+      emit();
     },
     dismiss: async (id) => {
       await dismissUnsaved(execute, id);

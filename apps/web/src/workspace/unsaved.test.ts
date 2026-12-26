@@ -17,6 +17,17 @@ describe("positive", () => {
     expect(describeUnsaved(u({ op: "DELETE" }), titleOf)).toBe("Deleting “Alpha”");
   });
 
+  it("says whose words went with a page that's gone, without claiming to know why it is", () => {
+    const lost = (data: Record<string, unknown>) => u({ table: "page_body", rowId: "p_gone", status: "lost", data });
+    expect([{ title: "Launch plan" }, { title: " " }, {}].map((d) => describeUnsaved(lost(d), titleOf))).toEqual([
+      "What you'd written offline in “Launch plan”",
+      "What you'd written offline in “Untitled”",
+      "What you'd written offline in a page",
+    ]);
+    expect(unsavedReason(lost({}))).toBe("The page was deleted, or you can no longer open it.");
+    expect(unsavedText(lost({ title: "x" }))).toBeNull();
+  });
+
   it("says what a change to the workspace itself was, and why it was refused", () => {
     const w = (over: Partial<Unsaved>) => u({ table: "workspace", rowId: "w_1", ...over });
     expect(["name", "links_enabled"].map((k) => describeUnsaved(w({ data: { [k]: k === "name" ? "Lab" : 0 } }), titleOf))).toEqual(["Renaming the workspace to “Lab”", "Turning links to the workspace's pages off"]);

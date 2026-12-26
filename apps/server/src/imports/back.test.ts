@@ -152,6 +152,12 @@ async function op(b: Browser, kind: "PUT" | "PATCH" | "DELETE", table: string, i
   expect(res.json(), res.body).toEqual({ results: [expect.objectContaining({ status: "applied" })] });
 }
 const trash = (b: Browser, id: string) => op(b, "PATCH", "page", id, { trashed_at: new Date().toISOString() });
+/** Deletes a page in the trash for good, as its screen does. */
+async function destroy(b: Browser, page: string): Promise<void> {
+  const look = await b.call("POST", "/api/trash/look", { page });
+  expect((await b.call("POST", "/api/trash/delete", { page, mark: (look.json() as { mark: string }).mark })).json()).toEqual({ deleted: expect.any(Number) });
+  expect((await pool.query("SELECT 1 FROM app.page WHERE id = $1", [page])).rowCount).toBe(0);
+}
 const restore = (b: Browser, id: string) => op(b, "PATCH", "page", id, { trashed_at: null });
 const property = async (databaseId: string, name: string) => (await pool.query<{ id: string; property: Data }>("SELECT id, property FROM app.database_property WHERE database_id = $1 AND property->>'name' = $2", [databaseId, name])).rows[0]!;
 const setCell = async (b: Browser, databaseId: string, row: string, column: string, value: unknown) => {
@@ -559,7 +565,7 @@ describe("edge cases", () => {
     for (const t of ["Welcome", "Ada"]) {
       const { id: gone } = await page(w.id, t);
       await trash(owner, gone);
-      await op(owner, "DELETE", "page", gone);
+      await destroy(owner, gone);
     }
     expect((await look(w.member, id)).stays.map((s) => [s.title, s.why])).toEqual([
       ["people", "table"],
