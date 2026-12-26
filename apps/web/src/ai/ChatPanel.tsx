@@ -61,6 +61,7 @@ const STEP: Record<string, string> = {
   get_page: "Read a page. Thinking",
   get_database: "Read a database. Thinking",
   get_rows: "Read rows. Thinking",
+  summarize_rows: "Worked out the figures. Thinking",
 };
 /** Between a card and the words that go with it, which can take as long as the card did. */
 const AFTER_CARD = "Finishing the answer";

@@ -44,8 +44,22 @@ export const READ_TOOLS: readonly ToolSpec[] = [
   },
   {
     name: "get_rows",
-    description: "Reads a database's rows with their stored values by property id, a hundred at a time. Formulas, rollups and relations are worked out on people's devices and aren't here.",
+    description:
+      "Reads a database's rows with their stored values by property id, up to a hundred at a time; `total` is how many there are. For a sum, an average, the lowest, the highest or a count use summarize_rows instead. Formulas, rollups and relations are worked out on people's devices and aren't here.",
     schema: object({ databaseId: id("The database."), cursor }, ["databaseId"]),
+  },
+  {
+    name: "summarize_rows",
+    description:
+      "Works out figures over every row of a database, however many: how many rows there are, and with `property` its sum, average, lowest and highest (numbers), earliest and latest (dates), how many are checked (checkboxes), or how many have a value (the others). With `groupBy`, the same for the rows of each value of another property, such as each status.",
+    schema: object(
+      {
+        databaseId: id("The database."),
+        property: id("The property to work out, by its name or id. Leave out to count rows only."),
+        groupBy: id("The property whose values to group the rows by, by its name or id. Leave out for the whole database."),
+      },
+      ["databaseId"],
+    ),
   },
 ];
 

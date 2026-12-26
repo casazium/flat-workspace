@@ -233,7 +233,7 @@ describe("positive", () => {
     expect(provider.info!.client_id).toMatch(/^cli_/);
     const client = await mcpClient(provider);
     expect(await whoami(client)).toMatchObject({ user: { id: ben.id }, workspace: { id: WS }, level: "read" });
-    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["whoami", "search", "list_pages", "get_page", "get_database", "get_rows"]);
+    expect((await client.listTools()).tools.map((t) => t.name)).toEqual(["whoami", "search", "list_pages", "get_page", "get_database", "get_rows", "summarize_rows"]);
     await client.close();
     const listed = json<{ mine: Array<Record<string, unknown>> }>(await ben.call("GET", "/api/tokens", undefined, { "x-workspace-id": WS })).mine;
     expect(listed).toEqual([expect.objectContaining({ name: "Test Agent", level: "read", prefix: null, app: { kind: "registered" } })]);

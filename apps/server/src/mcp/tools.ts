@@ -14,6 +14,7 @@ import {
   movePage,
   renamePage,
   search,
+  summarizeRows,
   ToolError,
   trashPage,
   trashRow,
@@ -62,7 +63,7 @@ type Spec = {
 /** Nothing reaches outside the workspace. */
 const CLOSED = { openWorldHint: false } as const;
 const READING = { ...CLOSED, readOnlyHint: true } as const;
-const TITLES: Record<string, string> = { search: "Search", list_pages: "List pages", get_page: "Read a page", get_database: "Read a database", get_rows: "Read rows" };
+const TITLES: Record<string, string> = { search: "Search", list_pages: "List pages", get_page: "Read a page", get_database: "Read a database", get_rows: "Read rows", summarize_rows: "Work out figures over rows" };
 
 export const MCP_TOOLS: readonly Spec[] = [
   {
@@ -201,6 +202,8 @@ export async function runTool(deps: ToolDeps, caller: Caller, name: string, inpu
       return getDatabase(deps, caller, { databaseId: input["databaseId"] });
     case "get_rows":
       return getRows(deps, caller, { databaseId: input["databaseId"], cursor: input["cursor"] });
+    case "summarize_rows":
+      return summarizeRows(deps, caller, { databaseId: input["databaseId"], property: input["property"], groupBy: input["groupBy"] });
     case "create_page":
       return createPage(deps, caller, {
         parentId: input["parentId"] ?? null,

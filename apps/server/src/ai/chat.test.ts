@@ -300,6 +300,20 @@ describe("positive: reading", () => {
     expect(rows).toMatchObject({ rows: [{ title: "First", cells: { [status]: "o_done" } }], next: null });
   });
 
+  it("works out figures over every row of a table longer than a list, citing it, with blanks taken as left out", async () => {
+    const { dbId, status } = await database();
+    await pool.query("INSERT INTO app.page (id, workspace_id, title, sort_key, kind, parent_id) SELECT $1 || '_' || i, $2, 'Row', lpad(i::text, 4, '0'), 'row', $1 FROM generate_series(1, 130) i", [dbId, WS]);
+    await pool.query("INSERT INTO app.row_values (id, database_id, workspace_id, scope, cells) SELECT $1 || '_' || i, $1, $2, 'workspace', jsonb_build_object($3::text, 'o_done') FROM generate_series(1, 120) i", [dbId, WS, status]);
+    script = [use(call("get_rows", { databaseId: dbId }), call("summarize_rows", { databaseId: dbId, property: "", groupBy: "Status" }), call("summarize_rows", { databaseId: dbId, property: "Income" }))];
+    const events = lines(await ask(member, "How many are done?"));
+    expect(of(events, "step").map((e) => e["tool"])).toEqual(["get_rows", "summarize_rows", "summarize_rows"]);
+    expect(of(events, "cite")).toEqual([{ type: "cite", pageId: dbId, title: "Tasks" }]);
+    const [rows, figures, unknown] = resultsSent();
+    expect(JSON.parse(rows!.content)).toMatchObject({ total: 130, note: expect.stringContaining("only some of the rows") });
+    expect(JSON.parse(figures!.content)).toMatchObject({ all: { rows: 130 }, groups: [{ value: "Done", rows: 120 }, { value: null, rows: 10 }] });
+    expect([unknown!.error, unknown!.content]).toEqual([true, expect.stringContaining("no property called that")]);
+  });
+
   it("appends after a block named by its id and hash", async () => {
     const pageId = await page(owner, "First\n\nLast");
     const { blocks } = await read(owner, pageId);

@@ -13,6 +13,7 @@ import { MAX_TITLE } from "../agent/tools.ts";
 const MAY_LEAVE_OUT: Readonly<Record<string, readonly string[]>> = {
   list_pages: ["parentId", "cursor"],
   get_rows: ["cursor"],
+  summarize_rows: ["property", "groupBy"],
   create_page: ["parentId"],
   create_database: ["parentId"],
   append_to_page: ["after"],

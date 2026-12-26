@@ -123,7 +123,7 @@ describe("positive", () => {
   it("a read token sees only the readers; a trash token sees every tool and can trash", async () => {
     const w = await world();
     const reader = await connect(await w.tokenFor(w.ben, "read"));
-    expect((await reader.listTools()).tools.map((t) => t.name)).toEqual(["whoami", "search", "list_pages", "get_page", "get_database", "get_rows"]);
+    expect((await reader.listTools()).tools.map((t) => t.name)).toEqual(["whoami", "search", "list_pages", "get_page", "get_database", "get_rows", "summarize_rows"]);
     expect((await reader.listTools()).tools.every((t) => t.annotations?.readOnlyHint === true && t.annotations.openWorldHint === false)).toBe(true);
     const trasher = await connect(await w.tokenFor(w.ann, "trash"));
     const all = (await trasher.listTools()).tools;
@@ -458,6 +458,8 @@ describe("edge cases", () => {
     expect(data(await call(client, "update_row", { rowId, title: "Uno" }))).toEqual({ rowId });
     expect(data<{ database: { id: string; title: string } }>(await call(client, "get_database", { databaseId: dbId })).database).toEqual({ id: dbId, title: "Tasks" });
     expect(data<{ rows: Array<{ id: string; title: string }>; next: string | null }>(await call(client, "get_rows", { databaseId: dbId }))).toMatchObject({ rows: [{ id: rowId, title: "Uno" }], next: null });
+    expect(data(await call(client, "summarize_rows", { databaseId: dbId }))).toMatchObject({ database: { id: dbId, title: "Tasks" }, all: { rows: 1 } });
+    expect((await call(client, "summarize_rows", { databaseId: dbId, property: "Nothing" })).isError).toBe(true);
     expect(data<{ results: unknown[] }>(await call(client, "search", { query: "Uno" }))).toHaveProperty("results");
     expect((await pool.query("SELECT title FROM app.page WHERE id = $1", [rowId])).rows[0].title).toBe("Uno");
     expect(data(await call(client, "trash_row", { rowId }))).toEqual({ rowId });
