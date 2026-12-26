@@ -29,21 +29,27 @@ function read(store: Store | null): Entry[] {
   }
 }
 
-export type PastedFiles = { list(): readonly string[]; keep(ids: readonly string[]): void };
+export type PastedFiles = { list(): readonly string[]; add(ids: readonly string[]): void; done(id: string): void };
 
-/** One page's unfinished files. A device that keeps nothing only forgets them, as before. */
+/**
+ * One page's unfinished files. Each change starts from what is kept now, since the page may be open in another tab. A
+ * device that keeps nothing only forgets them.
+ */
 export function pastedOn(pageId: string, store: Store | null = browserStorage()): PastedFiles {
+  const list = () => read(store).find(([page]) => page === pageId)?.[1] ?? [];
+  const keep = (ids: string[]) => {
+    const others = read(store).filter(([page]) => page !== pageId);
+    const all: Entry[] = ids.length === 0 ? others : [[pageId, ids.slice(0, MAX_FILES)], ...others];
+    try {
+      if (all.length === 0) store?.removeItem(PASTED_KEY);
+      else store?.setItem(PASTED_KEY, JSON.stringify(all.slice(0, MAX_PAGES)));
+    } catch {
+      // Full or blocked storage.
+    }
+  };
   return {
-    list: () => read(store).find(([page]) => page === pageId)?.[1] ?? [],
-    keep: (ids) => {
-      const others = read(store).filter(([page]) => page !== pageId);
-      const all: Entry[] = ids.length === 0 ? others : [[pageId, ids.slice(0, MAX_FILES)], ...others];
-      try {
-        if (all.length === 0) store?.removeItem(PASTED_KEY);
-        else store?.setItem(PASTED_KEY, JSON.stringify(all.slice(0, MAX_PAGES)));
-      } catch {
-        // Full or blocked storage.
-      }
-    },
+    list,
+    add: (ids) => keep([...new Set([...list(), ...ids])]),
+    done: (id) => keep(list().filter((other) => other !== id)),
   };
 }

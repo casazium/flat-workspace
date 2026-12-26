@@ -174,7 +174,7 @@ export function PageEditor({ pageId, connect, refs = NO_REFS, openPage = () => {
               const copy = files.current?.copy;
               return copy === undefined ? Promise.reject(new Error("nobody to ask")) : copy(id);
             },
-            unfinished: { list: () => files.current?.unfinished?.list() ?? [], keep: (ids: readonly string[]) => files.current?.unfinished?.keep(ids) },
+            unfinished: { list: () => files.current?.unfinished?.list() ?? [], add: (ids: readonly string[]) => files.current?.unfinished?.add(ids), done: (id: string) => files.current?.unfinished?.done(id) },
           }
         : {}),
       // Why a file can't be opened: without this a page never says so.

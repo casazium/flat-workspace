@@ -58,6 +58,8 @@ export type UploadOptions = {
   quotaBytes: number;
   /** The malware check (M7 PR 6c); off when not given. */
   scanning?: Scanning;
+  /** One file under one name for the page (decision 0160): given the one that's there when another request was first. */
+  once?: boolean;
   /** Told of each file refused for malware, for the log: never the file's name or bytes. */
   found?: (finding: { workspaceId: string; hash: string; signature: string; userId: string }) => void;
 };
@@ -81,6 +83,18 @@ async function checkRoom(client: pg.PoolClient, workspaceId: string, { hash, siz
 }
 
 /**
+ * The page's own file with these bytes and this name, by the connection that holds the uploads' lock, which the daily
+ * check deletes by too: it's in use again, though the page may not be saved yet.
+ */
+async function copyOn(client: pg.PoolClient, pageId: string, hash: string, name: string): Promise<string | undefined> {
+  const { rows } = await client.query<{ id: string }>(
+    "UPDATE app.attachment SET unused_days = 0 WHERE id = (SELECT id FROM app.attachment WHERE page_id = $1 AND content_hash = $2 AND name = $3 ORDER BY id LIMIT 1) RETURNING id",
+    [pageId, hash, name],
+  );
+  return rows[0]?.id;
+}
+
+/**
  * Stores an upload and records it, or refuses it and keeps nothing. Access is checked before the body is read. The
  * file is checked for malware once it's here, before a database connection is taken (M7 PR 6c): a file with malware is
  * refused with 422, and while the scanner can't check files, every upload is refused with 503.
@@ -88,7 +102,7 @@ async function checkRoom(client: pg.PoolClient, workspaceId: string, { hash, siz
 export async function saveAttachment(
   pool: pg.Pool,
   files: FileStore,
-  { userId, pageId, name, body, maxBytes, quotaBytes, scanning = SCANNING_OFF, found }: UploadOptions,
+  { userId, pageId, name, body, maxBytes, quotaBytes, scanning = SCANNING_OFF, once = false, found }: UploadOptions,
 ): Promise<Saved> {
   const workspaceBefore = await editablePage(pool, userId, pageId);
   const received = await files.receive(body, maxBytes);
@@ -114,8 +128,15 @@ export async function saveAttachment(
     const workspaceId = await editablePage(client, userId, pageId);
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [workspaceId]);
-    await checkRoom(client, workspaceId, received, quotaBytes);
     const saved: Saved = { id: newId(), size: received.size, mediaType: mediaTypeOf(received.head), name: storedName(name, mediaTypeOf(received.head)) };
+    const there = once ? await copyOn(client, pageId, received.hash, saved.name) : undefined;
+    if (there !== undefined) {
+      await client.query("COMMIT");
+      await files.discard(received);
+      kept = true;
+      return { ...saved, id: there };
+    }
+    await checkRoom(client, workspaceId, received, quotaBytes);
     // Kept before the row commits: a failed commit leaves an unrecorded file, which the sweep removes, never a row
     // without its file.
     await files.keep(received, workspaceId);
@@ -180,7 +201,7 @@ export async function readAttachment(
   };
 }
 
-export type CopyOptions = Omit<UploadOptions, "name" | "body"> & { /** The file that was pasted. */ id: string };
+export type CopyOptions = Omit<UploadOptions, "name" | "body" | "once"> & { /** The file that was pasted. */ id: string };
 
 /**
  * The page's own copy of a file pasted on it (decision 0160), so that whoever may open the page sees it, and it goes
@@ -201,14 +222,10 @@ export async function copyAttachment(pool: pg.Pool, files: FileStore, { id, ...u
   try {
     await client.query("BEGIN");
     await client.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [workspaceId]);
-    // Under the lock the daily check deletes by: this one is in use again, though the page may not be saved yet.
-    const there = await client.query<{ id: string }>(
-      "UPDATE app.attachment SET unused_days = 0 WHERE id = (SELECT id FROM app.attachment WHERE page_id = $1 AND content_hash = $2 AND name = $3 ORDER BY id LIMIT 1) RETURNING id",
-      [pageId, hash, name],
-    );
-    let mine = there.rows[0]?.id;
+    let mine = await copyOn(client, pageId, hash, name);
+    // Before the bytes are read, when they'd have to be stored again: a full workspace costs no work.
+    if (mine === undefined) await checkRoom(client, workspaceId, attachment, quotaBytes);
     if (mine === undefined && attachment.workspaceId === workspaceId) {
-      await checkRoom(client, workspaceId, attachment, quotaBytes);
       // Only while the file is still recorded: then its bytes are still kept.
       const made = await client.query<{ id: string }>(
         `INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name, created_by)
@@ -227,8 +244,10 @@ export async function copyAttachment(pool: pg.Pool, files: FileStore, { id, ...u
     client.release();
   }
   const body = await open();
+  // It may fail before anything reads it, and a failure nobody listens for would stop the server.
+  body.on("error", () => {});
   try {
-    return await saveAttachment(pool, files, { ...upload, name, body });
+    return await saveAttachment(pool, files, { ...upload, name, body, once: true });
   } finally {
     // Refused before it was read, it would stay open.
     body.destroy();

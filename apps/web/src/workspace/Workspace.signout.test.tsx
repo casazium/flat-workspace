@@ -4,7 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { pickNow, signOut, signOutOnceShown } from "../ui/testing.ts";
 import * as Y from "yjs";
 import { ApiError, SIGN_OUT_PENDING_CODE, SIGN_OUT_PENDING_KEY, type Account } from "./api.ts";
-import { ATTACHMENT_CACHE } from "../attachments/cache.ts";
+import { ATTACHMENT_CACHE, OWNER_KEY } from "../attachments/cache.ts";
+import { pastedOn } from "../attachments/pasted.ts";
 import { SNAPSHOT_KEY } from "../offline/local.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
@@ -407,9 +408,13 @@ describe("edge cases", () => {
     local.rememberRecent?.("u_1", "w_1", "p_b");
     local.remember({ user: { id: "u_1", name: "Ada" } });
     local.markRowsUnsent("u_1", true);
+    localStorage.setItem(OWNER_KEY, "u_1");
+    pastedOn("p_a").add(["a_1"]);
     open(local, { account: null });
     await screen.findByRole("heading", { name: "Sign in" });
     await waitFor(() => expect(left(local)).toEqual([mine("p_a"), theirs("u_2", "p_c")]));
+    // Kept with the page's unsaved text, and whose they are (decision 0160).
+    expect([pastedOn("p_a").list(), localStorage.getItem(OWNER_KEY)]).toEqual([["a_1"], "u_1"]);
     expect(local.recent?.("u_1", "w_1")).toEqual([]);
     await waitFor(() => expect(deleted).toContain(ATTACHMENT_CACHE));
     expect(noted(local)).toEqual(["u_1"]);

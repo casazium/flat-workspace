@@ -6,6 +6,7 @@ import { signOut } from "../ui/testing.ts";
 import * as Y from "yjs";
 import { ApiError, type Account } from "./api.ts";
 import { ATTACHMENT_CACHE, OWNER_KEY } from "../attachments/cache.ts";
+import { pastedOn } from "../attachments/pasted.ts";
 import { memoryLocal } from "../offline/testing.ts";
 import { ACCOUNT, fakeConnector, fakeWorld, page } from "./testing.ts";
 import { SCHEMA, Workspace } from "./Workspace.tsx";
@@ -131,8 +132,10 @@ describe("edge cases", () => {
     await screen.findByText("Alpha");
     await waitFor(() => expect(deleted).toEqual([ATTACHMENT_CACHE]));
     expect(localStorage.getItem(OWNER_KEY)).toBe("u_1");
+    pastedOn("p_a").add(["a_1"]);
     signOut();
     await screen.findByRole("heading", { name: "Sign in" });
+    expect(pastedOn("p_a").list()).toEqual([]);
     expect(deleted).toEqual([ATTACHMENT_CACHE, ATTACHMENT_CACHE]);
     expect(localStorage.getItem(OWNER_KEY)).toBeNull();
   });

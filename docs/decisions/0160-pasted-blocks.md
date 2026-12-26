@@ -25,9 +25,9 @@ The editor library also took any HTML attribute named as one of ours, over what 
 - **From another workspace** the bytes are stored again and checked for malware, and they count there, as if the person had downloaded and uploaded the file. Workspaces never share files.
 - **A page has one copy of a file under one name,** however often or by however many people it's pasted. A page's own file is given back as it is.
 
-**Until the copy is there, the block names the first page's file,** so the person who pasted it sees it at once. While the server can't be reached, the editor asks again after 3, 15 and 60 seconds, then when the browser is back online or its tab is looked at.
+**Until the copy is there, the block names the first page's file,** so the person who pasted it sees it at once. While the server can't be reached, the editor asks again after 3, 15 and 60 seconds, then when the browser is back online or its tab is looked at. When the server is already checking as many files for the person as it does at once, the rest wait their turn.
 
-**The device remembers what isn't finished,** by page, and finishes it when the page is next opened there. Someone may paste and leave at once, or close a page they pasted on offline. Only ids are kept, and signing out forgets them.
+**The device remembers what isn't finished,** by page, and finishes it when the page is next opened there. Someone may paste and leave at once, or close a page they pasted on offline. Only ids are kept. Signing out forgets them, and so does someone else signing in; a session that ends by itself keeps them, as it keeps page text not yet sent.
 
 ## Alternatives considered
 

@@ -28,14 +28,15 @@ export type AttachmentSource = {
   upload?: (file: File) => Promise<StoredFile>;
   /**
    * The id of this page's own copy of a file pasted here: the same id when it needs none. Absent where the reader can't
-   * add files. `NotCopied` says why there can be none; any other failure means it is asked again later.
+   * add files. `NotCopied` says why there can be none, and `CopiesBusy` that no more can be made just now; any other
+   * failure means it is asked again later.
    */
   copy?: (id: string) => Promise<string>;
   /**
    * Where the pasted files still without a copy are remembered, so that a page left before its answer, or closed while
    * offline, finishes them when it is next opened. Without it they are forgotten with the page.
    */
-  unfinished?: { list(): readonly string[]; keep(ids: readonly string[]): void };
+  unfinished?: { list(): readonly string[]; add(ids: readonly string[]): void; done(id: string): void };
   /** Told why an upload or a copy failed, to show it. */
   onError?: (message: string, file: { readonly name: string }) => void;
   /**
@@ -50,6 +51,13 @@ export type AttachmentSource = {
 export class NotCopied extends Error {
   override name = "NotCopied";
 }
+
+/** The server is making as many copies for this person as it does at once: the rest wait their turn. */
+export class CopiesBusy extends Error {
+  override name = "CopiesBusy";
+}
+/** How long every copy waits after `CopiesBusy`. */
+export const BUSY_MS = 2_000;
 
 export const MALWARE_IMAGE_TEXT = "This image was found to hold malware, so it isn't shown.";
 export const MALWARE_FILE_TEXT = "Found to hold malware: it can't be downloaded.";
@@ -468,8 +476,11 @@ function pastedFiles(editor: Editor, source: AttachmentSource) {
   const { copy } = source;
   const waiting: string[] = [];
   const known = new Map<string, ReturnType<typeof askingAgain>>();
+  /** Undone before they were done: a redo would bring back the other page's file, so they are asked about then. */
+  const undone = new Set<string>();
   let running = 0;
   let stopped = false;
+  let busy: ReturnType<typeof setTimeout> | undefined;
   const find = (id: string): Array<{ pos: number; node: PMNode }> => {
     const found: Array<{ pos: number; node: PMNode }> = [];
     editor.state.doc.descendants((node, pos) => {
@@ -477,18 +488,20 @@ function pastedFiles(editor: Editor, source: AttachmentSource) {
     });
     return found;
   };
-  const remember = () => source.unfinished?.keep([...known.keys()]);
   const add = (id: string) => {
     known.set(id, askingAgain());
     queueMicrotask(() => next(id));
   };
   const forget = (id: string) => {
     known.get(id)?.stop();
-    if (known.delete(id)) remember();
+    if (known.delete(id)) source.unfinished?.done(id);
   };
   const ask = async (id: string): Promise<void> => {
     // Undone, or never let in: nothing to copy.
-    if (find(id).length === 0) return forget(id);
+    if (find(id).length === 0) {
+      undone.add(id);
+      return forget(id);
+    }
     if (!editor.view.editable) return known.get(id)?.later(() => next(id));
     try {
       const mine = await copy!(id);
@@ -496,6 +509,8 @@ function pastedFiles(editor: Editor, source: AttachmentSource) {
       // Editing may have ended meanwhile: asked again, it gets the same copy.
       if (!editor.view.editable) return known.get(id)?.later(() => next(id));
       const blocks = mine === id ? [] : find(id);
+      // Its block went meanwhile, and may come back.
+      if (mine !== id && blocks.length === 0) undone.add(id);
       if (blocks.length > 0) {
         const tr = editor.state.tr;
         for (const { pos } of blocks) tr.setNodeAttribute(pos, "attachmentId", mine);
@@ -508,12 +523,19 @@ function pastedFiles(editor: Editor, source: AttachmentSource) {
         const node = find(id)[0]?.node;
         source.onError?.(error.message, { name: String(node?.attrs["name"] ?? node?.attrs["alt"] ?? "") });
         forget(id);
+      } else if (error instanceof CopiesBusy) {
+        // Not a failure of this one: it keeps its place, and its times to ask again.
+        waiting.unshift(id);
+        busy ??= setTimeout(() => {
+          busy = undefined;
+          next();
+        }, BUSY_MS);
       } else known.get(id)?.later(() => next(id));
     }
   };
   const next = (id?: string) => {
     if (id !== undefined) waiting.push(id);
-    while (!stopped && running < COPIES_AT_ONCE && waiting.length > 0) {
+    while (!stopped && busy === undefined && running < COPIES_AT_ONCE && waiting.length > 0) {
       running++;
       void ask(waiting.shift()!).finally(() => {
         running--;
@@ -531,7 +553,17 @@ function pastedFiles(editor: Editor, source: AttachmentSource) {
         if (id !== null && !known.has(id)) ids.add(id);
       });
       for (const id of ids) add(id);
-      if (ids.size > 0) remember();
+      if (ids.size > 0) source.unfinished?.add([...ids]);
+    },
+    /** Called when the page changes: asks about files an undo took away that are back. */
+    changed() {
+      if (undone.size === 0 || !editor.view.editable) return;
+      const back = [...undone].filter((id) => find(id).length > 0);
+      for (const id of back) {
+        undone.delete(id);
+        if (!known.has(id)) add(id);
+      }
+      if (back.length > 0) source.unfinished?.add(back);
     },
     /** The editor's plugins may be set up anew while it stays open, which stops and starts this. */
     start() {
@@ -540,6 +572,8 @@ function pastedFiles(editor: Editor, source: AttachmentSource) {
     },
     stop() {
       stopped = true;
+      clearTimeout(busy);
+      busy = undefined;
       waiting.length = 0;
       // Still remembered, for the next time the page is opened.
       for (const again of known.values()) again.stop();
@@ -568,7 +602,12 @@ export const Attachments = Extension.create<{ source: AttachmentSource; views: b
         key: attachmentsKey,
         view: () => {
           copies.start();
-          return { destroy: () => copies.stop() };
+          return {
+            update: (view, before) => {
+              if (view.state.doc !== before.doc) copies.changed();
+            },
+            destroy: () => copies.stop(),
+          };
         },
         props: {
           ...(views ? { nodeViews: { image: (node: PMNode) => imageView(node, source), file: (node: PMNode) => fileView(node, source) } } : {}),

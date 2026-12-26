@@ -1,4 +1,4 @@
-import { NotCopied, type AttachmentSource, type StoredFile } from "@workspace/editor/tiptap";
+import { CopiesBusy, NotCopied, type AttachmentSource, type StoredFile } from "@workspace/editor/tiptap";
 import { gatedFetch } from "../workspace/api.ts";
 import { pastedOn, type PastedFiles } from "./pasted.ts";
 
@@ -58,6 +58,8 @@ export type MemberSourceOptions = { fetcher?: typeof fetch; online?: () => boole
 
 export const NO_ROOM_TO_COPY_TEXT = "This workspace's storage is full, so not everyone here may be able to open the pasted copy.";
 
+export const TOO_LARGE_TO_COPY_TEXT = "This file is over the size limit here, so not everyone may be able to open the pasted copy.";
+
 /** Attachments for someone signed in, on a page they may be able to edit. */
 export function memberAttachments(pageId: string, { fetcher = gatedFetch, online = () => navigator.onLine !== false, onError, pasted = pastedOn(pageId) }: MemberSourceOptions = {}): AttachmentSource {
   return {
@@ -79,11 +81,14 @@ export function memberAttachments(pageId: string, { fetcher = gatedFetch, online
     copy: async (id) => {
       if (!online()) throw new Error(OFFLINE_TEXT);
       const response = await fetcher(`${attachmentUrl(id)}/copies`, { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify({ page: pageId }) });
-      // Over the size limit too, which a server may have lowered since the file was added.
-      if (response.status === 413) throw new NotCopied(NO_ROOM_TO_COPY_TEXT);
       // Can't edit here any more, or malware: the block says what it can, and there's nothing to wait for.
       if (response.status === 403 || response.status === 422) return id;
       const data: unknown = await response.json().catch(() => null);
+      const said = String((data as { error?: unknown } | null)?.error);
+      // Another limit's 429 isn't the scanner's.
+      if (response.status === 429 && /being checked/i.test(said)) throw new CopiesBusy(SCANNING_BUSY_TEXT);
+      // Over the size limit when it isn't the storage: a server may have lowered it since the file was added.
+      if (response.status === 413) throw new NotCopied(/storage/i.test(said) ? NO_ROOM_TO_COPY_TEXT : TOO_LARGE_TO_COPY_TEXT);
       if (!response.ok || !isStored(data)) throw new Error(`the server answered ${response.status}`);
       return data.id;
     },

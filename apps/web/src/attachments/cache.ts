@@ -28,6 +28,14 @@ export async function clearAttachmentCache(storage: Caches | null = browserCache
   await storage?.delete(ATTACHMENT_CACHE);
 }
 
+/**
+ * When a session ends by itself: deletes the kept attachments, but not whose they were or the pasted files still to be
+ * copied, which go with the page text not yet sent (decision 0160). Someone else signing in clears those.
+ */
+export async function dropAttachmentCopies(storage: Caches | null = browserCaches()): Promise<void> {
+  await storage?.delete(ATTACHMENT_CACHE);
+}
+
 /** On sign-in: keeps the copies if they're this person's, and deletes them if they may be someone else's. */
 export async function claimAttachmentCache(userId: string, storage: Caches | null = browserCaches(), store: Store | null = browserStorage()): Promise<boolean> {
   const owner = store?.getItem(OWNER_KEY) ?? null;

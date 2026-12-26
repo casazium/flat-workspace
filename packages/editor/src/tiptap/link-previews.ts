@@ -163,12 +163,16 @@ export const LinkPreviews = Extension.create<{ title: LinkTitle | null }>({
         },
         props: {
           attributes: (): Record<string, string> => (title === null ? {} : { "data-link-titles": "on" }),
-          handlePaste(view, event) {
+          handlePaste(view, event, slice) {
             // Files are the attachments' to upload.
             const data = event.clipboardData;
             if (data === null || (data.files?.length ?? 0) > 0 || typeof data.getData !== "function") return false;
             const text = data.getData("text/plain").trim();
             if (text === "" || /\s/.test(text) || !isWebUrl(text) || !view.editable) return false;
+            // A picture, file or mention copied with the address isn't in the plain text: the paste keeps it.
+            let more = false;
+            slice?.content.descendants((node) => void (more ||= node.isLeaf && !node.isText && node.type.name !== "hardBreak"));
+            if (more) return false;
             const { state } = view;
             const link = state.schema.marks["link"]!;
             if (!state.selection.$from.parent.type.allowsMarkType(link) || !state.selection.$from.sameParent(state.selection.$to)) return false;

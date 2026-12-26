@@ -4,7 +4,7 @@ import { NodeSelection, Plugin, PluginKey, TextSelection } from "@tiptap/pm/stat
 import { yUndoPluginKey } from "@tiptap/y-tiptap";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseDoc } from "../index.ts";
-import { ASK_AGAIN_MS, NotCopied, type AttachmentSource } from "./attachments.ts";
+import { ASK_AGAIN_MS, attachmentsKey, BUSY_MS, CopiesBusy, NotCopied, type AttachmentSource } from "./attachments.ts";
 import { editingExtensions } from "./editing.ts";
 import { mountEditor } from "./mount.ts";
 import { cursorIn, mountBlocks, p, unmountAll, type Mounted } from "./setup.ts";
@@ -294,7 +294,7 @@ describe("edge cases", () => {
   });
 
   /** A source that remembers what isn't done, as the app's does on the device. */
-  const remembering = (source: AttachmentSource, kept: { ids: readonly string[] }): AttachmentSource => ({ ...source, unfinished: { list: () => kept.ids, keep: (ids) => void (kept.ids = [...ids]) } });
+  const remembering = (source: AttachmentSource, kept: { ids: readonly string[] }): AttachmentSource => ({ ...source, unfinished: { list: () => kept.ids, add: (ids) => void (kept.ids = [...kept.ids, ...ids]), done: (id) => void (kept.ids = kept.ids.filter((other) => other !== id)) } });
 
   it("finishes when the page is opened again, after it was left before the answer", async () => {
     const kept = { ids: [] as readonly string[] };
@@ -340,6 +340,103 @@ describe("edge cases", () => {
     await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS[0]!);
     expect(files(editor)).toEqual(["mine_a_one"]);
     expect(kept.ids).toEqual([]);
+  });
+
+  it("asks again when an undo took the block away before its copy came, and a redo brings it back", async () => {
+    const answers: Array<(id: string) => void> = [];
+    const kept = { ids: [] as readonly string[] };
+    const { source, asked } = copier(() => new Promise((resolve) => answers.push(resolve)));
+    const editor = empty(remembering(source, kept));
+    editor.view.pasteHTML(figure("a_one") + "<p>x</p>");
+    await settle();
+    const { undoManager } = yUndoPluginKey.getState(editor.state)! as { undoManager: { undo(): unknown; redo(): unknown } };
+    undoManager.undo();
+    answers[0]!("mine");
+    await settle();
+    expect([files(editor), kept.ids]).toEqual([[], []]);
+    undoManager.redo();
+    expect([files(editor), kept.ids]).toEqual([["a_one"], ["a_one"]]);
+    await settle();
+    expect(asked).toEqual(["a_one", "a_one"]);
+    answers[1]!("mine");
+    await settle();
+    expect([files(editor), kept.ids]).toEqual([["mine"], []]);
+  });
+
+  it("does so when it was offline, and the block was away when it next asked", async () => {
+    let up = false;
+    const { source, asked } = copier(async (id) => {
+      if (!up) throw new Error("offline");
+      return `mine_${id}`;
+    });
+    const editor = empty(source);
+    editor.view.pasteHTML(figure("a_one") + "<p>x</p>");
+    await settle();
+    const { undoManager } = yUndoPluginKey.getState(editor.state)! as { undoManager: { undo(): unknown; redo(): unknown } };
+    undoManager.undo();
+    await vi.advanceTimersByTimeAsync(ASK_AGAIN_MS[0]!);
+    expect(asked).toHaveLength(1);
+    up = true;
+    undoManager.redo();
+    await settle();
+    expect(files(editor)).toEqual(["mine_a_one"]);
+  });
+
+  it("copies every one of many when the server makes only two at once, using up none of their times to ask again", async () => {
+    let now = 0;
+    const { source, asked } = copier(async (id) => {
+      if (now >= 2) throw new CopiesBusy("busy");
+      now++;
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+      now--;
+      return `mine_${id}`;
+    });
+    const editor = empty(source);
+    editor.view.pasteHTML(Array.from({ length: 40 }, (_, i) => figure(`a_${i}`)).join(""));
+    for (let i = 0; i < 120; i++) await vi.advanceTimersByTimeAsync(BUSY_MS / 2);
+    expect(files(editor)).toEqual(Array.from({ length: 40 }, (_, i) => `mine_a_${i}`));
+    expect(asked.length).toBeLessThan(160);
+  });
+
+  it("asks no more after the page is closed while the server was busy", async () => {
+    const { source, asked } = copier(async () => {
+      throw new CopiesBusy("busy");
+    });
+    const editor = empty(source);
+    editor.view.pasteHTML(figure("a_one") + "<p>x</p>");
+    await settle();
+    unmountAll();
+    await vi.advanceTimersByTimeAsync(10 * BUSY_MS);
+    expect(asked).toEqual(["a_one"]);
+  });
+
+  it("points a block at nothing when the answer comes after the page was closed", async () => {
+    let answer = (_: string) => {};
+    const { source } = copier(() => new Promise((resolve) => (answer = resolve)));
+    const editor = empty(source);
+    editor.view.pasteHTML(figure("a_one") + "<p>x</p>");
+    await settle();
+    // Its plugins are taken down while the editor still stands, as when they are set up anew without this one.
+    editor.unregisterPlugin(attachmentsKey);
+    answer("mine");
+    await settle();
+    expect(files(editor)).toEqual(["a_one"]);
+  });
+
+  it.each([
+    ["a picture", figure("a_one"), ["a_one"]],
+    ["a mention", '<p><a href="https://example.test/a">https://example.test/a</a><span data-type="mention" data-kind="user" data-target="u_1"></span></p>', []],
+  ])("keeps %s copied with a lone web address, which is all the plain text says", (what, html, shown) => {
+    const editor = empty();
+    const text = "https://example.test/a";
+    const data = { files: [], getData: (type: string) => (type === "text/plain" ? text : "") };
+    const whole = what === "a picture" ? `<p><a href="${text}">${text}</a></p>${html}` : html;
+    editor.view.pasteHTML(whole, { clipboardData: data } as unknown as ClipboardEvent);
+    const kinds: string[] = [];
+    editor.state.doc.descendants((n) => void kinds.push(n.type.name));
+    expect(files(editor)).toEqual(shown);
+    expect(kinds).toContain(what === "a picture" ? "image" : "mention");
+    expect(editor.state.doc.textContent).toContain(text);
   });
 
   it("asks for four at once at most, until every one of many is done", async () => {

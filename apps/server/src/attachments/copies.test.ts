@@ -1,5 +1,6 @@
 import { testDatabase } from "@workspace/db/testing";
 import { encodeDoc, jsonToYDoc } from "@workspace/editor";
+import { createReadStream } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -276,6 +277,30 @@ describe("edge cases", () => {
   it("copies one the workspace is over its storage with, since it costs nothing more", async () => {
     const id = await ws.file(await ws.page("A"), "x.png", "eleven byte");
     expect(await refused(copy(ben, id, await ws.page("B"), { quotaBytes: 1 }))).toBe("copied");
+  });
+
+  it("makes one copy in another workspace for many who ask at once, and keeps no second set of bytes behind", async () => {
+    const other = await TestWorkspace.create(pool, root, "Other");
+    await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')", [other.id, ben]);
+    const id = await ws.file(await ws.page("A"), "x.png", "x");
+    const to = await other.page("B");
+    const made = await Promise.all(Array.from({ length: 4 }, () => copy(ben, id, to)));
+    expect(new Set(made.map((m) => m.id)).size).toBe(1);
+    expect(await rows(to)).toHaveLength(1);
+    expect(await temporary()).toEqual([]);
+  });
+
+  it("goes on when the file fails to open once it's asked for", async () => {
+    const other = await TestWorkspace.create(pool, root, "Other");
+    await pool.query("INSERT INTO app.workspace_member (workspace_id, user_id, role) VALUES ($1, $2, 'owner')", [other.id, ben]);
+    const id = await ws.file(await ws.page("A"), "x.png", "x");
+    const to = await other.page("B");
+    // Fails at once, before the access check of the upload is back.
+    const broken = Object.create(files) as DiskFiles;
+    broken.open = async () => createReadStream(join(root, "no", "such", "file"));
+    await expect(copyAttachment(pool, broken, { id, userId: ben, pageId: to, maxBytes: 1024, quotaBytes: 4096 })).rejects.toThrow();
+    expect(await rows(to)).toEqual([]);
+    expect(await temporary()).toEqual([]);
   });
 
   it("makes one copy in another workspace too, and none of a page body it isn't given", async () => {

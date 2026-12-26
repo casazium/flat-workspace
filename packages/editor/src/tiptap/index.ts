@@ -6,7 +6,7 @@ export { BlockIds, blockIdsKey, mayAddBlocks, newBlockId, type BlockIdsOptions }
 export { schemaExtensions } from "./extensions.ts";
 export { acceptAnswer, ASSIST_CONTEXT, assistRange, findHeld, holdRange, NOTES, paragraphsOf, PLACEMENT, rangeAbove, separateUndo, type AcceptNote, type AssistPlacement, type AssistRange, type HeldRange } from "./assist.ts";
 export { anchorFromSelection, Comments, commentsKey, commentsState, findBlock, MAX_QUOTE, placeThreads, setActiveThread, setThreads, threadAt, type CommentsOptions, type NewAnchor, type Placement, type ThreadAnchor } from "./comments.ts";
-export { Attachments, attachmentsKey, blockFor, fileView, formatSize, imageView, insertFiles, MALWARE_FILE_TEXT, MALWARE_IMAGE_TEXT, NO_SOURCE, NotCopied, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
+export { Attachments, attachmentsKey, blockFor, fileView, formatSize, imageView, insertFiles, MALWARE_FILE_TEXT, MALWARE_IMAGE_TEXT, NO_SOURCE, CopiesBusy, NotCopied, uploadFromSlash, type AttachmentSource, type StoredFile } from "./attachments.ts";
 export { editingExtensions, type EditingOptions } from "./editing.ts";
 export { canFormat, emptyHintKey, FORMATS, hasMark, isEmptyPage, linkOf, openLink, removeLink, setLink, toggleFormat, Writing, type FormatMark } from "./format.ts";
 export { DragHandle, moveBlock, startDrag, topBlockAt } from "./drag.ts";
