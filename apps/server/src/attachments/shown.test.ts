@@ -11,7 +11,7 @@ import { purgeDeletedWorkspaces } from "../deletion/deletion.ts";
 import { refreshGuestRows } from "../upload/guests.ts";
 import { AttachmentError, readAttachment, type Reader } from "./attachments.ts";
 import { DiskFiles } from "./files.ts";
-import { ALONE_KEEP_DAYS, cleanRemovedFiles, COUNT_EVERY_MS, filesWaitingIn, REMOVED_KEEP_DAYS, resetCounts } from "./removed.ts";
+import { ALONE_KEEP_DAYS, cleanRemovedFiles, COUNT_EVERY_MS, filesWaitingIn, REMOVED_KEEP_DAYS, resetCounts, deleteFile } from "./removed.ts";
 import { lookBeforeExport, lookForFiles, RETRY_MS, startLooks, startReading, writeShown } from "./shown.ts";
 
 /**
@@ -714,5 +714,140 @@ describe("edge cases, a page saved since the last look", () => {
     await writeShown(pool, ws.id, reading);
     const { rows } = await pool.query("SELECT asked IS NOT NULL AS asked, due_at >= looked_at + interval '10 seconds' AS later FROM app.file_look WHERE workspace_id = $1", [ws.id]);
     expect(rows).toEqual([{ asked: true, later: true }]);
+  });
+});
+
+/** Findings of the review of running it live. */
+const holding = async (sql: string, values: unknown[], during: () => Promise<void>) => {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query(sql, values);
+    await during();
+  } finally {
+    await client.query("ROLLBACK");
+    client.release();
+  }
+};
+
+describe("positive, several servers and long deletions", () => {
+  it("looks at a workspace once, however many servers there are", async () => {
+    const { a, id } = await copied();
+    await trash(a);
+    let readings = 0;
+    const counting = new Proxy(pool, {
+      get(target, key) {
+        if (key === "query") return (sql: string, values?: unknown[]) => (sql.startsWith("SELECT id FROM app.attachment") && values?.[0] === ws.id && readings++, target.query(sql, values));
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    const servers = [1, 2, 3].map(() => startLooks({ pool: counting, log: () => {} }, 5));
+    try {
+      await vi.waitFor(async () => expect((await lookRow())?.asked).toBeNull(), 5_000);
+      await new Promise((r) => setTimeout(r, 50));
+    } finally {
+      await Promise.all(servers.map((s) => s.stop()));
+    }
+    expect(readings).toBe(1);
+    expect(await shownOn(id)).toHaveLength(1);
+  });
+
+  it("answers a reader at once while a page is being deleted in the same workspace", async () => {
+    const { a, b, id } = await copied();
+    await ws.body(b, encodeDoc(jsonToYDoc(showing())));
+    await trash(a);
+    await look();
+    await holding("SELECT app.ask_file_look($1)", [ws.id], async () => {
+      const answer = await Promise.race([get(user(ben), id), new Promise((r) => setTimeout(() => r("waited"), 2_000))]);
+      expect(answer).toBe(503);
+    });
+  });
+});
+
+describe("negative, several servers and long deletions", () => {
+  it("says once a minute that the database is away, not at every try", async () => {
+    let now = 0;
+    let tries = 0;
+    const away = { query: () => (tries++, Promise.reject(new Error("away"))) } as unknown as typeof pool;
+    const said: string[] = [];
+    const looks = startLooks({ pool: away, log: (m) => said.push(m), now: () => now }, 5);
+    try {
+      await vi.waitFor(() => expect(tries).toBeGreaterThan(5));
+      expect(said).toHaveLength(1);
+      now = RETRY_MS;
+      const before = tries;
+      await vi.waitFor(() => expect(tries).toBeGreaterThan(before + 3));
+      expect(said).toHaveLength(2);
+    } finally {
+      await looks.stop();
+    }
+  });
+
+  it("gives its claim back when it stops part way, so a restart looks at once", async () => {
+    const { a } = await copied();
+    await trash(a);
+    let looks: ReturnType<typeof startLooks> | null = null;
+    let stopped: Promise<void> | null = null;
+    const stopping = new Proxy(pool, {
+      get(target, key) {
+        if (key === "query") return (sql: string, values?: unknown[]) => (sql.startsWith("SELECT id FROM app.attachment") && (stopped ??= looks!.stop()), target.query(sql, values));
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    looks = startLooks({ pool: stopping, log: () => {} }, 5);
+    await vi.waitFor(() => expect(stopped).not.toBeNull());
+    await stopped;
+    expect(await lookRow()).toMatchObject({ due: true });
+  });
+});
+
+describe("edge cases, several servers and long deletions", () => {
+  it("goes on with other workspaces while one's row is held by a deletion", async () => {
+    const { a } = await copied();
+    const other = await TestWorkspace.create(pool, root, "Else");
+    const theirs = await other.page("A2");
+    const second = await other.file(theirs, "y.png", "y");
+    await other.page("B2", { doc: showing(second) });
+    await trash(a, theirs);
+    await holding("SELECT 1 FROM app.file_look WHERE workspace_id = $1 FOR UPDATE", [ws.id], async () => {
+      const looks = startLooks({ pool, log: () => {} }, 5);
+      try {
+        await vi.waitFor(async () => expect(await shownOn(second)).toHaveLength(1), 3_000);
+      } finally {
+        await looks.stop();
+      }
+    });
+  });
+
+  it.each([
+    ["an upload", "SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", (id: string) => look(id)],
+    ["a page's deletion", "SELECT pg_advisory_xact_lock(hashtextextended('fw_access:' || $1, 0))", async (id: string) => deleteFile(pool, id, "a_none")],
+  ])("waits for %s under way", async (_, lock, work) => {
+    const { a } = await copied();
+    await trash(a);
+    let done = false;
+    let working: Promise<unknown> | null = null;
+    await holding(lock, [ws.id], async () => {
+      working = work(ws.id).then(() => (done = true));
+      await new Promise((r) => setTimeout(r, 300));
+      expect(done).toBe(false);
+    });
+    await working;
+    expect(done).toBe(true);
+  });
+
+  it("asks for a look for a save that began just before the last one, and not for one well before", async () => {
+    const { a, b, id } = await copied();
+    await ws.body(b, encodeDoc(jsonToYDoc(showing())));
+    await trash(a);
+    await look();
+    await settled();
+    const saved = (seconds: number) => pool.query("UPDATE page_bodies.page_body SET compacted_at = (SELECT looked_at FROM app.file_look WHERE workspace_id = $1) - make_interval(secs => $3) WHERE page_id = $2", [ws.id, b, seconds]);
+    await saved(11);
+    expect(await get(user(ben), id)).toBe(404);
+    await saved(5);
+    expect(await get(user(ben), id)).toBe(503);
   });
 });

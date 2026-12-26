@@ -203,3 +203,59 @@ describe("edge cases", () => {
     expect(await q("SELECT tablename FROM pg_publication_tables WHERE tablename IN ('attachment_shown', 'file_look')")).toEqual([]);
   });
 });
+
+describe("edge cases, many files at once", () => {
+  it("asks once in a transaction for a workspace, and for each workspace in it", async () => {
+    const other = `${w}_b`;
+    await q("INSERT INTO app.workspace (id, name) VALUES ($1, 'B')", [other]);
+    const pages = [await page(), await page(), await page(other)];
+    await file(pages[0]!);
+    await file(pages[1]!);
+    await file(pages[2]!, { workspace: other });
+    const client = await db.pool.connect();
+    const stamp = async () => (await client.query<{ asked: string }>("SELECT asked::text FROM app.file_look WHERE workspace_id = $1", [w])).rows[0]?.asked;
+    try {
+      await client.query("BEGIN");
+      await client.query("DELETE FROM app.page WHERE id = $1", [pages[0]]);
+      const first = await stamp();
+      await client.query("DELETE FROM app.page WHERE id = $1", [pages[1]]);
+      expect(await stamp()).toBe(first);
+      await client.query("DELETE FROM app.page WHERE id = $1", [pages[2]]);
+      await client.query("COMMIT");
+      expect(await asked(other)).not.toBeNull();
+      // The next transaction on the same connection asks again.
+      const later = await page();
+      await file(later);
+      await client.query("DELETE FROM app.page WHERE id = $1", [later]);
+      expect(Number(await stamp())).toBeGreaterThan(Number(first));
+    } finally {
+      client.release();
+    }
+  });
+
+  it("asks again when the first asking was taken back with its savepoint", async () => {
+    const [one, two] = [await page(), await page()];
+    await file(one);
+    await file(two);
+    const client = await db.pool.connect();
+    try {
+      await client.query("BEGIN; SAVEPOINT s");
+      await client.query("DELETE FROM app.page WHERE id = $1", [one]);
+      await client.query("ROLLBACK TO s");
+      await client.query("DELETE FROM app.page WHERE id = $1", [two]);
+      await client.query("COMMIT");
+    } finally {
+      client.release();
+    }
+    expect(await asked()).not.toBeNull();
+  });
+
+  it("deletes a page with 10,000 files in about the time without asking: it was over 5 seconds, and four times that for twice as many", async () => {
+    const p = await page();
+    await q("INSERT INTO app.attachment (id, workspace_id, page_id, content_hash, size, media_type, name) SELECT 'a_' || lpad(i::text, 24, '0'), $1, $2, lpad(i::text, 64, '0'), 1, 'image/png', 'f' FROM generate_series(1, 10000) i", [w, p]);
+    const from = performance.now();
+    await q("DELETE FROM app.page WHERE id = $1", [p]);
+    expect(performance.now() - from).toBeLessThan(2_500);
+    expect(await asked()).not.toBeNull();
+  });
+});

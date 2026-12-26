@@ -144,6 +144,19 @@ const ASK_EVERY = "1 minute";
 /** A save carries the time it began, and may only be there to read this long after. */
 const SAVED_LATE = "10 seconds";
 
+/**
+ * Takes a workspace's look for this server, when it's still due: no other begins it for a minute, by when most are
+ * done. Null when another server has it, or something holds its row. Returns when the claim ends.
+ */
+async function claim(pool: pg.Pool, workspaceId: string): Promise<string | null> {
+  const { rows } = await pool.query<{ until: string }>(
+    `UPDATE app.file_look SET due_at = now() + interval '1 minute'
+      WHERE workspace_id = (SELECT workspace_id FROM app.file_look WHERE workspace_id = $1 AND due_at <= now() FOR UPDATE SKIP LOCKED) RETURNING due_at::text AS until`,
+    [workspaceId],
+  );
+  return rows[0]?.until ?? null;
+}
+
 /** Looks at each workspace something asked about, one at a time. A deleted workspace waits until it is restored. */
 export function startLooks({ pool, log, now = Date.now }: { pool: pg.Pool; log: (message: string) => void; now?: () => number }, everyMs = LOOK_AGAIN_MS): { stop: () => Promise<void> } {
   let stopping = false;
@@ -154,21 +167,33 @@ export function startLooks({ pool, log, now = Date.now }: { pool: pg.Pool; log: 
     for (const { id } of rows) {
       if (stopping) return;
       if (now() < (failed.get(id) ?? 0)) continue;
+      const until = await claim(pool, id);
+      if (until === null) continue;
+      let done = false;
       try {
-        await lookForFiles(pool, id, { stopped: () => stopping });
+        done = await lookForFiles(pool, id, { stopped: () => stopping });
         failed.delete(id);
       } catch (error) {
         failed.set(id, now() + RETRY_MS);
         log(`looking for the files pages share failed in workspace ${id}: ${error instanceof Error ? error.name : "unknown error"}`);
+      } finally {
+        if (!done) await pool.query("UPDATE app.file_look SET due_at = now() WHERE workspace_id = $1 AND due_at = $2", [id, until]);
       }
     }
   };
+  // While the database is away every try fails: the same words are said once a minute.
+  let said: { message: string; at: number } | null = null;
+  const complain = (error: unknown) => {
+    const message = `looking for the files pages share failed: ${error instanceof Error ? error.name : "unknown error"}`;
+    if (said?.message === message && now() < said.at + RETRY_MS) return;
+    said = { message, at: now() };
+    log(message);
+  };
   const start = (work: () => Promise<unknown>) => {
     running ??= work()
-      .then(
-        () => {},
-        (error: unknown) => log(`looking for the files pages share failed: ${error instanceof Error ? error.name : "unknown error"}`),
-      )
+      .then(() => {
+        said = null;
+      }, complain)
       .finally(() => {
         running = null;
       });
@@ -268,6 +293,13 @@ export async function lookIsDue(pool: pg.Pool, reader: Reader, workspaceId: stri
   const last = rows[0];
   if (last?.asked === true) return true;
   if (last?.looked === true && !last.saved) return false;
-  await pool.query(`SELECT app.ask_file_look($1, GREATEST(now(), (SELECT looked_at + interval '${ASK_EVERY}' FROM app.file_look WHERE workspace_id = $1)))`, [workspaceId]);
+  if (last === undefined) await pool.query("SELECT app.ask_file_look($1)", [workspaceId]);
+  // Whatever holds the row is asking for a look itself: a page being deleted may hold it for long, and no reader waits for that.
+  else
+    await pool.query(
+      `WITH free AS MATERIALIZED (SELECT looked_at FROM app.file_look WHERE workspace_id = $1 FOR UPDATE SKIP LOCKED)
+       SELECT app.ask_file_look($1, GREATEST(now(), looked_at + interval '${ASK_EVERY}')) FROM free`,
+      [workspaceId],
+    );
   return true;
 }

@@ -63,10 +63,15 @@ CREATE FUNCTION app.ask_file_look(workspace text, due timestamptz DEFAULT now())
     due_at = LEAST(app.file_look.due_at, GREATEST(EXCLUDED.due_at, app.file_look.looked_at + interval '10 seconds'))
 $$;
 
--- A page deleted for good, whatever deleted it, leaves its files without one.
+-- A page deleted for good, whatever deleted it, leaves its files without one. Asked once in a transaction for a
+-- workspace: each file is its own update, and asking for every one took 54 seconds for 32,000. The setting ends with the
+-- transaction, and goes back with a savepoint, as the asking does.
 CREATE FUNCTION app.attachment_page_gone() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  PERFORM app.ask_file_look(NEW.workspace_id);
+  IF current_setting('app.file_look_asked', true) IS DISTINCT FROM NEW.workspace_id THEN
+    PERFORM app.ask_file_look(NEW.workspace_id);
+    PERFORM set_config('app.file_look_asked', NEW.workspace_id, true);
+  END IF;
   RETURN NULL;
 END $$;
 CREATE TRIGGER attachment_page_gone AFTER UPDATE OF page_id ON app.attachment FOR EACH ROW

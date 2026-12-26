@@ -17,7 +17,7 @@ A file belongs to one page ([0060](0060-attachments.md)), and that page decided 
 
 **A table says where each file is shown:** `app.attachment_shown`, without the file's own page. It only suggests pages to ask about. Access is decided at each request, and a page saved since the last look is read again, so a file taken off a page closes to that page's readers at once.
 
-**The server looks for files when the database asks.** A look reads every page's stored bytes, as the daily check does ([0151](0151-removed-files.md)), which fills the table too. Triggers ask for one in the transaction that puts a page in the trash or deletes it. So nothing that does either has to remember to, and a restart loses nothing. The server checks every 2 seconds, and leaves 10 between two looks at one workspace.
+**The server looks for files when the database asks.** A look reads every page's stored bytes, as the daily check does ([0151](0151-removed-files.md)), which fills the table too. Triggers ask for one in the transaction that puts a page in the trash or deletes it. So nothing that does either has to remember to, and a restart loses nothing. The server checks every 2 seconds, and leaves 10 between two looks at one workspace. With several servers, one takes each look.
 
 **Until the look is done, the answer is 503, not 404.** The block asks again by itself, and a device keeps its offline copy. If a page was saved since the last look, someone opening a file that wasn't found asks for another, at most once a minute for a workspace. People who aren't in the workspace, or whose link no longer works, always get 404. So someone who already has a file's id can tell from a 503 that something in the workspace was saved, but not what or by whom.
 
@@ -31,7 +31,7 @@ A file belongs to one page ([0060](0060-attachments.md)), and that page decided 
 | Was on another page, or in a version the daily check found, and no longer is | Yes | After 30 days, as any removed file |
 | Never found on another page | No, from the first look | After 7 days, unless a version still shows it |
 
-The bytes go a week later, as before. After a backup is restored every file waits the 30 days.
+The bytes go a week later, as before. After a backup is restored, every file already without a page waits the 30 days. With `REMOVED_FILES=off` nothing is deleted: files of deleted pages stay on the disk, uncounted, until it is on again.
 
 **An AI edit keeps the files a page already shows,** whichever page they were added to. Before, it turned them into plain text, even while their own page was there.
 

@@ -1,5 +1,6 @@
 import { decodeDoc, encodeDoc } from "@workspace/editor";
 import type pg from "pg";
+import { lockWorkspaces } from "../upload/store.ts";
 import { readInto, startReading, writeShown } from "./shown.ts";
 
 /**
@@ -390,6 +391,8 @@ export async function usesOf(pool: pg.Pool, workspaceId: string, id: string): Pr
 /** Deletes one file now, whatever shows it. Its bytes go with the file store's sweep, as any file's. False when it is gone already. */
 export async function deleteFile(pool: pg.Pool, workspaceId: string, id: string): Promise<boolean> {
   return inTransaction(pool, async (db) => {
+    // First, as whatever deletes pages does: its deletion takes the same rows, in an order of its own.
+    await lockWorkspaces(db, [workspaceId]);
     await db.query("SELECT pg_advisory_xact_lock(hashtext('attachments:' || $1))", [workspaceId]);
     return (await db.query("DELETE FROM app.attachment WHERE workspace_id = $1 AND id = $2", [workspaceId, id])).rowCount === 1;
   });
