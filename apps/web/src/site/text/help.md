@@ -19,6 +19,7 @@ From your invite to your first week. If something here doesn't match what you se
 
 - **Check first.** The [import check](/check/) reads an export in your browser and says what would carry over and what would change. Nothing leaves your computer.
 - **Import.** Open **Settings**, choose **Import** and drop the export: Markdown, CSV or HTML, as files or a ZIP. You see the same report before anything is made.
+- **Coming from Obsidian?** [What comes with you, and what doesn't](/from-obsidian).
 - **A CSV becomes a database,** with a row for each line. Links between tables and formulas don't travel in a CSV, so you add those afterwards.
 - **Import again later** if the old place is still in use. What changed there is updated, and the preview shows which pages match.
 - **Changed your mind?** For 30 days, open **Import** and choose **Take this import back**. What it added goes to the trash, except what your team has changed since.

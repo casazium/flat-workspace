@@ -22,7 +22,7 @@ const paths = PAGES.map((p) => p.path);
 
 describe("positive", () => {
   it("has the pages the plan names, each built from a file of its own", () => {
-    expect(paths).toEqual(["/", "/pricing", "/security", "/help", "/terms", "/privacy", null]);
+    expect(paths).toEqual(["/", "/pricing", "/security", "/help", "/from-obsidian", "/terms", "/privacy", null]);
     const files = readdirSync(root("apps/web/site")).filter((f) => f.endsWith(".html"));
     expect(PAGES.map((p) => p.file).sort()).toEqual(files.sort());
     for (const p of PAGES.slice(1, -1)) expect(p.file).toBe(`${p.path!.slice(1)}.html`);
@@ -45,7 +45,7 @@ describe("positive", () => {
     show("/help");
     const hrefs = (name: string) => within(screen.getByRole(name)).getAllByRole("link").map((a) => a.getAttribute("href"));
     expect(hrefs("banner")).toEqual(["/", "/#try", "/pricing", "/security", "/help", `${APP}/`, "mailto:support@decklepad.com?subject=Request%20access"]);
-    expect(hrefs("contentinfo")).toEqual(["mailto:support@decklepad.com?subject=Request%20access", "https://casazium.com/", "/pricing", "/check/", "/security", "/help", "/terms", "/privacy", "/licenses.txt"]);
+    expect(hrefs("contentinfo")).toEqual(["mailto:support@decklepad.com?subject=Request%20access", "https://casazium.com/", "/pricing", "/check/", "/from-obsidian", "/security", "/help", "/terms", "/privacy", "/licenses.txt"]);
   });
 
   it("says on the calculator that the beta is free, as the home page and the terms do", () => {
@@ -67,7 +67,7 @@ describe("negative", () => {
 
   it("links only to pages that are there, each page's own places, our addresses and the few sites it names", () => {
     const known = new Set([...paths.filter((p) => p !== null), "/check/", "/licenses.txt", "#main", "/#try"]);
-    const outside = ["https://casazium.com/", "https://github.com/casazium/flat-workspace", `${APP}/`];
+    const outside = ["https://casazium.com/", "https://github.com/casazium/flat-workspace", `${APP}/`, ...["help/sync/collaborate", "help/sync/security", "pricing"].map((at) => `https://obsidian.md/${at}`)];
     for (const path of paths) {
       for (const a of show(path).querySelectorAll("a")) {
         const href = a.getAttribute("href")!;

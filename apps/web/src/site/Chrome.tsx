@@ -17,6 +17,7 @@ const TOP = [
 const FOOT = [
   ["/pricing", "Pricing"],
   ["/check/", "Import check"],
+  ["/from-obsidian", "Moving from Obsidian"],
   ["/security", "Security"],
   ["/help", "Help"],
   ["/terms", "Terms"],

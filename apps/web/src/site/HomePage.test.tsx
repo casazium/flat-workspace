@@ -77,7 +77,7 @@ describe("negative", () => {
 
   it("links to nothing but itself, the app, our address and who makes it", () => {
     show();
-    for (const link of screen.getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^(\/(#try|check\/|licenses\.txt|[a-z]*)$|#main$|mailto:support@decklepad\.com\?|https:\/\/casazium\.com\/$|https:\/\/app\.example\.com\/)/);
+    for (const link of screen.getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/^(\/(#try|check\/|licenses\.txt|[a-z-]*)$|#main$|mailto:support@decklepad\.com\?|https:\/\/casazium\.com\/$|https:\/\/app\.example\.com\/)/);
   });
 
   it("doesn't promise that everything comes back from an export: page history doesn't", () => {

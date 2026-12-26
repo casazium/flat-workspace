@@ -29,7 +29,7 @@
 	root * /srv
 
 	# Each page has one address: without ".html", and without a slash at its end.
-	@written path_regexp page ^/(pricing|security|help|terms|privacy)(\.html|/)$
+	@written path_regexp page ^/(pricing|security|help|from-obsidian|terms|privacy)(\.html|/)$
 	redir @written /{re.page.1}{?query} 308
 	@home path /index /index.html
 	redir @home /{?query} 308
