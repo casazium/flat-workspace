@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { writeZip } from "@workspace/import/testing/zip";
-import { closeContexts, editor, newContext, newWorkspace, openScreen, openSidebar, saved, signIn } from "./helpers.ts";
+import { closeContexts, editor, newContext, newWorkspace, openScreen, openSidebar, pageAction, saved, signIn } from "./helpers.ts";
 import { query } from "./sharing.ts";
 import { E2E_DATABASE_URL } from "./stack.ts";
 
@@ -16,13 +16,13 @@ const GONE = "This file isn't available.";
 const PIXEL = new Uint8Array(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"));
 const text = (s: string) => new TextEncoder().encode(s);
 /** An export with a page holding a file and an image, and another page, so the first isn't taken for the root. */
-const zip = (words: string) =>
+const zip = (words: string, other = "More.") =>
   Buffer.from(
     writeZip([
       { name: "Plan.md", data: text(`# Plan\n\n${words}\n\n[brief](brief.txt)\n\n![logo](logo.png)\n\nThe end.\n`) },
       { name: "brief.txt", data: text(`the brief, ${words}`) },
       { name: "logo.png", data: PIXEL },
-      { name: "Other.md", data: text("# Other\n\nMore.") },
+      { name: "Other.md", data: text(`# Other\n\n${other}`) },
     ]),
   );
 
@@ -82,10 +82,10 @@ async function clearPage(page: Page): Promise<void> {
   await expect(image(page)).toHaveCount(0);
   await saved(page);
 }
-async function withPlan(browser: Browser) {
+async function withPlan(browser: Browser, other?: string) {
   const { workspaceId, invite } = newWorkspace(false, "Files Room", "owner");
   const { page } = await signIn(browser, invite, "Olive");
-  await importZip(page, zip("first words"));
+  await importZip(page, zip("first words", other));
   await openPlan(page, "first words");
   await bothShown(page);
   return { workspaceId, page };
@@ -174,6 +174,74 @@ test.describe("edge cases", () => {
     await query("DELETE FROM app.attachment WHERE workspace_id = $1", [workspaceId]);
     await viewer.reload();
     await bothGone(viewer);
+  });
+});
+
+/** A version of the page as it is now, dated 1 December, as if it had been left so for a while. */
+function keepVersion(pageId: string): void {
+  const code = `import { newPool } from "@workspace/db"; import { decodeDoc, encodeDoc } from "@workspace/editor"; import { load } from "@workspace/sync/store";
+    const pool = newPool(process.env.DATABASE_URL, 2); const { snapshot, updates } = await load(pool, process.env.PAGE);
+    await pool.query("INSERT INTO page_bodies.page_history (page_id, taken_at, snapshot, kind) VALUES ($1, '2026-12-01T12:00:00Z', $2, 'edits')", [process.env.PAGE, Buffer.from(encodeDoc(decodeDoc(snapshot, ...updates)))]); await pool.end();`;
+  execFileSync("node", ["--input-type=module", "-e", code], { cwd: new URL("../../server", import.meta.url).pathname, env: { ...process.env, NODE_ENV: "development", DATABASE_URL: E2E_DATABASE_URL, PAGE: pageId }, encoding: "utf8" });
+}
+const pageOf = async (workspaceId: string, title: string) => (await query<{ id: string }>("SELECT id FROM app.page WHERE workspace_id = $1 AND title = $2", [workspaceId, title]))[0]!.id;
+
+test.describe("positive, files that outlive their page (decision 0159)", () => {
+  test("a picture and a file two pages use stay on one when the other is trashed, and when it is deleted", async ({ browser }, info) => {
+    const { workspaceId, page } = await withPlan(browser, "More words.\n\n[brief](brief.txt)\n\n![logo](logo.png)\n\nThe end.\n");
+    const before = await filesOf(workspaceId);
+    expect(before).toHaveLength(2);
+    // Each file is kept once, with one of the two pages: that one goes, and the other is read.
+    const owners = await query<{ title: string }>("SELECT DISTINCT p.title FROM app.attachment a JOIN app.page p ON p.id = a.page_id WHERE a.workspace_id = $1", [workspaceId]);
+    expect(owners).toHaveLength(1);
+    const [goes, stays] = owners[0]!.title === "Plan" ? ["Plan", "Other"] : ["Other", "Plan"];
+    const gone = await pageOf(workspaceId, goes!);
+    const open = async (who: Page) => {
+      await (await openSidebar(who)).getByRole("link", { name: stays!, exact: true }).click({ timeout: 30_000 });
+      await expect(editor(who)).toContainText("words", { timeout: 30_000 });
+    };
+    // Opened again from another screen, not by loading the app again: on Linux CI, WebKit's later loads in a context can
+    // stall (decision 0026).
+    const reopen = async (who: Page) => {
+      await openScreen(who, "Import");
+      await expect(editor(who)).toHaveCount(0);
+      await open(who);
+    };
+    /** What the server answers someone asking for each file, past whatever the browser holds. */
+    const answers = (who: Page) => who.evaluate((ids) => Promise.all(ids.map(async (id) => (await fetch(`/api/attachments/${id}`, { cache: "no-store" })).status)), before.map((f) => f.id));
+    await open(page);
+    const { page: ben } = await signIn(browser, inviteTo(workspaceId), "Ben");
+    await open(ben);
+    await bothShown(ben);
+    await query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [gone]);
+    // Asked at once, before the server has looked where else they are: nobody is told they're gone.
+    expect(await answers(ben)).not.toContain(404);
+    await reopen(ben);
+    await bothShown(ben);
+    await expect.poll(() => answers(ben), { timeout: 30_000 }).toEqual([200, 200]);
+    await query("DELETE FROM app.page WHERE id = $1", [gone]);
+    expect(await answers(ben)).not.toContain(404);
+    await reopen(ben);
+    await bothShown(ben);
+    await expect.poll(() => answers(ben), { timeout: 30_000 }).toEqual([200, 200]);
+    await reopen(page);
+    await bothShown(page);
+    expect(await filesOf(workspaceId)).toEqual(before);
+    await ben.screenshot({ path: info.outputPath("outlived.png") });
+    // Taken off the last page that had them: page history still shows them, to those who may see it.
+    keepVersion(await pageOf(workspaceId, stays!));
+    await editor(ben).locator("p", { hasText: "words" }).click();
+    await editor(ben).selectText();
+    await ben.keyboard.press("Backspace");
+    await expect(image(ben)).toHaveCount(0);
+    await saved(ben);
+    const old = ben.getByRole("region", { name: "Old version" });
+    await pageAction(ben, "History");
+    await ben.getByRole("complementary", { name: "Page history" }).locator(`ol.versions button:has(time[datetime^="2026-12-01"])`).click();
+    await expect.poll(() => old.locator('[data-type="image"] img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth), { timeout: 30_000 }).toBe(1);
+    const href = await old.locator('[data-type="file"] a').getAttribute("href");
+    expect(href).toMatch(/version=/);
+    expect(await ben.evaluate(async (url) => (await fetch(url)).text(), href!)).toContain("the brief");
   });
 });
 

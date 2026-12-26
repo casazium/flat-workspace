@@ -282,7 +282,7 @@ async function unusedFiles(which: string | undefined, pool: pg.Pool, print: (lin
     if (all.length === 0) print("no removed files are waiting");
     for (const w of all) {
       const waiting = w.files - w.keptByHistory;
-      const next = overdue(w.checkedAt) ? RESTARTS : waiting === 0 ? "page history shows all of them" : `the next can go from about ${day(canGoFrom(w.mostDays, w.checkedAt))}, unless page history shows it`;
+      const next = overdue(w.checkedAt) ? RESTARTS : waiting === 0 ? "page history shows all of them" : `the next can go from about ${day(canGoFrom(w.checksLeft, w.checkedAt))}, unless page history shows it`;
       print(`${w.workspaceId}: ${some(w.files, "file")}, ${some(w.bytes, "byte")} to come back; ${next}; checked ${w.checkedAt.toISOString()}`);
     }
     return 0;
@@ -294,7 +294,7 @@ async function unusedFiles(which: string | undefined, pool: pg.Pool, print: (lin
   const files = await filesWaitingIn(pool, which);
   if (files.length === 0) print(`no removed files are waiting in ${which}`);
   for (const f of files) {
-    print(`${f.id}  ${some(f.size, "byte")}, on no page at ${some(f.days, "check")}; ${overdue(f.checkedAt) ? RESTARTS : f.keptByHistory ? "page history shows it" : `can go from about ${day(canGoFrom(f.days, f.checkedAt))}, unless page history shows it`}`);
+    print(`${f.id}  ${some(f.size, "byte")}, on no page at ${some(f.days, "check")}${f.alone ? ", its own page deleted, so not counted toward storage" : ""}; ${overdue(f.checkedAt) ? RESTARTS : f.keptByHistory ? "page history shows it" : `can go from about ${day(canGoFrom(f.checksLeft, f.checkedAt))}, unless page history shows it`}`);
   }
   return 0;
 }

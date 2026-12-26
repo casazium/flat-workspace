@@ -38,7 +38,7 @@ import { LinkSection } from "../links/LinkSection.tsx";
 import { linkUrl } from "../links/token.ts";
 import { WorkspaceLinks } from "../links/WorkspaceLinks.tsx";
 import { claimAttachmentCache, clearAttachmentCache } from "../attachments/cache.ts";
-import { memberAttachments } from "../attachments/source.ts";
+import { memberAttachments, versionAttachments } from "../attachments/source.ts";
 import { createExports, type Exports } from "../exports/client.ts";
 import { ExportScreen } from "../exports/ExportScreen.tsx";
 import { createImports, type Imports } from "../imports/client.ts";
@@ -2226,6 +2226,8 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
     setRestoring(false);
   };
   const attachments = useMemo(() => memberAttachments(page.id), [page.id]);
+  const versionId = version?.id ?? null;
+  const versionFiles = useMemo(() => (versionId === null ? attachments : versionAttachments(versionId)), [versionId, attachments]);
   const [editor, setEditor] = useState<CommentsPanelProps["editor"]>(null);
   const [selected, setSelected] = useState<string | null>(null);
   // A notification's thread opens the phone's sheet to show it, when it arrives (not again on closing the sheet). A
@@ -2486,7 +2488,7 @@ function PageView({ page, connect, refs, writer, arriving, made, earlyTexts, pri
               </button>
             ) : null}
             {browsing && version !== null ? (
-              <VersionView version={version} title={page.title} editor={editor} refs={refs} openPage={openPage} attachments={attachments} restoring={restoring} problem={refusal} onRestore={() => void restore()} />
+              <VersionView version={version} title={page.title} editor={editor} refs={refs} openPage={openPage} attachments={versionFiles} restoring={restoring} problem={refusal} onRestore={() => void restore()} />
             ) : null}
           </div>
           {comments === undefined ? null : (

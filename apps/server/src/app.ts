@@ -673,22 +673,25 @@ export function buildApp({
     }
   };
 
+  /** The version in page history a file is shown in, when it is: it may be the last to show it (decision 0159). */
+  const versionOf = ({ version }: { version?: unknown }): string | null => (typeof version === "string" ? version : null);
+
   /**
    * Whether a file was found to hold malware (M7 PR 6c), for the page to say so where the file would be: the 403 a
    * download gets can't be read from an image or a download link. Answered to whoever may read the file, as it is.
    */
-  app.get<{ Params: { id: string } }>("/api/attachments/:id/state", async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { version?: unknown } }>("/api/attachments/:id/state", async (request, reply) => {
     const reader = await readerOf(request);
-    const { malware } = await readAttachment(pool, fileStore(), reader, request.params.id);
+    const { malware } = await readAttachment(pool, fileStore(), reader, request.params.id, versionOf(request.query));
     reply.header("cache-control", "private, no-store");
     return { malware };
   });
 
-  app.get<{ Params: { id: string } }>("/api/attachments/:id", async (request, reply) => {
+  app.get<{ Params: { id: string }; Querystring: { version?: unknown } }>("/api/attachments/:id", async (request, reply) => {
     const store = fileStore();
     const reader = await readerOf(request);
     if (!ATTACHMENT_ID.test(request.params.id)) throw new AttachmentError(404, "attachment not found");
-    const { attachment, malware, open } = await readAttachment(pool, store, reader, request.params.id);
+    const { attachment, malware, open } = await readAttachment(pool, store, reader, request.params.id, versionOf(request.query));
     // Before the ETag's 304 (M7 PR 6c): a browser holding a copy of a file later found infected can't keep it so.
     if (malware) throw new AttachmentError(403, "this file was found to hold malware, so it can't be downloaded");
     const etag = `"${attachment.hash}"`;

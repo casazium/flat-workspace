@@ -36,6 +36,8 @@ export const SNAPSHOT_TABLES = {
   "app.comment_thread": ["id", "page_id", "block_id", "anchor_start", "anchor_end", "quote", "resolved_at", "created_at"],
   "app.comment": ["id", "thread_id", "author_id", "body", "edited_at", "created_at"],
   "app.attachment": ["id", "workspace_id", "page_id", "content_hash", "size", "media_type", "name"],
+  // Read only to find files whose own page is in the trash or gone.
+  "app.attachment_shown": ["attachment_id", "page_id"],
   "app.file_scan": ["workspace_id", "content_hash", "verdict"],
   "page_bodies.page_body": ["page_id", "snapshot"],
   "page_bodies.page_update": ["seq", "page_id", "update"],
@@ -178,14 +180,17 @@ async function read(client: pg.PoolClient, { workspaceId, userId, scope }: Asked
   );
   const nameOf = new Map(people.map((p) => [p.id, p.name]));
 
-  // Files by their own page, which decides who may open them (readAttachment); never one found infected, nor, while
+  // Files by their own page, which decides who may open them, or, once that is in the trash or gone, by the first page
+  // here that shows them (readAttachment); never one found infected, nor, while
   // files are checked, one not checked yet.
   const files: ExportAttachment[] = [];
   const filesLeftOut: string[] = [];
   const listed = await q<{ id: string; page_id: string; name: string; media_type: string; size: string; content_hash: string; verdict: string | null }>(
-    `SELECT a.id, a.page_id, a.name, a.media_type, a.size, a.content_hash, s.verdict FROM app.attachment a
+    `SELECT a.id, coalesce(own.id, shown.id) AS page_id, a.name, a.media_type, a.size, a.content_hash, s.verdict FROM app.attachment a
        LEFT JOIN app.file_scan s ON s.workspace_id = a.workspace_id AND s.content_hash = a.content_hash
-     WHERE a.workspace_id = $1 AND a.page_id = ANY($2) ORDER BY a.id`,
+       LEFT JOIN app.page own ON own.id = a.page_id AND own.trashed_at IS NULL
+       LEFT JOIN LATERAL (SELECT min(s.page_id) AS id FROM app.attachment_shown s WHERE own.id IS NULL AND s.attachment_id = a.id AND s.page_id = ANY($2)) shown ON true
+     WHERE a.workspace_id = $1 AND coalesce(own.id, shown.id) = ANY($2) ORDER BY a.id`,
     [workspaceId, pageIds],
   );
   const here = new Map<string, boolean>();

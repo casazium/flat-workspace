@@ -381,3 +381,21 @@ describe("edge cases", () => {
     await lost.stop();
   });
 });
+
+describe("positive, files that outlive their page (decision 0159)", () => {
+  it("looks first for a picture copied out of a page that has gone, and puts it in the archive", async () => {
+    const { ws, ask } = await workspace();
+    const from = await ws.page("From");
+    const id = await ws.file(from, "copied.png", "the picture's bytes");
+    await ws.page("To", { doc: docOf(paragraph("t", "x"), { type: "image", attrs: { id: "i", attachmentId: id, url: null, alt: "x" } }) });
+    await pool.query("DELETE FROM app.page WHERE id = $1", [from]);
+    const exports = store();
+    const job = await ask();
+    const runner = runnerWith(exports);
+    await runner.kick();
+    await runner.idle();
+    const { token } = (await loadExport(pool, job.id))!;
+    const held = [...(await unzipped(exports.zip(job.id, token!))).values()].map((b) => Buffer.from(b).toString("latin1"));
+    expect(held).toContain("the picture's bytes");
+  });
+});

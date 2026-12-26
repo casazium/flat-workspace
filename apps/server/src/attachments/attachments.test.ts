@@ -1,4 +1,5 @@
 import { testDatabase } from "@workspace/db/testing";
+import { encodeDoc, jsonToYDoc } from "@workspace/editor";
 import { TERMS_VERSION } from "@workspace/schema/terms";
 import { DEV_SECRET, issueToken, LINK_AUDIENCE, LINK_VIEWER_NAME } from "@workspace/tokens";
 import type { FastifyInstance, LightMyRequestResponse } from "fastify";
@@ -13,6 +14,7 @@ import { ensureWorkspaceOn } from "../plans/testing.ts";
 import { memoryTransport } from "../mail.ts";
 import { ATTACHMENT_ID, fileUsed, saveAttachment } from "./attachments.ts";
 import { DiskFiles, workspaceFolder } from "./files.ts";
+import { lookForFiles } from "./shown.ts";
 import { clamd } from "../scan/clamd.ts";
 import { eicar, EICAR_SIGNATURE, fakeClamd, type FakeClamd } from "../scan/fake-clamd.ts";
 import { scanning, type Scanning } from "../scan/scanning.ts";
@@ -159,6 +161,7 @@ describe("positive", () => {
     expect(again.statusCode).toBe(304);
     expect(again.rawPayload.length).toBe(0);
     await pool.query("UPDATE app.page SET trashed_at = now() WHERE id = $1", [p]);
+    await lookForFiles(pool, WS);
     expect((await member.call("GET", `/api/attachments/${id}`, undefined, { "if-none-match": first.headers["etag"] as string })).statusCode).toBe(404);
   });
 
@@ -215,6 +218,8 @@ describe("positive", () => {
     await upload(member.call, gone, body);
     await upload(member.call, kept, other);
     await pool.query("DELETE FROM app.page WHERE id = $1", [gone]);
+    // Their rows outlive the page by a week (removed.test.ts and shown.test.ts), then go.
+    await pool.query("DELETE FROM app.attachment WHERE workspace_id = $1 AND page_id IS NULL", [WS]);
     const future = Date.now() + 2 * 24 * 60 * 60 * 1000;
     const before = (await filesOn()).length;
     // The week a file waits unused is tested in backups/files.test.ts; here, any file nothing uses may go.
@@ -689,5 +694,92 @@ describe("edge cases, malware scanning (M7 PR 6c)", () => {
     expect((await ask()).map((r) => r.statusCode)).toEqual([200, 200, 200]);
     await pool.query("DELETE FROM app.attachment WHERE id = $1", [id]);
     for (const answer of await ask()) expect([answer.statusCode, answer.json()]).toEqual([404, { error: "attachment not found" }]);
+  });
+});
+
+/** Files whose own page is in the trash or gone, through the API (decision 0159); shown.test.ts has the rules. */
+const body = (pageId: string, ...ids: string[]) =>
+  pool.query("INSERT INTO page_bodies.page_body (page_id, snapshot, compacted_at) VALUES ($1, $2, now() - interval '1 day') ON CONFLICT (page_id) DO UPDATE SET snapshot = EXCLUDED.snapshot", [
+    pageId,
+    Buffer.from(encodeDoc(jsonToYDoc({ type: "doc", content: [{ type: "paragraph", attrs: { id: "t" } }, ...ids.map((id) => ({ type: "image", attrs: { id: `b_${id}`, attachmentId: id, url: null, alt: "x" } }))] }))),
+  ]);
+
+describe("positive, files that outlive their page (decision 0159)", () => {
+  it("says a copy is being looked for, on both routes, then gives it", async () => {
+    const [from, to] = [await page(), await page()];
+    const { id } = (await upload(member.call, from, PNG, "x.png")).json<{ id: string }>();
+    await body(to, id);
+    await pool.query("DELETE FROM app.page WHERE id = $1", [from]);
+    for (const path of ["", "/state"]) {
+      const waiting = await member.call("GET", `/api/attachments/${id}${path}`);
+      expect([waiting.statusCode, waiting.json<{ error: string }>().error]).toEqual([503, "this file is being looked for: ask again in a moment"]);
+    }
+    await lookForFiles(pool, WS);
+    const got = await member.call("GET", `/api/attachments/${id}`);
+    expect([got.statusCode, got.rawPayload.equals(PNG)]).toEqual([200, true]);
+    expect((await member.call("GET", `/api/attachments/${id}/state`)).json()).toEqual({ malware: false });
+    const viewer = await linkFor(to, member.userId);
+    expect((await anonymous(`/api/attachments/${id}`, { authorization: `Bearer ${viewer.token}` })).statusCode).toBe(200);
+  });
+
+  it("gives a file by the version that shows it", async () => {
+    const [from, to] = [await page(), await page()];
+    const { id } = (await upload(member.call, from, PNG, "x.png")).json<{ id: string }>();
+    await body(to, id);
+    const { rows } = await pool.query<{ id: string }>("INSERT INTO page_bodies.page_history (page_id, snapshot, kind) SELECT page_id, snapshot, 'edits' FROM page_bodies.page_body WHERE page_id = $1 RETURNING id", [to]);
+    await body(to);
+    await pool.query("DELETE FROM app.page WHERE id = $1", [from]);
+    await lookForFiles(pool, WS);
+    await pool.query("UPDATE page_bodies.page_body SET compacted_at = now() - interval '1 day'");
+    const at = async (query: string) => [(await member.call("GET", `/api/attachments/${id}${query}`)).statusCode, (await member.call("GET", `/api/attachments/${id}/state${query}`)).statusCode];
+    expect(await at(`?version=${rows[0]!.id}`)).toEqual([200, 200]);
+    expect(await at("")).toEqual([404, 404]);
+  });
+});
+
+describe("negative, files that outlive their page (decision 0159)", () => {
+  it("refuses one found to hold malware wherever it is shown", async () => {
+    const [from, to] = [await page(), await page()];
+    const { id } = (await upload(member.call, from, fresh(), "x.bin")).json<{ id: string }>();
+    await body(to, id);
+    await pool.query("DELETE FROM app.page WHERE id = $1", [from]);
+    await lookForFiles(pool, WS);
+    await pool.query("INSERT INTO app.file_scan (workspace_id, content_hash, verdict, signature, scanned_at) SELECT workspace_id, content_hash, 'infected', 'Test.Sig', now() FROM app.attachment WHERE id = $1 ON CONFLICT (workspace_id, content_hash) DO UPDATE SET verdict = 'infected', signature = 'Test.Sig'", [id]);
+    expect((await member.call("GET", `/api/attachments/${id}`)).statusCode).toBe(403);
+    expect((await member.call("GET", `/api/attachments/${id}/state`)).json()).toEqual({ malware: true });
+  });
+});
+
+describe("edge cases, files that outlive their page (decision 0159)", () => {
+  it("counts bytes uploaded again that only a deleted page's file held", async () => {
+    const [from, to] = [await page(), await page()];
+    const bytes = fresh(100);
+    const { id } = (await upload(member.call, from, bytes)).json<{ id: string }>();
+    await pool.query("DELETE FROM app.page WHERE id = $1", [from]);
+    await lookForFiles(pool, WS);
+    const before = await stored();
+    expect((await pool.query("SELECT after_page FROM app.attachment WHERE id = $1", [id])).rows).toEqual([{ after_page: "alone" }]);
+    expect((await upload(member.call, to, bytes)).statusCode).toBe(201);
+    expect(await stored()).toBe(before + 100);
+  });
+
+  it("refuses such an upload when the workspace is full, though the bytes are still on the disk", async () => {
+    const ws = "w_attach_full_again";
+    await ensureWorkspace(pool, ws, "Full");
+    const someone = await signedIn("member", ws);
+    const [from, to] = [await page(ws), await page(ws)];
+    const bytes = fresh(1000);
+    expect((await upload(someone.call, from, bytes)).statusCode).toBe(201);
+    await pool.query("DELETE FROM app.page WHERE id = $1", [from]);
+    await lookForFiles(pool, ws);
+    expect(await stored(ws)).toBe(0);
+    for (let i = 0; i < 4; i++) expect((await upload(someone.call, to, fresh(900))).statusCode).toBe(201);
+    expect((await upload(someone.call, to, bytes)).statusCode).toBe(413);
+  });
+
+  it("takes a version given twice, or empty, as none", async () => {
+    const p = await page();
+    const { id } = (await upload(member.call, p, fresh())).json<{ id: string }>();
+    for (const query of ["?version=", "?version=a&version=b"]) expect((await member.call("GET", `/api/attachments/${id}${query}`)).statusCode).toBe(200);
   });
 });

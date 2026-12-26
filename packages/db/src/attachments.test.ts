@@ -41,12 +41,12 @@ describe("positive", () => {
     expect(await bytes("w2")).toBe(0);
   });
 
-  it("deletes a page's attachments with the page", async () => {
+  it("keeps a page's attachments once the page is deleted, without a page (decision 0159)", async () => {
     await db.pool.query("INSERT INTO app.page (id, workspace_id, sort_key) VALUES ('gone', 'w1', 'z')");
     const id = attachmentId();
     await add(id, "gone", HASH("3"), 10);
     await db.pool.query("DELETE FROM app.page WHERE id = 'gone'");
-    expect((await db.pool.query("SELECT 1 FROM app.attachment WHERE id = $1", [id])).rowCount).toBe(0);
+    expect((await db.pool.query("SELECT page_id FROM app.attachment WHERE id = $1", [id])).rows).toEqual([{ page_id: null }]);
   });
 
   it("decides a member's, a guest's and a link's access to a page as packages/access does", async () => {

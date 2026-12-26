@@ -130,7 +130,10 @@ From the Claude Code handoff in [research/proposal-v3.md](research/proposal-v3.m
 - [ ] **From those reviews, still to do:**
   - [x] Changes other than page text that wait to be sent outlive someone else's sign-in on the same browser, for 30 days, as page text does, and are only sent from the account that made them ([decision 0121](decisions/0121-changes-wait-for-their-owner.md))
   - [x] Files taken out of pages are deleted after 30 days on no page, once page history no longer shows them ([plan](design/removed-files.md), [decision 0151](decisions/0151-removed-files.md), [demo](demos/removed-files.md)).
-  - [ ] A plan for deleting pages in the trash for good. It must first settle pictures copied to other pages, whose files go with the page they were uploaded to.
+  - [ ] Pages in the trash can be deleted for good ([plan](design/delete-for-good.md), approved 2026-12-25).
+    - [x] First, files outlive their page ([decision 0159](decisions/0159-files-outlive-their-page.md)): a picture two pages use stays on one when the other goes to the trash or is deleted.
+    - [ ] Then the Trash screen's Delete for good and Empty trash.
+  - [ ] Cutting or copying an image or file block and pasting it loses it, on the same page too. Found while building the item above. A pasted copy should have a file record of its own, so everyone who can open the page sees it.
   - [ ] By January's end: compare `admin unused-files` on staging with a few real pages, before the first files can be deleted.
   - [x] Take one realistic database from an old migration to the newest in a test, and replay an older client's uploads.
   - [x] End to end: two tabs, one signing out while the other holds unsent edits; an email or Slack link into a workspace that isn't open.

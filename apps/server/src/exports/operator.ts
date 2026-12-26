@@ -6,6 +6,7 @@ import { ExportFiles, type FreeBytes } from "./files.ts";
 import { inlineBuild } from "./host.ts";
 import { ExportProblem, newExportId, scopeFor } from "./jobs.ts";
 import { takeSnapshot } from "./snapshot.ts";
+import { lookBeforeExport } from "../attachments/shown.ts";
 import type { Role } from "@workspace/access";
 
 /**
@@ -47,6 +48,7 @@ export async function exportAs(pool: pg.Pool, [person, workspaceId, path]: reado
   const work = await mkdtemp(join(dirname(out), `.${basename(out)}-`));
   try {
     const room = new ExportFiles(work, deps.free);
+    await lookBeforeExport(pool, workspaceId, signal);
     await takeSnapshot(pool, { workspaceId, userId: who.id, scope }, work, { scanned: deps.scanned, has: (w, hash) => deps.files.has(w, hash), room: (bytes) => room.room(bytes), signal });
     signal.throwIfAborted();
     const zip = join(work, "export.zip");

@@ -47,7 +47,7 @@ A file belonged to the page it was uploaded to, and went only with that page. Ta
 - **An undo, or a device away for more than 30 days,** can bring back a block whose file is gone. A file's block then says it isn't available, and an image that it is unavailable. The words are the same for a file the reader may not open, as the server's answer is. A block asks again three times in about a minute, then whenever the browser is back online or its tab is looked at again.
 - **A change not yet stored** in the moment before a deletion isn't seen. Preventing that would mean a lock on every save.
 - **Pages in the trash keep their files,** for good until there is a way to delete them. That is the next plan.
-- **A picture copied to another page still belongs to the first** (0060), and goes if that page is deleted for good.
+- **A file two pages show belongs to one of them** (0060). Since [0159](0159-files-outlive-their-page.md) it stays when that page is deleted for good. A file only a deleted page had goes after 7 days, not 30.
 - **A page in another workspace doesn't keep a file.** Someone in both workspaces may see it there if a page is copied across, until it goes from the workspace it was added in.
 - **Exports hold removed files** until they are deleted.
 

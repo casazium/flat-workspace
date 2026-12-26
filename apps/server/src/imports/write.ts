@@ -295,7 +295,7 @@ async function recordFiles({ files, quotaBytes }: WriteDeps, db: pg.ClientBase, 
       left.push({ path: p.write.path, what: "attachment", why: p.problem! });
       continue;
     }
-    const known = await db.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 LIMIT 1", [job.workspaceId, p.received.hash]);
+    const known = await db.query("SELECT 1 FROM app.attachment WHERE workspace_id = $1 AND content_hash = $2 AND after_page IS DISTINCT FROM 'alone' LIMIT 1", [job.workspaceId, p.received.hash]);
     if (known.rows.length === 0 && bytes + p.received.size > quota) {
       left.push({ path: p.write.path, what: "attachment", why: "the workspace's storage is full" });
       continue;
