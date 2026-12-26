@@ -15,13 +15,13 @@ A file belongs to one page ([0060](0060-attachments.md)), and that page decided 
 
 **A deleted page leaves its files.** `app.attachment.page_id` becomes null instead of taking the row with it, whatever deleted the page.
 
-**A table says where each file is shown:** `app.attachment_shown`, without the file's own page. It only suggests pages to ask about. Access is decided at each request.
+**A table says where each file is shown:** `app.attachment_shown`, without the file's own page. It only suggests pages to ask about. Access is decided at each request, and a page saved since the last look is read again, so a file taken off a page closes to that page's readers at once.
 
-**The server looks for files when the database asks.** A look reads every page's stored bytes, as the daily check does ([0151](0151-removed-files.md)), which fills the table too. Triggers ask for one in the transaction that puts a page in the trash or deletes it. So nothing that does either has to remember to, and a restart loses nothing. The server checks every 2 seconds.
+**The server looks for files when the database asks.** A look reads every page's stored bytes, as the daily check does ([0151](0151-removed-files.md)), which fills the table too. Triggers ask for one in the transaction that puts a page in the trash or deletes it. So nothing that does either has to remember to, and a restart loses nothing. The server checks every 2 seconds, and leaves 10 between two looks at one workspace.
 
-**Until the look is done, the answer is 503, not 404.** The block asks again by itself, and a device keeps its offline copy. If a page was saved since the last look, someone opening a file that wasn't found asks for another, at most once a minute for a workspace. People who aren't in the workspace always get 404.
+**Until the look is done, the answer is 503, not 404.** The block asks again by itself, and a device keeps its offline copy. If a page was saved since the last look, someone opening a file that wasn't found asks for another, at most once a minute for a workspace. People who aren't in the workspace, or whose link no longer works, always get 404. So someone who already has a file's id can tell from a 503 that something in the workspace was saved, but not what or by whom.
 
-**A version in page history shows its files to those who can see the version.** The app says which version it's showing, and the server checks that it holds the file and that the reader may edit its page.
+**A version in page history shows its files to those who can see the version.** The app says which version it's showing, and the server checks that it holds the file, that the plan still keeps it, and that the reader may edit its page.
 
 **How long a file is kept once its page is deleted:**
 
@@ -40,7 +40,7 @@ The bytes go a week later, as before. After a backup is restored every file wait
 ## Who gains access
 
 - **Putting page A in the trash shows its files on page B to everyone who can open B,** guests and people with a read-only link included. Before, those who couldn't open A saw "Image unavailable" there. The product owner chose this on 2026-12-25.
-- **Someone who kept a file's id** and put it on a page of their own in the same workspace can open the file once its own page is in the trash or gone. An id is 24 random characters, found only in pages that show the file. The server can't tell this from an honest use.
+- **Someone who kept a file's id or address** and put it on a page of their own in the same workspace can open the file once its own page is in the trash or gone, and so can that page's readers. An id is 24 random characters, found in pages and versions that show the file and in its address. The server can't tell this from an honest use.
 
 ## Not chosen
 

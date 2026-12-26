@@ -84,7 +84,8 @@ describe("positive", () => {
     const p = await page();
     await q(`INSERT INTO auth."user" (id, name, email, "emailVerified") VALUES ('u_out', 'O', 'out@example.test', true)`);
     await q("INSERT INTO app.page_link (id, page_id, workspace_id, created_by) VALUES ('l_out', $1, $2, 'u_out')", [p, w]);
-    expect(await linkedPage(db.pool, "l_out")).toBe(p);
+    expect(await linkedPage(db.pool, "l_out", w)).toBe(p);
+    expect(await linkedPage(db.pool, "l_out", "w_other")).toBeNull();
   });
 });
 
@@ -128,7 +129,7 @@ describe("negative", () => {
 
   it("keeps an asking and its time together, and finds no page for a link that isn't there", async () => {
     await expect(q("INSERT INTO app.file_look (workspace_id, asked) VALUES ($1, 1)", [w])).rejects.toThrow(/file_look_due/);
-    expect(await linkedPage(db.pool, "l_nowhere")).toBeNull();
+    expect(await linkedPage(db.pool, "l_nowhere", w)).toBeNull();
   });
 });
 
@@ -175,6 +176,15 @@ describe("edge cases", () => {
     await q("SELECT app.ask_file_look($1, now() + interval '1 minute')", [w]);
     expect(await due()).toEqual([{ due: true }]);
     expect(Number(await asked())).toBe(Number(first) + 2);
+  });
+
+  it("begins no sooner than ten seconds after the last look began", async () => {
+    await q("INSERT INTO app.file_look (workspace_id, looked, looked_at) VALUES ($1, 1, now())", [w]);
+    await q("SELECT app.ask_file_look($1)", [w]);
+    expect(await q("SELECT due_at = looked_at + interval '10 seconds' AS later FROM app.file_look WHERE workspace_id = $1", [w])).toEqual([{ later: true }]);
+    await q("UPDATE app.file_look SET asked = NULL, due_at = NULL, looked_at = now() - interval '1 hour' WHERE workspace_id = $1", [w]);
+    await q("SELECT app.ask_file_look($1)", [w]);
+    expect(await q("SELECT due_at <= now() AS due FROM app.file_look WHERE workspace_id = $1", [w])).toEqual([{ due: true }]);
   });
 
   it("counts bytes two files share while either counts", async () => {

@@ -46,7 +46,7 @@ CREATE TABLE app.file_look (
   workspace_id text PRIMARY KEY,
   -- Set when something asks for a look, and back to null by a look begun after that. Each asking has its own number.
   asked        bigint,
-  -- When that look may begin: at once for a page put in the trash, a minute after the last look for a reader's asking.
+  -- When that look may begin: at once for a page put in the trash, or 10 seconds after the last look, and a minute after the last look for a reader's asking.
   due_at       timestamptz,
   -- The number the newest look had as it began: one that read earlier, and finishes later, writes nothing.
   looked       bigint,
@@ -58,7 +58,9 @@ CREATE INDEX file_look_asked ON app.file_look (asked) WHERE asked IS NOT NULL;
 
 CREATE FUNCTION app.ask_file_look(workspace text, due timestamptz DEFAULT now()) RETURNS void LANGUAGE sql AS $$
   INSERT INTO app.file_look (workspace_id, asked, due_at) VALUES (workspace, nextval('app.file_look_stamp'), due)
-  ON CONFLICT (workspace_id) DO UPDATE SET asked = EXCLUDED.asked, due_at = LEAST(app.file_look.due_at, EXCLUDED.due_at)
+  ON CONFLICT (workspace_id) DO UPDATE SET asked = EXCLUDED.asked,
+    -- Ten seconds apart at least: a page put in the trash and restored over and over mustn't keep every other workspace waiting.
+    due_at = LEAST(app.file_look.due_at, GREATEST(EXCLUDED.due_at, app.file_look.looked_at + interval '10 seconds'))
 $$;
 
 -- A page deleted for good, whatever deleted it, leaves its files without one.

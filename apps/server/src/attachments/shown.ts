@@ -1,4 +1,5 @@
 import { linkedPage, loadLinkAccess, loadPageAccess, READABLE_PAGES_SQL } from "@workspace/db/access";
+import { readVersion } from "@workspace/sync/history";
 import type pg from "pg";
 import { lockWorkspaces } from "../upload/store.ts";
 import { filesNamed, idFinder, PAGE, PAGES, type PageRow } from "./removed.ts";
@@ -86,7 +87,7 @@ export async function writeShown(pool: pg.Pool, workspaceId: string, { seq, at, 
       );
       // Asked again since the reading began: it stays asked, and is looked at anew.
       await client.query(
-        `UPDATE app.file_look SET looked = $2, looked_at = $4, asked = CASE WHEN asked = $3::bigint THEN NULL ELSE asked END, due_at = CASE WHEN asked = $3::bigint THEN NULL ELSE due_at END
+        `UPDATE app.file_look SET looked = $2, looked_at = $4, asked = CASE WHEN asked = $3::bigint THEN NULL ELSE asked END, due_at = CASE WHEN asked IS NULL OR asked = $3::bigint THEN NULL ELSE GREATEST(due_at, $4::timestamptz + interval '10 seconds') END
           WHERE workspace_id = $1`,
         [workspaceId, seq, asked, at],
       );
@@ -188,25 +189,49 @@ export function startLooks({ pool, log, now = Date.now }: { pool: pg.Pool; log: 
 /** Who is asking to read: a signed-in person, or a read-only link's viewer. */
 export type Reader = { kind: "user"; userId: string } | { kind: "link"; linkId: string };
 
-/** Whether the reader may open a page that shows a file, by where it was last found. */
+/** SQL: whether page `id` was saved since the workspace's last look began. */
+const savedSince = (id: string) =>
+  `(EXISTS (SELECT 1 FROM page_bodies.page_body b WHERE b.page_id = ${id} AND b.compacted_at > f.looked_at - interval '${SAVED_LATE}')
+    OR EXISTS (SELECT 1 FROM page_bodies.page_update u WHERE u.page_id = ${id} AND u.created_at > f.looked_at - interval '${SAVED_LATE}'))`;
+
+/**
+ * Whether the reader may open a page that shows a file. The last look says which pages to ask about; one saved since is
+ * read again, so a file taken off a page stops opening for that page's readers at once.
+ */
 export async function mayOpenAPageShowing(pool: pg.Pool, reader: Reader, workspaceId: string, fileId: string): Promise<boolean> {
-  if (reader.kind === "user") {
-    const found = await pool.query(`SELECT 1 FROM app.attachment_shown s WHERE s.attachment_id = $3 AND s.page_id IN (${READABLE_PAGES_SQL}) LIMIT 1`, [workspaceId, reader.userId, fileId]);
-    return found.rowCount === 1;
+  const root = reader.kind === "link" ? await workingLink(pool, reader.linkId, workspaceId) : null;
+  if (reader.kind === "link" && root === null) return false;
+  const { rows } =
+    reader.kind === "user"
+      ? await pool.query<{ id: string; saved: boolean }>(
+          `SELECT s.page_id AS id, ${savedSince("s.page_id")} AS saved FROM app.attachment_shown s JOIN app.file_look f ON f.workspace_id = $1
+            WHERE s.attachment_id = $3 AND s.page_id IN (${READABLE_PAGES_SQL}) ORDER BY saved, s.page_id`,
+          [workspaceId, reader.userId, fileId],
+        )
+      : // The pages a link could open are the one it's to and those under it.
+        await pool.query<{ id: string; saved: boolean }>(
+          `WITH RECURSIVE up (start, id) AS (
+             SELECT s.page_id, s.page_id FROM app.attachment_shown s JOIN app.page p ON p.id = s.page_id WHERE s.attachment_id = $1 AND p.trashed_at IS NULL
+             UNION SELECT up.start, p.parent_id FROM up JOIN app.page p ON p.id = up.id WHERE p.parent_id IS NOT NULL AND up.id <> $2
+           )
+           SELECT up.start AS id, ${savedSince("up.start")} AS saved FROM up JOIN app.file_look f ON f.workspace_id = $3 WHERE up.id = $2 ORDER BY saved, up.start`,
+          [fileId, root, workspaceId],
+        );
+  const find = idFinder([fileId]);
+  for (const { id, saved } of rows) {
+    if (saved) {
+      const page = (await pool.query<PageRow>(PAGE, [id])).rows[0];
+      if (page === undefined || filesNamed({ ...page, unkept: false }, find).size === 0) continue;
+    }
+    if (reader.kind === "user" || (await loadLinkAccess(pool, reader.linkId, id)).level !== "none") return true;
   }
-  // The pages a link could open are the one it's to and those under it: looked at one by one, until one opens.
-  const root = await linkedPage(pool, reader.linkId);
-  if (root === null) return false;
-  const { rows } = await pool.query<{ id: string }>(
-    `WITH RECURSIVE up (start, id) AS (
-       SELECT s.page_id, s.page_id FROM app.attachment_shown s JOIN app.page p ON p.id = s.page_id WHERE s.attachment_id = $1 AND p.trashed_at IS NULL
-       UNION SELECT up.start, p.parent_id FROM up JOIN app.page p ON p.id = up.id WHERE p.parent_id IS NOT NULL AND up.id <> $2
-     )
-     SELECT start AS id FROM up WHERE id = $2 ORDER BY start`,
-    [fileId, root],
-  );
-  for (const { id } of rows) if ((await loadLinkAccess(pool, reader.linkId, id)).level !== "none") return true;
   return false;
+}
+
+/** The page a link of the workspace is to, while the link opens it: not once it, its maker or the page is gone, or links are off. */
+async function workingLink(pool: pg.Pool, linkId: string, workspaceId: string): Promise<string | null> {
+  const root = await linkedPage(pool, linkId, workspaceId);
+  return root !== null && (await loadLinkAccess(pool, linkId, root)).level !== "none" ? root : null;
 }
 
 const VERSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -214,29 +239,29 @@ const VERSION_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 /** Whether a version in page history shows a file, and the person may see that version: those who can edit its page may. */
 export async function maySeeVersionShowing(pool: pg.Pool, reader: Reader, workspaceId: string, fileId: string, versionId: string): Promise<boolean> {
   if (reader.kind !== "user" || !VERSION_ID.test(versionId)) return false;
-  const { rows } = await pool.query<{ page_id: string }>(
-    "SELECT h.page_id FROM page_bodies.page_history h JOIN app.page p ON p.id = h.page_id WHERE h.id = $1 AND p.workspace_id = $2 AND position(convert_to($3, 'UTF8') IN h.snapshot) > 0",
-    [versionId, workspaceId, fileId],
-  );
-  return rows[0] !== undefined && (await loadPageAccess(pool, reader.userId, rows[0].page_id)) === "edit";
+  const { rows } = await pool.query<{ page_id: string }>("SELECT h.page_id FROM page_bodies.page_history h JOIN app.page p ON p.id = h.page_id WHERE h.id = $1 AND p.workspace_id = $2", [versionId, workspaceId]);
+  const pageId = rows[0]?.page_id;
+  if (pageId === undefined || (await loadPageAccess(pool, reader.userId, pageId)) !== "edit") return false;
+  // As the history screen reads it: one older than the plan keeps shows nothing, though it isn't deleted yet.
+  const version = await readVersion(pool, pageId, versionId);
+  return version !== null && Buffer.from(version.snapshot).includes(fileId);
 }
 
 /**
  * Whether a file whose own page is in the trash or gone may yet turn out to be on a page the reader can open: a look at
  * the workspace is due, or a page was saved since the last one, and may hold a copy made meanwhile: then a look is
  * asked for here. Otherwise the last look's answer stands.
- * Someone who isn't in the workspace is never told to wait.
+ * Someone who isn't in the workspace, or whose link no longer works, is never told to wait.
  */
 export async function lookIsDue(pool: pg.Pool, reader: Reader, workspaceId: string): Promise<boolean> {
   const here =
     reader.kind === "user"
-      ? await pool.query("SELECT 1 FROM app.workspace_member WHERE workspace_id = $1 AND user_id = $2 AND removed_at IS NULL", [workspaceId, reader.userId])
-      : await pool.query("SELECT 1 FROM app.page_link WHERE id = $2 AND workspace_id = $1 AND revoked_at IS NULL", [workspaceId, reader.linkId]);
-  if (here.rowCount === 0) return false;
+      ? (await pool.query("SELECT 1 FROM app.workspace_member WHERE workspace_id = $1 AND user_id = $2 AND removed_at IS NULL", [workspaceId, reader.userId])).rowCount === 1
+      : (await workingLink(pool, reader.linkId, workspaceId)) !== null;
+  if (!here) return false;
   const { rows } = await pool.query<{ asked: boolean; looked: boolean; saved: boolean }>(
     `SELECT f.asked IS NOT NULL AS asked, f.looked_at IS NOT NULL AS looked,
-            EXISTS (SELECT 1 FROM app.page p JOIN page_bodies.page_body b ON b.page_id = p.id WHERE p.workspace_id = f.workspace_id AND b.compacted_at > f.looked_at - interval '${SAVED_LATE}')
-            OR EXISTS (SELECT 1 FROM app.page p JOIN page_bodies.page_update u ON u.page_id = p.id WHERE p.workspace_id = f.workspace_id AND u.created_at > f.looked_at - interval '${SAVED_LATE}') AS saved
+            EXISTS (SELECT 1 FROM app.page p WHERE p.workspace_id = f.workspace_id AND ${savedSince("p.id")}) AS saved
        FROM app.file_look f WHERE f.workspace_id = $1`,
     [workspaceId],
   );

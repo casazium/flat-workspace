@@ -520,6 +520,7 @@ describe("edge cases", () => {
     try {
       await new Promise((r) => setTimeout(r, 100));
       expect((await lookRow())?.looked).toBe(first?.looked);
+      await pool.query("UPDATE app.file_look SET looked_at = looked_at - interval '10 seconds' WHERE workspace_id = $1", [ws.id]);
       await trash(b);
       await pool.query("UPDATE app.page SET trashed_at = NULL WHERE id = $1", [a]);
       await trash(a);
@@ -587,6 +588,120 @@ describe("edge cases", () => {
     await pool.query("UPDATE page_bodies.page_body SET snapshot = $2 WHERE page_id = $1", [b, Buffer.from(`\xff\xff ${id} \xff`, "latin1")]);
     await trash(a);
     await look();
+    expect(await get(user(ben), id)).toBe(200);
+  });
+});
+
+/** Findings of the access review: what the last look says may be old by the time someone asks. */
+const save = async (pageId: string, doc: object) => {
+  await ws.body(pageId, encodeDoc(jsonToYDoc(doc)));
+  await pool.query("UPDATE page_bodies.page_body SET compacted_at = now() WHERE page_id = $1", [pageId]);
+};
+
+describe("positive, a page saved since the last look", () => {
+  it("still opens a file for a page's readers when a save left it there", async () => {
+    const { a, b, id } = await copied();
+    await share(b, gus);
+    const viewer = await link(b);
+    await trash(a);
+    await look();
+    await save(b, showing(id));
+    expect([await get(user(gus), id), await get(viewer, id)]).toEqual([200, 200]);
+  });
+
+  it("opens a version's file while the plan keeps the version", async () => {
+    const { a, b, id } = await copied();
+    const kept = await version(b, showing(id));
+    await save(b, showing());
+    await destroy(a);
+    await look();
+    expect(await get(user(ben), id, kept)).toBe(200);
+  });
+});
+
+describe("negative, a page saved since the last look", () => {
+  it("closes a file at once to the readers of a page it was taken off, merged or not", async () => {
+    const { a, b, id } = await copied();
+    await share(b, gus);
+    const viewer = await link(b);
+    await trash(a);
+    await look();
+    await settled();
+    expect([await get(user(gus), id), await get(viewer, id)]).toEqual([200, 200]);
+    await save(b, showing());
+    expect([await get(user(gus), id), await get(viewer, id)]).toEqual([503, 503]);
+    await look();
+    await settled();
+    expect([await get(user(gus), id), await get(viewer, id)]).toEqual([404, 404]);
+  });
+
+  it("doesn't open a file by a version older than the plan keeps, though it isn't deleted yet", async () => {
+    const { a, b, id } = await copied();
+    const old = await version(b, showing(id));
+    await pool.query("UPDATE page_bodies.page_history SET taken_at = now() - interval '400 days' WHERE id = $1", [old]);
+    await save(b, showing());
+    await destroy(a);
+    await look();
+    await settled();
+    expect(await get(user(ben), id, old)).toBe(404);
+  });
+
+  it("answers 404 to a link that no longer works, and asks for no look", async () => {
+    const { a, b, id } = await copied();
+    const viewer = await link(b);
+    await trash(a);
+    const now = async () => [await get(viewer, id), (await lookRow())?.asked ?? null];
+    expect((await now())[0]).toBe(503);
+    await look();
+    await save(b, showing(id));
+    for (const [off, on] of [
+      ["UPDATE app.workspace SET links_enabled = false WHERE id = $1", "UPDATE app.workspace SET links_enabled = true WHERE id = $1"],
+      ["UPDATE app.workspace_member SET removed_at = now() WHERE workspace_id = $1 AND role = 'owner'", "UPDATE app.workspace_member SET removed_at = NULL WHERE workspace_id = $1"],
+    ] as const) {
+      await pool.query(off, [ws.id]);
+      expect(await now(), off).toEqual([404, null]);
+      await pool.query(on, [ws.id]);
+      expect(await get(viewer, id)).toBe(200);
+    }
+  });
+});
+
+describe("edge cases, a page saved since the last look", () => {
+  it("opens a file by another page still showing it when the first was saved without it", async () => {
+    const { a, b, id } = await copied();
+    await ws.page("C", { doc: showing(id) });
+    await trash(a);
+    await look();
+    await save(b, showing());
+    expect(await get(user(ben), id)).toBe(200);
+  });
+
+  it("asks a dead link's few questions however many pages show the file", async () => {
+    const { a, b, id } = await copied();
+    for (let i = 0; i < 30; i++) await ws.page(`C${i}`, { parent: b, doc: showing(id) });
+    const viewer = await link(b);
+    await trash(a);
+    await look();
+    await pool.query("UPDATE app.page_link SET revoked_at = now()");
+    let asked = 0;
+    const counting = new Proxy(pool, {
+      get(target, key) {
+        if (key === "query") return (sql: string, values?: unknown[]) => (asked++, target.query(sql, values));
+        const value = Reflect.get(target, key) as unknown;
+        return typeof value === "function" ? (value as (...a: unknown[]) => unknown).bind(target) : value;
+      },
+    });
+    await expect(readAttachment(counting, files, viewer, id)).rejects.toThrow("not found");
+    expect(asked).toBeLessThan(12);
+  });
+
+  it("waits ten seconds between looks when a page goes to the trash and back over and over", async () => {
+    const { a, id } = await copied();
+    await trash(a);
+    await look();
+    await pool.query("UPDATE app.page SET trashed_at = NULL WHERE id = $1", [a]);
+    await trash(a);
+    expect(await lookRow()).toMatchObject({ due: false });
     expect(await get(user(ben), id)).toBe(200);
   });
 });

@@ -78,7 +78,7 @@ This notice describes how Decklepad handles personal data today: what it collect
 | Files and images taken out of a page | Until no page has shown them for 30 days and page history no longer does, then about a week more on our server. Write to us if one must go sooner |
 | Files and images of a deleted page | While another page or page history shows them. Otherwise 7 days, then about a week more on our server |
 | A deleted workspace | Purged about 30 days after deletion; its owner can ask for it back until then. A purge can wait while billing is settled, and a few billing and usage records outlive it without the workspace |
-| A deleted account | Removed when you delete it, with your Private pages, sessions and notifications. What you wrote in shared pages stays, without your name. Copies in backups, logs and providers' systems follow their own times below |
+| A deleted account | Removed when you delete it, with your Private pages, sessions and notifications. Files on those pages follow the row above on deleted pages. What you wrote in shared pages stays, without your name. Copies in backups, logs and providers' systems follow their own times below |
 | Sessions | Until the session is ended or your account is deleted; an expired session, with its IP address and browser details, is deleted about 30 days after it expired |
 | Your acceptance of the terms | Until your account is deleted |
 | Notifications, agent activity | 90 days |
