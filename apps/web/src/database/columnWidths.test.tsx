@@ -175,6 +175,10 @@ describe("positive", () => {
     expect(width(NOTES)).toBe(COLUMN_WIDTH + 2 * WIDTH_STEP);
     arrow("ArrowLeft");
     expect(width(NOTES)).toBe(COLUMN_WIDTH + WIDTH_STEP);
+    // Without Shift it is the browser's Back, not a width.
+    arrow("ArrowRight", { altKey: true });
+    expect(width(NOTES)).toBe(COLUMN_WIDTH + WIDTH_STEP);
+    selectCell("Notes, Row 1");
     // The selection hasn't moved; an arrow alone moves it, to the names, whose column is then the one.
     arrow("ArrowLeft", {});
     arrow("ArrowRight");
@@ -369,27 +373,30 @@ describe("edge cases", () => {
 
   it("saves what the keys changed when the view is left before they are, and when the page is", async () => {
     const { rows, unmount } = setup({}, { more: [view("v_two", { name: "Two" })] });
+    // Well before it would be saved anyway.
+    const atOnce = { timeout: SAVE_WIDTHS_MS / 3 };
     await ready();
     selectCell("Notes, Row 1");
     arrow("ArrowRight");
     fireEvent.click(screen.getByRole("tab", { name: /Two/ }));
-    await waitFor(() => expect(saves(rows)).toEqual([["v_all", [`width:${NOTES}`]]]));
+    await waitFor(() => expect(saves(rows)).toEqual([["v_all", [`width:${NOTES}`]]]), atOnce);
     expect(stored(rows, "v_two")).toBeUndefined();
     selectCell("Notes, Row 1");
     arrow("ArrowRight");
     fireEvent(window, new Event("pagehide"));
-    await waitFor(() => expect(stored(rows, "v_two")).toEqual({ [NOTES]: COLUMN_WIDTH + WIDTH_STEP }));
+    await waitFor(() => expect(stored(rows, "v_two")).toEqual({ [NOTES]: COLUMN_WIDTH + WIDTH_STEP }), atOnce);
     // A phone may stop the page once it's hidden, with nothing more said.
     arrow("ArrowRight");
     fireEvent(document, new Event("visibilitychange"));
+    await new Promise((r) => setTimeout(r, 50));
     expect(saves(rows)).toHaveLength(2);
     const seen = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
     fireEvent(document, new Event("visibilitychange"));
-    await waitFor(() => expect(stored(rows, "v_two")).toEqual({ [NOTES]: COLUMN_WIDTH + 2 * WIDTH_STEP }), { timeout: SAVE_WIDTHS_MS / 2 });
+    await waitFor(() => expect(stored(rows, "v_two")).toEqual({ [NOTES]: COLUMN_WIDTH + 2 * WIDTH_STEP }), atOnce);
     seen.mockRestore();
     arrow("ArrowRight");
     unmount();
-    await waitFor(() => expect(stored(rows, "v_two")).toEqual({ [NOTES]: COLUMN_WIDTH + 3 * WIDTH_STEP }));
+    await waitFor(() => expect(stored(rows, "v_two")).toEqual({ [NOTES]: COLUMN_WIDTH + 3 * WIDTH_STEP }), atOnce);
     expect(saves(rows)).toHaveLength(4);
   });
 
@@ -433,7 +440,26 @@ describe("edge cases", () => {
     await waitFor(() => expect(stored(rows)).toEqual({ [NOTES]: COLUMN_WIDTH + 100 }));
     await act(async () => {});
     arrives(rows, { columnWidths: { [NOTES]: 70 } });
-    await waitFor(() => expect(width(NOTES)).toBe(70), { timeout: SETTLE_MS + 2_000 });
+    await waitFor(() => expect(width(NOTES)).toBe(70), { timeout: SETTLE_MS / 2 });
+  });
+
+  it("shows someone else's changes that arrive with one made here, and theirs to the same column soon after", async () => {
+    const rows = sqliteRows();
+    seedDatabase(rows, { views: [view("v_all", { name: "All" })] });
+    // Theirs lands between this one's write and the table reading it, so what is read never holds this one's width.
+    let theirs = false;
+    rows.onChange(() => {
+      if (theirs || rows.queue.length === 0) return;
+      theirs = true;
+      const now = rows.db.prepare("SELECT * FROM database_view WHERE id = 'v_all'").get() as { id: string; view: string };
+      rows.put("database_view", { ...now, view: JSON.stringify({ ...(JSON.parse(now.view) as View), columnWidths: { [NOTES]: 70, title: 300 } }) });
+    });
+    render(<Views rows={rows} />);
+    await ready();
+    drag(NOTES, 100);
+    await waitFor(() => expect(width("title")).toBe(300), { timeout: SETTLE_MS / 2 });
+    expect(width(NOTES)).toBe(COLUMN_WIDTH + 100);
+    await waitFor(() => expect(width(NOTES)).toBe(70), { timeout: SETTLE_MS + 1_000 });
   });
 
   it("scrolls the table under a drag held at its right edge, and the column grows with it", async () => {

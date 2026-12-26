@@ -438,8 +438,8 @@ form input, form select, form textarea { font-weight: 400; }
 .database .col-edge { position: absolute; top: 0; right: 0; bottom: 0; width: 9px; cursor: col-resize; touch-action: none; user-select: none; }
 .database .col-edge:hover, .database .grid.resizing .col-edge:active { box-shadow: inset -3px 0 0 var(--accent); }
 .database .grid.resizing, .database .grid.resizing * { cursor: col-resize; user-select: none; }
-.width-line { display: flex; flex-direction: column; gap: 6px; font-size: 14px; }
-.width-line output { color: var(--muted); }
+.width-line { display: flex; flex-direction: column; gap: 4px; }
+.width-line > span { font-size: 14px; color: var(--muted); }
 .width-line .link[aria-disabled="true"] { color: var(--muted); cursor: default; text-decoration: none; }
 @media (pointer: coarse) { .database .col-edge { display: none; } }
 .database .cell-editor { display: flex; flex-direction: column; width: 100%; }
