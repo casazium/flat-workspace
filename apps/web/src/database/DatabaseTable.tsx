@@ -1,14 +1,17 @@
-import type { Property } from "@workspace/schema";
+import { TITLE_REF, type Property } from "@workspace/schema";
 import { isWritable } from "@workspace/schema/cells";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import type { DatabaseChoice, DatabaseData, DatabaseRow, DatabaseWrites } from "../rows/databases.ts";
 import { CellEditor, CellValue, commitCell, isChosen } from "./Cell.tsx";
 import { CellPicker } from "./CellPicker.tsx";
 import type { Person } from "./cells.ts";
-import { COLUMN_WIDTH, DEFAULT_VIEWPORT, HEADER_HEIGHT, inOrder, moved, PHONE_TITLE_WIDTH, ROW_HEIGHT, scrollTo, TITLE_WIDTH, windowOf, type Cell } from "./grid.ts";
+import { useComputed } from "./computed.ts";
+import { columnsIn, DEFAULT_VIEWPORT, edgesOf, HEADER_HEIGHT, inOrder, moved, ROW_HEIGHT, scrollTo, scrollToSpan, windowOf, type Cell } from "./grid.ts";
 import { useNarrow } from "../workspace/narrow.ts";
 import { NewProperty } from "./NewProperty.tsx";
-import { keptOnName, PropertyMenu } from "./PropertyMenu.tsx";
+import { keptOnName, PropertyMenu, WidthMenu, type WidthProps } from "./PropertyMenu.tsx";
+import { useColumnDrag } from "./columnDrag.ts";
+import { cutOff, drawnWidth, FIT_ROWS, fitTitleWidth, fitWidth, MAX_WIDTH, textMeasure, WIDTH_STEP, type OnWidth, type Widths } from "./widths.ts";
 import { swallowSecondClick } from "../ui/Menu.tsx";
 import type { Closing } from "../ui/Popover.tsx";
 import { Icon } from "../ui/Icon.tsx";
@@ -42,6 +45,9 @@ export type DatabaseTableProps = {
   order?: string;
   /** Hides a property in this view. */
   onHide?: (propertyId: string) => void;
+  /** The view's column widths (decision 0161), and what changes one: absent where they can't be changed. */
+  widths?: Widths;
+  onWidth?: OnWidth;
   /** Opens a formula's editor (M3 PR 5b), from its settings or once it is made. */
   onEditFormula?: (propertyId: string) => void;
   /** The databases a new relation may link to; only this one if not given. */
@@ -51,13 +57,13 @@ export type DatabaseTableProps = {
 const rowTitle = (row: DatabaseRow) => (row.title.trim() === "" ? "Untitled" : row.title);
 
 /**
- * A database as a table (M3 PR 3; docs/design/m3-databases.md, "The client"). Only the rows and columns on screen are
+ * A database as a table (M3 PR 3; docs/design/m3-databases.md, "The client"), its columns as wide as its view says (decision 0161). Only the rows and columns on screen are
  * drawn ("grid.ts"), with the title column frozen. A click opens a cell for editing (decision 0130). The arrow keys, Page
  * Up and Down, Home and End move between cells; Enter or typing edits one, Escape cancels, and Delete clears it. Every change is written on the device and queued for
  * the server, so the table works offline; what the server refuses goes to "couldn't save".
  */
 export function DatabaseTable(props: DatabaseTableProps) {
-  const { data, people, editable, writes, renameRow, trashRow, openRow, onError, rows: shown, order = "", hidden = [], onReorder, onHide } = props;
+  const { data, people, editable, writes, renameRow, trashRow, openRow, onError, rows: shown, order = "", hidden = [], onReorder, onHide, widths = {}, onWidth } = props;
   const loadDatabases = props.loadDatabases ?? (async () => [{ id: data.id, title: data.title, propertyNames: [] }]);
   const grid = useRef<HTMLDivElement>(null);
   const [scroll, setScroll] = useState({ top: 0, left: 0 });
@@ -82,9 +88,19 @@ export function DatabaseTable(props: DatabaseTableProps) {
   const [drag, setDrag] = useState<{ id: string; index: number } | null>(null);
 
   const narrow = useNarrow();
-  const titleWidth = narrow ? PHONE_TITLE_WIDTH : TITLE_WIDTH;
   const all = data.properties.filter((p) => p.property.deletedAt === null).map((p) => p.property);
   const live = all.filter((p) => !hidden.includes(p.id));
+  const computed = useComputed();
+  const resize = useColumnDrag(grid, onWidth, (column) => column === TITLE_REF || live.some((p) => p.id === column));
+  const wanted: Widths = resize.dragged === null ? widths : { ...widths, [resize.dragged.column]: resize.dragged.width };
+  const widthOf = (column: string) => drawnWidth(column, wanted, viewport.width, narrow);
+  /** What a column would be drawn at, if it were given this width. */
+  const drawnAt = (column: string, width: number) => drawnWidth(column, { [column]: width }, viewport.width, narrow);
+  const titleWidth = widthOf(TITLE_REF);
+  const colWidths = live.map((p) => widthOf(p.id));
+  const edges = edgesOf(colWidths);
+  /** Where the properties' columns end, from where they start. */
+  const across = edges.at(-1)!;
   const gone = data.properties.filter((p) => p.property.deletedAt !== null).map((p) => p.property);
   const source = shown ?? data.rows;
   const drawn = useRef<{ rows: readonly DatabaseRow[]; order: string }>({ rows: source, order });
@@ -123,7 +139,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
   // Heard at the window, before a list hears it on the document and closes: that would let the rows go too soon.
   useEffect(() => {
     const press = (e: Event) => {
-      if (e.target instanceof Element && grid.current?.contains(e.target) === true && e.target.closest(".handle") === null) setPressing(true);
+      if (e.target instanceof Element && grid.current?.contains(e.target) === true && e.target.closest(".handle, .col-edge") === null) setPressing(true);
     };
     window.addEventListener("pointerdown", press, true);
     return () => window.removeEventListener("pointerdown", press, true);
@@ -159,25 +175,32 @@ export function DatabaseTable(props: DatabaseTableProps) {
     };
     measure();
     window.addEventListener("resize", measure);
-    return () => window.removeEventListener("resize", measure);
+    // The page's own list or a panel may open beside it, too.
+    const sized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    if (grid.current !== null) sized?.observe(grid.current);
+    return () => {
+      window.removeEventListener("resize", measure);
+      sized?.disconnect();
+    };
   }, []);
 
   const shownRows = windowOf(scroll.top, viewport.height - HEADER_HEIGHT, ROW_HEIGHT, rows.length);
-  const inView = windowOf(scroll.left, viewport.width - titleWidth, COLUMN_WIDTH, live.length);
+  const inView = columnsIn(scroll.left, viewport.width - titleWidth, edges);
   // The open cell is drawn wherever the table has been scrolled to: undrawn, it would lose what is typed in it.
   const openColumn = editing === null || editing.column === 0 ? null : editing.column - 1;
   const shownCols = openColumn === null ? inView : { start: Math.min(inView.start, openColumn), end: Math.max(inView.end, openColumn + 1) };
   const drawnRows = rows.slice(shownRows.start, shownRows.end).map((row, i) => ({ row, r: shownRows.start + i }));
   if (editing !== null && (editing.row < shownRows.start || editing.row >= shownRows.end)) drawnRows.push({ row: rows[editing.row]!, r: editing.row });
-  const width = titleWidth + live.length * COLUMN_WIDTH + (editable ? ADD_WIDTH : 0);
+  const width = titleWidth + across + (editable ? ADD_WIDTH : 0);
 
   const run = (work: () => Promise<unknown>) => void work().catch(onError);
   const focusGrid = () => grid.current?.focus();
+  const showColumn = (index: number, left: number) => scrollToSpan(edges[index]!, edges[index + 1]!, left, viewport.width, titleWidth);
   const show = (cell: Cell) => {
     const el = grid.current;
     if (el === null) return;
     const top = scrollTo(cell.row, el.scrollTop, viewport.height, ROW_HEIGHT, HEADER_HEIGHT);
-    const left = cell.column === 0 ? el.scrollLeft : scrollTo(cell.column - 1, el.scrollLeft, viewport.width, COLUMN_WIDTH, titleWidth);
+    const left = cell.column === 0 ? el.scrollLeft : showColumn(cell.column - 1, el.scrollLeft);
     el.scrollTop = top;
     el.scrollLeft = left;
     setScroll({ top, left });
@@ -216,6 +239,39 @@ export function DatabaseTable(props: DatabaseTableProps) {
     if (editable && property !== undefined && isChosen(property) && e.detail === 1) swallowSecondClick();
     startEditing(cell);
   };
+  const stepped = (column: string, direction: -1 | 1) => drawnAt(column, widthOf(column) + direction * WIDTH_STEP);
+  const canStep = (column: string, direction: -1 | 1): boolean => stepped(column, direction) !== widthOf(column);
+  const step = (column: string, direction: -1 | 1) => {
+    if (canStep(column, direction)) onWidth?.(column, stepped(column, direction), false);
+  };
+  /** Fits a column to what it shows: the first rows of the view, and those on screen wherever it is scrolled to. */
+  const fit = (column: string) => {
+    const el = grid.current;
+    if (el === null || onWidth === undefined || (narrow && column === TITLE_REF)) return;
+    const measure = textMeasure();
+    const fontOf = (from: Element | null) => getComputedStyle(from ?? el).font;
+    const cell = el.querySelector('[role="gridcell"]');
+    const some = [...rows.slice(0, FIT_ROWS), ...drawnRows.filter(({ r }) => r >= FIT_ROWS).map(({ row }) => row)];
+    const property = live.find((p) => p.id === column);
+    if (property !== undefined) {
+      const fonts = { cell: fontOf(cell), chip: fontOf(el.querySelector(".chip") ?? cell), heading: fontOf(el.querySelector(".grid-header")) };
+      return onWidth(column, fitWidth(property, some, people, computed, fonts, measure), true);
+    }
+    const name = el.querySelector<HTMLElement>(".row-title");
+    const beside = name === null ? 0 : titleWidth - name.clientWidth;
+    onWidth(TITLE_REF, fitTitleWidth(some.map(rowTitle), beside, fontOf(name), measure), true);
+  };
+  const widthProps = (column: string): WidthProps => ({
+    width: widthOf(column),
+    canNarrow: canStep(column, -1),
+    canWiden: canStep(column, 1),
+    canReset: Object.hasOwn(widths, column),
+    onStep: (direction) => step(column, direction),
+    onFit: () => fit(column),
+    onReset: () => onWidth?.(column, null, true),
+  });
+  /** A column's right edge, which a mouse drags. By keyboard and by touch, the column's menu does the same. */
+  const edge = (column: string) => (onWidth === undefined ? null : <span className="col-edge" data-edge={column} aria-hidden="true" onMouseDown={(e) => e.preventDefault()} onPointerDown={(e) => resize.start(e, column, widthOf(column), drawnAt(column, MAX_WIDTH), () => fit(column))} />);
   const clear = (cell: Cell) => {
     const row = rows[cell.row];
     const property = propertyAt(cell.column);
@@ -231,6 +287,11 @@ export function DatabaseTable(props: DatabaseTableProps) {
       return;
     }
     if (early.current !== null && active === null && keepEarly(early.current, e)) return;
+    if (e.altKey && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      e.preventDefault();
+      if (active !== null) step(propertyAt(active.column)?.id ?? TITLE_REF, e.key === "ArrowLeft" ? -1 : 1);
+      return;
+    }
     if (e.altKey && active !== null && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
       e.preventDefault();
       return reorder(active.row, active.row + (e.key === "ArrowUp" ? -1 : 1));
@@ -335,12 +396,13 @@ export function DatabaseTable(props: DatabaseTableProps) {
     });
   const open = menu === null ? undefined : live.find((p) => p.id === menu);
   const openIndex = open === undefined ? -1 : live.indexOf(open);
+  const sizing = menu === null || onWidth === undefined ? undefined : menu === TITLE_REF ? (narrow ? undefined : "Name") : editable ? undefined : open?.name;
   // One just added may be far to the right: brought into view, for its menu to open under it.
   const openId = open?.id;
   useLayoutEffect(() => {
     const el = grid.current;
     if (openId === undefined || el === null) return;
-    const left = scrollTo(openIndex, el.scrollLeft, viewport.width, COLUMN_WIDTH, titleWidth);
+    const left = showColumn(openIndex, el.scrollLeft);
     if (left === el.scrollLeft) return;
     el.scrollLeft = left;
     setScroll((s) => ({ ...s, left }));
@@ -354,7 +416,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
     <section className="database" aria-label="Database">
       <div
         ref={grid}
-        className="grid"
+        className={resize.dragged === null ? "grid" : "grid resizing"}
         role="grid"
         aria-label="Rows"
         aria-rowcount={rows.length + 1}
@@ -362,22 +424,37 @@ export function DatabaseTable(props: DatabaseTableProps) {
         aria-readonly={!editable}
         tabIndex={0}
         onKeyDown={onKey}
+        onMouseOver={(e) => {
+          const over = (e.target as Element).closest<HTMLElement>(".cell");
+          const whole = over === null ? null : cutOff(over);
+          if (whole === null) over?.removeAttribute("title");
+          else over!.title = whole;
+        }}
         onScroll={(e) => setScroll({ top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft })}
       >
         <div className="grid-inner" style={{ height: HEADER_HEIGHT + rows.length * ROW_HEIGHT, width }}>
           <div className="grid-header" role="row" aria-rowindex={1} style={{ width, height: HEADER_HEIGHT }}>
-            <div className="cell title-cell" role="columnheader" aria-colindex={1} style={{ width: titleWidth }}>
-              Name
+            <div className="cell title-cell" data-heading={TITLE_REF} role="columnheader" aria-colindex={1} style={{ width: titleWidth }}>
+              {/* On a phone the names' column keeps its width, so there is nothing to set. */}
+              {onWidth === undefined || narrow ? (
+                "Name"
+              ) : (
+                <button type="button" className="column-name" aria-haspopup="dialog" aria-expanded={menu === TITLE_REF} onClick={(e) => e.detail <= 1 && !keptOnName() && setMenu(menu === TITLE_REF ? null : TITLE_REF)}>
+                  Name
+                </button>
+              )}
+              {narrow ? null : edge(TITLE_REF)}
             </div>
-            <div className="spacer" style={{ width: shownCols.start * COLUMN_WIDTH }} />
+            <div className="spacer" style={{ width: edges[shownCols.start] }} />
             {live.slice(shownCols.start, shownCols.end).map((p, i) => (
-              <div key={p.id} className="cell" data-heading={p.id} role="columnheader" aria-colindex={shownCols.start + i + 2} style={{ width: COLUMN_WIDTH }}>
-                <button type="button" className="column-name" aria-haspopup="dialog" aria-expanded={menu === p.id} disabled={!editable} onClick={(e) => e.detail <= 1 && !keptOnName() && setMenu(menu === p.id ? null : p.id)}>
+              <div key={p.id} className="cell" data-heading={p.id} role="columnheader" aria-colindex={shownCols.start + i + 2} style={{ width: colWidths[shownCols.start + i] }}>
+                <button type="button" className="column-name" aria-haspopup="dialog" aria-expanded={menu === p.id} disabled={!editable && onWidth === undefined} onClick={(e) => e.detail <= 1 && !keptOnName() && setMenu(menu === p.id ? null : p.id)}>
                   {p.name}
                 </button>
+                {edge(p.id)}
               </div>
             ))}
-            <div className="spacer" style={{ width: (live.length - shownCols.end) * COLUMN_WIDTH }} />
+            <div className="spacer" style={{ width: across - edges[shownCols.end]! }} />
             {editable ? (
               <div className="cell add-column" style={{ width: ADD_WIDTH }}>
                 <button type="button" className="add" aria-label="Add a property" onClick={addProperty}>
@@ -439,7 +516,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
                     </button>
                   ) : null}
                 </div>
-                <div className="spacer" style={{ width: shownCols.start * COLUMN_WIDTH }} />
+                <div className="spacer" style={{ width: edges[shownCols.start] }} />
                 {live.slice(shownCols.start, shownCols.end).map((p, j) => {
                   const column = shownCols.start + j + 1;
                   return (
@@ -450,7 +527,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
                       aria-colindex={column + 1}
                       aria-selected={here(column)}
                       aria-label={`${p.name}, ${rowTitle(row)}`}
-                      style={{ width: COLUMN_WIDTH }}
+                      style={{ width: colWidths[column - 1] }}
                       data-cell={`${row.id} ${p.id}`}
                       onClick={(e) => pick({ row: r, column }, e)}
                     >
@@ -471,7 +548,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
                     </div>
                   );
                 })}
-                <div className="spacer" style={{ width: (live.length - shownCols.end) * COLUMN_WIDTH }} />
+                <div className="spacer" style={{ width: across - edges[shownCols.end]! }} />
               </div>
             );
           })}
@@ -526,7 +603,19 @@ export function DatabaseTable(props: DatabaseTableProps) {
           }}
         />
       )}
-      {open === undefined ? null : (
+      {sizing === undefined ? null : (
+        <WidthMenu
+          key={menu}
+          name={sizing}
+          width={widthProps(menu!)}
+          anchor={() => heading(menu!)}
+          onClose={(how) => {
+            setMenu(null);
+            closed(how);
+          }}
+        />
+      )}
+      {open === undefined || !editable ? null : (
         <PropertyMenu
           key={open.id}
           property={open}
@@ -537,6 +626,7 @@ export function DatabaseTable(props: DatabaseTableProps) {
           anchor={() => heading(open.id)}
           onMove={(d) => run(() => writes.swap(open.id, live[openIndex + d]!.id))}
           onDelete={() => deleteProperty(open)}
+          {...(onWidth === undefined ? {} : { width: widthProps(open.id) })}
           {...(props.onEditFormula === undefined
             ? {}
             : {

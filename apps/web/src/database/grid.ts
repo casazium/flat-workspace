@@ -1,6 +1,7 @@
 /**
  * Which rows and columns of the table are on screen (M3 PR 3): only those, and a few around them, are in the DOM, so
- * a 50,000-row database renders as fast as a 50-row one. Sizes are fixed, so where an item is follows from its index.
+ * a 50,000-row database renders as fast as a 50-row one. Rows are all one height, so where one is follows
+ * from its index. Columns have widths of their own (decision 0161), added up in `edgesOf`.
  */
 
 /** Pixels: a row's height, the header's, the frozen title column's width and every other column's. */
@@ -24,14 +25,45 @@ export function windowOf(offset: number, viewport: number, size: number, count: 
   return { start: Math.max(0, first - overscan), end: Math.min(count, Math.max(last, first + 1) + overscan) };
 }
 
+/** Where each column starts, and after the last, where they end. */
+export function edgesOf(widths: readonly number[]): number[] {
+  const edges = [0];
+  for (const w of widths) edges.push(edges.at(-1)! + w);
+  return edges;
+}
+
+/** `windowOf` for columns that start at `edges`: the first in view is found by halving. */
+export function columnsIn(offset: number, viewport: number, edges: readonly number[], overscan = OVERSCAN): { start: number; end: number } {
+  const count = edges.length - 1;
+  if (count <= 0) return { start: 0, end: 0 };
+  const left = Math.max(0, Number.isFinite(offset) ? offset : 0);
+  /** The last column that starts at or before `x`. */
+  const at = (x: number) => {
+    let [low, high] = [0, count - 1];
+    while (low < high) {
+      const middle = Math.ceil((low + high) / 2);
+      if (edges[middle]! <= x) low = middle;
+      else high = middle - 1;
+    }
+    return low;
+  };
+  const right = left + Math.max(0, viewport);
+  const [first, last] = [at(left), at(right)];
+  // One that only starts where the view ends isn't in it.
+  const end = edges[last]! < right ? last + 1 : last;
+  return { start: Math.max(0, first - overscan), end: Math.min(count, Math.max(end, first + 1) + overscan) };
+}
+
 /**
  * The scroll offset that shows item `index` whole in a viewport of `viewport` pixels now at `offset`, changing it as
  * little as possible. `before` is what covers the start of the viewport (a sticky header or column).
  */
 export function scrollTo(index: number, offset: number, viewport: number, size: number, before = 0): number {
-  const start = index * size;
-  const end = start + size;
-  const visible = Math.max(size, viewport - before);
+  return scrollToSpan(index * size, (index + 1) * size, offset, viewport, before);
+}
+/** `scrollTo` for what lies from `start` to `end`: one wider than the view is shown from its start. */
+export function scrollToSpan(start: number, end: number, offset: number, viewport: number, before = 0): number {
+  const visible = Math.max(end - start, viewport - before);
   if (start < offset) return start;
   if (end > offset + visible) return end - visible;
   return offset;

@@ -7,6 +7,7 @@ import { ViewFilters, ViewSettings, ViewSorts } from "./ViewControls.tsx";
 import { ComputedContext, computeDatabase } from "./computed.ts";
 import { FormulaEditor } from "./FormulaEditor.tsx";
 import { keptOnName, OptionsPanel } from "./PropertyMenu.tsx";
+import { useColumnWidths, useViewEdits } from "./viewEdits.ts";
 import { applyView, boardColumns, placement, UTC, viewProperties } from "./views.ts";
 import { Icon } from "../ui/Icon.tsx";
 
@@ -17,13 +18,6 @@ export type DatabaseViewProps = DatabaseTableProps & {
   /** Where the open view is remembered; `localStorage` in the app. */
   storage?: Pick<Storage, "getItem" | "setItem"> | null;
 };
-
-/** A value as JSON with its keys in order, so two views with the same settings compare equal however they were built. */
-function canonical(value: unknown): string {
-  return JSON.stringify(value, (_key, v: unknown) =>
-    typeof v === "object" && v !== null && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : v,
-  );
-}
 
 const NO_VIEW: Pick<View, "filters" | "sorts" | "hiddenPropertyIds"> = { filters: [], sorts: [], hiddenPropertyIds: [] };
 type Panel = "filters" | "sorts" | "settings" | "add" | null;
@@ -49,24 +43,12 @@ export function DatabaseView(props: DatabaseViewProps) {
   const editOptions = () => whole.current?.querySelector<HTMLElement>(".edit-options") ?? null;
   /** The formula whose editor is open (M3 PR 5b). */
   const [formula, setFormula] = useState<string | null>(null);
-  /**
-   * Changes to views not yet read back from the device's database. A change shows at once, and the next change builds
-   * on it: one made before the last was read back would otherwise start from the old view and undo it.
-   */
-  const [edits, setEdits] = useState<ReadonlyMap<string, View>>(new Map());
   const stored = data.views.map((v) => v.view);
-  const views = stored.map((v) => edits.get(v.id) ?? v);
-  // An edit is done with once the device's database holds it, or the view is gone.
-  useEffect(() => {
-    setEdits((current) => {
-      const left = new Map([...current].filter(([id, edit]) => stored.some((v) => v.id === id && canonical(v) !== canonical(edit))));
-      return left.size === current.size ? current : left;
-    });
-    // `stored` is new on every render; data.views is what changes.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.views]);
+  const viewEdits = useViewEdits(stored, data.views, writes, onError);
+  const { views, change } = viewEdits;
   const view = views.find((v) => v.id === chosen) ?? views[0];
   const shape = view ?? NO_VIEW;
+  const { widths, onWidth } = useColumnWidths(view, editable, viewEdits);
   const live = data.properties.map((p) => p.property).filter((p) => p.deletedAt === null);
   const editingProperty = formula === null ? undefined : data.properties.find((p) => p.property.id === formula)?.property;
   const editing = editingProperty?.type === "formula" && editingProperty.deletedAt === null && editable ? editingProperty : undefined;
@@ -86,20 +68,6 @@ export function DatabaseView(props: DatabaseViewProps) {
     } catch {
       // Private browsing may refuse storage: the view stays open until the page is left.
     }
-  };
-  const change = (next: View) => {
-    setEdits((current) => new Map(current).set(next.id, next));
-    run(() =>
-      writes.setView(next).catch((e: unknown) => {
-        // Not written: the view shows as the device holds it.
-        setEdits((current) => {
-          const left = new Map(current);
-          left.delete(next.id);
-          return left;
-        });
-        throw e;
-      }),
-    );
   };
   const selects = live.filter((p) => p.type === "select");
   const addView = (type: View["type"]) =>
@@ -233,6 +201,8 @@ export function DatabaseView(props: DatabaseViewProps) {
             rows={result.rows}
             order={JSON.stringify([view?.id, shape.filters, shape.sorts])}
             hidden={shape.hiddenPropertyIds}
+            widths={widths}
+            {...(onWidth === undefined ? {} : { onWidth })}
             {...(canReorder ? { onReorder: reorder } : {})}
             {...(view === undefined || !editable ? {} : { onHide: (id: string) => change({ ...view, hiddenPropertyIds: [...view.hiddenPropertyIds, id] }) })}
           />

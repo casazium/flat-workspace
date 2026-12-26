@@ -27,6 +27,7 @@ import {
 import { checkDepth, MAX_COMMENT_CHARS, parseComment, parseDoc } from "@workspace/editor";
 import { validateStored } from "@workspace/formula";
 import { MAX_FORMULA_SOURCE_UNITS, Property, View } from "@workspace/schema";
+import { mapWidths } from "@workspace/schema/view-parts";
 import { formulaReferences, titlePropertyId } from "@workspace/schema/title";
 import { cellProblem } from "@workspace/schema/cells";
 import { parse as parseYaml } from "yaml";
@@ -544,14 +545,14 @@ export async function readWorkspaceExport(archive: ExportArchive, limits: OursLi
       }
       const v = parsed.data;
       const view = {
-        ...v,
+        ...mapWidths(v, (c) => (mine(c) ? c : undefined)),
         filters: v.filters.filter((f) => mine(f.propertyId)),
         sorts: v.sorts.filter((x) => mine(x.propertyId)),
         hiddenPropertyIds: v.hiddenPropertyIds.filter((h) => kept.has(h)),
         ...(v.groupByPropertyId === undefined || kept.has(v.groupByPropertyId) ? {} : { groupByPropertyId: undefined }),
       };
       if (view.groupByPropertyId === undefined) delete (view as { groupByPropertyId?: string }).groupByPropertyId;
-      if (view.filters.length !== v.filters.length || view.sorts.length !== v.sorts.length || view.hiddenPropertyIds.length !== v.hiddenPropertyIds.length || view.groupByPropertyId !== v.groupByPropertyId) {
+      if (view.filters.length !== v.filters.length || view.sorts.length !== v.sorts.length || view.hiddenPropertyIds.length !== v.hiddenPropertyIds.length || Object.keys(view.columnWidths ?? {}).length !== Object.keys(v.columnWidths ?? {}).length || view.groupByPropertyId !== v.groupByPropertyId) {
         note("view-reference-invalid", "a view named a property its database doesn't have; that part was left out", { id });
       }
       viewIds.add(v.id);

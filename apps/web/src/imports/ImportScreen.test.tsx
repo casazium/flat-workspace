@@ -640,7 +640,7 @@ describe("positive", () => {
     const s = setup([FINISHED]);
     await takeBack();
     expect(await lines()).toBe("38 pages and 1 database with 20 rows go to the trash.2 stay, because of changes made after the import.");
-    expect(document.activeElement).toBe(screen.getByTestId("import-back-lines"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("import-back-lines")));
     expect(within(screen.getByRole("list", { name: "What stays" })).getAllByRole("listitem").map((l) => l.textContent)).toEqual(["Plan: its text was changed", "Untitled: something inside it stays"]);
     expect(screen.getByText("Nothing is deleted for good: you can restore it from the trash. Any files it brought still count toward your storage while they're there.")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Take this import back?" })).toBeTruthy();
@@ -649,7 +649,7 @@ describe("positive", () => {
     expect(s.opened).toEqual(["p_plan"]);
     fireEvent.click(screen.getByRole("button", { name: "Move to the trash" }));
     expect((await screen.findByTestId("import-taken-back")).textContent).toBe("38 pages and 1 database with 20 rows went to the trash. 2 stayed, because of changes made after the import.");
-    expect(document.activeElement).toBe(screen.getByTestId("import-taken-back"));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId("import-taken-back")));
     expect(screen.getByText(/^To undo this, restore a page from the trash.*aren't added twice\.$/)).toBeTruthy();
     expect(screen.getByTestId("import-progress").textContent).toBe("This import was taken back.");
     // Its links led to pages that are in the trash now.
@@ -802,13 +802,13 @@ describe("positive", () => {
     await takeBack();
     await lines();
     fireEvent.click(screen.getByRole("button", { name: "Keep the import" }));
-    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Take this import back" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Take this import back" })));
     const heading = screen.getByRole("heading", { name: "Import" });
     fireEvent.click(screen.getByRole("button", { name: "Import another export" }));
-    expect(document.activeElement).toBe(heading);
+    await waitFor(() => expect(document.activeElement).toBe(heading));
     screen.getByTestId("import-drop").focus();
     fireEvent.click(screen.getByRole("button", { name: /^Team, / }));
-    expect(document.activeElement).toBe(heading);
+    await waitFor(() => expect(document.activeElement).toBe(heading));
   });
 });
 
